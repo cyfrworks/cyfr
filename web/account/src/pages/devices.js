@@ -24,7 +24,7 @@
 import {refuse, unb64} from "../encoding.js"
 import {next} from "../identity.js"
 import {appendOnce, here, listing, namedByPasskey, newPasskey, removing, shownName, signedByPasskey, stillListed} from "./common.js"
-import {$, attempt, keyRow, only, say, tell, words} from "../view.js"
+import {$, attempt, keyRow, only, say, showRows, tell, words} from "../view.js"
 
 /**
  * The `add_key` entry for a new passkey shown as the account's `name`, signed by the session's passkey, for which the person is asked
@@ -92,7 +92,7 @@ export async function run(doc, env) {
 
   const draw = () => {
     const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)))
-    $(doc, "keys").replaceChildren(...rows)
+    showRows(doc, rows)
     say(doc, "removed-note", "")
     $(doc, "removed-way").hidden = true
     only(doc, "list")

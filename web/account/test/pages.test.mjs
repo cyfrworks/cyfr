@@ -2005,6 +2005,12 @@ function documentFor(page) {
     focus() {
       doc.activeElement = this
     }
+    contains(other) {
+      return other === this || this.children.some((child) => child.contains?.(other))
+    }
+    querySelector(what) {
+      return {h1: this.heading}[what] ?? null
+    }
     getAttribute(name) {
       return this[name] ?? null
     }
@@ -2045,6 +2051,8 @@ function documentFor(page) {
   const sections = [...html.matchAll(/<section id="([^"]+)"[\s\S]*?<\/section>/g)].map(([inner, id]) => {
     const section = elements.get(id)
     for (const [, held] of inner.matchAll(/\bid="([^"]+)"/g)) if (held !== id) elements.get(held).section = section
+    const [, named, text] = inner.match(/<h1(?:[^>]*\bid="([^"]+)")?[^>]*>([\s\S]*?)<\/h1>/) ?? []
+    section.heading = elements.get(named) ?? Object.assign(new Element("", "h1"), {section, textContent: text?.replace(/<[^>]*>/g, "")})
     return section
   })
   const controls = [...html.matchAll(/<(?:button|input|select|textarea)\b[^>]*\bid="([^"]+)"/g)].map(([, id]) => elements.get(id))
@@ -2053,6 +2061,7 @@ function documentFor(page) {
   const single = {main: new Element("", "main"), 'meta[name="build"]': {content: html.match(/<meta name="build" content="([^"]*)">/)[1]}}
   const doc = {
     heard,
+    title: html.match(/<title>([^<]*)<\/title>/)[1],
     querySelector: (what) => single[what] ?? null,
     activeElement: null,
     addEventListener: (event, handler) => (heard[event] = handler),
@@ -2362,6 +2371,77 @@ describe("one press at a time", () => {
       await pressed
       assert.deepEqual([held(), at("show-code").hidden], [[false, false], end === "refuse"])
     }
+  })
+
+  test("each section that takes another's place has the keyboard at its heading, and names the tab", async () => {
+    const net = world({policy: null})
+    const doc = documentFor("new")
+    const at = (id) => doc.getElementById(id)
+    const hears = () => [doc.title, doc.activeElement?.textContent]
+    await createdRun(doc, environment(await authenticator(identity.keys.passkey_1, null), net))
+    assert.deepEqual(hears(), ["Get your @name", undefined], "the page's first section leaves both")
+    at("name").value = "alice"
+    at("name").handlers.input()
+    at("create").focus()
+    await at("create").click()
+    assert.deepEqual(hears(), ["Save your recovery code", "Save your recovery code"])
+    net.handles.set("alice", `per_${"0".repeat(64)}`)
+    await at("saved").click()
+    assert.deepEqual(hears(), ["Choose another name", "Choose another name"])
+    at("rename-name").value = "alice2"
+    await at("rename-submit").click()
+    assert.deepEqual(hears(), ["Your @name is ready", "Your @name is ready"])
+  })
+
+  test("the keyboard stays in the list of keys: at the question, at the button that asked, and at what takes a key's place", async () => {
+    const net = world({policy: null})
+    const account = await accountWithPasskey(net)
+    await withDevice(account.env)
+    const passkeys = await holdingAndMaking(account.identifier)
+    const doc = documentFor("devices")
+    const at = (id) => doc.getElementById(id)
+    await devicesRun(doc, {...account.env, passkeys})
+    await at("open").click()
+    at("add-passkey").focus()
+    await at("add-passkey").click()
+    assert.equal(doc.activeElement, at("add-passkey"), "a list drawn anew takes the keyboard from nothing else")
+    const rows = () => at("keys").children
+    const [, device, added] = rows()
+    for (const [row, next] of [[device, added.children[0].textContent], [added, rows()[0].children[0].textContent]]) {
+      const kid = row["data-kid"]
+      const shown = rows().find((row) => row["data-kid"] === kid)
+      const [text, ask] = shown.children
+      assert.deepEqual([ask.textContent, ask["aria-label"]], ["Remove", `Remove ${text.textContent}`])
+      ask.focus()
+      ask.click()
+      const [, question, , keep] = shown.children
+      assert.deepEqual([doc.activeElement === question, keep["aria-label"]], [true, `Keep ${text.textContent}`])
+      keep.focus()
+      keep.click()
+      assert.equal(doc.activeElement, ask)
+      ask.click()
+      const yes = shown.children[2]
+      assert.equal(yes["aria-label"], `Remove ${text.textContent}`)
+      yes.focus()
+      await yes.click()
+      assert.deepEqual([rows().some((row) => row["data-kid"] === kid), doc.activeElement.children[0].textContent], [false, next])
+    }
+  })
+
+  test("where the last key is ended, the keyboard goes to the words that there is none", async () => {
+    const account = await accountWithPasskey(world({policy: null}))
+    const doc = documentFor("publishing")
+    const at = (id) => doc.getElementById(id)
+    await publishingRun(doc, {...account.env, leaving: () => {}})
+    await at("open").click()
+    at("label").value = "laptop"
+    await at("make-key").click()
+    at("saved").click()
+    const [row] = at("keys").children
+    row.children[1].click()
+    row.children[2].focus()
+    await row.children[2].click()
+    assert.deepEqual([at("no-keys").hidden, doc.activeElement === at("no-keys")], [false, true])
   })
 
   test("where the button pressed is gone, the keyboard goes to what is said", async () => {

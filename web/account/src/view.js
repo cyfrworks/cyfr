@@ -89,9 +89,20 @@ export const $ = (doc, id) => doc.getElementById(id)
 const waiting = new WeakMap()
 const waitSaid = new WeakMap()
 
-/** Show the section `id` of `doc` and hide its siblings in `main`. */
+/**
+ * Show the section `id` of `doc` and hide its siblings in `main`. From one
+ * section to another the tab takes the new one's heading as its title and the
+ * keyboard's focus goes there, since what had it is gone. The page's first
+ * section, and one that is only drawn anew, leave both as they are.
+ */
 export function only(doc, id) {
-  for (const section of doc.querySelectorAll("main > section")) section.hidden = section.id !== id
+  const sections = [...doc.querySelectorAll("main > section")]
+  const from = sections.find((section) => !section.hidden)
+  for (const section of sections) section.hidden = section.id !== id
+  if (!from || ["opening", id].includes(from.id)) return
+  const heading = sections.find((section) => section.id === id).querySelector("h1")
+  doc.title = heading.textContent
+  focusOn(heading)
 }
 
 export function say(doc, id, text) {
@@ -220,35 +231,52 @@ export function focusOn(element) {
 /**
  * A key's row (`listing`), named by its kid: its label and a Remove button
  * that asks first, then calls `remove(button)` from its own Remove; the
- * passkey in use gets no button. `says` has the button's word and the question
+ * passkey in use gets no button. Each button says to who hears it alone which
+ * key it is for, and the keyboard's focus goes to the question, which is only
+ * read, and with Keep back to the button that asked. `says` has the button's word and the question
  * for a key of another kind.
  */
 export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. On a device of your own, confirm with a passkey again in the CYFR app.`}) {
+  const made = (word, press) => {
+    const button = doc.createElement("button")
+    button.type = "button"
+    button.textContent = word
+    button.setAttribute("aria-label", `${word} ${label}`)
+    button.addEventListener("click", press)
+    return button
+  }
   const row = doc.createElement("li")
   row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")
   text.textContent = label
   row.append(text)
   if (current) return row
-  const ask = doc.createElement("button")
-  ask.type = "button"
-  ask.textContent = says.press
-  ask.addEventListener("click", () => {
+  const ask = made(says.press, () => {
     const question = doc.createElement("span")
     question.textContent = says.question
-    const yes = doc.createElement("button")
-    yes.type = "button"
+    const yes = made(says.press, () => remove(yes))
     yes.className = "danger"
-    yes.textContent = says.press
-    yes.addEventListener("click", () => remove(yes))
-    const keep = doc.createElement("button")
-    keep.type = "button"
-    keep.textContent = "Keep"
-    keep.addEventListener("click", () => row.replaceChildren(text, ask))
+    const keep = made("Keep", () => {
+      row.replaceChildren(text, ask)
+      ask.focus()
+    })
     row.replaceChildren(text, question, yes, keep)
+    focusOn(question)
   })
   row.append(ask)
   return row
+}
+
+/**
+ * Draw `rows` as the list of keys. Where the keyboard's focus was in a row, it
+ * goes to the one in that row's place, or to the words that there is none,
+ * which the page shows before, or to the list where it has none.
+ */
+export function showRows(doc, rows) {
+  const list = $(doc, "keys")
+  const at = [...list.children].findIndex((row) => row.contains(doc.activeElement))
+  list.replaceChildren(...rows)
+  if (at >= 0) focusOn(rows[Math.min(at, rows.length - 1)] ?? $(doc, "no-keys") ?? list)
 }
 
 /**

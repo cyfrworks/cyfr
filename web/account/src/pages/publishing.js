@@ -24,7 +24,7 @@ import {Refusal, refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
 import {here, namedByPasskey, requestByPasskey, stillListed, toldApart} from "./common.js"
 import {shownTime} from "../local_time.js"
-import {$, attempt, copyCode, keyRow, only, say, tell} from "../view.js"
+import {$, attempt, copyCode, keyRow, only, say, showRows, tell} from "../view.js"
 
 /** What a person calls a namespace: an @name, or a publisher's domain. */
 const called = (namespace) => (namespace.includes(".") ? namespace : `@${namespace}`)
@@ -124,8 +124,8 @@ export async function run(doc, env) {
         question: `End ${shown[at]}? Nothing can be published with it any more. What is published stays.`
       })
     )
-    $(doc, "keys").replaceChildren(...rows)
     $(doc, "no-keys").hidden = rows.length > 0
+    showRows(doc, rows)
     $(doc, "make").hidden = keys.namespaces.length === 0
     $(doc, "no-name").hidden = keys.namespaces.length > 0
     const chosen = namespace.value
