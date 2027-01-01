@@ -415,7 +415,7 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) error {
 	root := p.rootCommands()
 	if len(root) > 0 {
-		if err := mayAdminister(rootLine(root, false), out, "cyfr uninstall"); err != nil {
+		if err := mayAdminister(root, false, out, "cyfr uninstall"); err != nil {
 			return err
 		}
 	}
