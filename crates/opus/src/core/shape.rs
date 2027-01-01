@@ -251,7 +251,10 @@ impl Shape {
                         " (may be missing)"
                     };
                     let of = match &of.is {
-                        Is::Object(held, _) if !held.is_empty() => format!("({})", of.said()),
+                        // One that may be nothing has its brackets already.
+                        Is::Object(held, _) if !held.is_empty() && !of.nullable => {
+                            format!("({})", of.said())
+                        }
                         _ => of.said(),
                     };
                     format!("{}{may_miss}: {of}", named(name))
@@ -260,10 +263,11 @@ impl Shape {
             }
             Is::Json => "anything".to_owned(),
         };
-        if self.nullable {
-            format!("{is}, or nothing")
-        } else {
-            is
+        match &self.is {
+            _ if !self.nullable => is,
+            // Its last field may be nothing too, which would read the same.
+            Is::Object(held, _) if !held.is_empty() => format!("({is}), or nothing"),
+            _ => format!("{is}, or nothing"),
         }
     }
 
@@ -521,6 +525,74 @@ mod tests {
 
     fn expected(case: &serde_json::Value) -> (&str, &str) {
         (text(&case["path"]), text(&case["reason"]))
+    }
+
+    /// A person signs for what a result has to be as its card says it. So no two
+    /// shapes are said alike, whichever part of one may be nothing or missing.
+    #[test]
+    fn no_two_shapes_are_said_alike() {
+        let of = |nullable, is| Shape { nullable, is };
+        let object = |fields: &[(&str, &Shape)], required: &[&str]| {
+            let fields = fields
+                .iter()
+                .map(|(name, of)| ((*name).to_owned(), (*of).clone()));
+            let required = required.iter().map(|name| (*name).to_owned());
+            Is::Object(fields.collect(), required.collect())
+        };
+        let mut shapes: Vec<Shape> = [
+            Is::Text(9),
+            Is::Integer,
+            Is::Object(BTreeMap::new(), BTreeSet::new()),
+        ]
+        .into_iter()
+        .flat_map(|is| [false, true].map(|nullable| of(nullable, is.clone())))
+        .collect();
+        // Each in a field and in a list, and those in a field again.
+        for _ in 0..2 {
+            let within = shapes.iter().flat_map(|one| {
+                let a_field = object(&[("a", one)], &["a"]);
+                let may_miss = object(&[("a", one)], &[]);
+                let whole = of(false, Is::Integer);
+                let two = object(&[("a", &whole), ("b", one)], &["a", "b"]);
+                let list = Is::List(Box::new(one.clone()), 3);
+                [a_field, may_miss, two, list]
+            });
+            let within =
+                within.flat_map(|is| [false, true].map(|nullable| of(nullable, is.clone())));
+            shapes.extend(within.collect::<Vec<_>>());
+            shapes.dedup();
+        }
+        let mut said: BTreeMap<String, &Shape> = BTreeMap::new();
+        for shape in &shapes {
+            if let Some(other) = said.insert(shape.said(), shape) {
+                assert_eq!(other, shape, "{}", shape.said());
+            }
+        }
+        let number = of(false, Is::Integer);
+        let nothing = of(true, Is::Integer);
+        for (is, nullable, says) in [
+            (
+                object(&[("a", &nothing)], &["a"]),
+                false,
+                "a: a whole number, or nothing",
+            ),
+            (
+                object(&[("a", &number)], &["a"]),
+                true,
+                "(a: a whole number), or nothing",
+            ),
+        ] {
+            let one = of(nullable, is);
+            assert_eq!(one.said(), says);
+            // And it has one pair of brackets where another holds it.
+            let held = of(false, object(&[("b", &one)], &["b"]));
+            let inside = if nullable {
+                says.to_owned()
+            } else {
+                format!("({says})")
+            };
+            assert_eq!(held.said(), format!("b: {inside}"));
+        }
     }
 
     #[test]
