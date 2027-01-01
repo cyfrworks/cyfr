@@ -746,14 +746,15 @@ arca::statements! { OpusTables;
     PROGRAM_BY_KEY = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id,
         p.shown, p.faults, p.faulted_at, p.fault_no FROM own_opus_programs p WHERE p.call_key = :call_key";
     ADD_PROGRAM = insert opus_programs (name, server_id, way, definition, revision, epoch, folder_id, shown, faults,
-        faulted_at, fault_no, call_key, account_no);
+        faulted_at, fault_no, call_key);
     // From the revision its person changed it from, and from no other. What
     // it did as it was before is held against it no more.
-    SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, account_no = :revision, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
+    SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, account_no = account_no + 1, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
         where "name = :name AND revision = :seen";
     SET_FOLDER = update opus_programs set "folder_id = :folder_id" where "name = :name";
-    ACCOUNT_NO = query "SELECT p.account_no AS n FROM own_opus_programs p WHERE p.name = :name";
-    ANOTHER_ACCOUNT = update opus_programs set "account_no = :account_no" where "server_id = :server_id";
+    ACCOUNT = query "SELECT p.server_id || '/' || p.account_no AS account FROM own_opus_programs p
+        WHERE p.name = :name";
+    ANOTHER_ACCOUNT = update opus_programs set "account_no = account_no + 1" where "server_id = :server_id";
     DROP_PROGRAM = delete opus_programs where "name = :name";
     // Its next session is of another version than the last ones were.
     NEXT_VERSION = update opus_programs set "epoch = epoch + 1"

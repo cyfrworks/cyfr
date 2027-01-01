@@ -19,10 +19,9 @@ use crate::core::program::Definition;
 use crate::core::session::{Faults, Opened, Over, Stands, State};
 use crate::locus::backends::message::Mode;
 use crate::ops::program::Way;
-use crate::revisions;
 use crate::rows::HomeRows;
 use crate::tables::{
-    ACCOUNT_NO, ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ADD_UNHEARD, ANOTHER_ACCOUNT,
+    ACCOUNT, ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ADD_UNHEARD, ANOTHER_ACCOUNT,
     ASK_ATTACHED, ATTACHED, ATTACHED_BEFORE, ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED,
     DETACHED, DROP_FOLDER, DROP_PROGRAM, DROP_SESSION, DROP_UNHEARD, DROP_UNHEARD_OF, END_ATTACHED,
     END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS, HAS_ATHANOR, HEARD_OUT,
@@ -220,7 +219,6 @@ pub(crate) fn add_program(
         ("faulted_at", stored(program.faults.last_at)),
         ("fault_no", stored(program.faults.ever)),
         ("call_key", text(key)),
-        ("account_no", stored(program.revision)),
     ];
     rows.run(ADD_PROGRAM, row).map(drop)
 }
@@ -255,21 +253,26 @@ pub(crate) fn set_folder(rows: &impl ScopedTx, name: &str, folder: &str) -> Resu
     rows.run(SET_FOLDER, now).map(drop)
 }
 
-/// Which of its accounts the program `name` may be signed in to
-/// (`another_account`).
-pub(crate) fn account_no(rows: &impl ScopedRead, name: &str) -> Result<Option<u64>, StoreError> {
-    let no: Option<Count> = rows.one(ACCOUNT_NO, [("name", Value::Text(name))])?;
-    Ok(no.map(|no| no.0))
+struct Account(String);
+
+impl Record for Account {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(row.text("account")?.to_owned()))
+    }
+}
+
+/// Which of its accounts the program `name` may be signed in to, by the program
+/// itself and how often that may have become another (`another_account`).
+pub(crate) fn account(rows: &impl ScopedRead, name: &str) -> Result<Option<String>, StoreError> {
+    let account: Option<Account> = rows.one(ACCOUNT, [("name", Value::Text(name))])?;
+    Ok(account.map(|account| account.0))
 }
 
 /// Whom the program `server` is signed in as may be another from here on. One
 /// that is changed is so by that (`set_program`).
 pub(crate) fn another_account(rows: &impl ScopedTx, server: &str) -> Result<(), StoreError> {
-    let now = [
-        ("account_no", stored(revisions::next(rows)?)),
-        ("server_id", Value::Text(server)),
-    ];
-    rows.run(ANOTHER_ACCOUNT, now).map(drop)
+    rows.run(ANOTHER_ACCOUNT, [("server_id", Value::Text(server))])
+        .map(drop)
 }
 
 /// Forgets `program`, and which processes of it were not heard out.

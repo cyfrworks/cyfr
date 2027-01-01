@@ -326,13 +326,12 @@ impl Programs<'_> {
         emptied.await
     }
 
-    /// Which of its accounts the program `name` of these rows may be signed in to,
-    /// by a number that no program of theirs has again: it is another from when the
-    /// program is changed, its folder is emptied, or somebody comes to its terminal or
-    /// leaves it. What its person's vault has for it is not in that. None where there
-    /// is no such program.
-    pub fn account_no(rows: &impl ScopedRead, name: &str) -> Result<Option<u64>, Refusal> {
-        Ok(rows::account_no(rows, name)?)
+    /// Which of its accounts the program `name` of these rows may be signed in to, by a
+    /// name that is given once: it is another from when the program is changed, its
+    /// folder is emptied, or somebody comes to its terminal or leaves it. What its
+    /// person's vault has for it is not in that. None where there is no such program.
+    pub fn account(rows: &impl ScopedRead, name: &str) -> Result<Option<String>, Refusal> {
+        Ok(rows::account(rows, name)?)
     }
 
     /// Which folder a program keeps, and how full it is, as far as the service

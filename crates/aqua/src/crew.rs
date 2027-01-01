@@ -164,20 +164,17 @@ fn default_brain() -> Brain {
 }
 
 /// What `brain` is now, to tell by whether what thought before was the same: the
-/// reagent and its model, or the program and which of its accounts it may be signed in
-/// to (`Programs::account_no`), whichever of its models it takes. None where there is
-/// no such program.
+/// reagent and its model, or which of its accounts the program may be signed in to
+/// (`Programs::account`), whichever of its models it takes. None where there is no such
+/// program.
 pub(crate) fn thinks_with(
     rows: &impl ScopedRead,
     brain: &Brain,
 ) -> Result<Option<String>, Refusal> {
-    Ok(match brain {
-        Brain::Model(it) => Some(json(&(&it.reagent, &it.model))?),
-        Brain::Program(it) => match Programs::account_no(rows, &it.name)? {
-            Some(account) => Some(json(&(&it.name, account))?),
-            None => None,
-        },
-    })
+    match brain {
+        Brain::Model(it) => Ok(Some(json(&(&it.reagent, &it.model))?)),
+        Brain::Program(it) => Programs::account(rows, &it.name),
+    }
 }
 
 /// When `member` last answered with what it thinks with now.
