@@ -824,8 +824,8 @@ impl Homes {
         let row = |(at, it): (usize, &super::Enrolled)| HomeRow {
             home: it.home.as_str().to_owned(),
             name: it.name.clone(),
-            origin: it.routes.shown().as_str().to_owned(),
-            by_link: is_private_host(it.routes.shown().host()),
+            origin: it.is_told_at().as_str().to_owned(),
+            by_link: is_private_host(it.is_told_at().host()),
             state: (!self.unopened).then(|| self.state_of(at)),
             note: it.note.clone().or_else(|| {
                 let is_given_up = self.is_given_up(&it.home);
@@ -838,12 +838,17 @@ impl Homes {
         let going = |it: &Adding| {
             let at = it.home().and_then(|home| self.at(home));
             let enrolled = at.map(|at| &self.homes[at]);
+            let waits = matches!(it.told, Some(Note::Waits { .. }));
+            let origin = enrolled.filter(|_| waits).map(|it| it.is_told_at());
+            let origin = origin.filter(|at| it.home() != Some(at));
             Box::new(Going {
                 home: it.home().map(|home| home.as_str().to_owned()),
                 name: enrolled
                     .map(|it| it.name.clone())
                     .or_else(|| it.home().map(called)),
-                by_link: it.home().is_none_or(|it| is_private_host(it.host())),
+                by_link: (origin.as_ref().or(it.home()))
+                    .is_none_or(|it| is_private_host(it.host())),
+                origin: origin.map(|it| it.as_str().to_owned()),
                 invited: it.invited,
                 note: it.told.clone(),
             })

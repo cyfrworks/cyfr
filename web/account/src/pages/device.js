@@ -22,7 +22,9 @@
 //
 // Anybody can write a link here, with a key of their own in it, and whoever
 // follows it lets that key into their account. So the page says who alone is to
-// go on: whoever pressed *Sign in* in the app just now.
+// go on: whoever is signing in to the app there, which brought them. It names no
+// button, since several of the app's lead here, and nothing that brings others: an
+// invitation by a letter leads to the app, and the app here.
 //
 // What was signed is as good as the account's key to whoever sent the link. It
 // goes to the app by the browser alone: it stands in no text, no address and no
