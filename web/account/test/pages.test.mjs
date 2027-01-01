@@ -715,6 +715,33 @@ describe("/account/new", () => {
     }
   })
 
+  test("a page that waits for a code takes that of an attempt which another tab made since, and goes on from where that tab left one", async () => {
+    const net = world({policy: null})
+    const env = environment(await authenticator(identity.keys.passkey_1, null), net)
+    const begun = async (name) => {
+      const creation = await Creation.open(env)
+      const code = await creation.begin(name)
+      creation.savedCode()
+      env.clock.now++
+      return {creation, code}
+    }
+    const first = await begun("first")
+    const docs = []
+    for (const _each of ["first", "second"]) {
+      docs.push(documentFor("new"))
+      await createdRun(docs.at(-1), env)
+      assert.equal(docs.at(-1).getElementById("resume").hidden, false)
+    }
+    const second = await begun("second")
+    first.creation.rename("renamed")
+    for (const [doc, {code}, name] of [[docs[0], second, "second"], [docs[1], first, "renamed"]]) {
+      doc.getElementById("resume-code").value = code
+      await doc.getElementById("resume-continue").click()
+      assert.equal(doc.getElementById("done-name").textContent.split(" ")[0], `@${name}`)
+    }
+    assert.deepEqual([...net.handles.keys()], ["second", "renamed"])
+  })
+
   test("drops an attempt after 24 hours", async () => {
     const net = world()
     const storage = memoryStorage()
@@ -1839,6 +1866,28 @@ describe("a passkey removed elsewhere while a page holds it", () => {
     assert.deepEqual([shown(doc), at("ask-error").textContent], [["ask"], REMOVED])
     await at("open").click()
     assert.deepEqual(asked, ["any", "that one", "any"])
+  })
+
+  test("Publishing keys asks for another where the browser has the removed one no more, and keeps one that is only put away", async () => {
+    const net = world({policy: null})
+    const {env, passkey, code} = await accountWithPasskey(net)
+    const recovery = await Recovery.open(env, await here(env), code)
+    const doc = documentFor("publishing")
+    const at = (id) => doc.getElementById(id)
+    const asked = []
+    const assert_ = async (options) => {
+      asked.push(options.allow ? "that one" : "any")
+      if (asked.length === 3) await recovery.removeKey(identity.keys.passkey_1.kid)
+      if (options.allow) throw Object.assign(new Error("no"), {name: "NotAllowedError"})
+      return passkey.assert(options)
+    }
+    await publishingRun(doc, {...env, passkeys: {assert: assert_}, leaving: () => {}})
+    for (const says of ["The passkey was not used. Try again.", REMOVED]) {
+      await at("open").click()
+      assert.deepEqual([shown(doc), at("ask-error").textContent], [["ask"], says])
+    }
+    await at("open").click()
+    assert.deepEqual(asked, ["any", "that one", "that one", "any"])
   })
 
   test("a signature the registry refuses while the passkey is listed keeps it", async () => {

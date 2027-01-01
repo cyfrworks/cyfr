@@ -16,15 +16,15 @@
 // first can be ended.
 //
 // A passkey that something else removed meanwhile signs nothing more: the
-// registry refuses what it signed, the account's log says why, and the page
-// asks for a passkey again.
+// browser, where it is gone there too, or the registry refuses it, the
+// account's log says why, and the page asks for a passkey again.
 
 import {isLabel} from "../registry.js"
 import {Refusal, refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
 import {here, namedByPasskey, requestByPasskey, stillListed, toldApart} from "./common.js"
 import {shownTime} from "../local_time.js"
-import {$, attempt, copiesCode, keyRow, only, say, showRows, tell} from "../view.js"
+import {$, attempt, copiesCode, keyRow, only, refusedPasskey, say, showRows, tell} from "../view.js"
 
 /** What a person calls a namespace: an @name, or a publisher's domain. */
 const called = (namespace) => (namespace.includes(".") ? namespace : `@${namespace}`)
@@ -80,13 +80,12 @@ export class Keys {
 
   async ask(operation, body) {
     const {registry} = this.place
-    const bytes = await requestByPasskey(this.env, registry, this.session, operation, body)
     try {
-      return await registry.tokens(operation, bytes)
+      return await registry.tokens(operation, await requestByPasskey(this.env, registry, this.session, operation, body))
     } catch (error) {
       // The clocks differ, or the answer to the prompt was slow.
       if (error instanceof Refusal && error.reason === "expired") refuse("timed_out")
-      if (error instanceof Refusal && error.reason === "bad_signature") {
+      if (refusedPasskey(error) || error.reason === "bad_signature") {
         const removed = await stillListed(this.place, this.session).then(() => false, ({reason}) => reason === "unknown_passkey")
         if (removed) refuse("unknown_passkey")
       }

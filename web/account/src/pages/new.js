@@ -163,7 +163,7 @@ export class Creation {
     this.attempts.save(this.attempt)
   }
 
-  /** Continue the one of the attempts `kept` in this browser whose code the person typed. */
+  /** Continue the first of the attempts `kept` in this browser whose code the person typed. */
   async resume(kept, text) {
     const {identifier, key} = await readCode(text)
     const attempt = kept.find((one) => one.identifier === identifier) ?? refuse("other_code")
@@ -398,7 +398,8 @@ export async function run(doc, env) {
   const resume = $(doc, "resume-continue")
   resume.addEventListener("click", () =>
     attempt(doc, resume, "resume-error", async () => {
-      await creation.resume(kept, $(doc, "resume-code").value)
+      // As another tab left them by now, and then as they were: one that is finished there is kept no more.
+      await creation.resume([...creation.attempts.list(), ...kept], $(doc, "resume-code").value)
       $(doc, "resume-code").value = ""
       await proceed()
     })
