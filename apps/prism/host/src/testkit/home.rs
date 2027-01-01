@@ -424,6 +424,7 @@ impl FakeHome {
                     return_to: None,
                     purpose: sign_in::Purpose::LetIn {
                         kid: self.key.kid(),
+                        removed: false,
                     },
                 };
                 self.confirms = Some(request.clone());

@@ -19,8 +19,9 @@ const REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at"]
 // That a device is let in has no return: the answer goes to the app on that computer.
 const BY_PURPOSE = {sign_in: ["return"], confirm: ["return", "subject"], let_in: ["kid"]}
 // What a confirm request may carry: the confirmation's record, whose
-// digest is its subject, and its title.
-const OPTIONAL = {sign_in: [], confirm: ["record", "title"], let_in: []}
+// digest is its subject, and its title. And what one that lets a device in
+// says of one that was removed there, and of no other.
+const OPTIONAL = {sign_in: [], confirm: ["record", "title"], let_in: ["removed"]}
 const MAX_TITLE_BYTES = 255
 
 /**
@@ -38,6 +39,7 @@ export function readRequest(map) {
   check(map, "expires_at", isMs)
   if (map.purpose === "let_in") {
     check(map, "kid", isDigest)
+    if (Object.hasOwn(map, "removed")) check(map, "removed", (value) => value === true)
     return map
   }
   check(map, "return", (value) => isDirectoryUrl(value) && directoryOrigin(value).origin === map.audience)

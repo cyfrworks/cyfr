@@ -791,7 +791,7 @@ test("whoever comes back from signing for a publication is on the page of that e
   /** Comes back for the call `kept`, having left from `page`, into the application `app1`: the kernel, and what each first word to an application said of a page and an entry. */
   const back = async (kept: Json, page: string) => {
     const store = new FakeStore();
-    store.setItem("cyfr.page", page);
+    store.setItem("cyfr.page", JSON.stringify({ page }));
     store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { idem: "k1", session_id: SESSION, ...kept } }));
     store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
     const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
@@ -803,7 +803,7 @@ test("whoever comes back from signing for a publication is on the page of that e
   };
   const mine = await back(kept, "entries");
   assert.deepEqual(mine.told, ["entries", ENTRY]);
-  assert.equal([...mine.kernel.store.held].some(([key, value]) => key === "cyfr.page" && value !== "entries"), false, "the tab keeps the page alone");
+  assert.equal([...mine.kernel.store.held].some(([key, value]) => key === "cyfr.page" && value !== '{"page":"entries"}'), false, "the tab keeps the page alone");
   mine.kernel.end();
   // Asked for by another application, from another page, or a call that publishes nothing: the page is said, and no entry.
   for (const [other, page] of [[{ ...kept, from: "app2" }, "entries"], [{ ...kept, from: undefined }, "entries"], [kept, "settings.registries"], [{ ...kept, op: "entry.remove", args: { entry: "r:alice.weather" } }, "entries"]] as const) {
@@ -2039,7 +2039,9 @@ test("the application is taken down before the form for a secret is drawn, and i
     const kernel = await document_();
     kernel.home.greet();
     const app = application(kernel);
-    app.send({ t: "page", page: "settings.shares" });
+    // In a thread that is one's page it is that thread.
+    const place = state === "closed" ? { page: "thread", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" } : { page: "settings.shares" };
+    app.send({ t: "page", ...place });
     app.send({ t: "host", id: 1, act: "secret_form" });
     await until(() => hasSaid(kernel));
     assert.equal(kernel.form.querySelectorAll("h2")[0]?.textContent, "Add a credential");
@@ -2060,10 +2062,10 @@ test("the application is taken down before the form for a secret is drawn, and i
     }
     // The form is over: the application is loaded anew, and told the page its person was on in its first word alone.
     await until(() => !kernel.form.open && kernel.frames().length === 1);
-    assert.deepEqual([kernel.fetched().length, secret.value, kernel.store.getItem("cyfr.page")], [2, "", "settings.shares"]);
+    assert.deepEqual([kernel.fetched().length, secret.value, kernel.store.getItem("cyfr.page")], [2, "", JSON.stringify(place)]);
     const anew = application(kernel);
     await until(() => anew.messages.length >= 2);
-    assert.deepEqual(anew.messages.map(({ t, page }) => [t, page]), [["home", "settings.shares"], ["sys_state", undefined]]);
+    assert.deepEqual(anew.messages.map(({ t, page, thread }) => [t, page, thread]), [["home", place.page, place.thread], ["sys_state", undefined, undefined]]);
     kernel.end();
   }
 });
@@ -2644,7 +2646,7 @@ test("a tab with no room for what was written keeps nothing older in its place, 
   app.send({ t: "page", page: "files" });
   app.send({ t: "draft", draft: "newer" });
   await until(() => store.getItem("cyfr.draft") === null);
-  assert.equal(store.getItem("cyfr.page"), "files");
+  assert.equal(store.getItem("cyfr.page"), '{"page":"files"}');
   app.send({ t: "host", id: 1, act: "secret_form" });
   await until(() => kernel.form.open);
   for (const field of kernel.form.querySelectorAll("input")) {

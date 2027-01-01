@@ -307,6 +307,10 @@ pub enum Page {
         homes: Vec<HomeRow>,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
+        /// Its person asked to add one: it is no list, until they let go of
+        /// that.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        adds: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         adding: Option<Box<Going>>,
         /// A link to a home that was pressed elsewhere. The page that adds one has
@@ -452,13 +456,14 @@ impl Submit {
             Page::Homes {
                 homes,
                 account,
+                adds,
                 adding,
                 offered,
             } => {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
                 let act = fields.need("act", case)?;
-                let adds = adding.is_some() || offered.is_some();
+                let adds = *adds || adding.is_some() || offered.is_some();
                 let is_signed_in = account.is_some();
                 Ok(Self::Homes(homes_act(act, homes, is_signed_in, adds)?))
             }

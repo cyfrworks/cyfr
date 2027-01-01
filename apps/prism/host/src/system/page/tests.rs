@@ -47,6 +47,7 @@ fn a_change_of_the_homes() {
             shown: true,
         }],
         account: None,
+        adds: false,
         adding: None,
         offered: None,
     };

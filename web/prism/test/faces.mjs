@@ -100,7 +100,7 @@ await proof(async (keep) => {
   for (const [name, title] of [["Reviewer", "Check the sums"], ["Writer", "The letter to the landlord"], ["Scout", "Three quotes for the kitchen"]]) its[name] = await begins(name, title);
   assert.equal(new Set(Object.values(its)).size, 3);
   await page.waitFor(APP, "the threads with the crew", areDrawn, ".threads .thread-link", 3);
-  await areFine(".threads .thread-link", [its.Scout, its.Writer, its.Reviewer]);
+  await areFine(".threads .thread-link", ["aqua", its.Scout, its.Writer, its.Reviewer]);
   await areFine(".thread-head", [its.Scout]);
   step("whoever is chosen for a thread is seen as they are chosen, and has that same face in the list of threads and over their own");
 
@@ -121,7 +121,7 @@ await proof(async (keep) => {
   await page.resize(900, 640);
   await sleep(100);
   await areFine(".said", [its.Scout]);
-  await areFine(".threads .thread-link", [its.Scout, its.Writer, its.Reviewer]);
+  await areFine(".threads .thread-link", ["aqua", its.Scout, its.Writer, its.Reviewer]);
   await shoot("thread-small");
   await page.resize(400, 720);
   await sleep(100);

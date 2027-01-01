@@ -362,7 +362,8 @@ fn each_crate_is_built_of_what_was_reviewed() {
                  +Win32_System_Power +Win32_System_RemoteDesktop \
                  +Win32_System_Threading \
                  +Win32_System_TpmBaseServices +Win32_System_WinRT \
-                 +Win32_UI_WindowsAndMessaging +std",
+                 +Win32_UI_Input +Win32_UI_Input_KeyboardAndMouse \
+                 +Win32_UI_Shell +Win32_UI_WindowsAndMessaging +std",
             ],
         ),
         (

@@ -20,7 +20,7 @@ import { showOwn } from "./own.ts";
 import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
 import type { FormName, FromSurface, HomeFace, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
-import { type Pasted, goesOn, medal, menuOpen, more, moving, tile, trouble, yours } from "./yours.ts";
+import { type Pasted, goesOn, medal, menuOpen, more, moving, tiled, trouble, yours } from "./yours.ts";
 
 /** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
 const PRESENCE = "Your computer asks whether it is you. If you see no such window, close this one and sign again.";
@@ -67,6 +67,8 @@ interface Presented {
   token: string;
   /** What it shows, where it is a page: the same page told again keeps what was typed in it. */
   page?: string;
+  /** What the page says over which its person is asked for more (`aside`), as the host told it last. */
+  under?: string;
   /** What a page or a question stands in. */
   form?: FormDialog;
   /** The host has said that it takes an answer. It says so again where it held one back since. */
@@ -131,7 +133,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Puts the home that asks on the line above what it asks, which a page of no home has not: its tile, as the list has it, and beside that its name, its whole origin, and who is signed in. The tile says nothing: its letters are drawn, and are no words of the line. */
   function whose(line: HTMLElement, home: HomeFace | null): void {
     line.hidden = home === null;
-    line.replaceChildren(...(home ? [tile(home.name, home.origin, true), el("div", { class: "name" }, home.name), " ", el("div", { class: "origin" }, home.origin), " ", el("div", { class: "who" }, account(home.account.id, home.account.name))] : []));
+    line.replaceChildren(...(home ? [tiled(home.name, home.origin, true), el("div", { class: "name" }, home.name), " ", el("div", { class: "origin" }, home.origin), " ", el("div", { class: "who" }, account(home.account.id, home.account.name))] : []));
   }
 
   /** Whether the computer is asked, or the home is waited for, for the card that stands there: something moves over its answers meanwhile, and moves none of them. */
@@ -211,14 +213,18 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Asks its person for more before the page `mine` sends something, in that page's place. Where they keep it, `again` shows the page as it was: neither is the end of it. */
   function aside(mine: Presented, form: FormDialog, again: () => void, title: string, sentence: string, fields: HTMLElement[], submit: () => Submission, yes: string, no: string): void {
     // What the host tells again is shown again, though it is as it was.
-    const told = mine.page ?? "";
+    mine.under = mine.page ?? "";
     delete mine.page;
     void form.ask(title, sentence, fields, () => sends(mine, submit()), { sends: yes, closes: no }).then(({ state }) => {
       if (state !== "closed" || mine !== now) return;
-      mine.page = told;
+      mine.page = mine.under ?? "";
+      delete mine.under;
       again();
     });
   }
+
+  /** Whether the page that was told as `told` is the list of a person's CYFRs. */
+  const listed = (told: string | undefined) => !!told && (JSON.parse(told) as HostPage).page === "homes";
 
   /** What a page of the surface's own is drawn with. */
   const draws: Draws<Presented> = { guard, sends, goes, aside };
@@ -356,6 +362,13 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       held = () => void (pasted = yours(draws, mine, form, page, pasted, shut));
       return guard.arm();
     }
+    if (page.page === "homes" && now?.form?.open && listed(now.under) && !now.taken) {
+      // Its person is asked for more about one CYFR, and may be typing its name: that stands while any CYFR comes to stand otherwise. What they send goes by the page the host has now, and whoever goes back has the list as it was told last.
+      const [mine, form] = [holds(showing, now), now.form];
+      mine.under = told;
+      held = () => void (pasted = yours(draws, mine, form, page, pasted, shut));
+      return guard.arm();
+    }
     if (page.page === "form" && showing.home) {
       const { home } = showing;
       const [mine, forms] = begins(showing, (mine) => formsOf(mine, home, page.accounts), told);
@@ -416,6 +429,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
           moves(true);
           return asked.waits(PRESENCE);
         case "signed":
+          guard.answered();
           moves(true);
           return asked.waits(SIGNED);
         case "leaves":

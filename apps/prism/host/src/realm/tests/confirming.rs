@@ -167,7 +167,10 @@ fn a_home_that_asks_for_something_else_has_no_page_opened() {
             challenge: [7; 32],
             expires_at: app.now().wall + 1,
             return_to: None,
-            purpose: Purpose::LetIn { kid },
+            purpose: Purpose::LetIn {
+                kid,
+                removed: false,
+            },
         };
         let said = prima::device::wire::FromHome::LetInRequest(Box::new(request));
         prima::json::write(&said.to_json())

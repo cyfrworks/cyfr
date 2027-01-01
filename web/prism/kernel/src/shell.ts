@@ -22,7 +22,7 @@ import { AT_WORK, type Outcome, copied } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { account } from "../../shared/src/names.ts";
-import { type Fault, type FromHost, PAGES, type Page, type Refused, isObject } from "./wire/port.ts";
+import { type Fault, type FromHost, type Place, type Refused, isObject, isPlace } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
 type Answered = Posted & { status: number; headers: { get(name: string): string | null } };
@@ -158,10 +158,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; focus(): void; spoke(): boolean; unmount(): void } | undefined;
   /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
   let taken = false;
-  /** The page of the application its person is on, as the application last said it: the application that is loaded next opens there. */
-  let place = ((): Page | undefined => {
+  /** Where in the application its person is, as the application last said it: the application that is loaded next opens there. */
+  let place = ((): Place | undefined => {
     try {
-      return PAGES.find((name) => name === browser.store.getItem(PAGE));
+      const held: unknown = JSON.parse(browser.store.getItem(PAGE) ?? "null");
+      return isObject(held) && isPlace(held) ? (held as Place) : undefined;
     } catch {
       return undefined;
     }
@@ -541,11 +542,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (!asking.dialog && (document.activeElement ?? document.body) === document.body) shown?.focus();
   }
 
-  /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
-  function keep(said: Page): void {
+  /** Holds where its person is, in the tab too: it is where they come back to from the account's pages. */
+  function keep(said: Place): void {
     [place, published] = [said, undefined];
     try {
-      browser.store.setItem(PAGE, said);
+      browser.store.setItem(PAGE, JSON.stringify(said));
     } catch {}
   }
 
@@ -598,7 +599,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     bridge.enable();
     assets.connected(true);
     // Its home is the first thing it hears, with what the kernel held for it, and how many cards wait: those that were set aside are among them.
-    shown.tell({ ...home(), bar: true, ...(draft ? { draft } : {}), ...(place ? { page: place } : {}), ...(place === "entries" && published?.from === wanted ? { entry: published.entry } : {}) });
+    shown.tell({ ...home(), bar: true, ...(draft ? { draft } : {}), ...place, ...(place?.page === "entries" && published?.from === wanted ? { entry: published.entry } : {}) });
     shown.tell({ t: "sys_state", open: false, waiting: layer.waiting });
     hand();
   }

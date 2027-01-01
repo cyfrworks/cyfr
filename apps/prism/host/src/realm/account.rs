@@ -132,7 +132,7 @@ impl Homes {
             Some(back) => self.unasked(&back, now, &mut acts),
             None => {
                 if let Some(link) = link.filter(|it| leads_to_a_home(it)) {
-                    self.offers(link, now, &mut acts);
+                    self.was_pressed(link, now, &mut acts);
                 }
             }
         }
@@ -348,7 +348,7 @@ impl Homes {
                 let done = self.sign_in.returned(&back, now.wall);
                 self.signed(done, now, &mut acts);
             }
-            None if leads_to_a_home(link) => self.offers(link, now, &mut acts),
+            None if leads_to_a_home(link) => self.was_pressed(link, now, &mut acts),
             None => {}
         }
         self.tell(&mut acts);
