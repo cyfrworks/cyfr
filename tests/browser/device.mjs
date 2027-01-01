@@ -261,6 +261,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
         break;
       case "ways":
         ways = { addresses: m.addresses, link: m.link ?? null };
+        send({ type: "has_ways", at: m.at });
         break;
       case "refused":
         refused = m.error;
