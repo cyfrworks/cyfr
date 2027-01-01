@@ -418,6 +418,7 @@ test("each step of a sign-in says what to do and sends what the host takes of it
     assert.doesNotMatch(said, /The page is in your browser/);
     assert.deepEqual([keys, calls], [["Cancel"], of("signing_in").get("cancel")]);
   }
+  assert.match((await step({ step: "failed", why: "account_newer" }, "Close"))[0], /This app has to be updated before this account can be used here\./);
   assert.match((await step({ step: "failed", why: "held_up" }, "Close"))[0], /did not take this computer in within the time, though you did your part\. Try again in a while\./);
   const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);
