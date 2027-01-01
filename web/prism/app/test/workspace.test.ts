@@ -1591,7 +1591,7 @@ test("a thread that was read is shown as it was by a page that opens it out of r
   // Let in no more, there is no page at all, and none is opened. Out of reach after that, what was read before is not shown either.
   at.home("signed_out");
   assert.deepEqual([at.body.classed("said"), (at.body.classed("page")[0] as Page).children], [[], []]);
-  at.home("live", { epoch: 3 });
+  at.home("live");
   await at.turns();
   await open("Move the blog");
   at.home("lost");

@@ -9,12 +9,13 @@ use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal};
 
-use crate::ops::crew::{Brain, Member, Model, Release, Whole};
+use crate::ops::crew::{Avatar, Brain, Member, Model, Release, Whole};
 use crate::ops::{CrewSetAnswer, CrewSetArgs};
-use crate::seed::Shipped;
+use crate::seed::{Faces, Shipped};
 use crate::tables::{
-    ADD_CREW, ADD_REVISION, CREW, CREW_AT, CREW_HEAD, CREW_ONE, CREW_SHIPPED, CrewRow, HeadRow,
-    LAST_REVISION, LISTED, Pinned, RevisionRow, SET_CREW, integer, json, maybe,
+    ADD_CREW, ADD_FACED_REVISION, ADD_REVISION, CREW, CREW_AT, CREW_HEAD, CREW_ONE, CREW_SHIPPED,
+    CrewRow, FACE_AT, FaceRow, HeadRow, LAST_REVISION, LISTED, Pinned, RevisionRow, SET_CREW,
+    integer, json, maybe,
 };
 
 /// The name of a person's Aqua itself among their crew.
@@ -139,6 +140,16 @@ const TOO_MANY: Refusal = Refusal::new(
     Reason::new("crew_full"),
     "Your crew is as large as one may be.",
 );
+const OWN_FACE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("crew_face_not_chosen"),
+    "Your Aqua has its own face, and the rules have none.",
+);
+const NO_SUCH_FACE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("crew_face_unknown"),
+    "That face names a part or a colour this CYFR does not have.",
+);
 const UNREADABLE: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("crew_unreadable"),
@@ -169,6 +180,7 @@ struct Content<'a> {
     own: bool,
     tools: Option<&'a [String]>,
     brain: Option<&'a Brain>,
+    avatar: Option<&'a Avatar>,
 }
 
 impl<'a> Content<'a> {
@@ -179,6 +191,7 @@ impl<'a> Content<'a> {
             own: false,
             tools: None,
             brain: None,
+            avatar: None,
         }
     }
 
@@ -186,12 +199,22 @@ impl<'a> Content<'a> {
     fn digest(&self) -> Result<Digest, Refusal> {
         let brain = self.brain.map(serde_json::to_value).transpose();
         let brain = brain.map_err(|_| UNREADABLE)?;
-        let all = if self.own {
-            serde_json::json!([self.text, self.tools, brain, "own"])
-        } else {
-            serde_json::json!([self.text, self.tools, brain])
-        };
-        Ok(Digest::of(all.to_string().as_bytes()))
+        let mut all = vec![
+            serde_json::json!(self.text),
+            serde_json::json!(self.tools),
+            serde_json::json!(brain),
+        ];
+        if self.own {
+            all.push(serde_json::json!("own"));
+        }
+        // One without a face of its own is what it was before there were any.
+        if let Some(avatar) = self.avatar {
+            let avatar = serde_json::to_value(avatar).map_err(|_| UNREADABLE)?;
+            all.push(serde_json::json!({ "avatar": avatar }));
+        }
+        Ok(Digest::of(
+            serde_json::Value::Array(all).to_string().as_bytes(),
+        ))
     }
 }
 
@@ -284,22 +307,122 @@ fn said_brain(row: &CrewRow) -> Result<Option<Brain>, Refusal> {
     brain.transpose().map_err(|_| UNREADABLE)
 }
 
+/// The face its person chose for it, if they chose one. Only a member has
+/// one, and it is read for whoever is shown them: who answers a turn goes
+/// without.
+fn said_avatar(rows: &impl ScopedRead, row: &CrewRow) -> Result<Option<Avatar>, Refusal> {
+    if row.kind != "member" {
+        return Ok(None);
+    }
+    let of = [
+        ("name", Value::Text(&row.name)),
+        ("revision", integer(row.revision)),
+    ];
+    let face: Option<FaceRow> = rows.one(FACE_AT, of)?;
+    let avatar = face.and_then(|FaceRow(avatar)| avatar);
+    let avatar = avatar.as_deref().map(serde_json::from_str);
+    avatar.transpose().map_err(|_| UNREADABLE)
+}
+
+/// Holds what is changed of a face to what this release ships, and answers
+/// the face as it is kept: what it wears in the order of the set's slots. A
+/// name that stands as it `stood` is kept whatever it is: what a later
+/// release has no more is not drawn, stops no other change, and is taken off
+/// by leaving it out. What is new is one of the set's, and no slot is filled
+/// twice.
+fn judged(
+    avatar: &Avatar,
+    stood: Option<&Avatar>,
+    faces: Option<&Faces>,
+) -> Result<Avatar, Refusal> {
+    let has = |now: &Option<String>, of: fn(&Faces, &str) -> bool| {
+        faces.is_some_and(|faces| now.as_deref().is_some_and(|name| of(faces, name)))
+    };
+    let palette = avatar.palette.is_none()
+        || stood.is_some_and(|stood| stood.palette == avatar.palette)
+        || has(&avatar.palette, Faces::has_palette);
+    let glow = avatar.glow.is_none()
+        || stood.is_some_and(|stood| stood.glow == avatar.glow)
+        || has(&avatar.glow, Faces::has_glow);
+    let mut worn = avatar.worn.clone().unwrap_or_default();
+    let before = stood.and_then(|it| it.worn.as_deref()).unwrap_or_default();
+    let is_of_the_set = worn.iter().enumerate().all(|(at, it)| {
+        let once = worn[..at].iter().all(|other| other.slot != it.slot);
+        let stood = before.iter().find(|other| other.slot == it.slot);
+        let stood = stood.filter(|stood| stood.part == it.part);
+        let part = stood.is_some() || faces.is_some_and(|faces| faces.has_part(&it.slot, &it.part));
+        let main = it.main.is_none()
+            || stood.is_some_and(|stood| stood.main == it.main)
+            || has(&it.main, Faces::has_swatch);
+        let accent = it.accent.is_none()
+            || stood.is_some_and(|stood| stood.accent == it.accent)
+            || has(&it.accent, Faces::has_swatch);
+        once && part && main && accent
+    });
+    if !(palette && glow && is_of_the_set) {
+        return Err(NO_SUCH_FACE);
+    }
+    // The same face is the same revision, in whichever order it was sent.
+    let place = |slot: &str| faces.map_or(0, |faces| faces.place(slot));
+    worn.sort_by(|one, other| {
+        (place(&one.slot), &one.slot).cmp(&(place(&other.slot), &other.slot))
+    });
+    Ok(Avatar {
+        worn: avatar.worn.as_ref().map(|_| worn),
+        ..avatar.clone()
+    })
+}
+
 /// The digest of what the row says, of one that came with `brought`, if it
 /// came with anything. `content` is of what it said as it was written.
 fn says(row: &CrewRow, brought: Option<&Brought>) -> Result<Digest, Refusal> {
     let (tools, brain) = (said_tools(row)?, said_brain(row)?);
     let own = brought.map(|it| has_own_text(row, it)).transpose()?;
+    // Only the soul and the rules come with anything, and neither has a face.
     let content = Content {
         text: &row.text,
         own: own.unwrap_or(false),
         tools: tools.as_deref(),
         brain: brain.as_ref(),
+        avatar: None,
     };
     content.digest()
 }
 
+/// The digest of what a member's row says, their face with it. A row that
+/// says what its revision was written as without one has none, and is asked
+/// for none.
+fn says_whole(rows: &impl ScopedRead, row: &CrewRow) -> Result<Digest, Refusal> {
+    let (tools, brain) = (said_tools(row)?, said_brain(row)?);
+    let faced = |avatar: Option<&Avatar>| {
+        let content = Content {
+            text: &row.text,
+            own: false,
+            tools: tools.as_deref(),
+            brain: brain.as_ref(),
+            avatar,
+        };
+        content.digest()
+    };
+    let bare = faced(None)?;
+    if bare.to_string() == row.content {
+        return Ok(bare);
+    }
+    faced(said_avatar(rows, row)?.as_ref())
+}
+
+/// One of the crew as its person is shown them, their face with it.
+fn shown(rows: &impl ScopedRead, row: &CrewRow) -> Result<Member, Refusal> {
+    Ok(Member {
+        avatar: said_avatar(rows, row)?,
+        ..member(row)?
+    })
+}
+
+/// One of the crew as they answer: what they are told, may use and think with.
 fn member(row: &CrewRow) -> Result<Member, Refusal> {
     Ok(Member {
+        avatar: None,
         brain: said_brain(row)?.unwrap_or_else(default_brain),
         name: row.name.clone(),
         retired: row.retired,
@@ -328,6 +451,7 @@ impl Crew {
 /// A person's Aqua as it is before anything was written of it.
 fn unwritten() -> Member {
     Member {
+        avatar: None,
         brain: default_brain(),
         name: SOUL.to_owned(),
         retired: false,
@@ -381,6 +505,7 @@ fn has_own_text(row: &CrewRow, brought: &Brought) -> Result<bool, Refusal> {
         own: true,
         tools: tools.as_deref(),
         brain: brain.as_ref(),
+        avatar: None,
     };
     Ok(row.text != brought.text || row.content == kept.digest()?.to_string())
 }
@@ -434,6 +559,7 @@ fn revise(
     rows.signal(LISTED.within(rows.scope()));
     let tools = content.tools.map(json).transpose()?;
     let brain = content.brain.map(json).transpose()?;
+    let avatar = content.avatar.map(json).transpose()?;
     let row = [
         ("name", Value::Text(name)),
         ("revision", integer(revision)),
@@ -443,7 +569,17 @@ fn revise(
         ("content", Value::Text(&digest)),
         ("at", integer(at.0)),
     ];
-    rows.run(ADD_REVISION, row)?;
+    match avatar.as_deref() {
+        Some(avatar) => {
+            let [name, revision, text, tools, brain, content, at] = row;
+            let face = ("avatar", Value::Text(avatar));
+            let faced = [name, revision, text, tools, brain, face, content, at];
+            rows.run(ADD_FACED_REVISION, faced)?;
+        }
+        None => {
+            rows.run(ADD_REVISION, row)?;
+        }
+    }
     Ok(revision)
 }
 
@@ -548,7 +684,7 @@ impl Crew {
         let more = members.len() > room;
         members.truncate(room);
         for row in &members {
-            listed.push(member(row)?);
+            listed.push(shown(rows, row)?);
         }
         let next = listed.last().filter(|_| more).map(|last| last.name.clone());
         Ok((listed, next))
@@ -557,10 +693,12 @@ impl Crew {
     /// Adds one to the crew, or replaces the whole of one: each change is a
     /// revision of its own. What `args` leaves out is chosen by nobody, and is
     /// as the release has it.
-    /// `used` says of an entry which version of it is in use.
+    /// `used` says of an entry which version of it is in use, and `faces` what
+    /// this release has a face chosen from.
     pub fn set(
         rows: &AthanorTx<'_, '_>,
         args: &CrewSetArgs,
+        faces: Option<&Faces>,
         used: impl FnOnce(&EntryRef) -> Result<Option<Digest>, Refusal>,
     ) -> Result<CrewSetAnswer, Refusal> {
         let name = args.name.as_str();
@@ -573,6 +711,9 @@ impl Crew {
         }
         if name == SOUL && retired {
             return Err(NOT_RETIRED);
+        }
+        if args.avatar.is_some() && (name == SOUL || name == RULES) {
+            return Err(OWN_FACE);
         }
         let reagent = match &args.brain {
             Some(Brain::Model(it)) => Some(EntryRef::parse(&it.reagent).map_err(|_| BAD_BRAIN)?),
@@ -594,6 +735,15 @@ impl Crew {
         {
             return Ok(CrewSetAnswer::Changed { revision: at });
         }
+        // What is changed of a face is judged, beside what it was.
+        let stood = match (&args.avatar, &stands) {
+            (Some(_), Some(row)) => said_avatar(rows, row)?,
+            _ => None,
+        };
+        let avatar = args.avatar.as_ref();
+        let avatar = avatar
+            .map(|it| judged(it, stood.as_ref(), faces))
+            .transpose()?;
         let release = brought(rows, name, stands.as_ref())?;
         let is_new = stands.is_none() && release.is_none();
         if is_new && after(rows, "member", "", MOST)?.len() as u64 >= MOST {
@@ -613,10 +763,15 @@ impl Crew {
             own: args.text.is_some() && comes.is_some(),
             tools: args.tools.as_deref(),
             brain: args.brain.as_ref(),
+            avatar: avatar.as_ref(),
         };
         // To say what is so already makes no revision of it.
         let digest = content.digest()?;
         let is_as_it_is = match (&stands, &release) {
+            // A member is all its revision's digest is of, its face with it.
+            (Some(row), _) if row.kind == "member" => {
+                row.retired == retired && says_whole(rows, row)? == digest
+            }
             (Some(row), _) => row.retired == retired && says(row, release.as_ref())? == digest,
             (None, Some(release)) => digest == Content::told(&release.text).digest()?,
             (None, None) => false,
@@ -664,6 +819,7 @@ impl Crew {
                 return Err(NO_MEMBER);
             }
             return Ok(Whole {
+                avatar: None,
                 brain: None,
                 name: name.to_owned(),
                 offered: false,
@@ -675,6 +831,7 @@ impl Crew {
             });
         };
         Ok(Whole {
+            avatar: said_avatar(rows, &row)?,
             brain: said_brain(&row)?,
             name: row.name.clone(),
             offered: row.offered.is_some(),
@@ -730,6 +887,7 @@ impl Crew {
                     own: false,
                     tools: tools.as_deref(),
                     brain: brain.as_ref(),
+                    avatar: None,
                 };
                 brings(&content, row.retired, there)?;
             }

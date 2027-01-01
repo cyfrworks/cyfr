@@ -481,19 +481,22 @@ impl App {
         self.done(acts);
     }
 
-    /// The home `name` lets the device in no more, and says so again as it says
-    /// hello once more.
     fn is_put_out_by(&mut self, name: &str) {
-        let home = origin(name);
+        self.is_put_out(&origin(name));
+    }
+
+    /// The home lets the device in no more, and says so again as it says hello
+    /// once more.
+    fn is_put_out(&mut self, home: &Home) {
         self.doors.get_mut(home.as_str()).unwrap().lets = Lets::Nobody;
         for close in [Close::StandingEnded, Close::Unproven] {
-            let at = self.homes.at(&home).unwrap();
+            let at = self.homes.at(home).unwrap();
             let socket = self.homes.homes[at].socket(Line::Device);
             let why = Closed {
                 code: close.code(),
                 reason: String::new(),
             };
-            let acts = self.homes.closed(&home, socket, Some(&why), self.now());
+            let acts = self.homes.closed(home, socket, Some(&why), self.now());
             self.done(acts);
         }
     }
@@ -920,6 +923,7 @@ fn a_draft_is_let_go_of_as_the_home_lets_nobody_in() {
     let mut app = App::live();
     app.app(&json!({"t": "draft", "draft": "half a"}));
     let (home, now) = (origin("alice"), app.now());
+    app.doors.get_mut(home.as_str()).unwrap().lets = Lets::Nobody;
     let at = app.homes.at(&home).unwrap();
     let socket = app.homes.homes[at].socket(Line::Device);
     let why = Closed {

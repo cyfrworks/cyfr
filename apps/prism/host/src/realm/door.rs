@@ -133,9 +133,15 @@ impl Homes {
                     if door.is_of_one_way() && enrolled.routes.has_more() {
                         continue;
                     }
+                    // It lets the device in: its session is on its way.
+                    let is_in = matches!(door, Door::Admitted(_));
+                    if is_in && enrolled.sync.state() == State::SignedOut {
+                        acts.extend(self.with(home, now, |sync| sync.stop(State::Lost)));
+                    }
+                    // It has answered, and lets nobody in for now.
                     if matches!(
                         door,
-                        Door::NoHome | Door::OtherDirectory | Door::Refused { .. }
+                        Door::NoHome | Door::OtherDirectory | Door::Refused { .. } | Door::Waits(_)
                     ) {
                         self.ends(home, State::SignedOut, now, acts);
                     }

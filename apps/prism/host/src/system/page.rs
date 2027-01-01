@@ -154,6 +154,9 @@ pub struct Going {
     /// As in a home's row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_link: bool,
+    /// Whether an invitation goes with what was given.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub invited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
 }

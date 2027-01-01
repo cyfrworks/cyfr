@@ -10,6 +10,8 @@ import { type Handed, type Home, isBrowsed, type Page as PageName, type Transpor
 import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
+import { dressed, forgetsFaces } from "./faces.ts";
+import { forgetsSource } from "./source.ts";
 import { files } from "./files.ts";
 import { aquaFace } from "../../shared/src/aqua.ts";
 import { type SymbolName, symbol } from "./icons.ts";
@@ -120,8 +122,8 @@ export function workspace(transport: Transport): void {
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       heldUp.textContent = HELD_UP[home.state] ?? "";
       // What was read is shown no more once the home began again, or lets this computer in no more: then nothing that was written is either.
-      if (restarted || home.state === "signed_out") forgets(kernel);
       if (home.state === "signed_out") putOut();
+      if (restarted || home.state === "signed_out") forgets(kernel);
       appearance.reach(live, restarted);
       // What its person sent and is not said yet goes now, or waits and says so.
       drafts.reach(live, restarted);
@@ -132,6 +134,8 @@ export function workspace(transport: Transport): void {
       // While it was out of reach anything may have become another: whoever answers, and how a thread stands.
       if (!live && wasLive) threads.lost();
       if (live && !wasLive && people.me) threads.back();
+      // What the crew wears may have been chosen elsewhere meanwhile.
+      if (live && (!wasLive || restarted) && people.me) void dressed(kernel).catch(() => {});
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
@@ -438,6 +442,7 @@ export function workspace(transport: Transport): void {
    */
   function putOut(): void {
     drafts.forget();
+    forgetsFaces();
     handed = undefined;
     if (isOut) return;
     isOut = true;
@@ -445,6 +450,8 @@ export function workspace(transport: Transport): void {
     for (const part of pressable) part.inert = true;
     drawer(false);
     shown?.end?.();
+    // A page that is left keeps what was typed of a source: not here.
+    forgetsSource(kernel);
     shown = threadShown = threadHere = undefined;
     trouble.textContent = "";
     main.replaceChildren();
@@ -484,6 +491,8 @@ export function workspace(transport: Transport): void {
     if (isOut && !live) return;
     letIn(first);
     threads.follow();
+    // What each of the crew wears is read once: until then, and where that fails, a face is by its name.
+    void dressed(kernel).catch(() => {});
     void people.refresh();
   }
 

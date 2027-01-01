@@ -362,22 +362,31 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     for (const { dialog, whose: line } of [layer, forms]) dialog.style.scrollPaddingTop = `${(line.offsetHeight || 0) + FOCUS_PX}px`;
   }
 
+  /** The account of the session there is, once its home said it. */
+  let whoseSession: { session: typeof session; account: string } | undefined;
   /**
-   * Asks the home who is signed in. Only the newest asking of the session
-   * there is counts. Where the home did not say, or does not know their name
-   * yet, as of somebody who has only just come in, it is asked again in a
-   * while: sooner at first.
+   * Asks the home who is signed in: whose the session is, until it has said,
+   * and the name they hold. Only the newest asking of the session there is
+   * counts. Where the home did not say, or does not know their name yet, as
+   * of somebody who has only just come in, it is asked again in a while:
+   * sooner at first.
    */
   async function who(): Promise<void> {
     const [mine, began] = [++reading, session];
     browser.clock.cancel(again);
     if (stands === undefined) whose(READING);
-    const me = await confirmations.call("athanor.get", {});
+    // Whose it is, is said by their account, as every host of theirs says it: the home tells that to its host alone, and once a session is enough.
+    const isTold = whoseSession?.session === began;
+    const [me, said] = await Promise.all([confirmations.call("athanor.get", {}), isTold ? undefined : confirmations.call("session.whose", {})]);
     if (mine !== reading || began !== session) return;
-    const { person, name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
+    const told = said !== undefined && "ok" in said && isObject(said.ok) && isObject(said.ok.whose) ? said.ok.whose.account : undefined;
+    if (typeof told === "string") whoseSession = { session: began, account: told };
+    // The account is the session's to say, and the name alone is the other answer's: without that one the name is not known yet.
+    const own = whoseSession?.session === began ? whoseSession.account : undefined;
+    const { name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
     const isNamed = typeof name === "string";
-    whose(typeof person === "string" ? { account: `${account(person, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` } : UNSAID);
-    if (typeof person === "string" && (isNamed || isRead === true)) return void (soon = 0);
+    whose(own === undefined ? UNSAID : { account: `${account(own, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` });
+    if (own !== undefined && (isNamed || isRead === true)) return void (soon = 0);
     again = browser.clock.after(SOON_MS[soon++] ?? AGAIN_MS, () => void who());
   }
 

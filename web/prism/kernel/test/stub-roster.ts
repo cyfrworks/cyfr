@@ -97,6 +97,8 @@ export function reads(op: string, args: Json): Json | undefined {
       return { waiting: { devices: [] } };
     case "system.answers":
       return { answers: { answers: [], more: false } };
+    case "session.whose":
+      return { whose: { account: "per_0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0ea11ce001" } };
     case "crew.list":
       return { crew: { members: [{ name: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
     case "crew.inspect":

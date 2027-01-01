@@ -48,6 +48,7 @@ test("the application may name exactly what the catalog does not keep to the ker
       "session.revoke",
       "session.revoke_others",
       "session.unlock",
+      "session.whose",
       "share.audience",
       "share.create",
       "system.answers",
@@ -62,7 +63,7 @@ test("the application may name exactly what the catalog does not keep to the ker
       "vault.put",
     ],
   );
-  assert.equal(names.length, 159);
+  assert.equal(names.length, 160);
   for (const { name, stream, kernelOnly, http } of names) {
     assert.equal(stream ? may("streams", name) : may("operations", name), !kernelOnly, name);
     // Of those the application may name, the ones that no socket carries.

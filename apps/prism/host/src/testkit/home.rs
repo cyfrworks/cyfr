@@ -31,7 +31,7 @@ use crate::curves::Curves;
 use crate::keys::PublicKey;
 use crate::outside::Now;
 use crate::realm::{Act, Homes};
-use crate::transport::{Line, Net};
+use crate::transport::{Line, Net, Unmet};
 use crate::whose::{Met, Shown};
 use crate::wire::Text;
 
@@ -98,6 +98,9 @@ pub struct FakeHome {
     pub heard: Vec<String>,
     /// The directory its page names, or none where nobody answers there.
     pub names: Option<Result<Address, Unnamed>>,
+    /// Whether nobody is met there, and why, where the network knows that.
+    pub is_away: bool,
+    pub unmet: Option<Unmet>,
     /// All that was said to it, as it came.
     pub texts: Vec<String>,
 }
@@ -180,6 +183,8 @@ impl FakeHome {
             open: Vec::new(),
             heard: Vec::new(),
             names: Some(Ok(super::directory())),
+            is_away: false,
+            unmet: None,
             texts: Vec::new(),
         }
     }
@@ -360,12 +365,10 @@ impl FakeHome {
                     }
                     Lets::Wait => vec![FromHome::Waits("Let it in under Security.".to_owned())],
                     Lets::Nobody => refuses(Class::Forbidden, "This CYFR lets nobody in."),
-                    Lets::Later => {
-                        let says = "Your account could not be read just now.";
-                        refuses(Class::Unavailable, says)
-                    }
+                    Lets::Later => vec![self.cannot_now()],
                 }
             }
+            FromDevice::Renew { .. } if self.lets == Lets::Later => vec![self.cannot_now()],
             FromDevice::Renew { client_id, .. } => {
                 // It asks for the key that the name is of, whoever says it.
                 let is_its = |key: &&PublicKey| client_of(key) == client_id;
@@ -407,6 +410,14 @@ impl FakeHome {
             }
         };
         said.iter().map(written).collect()
+    }
+
+    /// Its word for a device that it lets in another time.
+    fn cannot_now(&self) -> FromHome {
+        FromHome::Refused {
+            class: Class::Unavailable,
+            message: "Your account could not be read just now.".to_owned(),
+        }
     }
 
     fn called(&mut self, intent: &Intent) -> Value {
@@ -505,6 +516,17 @@ pub fn at_the_doors(
         }
         let door = door_of(doors, &home).expect("a home there is");
         next.extend(match net {
+            Net::Look | Net::Dial(_) if door.is_away => {
+                let socket = match net {
+                    Net::Dial(socket) => Some(socket),
+                    _ => None,
+                };
+                match (door.unmet, socket) {
+                    (Some(why), _) => homes.unmet(&home, socket, why, now),
+                    (None, Some(socket)) => homes.closed(&home, socket, None, now),
+                    (None, None) => homes.looked(&home, None, now),
+                }
+            }
             Net::Look => homes.looked(&home, door.names.clone(), now),
             Net::Dial(socket) if socket.line == Line::Device => {
                 homes.opened(&home, socket, door.met(now.wall), now)
