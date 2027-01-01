@@ -31,11 +31,12 @@ function Reader($file, $for) { $r = Start-Process pwsh "-NoProfile -Command `$f=
 function How { "changed: $((Get-FileHash "$in\prism.exe").Hash -ne $was); closed: $(Get-Content "$env:USERPROFILE\closed" -ErrorAction Ignore); app runs: $(@(Get-Process prism -ErrorAction Ignore).Count)" }
 function Silent($a) { $w = [Diagnostics.Stopwatch]::StartNew(); $r = Start-Process $t "$a /D=$in" -PassThru; $r.WaitForExit(60000) | Out-Null; "  $a ends with {0} after {1:n1} s; $(How)" -f $r.ExitCode, $w.Elapsed.TotalSeconds }
 function Box($r) { for ($i = 0; $i -lt 200; $i++) { $b = [Win]::Box($r.Id); if ($b -ne [IntPtr]::Zero) { return $b }; Start-Sleep -Milliseconds 200 }; [IntPtr]::Zero }
-"1 nothing is open"; Lay; Silent "/S"
-"2 the app and its cyfr-dial run"; Lay; App | Out-Null; $d = Dial; Silent "/S"; "  dial ended: $($d.HasExited)"
-foreach ($f in "prism.exe", "cyfr-dial.licences.txt", "uninstall.exe") { "3 $f is read for 4 s more, and the app runs"; Lay; App | Out-Null; $r = Reader $f 7; Silent "/S"; "  reader lives: $(-not $r.HasExited)"; $r.Kill() }
-"4 the app is read and never let go, while it runs"; Lay; App | Out-Null; $r = Reader "prism.exe" 600; Silent "/S"; "  reader lives: $(-not $r.HasExited)"; $r.Kill()
-"5 the same as the app's own update"; Lay; $r = Reader "prism.exe" 600; $w = [Diagnostics.Stopwatch]::StartNew(); $u = Start-Process $t "/P /UPDATE /D=$in" -PassThru; $b = Box $u; "  after {0:n1} s: {1}" -f $w.Elapsed.TotalSeconds, [Win]::Says($b); Picture "update"; [Win]::Press($b, 2); $u.WaitForExit(8000) | Out-Null; Start-Sleep 2; "  Cancel: gone: $($u.HasExited), ends with $($u.ExitCode); $(How); reader lives: $(-not $r.HasExited)"; $r.Kill()
-"6 by hand while the app runs: Cancel, then OK"; Lay; $a = App; $u = Start-Process $t "/D=$in" -PassThru; Start-Sleep 4; $b = [Win]::Ask($u.Id); "  $([Win]::Says($b))"; Picture "asks"; [Win]::Press($b, 2); $u.WaitForExit(8000) | Out-Null; "  Cancel: gone: $($u.HasExited), ends with $($u.ExitCode); $(How); the same app: $((Get-Process prism).Id -eq $a)"
-$u = Start-Process $t "/D=$in" -PassThru; Start-Sleep 4; [Win]::Press([Win]::Ask($u.Id), 1); Start-Sleep 5; "  OK: $(How)"; if (-not $u.HasExited) { $u.Kill() }
-foreach ($way in "/S _?=$in", "/S") { "7 removed by uninstall.exe $way, while the app runs and is read for 4 s more"; Lay; Silent "/S"; App | Out-Null; $r = Reader "prism.exe" 7; $u = Start-Process "$in\uninstall.exe" $way -PassThru; $u.WaitForExit(60000) | Out-Null; Start-Sleep 9; "  ends with $($u.ExitCode); left: $((Get-ChildItem $in).Name); reader lives: $(-not $r.HasExited)"; $r.Kill() }
+Set-Content reader.cs 'class R { static void Main(string[] a) { System.IO.File.Open(a[0], System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.Read); System.Threading.Thread.Sleep(600000); } }'
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /out:reader.exe reader.cs
+"its name is '$((Get-Item reader.exe).VersionInfo.FileDescription)'"
+function Mark { Set-ItemProperty "$in\prism.exe" IsReadOnly $true; Set-ItemProperty "$in\cyfr-dial.exe" IsReadOnly $true }
+"8 read-only, nothing open"; Lay; Mark; Silent "/S"
+"8 read-only, the app and its cyfr-dial run"; Lay; Mark; App | Out-Null; $d = Dial; Silent "/S"; "  dial ended: $($d.HasExited)"
+"8 read-only, and read for 4 s more"; Lay; Mark; $r = Reader "prism.exe" 7; Silent "/S"; "  reader lives: $(-not $r.HasExited)"; $r.Kill()
+"8 read-only, removed"; Lay; Silent "/S"; Mark; $u = Start-Process "$in\uninstall.exe" "/S _?=$in" -PassThru; $u.WaitForExit(60000) | Out-Null; "  ends with $($u.ExitCode); left: $((Get-ChildItem $in).Name)"
+"9 a program without a name reads it"; Lay; $r = Start-Process .\reader.exe "`"$in\prism.exe`"" -PassThru; Start-Sleep 2; $u = Start-Process $t "/P /UPDATE /D=$in" -PassThru; $b = Box $u; "  $([Win]::Says($b))"; [Win]::Press($b, 2); $u.WaitForExit(8000) | Out-Null; "  gone: $($u.HasExited); $(How)"; $r.Kill()
