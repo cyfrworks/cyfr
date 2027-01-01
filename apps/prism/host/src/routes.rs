@@ -11,13 +11,19 @@
 //!
 //! **Another way is another session.** So the one in use is left only once it is
 //! lost and a try to have it back came to nothing, however often the home tells
-//! of others. Then the next is tried, in this order: this computer, the addresses
-//! that its person gave, those that the home told, the link. A way that the home
-//! does not let the device in by came to nothing, whatever answers there.
+//! of others. Then the next is tried. A way that the home does not let the device
+//! in by came to nothing, whatever answers there.
 //!
-//! **The way that worked last is tried first,** after a lock and at the next
-//! start too. So a home that is reached by its link learns from nothing that it
-//! tells where its person is, for as long as the link works.
+//! **What its person gave comes first,** after a lock and at the next start too:
+//! the one of these that worked last, and then this computer, the other
+//! addresses, the link. What the home alone told is gone to only once all of them
+//! are lost. So a home that is reached by its link does not learn where its
+//! person is for having told an address, and an old copy of a home that was met
+//! once is not what the app begins with. Nor is such an address the home's for
+//! whoever adds it.
+//!
+//! **What lets a person in goes by the way that it came with,** and by no other:
+//! for as long as a home is brought it, that is its one way.
 //!
 //! **No home sends this device around.** Of the ways that it alone told, no more
 //! than `NEW_WAYS` are gone to in `NEW_WAYS_IN_MS`. That is counted for the home.
@@ -151,8 +157,9 @@ pub(crate) struct Routes {
     is_looked_at: bool,
     /// Whether the home did not let the device in by it since it was last gone to.
     is_missed: bool,
-    /// How many of them came to nothing, one after the other.
-    missed: usize,
+    /// The ways before that one that came to nothing since the home let the device
+    /// in, or since the round began.
+    tried: Vec<Route>,
 }
 
 impl Routes {
@@ -164,7 +171,7 @@ impl Routes {
             by: None,
             is_looked_at: false,
             is_missed: false,
-            missed: 0,
+            tried: Vec::new(),
         };
         routes.begins_anew();
         routes
@@ -184,12 +191,16 @@ impl Routes {
             let route = by.map(Route::Link);
             all.extend(route.filter(|route| !all.iter().any(|it| it.is_as(route))));
         }
+        // What its person gave, the one of these that worked last before the
+        // others, and then what the home alone told.
+        let last = self.places.last.as_ref();
+        all.sort_by_key(|it| (self.is_told(it), last != Some(&it.home())));
         all
     }
 
-    /// Whether it is one of them.
-    pub(crate) fn has(&self, home: &Home) -> bool {
-        self.home == *home || self.all().iter().any(|it| it.home() == *home)
+    /// Whether its person gave this address for it.
+    pub(crate) fn is_given(&self, home: &Home) -> bool {
+        self.home == *home || self.places.also.contains(home)
     }
 
     /// Whether nobody but the home gave this one, and nobody came in by it.
@@ -204,53 +215,64 @@ impl Routes {
         }
     }
 
-    /// Whether it may be gone to now, which counts where the home told of it.
-    fn may_ask(&mut self, route: &Route, now: Wall) -> bool {
+    /// Whether it may be gone to now. By a clock that was put back nothing is
+    /// counted for longer than that.
+    fn is_open(&self, route: &Route, now: Wall) -> bool {
+        let is_since = |it: &&Asked| now.abs_diff(it.at) < NEW_WAYS_IN_MS;
+        let mut since = self.places.asked.iter().filter(is_since);
+        !self.is_told(route)
+            || since.clone().count() < NEW_WAYS
+            || since.any(|it| it.way == route.name())
+    }
+
+    /// It is gone to now, which counts where the home told of it.
+    fn counts(&mut self, route: &Route, now: Wall) {
         if !self.is_told(route) {
-            return true;
+            return;
         }
-        // By a clock that was put back nothing is kept for longer than that.
-        let is_since = |it: &Asked| now.abs_diff(it.at) < NEW_WAYS_IN_MS;
-        self.places.asked.retain(is_since);
-        if self.places.asked.iter().any(|it| it.way == route.name()) {
-            return true;
-        }
-        let has_room = self.places.asked.len() < NEW_WAYS;
-        if has_room {
+        let asked = &mut self.places.asked;
+        asked.retain(|it| now.abs_diff(it.at) < NEW_WAYS_IN_MS);
+        if !asked.iter().any(|it| it.way == route.name()) {
             let way = route.name().to_owned();
-            self.places.asked.push(Asked { way, at: now });
+            asked.push(Asked { way, at: now });
         }
-        has_room
+    }
+
+    /// The ways that are left to try, as the one in use came to nothing.
+    fn left(&self, now: Wall) -> impl Iterator<Item = Route> {
+        let mut left = self.all();
+        let was_tried = |it: &Route| self.by.iter().chain(&self.tried).any(|by| by.is_as(it));
+        left.retain(|it| !was_tried(it) && self.is_open(it, now));
+        left.into_iter()
     }
 
     /// The home is gone to now: by the way in use where the home let the device in
     /// by it, else by the next. Answers that, and whether it is another than
-    /// before.
-    pub(crate) fn goes(&mut self, now: Wall) -> (Route, bool) {
-        let all = self.all();
-        let before = self.by.take();
-        let at = before.as_ref();
-        let at = at.and_then(|by| all.iter().position(|it| it.is_as(by)));
+    /// before. Where it is brought something, that goes by `only` this one.
+    pub(crate) fn goes(&mut self, only: Option<Route>, now: Wall) -> (Route, bool) {
         let was_missed = std::mem::replace(&mut self.is_missed, true);
         // What was there is tried once more, though it is told no more. A link that
         // is off, or whose key is another's, is not.
-        let again = match (at, &before) {
-            (Some(at), _) => Some(all[at].clone()),
-            (None, Some(Route::Link(_)) | None) => None,
-            (None, Some(before)) => Some(before.clone()),
+        let is_there = |by: &Route| {
+            matches!(by, Route::Address { .. }) || self.all().iter().any(|it| it.is_as(by))
         };
-        let next = if let (Some(again), false) = (again, was_missed) {
-            again
-        } else {
-            self.missed += usize::from(was_missed);
-            let from = at.map_or(0, |at| at + 1);
-            let in_turn = (0..all.len()).map(|nth| &all[(from + nth) % all.len()]);
-            let next = in_turn.into_iter().find(|it| self.may_ask(it, now));
-            let stays = || before.clone().unwrap_or_else(|| self.first());
-            next.cloned().unwrap_or_else(stays)
-        };
-        let is_another = before.is_some_and(|before| !before.is_as(&next));
-        self.by = Some(next.clone());
+        let again = self.by.clone().filter(|by| !was_missed && is_there(by));
+        let next = only.or(again).unwrap_or_else(|| {
+            let next = self.left(now).next();
+            if next.is_some() {
+                self.tried.extend(self.by.clone());
+            } else {
+                // Each came to nothing: the round begins anew.
+                self.tried.clear();
+            }
+            let mut all = self.all().into_iter();
+            let next = next.or_else(|| all.find(|it| self.is_open(it, now)));
+            let next = next.unwrap_or_else(|| self.by());
+            self.counts(&next, now);
+            next
+        });
+        let before = self.by.replace(next.clone());
+        let is_another = before.is_some_and(|it| !it.is_as(&next));
         (next, is_another)
     }
 
@@ -268,7 +290,8 @@ impl Routes {
     /// The home let the device in by the way in use, or has it wait there. What
     /// is kept of the ways is another from then on, where this says so.
     pub(crate) fn met(&mut self) -> bool {
-        (self.is_missed, self.missed) = (false, 0);
+        self.is_missed = false;
+        self.tried.clear();
         let Some(by) = self.by.clone() else {
             return false;
         };
@@ -288,19 +311,15 @@ impl Routes {
 
     /// Whether another way is left that may lead there, as this one came to
     /// nothing.
-    pub(crate) fn has_more(&self) -> bool {
-        self.missed + 1 < self.all().len()
+    pub(crate) fn has_more(&self, now: Wall) -> bool {
+        self.left(now).next().is_some()
     }
 
-    /// The next way is the one that worked last, where it is one still, or else the
-    /// first that its person gave.
+    /// The next way is the first that its person gave.
     pub(crate) fn begins_anew(&mut self) {
-        (self.is_looked_at, self.is_missed, self.missed) = (false, false, 0);
-        let is_last = |it: &&Route| self.places.last.as_ref() == Some(&it.home());
-        let all = self.all();
-        let given = || all.iter().find(|it| !self.is_told(it));
-        let next = all.iter().find(is_last).or_else(given).cloned();
-        self.by = next;
+        (self.is_looked_at, self.is_missed) = (false, false);
+        self.tried.clear();
+        self.by = self.all().into_iter().find(|it| !self.is_told(it));
     }
 
     /// The next way is this one.
@@ -429,7 +448,7 @@ mod tests {
 
     /// Where the home is gone to next, in short.
     fn goes(routes: &mut Routes, now: Wall) -> String {
-        match routes.goes(now).0 {
+        match routes.goes(None, now).0 {
             Route::Address { home, .. } => home.as_str().to_owned(),
             Route::Link(by) => by.link.as_str().split('/').nth(5).unwrap().to_owned(),
         }
@@ -449,37 +468,95 @@ mod tests {
             ..Places::default()
         });
         // Each comes to nothing, and the round begins anew.
-        let round = [HERE, ALICE, told[0], told[1], "tcA", "tcB", HERE];
+        let round = [HERE, ALICE, "tcA", told[0], told[1], "tcB", HERE];
         assert_eq!(round.map(|_| goes(&mut routes, 0)), round);
     }
 
-    /// A lock, a sleep and another start begin with what worked last, whatever
-    /// the home told since.
+    /// A lock, a sleep and another start begin with what its person gave: the one
+    /// of these that worked last, whatever the home told since.
     #[test]
-    fn what_worked_last_is_tried_first() {
-        let by = by_link("tcA");
-        let mut routes = Routes::to(home_of(&by.link), Places::by(Some(by)));
-        assert_eq!(goes(&mut routes, 0), "tcA");
+    fn what_its_person_gave_is_tried_first() {
+        let places = Places {
+            also: vec![home("https://two.example")],
+            link: Some(by_link("tcA")),
+            ..Places::default()
+        };
+        let mut routes = of_alice(places);
+        let round = [ALICE, "https://two.example"];
+        assert_eq!(round.map(|_| goes(&mut routes, 0)), round);
         assert!(routes.met(), "which is kept");
         assert!(!routes.met());
-        routes.tells(ways(&["https://one.example"], Some(link("tcB"))));
         routes.begins_anew();
-        assert_eq!(goes(&mut routes, 0), "tcA");
+        assert_eq!(goes(&mut routes, 0), "https://two.example");
+        // The home is met at an address that it told, once.
+        routes.tells(ways(&["https://copy.example"], Some(link("tcA"))));
+        let round = [ALICE, "tcA", "https://copy.example"];
+        assert_eq!(round.map(|_| goes(&mut routes, 0)), round);
         routes.met();
-        let mut again = Routes::to(routes.home.clone(), routes.places.clone());
-        assert_eq!(goes(&mut again, 0), "tcA");
-        // It is lost, and the one that works then is the first from there on.
-        assert_eq!(goes(&mut again, 0), "tcB");
-        again.met();
-        assert_eq!(again.places.link, Some(by_link("tcB")));
-        again.begins_anew();
-        assert_eq!(goes(&mut again, 0), "tcB");
+        assert_eq!(routes.shown(), &home("https://copy.example"));
+        routes.begins_anew();
+        assert_eq!(goes(&mut routes, 0), ALICE);
+        let mut again = of_alice(routes.places.clone());
+        assert_eq!(goes(&mut again, 0), ALICE);
+    }
+
+    /// A link that the home told takes the place of the one before once it works:
+    /// that one is over then.
+    #[test]
+    fn a_link_that_is_told_takes_the_place_of_another_once_it_works() {
+        let by = by_link("tcA");
+        let mut routes = Routes::to(home_of(&by.link), Places::by(Some(by)));
+        routes.tells(ways(&[], Some(link("tcB"))));
+        let round = ["tcA", "tcB"];
+        assert_eq!(round.map(|_| goes(&mut routes, 0)), round);
+        assert_eq!(routes.places.link, Some(by_link("tcA")));
+        routes.met();
+        assert_eq!(routes.places.link, Some(by_link("tcB")));
+        routes.begins_anew();
+        assert_eq!(goes(&mut routes, 0), "tcB");
+    }
+
+    /// The link that its person gave is theirs, though the home tells it too: no
+    /// address that it tells makes it wait.
+    #[test]
+    fn a_link_that_its_person_gave_is_counted_by_nobody() {
+        let by = by_link("tcA");
+        let mut routes = Routes::to(home_of(&by.link), Places::by(Some(by)));
+        goes(&mut routes, 0);
+        routes.met();
+        let told: Vec<String> = (0..4)
+            .map(|nth| format!("https://t{nth}.example"))
+            .collect();
+        let told: Vec<&str> = told.iter().map(String::as_str).collect();
+        routes.tells(ways(&told, Some(link("tcA"))));
+        let round: Vec<String> = (0..11).map(|_| goes(&mut routes, 0)).collect();
+        assert_eq!(
+            round.iter().filter(|it| *it == "tcA").count(),
+            3,
+            "{round:?}"
+        );
+    }
+
+    /// What lets a person in goes by one way for as long as it is brought.
+    #[test]
+    fn what_is_brought_goes_by_its_own_way_alone() {
+        let mut routes = of_alice(Places::by(Some(by_link("tcA"))));
+        routes.tells(ways(&["https://one.example"], None));
+        let only = Route::Address {
+            home: home(ALICE),
+            is_told: false,
+        };
+        routes.begins_by(only.clone());
+        for _ in 0..3 {
+            assert_eq!(routes.goes(Some(only.clone()), 0), (only.clone(), false));
+        }
+        assert_eq!(goes(&mut routes, 0), "https://one.example");
     }
 
     #[test]
     fn another_way_is_taken_only_once_the_one_in_use_is_lost() {
         let mut routes = of_alice(Places::default());
-        assert!(!routes.goes(0).1);
+        assert!(!routes.goes(None, 0).1);
         routes.met();
         for address in ["https://one.example", "https://two.example"] {
             routes.tells(ways(&[address], None));
@@ -489,18 +566,18 @@ mod tests {
                 home: home(ALICE),
                 is_told: false,
             };
-            assert_eq!(routes.goes(0), (again, false));
+            assert_eq!(routes.goes(None, 0), (again, false));
             routes.met();
         }
         // It is lost, and the try to have it back comes to nothing.
-        routes.goes(0);
-        assert!(routes.has_more());
-        let (next, is_another) = routes.goes(0);
+        routes.goes(None, 0);
+        assert!(routes.has_more(0));
+        let (next, is_another) = routes.goes(None, 0);
         assert_eq!(
             (next.home(), is_another),
             (home("https://two.example"), true)
         );
-        assert!(!routes.has_more());
+        assert!(!routes.has_more(0));
         // Of an address that nobody came in at nothing is said.
         assert_eq!(routes.shown(), &home(ALICE));
         routes.met();
@@ -589,7 +666,9 @@ mod tests {
                 ..Places::default()
             };
             let routes = Routes::to(home(first), places);
-            assert_eq!(routes.has(&home("https://192.168.1.10:8443")), goes_there);
+            let there = home("https://192.168.1.10:8443");
+            let leads_there = routes.all().iter().any(|it| it.home() == there);
+            assert_eq!(leads_there, goes_there);
         }
     }
 
@@ -602,7 +681,7 @@ mod tests {
         assert_eq!(routes.finds(pasted.clone()), Some(pasted.clone()));
         assert_eq!(routes.places.link, Some(by_link("tcA")));
         routes.begins_by(pasted);
-        let round = ["tcB", ALICE, "tcA", "tcB"];
+        let round = ["tcB", ALICE, "tcA", ALICE, "tcA", "tcB"];
         assert_eq!(round.map(|_| goes(&mut routes, 0)), round);
         assert_eq!(routes.places.link, Some(by_link("tcA")));
         routes.met();

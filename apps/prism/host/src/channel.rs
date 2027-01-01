@@ -400,6 +400,12 @@ impl Channel {
         self.key.as_ref()
     }
 
+    /// Whether what lets its person in is brought to the home, which has not said
+    /// yet what comes of it.
+    pub const fn brings(&self) -> bool {
+        self.admission.is_some()
+    }
+
     /// Whether the home is gone to by nobody.
     pub fn is_off(&self) -> bool {
         matches!(self.link, Link::Off)

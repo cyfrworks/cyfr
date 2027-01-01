@@ -16,7 +16,7 @@ use crate::keys::PublicKey;
 use crate::signin::{Attempt, Called};
 use crate::testkit::{Lets, note_of, peer};
 
-const CAROL: &str = "https://carol.example";
+pub(super) const CAROL: &str = "https://carol.example";
 
 /// The link by which the account's pages hand back `entry`.
 fn link_of(attempt: AttemptId, account: &Identifier, entry: &prima::identity::Entry) -> String {
@@ -61,7 +61,7 @@ impl App {
         self.submits(&json!({"page": "homes", "act": {"add": {"address": pasted}}}));
     }
 
-    fn carol(&mut self) -> &mut FakeHome {
+    pub(super) fn carol(&mut self) -> &mut FakeHome {
         self.doors.get_mut(CAROL).unwrap()
     }
 
@@ -1314,7 +1314,7 @@ impl App {
     }
 
     /// The application that was shown is gone. Answers whose is next.
-    fn goes_on(&mut self) -> String {
+    pub(super) fn goes_on(&mut self) -> String {
         let (going, now) = (self.homes.generation, self.now());
         let acts = self.homes.main_gone(going, now);
         self.done(acts);

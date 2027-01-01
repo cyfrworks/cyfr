@@ -6,7 +6,7 @@
 use prima::device::wire::{FromHome, Ways};
 use prima::link::PlainLink;
 
-use super::adding::account;
+use super::adding::{CAROL, account};
 use super::*;
 use crate::channel::STEP_MS;
 use crate::kept::Client;
@@ -117,6 +117,11 @@ fn a_home_that_is_lost_at_one_address_is_found_at_another() {
     );
     app.pass(STEP_MS);
     assert_eq!(app.went(), [NEW]);
+    // That it was gone to is kept, and counted after the next start too.
+    let kept = app.kept.as_ref().unwrap();
+    let account = account();
+    let asked = kept.homes_of(&account).map(|it| it.places.asked.len());
+    assert_eq!(asked.collect::<Vec<_>>(), [1, 0]);
     let heard = app.heard_by("alice");
     assert!(heard.contains(&"renew".to_owned()), "{heard:?}");
     assert_eq!(heard.last().unwrap(), "session.unlock");
@@ -133,10 +138,10 @@ fn a_home_that_is_lost_at_one_address_is_found_at_another() {
     );
     assert_eq!(app.keeps().len(), 2);
 
-    // A computer that was locked begins with what worked last.
+    // A computer that was locked begins with what its person gave.
     for (state, went) in [
         (DeviceState::Locked, &[][..]),
-        (DeviceState::Unlocked, &[NEW][..]),
+        (DeviceState::Unlocked, &[ALICE][..]),
     ] {
         app.watch.set(state);
         let now = app.now();
@@ -326,9 +331,9 @@ fn a_link_that_leads_nowhere_takes_no_way_from_a_home() {
     for _ in 0..2 {
         app.comes_to_nothing(&origin("alice"), Unmet::Unrelayed);
     }
-    assert_eq!(app.through.last().unwrap().1, by);
-    app.comes_to_nothing(&origin("alice"), Unmet::Unrelayed);
     assert_eq!(app.through.last().unwrap().1.link, other);
+    app.comes_to_nothing(&origin("alice"), Unmet::Unrelayed);
+    assert_eq!(app.through.last().unwrap().1, by);
     assert_eq!(app.kept_by(ALICE), Some(by));
     drop(dead);
 }
@@ -418,4 +423,95 @@ fn somebody_else_on_the_second_line_is_told_of() {
         let row = app.row(ALICE);
         assert!(row["note"].get(says).is_some(), "{row}");
     }
+}
+
+/// An address that a home only told may be another's: whoever adds it goes
+/// there, and to nobody else. What lets them in there is told to no other.
+#[test]
+fn an_address_that_a_home_told_is_not_its_own_for_whoever_adds_it() {
+    let code = "A".repeat(43);
+    for is_over in [false, true] {
+        let mut app = App::with_two_ways();
+        let carol = FakeHome::new(origin("carol"), app.holder.key());
+        app.doors.insert(CAROL.to_owned(), carol);
+        app.is_told(5, &[CAROL], None);
+        if is_over {
+            app.is_put_out_by("alice");
+            app.doors.get_mut(ALICE).unwrap().lets = Lets::In;
+        }
+        app.doors.get_mut(ALICE).unwrap().texts.clear();
+        app.lists();
+        app.adds(&format!("{CAROL}/invite#{code}"));
+        assert_eq!(app.goes_on(), CAROL);
+        assert_eq!(app.keeps().len(), 3, "{:?}", app.keeps());
+        assert!(app.carol().heard.contains(&"an invitation".to_owned()));
+        let to_alice = &app.doors[ALICE].texts;
+        assert!(
+            !to_alice.iter().any(|it| it.contains(&code)),
+            "{to_alice:?}"
+        );
+        let kept = app.homes.kept.clone();
+        let alice = kept.homes_of(&account()).next().unwrap();
+        assert!(alice.places.also.is_empty());
+    }
+}
+
+/// A CYFR was set up anew at an address that is here of the one before, which
+/// has another way: the one before hears nothing of what its person was given.
+#[test]
+fn a_setup_link_is_brought_by_its_own_way_alone() {
+    let token = "0f".repeat(32);
+    let mut app = App::with_two_ways();
+    app.is_told(5, &[ALICE, NEW], None);
+    app.is_put_out_by("alice");
+    for it in [ALICE, NEW] {
+        app.doors.get_mut(it).unwrap().lets = Lets::In;
+    }
+    app.lists();
+    app.went();
+    let page = app.homes.switcher_page().unwrap();
+    let (now, mut acts) = (app.now(), Vec::new());
+    let link = format!("{ALICE}/setup#{token}");
+    app.homes.add(page, &link, now, &mut acts);
+    // Whoever is there shows another key, and goes on to.
+    for _ in 0..4 {
+        let acts = app
+            .homes
+            .unmet(&origin("alice"), None, Unmet::Another, app.now());
+        app.done(acts);
+        assert!(
+            app.row(ALICE)["note"].get("another").is_some(),
+            "it is said"
+        );
+        app.clock.pass(10_000);
+        let acts = app.homes.tick(app.now());
+        for act in &acts {
+            if let Act::Net {
+                net: Net::Through(route),
+                ..
+            } = act
+            {
+                assert_eq!(route.home(), at(ALICE));
+            }
+        }
+    }
+    for it in [ALICE, NEW] {
+        let texts = &app.doors[it].texts;
+        assert!(!texts.iter().any(|it| it.contains(&token)), "{texts:?}");
+    }
+}
+
+/// A home that is found at another address and had not let the device in by the
+/// first does now: it is asked anew, and is one row.
+#[test]
+fn a_home_that_is_found_again_lets_the_device_in_there() {
+    let mut app = App::with_two_ways();
+    app.is_put_out_by("alice");
+    app.lists();
+    assert!(app.keeps().contains(&("alice".to_owned(), false)));
+    app.doors.get_mut(ALICE).unwrap().lets = Lets::In;
+    app.adds(NEW);
+    assert_eq!(app.keeps().len(), 2, "{:?}", app.keeps());
+    assert!(app.keeps().contains(&("alice".to_owned(), true)));
+    assert_eq!(app.homes.shown(), Some(&origin("alice")));
 }

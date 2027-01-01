@@ -127,10 +127,11 @@ impl Homes {
         }
     }
 
-    /// The home here to which `way` leads, by what is known of it.
+    /// The home here to which `way` leads, by what its person gave for it or by
+    /// its key. An address that a home only told may be another's.
     pub(super) fn led_to_by(&self, way: &Route) -> Option<Home> {
         let is_there = |it: &&super::Enrolled| match way {
-            Route::Address { home, .. } => it.routes.has(home),
+            Route::Address { home, .. } => it.routes.is_given(home),
             Route::Link(by) => it.channel.key() == Some(by.link.home_key()),
         };
         self.homes.iter().find(is_there).map(|it| it.home.clone())
@@ -217,9 +218,12 @@ impl Homes {
         let Some(at) = self.at(home) else {
             return;
         };
-        let routes = &mut self.homes[at].routes;
+        let enrolled = &mut self.homes[at];
+        let only = enrolled.brought_by.clone();
+        let only = only.filter(|_| enrolled.channel.brings());
+        let routes = &mut enrolled.routes;
         let asked = routes.places.asked.clone();
-        let (route, is_another) = routes.goes(now.wall);
+        let (route, is_another) = routes.goes(only, now.wall);
         if routes.places.asked != asked {
             self.keeps_ways(home, acts);
         }

@@ -1824,6 +1824,41 @@ async fn a_way_that_a_home_told_is_not_gone_to_on_this_computer() {
     }
 }
 
+/// By another way nothing goes on that was open, and where none leads there
+/// nothing is left of the one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_way_has_nothing_of_the_one_before() {
+    let app = App::opens();
+    let network = app.network.get().unwrap();
+    let name = Home::parse("https://alice.example").unwrap();
+    let to = |home: &str, is_told| Route::Address {
+        home: Home::parse(home).unwrap(),
+        is_told,
+    };
+    let way = || {
+        held(&network.0.homes)
+            .get(name.as_str())
+            .map(|it| it.way.clone())
+    };
+    let first = to("https://alice.example", false);
+    network.through(&name, &first);
+    let before = way().unwrap();
+    network.through(&name, &first);
+    assert!(Arc::ptr_eq(&before, &way().unwrap()), "the same goes on");
+    let others = [
+        to("https://one.example", false),
+        to("https://one.example", true),
+    ];
+    for other in others {
+        let before = way().unwrap();
+        network.through(&name, &other);
+        let now = way().unwrap();
+        assert!(!Arc::ptr_eq(&before, &now) && now.place.is_by(&other));
+    }
+    network.through(&name, &to("http://alice.example", false));
+    assert!(way().is_none());
+}
+
 /// A home has nobody sent to this computer, to what its cable alone leads to, or
 /// to a cloud's own machine, by whichever name it tells. A name may lead into
 /// somebody's own house.

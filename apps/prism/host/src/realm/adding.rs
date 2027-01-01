@@ -72,6 +72,14 @@ pub(super) struct Adding {
     over: bool,
 }
 
+/// To what the page that asked goes.
+enum Sent {
+    /// A home that is here, by whichever way leads there.
+    Row(Home),
+    /// The home that is at the end of this way, which its person gave.
+    Way(Route),
+}
+
 /// How far what was given has led.
 enum At {
     /// By which tunnel key the link is gone by is asked, by this number.
@@ -285,15 +293,13 @@ impl Homes {
                 admission,
             }) => {
                 // To the name that its link gives a home no address leads.
-                let by_link = self.at(&home).filter(|_| is_private_host(home.host()));
-                let way = match by_link {
-                    Some(at) => self.homes[at].routes.by(),
-                    None => Route::Address {
-                        home,
-                        is_told: false,
-                    },
+                let sent = if is_private_host(home.host()) {
+                    Sent::Row(home)
+                } else {
+                    let is_told = false;
+                    Sent::Way(Route::Address { home, is_told })
                 };
-                match self.goes_to((page, given), way, admission, now, acts) {
+                match self.goes_to((page, given), sent, admission, now, acts) {
                     Ok(()) => return,
                     Err(why) => why.rejection(),
                 }
@@ -348,17 +354,24 @@ impl Homes {
     fn goes_to(
         &mut self,
         (page, given): (u64, Digest),
-        way: Route,
+        sent: Sent,
         admission: Option<Admission>,
         now: Now,
         acts: &mut Vec<Act>,
     ) -> Result<(), Unenrolled> {
         let account = self.sign_in.account().map(|it| it.identifier);
-        let here = self.led_to_by(&way);
-        let home = here.unwrap_or_else(|| way.home());
+        let (home, way) = match sent {
+            Sent::Row(home) => (home, None),
+            Sent::Way(way) => {
+                let here = self.led_to_by(&way);
+                (here.unwrap_or_else(|| way.home()), Some(way))
+            }
+        };
         let known = account.is_some_and(|it| self.kept.has(&it, &home));
         if account.is_some_and(|it| self.kept.is_in(&it, &home, self.key())) {
-            self.finds(&home, way, now, acts);
+            if let Some(way) = way {
+                self.finds(&home, way, now, acts);
+            }
             self.close_page(page, FormEnd::Done, now, acts);
             self.switch(&home, now, acts);
             return Ok(());
@@ -367,20 +380,29 @@ impl Homes {
         // now.
         self.leave_home(&home, now, acts);
         let (named, link) = match &way {
-            Route::Link(by) => {
+            Some(Route::Link(by)) => {
                 let key = *by.link.home_key();
                 (Some(Known { key, client: None }), Some(by.clone()))
             }
-            Route::Address { .. } => (None, None),
+            Some(Route::Address { .. }) | None => (None, None),
         };
         match self.enroll(home.clone(), Places::by(link), &called(&home), named) {
             Ok(()) => {}
-            Err(Unenrolled::Already) => self.finds(&home, way.clone(), now, acts),
+            Err(Unenrolled::Already) => {
+                if let Some(way) = way.clone() {
+                    self.finds(&home, way, now, acts);
+                }
+            }
             Err(why) => return Err(why),
         }
         if let Some(at) = self.at(&home) {
-            self.homes[at].unanswered = None;
-            self.homes[at].routes.begins_by(way);
+            let enrolled = &mut self.homes[at];
+            enrolled.unanswered = None;
+            enrolled.brought_by = way.clone().filter(|_| admission.is_some());
+            match way {
+                Some(way) => enrolled.routes.begins_by(way),
+                None => enrolled.routes.begins_anew(),
+            }
         }
         self.adding = Some(Adding {
             page,
@@ -418,7 +440,7 @@ impl Homes {
             Ok(own) => {
                 let way = Route::Link(ByLink { link, key, own });
                 let asked = (adding.page, adding.given);
-                let gone = self.goes_to(asked, way, admission, now, &mut acts);
+                let gone = self.goes_to(asked, Sent::Way(way), admission, now, &mut acts);
                 match gone {
                     Ok(()) => None,
                     Err(why) => Some(why.rejection()),

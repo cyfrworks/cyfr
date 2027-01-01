@@ -141,7 +141,8 @@ impl Homes {
                         enrolled.routes.misses();
                     }
                     // Nothing is said of one way while another may lead there.
-                    if door.is_of_one_way() && enrolled.routes.has_more() {
+                    let has_more = enrolled.routes.has_more(now.wall) && !enrolled.channel.brings();
+                    if door.is_of_one_way() && has_more {
                         continue;
                     }
                     if matches!(
@@ -150,7 +151,7 @@ impl Homes {
                     ) {
                         self.ends(home, State::SignedOut, now, acts);
                     }
-                    if let Door::Admitted(_) | Door::Waits(_) = door {
+                    if let Door::Waits(_) = door {
                         self.is_met(home, acts);
                     }
                     let is_refused = matches!(door, Door::Refused { .. });
