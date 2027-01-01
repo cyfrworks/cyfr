@@ -185,6 +185,22 @@ static class Hand
         Press(at.X, at.Y);
     }
 
+    /// Has it pressed by no hand, as Narrator has it.
+    static void Acts(string name, string role, string called)
+    {
+        var what = $"the {role} \"{called}\" of {name}";
+        Until(what, () => Things(name).Find(it => it.Role == role && it.Text == called));
+        var its = new AndCondition(new PropertyCondition(AutomationElement.NameProperty, called), new PropertyCondition(AutomationElement.ControlTypeProperty, Roles.First(it => it.Value == role).Key));
+        var programs = Programs(name);
+        foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+        {
+            if (!programs.Contains(window.Current.ProcessId) || window.FindFirst(TreeScope.Descendants, its) is not { } found) continue;
+            ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+            return;
+        }
+        throw new Never($"a press of {what} by no hand");
+    }
+
     // ── the screen, from outside ──────────────────────────────
 
     delegate bool Each(nint window, nint with);
@@ -370,6 +386,7 @@ static class Hand
             case "shows": return Shows(rest[0]);
             case "sees": Until($"\"{rest[1]}\" in {rest[0]}", () => Things(rest[0]).Exists(it => it.Text.Contains(rest[1])) ? "it" : null); break;
             case "presses": Presses(rest[0], rest[1], rest[2]); break;
+            case "acts": Acts(rest[0], rest[1], rest[2]); break;
             case "types": Presses(rest[0], rest[1], rest[2]); Writes(rest[3]); break;
             case "measures":
                 var of = Until($"the {rest[1]} \"{rest[2]}\" of {rest[0]}", () => Things(rest[0]).Find(it => it.Role == rest[1] && it.Text == rest[2]));

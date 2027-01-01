@@ -70,22 +70,26 @@ async fn asked(called: &str) -> std::result::Result<(), PresenceError> {
     came.map_or(Err(PresenceError::Failed), told)
 }
 
-/// How long until a prompt is looked at again that is to go.
+/// How long until it is looked at again whether a prompt has gone.
 const AGAIN: Duration = Duration::from_millis(50);
 
-/// Has `prompt` go, whose window is there by now or comes yet, and is none of
-/// the `others`. Called off by Windows' own way, it is forgotten, and its window
-/// stays there with nobody behind it. Told to close, it ends as its person
-/// would have it end. One that was answered is over.
+/// Has `prompt` go, whose window is there by now or comes yet: of those that
+/// are none of the `others` it is the one that came first. Called off by
+/// Windows' own way, it is forgotten, and its window stays there with nobody
+/// behind it. Told to close, it ends as its person would have it end. One that
+/// was answered is over.
 #[expect(unsafe_code, reason = "a message to a window has no safe way in")]
 fn takes_away(prompt: IAsyncOperation<Came>, others: Vec<isize>) {
     IAsyncAction::spawn(move || {
+        let mut its = None;
         while prompt.Status()? == AsyncStatus::Started {
-            for its in prompts().filter(|it| !others.contains(it)) {
-                let its = Some(HWND(its as *mut _));
-                // SAFETY: the message says no more than that, and one to a
-                // window that is gone goes nowhere.
-                let _ = unsafe { PostMessageW(its, WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            its = its.or_else(|| prompts().filter(|it| !others.contains(it)).last());
+            let window = its.map(|it| HWND(it as *mut _));
+            // SAFETY: the message says no more than that, and one to a window
+            // that is gone is refused.
+            let close = |it| unsafe { PostMessageW(Some(it), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            if window.is_some_and(|it| close(it).is_err()) {
+                break;
             }
             sleep(AGAIN);
         }
@@ -93,12 +97,16 @@ fn takes_away(prompt: IAsyncOperation<Came>, others: Vec<isize>) {
     });
 }
 
-/// The windows in which Windows Hello asks somebody now, for whichever program.
+/// What the windows are of in which Windows Hello asks.
+const PROMPT: PCWSTR = w!("Credential Dialog Xaml Host");
+
+/// Those that are there now, for whichever program, the last one that came to
+/// the front first.
 #[expect(unsafe_code, reason = "others' windows have no safe way in")]
 fn prompts() -> impl Iterator<Item = isize> {
     let next = |after: Option<HWND>| {
         // SAFETY: it only looks.
-        unsafe { FindWindowExW(None, after, w!("Credential Dialog Xaml Host"), None) }.ok()
+        unsafe { FindWindowExW(None, after, PROMPT, None) }.ok()
     };
     successors(next(None), move |it| next(Some(*it))).map(|it| it.0 as isize)
 }
@@ -146,7 +154,8 @@ fn over<T: Interface>(
 /// Windows Hello has the window that it asks over take no press, and takes its
 /// own away before that one takes any again. Windows gives the front to
 /// another program's then, and CYFR could not have it back. So while the
-/// prompt is up an empty window stands by behind `window`, and hands the front on.
+/// prompt is up an empty window stands by behind `window`, and hands on the
+/// front that it is given. It takes none.
 fn back_at(window: HWND, prompt: IAsyncOperation<Came>) -> IAsyncOperation<Came> {
     let window = window.0 as isize;
     IAsyncOperation::spawn(move || {

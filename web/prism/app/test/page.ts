@@ -254,10 +254,10 @@ export class Page {
   querySelector(selector: string): Page | null {
     return this.querySelectorAll(selector)[0] ?? null;
   }
-  /** Whether this one, or one it is in, has any of the classes in `selector`. */
+  /** This one, or the next it is in, that has any of the classes in `selector`, or is called by any of its tags. */
   closest(selector: string): Page | null {
-    const names = selector.split(",").map((one) => one.trim().slice(1));
-    return names.some((name) => this.classList.contains(name)) ? this : (this.parentElement?.closest(selector) ?? null);
+    const names = selector.split(",").map((one) => one.trim());
+    return names.some((name) => (name.startsWith(".") ? this.classList.contains(name.slice(1)) : this.tagName === name)) ? this : (this.parentElement?.closest(selector) ?? null);
   }
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));

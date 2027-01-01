@@ -14,17 +14,18 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use prism_host::app::NAME;
 use prism_host::outside::{Draw as _, SystemDraw};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, ToastTemplateType};
 use windows::core::{HSTRING, Result};
 
-/// The id of the shortcut (`tauri.conf.json`), and the one group there is.
-const APP: &str = "run.cyfr.app";
+/// The one group there is, of the app's own: Windows knows that by the id of the
+/// shortcut, which is its name.
 const GROUP: &str = "cyfr";
 
-/// What the link of a notice begins with. Its secret is the rest.
-const LINK: &str = "run.cyfr.app:/notice/";
+/// What the link of a notice has after its scheme. Its secret is the rest.
+const LINK: &str = ":/notice/";
 
 /// The secret of each notice that was given, by its place.
 struct Given(BTreeMap<u64, String>);
@@ -43,14 +44,14 @@ impl Given {
         let mut secret = [0; 16];
         SystemDraw.fill(&mut secret);
         let secret = format!("{:032x}", u128::from_be_bytes(secret));
-        let link = format!("{LINK}{secret}");
+        let link = format!("{NAME}{LINK}{secret}");
         self.0.insert(place, secret);
         link
     }
 
     /// The place of the notice whose link `link` is.
     fn place(&self, link: &str) -> Option<u64> {
-        let secret = link.strip_prefix(LINK)?;
+        let secret = link.strip_prefix(NAME)?.strip_prefix(LINK)?;
         let mut given = self.0.iter();
         given.find_map(|(place, its)| (its == secret).then_some(*place))
     }
@@ -90,7 +91,7 @@ fn shows(place: u64, title: &str, says: &str, link: &str) -> Result<()> {
     let notice = ToastNotification::CreateToastNotification(&written(title, says, link)?)?;
     notice.SetTag(&HSTRING::from(place.to_string()))?;
     notice.SetGroup(&HSTRING::from(GROUP))?;
-    let app = HSTRING::from(APP);
+    let app = HSTRING::from(NAME);
     ToastNotificationManager::CreateToastNotifierWithId(&app)?.Show(&notice)
 }
 
@@ -100,7 +101,7 @@ pub fn takes_back(place: u64) {
         let (tag, group) = (HSTRING::from(place.to_string()), HSTRING::from(GROUP));
         // One that its person put away is not there any more.
         let _ = ToastNotificationManager::History()
-            .and_then(|all| all.RemoveGroupedTagWithId(&tag, &group, &HSTRING::from(APP)));
+            .and_then(|all| all.RemoveGroupedTagWithId(&tag, &group, &HSTRING::from(NAME)));
     }
 }
 
@@ -109,7 +110,7 @@ pub fn takes_back(place: u64) {
 pub fn clears() {
     given().0.clear();
     let _ =
-        ToastNotificationManager::History().and_then(|all| all.ClearWithId(&HSTRING::from(APP)));
+        ToastNotificationManager::History().and_then(|all| all.ClearWithId(&HSTRING::from(NAME)));
 }
 
 #[cfg(test)]
@@ -146,7 +147,8 @@ mod tests {
         assert_eq!(given.place(&other), Some(8));
         let next = given.links(7);
         assert_eq!(given.place(&next), Some(7));
-        for none in [&first, LINK, "run.cyfr.app:/notice/7", &next[LINK.len()..]] {
+        let (bare, numbered) = (format!("{NAME}{LINK}"), format!("{NAME}{LINK}7"));
+        for none in [&first, &bare, &numbered, &next[bare.len()..]] {
             assert_eq!(given.place(none), None, "{none}");
         }
     }

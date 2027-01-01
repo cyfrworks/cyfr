@@ -9,7 +9,7 @@ import { quoted, titled } from "../../../shared/src/names.ts";
 import { type Ground, type Page, empty, part, pill, row, security, when } from "../parts.ts";
 
 /** How a device stands, as its row says it. */
-const STANDS = { admitted: "Paired", suspended: "Suspended", removed: "Removed" };
+const STANDS = { admitted: "Paired", suspended: "Suspended", key_gone: "Out", removed: "Removed" };
 
 export function devices(ground: Ground, page: Page): void {
   const { kernel } = ground;
@@ -26,7 +26,7 @@ export function devices(ground: Ground, page: Page): void {
       sessions.replaceChildren(...(rows.length > 0 ? rows : [empty("No active sessions.")]));
       return { items: listed.devices, next: listed.more ? listed.devices.at(-1)?.device : undefined };
     },
-    ({ device, calls_itself, state, at, here_at }, again, called) => row(called, el("div", { class: "setting-meta" }, pill(STANDS[state]), device === own && pill("This computer"), [`Code ${codeOf(device)}`, state === "suspended" && "Let it back in with your passkey, in the CYFR app there", calls_itself && titled(calls_itself) && `Calls itself ${quoted(calls_itself)} now`, ...(state === "admitted" ? [`Let in ${when(at)}`, device === own ? "Here now" : `Last here ${when(here_at)}`] : [when(at)])].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
+    ({ device, calls_itself, state, at, here_at }, again, called) => row(called, el("div", { class: "setting-meta" }, pill(STANDS[state]), device === own && pill("This computer"), [`Code ${codeOf(device)}`, state === "suspended" && "Let it back in with your passkey, in the CYFR app there", state === "key_gone" && "Its key or its passkey was taken off your account. It may ask to come back", calls_itself && titled(calls_itself) && `Calls itself ${quoted(calls_itself)} now`, ...(state === "admitted" ? [`Let in ${when(at)}`, device === own ? "Here now" : `Last here ${when(here_at)}`] : [when(at)])].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
     "No device of yours is paired.",
     ({ device, name }) => [device, name],
   );

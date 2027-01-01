@@ -7,6 +7,7 @@
 use arca::{EitherRead, Lane, ReadTx};
 use prima::confirm::Detail;
 use prima::device::unlock::{Unlock, challenged, read_lock};
+use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::json::{self, Document, Value, object};
 use prima::link::is_private_host;
@@ -17,7 +18,7 @@ use prima::{Class, OpDecl, Operation, PersonId, Reason, Refusal, ScopeId, Seq, S
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
-use crate::devices::{begins, locks, proves};
+use crate::devices::{begins, locks, may_ask, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
 use crate::ops::{
@@ -26,9 +27,9 @@ use crate::ops::{
     SessionRevokeOthersAnswer, SessionUnlock, SessionUnlockAnswer, SessionWhose,
     SessionWhoseAnswer,
 };
-use crate::people::{SESSIONS, Sessions, end_session, end_sessions_where};
+use crate::people::{SESSIONS, Sessions, end_session, end_sessions_where, held_of};
 use crate::projection::{Picture, Telling, projects};
-use crate::rows::{DeviceRow, DeviceState, Kept, SessionRow};
+use crate::rows::{DeviceState, Kept, SessionRow};
 use crate::tables::Rows;
 use crate::{Admitted, Event, Grant, Repeat, Sanctum, Source};
 
@@ -74,23 +75,38 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// A device that is let in, is suspended or was removed, with when it was last
-/// here: `now`, if it `is_here`. One that waits is asked about elsewhere.
-fn listed(row: DeviceRow, is_here: bool, now: u64) -> Option<Device> {
-    let state = match row.state {
-        DeviceState::Waiting => return None,
-        DeviceState::Admitted => State::Admitted,
-        DeviceState::Removed if row.suspended => State::Suspended,
-        DeviceState::Removed => State::Removed,
+/// The devices of `person` that are let in, are suspended or are out, with when
+/// each was last here: `now`, if it `is_here`. One that waits is asked about
+/// elsewhere.
+fn listed(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    is_here: impl Fn(&Digest) -> bool,
+    now: u64,
+) -> Result<Vec<Device>, Refusal> {
+    let Some(of) = rows.person(person)? else {
+        return Ok(Vec::new());
     };
-    Some(Device {
-        at: row.at,
-        calls_itself: row.calls_itself,
-        device: row.kid.to_string(),
-        here_at: if is_here { now } else { row.here_at },
-        name: row.name,
-        state,
-    })
+    let account = held_of(&of)?;
+    let mut devices = Vec::new();
+    for row in rows.devices_of(person)? {
+        let state = match row.state {
+            DeviceState::Waiting => continue,
+            DeviceState::Admitted => State::Admitted,
+            DeviceState::Removed if row.suspended => State::Suspended,
+            DeviceState::Removed if may_ask(rows, &account, &row)? => State::KeyGone,
+            DeviceState::Removed => State::Removed,
+        };
+        devices.push(Device {
+            at: row.at,
+            calls_itself: row.calls_itself,
+            device: row.kid.to_string(),
+            here_at: if is_here(&row.kid) { now } else { row.here_at },
+            name: row.name,
+            state,
+        });
+    }
+    Ok(devices)
 }
 
 /// The sessions of `person` that go on, as `held` knows of each, the newest
@@ -324,12 +340,8 @@ impl SessionHandlers for Sanctum {
                 opened_at: row.opened_at,
                 session: row.id,
             });
-            let devices = rows.devices_of(call.person())?.into_iter();
-            let listed = |row: DeviceRow| {
-                let is_here = core.connections.has(&row.kid);
-                listed(row, is_here, now)
-            };
-            let mut devices: Vec<_> = devices.filter_map(listed).collect();
+            let is_here = |kid: &Digest| core.connections.has(kid);
+            let mut devices = listed(&rows, call.person(), is_here, now)?;
             // What may act, or may again, is before what is only history.
             devices.sort_by(|one, other| {
                 let place = |it: &Device| (it.state == State::Removed, std::cmp::Reverse(it.at));

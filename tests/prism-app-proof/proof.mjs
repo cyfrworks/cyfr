@@ -27,6 +27,7 @@ import { mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
+import { APP } from "./app.mjs";
 import { lock } from "./lock.mjs";
 import { answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
@@ -90,7 +91,7 @@ async function signsIn(held, then, tells) {
   await pressed(page, DEVICE, "use-passkey");
   await page.waitFor(DEVICE, "that it is signed", () => document.getElementById("signed")?.checkVisibility());
   const written = await page.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
-  assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
+  for (const its of ["signature", "client_data", `${APP}:`]) assert.ok(!written.includes(its), `what was signed stands nowhere in the browser's page: ${its}`);
   const after = await passkeys();
   await desk.comesBack(page, tells);
   await desk.sees(then);
@@ -105,7 +106,7 @@ async function signsOut(host, held) {
   await until("the home's window gone", async () => !(await desk.shows()).includes(host));
   await desk.picture("signed-out");
   await desk.opens("again");
-  await signsIn(held, SAYS.live(host), SAYS.ready);
+  await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
   if (desk.notices) await openAgain(desk);
   await desk.picture("signed-in-again");
   said("signed out with a home open, the app asks its person to sign in, which a start of it leads to, and is at that home again once they have");
@@ -199,6 +200,8 @@ async function slice() {
   await desk.sees(SAYS.another);
   await desk.picture("the-menu-at-the-name");
   await app.leavesMenu();
+  await app.comesToAll("home.test");
+  said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it");
   await app.adds("work.test", work.setup);
   assert.doesNotMatch(await desk.shows(), /Hello there|weather/, "nothing of the one home is at the other");
   await desk.picture("another-home");
@@ -235,9 +238,12 @@ async function slice() {
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
   said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
-  // By the desktop's notice of what its Aqua answered there, where it shows any, and by the menu elsewhere, which marks that home.
+  // By the desktop's notice of what its Aqua answered there, where it shows any, and else by the menu, where that home is marked.
   if (desk.notices) await answered(desk, "home.test", said);
-  else await app.goes("home.test", SAYS.hasNews("home.test"));
+  else {
+    await until("the title saying that something is new", () => isCalled(`work.test · ${SAYS.newElsewhere}`));
+    await app.goes("home.test", SAYS.isNew);
+  }
   await desk.sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();
