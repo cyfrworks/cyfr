@@ -678,7 +678,7 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 	// the list is what follows if the address changes, and says so.
 	out.Reset()
 	printPreview(&out, access.Preview{New: local, NewWords: access.Describe(local, testPrivate), AddressChanges: []string{"Every browser signs in again."}}, true)
-	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address that .env had, so it cannot tell whether the address changes. If it does:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
+	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address that .env had. If there was one for browsers on other devices, it goes, so:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
 		t.Errorf("the preview from an unreadable .env is\n%s\nwant\n%s", out.String(), want)
 	}
 	// A proxy shows the trust it takes from .env when none is stated, even
@@ -955,7 +955,7 @@ func TestNoOpenIsAnAccessFlag(t *testing.T) {
 // other CYFR nobody is told whether anyone is set up on it.
 func TestAccessPreviewWithoutATerminalKeepsTheListUnlessNeverBooted(t *testing.T) {
 	lead := "CYFR will be reached from this computer at " + testPrivate + ".\n  Ports opened on this machine: 80 and 443 → none\n"
-	list := "The address changes, so:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"
+	list := "CYFR will no longer be at https://cyfr.example.com, so:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"
 	for name, c := range map[string]struct {
 		booted bool
 		want   string

@@ -200,9 +200,7 @@ func (e *Engine) recoverSwitch(ctx context.Context, j *journal) (Receipt, error)
 func (e *Engine) recoverOld(ctx context.Context, j *journal) (Receipt, error) {
 	notApplied := e.completed(j, "not_applied", nil, j.OldHead)
 	if j.Reason != "" && j.OldHead != nil {
-		notApplied = e.completed(j, "rolled_back", Refuse("access_rolled_back", map[string]string{
-			"new": wordsText(e.describe(*j.NewHead)), "old": wordsText(e.describe(*j.OldHead)), "reason": j.Reason,
-		}), j.OldHead)
+		notApplied = e.completed(j, "rolled_back", e.rolledBack(j, j.Reason, nil), j.OldHead)
 	}
 	if !j.Running || j.OldHead == nil {
 		return e.finishAnswer(j, notApplied)
@@ -212,7 +210,7 @@ func (e *Engine) recoverOld(ctx context.Context, j *journal) (Receipt, error) {
 	case s.ok:
 		return e.finishAnswer(j, notApplied)
 	case s.local != nil && j.Reason != "":
-		return e.finishAnswer(j, e.completed(j, "rolled_back", e.rolledBackLocal(j, j.Reason, s.local), j.OldHead))
+		return e.finishAnswer(j, e.completed(j, "rolled_back", e.rolledBack(j, j.Reason, s.local), j.OldHead))
 	case s.local != nil:
 		return e.finishAnswer(j, e.completed(j, "started_local", s.local, j.OldHead))
 	}

@@ -506,7 +506,8 @@ impl Description {
 
         let (listeners, link_secret) = listeners(fields.need("listeners", "", Some)?)?;
         let by_link = link_secret.is_some().then(|| directory.home());
-        let ways = ways(fields.may("ways", "", Some)?, by_link)?;
+        let mut ways = ways(fields.may("ways", "", Some)?, by_link)?;
+        ways.names = listeners.iter().flat_map(|it| it.hosts.clone()).collect();
         let is_proxy = |it: &Listener| it.ingress == Ingress::Proxy;
         let trusted = "is not a list of addresses of a network of its own, each once";
         let trusted = fields.may("trusted_proxies", trusted, proxies)?;

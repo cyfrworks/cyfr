@@ -9,9 +9,7 @@
 //! the home either has all of it or none, and in that case still declares
 //! the restore.
 
-use std::time::Duration;
-
-use arca::{Lane, ReserveState, StoreError, WriteTx};
+use arca::{LONGEST, Lane, ReserveState, StoreError, WriteTx};
 use prima::device::wire::{Ways, is_name};
 use prima::{CardId, RestoreId};
 
@@ -28,10 +26,6 @@ use crate::rows::{
 use crate::tables::RowsMut;
 use crate::{Foundation, RestoreError, Restored, entropy};
 
-/// How long it may take: the most any transaction has. It changes whole
-/// tables, and nothing but the renewal of the lease waits for it.
-const WITHIN: Duration = Duration::from_secs(2);
-
 const TITLE: &str = "This CYFR was restored";
 
 /// Room at the end of a fact for how many names it leaves out.
@@ -41,7 +35,8 @@ const NAME_CHARS: usize = 255;
 
 pub(crate) async fn restore(base: &Foundation, id: RestoreId) -> Result<Restored, RestoreError> {
     let cap = base.cap.clone();
-    let restored = base.store.write_within(Lane::Control, WITHIN, move |tx| {
+    // It changes whole tables, and nothing but the renewal of the lease waits for it.
+    let restored = base.store.write_within(Lane::Control, LONGEST, move |tx| {
         let rows = RowsMut::of(tx.security(&cap));
         let checklists = take_away(tx, &rows)?;
         rows.restored(id)?;

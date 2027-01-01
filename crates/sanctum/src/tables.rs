@@ -277,6 +277,9 @@ arca::statements! { SanctumTables;
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
 
+    SIGNED_IN_AT = query "SELECT DISTINCT address FROM sanctum_sessions WHERE ended = 0";
+    END_SESSIONS_AT = update sanctum_sessions set "ended = 1" where "ended = 0 AND address = :address";
+
     DECISION = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, idem, admitted, refusal, at, ended_at, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE decision_id = :decision_id";
     DECISION_OF = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, idem, admitted, refusal, at, ended_at, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND digest IS NOT NULL";
     DECISIONS_BEFORE = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, idem, admitted, refusal, at, ended_at, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND place < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) AND NOT EXISTS (SELECT 1 FROM sanctum_cards c WHERE c.card_id = sanctum_decisions.card_id AND c.asked_of IS NOT :through AND (c.state = 'open' OR (c.state = 'settled' AND c.verdict = 'sign')) AND c.deadline > :now) ORDER BY place DESC LIMIT :limit";
@@ -1516,6 +1519,19 @@ impl Record for SettingsRow {
     }
 }
 
+/// An address that somebody signed in at.
+struct SignedInAt(String);
+
+impl Record for SignedInAt {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        let read = Read {
+            row,
+            table: "sanctum_sessions",
+        };
+        Ok(Self(read.text("address")?.to_owned()))
+    }
+}
+
 struct Counted<const NAME: usize>(u64);
 
 const COUNT: usize = 0;
@@ -1737,6 +1753,12 @@ impl Rows<'_, '_> {
 
     pub(crate) fn session_by(&self, token: &Digest) -> Kept<Option<SessionRow>> {
         self.one(SESSION_BY, Binds(vec![("token_hash", text(token))]))
+    }
+
+    /// Every address at which a session was opened that has not ended, once.
+    pub(crate) fn signed_in_at(&self) -> Kept<Vec<String>> {
+        let all: Vec<SignedInAt> = self.many(SIGNED_IN_AT, Binds(Vec::new()))?;
+        Ok(all.into_iter().map(|at| at.0).collect())
     }
 
     pub(crate) fn sessions_of(&self, person: PersonId) -> Kept<Vec<SessionRow>> {
@@ -2632,6 +2654,12 @@ impl RowsMut<'_, '_> {
             ("ended", flag(row.ended)),
         ]);
         self.run(SET_SESSION, binds)
+    }
+
+    /// Ends every session that was opened at `address`, whoever's.
+    pub(crate) fn end_sessions_at(&self, address: &str) -> Kept<()> {
+        self.reduces()?;
+        self.run(END_SESSIONS_AT, Binds(vec![("address", text(address))]))
     }
 
     pub(crate) fn add_standing(&self, row: &StandingRow) -> Kept<()> {

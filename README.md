@@ -422,7 +422,7 @@ Over the private link, a new computer of someone who is already a member can ask
 
 If the private link is the only way, no account at Google or GitHub can be connected under **Settings → Credentials**: those send your browser back to a web address, and CYFR then has none.
 
-Choose a browser address once. A change of address signs out every browser. Accounts and passkeys stay.
+Choose a browser address once. When CYFR starts without an address it had, every browser that signed in there is signed out for good, even if the address comes back later. That goes for a browser on CYFR's own computer too, unless it signed in at `localhost`. Another port is another address. Turning an address off and on again while CYFR is stopped signs out nobody. Accounts, passkeys and devices stay.
 
 **Tailscale.** Turn on HTTPS certificates on the DNS page of the Tailscale admin console. `cyfr` prints a link where you approve the machine; with `--tailscale-auth-key-file` it joins without one. The machine is called `cyfr` there unless you give another name with `--hostname`. That name becomes public, since the certificate is listed in logs anyone can search.
 

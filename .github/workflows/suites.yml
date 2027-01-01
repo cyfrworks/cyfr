@@ -1172,7 +1172,7 @@ jobs:
         run: tests/compose-proof/run.sh --case enterprise
 
   compose-core-b:
-    name: The Compose proof (modes, interrupt, shutdown, restore-person)
+    name: The Compose proof (modes, interrupt, sign-ins, shutdown, restore-person)
     needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' compose ')
     runs-on: ${{ inputs.runner }}
@@ -1209,6 +1209,12 @@ jobs:
           COMPOSE_PROOF_SKIP_BUILD: '1'
           COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case interrupt
+
+      - name: Test Compose sign-ins
+        env:
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfr:ci
+        run: tests/compose-proof/run.sh --case sign-ins
 
       - name: Test Compose clean shutdown
         env:
