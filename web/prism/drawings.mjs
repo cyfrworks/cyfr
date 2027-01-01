@@ -51,6 +51,7 @@ export function read(text, file) {
     const left = says.replace(/\s([A-Za-z-]+)="([^"]*)"/g, (_, name, value) => {
       if (isHead && HEAD.has(name)) {
         if (!HEAD.get(name).test(value)) throw wrong(`says ${name} is ${value}`);
+        shape.aside[name] = value;
       } else if (!isHead && ASIDE.has(name)) shape.aside[name] = value;
       else if (COLOURED.has(name) ? COLOUR.test(value) : PLAIN.has(name) && VALUE.test(value)) shape.attributes.push([name, value]);
       else throw wrong(`says ${name} is ${value}`);
@@ -81,23 +82,38 @@ const layers = (svg, size) =>
 /** `colour` mixed with white, so that `share` of it is left. */
 const paler = (colour, share) => `#${[1, 3, 5].map((at) => Math.round(parseInt(colour.slice(at, at + 2), 16) * share + 255 * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
 
-/** All that a face is put together from: the size of what it is drawn on, the colours of a character, and for each slot, from the back to the front, its parts by their names. */
+/**
+ * All that a face is put together from: the size of what it is drawn on, the colours of a character with what each is
+ * called, the lights and the colours a part's own two are chosen from, and for each slot, from the back to the front, its
+ * parts by their names, each with the two colours of its own that it has.
+ */
 export async function drawings(scroll = SCROLL) {
   const [version, ...others] = await readdir(scroll);
   if (version === undefined || others.length > 0) throw new Error(`${scroll.pathname} holds ${others.length + (version === undefined ? 0 : 1)} versions, and the faces are drawn from one`);
   const folder = new URL(`${version}/skills/avatars/`, scroll);
-  const { canvas, slots, palette, arcane } = JSON.parse(await readFile(new URL("set.json", folder), "utf8"));
+  const { canvas, slots, palette, arcane, swatches } = JSON.parse(await readFile(new URL("set.json", folder), "utf8"));
+  // A colour of the set is six hexadecimal digits and nothing else: it is written into every picture as it stands here.
+  for (const colour of [...swatches, ...arcane.swatches, ...palette.choices.flatMap(({ colours }) => Object.values(colours))]) {
+    if (typeof colour !== "string" || !/^#[0-9a-f]{6}$/.test(colour)) throw new Error(`set.json says a colour is ${JSON.stringify(colour)}`);
+  }
+  for (const { name } of [...palette.choices, ...slots.map(({ slot }) => ({ name: slot }))]) {
+    if (typeof name !== "string" || !/^[a-z0-9-]{1,64}$/.test(name)) throw new Error(`set.json calls something ${JSON.stringify(name)}`);
+  }
   const [glow] = arcane.swatches;
   return {
     canvas,
     colours: palette.choices.map(({ colours }) => ({ ...colours, glow, "glow-core": paler(glow, 0.35) })),
-    slots: await Promise.all(slots.map(async ({ slot, always }) => {
+    furs: palette.choices.map(({ name, title }) => [name, title]),
+    glows: arcane.swatches,
+    swatches,
+    slots: await Promise.all(slots.map(async ({ slot, title, always, view }) => {
       const names = (await readdir(new URL(`${slot}/`, folder))).sort();
       const parts = await Promise.all(names.map(async (name) => {
         const svg = read(await readFile(new URL(`${slot}/${name}`, folder), "utf8"), `${slot}/${name}`);
-        return [name.replace(/\.svg$/, ""), ...SIZES.map((size) => layers(svg, size))];
+        const tones = Object.fromEntries(["main", "accent"].flatMap((tone) => (svg.aside[`data-${tone}`] ? [[tone, svg.aside[`data-${tone}`]]] : [])));
+        return [name.replace(/\.svg$/, ""), ...SIZES.map((size) => layers(svg, size)), tones];
       }));
-      return { slot, always, parts };
+      return { slot, title, always, view, parts };
     })),
   };
 }

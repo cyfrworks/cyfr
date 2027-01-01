@@ -259,6 +259,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   let screen = 0;
   /** What each message carries, by its id. */
   const attached = new Map<string, Json[]>();
+  /** What each of the crew wears whose person chose it, and the revision that left them at. */
+  const faces = new Map<string, { revision: number; avatar?: Json }>();
   /** The person's own threads, today's first. */
   const today = (): Json => ({ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() });
   const threads: Json[] = options.unused ? [] : [today()];
@@ -538,7 +540,21 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "crew.list": {
         const listed = reads(op, args) as Json;
         const [one] = listed.crew.members;
-        return { ok: options.crew ? { crew: { members: ["aqua", ...options.crew].map((name, nth) => ({ ...one, name, retired: nth === options.crew?.length })) } } : listed };
+        const wears = (name: string) => (faces.has(name) ? { avatar: faces.get(name)?.avatar, revision: faces.get(name)?.revision } : {});
+        return { ok: options.crew ? { crew: { members: ["aqua", ...options.crew].map((name, nth) => ({ ...one, name, retired: nth === options.crew?.length, ...wears(name) })) } } : listed };
+      }
+      // A face that was chosen is kept, as a home keeps it: each choice is a revision.
+      case "crew.inspect": {
+        const { crew } = (reads(op, { name: "aqua" }) as Json).crew;
+        const held = faces.get(args.name);
+        return options.crew?.includes(args.name) ? { ok: { crew: { crew: { ...crew, name: args.name, text: `You are ${args.name}.`, revision: held?.revision ?? 1, ...(held?.avatar ? { avatar: held.avatar } : {}) } } } } : { ok: reads(op, args) };
+      }
+      case "crew.set": {
+        if (!options.crew?.includes(args.name)) return { ok: reads(op, args) };
+        const revision = (faces.get(args.name)?.revision ?? 1) + 1;
+        if (args.seen !== revision - 1) return { ok: { changed: { revision: revision - 1 } } };
+        faces.set(args.name, { revision, avatar: args.avatar });
+        return { ok: { set: { revision } } };
       }
       case "thread.list":
         return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };

@@ -10,6 +10,7 @@ import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
 import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
+import { dressed } from "./faces.ts";
 import { forgetsSource } from "./source.ts";
 import { files } from "./files.ts";
 import { type SymbolName, aquaFace, symbol } from "./icons.ts";
@@ -132,6 +133,8 @@ export function workspace(transport: Transport): void {
       // While it was out of reach anything may have become another: whoever answers, and how a thread stands.
       if (!live && wasLive) threads.lost();
       if (live && !wasLive && people.me) threads.back();
+      // What the crew wears may have been chosen elsewhere meanwhile.
+      if (live && (!wasLive || restarted) && people.me) void dressed(kernel).catch(() => {});
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
@@ -478,6 +481,8 @@ export function workspace(transport: Transport): void {
     if (isOut && !live) return;
     letIn(first);
     threads.follow();
+    // What each of the crew wears is read once: until then, and where that fails, a face is by its name.
+    void dressed(kernel).catch(() => {});
     void people.refresh();
   }
 
