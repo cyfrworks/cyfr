@@ -62,8 +62,10 @@ WORKDIR /src
 COPY web/prism/package.json web/prism/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY web/prism/ ./
-# Which release this is, where the build reads it: two folders above its own.
+# Which release this is, and the terms that a part of it is under, where the
+# build reads them: two folders above its own.
 COPY Cargo.toml /
+COPY LICENSES/Apache-2.0.txt /LICENSES/
 RUN npm run build
 
 # The users and their folders. The home's group is the teller's own and the
