@@ -1837,7 +1837,9 @@ async fn what_a_card_is_about_is_told_to_the_chat_it_was_asked_from_alone() {
             let on = format!("{begun_by:?}, {is_tool}");
             // Its person's own page is told all of it, wherever it was asked.
             let hers = home.card(&me, card).await;
-            assert_eq!(said(&hers, "Asked from"), from, "{on}");
+            // That they asked there themselves is no news to them there.
+            let from_elsewhere = from.filter(|from| *from != "CYFR");
+            assert_eq!(said(&hers, "Asked from"), from_elsewhere, "{on}");
             assert!(written_of(&hers).contains(PRIVATE), "{on}");
 
             let shown = home.card(&chat, card).await;

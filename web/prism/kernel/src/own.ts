@@ -304,7 +304,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
     area((all) => ({ waiting: all.asking?.devices.map(({ device, name }) => ({ device, name })), expected: all.asking?.expected, known: all.known, own: ownOf(all), ways: told(all) }), ({ waiting, expected, known, own, ways }) => [
       ...part("Devices", devices(waiting, known, own), "No device is let in, and none is asking.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
-      ...opened(expected, gives("Cancel", () => forms.callsOff(), "takes")),
+      ...opened(expected, gives("Cancel the link", () => forms.callsOff(), "takes")),
       ...another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives),
       ...(waiting?.length || known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app on that device. It shows the same code.")] : []),
     ]),

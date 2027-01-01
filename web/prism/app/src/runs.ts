@@ -161,7 +161,7 @@ export function run(ground: Ground, named: string): View {
             parent !== undefined && button("What started it", () => go({ page: "automation", run: parent })),
             thread !== undefined && button("Open the thread", () => go({ page: "thread", thread })),
           ),
-          ...(changes ? [part("Changed defaults", facts(changes))] : []),
+          ...(changes ? [part("Changed defaults", facts(changes, (name) => name))] : []),
           ...(uncertain.length > 0 ? [part("Result unknown", el("p", {}, unknown(uncertain)))] : []),
         );
         // Whoever is at Stop keeps it until they leave it.
