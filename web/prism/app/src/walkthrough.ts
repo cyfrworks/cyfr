@@ -34,9 +34,15 @@ import { AROUND, showsAroundBy } from "./help.ts";
 import { keyed } from "./keyed.ts";
 import type { Ground } from "./parts.ts";
 import type { Place } from "./places.ts";
+import { aquaStands } from "./standing.ts";
+import { standingsOf } from "./standings.ts";
 import { lent } from "./unanswered.ts";
 
-/** How their Aqua stands as a step is come to: it has a key for its model, it has none, or that is not known here: it could not be read, or a program answers for it, and its own page says how that stands. */
+/**
+ * How their Aqua stands as a step is come to, by the one rule of its own page (`aquaStands`): that page says it is ready, it says it is not set up,
+ * or neither: it could not be read, its model is asked where nobody here knows, or a program answers for it of which it is not known here that it is
+ * ready. The walkthrough asks no program how it stands: its own page does, and says so.
+ */
 type Stands = "set_up" | "unset" | "unread";
 
 /** Whom the steps are said to. */
@@ -227,7 +233,7 @@ const px = (at: number): string => `${Math.round(at)}px`;
 
 /** The walkthrough of one workspace. `element` stands first in the page, so that whoever moves through it by the keyboard meets the box first. `offers` shows it to whoever is new, once it is known who is there. */
 export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElement; offers(): void } {
-  const { appearance, people } = ground;
+  const { appearance, people, kernel } = ground;
   const now = shows.now ?? (() => performance.now());
   const title = el("h2", {});
   const words = el("p", {});
@@ -306,12 +312,17 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
   function reads(): Promise<void> {
     const mine = ++reading;
     const is = { runs: people.me?.administrator === true, bar: ground.bar };
-    const asked = keyed(ground).catch(() => undefined);
+    // What their Aqua uses, with the program that it is where it uses one.
+    const used = keyed(ground)
+      .then(async (is) => ({ is, program: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs.find(({ program }) => program === is.program) : undefined }))
+      .catch(() => undefined);
     const by = inviter(ground).then((by) => by && people.name(by), () => undefined);
-    read = Promise.all([asked, by]).then(([found, invited]) => {
+    read = Promise.all([used, by]).then(([uses, invited]) => {
       // One that was asked for since knows more.
       if (mine !== reading) return read;
-      const stands = found === undefined || "program" in found ? "unread" : found.fits ? "set_up" : "unset";
+      const aqua = aquaStands(uses, uses?.program, uses?.program && standingsOf(kernel).of(uses.program));
+      const stands = aqua.isSet === false ? "unset" : aqua.tone === "good" ? "set_up" : "unread";
+      const found = uses?.is;
       const shared = found !== undefined && "lent" in found && found.lent.length > 0 && { lent: lent(found.asked, found.lent, (person) => people.name(person)).says };
       told = { ...is, canvas: told.canvas, stands, ...(invited && { invited }), ...shared };
       draws();

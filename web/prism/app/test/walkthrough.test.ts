@@ -14,6 +14,7 @@ import { el } from "../src/dom.ts";
 import { help } from "../src/help.ts";
 import type { Ground } from "../src/parts.ts";
 import type { Place } from "../src/places.ts";
+import { standingsOf } from "../src/standings.ts";
 import { type Told, boxPlace, steps, walkthrough } from "../src/walkthrough.ts";
 import { later } from "./canvas.ts";
 import { FakeKernel, refusal } from "./home.ts";
@@ -131,6 +132,8 @@ function shown({ file, unset = false, keyed = false, lent = false, me = { admini
   const kept = { text: file, revision: file === undefined ? 0 : 3 };
   /** What the home waits for before it says how their Aqua stands, where it is made to. */
   const slow: { waits?: Promise<void> } = {};
+  /** The program that their Aqua uses where it uses one, which says that it is signed in to whoever asks it. */
+  const program = { program: "claude-code", command: "cyfr-claude-code claude", way: "brain", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
   const crew = unset || keyed || lent ? { brain: { model: { reagent: "r:local.model:1.0.0" } }, release: {} } : { brain: { program: { name: "claude-code" } }, release: {} };
   const kernel = new FakeKernel({
     "file.list": ({ after }: Json) => (unreadable ? refusal("unavailable", "Not now.", "unavailable") : { files: { files: (kept.text === undefined ? [] : ["prism-appearance.json"]).filter((name) => name > after).map((name) => ({ file: { name, revision: kept.revision, size: 2, written_at: 1 } })) } }),
@@ -142,6 +145,8 @@ function shown({ file, unset = false, keyed = false, lent = false, me = { admini
       return { written: { revision: kept.revision, size: content.text.length } };
     },
     "crew.inspect": async () => (await slow.waits, { crew: { crew } }),
+    "program.list": { programs: { programs: [program] } },
+    "program.status": { status: { program: "claude-code", revision: 1, installs: false, updates: true, is: "available", account: { is: "signed_in" } } },
     "entry.inspect": { entry: { described: { manifest: { needs: { key: { hosts: ["api.example.com"] } } } }, changes: {} } },
     "vault.list": { entries: { entries: keyed ? [{ entry: "ent_01a09fee-045b-770b-b745-a62792bb8790", name: "Model", kind: "api_key", state: "live", hosts: ["api.example.com"], revision: 1, disclosable: false }] : [], more: false } },
     "share.list": { shares: { offered: lent ? [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio", kind: "api_key", hosts: ["models.studio.test"], owner: "usr_mira" }] : [], given: [] } },
@@ -184,6 +189,14 @@ function shown({ file, unset = false, keyed = false, lent = false, me = { admini
   };
   return {
     body, kernel, appearance, around, element, frame, ring, parts, asks, first, turn, main, went, reads, slow,
+    /** A page of theirs asks the program how it stands, as its own page does. */
+    asked: async () => {
+      const standings = standingsOf(kernel.as);
+      // Nothing is asked for a page that is not there.
+      standings.watch(() => {});
+      standings.asks([program as never]);
+      await turns();
+    },
     /** What a screen reader is told, and whether nothing of it is drawn. */
     said: () => said.textContent,
     isGone: () => drawn.hidden,
@@ -343,13 +356,18 @@ test("a thread that has no canvas, and no way to one, has no step for it", async
   assert.equal(on.kept(), 3);
 });
 
-test("the last step says that an Aqua is set up only where a key of its person's goes to its model: of one that a program answers for, its own page says how it stands", async () => {
-  for (const [given, title, at] of [[{ keyed: true }, "Your Aqua is set up", "695px"], [{}, "Your Aqua’s own page", "695px"]] as const) {
+test("an Aqua is said to be set up where its own page says that it is ready, by that page's rule: with a key that goes to its model, or by a program that is known to be ready", async () => {
+  const [ready, open] = ["Your assistant. Write to it here: it answers, remembers and makes things for you.", "Your assistant. You write to it here."];
+  for (const [given, isAsked, first, title] of [[{ keyed: true }, false, ready, "Your Aqua is set up"], [{}, false, open, "Your Aqua’s own page"], [{}, true, ready, "Your Aqua is set up"]] as const) {
     const on = shown(given);
+    if (isAsked) await on.asked();
     await on.reads();
+    assert.equal(on.words(), first, title);
     for (let step = 1; step < 6; step++) await on.press("Next");
     // Either points at what says on that page how it stands.
-    assert.deepEqual([on.title(), on.ring.style.left], [title, at], title);
+    assert.deepEqual([on.title(), on.ring.style.left], [title, "695px"], title);
+    // The walkthrough asks no program how it stands: that starts the program, and is its own page's to do.
+    assert.equal(on.kernel.asked("program.status").length, Number(isAsked), title);
   }
 });
 
