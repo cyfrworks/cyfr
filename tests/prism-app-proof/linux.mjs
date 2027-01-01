@@ -33,15 +33,25 @@ const text = async (done) => (await done).stdout.toString().trim();
 const laid = (from, to) => ["--mount", `type=bind,src=${from},dst=${to},readonly`];
 
 const PLATFORM = join(ROOT, "apps/prism/platform/proof/linux");
+/** Builds an image, and answers by what it goes. Most of it comes from a system's archives, and one that does not answer is asked again. */
+async function imageOf(...of) {
+  for (let times = 1; ; times++) {
+    const { code, stdout, stderr } = await run("docker", ["build", "--quiet", ...of], { check: false });
+    if (code === 0) return stdout.toString().trim();
+    if (times === 3) throw new Error(`the desktop could not be built:\n${stderr.toString().trim().split("\n").slice(-20).join("\n")}`);
+    console.error("the desktop could not be built, and is tried again");
+    await new Promise((resolve) => setTimeout(resolve, 20_000));
+  }
+}
 /** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, the locker of its own, and how it is told of an authority, of a package and of the version it has. */
 const SYSTEMS = {
   ".deb": {
     async built() {
-      const [machine] = (await text(run("docker", ["build", "--quiet", "--target", "app", PLATFORM]))).split("\n");
+      const [machine] = (await imageOf("--target", "app", PLATFORM)).split("\n");
       // Docker takes an image to build from by a name alone.
       const name = `cyfr-prism-platform:${machine.slice("sha256:".length, 23)}`;
       await run("docker", ["tag", machine, name]);
-      return text(run("docker", ["build", "--quiet", "--build-arg", `MACHINE=${name}`, HERE]));
+      return imageOf("--build-arg", `MACHINE=${name}`, HERE);
     },
     locker: "xss-lock",
     believes: "cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates",
@@ -49,7 +59,7 @@ const SYSTEMS = {
     version: "dpkg-query --show --showformat '${Version}' cyfr",
   },
   ".rpm": {
-    built: () => text(run("docker", ["build", "--quiet", "--build-context", `platform=${PLATFORM}`, "--file", join(HERE, "fedora.Dockerfile"), HERE])),
+    built: () => imageOf("--build-context", `platform=${PLATFORM}`, "--file", join(HERE, "fedora.Dockerfile"), HERE),
     locker: "xfce4-screensaver",
     believes: "cp /tls/root.crt /etc/pki/ca-trust/source/anchors/proof.crt && update-ca-trust",
     // Each way, over a newer one and over itself. rpm asks for a signature that
