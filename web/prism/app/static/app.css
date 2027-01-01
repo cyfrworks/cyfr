@@ -102,6 +102,7 @@
   --radius-md: 0.625rem;
   --radius-lg: 0.875rem;
   --radius-pill: 9999px;
+  --face-ground: light-dark(#ffffff, #2c2e2a);
   --frame: 0 0 #0000;
   --frame-marks: none;
   --canvas-grid-form: dots;
@@ -443,14 +444,15 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 /* The cards that wait stand over the pages: as one comes or goes, only the threads have less or more room. */
 .host-waits { flex: none; margin: 0 var(--space-2) var(--space-2); }
 .glyph { display: inline-block; flex: none; width: 17px; height: 17px; vertical-align: middle; }
-/* The face of an Aqua or of one of the crew, beside the name of whose it is. */
-.face { flex: none; width: 28px; height: 28px; }
+/* The face of an Aqua or of one of the crew, beside the name of whose it is. Its frame ends its shoulders, and holds a dark one apart from a dark page. */
+.face { flex: none; box-sizing: border-box; width: 28px; height: 28px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 30%; background: var(--face-ground); }
 .face.large { width: 48px; height: 48px; }
 .face.retired { filter: grayscale(1); }
 /* In a line of a list or of a head it stands taller than the words and takes no more of the page than they do. */
-:is(.thread-link, .crew, .faced) > .face, .facing > .face { width: 24px; height: 24px; margin-block: -4px; }
-.thread-link > .face { margin-inline: -4px -3px; }
-.crew:not([hidden]) { display: flex; align-items: center; gap: var(--space-1); }
+:is(.thread-link, .crew, .faced, .answering) > .face, .facing > .face { margin-block: -4px; }
+.crew > .face { width: 26px; height: 26px; }
+.thread-link > .face { margin-inline: -6px -3px; }
+.crew:not([hidden]) { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: var(--space-3); }
 .faced { display: flex; align-items: center; gap: var(--space-2); }
 .faced > .picker { flex: 1; }
 .rail button, .host-ways button, .host-waits, .thread-link, .thread-history, .sections button {
@@ -730,9 +732,9 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li[data-by][data-at]::before { content: attr(data-by) " · " attr(data-at); }
 .said > li[data-by=""][data-at]::before { content: attr(data-at); }
 .by[data-at]::after { content: " · " attr(data-at); font-weight: var(--weight-normal); }
-/* The face of who says it stands before their name, and what they say under both. */
-.said > li > .face { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
-.said > li:has(> .face)::before, .said > li > .face ~ .by { min-height: 28px; padding-inline-start: 36px; line-height: 28px; }
+/* The face of who says it stands before their name and all that they say. */
+.said > li > .face { position: absolute; inset-block-start: 1px; inset-inline-start: 0; width: 38px; height: 38px; }
+.said > li:has(> .face) { min-height: 40px; padding-inline-start: 48px; }
 .said > li > .icon { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .said :is(p, ul, ol) { margin: 0 0 var(--space-2); }
 .said ul, .said ol { padding-inline-start: var(--space-5); }
@@ -757,7 +759,7 @@ figure { margin: var(--space-2) 0 0; }
 /* The way on from there keeps its width, and goes under the words where there is no room beside them. */
 .turn > span:last-child { flex: none; max-width: 100%; }
 /* Whoever answers has their face there, and the bubbles rise beside it. */
-.answering { display: inline-flex; align-items: center; gap: var(--space-1); }
+.answering { display: inline-flex; align-items: center; gap: var(--space-2); }
 .turn > .answering { flex: none; }
 .bubbles { flex: none; width: 20px; height: 24px; overflow: visible; color: var(--wait-mark); }
 .bubble-pops { opacity: 0; }
