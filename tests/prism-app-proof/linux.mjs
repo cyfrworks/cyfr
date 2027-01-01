@@ -260,7 +260,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     keys: (...names) => hand("keys", ...names),
     /** Nobody's press starts it, so it takes the keyboard from no other program: they go to its window themselves, unless the screen is locked. */
     async starts() {
-      await ada("--unit=prism", ...screen.unasked, "/usr/bin/prism");
+      await ada(...(await unit()), ...screen.unasked, "/usr/bin/prism");
       if (!(await screen.isLocked?.())) await screen.activates();
     },
     async closesWindow() {
