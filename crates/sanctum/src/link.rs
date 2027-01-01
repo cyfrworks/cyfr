@@ -317,6 +317,16 @@ impl State {
         &self.expected
     }
 
+    /// How often an administrator had one of `account`'s be expected in the
+    /// `OPENINGS_MS` before `now`. What is older is forgotten, whosever it is.
+    fn opened(&mut self, account: &str, now: u64) -> usize {
+        self.openings.retain(|_, openings| {
+            openings.retain(|at| now.abs_diff(*at) < OPENINGS_MS);
+            !openings.is_empty()
+        });
+        self.openings.get(account).map_or(0, Vec::len)
+    }
+
     /// How many sockets have a seat that `is_one`.
     fn seated_as(&self, is_one: impl Fn(Seat) -> bool) -> usize {
         let held = self.sockets.values().flatten();
@@ -371,20 +381,14 @@ impl Roster {
         by: By,
     ) -> Result<Expected, Refusal> {
         let now = tx.now().0;
-        let mut openings = Vec::new();
         if by != By::You {
             let mut state = self.state();
             if let Some(expected) = state.expected(now).get(&(account.to_owned(), by)) {
                 return Ok(*expected);
             }
-            let all = state.openings.get(account).into_iter().flatten().copied();
-            openings.extend(all.filter(|at| now.abs_diff(*at) < OPENINGS_MS));
-        }
-        if by == By::Administrator {
-            if openings.len() >= MOST_OPENINGS {
+            if by == By::Administrator && state.opened(account, now) >= MOST_OPENINGS {
                 return Err(OPENED_OFTEN);
             }
-            openings.push(now);
         }
         let expected = Expected {
             at: now,
@@ -394,8 +398,8 @@ impl Roster {
         let (roster, account) = (self.clone(), account.to_owned());
         tx.after_commit(move || {
             let mut state = roster.state();
-            if by != By::You {
-                state.openings.insert(account.clone(), openings);
+            if by == By::Administrator {
+                state.openings.entry(account.clone()).or_default().push(now);
             }
             state.expected.insert((account, by), expected);
         });
@@ -1265,5 +1269,23 @@ impl Drop for Tracked {
                 state.sockets.remove(&self.peer);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A home that goes on for years keeps nothing of whom it expected once.
+    #[test]
+    fn who_was_expected_is_forgotten_after_a_day() {
+        let mut state = State::default();
+        for (of, at) in [("alice", 1), ("alice", 2), ("bob", OPENINGS_MS)] {
+            state.openings.entry(of.to_owned()).or_default().push(at);
+        }
+        assert_eq!(state.opened("alice", OPENINGS_MS), 2);
+        assert_eq!(state.opened("alice", OPENINGS_MS + 1), 1);
+        assert_eq!(state.opened("carol", OPENINGS_MS + 2), 0);
+        assert_eq!(Vec::from_iter(state.openings.keys()), ["bob"]);
     }
 }
