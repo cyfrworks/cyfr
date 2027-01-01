@@ -186,23 +186,25 @@ pub(crate) fn is_at(app: &AppHandle, label: &'static str) -> bool {
 /// Its person presses to quit by the close of a window, or in a Mac's Dock,
 /// wherever they are: a desktop's list of windows has that too. Answers whether
 /// that is held back. What says so comes before them by that press, and waits
-/// for them no more than they wait for it.
-pub(crate) fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
-    leads_before_them(app, || !shell.quits())
+/// for them no more than they wait for it. Not every desktop hands on that `press`.
+pub(crate) fn is_kept(app: &AppHandle, shell: &Shell, press: Option<String>) -> bool {
+    leads_before_them(app, press, || !shell.quits())
 }
 
 /// Its person pressed, and `does` what that comes to. Where that answers that
 /// something is asked or said first, it is before them by that press.
-pub fn leads_before_them(app: &AppHandle, does: impl FnOnce() -> bool) -> bool {
+pub fn leads_before_them(
+    app: &AppHandle,
+    press: Option<String>,
+    does: impl FnOnce() -> bool,
+) -> bool {
     let was_at_one = is_at_one();
     presses_here(app);
     let is_asked = does();
     if is_asked {
         // They pressed at the desktop, and no window of the app's heard of it.
         #[cfg(target_os = "linux")]
-        let press = crate::press::now();
-        #[cfg(not(target_os = "linux"))]
-        let press = None;
+        let press = press.or_else(crate::press::now);
         brings(app, press, was_at_one);
     }
     is_asked
@@ -236,14 +238,14 @@ fn stays_open(app: &AppHandle, shell: &Shell, label: &str) -> bool {
     }
     // What is said first comes before them by that press, and is no news to them.
     let mut closes = Closes::Ends;
-    leads_before_them(app, || {
+    leads_before_them(app, None, || {
         if goes_on {
             closes = shell.closes(is_own, crate::tray::seen(app));
         }
         closes == Closes::Held
     });
     match closes {
-        Closes::Ends => is_kept(app, shell),
+        Closes::Ends => is_kept(app, shell, None),
         Closes::Held => true,
         // The application's is only out of sight, with its page as it is.
         Closes::Unseen => true,
@@ -406,7 +408,7 @@ pub(crate) fn hears_the_dock(app: &AppHandle) {
     static APP: OnceLock<AppHandle> = OnceLock::new();
     extern "C" fn ends() -> bool {
         let app = APP.get().expect("it is asked once it is there");
-        !is_kept(app, &app.state::<Shell>())
+        !is_kept(app, &app.state::<Shell>(), None)
     }
     let _ = APP.set(app.clone());
     prism_platform::quits(ends);

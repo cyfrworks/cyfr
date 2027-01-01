@@ -1247,7 +1247,7 @@ fn asked_as_they_quit(app: &AppHandle) {
         until("an empty screen", || since(&nothing).is_empty());
         sleep(NEVER / 2);
         there(app, |app| {
-            windows::leads_before_them(app, || {
+            windows::leads_before_them(app, None, || {
                 windows::make(app, SYSTEM, u64::from(id()), Made).expect("it is made");
                 windows::arrange(app);
                 true
@@ -1274,7 +1274,7 @@ fn asked_already_as_they_quit(app: &AppHandle) {
     until("an empty screen", || since(&nothing).is_empty());
     open(app, SYSTEM);
     sleep(NEVER);
-    there(app, |app| windows::leads_before_them(app, || true));
+    there(app, |app| windows::leads_before_them(app, None, || true));
     until("both", || since(&nothing).len() == 2);
     asks_in_front(app);
 }

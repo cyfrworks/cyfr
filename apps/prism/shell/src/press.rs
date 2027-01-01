@@ -88,7 +88,8 @@ fn of(argument: &OsStr) -> Option<String> {
     read(OsStr::new(argument.to_str()?.strip_prefix(BESIDE)?))
 }
 
-fn read(press: &OsStr) -> Option<String> {
+/// `press` as it was handed on, where it is one.
+pub(crate) fn read(press: &OsStr) -> Option<String> {
     let press = press.to_str()?;
     let is_one =
         (1..=MAX_BYTES).contains(&press.len()) && press.bytes().all(|byte| byte.is_ascii_graphic());

@@ -57,6 +57,8 @@ export async function x11({ name, root, ada, text, hand, unit, locker: kind }) {
       const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 2, "sh", "-c", goes, "sh", `^${program.replaceAll(".", "\\.")}$`], { check: false });
       return went.code === 0;
     }),
+    /** A press at a panel, which hands on none where the desktop is X11's, as KDE's does there. */
+    press: async () => "",
     /** They put its window away, as by the button for it. */
     goesAway: () => ada("--pipe", "--wait", "sh", "-c", `xdotool search --onlyvisible --class '^${APP.replaceAll(".", "\\.")}$' windowminimize && sleep 1`),
     has: {
@@ -104,6 +106,7 @@ export async function x11({ name, root, ada, text, hand, unit, locker: kind }) {
  */
 export async function wayland({ root, ada, text, unit }) {
   const said = "/tmp/prism.said";
+  const PRESS = "/tmp/press";
   const unasked = ["--setenv=WAYLAND_DEBUG=client", `--property=StandardError=append:${said}`];
   await ada("--unit=screen-watch", "sh", "-c", `exec swaymsg --type subscribe --monitor '["window"]' >/tmp/screen`);
   const told = async (what) => JSON.parse(await text(ada("--pipe", "--wait", "swaymsg", "--raw", "--type", what)));
@@ -126,6 +129,11 @@ export async function wayland({ root, ada, text, unit }) {
     async activates(program = APP) {
       const [window] = await until(`the window of ${program}`, async () => ((all) => all.length > 0 && all)(await its(program)));
       await ada("--pipe", "--wait", "swaymsg", `[con_id=${window.id}] focus`);
+    },
+    /** A press at a panel, as the desktop hands it on. */
+    async press() {
+      await ada("--pipe", "--wait", "swaymsg", "exec", `printenv XDG_ACTIVATION_TOKEN >${PRESS}`);
+      return until("the press", () => text(root(`test -s ${PRESS} && cat ${PRESS} && rm ${PRESS} || true`)));
     },
     /** This desktop puts no window away: they go to another program. */
     goesAway: () => screen.activates("google-chrome"),

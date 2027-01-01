@@ -188,8 +188,8 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     ends: () => ada("--pipe", "--wait", "sh", "-c", `systemctl --user stop panel && rm ${PANEL}`),
     /** What it shows of the app now: its picture, and the lines of its menu. */
     now: async () => (await text(root(`cat ${PANEL}`))).split("\n").filter(Boolean).map((line) => JSON.parse(line)).at(-1),
-    presses: () => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Press"),
-    chooses: (line) => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Choose", "s", line),
+    presses: async () => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Press", "s", await screen.press()),
+    chooses: async (line) => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Choose", "ss", line, await screen.press()),
   };
   const process = () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
   /** By which unit the app is started. One that runs has its own, in which whatever it starts in its place goes on, as in a desktop's scope. */

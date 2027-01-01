@@ -17,7 +17,7 @@ const WORD = ["CYFR", SAYS.word];
 const SIGNED_IN = ["CYFR", SAYS.signedInAgain];
 const ASKS = ["CYFR", "Waiting for your answer."];
 /** The window in which it asks that, as a hand tells of it. The app's own has the CYFR's name in its title. */
-const ASKING = "prism: CYFR";
+export const ASKING = "prism: CYFR";
 /** What it says of an answer in a thread of its person's own, which is as little as it says of anything that a home has. */
 export const ANSWERED = (host) => [host, "New message."];
 

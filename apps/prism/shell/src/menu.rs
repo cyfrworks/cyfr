@@ -170,7 +170,7 @@ pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
     match Entry::of(event.id().as_ref()) {
         Some(entry) => shell.with(|homes, now| homes.pressed(entry, now)),
         None if event.id().as_ref() == QUIT => {
-            windows::is_kept(app, &shell);
+            windows::is_kept(app, &shell, None);
         }
         None if event.id().as_ref() == OPEN => windows::comes(app, None),
         None => {}
