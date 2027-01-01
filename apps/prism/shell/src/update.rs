@@ -279,6 +279,32 @@ fn flushed(at: &Path) -> std::io::Result<()> {
     fs::File::open(at)?.sync_all()
 }
 
+/// Ends what an installer that was cut off had begun, before anything of it is
+/// used. It lays all of the newer CYFR in a folder beside the older, and then
+/// this program in its place first, in one step (`package/windows/place.nsh`).
+/// So where that folder is there without this program, what is in it is this
+/// program's, and its place is here. With it nothing has changed yet, and what
+/// else lies there may be half of a file: the next installer does it over.
+#[cfg(windows)]
+pub(crate) fn finishes() {
+    let Ok(own) = std::env::current_exe() else {
+        return;
+    };
+    let (Some(folder), Some(name)) = (own.parent(), own.file_name()) else {
+        return;
+    };
+    let next = folder.join("next");
+    if next.join(name).exists() {
+        return;
+    }
+    for it in fs::read_dir(&next).into_iter().flatten().flatten() {
+        if let Err(why) = fs::rename(it.path(), folder.join(it.file_name())) {
+            eprintln!("{} is not in its place yet: {why}", it.path().display());
+        }
+    }
+    let _ = fs::remove_dir(next);
+}
+
 /// Begins the program that is in this one's place now, as this one ends. Only a
 /// Mac comes here: on Windows the installer does it, and on Linux its person.
 ///

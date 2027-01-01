@@ -231,6 +231,29 @@ function Removed($arguments, $kept) {
   if ((Test-Path -LiteralPath $written) -ne $kept) { throw "$written is there: $(-not $kept)" }
 }
 
+# What each of its files is, and the same of what an installer laid beside them.
+$files = "prism.exe", "cyfr-dial.exe", "licences.txt", "uninstall.exe"
+$beside = Join-Path $folder "next"
+function Sum($file) { if (Test-Path -LiteralPath $file) { (Get-FileHash -LiteralPath $file).Hash } else { "none" } }
+function Sums($in = $folder) { ($files | ForEach-Object { Sum (Join-Path $in $_) }) -join " " }
+
+# Runs the installer, and kills it so many microseconds after a file is there, or
+# after it is there no more.
+Add-Type -TypeDefinition @"
+  using System.Diagnostics; using System.IO;
+  public static class Cut {
+    public static void Short(string installer, string file, bool gone, long then) {
+      using (var run = Process.Start(installer, "/S /UPDATE")) {
+        while (!File.Exists(file) && !run.HasExited) { }
+        while (gone && File.Exists(file) && !run.HasExited) { }
+        for (var since = Stopwatch.StartNew(); since.ElapsedTicks * 1000000 / Stopwatch.Frequency < then && !run.HasExited; ) { }
+        try { run.Kill(); } catch { }
+        run.WaitForExit();
+      }
+    }
+  }
+"@
+
 Signed $Installer
 $before = Left
 if ($before) { "before anything:"; $before | ForEach-Object { "  $_" } }
@@ -377,11 +400,15 @@ foreach ($file in $app, $dial) {
 }
 Refuses
 
-"gives up where a file of it may not be written"
-icacls $dial /deny "$($me.Identity.Name):(WD,AD,WA,WEA,DE)" /Q | Out-Null
+"gives up where a file of it may not be replaced, before it has replaced any"
+$was = Sums
+icacls $folder /deny "$($me.Identity.Name):(DC)" /Q | Out-Null
+icacls $dial /deny "$($me.Identity.Name):(DE)" /Q | Out-Null
 $code = Run $Installer "/S"
 icacls $dial /reset /Q | Out-Null
+icacls $folder /reset /Q | Out-Null
 if (-not $code) { throw "the installer passed over $dial, and said that all is well" }
+if ((Sums) -ne $was) { throw "the installer gave up, and had changed something" }
 $code = Run $Installer "/S"
 if ($code) { throw "the installer ended with $code" }
 Installed $Version
@@ -396,11 +423,28 @@ $running = Dials
 Removed "/S /DELETEAPPDATA" $false
 Ended $running
 
+"says what stays of the data that was to be deleted, and where"
+$code = Run $Installer "/S"
+if ($code) { throw "the installer ended with $code" }
+New-Item -ItemType Directory $data | Out-Null
+Set-Content $written "by this one"
+$reads = Reads $written
+# It goes on as a copy of itself, by this name. An OK that stands alone is a box's 2.
+Run $uninstaller "/P /DELETEAPPDATA" | Out-Null
+Presses (Get-Process Un) $data 2
+Until "the uninstaller did not end" 60 { -not (Get-Process Un -ErrorAction Ignore) }
+if (Test-Path $entry) { throw "the app was not removed" }
+$reads.Dispose()
+if (-not (Test-Path -LiteralPath $written)) { throw "what was open is gone" }
+Remove-Item -LiteralPath $data -Recurse -Force
+
 "updates an older one, as the app has it done"
 $code = Run $Older "/S"
 if ($code) { throw "the older installer ended with $code" }
 Installed "0.0.1"
 Opens $app | Out-Null
+$whole = Join-Path $env:TEMP "older"
+Copy-Item -LiteralPath $folder $whole -Recurse
 Set-Content $written "by the older one"
 $running = Dials
 $reads = $app, $dial | ForEach-Object { Reads $_ }
@@ -411,6 +455,53 @@ Installed $Version
 foreach ($file in $app, $dial) { Signed $file }
 if (-not (Test-Path -LiteralPath $written)) { throw "the update took what the app wrote" }
 Until "the app was not opened again" 60 { Shown }
+
+"is the older one or the newer one, wherever its installer is stopped"
+Stop-Process -Name prism
+Until "the app did not end" 30 { -not (Get-Process prism -ErrorAction Ignore) }
+$old, $new = (Sums $whole).Split(" "), (Sums).Split(" ")
+$seen = @{}
+# It is stopped there. What is in the folder then is all of the older one, or the newer
+# program, with each of the others in its place or whole beside it.
+function Stopped($file, $gone, $then) {
+  Remove-Item -LiteralPath $folder -Recurse -Force
+  Copy-Item -LiteralPath $whole $folder -Recurse
+  [Cut]::Short($Installer, (Join-Path $beside $file), $gone, $then)
+  $there, $laid = (Sums).Split(" "), (Sums $beside).Split(" ")
+  $which = if ($there[0] -eq $old[0]) { "the older one" } elseif ($there[0] -eq $new[0]) { "the newer one" } else { throw "stopped at ${file}, $gone, ${then}: the program is neither" }
+  # By the program that is gone from there the app knows that it is to put the rest in place.
+  if ($which -eq "the older one" -and $laid[0] -eq "none" -and ($laid -join " ") -ne "none none none none") { throw "stopped at ${file}, $gone, ${then}: it is the older one, and would take what was laid beside it" }
+  foreach ($nth in 1..3) {
+    $is = if ($which -eq "the older one") { $there[$nth] -eq $old[$nth] } else { $new[$nth] -in $there[$nth], $laid[$nth] }
+    if (-not $is) { throw "stopped at ${file}, $gone, ${then}: $which, and not its $($files[$nth])" }
+  }
+  $seen[$which]++
+  $which
+}
+foreach ($file in $files) {
+  foreach ($then in 0, 2000, 20000) { Stopped $file $false $then | Out-Null }
+  foreach ($then in 0, 200, 1000, 5000, 50000) { Stopped $file $true $then | Out-Null }
+}
+"  stopped $(($seen.Values | Measure-Object -Sum).Sum) times: $(($seen.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ", ")"
+if ($seen.Count -ne 2) { throw "it was stopped on one side alone" }
+# Opened then, the newer one is whole, and the older one is as it was.
+foreach ($file in "prism.exe", "cyfr-dial.exe") {
+  if ((Stopped $file $true 0) -ne "the newer one") { throw "stopped once $file was in its place, it is the older one" }
+  Opens $app | Out-Null
+  if ((Sums) -ne ($new -join " ") -or (Test-Path -LiteralPath $beside)) { throw "opened after that, it is not whole" }
+}
+foreach ($file in "prism.exe", "cyfr-dial.exe", "uninstall.exe") {
+  if ((Stopped $file $false 0) -ne "the older one") { throw "stopped as $file was laid beside it, it is the newer one" }
+  Opens $app | Out-Null
+  if ((Sums) -ne ($old -join " ")) { throw "opened after that, it is not the older one any more" }
+}
+$code = Run $Installer "/S /UPDATE"
+if ($code) { throw "the installer ended with $code over what was stopped" }
+if ((Sums) -ne ($new -join " ")) { throw "installed over that, it is not the newer one" }
+Installed $Version
+Remove-Item -LiteralPath $whole -Recurse -Force
+# Nor can an installer that was stopped take away what it unpacked for itself.
+Get-ChildItem -LiteralPath $env:TEMP -Filter "ns*.tmp" | Remove-Item -Recurse -Force -ErrorAction Ignore
 
 "is not replaced by an older one"
 $code = Run $Older "/S"

@@ -46,6 +46,12 @@ if [ -n "${DIAL:-}" ]; then
   # A whole path, as the framework reads one on each system.
   whole() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }); }
   [ -s "${LICENCES:-}" ] || { echo "LICENCES names no list" >&2; exit 64; }
+  # Windows' installer lays both beside the app by itself (windows/place.nsh).
+  if command -v cygpath >/dev/null; then
+    here=$(cd "$root/apps/prism/shell" && rustc -vV | sed -n 's/^host: //p')
+    PACKS_DIAL=$(cygpath -w "$(whole "$DIAL")/cyfr-dial-$here.exe") PACKS_LICENCES=$(cygpath -w "$(whole "$(dirname "$LICENCES")")/${LICENCES##*/}")
+    export PACKS_DIAL PACKS_LICENCES
+  fi
   # The program has this one in it, so it is as the app's own folder has it.
   dial=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]).replace(os.sep, "/"))' "$(whole "$DIAL")" "$(whole "$root/apps/prism/shell")")
   brings=(--config "{\"bundle\":{\"externalBin\":[\"$dial/cyfr-dial\"],\"resources\":{\"$(whole "$(dirname "$LICENCES")")/${LICENCES##*/}\":\"licences.txt\"}}}")

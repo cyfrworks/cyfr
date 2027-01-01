@@ -46,6 +46,8 @@ use store::Store;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
+    #[cfg(windows)]
+    update::finishes();
     #[cfg(target_os = "linux")]
     {
         // The witness is started as this program is, and goes no further.

@@ -91,6 +91,12 @@ Var Tries
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; Tauri's own step wrote the uninstaller where it stands, and may have been stopped
+  ; at that: this one is whole.
+  SetOverwrite on
+  !insertmacro Takes "uninstall.exe"
+  !insertmacro TakeTheRest
+  RMDir "${BESIDE}"
   ${If} $UpdateMode <> 1
   ${AndIf} $NoShortcutMode <> 1
     !insertmacro ShortcutStands "$SMPROGRAMS\${PRODUCTNAME}.lnk"
@@ -102,22 +108,35 @@ Var Tries
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; What an installer that was stopped had laid there.
+  RMDir /r "$INSTDIR\next"
+  RMDir "$INSTDIR"
   ${If} $UpdateMode <> 1
     !insertmacro ShortcutGoes "$SMPROGRAMS\${PRODUCTNAME}.lnk"
     !insertmacro ShortcutGoes "$DESKTOP\${PRODUCTNAME}.lnk"
     DeleteRegKey HKCU "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
+    ; All of it, where its person ticked that, and else what WebView2 had on disk.
+    StrCpy $Held "$LOCALAPPDATA\${BUNDLEID}"
+    ${If} $DeleteAppDataCheckboxState <> 1
+      StrCpy $Held "$Held\contexts"
+    ${EndIf}
     ${For} $Tries 1 40
-      ${If} $DeleteAppDataCheckboxState = 1
-        RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
-      ${Else}
-        RMDir /r "$LOCALAPPDATA\${BUNDLEID}\contexts"
-      ${EndIf}
-      ${IfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\contexts\*.*"
+      RMDir /r "$Held"
+      ${IfNot} ${FileExists} "$Held\*.*"
         ${Break}
       ${EndIf}
       Sleep 250
     ${Next}
+    ${If} $DeleteAppDataCheckboxState = 1
+    ${AndIf} ${FileExists} "$Held\*.*"
+      StrCpy $0 "Some of ${PRODUCTNAME}'s data is still on this computer, as another program has it open. Close that program, or restart the computer, and then delete this folder:$\r$\n$\r$\n$Held"
+      ${If} ${Silent}
+        !insertmacro WriteErrorToConsole "$0$\n"
+      ${Else}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$0"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -128,6 +147,11 @@ Var Held
 Var Holder
 Var Ended
 !define OPEN "${__FILEDIR__}\open.nsh"
+!include "${__FILEDIR__}\place.nsh"
+; What the installer lays beside the app, by its path on the machine that packs it
+; (`../tauri.sh`).
+!define DIAL "$%PACKS_DIAL%"
+!define LICENCES "$%PACKS_LICENCES%"
 
 ; A file that Windows refuses for another reason, such as its rights, is passed
 ; over by nobody: a silent installation would put in the rest and say that all is
