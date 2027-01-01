@@ -9,7 +9,7 @@ await hand("presses", S, "text", "PIN (Windows Hello)"); await hand("presses", S
 await hand("types", A, "password text", "New PIN", PIN); await hand("types", A, "password text", "Confirm PIN", PIN); await hand("presses", A, "button", "OK"); await hand("sees", S, "Change PIN"); await hand("presses", S, "button", "Close Settings");
 console.log(`== a PIN: ${await available()}`);
 await run("cmd", ["/c", "start", "", "msedge", "--no-first-run", "about:blank"], { stdio: "ignore" }); await wait(6000); await picture("edge");
-for (const [kind, by] of [["owned-again", "pin"], ["owned-again", "cancel"], ["owned-again", "aside"], ["owned-main", "pin"], ["owned-main-front", "pin"], ["owned-on-front", "pin"], ["alone-again", "pin"]]) {
+for (const [kind, by] of [["owned-main", "aside"], ["owned-main", "cancel"], ["owned-helper-front", "pin"], ["owned-helper-front", "cancel"], ["owned-helper-front", "aside"], ["owned-helper-tool-front", "pin"], ["alone-helper-front", "pin"]]) {
   const child = spawn(over, [kind], { stdio: ["ignore", "pipe", "inherit"] }); let said = ""; child.stdout.on("data", (it) => (said += it)); const ended = new Promise((r) => child.once("exit", r));
   await wait(1500);
   await tried(`${kind} by ${by}`, async () => {
