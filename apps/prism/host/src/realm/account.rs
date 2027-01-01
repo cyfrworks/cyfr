@@ -243,8 +243,13 @@ impl Homes {
                     self.keeps(|kept| kept.account = Some(account), acts);
                 }
                 signin::Act::Open(address) => acts.push(Act::Open(address)),
+                // Behind a lock there is nobody to read what it is for.
+                signin::Act::Ask(ask) if !self.stands.is_open() => self.unasked = Some(ask),
                 signin::Act::Ask(ask) => acts.push(Act::Ask(ask)),
-                signin::Act::Unask => acts.push(Act::Unask),
+                signin::Act::Unask => {
+                    self.unasked = None;
+                    acts.push(Act::Unask);
+                }
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
                 signin::Act::Append(account, entry) => acts.push(Act::Append(account, entry)),
             }

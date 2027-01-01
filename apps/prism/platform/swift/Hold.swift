@@ -36,7 +36,12 @@ private let pressed: NSEvent.EventTypeMask = [
 /// so the system lays its own question for a passkey. A page can lay none on
 /// another window than its own.
 @MainActor private func isOf(_ window: NSWindow, _ asking: UInt) -> Bool {
-  address(sequence(first: window, next: \.sheetParent).reduce(window) { $1 }) == asking
+  address(under(window)) == asking
+}
+
+/// The window that `window` lies on as a sheet, or itself.
+@MainActor private func under(_ window: NSWindow) -> NSWindow {
+  sequence(first: window, next: \.sheetParent).reduce(window) { $1 }
 }
 
 /// Closes what belongs to a window that is held, such as the one a day is chosen
@@ -65,10 +70,10 @@ private let pressed: NSEvent.EventTypeMask = [
 @MainActor private var asks: UInt = 0
 
 /// The window that a window of the system's belongs to: the one that asks, and
-/// where none does the one in front.
+/// where none does the one in front. It is no sheet, which goes with what it asks.
 @MainActor func askingWindow() -> NSWindow {
   let all = NSApplication.shared.windows
-  return all.first { address($0) == asks } ?? NSApplication.shared.keyWindow
+  return all.first { address($0) == asks } ?? NSApplication.shared.keyWindow.map(under)
     ?? all.first { $0.isVisible } ?? NSWindow()
 }
 

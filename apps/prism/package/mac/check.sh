@@ -10,7 +10,8 @@
 # held to the hardened runtime, is given no entitlement, and runs on the oldest
 # macOS that tauri.conf.json names; and none names a path of the machine it was
 # compiled on. Where CYFR.provisionprofile lies beside this, the app holds that
-# file, and its own program is given what goes with it (passkeys.py) and no more. The app has this tree's version, trusts the key that
+# file, which is of TEAM too, and its own program is given what goes with it
+# (passkeys.py) and no more. The app has this tree's version, trusts the key that
 # scripts/release/app.py says for its updates, and opens. IMAGE.app.tar.gz
 # beside the image, which is what an update is, holds that very app.
 #
@@ -97,7 +98,7 @@ while IFS= read -r -d '' file; do
   grep -q '^Timestamp=' <<<"$signature" || refuse "$name has no timestamp"
   codesign -d --entitlements - --xml "$file" 2>/dev/null >"$work/installed/given.plist"
   if [ "$name" = "$own" ] && [ -e "$profile" ]; then
-    python3 -I "$here/passkeys.py" has "$work/installed/given.plist" "$work/installed/profile.plist"
+    python3 -I "$here/passkeys.py" has "$work/installed/given.plist" "$work/installed/profile.plist" "$team"
   else
     [ ! -s "$work/installed/given.plist" ] || refuse "$name is given entitlements: $(cat "$work/installed/given.plist")"
   fi

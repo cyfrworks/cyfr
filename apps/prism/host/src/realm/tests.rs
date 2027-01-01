@@ -3425,6 +3425,39 @@ fn the_page_of_a_sign_in_says_what_the_system_asks_a_passkey_for() {
     assert_eq!(app.shown["page"], instead);
 }
 
+/// Behind a lock nobody can read what a passkey is asked for: the question comes
+/// as the device is open again, and not at all where the attempt is over by then.
+#[test]
+fn the_system_asks_for_no_passkey_behind_a_lock() {
+    let act = |name: &str| json!({"page": "sign_in", "act": {name: {}}});
+    for is_called_off in [false, true] {
+        let mut app = App::signed_out_on(true);
+        let mut log = FakeLog::new(1);
+        log.passkey();
+        app.submits(&act("start"));
+        app.gives(&log);
+        let enters = |app: &mut App, state: DeviceState| {
+            app.watch.enter(state);
+            let now = app.now();
+            let acts = app.homes.device(state, now);
+            app.done(acts);
+        };
+        enters(&mut app, DeviceState::Locked);
+        app.did();
+        app.reads_log(&log);
+        assert_eq!(app.did(), [""; 0]);
+        assert_eq!(app.shown["page"]["touch"], "second");
+        if is_called_off {
+            app.pass(ATTEMPT_MS);
+            assert_eq!(app.shown["page"]["step"], "failed");
+            app.did();
+        }
+        enters(&mut app, DeviceState::Unlocked);
+        let asked = app.did().iter().filter(|it| *it == "ask").count();
+        assert_eq!(asked, usize::from(!is_called_off));
+    }
+}
+
 #[test]
 fn signing_out_ends_everything_and_asks_to_sign_in() {
     let mut app = App::live();

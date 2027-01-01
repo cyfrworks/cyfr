@@ -592,6 +592,8 @@ pub struct Homes {
     keys: Keys,
     /// How the device stood when that was last acted on.
     stands: DeviceState,
+    /// What the system is asked for a passkey once the device is open again.
+    unasked: Option<Ask>,
     sign_in: SignIn,
     /// What the next start finds.
     kept: Kept,
@@ -692,6 +694,7 @@ impl Homes {
             room,
             homes: Vec::new(),
             stands: keys.state(),
+            unasked: None,
             keys,
             sign_in,
             sign_in_page: None,
@@ -2270,6 +2273,7 @@ impl Homes {
         if self.stands == DeviceState::Unlocked {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
+            acts.extend(self.unasked.take().map(Act::Ask));
         } else {
             // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));

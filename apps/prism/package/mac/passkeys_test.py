@@ -38,13 +38,13 @@ class Passkeys(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.at = pathlib.Path(scratch.name)
 
-    def asks(self, what, *files):
+    def asks(self, what, *files, of=()):
         paths = []
         for nth, held in enumerate(files):
             path = self.at / str(nth)
             path.write_bytes(held if isinstance(held, bytes) else plistlib.dumps(held))
             paths.append(str(path))
-        ran = subprocess.run([sys.executable, "-I", HERE / "passkeys.py", what, *paths], capture_output=True)
+        ran = subprocess.run([sys.executable, "-I", HERE / "passkeys.py", what, *paths, *of], capture_output=True)
         return ran.returncode, ran.stdout, ran.stderr.decode()
 
     def test_an_app_is_given_the_one_site_and_its_own_name(self):
@@ -72,9 +72,15 @@ class Passkeys(unittest.TestCase):
         self.assertIn("does not name", self.asks("signer", profile(), b"third")[2])
 
     def test_a_program_has_exactly_that(self):
-        self.assertEqual(self.asks("has", WANT, profile())[0], 0)
+        its = ["ABCDE12345"]
+        self.assertEqual(self.asks("has", WANT, profile(), of=its)[0], 0)
         for has in ({**WANT, "com.apple.security.get-task-allow": True}, {**WANT, DOMAINS: ["*"]}, {}):
-            self.assertIn("is given", self.asks("has", has, profile())[2])
+            self.assertIn("is given", self.asks("has", has, profile(), of=its)[2])
+
+    def test_it_is_of_the_team_whose_the_app_is(self):
+        status, _, why = self.asks("has", WANT, profile(), of=["OTHER12345"])
+        self.assertEqual(status, 1)
+        self.assertIn("is of the team ABCDE12345, and not of OTHER12345", why)
 
     def test_the_site_is_the_one_whose_accounts_the_app_is_of(self):
         shell = (HERE.parents[1] / "shell/src/shell.rs").read_text()

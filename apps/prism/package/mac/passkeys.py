@@ -12,7 +12,8 @@ signed without, and signs its person in by their browser.
 
     passkeys.py given PROFILE          what an app with it is signed to have
     passkeys.py signer PROFILE CERT    that it is for what CERT signed
-    passkeys.py has GIVEN PROFILE      that GIVEN is that and nothing more
+    passkeys.py has GIVEN PROFILE TEAM that GIVEN is that and nothing more, and
+                                       the profile of the team TEAM
 
 PROFILE and GIVEN are property lists: of the file, as `security cms -D` reads it,
 and of what a program has. CERT is a certificate in DER. Exit 0, 1 when it is not
@@ -69,8 +70,10 @@ def main(args):
             signer = pathlib.Path(certificate).read_bytes()
             if signer not in read(profile).get("DeveloperCertificates", []):
                 refuse("the profile does not name the certificate that the app is signed by")
-        case ["has", has, profile]:
+        case ["has", has, profile, team]:
             has, want = read(has), given(read(profile), now)
+            if want[TEAM] != team:
+                refuse(f"the profile is of the team {want[TEAM]}, and not of {team}")
             if has != want:
                 refuse(f"the app is given {has}, and not {want}")
         case _:
