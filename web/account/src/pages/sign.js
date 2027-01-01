@@ -4,7 +4,8 @@
 // /account/sign#<request>: a CYFR's request signed with the
 // passkey the person picks, and the answer sent to the request's
 // `return`. The page names no account (the browser's passkey picker does)
-// and sends nothing to its own server. It signs in and confirms a change, and
+// and sends nothing to its own server. It signs in, confirms a change and lets
+// a computer in, whose answer goes to the app there (`let_in.js`), and
 // signs nothing for a registry: whoever gets such a signature can use it, so
 // the account's own pages alone ask for one (`publishing.js`). The recovery
 // code is offered for as long as the request lasts, its page carrying it
@@ -17,6 +18,7 @@ import {refuse} from "../encoding.js"
 import {answeredBy} from "./common.js"
 import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, factRow, only, saidOnWays, showWays, tell} from "../view.js"
+import {letsIn} from "./let_in.js"
 
 /**
  * Draw `request` where a person decides on it: what it asks in the element
@@ -41,9 +43,11 @@ function current(request, now) {
   return request
 }
 
-/** The request a fragment carries, refused when malformed (`bad_link`) or past its expiry at `now`. */
+/** The request a fragment carries whose answer goes back to the CYFR that asks, refused when malformed (`bad_link`), where it lets a computer in, which only this page asks, or past its expiry at `now`. */
 export function readSigned(text, now) {
-  return current(readRequest(parseFragment(text)), now)
+  const request = readRequest(parseFragment(text))
+  if (request.purpose === "let_in") refuse("bad_link")
+  return current(request, now)
 }
 
 /**
@@ -76,7 +80,9 @@ export async function sign(request, env, made = null) {
 export async function run(doc, env) {
   let request
   try {
-    request = readSigned(env.location.hash.slice(1), env.now())
+    request = readRequest(parseFragment(env.location.hash.slice(1)))
+    if (request.purpose === "let_in") return await letsIn(doc, env, request)
+    current(request, env.now())
     // Nothing to press is shown before the change is: a record is drawn, or
     // refuses the request, once it is found to be the one it signs or not.
     showAsked(doc, "what", request, await named(request))

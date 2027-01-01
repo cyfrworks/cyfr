@@ -640,7 +640,7 @@ fn what_the_device_asked_for_is_signed_once() {
             audience: home(),
             challenge: [nth; 32],
             expires_at: 1,
-            return_to: Address::parse("https://alice.example/login").unwrap(),
+            return_to: Address::parse("https://alice.example/login"),
             purpose: sign_in::Purpose::SignIn,
         }))
     };

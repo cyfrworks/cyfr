@@ -512,7 +512,7 @@ pub fn confirm_signing(home: &Home, title: &str, nth: u8) -> String {
         audience: home.clone(),
         challenge: [nth; 32],
         expires_at: 300_000,
-        return_to: return_to.expect("a home has addresses"),
+        return_to: Some(return_to.expect("a home has addresses")),
         purpose: Purpose::Confirm {
             subject: record.digest(),
             record: Some(Box::new(record)),

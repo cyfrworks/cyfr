@@ -347,6 +347,85 @@ describe("/account/sign", () => {
     }
   })
 
+  /** The page asked `text` with these passkeys: what it shows, where it went, and a press of the key with that `id`. */
+  const lettingIn = async (text, passkeys = {assert: async () => assert.fail("a passkey was asked for")}, at = now) => {
+    const doc = documentFor("sign")
+    const [went, addresses] = [[], []]
+    const env = {...environment(passkeys, world(), {now: at}), location: {hash: `#${text}`}, navigate: (url) => void went.push(url), readdress: (address) => void addresses.push(address)}
+    await run_sign(doc, env)
+    const facts = () => doc.getElementById("what-facts").children.map((row) => (row.tag === "dd" ? row.children.map((line) => line.textContent).join() : row.textContent))
+    const shown = () => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+    return {doc, env, went, addresses, facts, shown, press: async (id) => doc.getElementById(id).handlers.click()}
+  }
+
+  test("lets a computer in by words of its own, and hands the answer to the app alone", async () => {
+    for (const [name, title, home] of [
+      ["let_in", "Let this computer in?", "https://alice.example"],
+      ["let_in_back", "Let this removed computer back in?", "https://alice.example"],
+      ["let_in_by_link", "Let this computer in?", "A CYFR that you reach by its private link"]
+    ]) {
+      const {request, digest: signed} = signIn.requests[name]
+      const canned = {answer: {...signIn.answers.passkey_let_in.answer, challenge: request.challenge}}
+      const passkey = cannedPasskey(canned, ({challenge, allow}) => assert.deepEqual([b64(challenge), allow], [signed, undefined], name))
+      const {doc, went, addresses, facts, shown, press} = await lettingIn(signIn.fragments.requests[name], passkey)
+      const text = (id) => doc.getElementById(id).textContent
+      assert.deepEqual([shown(), text("what"), facts()], [["ask"], title, ["CYFR", home, "Code", "96aa d24e a69f 89ca"]], name)
+      assert.equal(text("what-by"), "It can then read and do everything as you there, until you remove it.")
+      // Who alone is to go on is said, and nothing is offered that leads elsewhere.
+      assert.deepEqual(["care", "new-way", "recover-way", "start-again", "return"].map((id) => doc.getElementById(id).hidden), [false, true, true, true, true])
+      assert.deepEqual([went, passkey.asked.length], [[], 0])
+      await press("use-passkey")
+      const link = `run.cyfr.app:/account/done?attempt=${request.challenge}&signed=${fragment({proof: canned.answer})}`
+      assert.deepEqual([shown(), went, addresses], [["signed"], [link], ["sign"]], name)
+      // Where the browser did nothing with it, a button does it again.
+      await press("return")
+      assert.deepEqual(went, [link, link])
+      assert.ok(!doc.getElementById("opens").hidden)
+    }
+  })
+
+  test("says nothing of the app to whoever signs in to a CYFR, or signs for a change there", async () => {
+    const change = words.cases.find((c) => !c.refused).request
+    for (const request of [signIn.requests.sign_in.request, change]) {
+      const {doc, shown} = await lettingIn(fragment(request), undefined, request.expires_at - 1)
+      assert.deepEqual(shown(), ["ask"])
+      assert.ok(["care", "return", "opens"].every((id) => doc.getElementById(id).hidden))
+    }
+  })
+
+  test("asks for no passkey to let a computer in once its time is over, and hands over nothing signed after it", async () => {
+    const {request} = signIn.requests.let_in
+    const text = signIn.fragments.requests.let_in
+    const none = `run.cyfr.app:/account/none?attempt=${request.challenge}`
+    const late = await lettingIn(text, undefined, request.expires_at)
+    assert.deepEqual(late.shown(), ["over"])
+    await late.press("return")
+    assert.deepEqual(late.went, [none])
+    // It ends before the press, and while the passkey is asked for.
+    for (const during of [false, true]) {
+      const passkey = cannedPasskey(signIn.answers.passkey_let_in, () => (page.env.clock.now = request.expires_at))
+      const page = await lettingIn(text, passkey, request.expires_at - 1)
+      assert.deepEqual(page.shown(), ["ask"])
+      if (!during) page.env.clock.now = request.expires_at
+      await page.press("use-passkey")
+      assert.deepEqual([page.shown(), page.went, passkey.asked.length], [["over"], [], during ? 1 : 0])
+      assert.ok(page.doc.getElementById("opens").hidden)
+    }
+  })
+
+  test("lets a computer in on no other page, and says what went wrong with a passkey", async () => {
+    const text = signIn.fragments.requests.let_in
+    assert.throws(() => readSigned(text, now), {reason: "bad_link"})
+    for (const [page, run] of [["recover", recoveryRun], ["new", createdRun]]) {
+      const doc = documentFor(page)
+      await run(doc, {...environment({}, world()), now: () => now, location: {hash: `#request=${text}`}, navigate: () => assert.fail("navigated")})
+      assert.equal(doc.getElementById("refused-text").textContent, "This link does not work here.", page)
+    }
+    const none = await lettingIn(text, {assert: async () => { throw Object.assign(new Error("none"), {name: "NotAllowedError"}) }})
+    await none.press("use-passkey")
+    assert.deepEqual([none.shown(), none.went, none.doc.getElementById("ask-error").textContent], [["ask"], [], NONE_PICKED])
+  })
+
   test("refuses a request at its expiry, and takes one the millisecond before", () => {
     const {request} = signIn.requests.sign_in
     assert.throws(() => readSigned(fragment(request), request.expires_at), {reason: "expired"})
@@ -1613,7 +1692,7 @@ describe("/account/recover", () => {
     const short = [identity.keys.passkey_2.kid, third.kid].map((kid) => kid.slice(7, 23).match(/.{4}/g).join(" "))
     assert.deepEqual(alike.map((label) => label.match(/^Passkey, added .* \(([0-9a-f ]{19})\)$/)?.[1]), short)
     rows[1].children[1].click()
-    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.`)
+    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. On a device of your own, confirm with a passkey again in the CYFR app.`)
   })
 
   test("an answer the page cannot read keeps the entry, and Try again finds it landed", async () => {
@@ -3303,7 +3382,7 @@ describe("ways on", () => {
     const row = doc.getElementById("keys").children[0]
     const [label, ask] = row.children
     ask.click()
-    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.`, "Remove", "Keep"])
+    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. On a device of your own, confirm with a passkey again in the CYFR app.`, "Remove", "Keep"])
     row.children[3].click()
     assert.deepEqual(row.children, [label, ask])
     assert.equal(net.logs.get(account.identifier).length, 2)
@@ -3635,7 +3714,13 @@ describe("ways on", () => {
     const html = (page) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
     // That an app of theirs is signed out sends nobody to it.
     const ends = "Every browser and CYFR app of yours is signed out"
-    for (const page of ["new", "sign", "recover", "devices", "publishing"]) assert.doesNotMatch(html(page).replace(ends, ""), /\bapp\b|\bbox\b|approve/i, page)
+    // What the sign page shows where the app there asks that its computer is let in stands hidden till then.
+    const lettingIn = /<p class="care" id="care" hidden>.*?<\/p>|<section id="(?:signed|over)" hidden>.*?<\/section>|<button [^>]*id="return" hidden>.*?<\/button>|<p id="opens" hidden>.*?<\/p>/gs
+    assert.equal(html("sign").match(lettingIn).length, 5)
+    for (const page of ["new", "sign", "recover", "devices", "publishing"]) {
+      const shown = html(page).replace(ends, "")
+      assert.doesNotMatch(page === "sign" ? shown.replace(lettingIn, "") : shown, /\bapp\b|\bbox\b|approve/i, page)
+    }
     assert.ok(html("devices").includes('The passkey you are using cannot remove itself. Add one below, reload this page and use that one. Or use <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
     assert.match(html("device").match(/<section id="signed" hidden>([\s\S]*?)<\/section>/)[1], /<h1>Return to the CYFR app<\/h1>\s*<p>Go back to the app\./)
     assert.match(html("device"), /<button type="button" class="primary wide" id="return" hidden>Return to the CYFR app<\/button>/)
