@@ -20,10 +20,11 @@ import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { OPEN_MS, theirs, until } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
 import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import * as screens from "./screens.mjs";
+import { HAND_MS, byHand, noted, until } from "./waits.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = join(HERE, "../..");
@@ -141,9 +142,9 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       return did;
     });
     done = comes.catch(() => {});
-    return comes;
+    return noted(byHand(does), HAND_MS, comes);
   }
-  const app = async () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
+  const isRunning = async () => (await text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }))) !== "";
   const tabs = new Set();
   let pictured = 0;
 
@@ -217,7 +218,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       // They go to its window, which has not the keyboard where it opened under the locker.
       await screen.activates();
       await desk.keys("alt+F4");
-      await until("the app's end", async () => (await app()) === "");
+      await until("the app's end", async () => !(await isRunning()));
     },
     /** Has their browser go to `address`. */
     browses: (address) => ada("xdg-open", address),
@@ -287,10 +288,13 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.presses("button", "Open CYFR", "Google Chrome");
       await screen.comesBack?.();
     },
-    /** Whether the app is there still, and what it said, for whoever looks into a failure. */
+    isRunning,
+    /** Whose window is in front, and whose lies where they pressed last. */
+    before: () => hand("before"),
+    /** What the app itself said, for whoever looks into a failure. */
     async log() {
-      const noted = text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "short-precise", "_SYSTEMD_USER_UNIT=prism.service", "+", "USER_UNIT=prism.service"], { check: false }));
-      return [(await app()) === "" ? "the app is not there any more" : "the app is there still", await screen.said?.(), await noted].filter(Boolean).join("\n");
+      const unit = text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "short-precise", "_SYSTEMD_USER_UNIT=prism.service", "+", "USER_UNIT=prism.service"], { check: false }));
+      return [await screen.said?.(), await unit].filter(Boolean).join("\n");
     },
     async leaves() {
       hands.stdin.end();

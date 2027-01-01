@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 import { pages, SAYS } from "./pages.mjs";
 
 /** `other` is another home of the same person's that the app has, where there is one. */

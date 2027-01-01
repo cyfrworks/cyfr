@@ -8,7 +8,7 @@
 // a script of the system's, and `hand` is `hand.py`. What an entry `has` is the
 // desk's own.
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 
 /**

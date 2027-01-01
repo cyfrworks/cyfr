@@ -26,13 +26,14 @@ import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
-import { until } from "../../web/prism/test/browser.mjs";
 import { lock } from "./lock.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { readsPicture, sendsPicture } from "./picture.mjs";
 import { stores } from "./stores.mjs";
 import { update } from "./update.mjs";
+import { nearest, until } from "./waits.mjs";
 import { wall } from "./wall.mjs";
+import { watched } from "./whose.mjs";
 
 /** The name of the account pages, which the app is built with. */
 const ACCOUNTS = "cyfr.run";
@@ -61,6 +62,8 @@ async function pressed(page, where, id) {
 }
 
 const app = pages(desk);
+/** Says whose it is where the proof stops. */
+const whose = watched(desk, ["home.test", "work.test", ACCOUNTS]);
 /** Whether the app has a window before its person that is called `title`. */
 const isCalled = async (title) => (await desk.shows()).split("\n").includes(`frame: ${title}`);
 
@@ -236,13 +239,17 @@ try {
   await desk.closes();
   await update(desk, { packaged, older }, HOMES, said);
   said("done");
+  console.log(`          nearest to what was given for it: ${nearest()}`);
 } catch (why) {
   process.exitCode = 1;
+  // Before anything else is asked of the computer, which may have windows of its own come.
+  const first = await whose();
   console.error(why);
   await desk.picture("failed").catch(() => {});
   console.error(await desk.shows().catch(String));
   console.error(await desk.log());
   for (const each of [home, work]) console.error(await each.report("teller", {}).catch(String));
+  console.error(first);
 } finally {
   await ends(process.exitCode);
 }

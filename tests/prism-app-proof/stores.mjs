@@ -3,7 +3,7 @@
 
 // A credential, sealed in the app's own form and signed for, for proof.mjs.
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 import { pages, SAYS } from "./pages.mjs";
 
 /**

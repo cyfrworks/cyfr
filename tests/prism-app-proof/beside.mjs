@@ -24,10 +24,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { OPEN_MS, theirs, until } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
 import { GITHUB } from "../slice-proof/stack.mjs";
 import { machine } from "./machine.mjs";
 import { SAYS } from "./pages.mjs";
+import { HAND_MS, byHand, noted, until } from "./waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
@@ -85,7 +86,7 @@ function hands([command, ...args]) {
       return did;
     });
     done = comes.catch(() => {});
-    return comes;
+    return noted(byHand(does), HAND_MS, comes);
   }
   return { hand, rests: () => child.stdin.end() };
 }
@@ -191,6 +192,8 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       sockets: async (host) => homes.count(host),
       /** The windows that have come to be on the screen so far, by whose each is and what it is called. */
       windows: () => hand("windows"),
+      /** Whose window is in front, and whose lies where they pressed last. */
+      before: () => hand("before"),
       /** Of each page's process of the app's, what does not hold it. */
       walls: () => hand("unheld"),
       picture: (called) => system.pictured(hand, join(pictures, `${String(++pictured).padStart(2, "0")}-${called}.png`)),
