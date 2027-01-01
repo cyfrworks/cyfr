@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 21, a driver's side, for
+// Package brainwire is the brain wire, version 22, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // contracts/vectors/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	Version      = 21
+	Version      = 22
 	MaxLineBytes = 1 << 20
 	// MaxLineValues is the most values of a line, however few bytes they are
 	// written in. A line nests as deep as any document of the wires
@@ -139,7 +139,6 @@ const (
 	tAbout
 	tForm
 	tOutcome
-	tFrom
 	tKeys
 	tProvider
 	tMethod
@@ -186,7 +185,7 @@ var mediaTypes = map[string][]string{
 	"image":    {"image/jpeg", "image/png", "image/gif", "image/webp"},
 	"document": {"application/pdf"},
 }
-var nativeEvents = []string{"text", "said", "own", "ask", "question", "unasked", "usage", "idle", "error"}
+var nativeEvents = []string{"text", "said", "own", "ask", "question", "unasked", "usage", "idle", "error", "written"}
 
 // Kinds are what an own tool's run does (`own.kind`), as its driver reads
 // the program's own tool: a tool it does not know is KindOther.
@@ -288,10 +287,11 @@ var Events = map[string]Spec{
 		map[string]fieldType{"gen": tCount, "work": tID, "question": tID}},
 	"usage": {[]string{"t", "gen", "accounting"}, []string{"work", "result", "total", "models"},
 		map[string]fieldType{"gen": tCount, "work": tID, "result": tID, "total": tID, "accounting": tAccounting, "models": tModelCounts}},
-	"idle": {[]string{"t", "gen", "answered", "stop"}, []string{"work", "from"},
-		map[string]fieldType{"gen": tCount, "work": tID, "answered": tIDs, "stop": tStop, "from": tFrom}},
+	"idle": {[]string{"t", "gen", "answered", "stop"}, []string{"work"},
+		map[string]fieldType{"gen": tCount, "work": tID, "answered": tIDs, "stop": tStop}},
 	"error": {[]string{"t", "gen", "type", "message"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "type": tErrorType, "message": tDetail}},
+	"written": {[]string{"t", "gen"}, []string{"work"}, map[string]fieldType{"gen": tCount, "work": tID}},
 	"models": {[]string{"t", "id", "models", "access"}, []string{"default"},
 		map[string]fieldType{"id": tID, "models": tModels, "access": tChoices, "default": tID}},
 	"status": {[]string{"t", "id", "program", "offers"}, []string{"version", "account", "plan", "connections"},
@@ -695,9 +695,6 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		return boundedList(raw, MaxOptions, "id", optionOK)
 	case tAbout:
 		return aboutOK(raw)
-	case tFrom:
-		m, ok := objectOf(raw, "name", "text")
-		return ok && ofType(tID, m["name"]) && isString(m["text"])
 	case tForm:
 		m, ok := objectOf(raw, "fields")
 		return ok && boundedList(m["fields"], MaxOptions, "name", fieldOK)

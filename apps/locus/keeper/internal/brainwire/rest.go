@@ -180,15 +180,9 @@ func (c *Conn) looked() error {
 	return c.Emit(NewEvent("background").Set("on", on))
 }
 
-// SetFrom says on an idle that its turn answered a message of another session
-// of the program's: the name that one gave itself, and its words.
-func (e *Event) SetFrom(name, text string) *Event {
-	text = strings.ToValidUTF8(text, "\uFFFD")
-	if cut := cutAt(text, MaxLineBytes/8); cut != text {
-		text = cut + TextCutNote
-	}
-	return e.Set("from", map[string]string{"name": nameOf(name, "another session"), "text": text})
-}
+// Written says that another session of the program's wrote to what it is at, or
+// may have: everything after it may follow from that.
+func (c *Conn) Written() error { return c.Emit(NewEvent("written")) }
 
 // nameOf is words of the program's as the wire takes a name: their first
 // line, within an id's bound, or `none` where it says nothing.

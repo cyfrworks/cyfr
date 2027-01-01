@@ -13,7 +13,7 @@ import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
-import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
+import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, sayings, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, peek } from "../../shared/src/aqua.ts";
 import { bubbles, symbol } from "./icons.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
@@ -239,6 +239,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   messagesTab.replaceChildren(aquaFace(), "Messages");
   const boardTab = button("On the canvas", () => shows("board"));
   const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, boardTab);
+  /** What is said at a way to the messages or to the canvas of what goes on there out of sight. */
+  const unseen = sayings();
   const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
   /** The way to a canvas that nothing lies on, and away from it again: once something does, the canvas is there by itself. */
   const wayIn = button("Canvas", () => (isOpen ? (folds(), focuses(wayIn)) : unfolds("hand")), { class: "canvas-way", title: "Open this thread's canvas", "aria-pressed": "false", hidden: "" });
@@ -373,8 +375,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     for (const way of [toggle, messagesTab]) {
       if (news) way.setAttribute("data-news", news);
       else way.removeAttribute("data-news");
-      if (news) way.setAttribute("aria-description", NEWS[news](answered()));
-      else way.removeAttribute("aria-description");
+      unseen.of(way, news && NEWS[news](answered()));
     }
     toggle.setAttribute("title", news ? NEWS[news](answered()) : (toggle.textContent ?? ""));
   }
@@ -613,8 +614,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function news(some: boolean): void {
     if (some) boardTab.setAttribute("data-news", "new");
     else boardTab.removeAttribute("data-news");
-    if (some) boardTab.setAttribute("aria-description", "Something new is on the canvas");
-    else boardTab.removeAttribute("aria-description");
+    unseen.of(boardTab, some && "Something new is on the canvas");
   }
 
   /** The pointer that was held down in the messages is let go, wherever that was: a release outside this page is told by nothing but the next move without a button. */
@@ -1060,6 +1060,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     ),
     tabs,
     panes,
+    unseen.element,
   );
   /** Says that nothing is sent until it is known who answers, and lets its person have that asked again where it could not be found out. */
   function wait(): void {

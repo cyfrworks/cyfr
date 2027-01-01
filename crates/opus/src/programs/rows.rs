@@ -21,12 +21,13 @@ use crate::locus::backends::message::Mode;
 use crate::ops::program::Way;
 use crate::rows::HomeRows;
 use crate::tables::{
-    ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ASK_ATTACHED, ATTACHED, ATTACHED_BEFORE,
-    ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED, DETACHED, DROP_FOLDER, DROP_PROGRAM,
-    DROP_SESSION, END_ATTACHED, END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS,
-    HAS_ATHANOR, HOLDS_SESSION, NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY,
-    PROGRAM_OF, PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER,
-    SET_PROGRAM, SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
+    ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ADD_UNHEARD, ASK_ATTACHED, ATTACHED,
+    ATTACHED_BEFORE, ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED, DETACHED, DROP_FOLDER,
+    DROP_PROGRAM, DROP_SESSION, DROP_UNHEARD, DROP_UNHEARD_OF, END_ATTACHED, END_SESSION,
+    FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS, HAS_ATHANOR, HEARD_OUT, HOLDS_SESSION,
+    NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF, PROGRAMS,
+    RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER, SET_PROGRAM, SHOWN_VERSION,
+    TAKE_ATTACHED, TAKE_SESSION, UNHEARD, UNWRITTEN_ENDS, WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -252,9 +253,53 @@ pub(crate) fn set_folder(rows: &impl ScopedTx, name: &str, folder: &str) -> Resu
     rows.run(SET_FOLDER, now).map(drop)
 }
 
-pub(crate) fn drop_program(rows: &impl ScopedTx, name: &str) -> Result<(), StoreError> {
-    rows.run(DROP_PROGRAM, [("name", Value::Text(name))])
+/// Forgets `program`, and which processes of it were not heard out.
+pub(crate) fn drop_program(rows: &impl ScopedTx, program: &Program) -> Result<(), StoreError> {
+    rows.run(
+        DROP_UNHEARD_OF,
+        [("server_id", Value::Text(&program.server))],
+    )?;
+    rows.run(DROP_PROGRAM, [("name", Value::Text(&program.name))])
         .map(drop)
+}
+
+/// `session` goes on with what ran under `key` of the program `server`, and is
+/// not heard out. True where that before it was not either.
+pub(crate) fn goes_on_with(
+    rows: &impl ScopedTx,
+    (server, key): (&str, &str),
+    session: RunId,
+) -> Result<bool, StoreError> {
+    let (session, of) = (session.to_string(), || {
+        [
+            ("server_id", Value::Text(server)),
+            ("process_key", Value::Text(key)),
+        ]
+    });
+    let before: Option<Named> = rows.one(UNHEARD, of())?;
+    rows.run(DROP_UNHEARD, of())?;
+    let [server, key] = of();
+    rows.run(
+        ADD_UNHEARD,
+        [server, key, ("session_id", Value::Text(&session))],
+    )?;
+    Ok(before.is_some())
+}
+
+/// All of what `session` said that ran under `key` of the program `server` was
+/// heard.
+pub(crate) fn heard_out(
+    rows: &impl ScopedTx,
+    (server, key): (&str, &str),
+    session: RunId,
+) -> Result<(), StoreError> {
+    let session = session.to_string();
+    let of = [
+        ("server_id", Value::Text(server)),
+        ("process_key", Value::Text(key)),
+        ("session_id", Value::Text(&session)),
+    ];
+    rows.run(HEARD_OUT, of).map(drop)
 }
 
 /// A session as its athanor's rows have it.
