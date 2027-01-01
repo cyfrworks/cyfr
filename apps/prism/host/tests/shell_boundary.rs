@@ -358,11 +358,13 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "windows +Data_Xml_Dom +Security_Credentials_UI \
                  +UI_Notifications +Win32_Security_Cryptography \
                  +Win32_Storage_FileSystem \
+                 +Win32_System_Com \
                  +Win32_System_DataExchange +Win32_System_JobObjects \
-                 +Win32_System_Memory \
+                 +Win32_System_Memory +Win32_System_Ole \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
                  +Win32_System_Threading \
-                 +Win32_System_TpmBaseServices +Win32_System_WinRT \
+                 +Win32_System_TpmBaseServices +Win32_System_Variant \
+                 +Win32_System_WinRT +Win32_UI_Accessibility \
                  +Win32_UI_Input +Win32_UI_Input_KeyboardAndMouse \
                  +Win32_UI_Shell +Win32_UI_WindowsAndMessaging +std",
                 "windows-future +std",
