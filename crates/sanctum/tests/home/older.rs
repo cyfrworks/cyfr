@@ -365,3 +365,25 @@ async fn a_device_that_ended_with_a_key_says_no_more_whose_it_was() {
     let person = "c {\"person\":{\"kind\":\"device\",\"name\":\"key\"}}";
     assert_eq!(ended, ["a \"key\"", "b \"key\"", person]);
 }
+
+/// A device said that its person's account was not read since a restore. The
+/// account says it now, for every device of theirs.
+#[tokio::test]
+async fn an_account_that_a_device_said_was_not_read_says_so_itself() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(24, &[])).await;
+    by_hand(
+        &folder.0,
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('a', 'hers', 1, 'admitted', 1, '', 0, 0),
+                   ('b', 'his', 0, 'admitted', 1, '', 0, 0),
+                   ('c', 'theirs', 0, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at, unread)
+            VALUES ('1', 'a', 'A', 'removed', 1, 1), ('2', 'a', 'B', 'waiting', 1, 0),
+                   ('3', 'b', 'C', 'admitted', 1, 0);",
+    );
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let people = named(&folder, "person_id || ' ' || unread", "sanctum_people");
+    assert_eq!(people, ["a 1", "b 0", "c 0"]);
+}

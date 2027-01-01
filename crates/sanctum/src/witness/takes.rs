@@ -214,6 +214,7 @@ mod tests {
             read_at: 5,
             paused: Paused::No,
             closed_after: None,
+            unread: false,
         };
         held(
             &row,
@@ -266,9 +267,7 @@ mod tests {
             certificate: None,
             signer: None,
             state: DeviceState::Waiting,
-            put_out: false,
             suspended: false,
-            unread: false,
             at: 1,
             ended_by: None,
         };
