@@ -31,7 +31,7 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | 
   chats: ["Chats", "Chat apps that reach your Aqua as you.", "Press Connect a chat. You need a bot of your own there."],
   devices: ["Devices", "The computers and phones that use this CYFR as you.", "Remove a device you no longer have."],
   aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "Connect a program or a key, then choose what your Aqua uses. Press Change beside Your Aqua for what it is told and what it may use."],
-  programs: ["Programs", "What your Aqua can use, and the terminals you open.", "Press Set up beside a program you have a plan for. Your CYFR installs it, and you sign in on its maker’s own page."],
+  programs: ["Programs", "What your Aqua can use, and the terminals you open.", "Press Set up beside a program you have a plan for. CYFR installs it, and you sign in on its maker’s own page."],
   servers: ["Tool servers", "The tools your Aqua and your entries can use.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
   registries: ["Registries", "Where this CYFR looks for entries.", "If you add none, this CYFR uses the default ones."],
   usage: ["Usage", "Memory used in the last 30 days, in GB hours.", "One GB hour is one gigabyte of memory held for one hour."],
