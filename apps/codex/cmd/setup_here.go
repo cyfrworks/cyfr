@@ -24,10 +24,16 @@ import (
 // address, or at the one here where it has none. app is how it is done in the
 // CYFR app (setupInApp), which comes first; "" where the private link is off.
 func setupNext(out io.Writer, head access.Head, words access.Words, app string) string {
-	if app != "" {
-		app += "\n\nOr, in a browser:\n"
+	return beforeBrowser(app) + setupInBrowser(out, head, words)
+}
+
+// beforeBrowser is app, how something is done in the CYFR app, with what leads
+// from it to how a browser does it; "" for no app.
+func beforeBrowser(app string) string {
+	if app == "" {
+		return ""
 	}
-	return app + setupInBrowser(out, head, words)
+	return app + "\n\nOr, in a browser:\n"
 }
 
 // setupInApp is how the CYFR app, on any computer, is brought to do what the
@@ -70,11 +76,12 @@ func setupHere(out io.Writer, words access.Words) string {
 }
 
 // setupHereAlone is setupHere for a CYFR that started on this computer alone,
-// its tailnet not ready to serve it: the setup link here, which opens, and
-// what makes the one there once it does. Whatever kept it says what to do for
+// its tailnet not ready to serve it: how the CYFR app does it, which the
+// private link leads here all the same (app, as in setupNext), the setup link
+// here, which opens, and what makes the one there once it does. Whatever kept it says what to do for
 // that itself (startedLocally).
-func setupHereAlone(out io.Writer, words access.Words) string {
-	return setupHere(out, words) + "\nIt opens at this address alone. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there."
+func setupHereAlone(out io.Writer, words access.Words, app string) string {
+	return beforeBrowser(app) + setupHere(out, words) + "\nA browser opens it at this address alone. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there."
 }
 
 // openHere is what opens the setup link this run holds at words' private

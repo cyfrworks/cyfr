@@ -1251,7 +1251,12 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		} else if local := (startedLocally{}); errors.As(startErr, &local) {
 			warnLocusWall(context.WithoutCancel(ctx), e, out)
 		}
-		sayUnusedSetup(out, words, startErr)
+		app := ""
+		if local := (startedLocally{}); errors.As(startErr, &local) {
+			// The private link leads to a CYFR whose tailnet does not serve it.
+			app = startedLink(ctx, e, head, out)
+		}
+		sayUnusedSetup(out, words, app, startErr)
 		return startErr
 	}
 	// Why Locus is down is the command's failure, its last words.
@@ -1263,19 +1268,7 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		fmt.Fprintln(out, "CYFR is running.")
 		warnLocusWall(context.WithoutCancel(ctx), e, out)
 	}
-	// The link, where it is on, read under the lock from the stack this
-	// started: one that is not ready in its time is said, never a failed
-	// start, and an interrupt ends the wait at once, the stack left as started.
-	app := ""
-	switch {
-	case head.Link() && firstStart:
-		l, err := readyLink(ctx, e, head, linkWait, out)
-		app = setupInApp(l, err, "set up its first person")
-	case head.Link():
-		l, err := readyLink(ctx, e, head, linkGrace, io.Discard)
-		fmt.Fprintln(out)
-		sayLink(out, l, err)
-	}
+	app := startedLink(ctx, e, head, out)
 	release()
 	// Then CYFR's addresses, the private one only on this machine's own
 	// terminal, since over SSH it opens nothing where the person sits.
@@ -1294,6 +1287,26 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		fmt.Fprintln(out, "\n"+setupNext(out, head, words, app))
 	}
 	return failed
+}
+
+// startedLink is what a start of the CYFR at head, which runs, says of its
+// private link, read under the lock from the stack it started; "" where the
+// link is off. At a first start it answers how the CYFR app sets up the first
+// person by it (setupInApp), for what is said of that; at any other it prints
+// the link. One that is not ready in its time is said, never a failed start,
+// and an interrupt ends the wait at once, the stack left as started.
+func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Writer) string {
+	switch {
+	case !head.Link():
+		return ""
+	case setupMinted != "":
+		l, err := readyLink(ctx, e, head, linkWait, out)
+		return setupInApp(l, err, "set up its first person")
+	}
+	l, err := readyLink(ctx, e, head, linkGrace, io.Discard)
+	fmt.Fprintln(out)
+	sayLink(out, l, err)
+	return ""
 }
 
 // withBootFatal is a failed start with the refusal a boot of the stack

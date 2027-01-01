@@ -228,6 +228,51 @@ func TestUpPrintsTheLink(t *testing.T) {
 	}
 }
 
+// A CYFR whose tailnet cannot serve it yet runs on this computer alone, and the
+// private link leads to it all the same. So each start, and `cyfr setup-link`,
+// says the link where it is on, first and as it does of any other CYFR; the
+// start keeps its own sentence and exit status.
+func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
+	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n"
+	refusal := access.Refuse("tailnet_https_off", httpsOff()).Message()
+	l := serverLink(t)
+	here := strings.TrimPrefix(setHere(testPrivate, madeToken), "\n") + hereAlone
+	up := func(out *bytes.Buffer) error { return runUp(t.Context(), out, false) }
+	for name, c := range map[string]struct {
+		first bool
+		run   func(out *bytes.Buffer) error
+		want  string
+	}{
+		"a first start":   {true, up, appSetup(l, madeToken) + here},
+		"a later start":   {false, up, "\n" + linkPasted(linkLine, l.String())},
+		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, strings.Replace(appSetup(l, madeToken), "set up its first person", "administer this CYFR", 1) + "Open " + testPrivate + "/setup#" + madeToken + " on this computer to administer this CYFR.\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := linkScenario(t, "")
+			s.edit(".env", tailnet+testHomeLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "running"}}}
+			s.engine.startReceipt = startedLocalFor("start", "tailnet_https_off", httpsOff())
+			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
+			s.answer("rpc.out", linkText(l))
+			askTerminal = func() bool { return false }
+			saved := machine.remote
+			t.Cleanup(func() { machine.remote = saved })
+			machine.remote = func() bool { return false }
+			if c.first {
+				s.fresh()
+			}
+			var out bytes.Buffer
+			err := c.run(&out)
+			if err == nil || err.Error() != refusal || ExitStatus(err) != exitStartedLocally {
+				t.Errorf("it answered %v (exit %d), want the start's own refusal and exit 3", err, ExitStatus(err))
+			}
+			if !strings.HasSuffix("\n"+out.String(), c.want) {
+				t.Errorf("it printed\n%s\nwant it to end\n%s", out.String(), c.want)
+			}
+		})
+	}
+}
+
 // With no terminal the link is printed as a line to paste, with no QR code
 // to scan, and the wait of a link turned on names no Ctrl-C: neither is
 // anything to anyone who reads the output elsewhere.
