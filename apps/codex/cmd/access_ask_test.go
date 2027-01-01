@@ -19,6 +19,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -31,15 +32,23 @@ import (
 )
 
 // appSetup is how a first start says its setup link, with token, for the CYFR
-// app, by the private link l, and what that link goes through.
+// app, by the private link l, and what that link goes through, where the app is the
+// way that was chosen: before a browser.
 func appSetup(l link.Link, token string) string {
-	return "\nIn the CYFR app, on any computer, paste this under Add a CYFR to set up its first administrator:\n\n" + l.String() + "/setup#" + token + "\n\nKeep it to yourself: the first person to use it becomes an administrator of this CYFR, from anywhere. It is good for an hour.\nThe app: https://github.com/cyfrworks/cyfr#the-cyfr-app\n" + throughTailscale + "\n\nOr, in a browser:\n"
+	return "\nIn " + inTheApp(l, token) + "\nOr, in a browser:\n"
+}
+
+// appAfter is the same after a browser, which was chosen.
+func appAfter(l link.Link, token string) string { return "\nOr in " + inTheApp(l, token) }
+
+func inTheApp(l link.Link, token string) string {
+	return "the CYFR app, on any computer, paste this under Add a CYFR to set up its first administrator:\n\n" + l.String() + "/setup#" + token + "\n\nKeep it to yourself: the first person to use it becomes an administrator of this CYFR, from anywhere. It is good for an hour.\nThe app: https://github.com/cyfrworks/cyfr#the-cyfr-app\n" + throughTailscale + "\n"
 }
 
 // setupAgain is how cyfr setup-link says the setup link, with token, for the CYFR
-// app, by the private link l.
+// app, by the private link l, after a browser.
 func setupAgain(l link.Link, token string) string {
-	return strings.Replace(strings.TrimPrefix(appSetup(l, token), "\n"), "set up its first administrator", "become an administrator of this CYFR", 1)
+	return strings.Replace(appAfter(l, token), "set up its first administrator", "become an administrator of this CYFR", 1)
 }
 
 // throughTailscale is what is said, beside the setup link, of a private link
@@ -80,11 +89,16 @@ func TestEachAnswerOfTheFirstStartIsWhatItStartsWith(t *testing.T) {
 			if env := s.engine.under[0].env; !strings.Contains(env, "\nCYFR_LINK=on\n") || !strings.Contains(env, "\nCYFR_BROWSER="+c.target.Browser+"\n") || !strings.Contains(env, "\nCYFR_HOST="+c.host+"\n") {
 				t.Errorf("it started under\n%s", env)
 			}
-			at := appSetup(l, setupTokenOf(t)) + "Open " + projectPrivate(t) + "/setup#" + setupTokenOf(t) + " to set up its first administrator.\n"
+			// The way that was chosen comes first, and nothing that opens before it.
+			at := appSetup(l, setupTokenOf(t)) + strings.TrimPrefix(setHere(projectPrivate(t), setupTokenOf(t)), "\n")
 			if c.target.Browser != access.BrowserNone {
-				at += "Or open https://" + c.host + "/setup#" + setupTokenOf(t)
+				on := ""
+				if c.target.Browser == access.BrowserTailnet {
+					on = " on your phone or laptop, with Tailscale on,"
+				}
+				at = strings.TrimSuffix(hereAnd(projectPrivate(t), "https://"+c.host, setupTokenOf(t), on), lostLink) + appAfter(l, setupTokenOf(t)) + lostLink
 			}
-			if !strings.Contains(out, at) {
+			if !strings.Contains(out, "CYFR is running.\n"+at+onceSetUp+"\n  Open on this computer: "+projectPrivate(t)+"/\n") {
 				t.Errorf("the setup link is not said as\n%s\nbut:\n%s", at, out)
 			}
 			if n := strings.Count(out, waysAsked); n != 1 {
@@ -199,6 +213,71 @@ func TestAWayThatFailsIsAskedAgain(t *testing.T) {
 	}
 }
 
+// A Ctrl-C at the wait for Tailscale's approval before CYFR's first start is an
+// answer, as the waiting line says: the join is cancelled, and CYFR starts once as it
+// does with no browser, its link on unless somebody turned it off. Only the first is
+// one. Anything else that ends the command there ends it, and starts nothing.
+func TestCtrlCAtTheApprovalLeavesTailscaleOut(t *testing.T) {
+	const waits = "Waiting for the approval. Ctrl-C leaves Tailscale out: CYFR then starts without it, and `cyfr access` adds it any time later.\n"
+	for name, c := range map[string]struct {
+		off, joined, ends bool
+		link, said        string
+	}{
+		"left out":                    {link: access.LinkOn},
+		"left out, the link off":      {off: true, link: access.LinkOff, said: linkIsOff},
+		"left out as it was approved": {joined: true, link: access.LinkOn, said: "This machine had joined your tailnet as cyfr.tail1234.ts.net just before.\n"},
+		"the command ended":           {ends: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			s.answer("rpc.out", linkText(serverLink(t)))
+			stubLauncher(t, false, nil)
+			askTerminal, askInput = func() bool { return true }, typed(t, "2", "yes")
+			ctx, end := context.WithCancel(t.Context())
+			defer end()
+			s.engine.join = func(waits context.Context, r access.JoinRequest) (access.Receipt, error) {
+				if takesCtrlC.Load() != nil {
+					t.Error("a Ctrl-C is an answer before anything waits for one")
+				}
+				if c.off {
+					if err := access.EditEnvFile(".env", map[string]string{"CYFR_LINK": access.LinkOff}, nil); err != nil {
+						t.Error(err)
+					}
+				}
+				r.OnAuthURL("https://login.tailscale.com/a/approve-test")
+				if takes := *takesCtrlC.Load(); c.ends {
+					end()
+				} else if !takes() || takes() {
+					t.Error("not the first Ctrl-C alone is taken")
+				}
+				<-waits.Done()
+				if c.joined {
+					rec := okReceipt("join")
+					rec.Payload = map[string]string{"join_id": "j1", "name": "cyfr.tail1234.ts.net"}
+					return rec, nil
+				}
+				return access.Receipt{}, waits.Err()
+			}
+			out, err := runCommand(t, ctx, "up", "--no-pull")
+			if !strings.Contains(out, waits) || takesCtrlC.Load() != nil {
+				t.Errorf("it waits with other words, or a Ctrl-C is an answer still:\n%s", out)
+			}
+			if c.ends {
+				if ExitStatus(err) != exitInterrupted || s.engine.starts != 0 || len(s.engine.switches) != 0 {
+					t.Errorf("the ended command answered %v, started %d times and switched %+v", err, s.engine.starts, s.engine.switches)
+				}
+				return
+			}
+			if link, _ := projectEnv(t).value("CYFR_LINK"); err != nil || s.engine.starts != 1 || accessOf(t) != access.BrowserNone || link != c.link || (s.engine.cancels == 0) != c.joined {
+				t.Errorf("cyfr up answered %v, started %d times at %s with the link %q, and cancelled %d joins:\n%s", err, s.engine.starts, accessOf(t), link, s.engine.cancels, out)
+			}
+			if !strings.Contains(out, c.said) || !strings.Contains(out, "\nTailscale is left out, and CYFR starts without it. `cyfr access` adds it any time later.\n") || strings.Count(out, waysAsked) != 1 {
+				t.Errorf("it said\n%s", out)
+			}
+		})
+	}
+}
+
 // An interrupt at the question starts nothing and changes nothing of how CYFR
 // is reached, and the next cyfr up goes on from there.
 func TestAnInterruptAtTheFirstQuestionStartsNothing(t *testing.T) {
@@ -260,7 +339,7 @@ func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	}{
 		{"", []string{"3", "cyfr.example.com", "no"}, access.BrowserNone, "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com"},
 		{"", []string{"3", "cyfr.example.com", "yes"}, access.BrowserDomain, "Make this change? (yes/no) [no]: "},
-		{"", []string{"1", "yes"}, access.BrowserNone, linkIsOff + "CYFR will be reached from this computer at "},
+		{"", []string{"1", "yes"}, access.BrowserNone, "  1. " + linkIsOff},
 		{"on", []string{"3", "cyfr.example.com", "yes"}, access.BrowserDomain, "CYFR will be reached by the CYFR app, through its private link, and by anyone on the internet, who still has to sign in, at https://cyfr.example.com"},
 		{"on", []string{"1", "yes"}, access.BrowserNone, "CYFR will be reached by the CYFR app, through its private link, and from this computer at "},
 	} {
@@ -269,8 +348,13 @@ func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// What the engine lists of an address that goes has that sentence of the link, which is not said before it too.
+		s.addressChanges = nil
+		if strings.Contains(c.shown, linkIsOff) {
+			s.addressChanges = []string{access.LinkStaysOff}
+		}
 		out := at(c.answers...)
-		if on, _ := projectEnv(t).value("CYFR_LINK"); accessOf(t) != c.browser || on != c.link || !strings.Contains(out, c.shown) || strings.Contains(out, "CYFR's private link: ") || strings.Contains(out, linkIsOff) != strings.Contains(c.shown, linkIsOff) {
+		if on, _ := projectEnv(t).value("CYFR_LINK"); accessOf(t) != c.browser || on != c.link || !strings.Contains(out, c.shown) || strings.Contains(out, "CYFR's private link: ") || strings.Count(out, linkIsOff) != strings.Count(c.shown, linkIsOff) {
 			t.Errorf("answered %q, CYFR is at %s with its link %q, want %s and %q, and it to show %q:\n%s", c.answers, accessOf(t), on, c.browser, c.link, c.shown, out)
 		}
 	}
@@ -561,7 +645,7 @@ func TestTheSiteIsOfTheProxyThatIs(t *testing.T) {
 	// A person's own, for the same address or another.
 	for i, name := range []string{"first.example.com", "second.example.com", "third.example.com", "second.example.com"} {
 		// A certificate of their own, or the name alone.
-		edited := strings.Replace(own, "second.example.com.pem", "mine.pem", 1)
+		edited := strings.Replace(own, "/path/to/your/certificate.pem", "/etc/ssl/mine.pem", 1)
 		if i > 1 {
 			edited = strings.ReplaceAll(own, "second.example.com", "mine.example.org")
 		}
@@ -624,6 +708,44 @@ func TestTheReadmesNginxSiteIsTheTemplates(t *testing.T) {
 	site := nginxSite(access.Head{Host: "cyfr.example.com:8443", Publish: access.DefaultPublish})
 	if strings.Count(readme, "```nginx\n") != 1 || !strings.Contains(readme, "```nginx\n"+site+"```\n") {
 		t.Errorf("README.md's nginx block is not the template's; it must be:\n%s", site)
+	}
+}
+
+// The site names no certificate that is there, and nginx loads nothing while it does
+// not: the file says so at its top and at the two lines, whoever copies it without
+// having read the terminal. The first start, before whose pulls the site was printed,
+// ends on what is left to do, by the site's own path; one with no proxy says none of it.
+func TestTheSiteSaysWhereTheCertificateGoes(t *testing.T) {
+	const lines = "    # Put the paths of your own certificate and its key here.\n    ssl_certificate     /path/to/your/certificate.pem;\n    ssl_certificate_key /path/to/your/certificate.key;\n"
+	for name, c := range map[string]struct {
+		answers []string
+		proxy   bool
+	}{
+		"their own proxy": {[]string{"4", "cyfr.example.com:8443"}, true},
+		"a domain":        {[]string{"3", "cyfr.example.com"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			s.answer("rpc.out", linkText(serverLink(t)))
+			out, err := firstUp(t, true, c.answers...)
+			if err != nil {
+				t.Fatalf("cyfr up: %v\n%s", err, out)
+			}
+			if !c.proxy {
+				if strings.Contains(out, "ssl_certificate") || strings.Contains(out, "Your proxy") {
+					t.Errorf("without a proxy it says\n%s", out)
+				}
+				return
+			}
+			top, rest, _ := strings.Cut(read(t, nginxSiteFile), "map ")
+			if !strings.Contains(top, "put the paths of your own") || !strings.Contains(top, "'nginx -t'") || !strings.Contains(rest, lines) {
+				t.Errorf("the file is\n%s", read(t, nginxSiteFile))
+			}
+			want := "\n  Open in a browser:     https://cyfr.example.com:8443/\n\nYour proxy still has to serve https://cyfr.example.com:8443 and forward to " + access.DefaultPublish + ". For nginx, the site is in " + filepath.Join(s.project, nginxSiteFile) + ": " + siteNext + "\n"
+			if !strings.HasSuffix(out, want) {
+				t.Errorf("cyfr up ends\n%s\nwant\n%s", out, want)
+			}
+		})
 	}
 }
 

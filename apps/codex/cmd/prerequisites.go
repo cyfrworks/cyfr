@@ -880,8 +880,10 @@ func olderThanGroup(ctx context.Context) bool {
 // program path sg's string cannot carry as it is (groupRun), it runs
 // nothing and says why Docker does not answer: to log in again
 // (loginAgain) only where its socket refused this process, naming the
-// command to run again as the person gave it (commandSaid). A signal that
-// ends this process's ctx (Main: SIGINT, SIGTERM, SIGHUP) is passed to the
+// command to run again as the person gave it (commandSaid). A Ctrl-C at the
+// terminal reaches the second run by itself, which may take it as an answer
+// (untilCtrlC), so this process leaves it to that one. Any other signal that
+// ends this process's ctx (Main) is passed to the
 // second run, so a stop from outside stops the work, and this process
 // exits as the second run did: with its status, or with 128 and the number
 // of the signal that killed it, as a shell reports one.
@@ -903,6 +905,11 @@ func continueWithGroup(ctx context.Context, c continuation, account string, out,
 		return true, fmt.Errorf("%s. %s", why, again)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, errOut
+	if askTerminal() {
+		its := func() bool { return true }
+		takesCtrlC.Store(&its)
+		defer takesCtrlC.CompareAndSwap(&its, nil)
+	}
 	if err := cmd.Start(); err != nil {
 		return true, fmt.Errorf("cyfr could not continue with the docker group (%v). Run `newgrp docker`, or log out and in again. %s", err, again)
 	}

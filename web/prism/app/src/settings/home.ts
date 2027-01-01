@@ -86,7 +86,7 @@ function reached({ kernel }: Ground, page: Page): HTMLElement {
     const at = browser ?? network;
     ways.replaceChildren(el("div", { class: "rows" },
       way("The CYFR app, by a private link", app, "Only members and people who were invited get through."),
-      way(at === undefined ? "A browser" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Anyone can open the page. Only members can sign in." : "Only people in this CYFR’s Tailscale network can open the page."),
+      way(at === undefined ? "A browser on another device" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Anyone can open the page. Only members can sign in." : "Only people in this CYFR’s Tailscale network can open the page."),
     ));
   });
   return part("How this CYFR is reached", ways, el("p", { class: "quiet" }, "To change this, run ", el("code", {}, "cyfr access"), " on the computer CYFR runs on."));

@@ -36,7 +36,7 @@ expect() {
 HOME_AT=http://localhost:4000
 TOKEN=$(printf '%064d' 7)
 OTHER=$(printf '%064d' 8)
-said() { printf '%s\n' "CYFR is running." "" "  Open on this computer: $HOME_AT/" "$@"; }
+said() { printf '%s\n' "CYFR is running." "" "$@" "" "Once CYFR is set up:" "  Open on this computer: $HOME_AT/"; }
 token_of() { said "$@" | setup_token "$HOME_AT"; }
 OPEN="Open $HOME_AT/setup#$TOKEN to set up its first administrator."
 expect "$TOKEN" "the link cyfr up gives" token_of "$OPEN"
@@ -45,6 +45,11 @@ expect "" "a link at another address" token_of "Open http://h-abcdefghijklmnop.l
 expect "" "a link in another sentence" token_of "The link is made, and it opens once CYFR runs: $HOME_AT/setup#$TOKEN"
 expect "" "two links" token_of "$OPEN" "Open $HOME_AT/setup#$OTHER to set up its first administrator."
 expect "" "the one link twice" token_of "$OPEN" "$OPEN"
+expect "$TOKEN" "the link, whatever comes before it" token_of "  Open on this computer: $HOME_AT/" "$OPEN"
+first() { said "$@" | link_first "$HOME_AT" && echo first; }
+expect first "the link before CYFR's address" first "$OPEN"
+expect "" "an address before the link" first "  Open on this computer: $HOME_AT/" "$OPEN"
+expect "" "an address and no link" first
 expect "" "a token cut short" token_of "Open $HOME_AT/setup#${TOKEN:1} to set up its first administrator."
 expect "" "a token too long" token_of "Open $HOME_AT/setup#0$TOKEN to set up its first administrator."
 

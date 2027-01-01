@@ -965,10 +965,10 @@ export const empty = (sentence: string) => el("p", { class: "empty" }, sentence)
 /** A part of a page under its own heading. */
 export const part = (title: string, ...parts: Child[]): HTMLElement => el("section", { class: "part" }, el("h2", {}, title), ...parts);
 
-/** What an object holds, a line for each member. */
-export function facts(of: object): HTMLElement {
+/** What an object holds, a line for each member, which is `called` so. */
+export function facts(of: object, called = (name: string): string => name.replaceAll("_", " ")): HTMLElement {
   const said = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
-  return el("dl", {}, ...Object.entries(of).filter(([, value]) => value !== undefined).flatMap(([name, value]) => [el("dt", {}, name.replaceAll("_", " ")), el("dd", {}, said(value))]));
+  return el("dl", {}, ...Object.entries(of).filter(([, value]) => value !== undefined).flatMap(([name, value]) => [el("dt", {}, called(name)), el("dd", {}, said(value))]));
 }
 
 export const when = (at: number | undefined): string => (at === undefined ? "" : new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
@@ -1075,14 +1075,14 @@ function lost(text: string): string | undefined {
 }
 
 /** The JSON object that is written as `typed` in what is called `label`. Fails, and says why, where it is none: what a person wrote is never left out unsaid. */
-export function object(typed: string, label: string): object {
+export function object(typed: string, label: string, like = '{"city": "Oslo"}'): object {
   let said: unknown;
   try {
     said = JSON.parse(typed);
   } catch {
     said = undefined;
   }
-  if (typeof said !== "object" || said === null || Array.isArray(said)) throw new Missing(`${label} can’t be read. It must be a JSON object, like {"city": "Oslo"}.`);
+  if (typeof said !== "object" || said === null || Array.isArray(said)) throw new Missing(`${label} can’t be read. It must be a JSON object, like ${like}.`);
   const other = lost(typed);
   if (other !== undefined) throw new Missing(`${label} has the number ${other}, which this page can’t send exactly.`);
   return said;
@@ -1165,7 +1165,7 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
     const typed = isLeft || kind === "long" || exact ? stands() : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number" && !exact) return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
-    return kind === "json" ? object(typed, label) : typed;
+    return kind === "json" ? object(typed, label, like) : typed;
   };
   const clear = () => {
     element.value = kind === "choice" ? element.value : first;

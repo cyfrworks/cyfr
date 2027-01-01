@@ -66,7 +66,7 @@ const STANDING: Record<Home["state"], string> = {
 
 /** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
-  lost: "This CYFR is out of reach. You see what was here last, and what you send waits until it is back.",
+  lost: "This CYFR is out of reach. You see what was here last. If it stays that way, its computer may be off, or its address may have changed.",
   locked: "This computer is locked. Unlock it to continue.",
   key_locked: KEYRING_LOCKED,
   signed_out: "This computer is signed out of this CYFR. Press its name at the top, then “Your CYFRs”, to see why.",

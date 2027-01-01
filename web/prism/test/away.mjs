@@ -24,7 +24,7 @@ const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 
 const ONE_WAITS = "Waiting to be sent. It sends automatically once this CYFR is back in reach.";
 const ALL_WAIT = "Waiting to be sent. They send automatically, in this order, once this CYFR is back in reach.";
-const AWAY = "This CYFR is out of reach. You see what was here last, and what you send waits until it is back.";
+const AWAY = "This CYFR is out of reach. You see what was here last. If it stays that way, its computer may be off, or its address may have changed.";
 
 /** In the application: what stands over the box, a line each, and what is in the box. */
 const composer = () => ({

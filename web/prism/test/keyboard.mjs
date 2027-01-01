@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { click, proof, until } from "./browser.mjs";
 import { ENGINE, engine } from "./engines.mjs";
-import { APP, CARD, FORM, GUARD_MS, person, shut } from "./person.mjs";
+import { APP, CARD, FORM, person, shut } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 /** How long the application's files are on their way: longer than its person takes to open a page of the kernel's and close it. */
@@ -38,14 +38,14 @@ const listens = () => {
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)) }));
   const page = keep(await engine({ flags: ["--enable-unsafe-swiftshader"], windows: true }));
-  const { sign } = person(page, KERNEL);
+  const { sign, free } = person(page, KERNEL);
   /** Opens Security from the kernel's line and closes it again. */
   const looksAtSecurity = async () => {
     await page.call(KERNEL, click, "header button", "Security");
     await page.waitFor(KERNEL, "Security", (selector) => document.querySelector(selector)?.textContent === "Security", FORM);
     // What it reads comes while it stands, and each part that comes has it wait anew: Close is pressed until it is taken.
     await until("Security, closed", async () => {
-      await page.call(KERNEL, shut, GUARD_MS).catch(() => undefined);
+      await page.call(KERNEL, shut).catch(() => undefined);
       return page.call(KERNEL, () => document.querySelector("dialog[open]") === null);
     });
   };
@@ -104,7 +104,7 @@ await proof(async (keep) => {
   };
   const comes = async () => {
     await shows();
-    await page.waitFor(KERNEL, "the card's keys", () => document.body.getAttribute("data-held") === "");
+    await free("dialog.system button", "Allow once");
   };
   const isOver = () => page.waitFor(KERNEL, "the card closed", () => !document.querySelector("dialog.system").open);
   const ways = {
@@ -129,7 +129,7 @@ await proof(async (keep) => {
 
   /** Closes the page of the kernel's that is open by what `shuts` it, which is done until it is taken: what it reads comes while it stands, and has it wait anew. */
   const closes = (shuts) => until("the page closed", async () => {
-    await sleep(GUARD_MS);
+    await free();
     if (await page.call(KERNEL, () => document.querySelector("dialog.form").open)) await shuts();
     return page.call(KERNEL, () => !document.querySelector("dialog.form").open);
   });
@@ -255,7 +255,7 @@ await proof(async (keep) => {
     // A card that came while they were away is the first they see.
     await writes();
     await away(() => shows());
-    await page.waitFor(KERNEL, "the card's keys", () => document.body.getAttribute("data-held") === "");
+    await free("dialog.system button", "Allow once");
     await presses(KERNEL, "dialog.system button", "Deny");
     await gets("TEXTAREA", "after a card that came meanwhile");
     await page.type("XY");
