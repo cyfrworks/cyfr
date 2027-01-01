@@ -50,17 +50,21 @@ async function hello({ desk, hand, password }) {
   await hand("presses", SETTINGS, "button", "Close Settings");
   if (!offered) return {};
   const isAsked = async () => (await hand("shows", ASKS)) !== "";
+  const away = () => run("powershell", ["-NoProfile", "-NonInteractive", "-Command", "$t = Add-Type -Name W -PassThru -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(System.IntPtr w, int how);'; Get-Process msedge | ? MainWindowHandle -ne 0 | % { $t::ShowWindowAsync($_.MainWindowHandle, 7) }"]);
+  const comes = async () => { const its = (await hand("shows", "prism")).split("\n").find((it) => it.startsWith("title bar: ")); console.log(`TRIAL in front after it: ${(await hand("before")).front}; they press ${its}`); if (its) await hand("presses", "prism", "title bar", its.slice(11)); await wait(1500); };
   return {
     isAsked,
     /** Calls the system's own question off. */
-    callsOff: () => hand("presses", ASKS, "button", "Cancel"),
+    async callsOff() { await until("the system's question", isAsked); await away(); await hand("presses", ASKS, "button", "Cancel"); await until("the end of the system's question", async () => !(await isAsked())); await comes(); },
     /** Says to the system's own question that it is them. Windows takes a PIN with its last figure. */
     async isThere() {
       await until("the system's question", isAsked);
       await wait(1000);
       await desk.picture("is-it-you");
+      await away();
       await hand("writes", pin);
       await until("the end of the system's question", async () => !(await isAsked()));
+      await comes();
     },
   };
 }
