@@ -39,7 +39,7 @@ func runCommand(t *testing.T, ctx context.Context, args ...string) (string, erro
 	forget = func(c *cobra.Command) {
 		c.SetContext(nil)
 		for _, sub := range c.Commands() {
-			sub.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
+			sub.Flags().Visit(func(f *pflag.Flag) { _ = f.Value.Set(f.DefValue); f.Changed = false })
 			forget(sub)
 		}
 	}
