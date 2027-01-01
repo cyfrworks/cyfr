@@ -921,6 +921,10 @@ def check_desktop(desktop, workflows):
                 return f"desktop.yml's {name} has {key} of its own"
     for name, (package, runs) in PROOFS.items():
         steps = desktop["jobs"][name]["steps"]
+        # Windows' own shell goes on past a failure. Everywhere else it is the one that is there.
+        shell, want = desktop["jobs"][name].get("defaults"), {"run": {"shell": "bash"}} if name == "windows-proof" else None
+        if shell != want:
+            return f"desktop.yml's {name} runs its steps by {shell}, not by {want}"
         taken = [step for step in steps if (step.get("with") or {}).get("path") == "package"]
         proves = [step for step in steps if "proof.mjs" in str(step.get("run"))]
         for its, want in ((taken, package), (proves, runs)):
@@ -3216,6 +3220,8 @@ DESKTOP_MUTANTS = [
       for system in ("mac", "windows", "linux")],
     ("a proof of Linux at an X server's screen, whatever its job is for", desktop_step("linux-proof", "proof.mjs", lambda s, _: s["env"].update(SCREEN="x11"))),
     ("a proof that says nothing of its screen", desktop_step("linux-proof", "proof.mjs", lambda s, _: s.update(run=s["run"].replace(' "--$SCREEN"', "")))),
+    *[(f"a proof of {system}'s by a shell that runs nothing", in_desktop(lambda d, system=system: d["jobs"][f"{system}-proof"].update(defaults={"run": {"shell": "true {0}"}})))
+      for system in ("mac", "windows", "linux")],
     ("a proof whose failure is the script's own to pass over", desktop_step("mac-proof", "proof.mjs", lambda s, _: s.update(run=f"set +e\n{s['run']}\nexit 0"))),
     ("packages whatever the checks said", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"always() && ({REVIEWED})"}))),
     ("packages of a check that was cut off by its bound", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"!failure() && !cancelled() && ({REVIEWED})"}))),

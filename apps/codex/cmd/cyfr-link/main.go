@@ -9,7 +9,8 @@
 // It reads CYFR_LINK_KEY, CYFR_LINK_SECRET, CYFR_LINK_SOCKET and CYFR_PORT
 // from its environment, and keeps the relay region it runs on in its own
 // file, link.RegionFile: the first start chooses the region and writes it
-// there, and every later one runs on it. It prints nothing to standard
+// there, and every later one runs on it. The relay map it was last given is
+// beside it, for a start that is given none. It prints nothing to standard
 // output; what it says goes to standard error and never carries the
 // tunnel key, the control secret or the link. It exits 2 when the
 // environment or the region file is refused, 1 when it cannot start or

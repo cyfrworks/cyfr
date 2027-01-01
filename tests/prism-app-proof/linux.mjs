@@ -32,7 +32,7 @@ const text = async (done) => (await done).stdout.toString().trim();
 const laid = (from, to) => ["--mount", `type=bind,src=${from},dst=${to},readonly`];
 
 const PLATFORM = join(ROOT, "apps/prism/platform/proof/linux");
-/** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, and how it is told of an authority, of a package and of the version it has. */
+/** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, the locker of its own, and how it is told of an authority, of a package and of the version it has. */
 const SYSTEMS = {
   ".deb": {
     async built() {
@@ -42,17 +42,25 @@ const SYSTEMS = {
       await run("docker", ["tag", machine, name]);
       return text(run("docker", ["build", "--quiet", "--build-arg", `MACHINE=${name}`, HERE]));
     },
+    locker: "xss-lock",
     believes: "cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates",
     installs: "dpkg --install",
     version: "dpkg-query --show --showformat '${Version}' cyfr",
   },
   ".rpm": {
     built: () => text(run("docker", ["build", "--quiet", "--build-context", `platform=${PLATFORM}`, "--file", join(HERE, "fedora.Dockerfile"), HERE])),
+    locker: "xfce4-screensaver",
     believes: "cp /tls/root.crt /etc/pki/ca-trust/source/anchors/proof.crt && update-ca-trust",
-    installs: "rpm --upgrade --force",
+    // Each way, over a newer one and over itself. rpm asks for a signature that
+    // no package for Linux has; dnf does not, by which a person installs it
+    // (`apps/prism/package/linux/check.sh`) and updates it here.
+    installs: "rpm --upgrade --force --nosignature",
     version: "rpm --query --queryformat '%{VERSION}' cyfr",
   },
 };
+
+/** The image of the desktop at which a package of this ending is installed. */
+export const built = (ending) => SYSTEMS[ending].built();
 
 /** Begins it all: two homes of one person's, neither of which knows of the other, the account pages at the name `accounts`, and the desktop. */
 export async function begin({ accounts, packages, pictures, keeps, screen }) {
@@ -152,10 +160,12 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
   await ada("--unit=devtools", "socat", "TCP-LISTEN:9223,fork,reuseaddr", "TCP:127.0.0.1:9222");
   hands = spawn("docker", ["exec", "--interactive", name, "systemd-run", "--quiet", "--user", "--machine=ada@.host", "--collect", "--pipe", "--wait", "python3", "/hand.py"], { stdio: ["pipe", "pipe", "inherit"] });
   hands.answers = createInterface({ input: hands.stdout })[Symbol.asyncIterator]();
+  // Whoever reads the screen is there before any program that is read.
+  await hand("shows", "prism");
   // Where a browser saves files, as a desktop has it.
   await ada("--pipe", "--wait", "sh", "-c", `mkdir -p ~/Downloads ~/.config && echo 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >~/.config/user-dirs.dirs`);
   let desk;
-  const screen = await screens[kind]({ name, root, ada, text, hand, desk: () => desk });
+  const screen = await screens[kind]({ name, root, ada, text, hand, locker: system.locker });
   desk = {
     releases,
     /** Which version the system says is installed. What follows a hyphen in a release's stands behind a tilde there. */
@@ -212,7 +222,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     /** Has their browser go to `address`. */
     browses: (address) => ada("xdg-open", address),
     /** Has the desktop itself ask for `address`, which finds and believes it as the app's engine does. */
-    asks: (address) => ada("--pipe", "--wait", "python3", "-c", "import sys, urllib.request; urllib.request.urlopen(sys.argv[1])", address),
+    asks: (address) => ada("--pipe", "--wait", "curl", "--silent", "--show-error", address),
     /** Says to the system's own question that it is them. */
     async isThere() {
       await desk.sees("To sign what CYFR shows you, confirm that it is you", "polkit");

@@ -32,19 +32,23 @@ use prima::device::cert::Certificate;
 use prima::device::login::Unnamed;
 use prima::device::proof::{Challenge, Proof};
 use prima::device::unlock::{LOCK, UNLOCK};
-use prima::device::wire::{Admission, Close, FromDevice, FromHome, Hello, Intent, retry_after_s};
+use prima::device::wire::{
+    Admission, Close, FromDevice, FromHome, Hello, Intent, is_name, retry_after_s,
+};
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::Request;
 use prima::identity::{Identifier, sign_in};
 use prima::json::{self, Members, Value};
 use prima::op::OpName;
 use prima::websocket::Closed;
+use prima::words::titled;
 
 use crate::keys::{HolderError, SignInRequest, Unattended};
 use crate::lock::Keys;
 use crate::outside::{Draw, Millis, Retry, Steady};
 use crate::proof::ProofRequest;
 use crate::sync::SILENCE_MS;
+use crate::transport::Unmet;
 use crate::wire::Text;
 
 /// How long the home may take over its next word, which may be to read the
@@ -58,6 +62,21 @@ const LATER_MS: Millis = 60_000;
 
 /// The longest a home has a device wait before it comes again.
 const LONGEST_MS: Millis = 10 * 60_000;
+
+/// What a computer is called whose own name shows nobody anything.
+const UNNAMED: &str = "This computer";
+
+/// What a computer that its system says is called `written` calls itself: on
+/// one line, with nothing in it that nobody sees, and no longer than a
+/// device's name is.
+pub fn device_name(written: &str) -> String {
+    let mut name = titled(written).unwrap_or_else(|| UNNAMED.to_owned());
+    while !is_name(&name) {
+        name.pop();
+        name.truncate(name.trim_end().len());
+    }
+    name
+}
 
 /// The device whose channel it is, and its person's account.
 pub struct Device<'a> {
@@ -79,6 +98,9 @@ pub enum Door {
     /// Somebody answers there whom nobody the system trusts vouches for, and
     /// was told nothing. It is tried again.
     Untrusted,
+    /// This computer does not reach the relay that the home's link goes
+    /// through. It is tried again.
+    Unrelayed,
     /// Somebody does, and this time the device did not come in, for what the
     /// home says of it where it says anything. It is tried again.
     Failed(Option<(Class, String)>),
@@ -393,7 +415,7 @@ impl Channel {
     }
 
     /// The same, and of a home that has not let the device in, whoever waits
-    /// for that is told.
+    /// for that is told. What a home said of it is told of every home.
     fn lose(&mut self, least: Millis, now: Steady) -> Vec<Out> {
         let refused = self.refused.take();
         let door = match self.link {
@@ -405,8 +427,9 @@ impl Channel {
         };
         self.dial_later(least, now);
         let is_let_in = self.client.is_some();
-        let told = door.filter(|_| !is_let_in).map(Out::Door);
-        told.into_iter().collect()
+        let has_answered = |door: &Door| matches!(door, Door::Failed(Some(_)));
+        let told = door.filter(|door| !is_let_in || has_answered(door));
+        told.map(Out::Door).into_iter().collect()
     }
 
     /// Closes a channel that is of no use.
@@ -473,14 +496,18 @@ impl Channel {
         }
     }
 
-    /// Nobody the system trusts vouches for who answers, so no page is read
-    /// and no socket opens.
-    pub fn untrusted(&mut self, now: Steady) -> Vec<Out> {
+    /// Nobody is met there for this, so no page is read and no socket opens,
+    /// which is told of every home, also of one that has let the device in:
+    /// that its relay is not reached is nothing that is wrong with it.
+    pub fn unmet(&mut self, why: Unmet, now: Steady) -> Vec<Out> {
         if !matches!(self.link, Link::Looking { .. } | Link::Proving { .. }) {
             return Vec::new();
         }
         self.dial_later(0, now);
-        vec![Out::Door(Door::Untrusted)]
+        vec![Out::Door(match why {
+            Unmet::Untrusted => Door::Untrusted,
+            Unmet::Unrelayed => Door::Unrelayed,
+        })]
     }
 
     /// The socket is open.

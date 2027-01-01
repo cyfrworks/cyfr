@@ -14,14 +14,15 @@ use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::AttemptId;
 use crate::outside::{Clock as _, Millis};
-use crate::signin::{self, ATTEMPT_MS, Attempt, Called, Directory};
+use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
 use crate::system::GUARD_MS;
+use crate::system::menu::Choice;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
-    FakePresence, FakeTransport, Holds, at_the_doors, confirm_signing, directory, following,
+    FakePresence, FakeTransport, Holds, Lets, at_the_doors, confirm_signing, directory, following,
     wait_for,
 };
-use crate::transport::Socket;
+use crate::transport::{Socket, Unmet};
 use crate::wire::Text;
 
 const ACT: &str = "act_01a09fee-045b-770b-b745-a62792bb8800";
@@ -88,6 +89,10 @@ struct App {
     doors: BTreeMap<String, FakeHome>,
     /// The homes that were left since.
     left: Vec<String>,
+    /// By what link the network was told that a home is reached.
+    through: Vec<(String, ByLink)>,
+    /// The last link that was asked where it leads, and its number.
+    leads: Option<(u64, ByLink)>,
     /// What each home was sent and has not answered, in order.
     sent: BTreeMap<&'static str, VecDeque<Json>>,
     posts: VecDeque<(Home, Post)>,
@@ -106,12 +111,26 @@ struct App {
     said: String,
     /// Who asked last for text on the clipboard.
     copies: Option<Asker>,
+    /// What stands in the menu at the name of the home, while that is open.
+    menu: Vec<Offer>,
+    /// What the person was called for.
+    called: Vec<Option<Calls>>,
 }
 
 impl App {
     fn new() -> Self {
+        Self::on(DeviceState::Unlocked)
+    }
+
+    /// The program starts while the device is locked.
+    fn behind_a_lock() -> Self {
+        Self::on(DeviceState::Locked)
+    }
+
+    fn on(state: DeviceState) -> Self {
         let clock = Arc::new(FakeClock::at(1_000));
         let watch = Arc::new(FakeLockWatch::unlocked());
+        watch.set(state);
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_of(keys, following(&holder, true));
@@ -120,7 +139,7 @@ impl App {
             let door = FakeHome::new(origin(name), holder.key());
             let client = Some(door.client());
             doors.insert(origin(name).as_str().to_owned(), door);
-            homes.enroll(origin(name), name, client).unwrap();
+            homes.enroll(origin(name), None, name, client).unwrap();
         }
         Self {
             homes,
@@ -131,6 +150,8 @@ impl App {
             holder,
             doors,
             left: Vec::new(),
+            through: Vec::new(),
+            leads: None,
             sent: ["alice", "bob", "carol"]
                 .map(|name| (name, VecDeque::new()))
                 .into(),
@@ -143,6 +164,8 @@ impl App {
             did: Vec::new(),
             said: String::new(),
             copies: None,
+            menu: Vec::new(),
+            called: Vec::new(),
         }
     }
 
@@ -229,6 +252,10 @@ impl App {
                     self.prompts.push(face);
                     continue;
                 }
+                Act::Lead { number, by } => {
+                    self.leads = Some((number, by));
+                    continue;
+                }
                 Act::CreateMain { generation, home } => {
                     format!("create {generation} {}", home.host())
                 }
@@ -238,6 +265,10 @@ impl App {
                     let now = self.now();
                     let acts = self.homes.system_gone(instance, now);
                     self.done(acts);
+                    continue;
+                }
+                Act::Menu(offers) => {
+                    self.menu = offers;
                     continue;
                 }
                 Act::Unmade { webview } => format!("unmade {webview}"),
@@ -252,6 +283,7 @@ impl App {
                 Act::Visit(home) => format!("visit {}", home.host()),
                 Act::Guide => "guide".to_owned(),
                 Act::Read(_) => "read".to_owned(),
+                Act::Append(..) => "append".to_owned(),
                 Act::Update(version) => format!("update {version}"),
                 Act::StopUpdate => "stop update".to_owned(),
                 Act::CopyCommand { command, .. } => format!("copy {command}"),
@@ -272,6 +304,10 @@ impl App {
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
                 Act::Browse { page, .. } => format!("browse {}", page.site()),
                 Act::Unread(unread) => format!("unread {unread}"),
+                Act::Calls(what) => {
+                    self.called.push(what);
+                    continue;
+                }
             };
             self.did.push(word);
         }
@@ -288,6 +324,7 @@ impl App {
                     self.did.push("abort".to_owned());
                 }
                 Net::Leave => self.left.push(name),
+                Net::Through(by) => self.through.push((name, by)),
                 Net::Dial(_) | Net::Close(_) => {}
                 Net::Look | Net::Redeem { .. } => panic!("a home answers it"),
             }
@@ -390,6 +427,26 @@ impl App {
         let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
         let acts = self.homes.system_gone(instance, now);
         self.done(acts);
+    }
+
+    fn is_put_out_by(&mut self, name: &str) {
+        self.is_put_out(&origin(name));
+    }
+
+    /// The home lets the device in no more, and says so again as it says hello
+    /// once more.
+    fn is_put_out(&mut self, home: &Home) {
+        self.doors.get_mut(home.as_str()).unwrap().lets = Lets::Nobody;
+        for close in [Close::StandingEnded, Close::Unproven] {
+            let at = self.homes.at(home).unwrap();
+            let socket = self.homes.homes[at].socket(Line::Device);
+            let why = Closed {
+                code: close.code(),
+                reason: String::new(),
+            };
+            let acts = self.homes.closed(home, socket, Some(&why), self.now());
+            self.done(acts);
+        }
     }
 
     /// The person closes the window of what the host asks, which goes by that.
@@ -501,6 +558,27 @@ impl App {
         self.responds(Command::SystemClosed, json!({"t": "closed"}));
     }
 
+    /// The person chooses in the menu at the name of the home, or closes it.
+    fn chooses(&mut self, choice: Option<Choice>) {
+        self.menu.clear();
+        let now = self.now();
+        let acts = self.homes.chose(choice, now);
+        self.done(acts);
+    }
+
+    /// The person opens the list of their homes, by the program's menu.
+    fn lists(&mut self) {
+        let now = self.now();
+        let acts = self.homes.pressed(Entry::Homes, now);
+        self.done(acts);
+    }
+
+    /// The lines of the menu, with a mark at the home that is shown.
+    fn offers(&self) -> Vec<String> {
+        let line = |it: &Offer| format!("{}{}", if it.is_shown { "* " } else { "" }, it.label);
+        self.menu.iter().map(line).collect()
+    }
+
     /// The person takes up again what was set aside, by the program's menu.
     fn takes_up(&mut self) {
         let now = self.now();
@@ -610,6 +688,108 @@ fn a_card_of_any_home_is_presented_under_its_own_line() {
 }
 
 #[test]
+fn a_person_is_called_for_each_card_that_comes_to_ask_and_for_none_twice() {
+    let mut app = App::live();
+    let called = |app: &mut App| std::mem::take(&mut app.called);
+    let another = Some(Calls::Card);
+    app.card("alice", &line(1));
+    assert_eq!(called(&mut app), [another]);
+    // Behind the first, and of another home.
+    app.card("bob", &line(2));
+    assert_eq!(called(&mut app), [another]);
+    // It is the same card, told again.
+    let mut told = line(2);
+    told["revision"] = 1.into();
+    app.card("bob", &told);
+    // One that was begun elsewhere comes up by nobody's press but theirs.
+    app.card("alice", &confirmation("alice", 3));
+    // The first is over, and the second asks still.
+    let over = |nth: u8| {
+        let mut over = line(nth);
+        over["revision"] = 2.into();
+        over["state"] = "expired".into();
+        over
+    };
+    app.card("alice", &over(1));
+    assert_eq!(called(&mut app), []);
+    // That the one they had before them is over is said on a page of its
+    // own, which waits for no answer.
+    app.card("bob", &over(2));
+    assert_eq!(called(&mut app), [Some(Calls::Word)]);
+    // The next card is another again, and they answer it.
+    app.card("bob", &line(4));
+    assert_eq!(called(&mut app), [another]);
+    app.closes();
+    assert_eq!(called(&mut app), []);
+    app.verdict("allow_once");
+    app.answers("bob", "system.settle", &json!({"ok": {}}));
+    assert_eq!(called(&mut app), [None]);
+}
+
+#[test]
+fn a_person_is_called_for_a_page_that_comes_by_itself_while_no_card_asks() {
+    let mut app = App::live();
+    let called = |app: &mut App| std::mem::take(&mut app.called);
+    let word = Some(Calls::Word);
+    // Their device was removed from the home, and the list says so.
+    let (home, now) = (origin("alice"), app.now());
+    let socket = app.homes.homes[app.homes.at(&home).unwrap()].socket(Line::Device);
+    let why = Closed {
+        code: Close::StandingEnded.code(),
+        reason: String::new(),
+    };
+    let acts = app.homes.closed(&home, socket, Some(&why), now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(called(&mut app), [word]);
+    let says = |app: &mut App| {
+        let acts = app.homes.says(Notice::NotFinished, now);
+        app.done(acts);
+    };
+    says(&mut app);
+    assert_eq!(called(&mut app), [word], "another behind it");
+    // While a card asks for an answer, that is what they are called for.
+    app.card("bob", &line(1));
+    says(&mut app);
+    assert_eq!(called(&mut app), [Some(Calls::Card)]);
+    for _ in 0..3 {
+        app.closes();
+    }
+    assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
+    says(&mut app);
+    assert_eq!(called(&mut app), []);
+    app.verdict("allow_once");
+    app.answers("bob", "system.settle", &json!({"ok": {}}));
+    assert_eq!(
+        called(&mut app),
+        [word],
+        "what came behind the card is there"
+    );
+    app.closes();
+    assert_eq!(called(&mut app), [None]);
+}
+
+#[test]
+fn a_person_is_called_as_they_are_signed_out_before_a_window_goes_for_it() {
+    let mut app = App::live();
+    app.card("alice", &line(1));
+    app.called.clear();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    let of_note = |act: &Act| match act {
+        Act::Calls(what) => Some(format!("{what:?}")),
+        Act::DestroyMain { .. } => Some("the application goes".to_owned()),
+        _ => None,
+    };
+    let order: Vec<String> = acts.iter().filter_map(of_note).collect();
+    assert_eq!(order, ["None", "Some(SignedOut)", "the application goes"]);
+    app.done(acts);
+    // The page that asks them to sign in is there, and was not called for apart.
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    assert_eq!(app.called, [None, Some(Calls::SignedOut)]);
+}
+
+#[test]
 fn a_card_of_a_home_that_is_out_of_reach_stands_in_nobodys_way() {
     let mut app = App::live();
     app.card("bob", &line(1));
@@ -620,6 +800,8 @@ fn a_card_of_a_home_that_is_out_of_reach_stands_in_nobodys_way() {
     // Its person goes on with their other home, and with the list of them.
     app.told.clear();
     app.app(&host(1, "homes"));
+    assert_eq!(app.offers()[..2], ["* alice", "bob · 1 waiting"]);
+    app.chooses(Some(Choice::All));
     assert_eq!(app.shown["page"]["page"], "homes");
     assert_eq!(app.shown["page"]["homes"][1]["waiting"], 1);
     app.closes();
@@ -712,6 +894,7 @@ fn a_draft_is_let_go_of_as_the_home_lets_nobody_in() {
     let mut app = App::live();
     app.app(&json!({"t": "draft", "draft": "half a"}));
     let (home, now) = (origin("alice"), app.now());
+    app.doors.get_mut(home.as_str()).unwrap().lets = Lets::Nobody;
     let at = app.homes.at(&home).unwrap();
     let socket = app.homes.homes[at].socket(Line::Device);
     let why = Closed {
@@ -765,7 +948,7 @@ fn a_page_that_is_loaded_anew_goes_on_and_hears_nothing_of_the_one_before_it() {
     app.app(&op(1, "message.send"));
     app.app(&sub(2, "thread.events"));
     app.app(&json!({"t": "host", "id": 3, "act": "copy", "arg": "a"}));
-    app.app(&json!({"t": "host", "id": 4, "act": "homes"}));
+    app.app(&json!({"t": "host", "id": 4, "act": "security"}));
     assert!(app.homes.surface.is_open());
     app.did();
     app.told();
@@ -999,7 +1182,7 @@ fn a_card_that_was_set_aside_is_asked_again_from_the_application() {
     // It waits, and the application is told so, and may open a page.
     let asking = json!({"t": "sys_state", "open": false, "waiting": 1});
     assert_eq!(app.told().last(), Some(&asking));
-    app.app(&host(1, "homes"));
+    app.lists();
     assert_eq!(app.shown["page"]["page"], "homes");
     app.closes();
     app.app(&host(2, "cards"));
@@ -1037,7 +1220,7 @@ fn a_card_to_sign_that_was_begun_elsewhere_does_not_come_up_by_itself() {
     let mut app = App::live();
     app.card("alice", &confirmation("alice", 1));
     assert_eq!(app.homes.surface.instance(), None);
-    assert_eq!(app.homes.aside(), 1);
+    assert_eq!(app.homes.what_waits().aside, 1);
     let waits = json!({"t": "sys_state", "open": false, "waiting": 1});
     assert_eq!(app.told().last(), Some(&waits));
     // Every other card opens as it comes.
@@ -1060,7 +1243,7 @@ fn a_card_to_sign_that_was_begun_elsewhere_does_not_come_up_by_itself() {
     app.app(&op(1, "message.send"));
     app.answers("alice", "message.send", &needs(1));
     assert_eq!(app.shown["own"], true);
-    assert_eq!(app.homes.aside(), 0);
+    assert_eq!(app.homes.what_waits().aside, 0);
 }
 
 #[test]
@@ -1091,11 +1274,11 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
     // The cards that were set aside are counted for it, and asked again.
     app.card("bob", &line(1));
     app.closes();
-    assert_eq!(app.homes.aside(), 1);
+    assert_eq!(app.homes.what_waits().aside, 1);
     assert!(!app.homes.surface.is_open());
     presses(&mut app, Entry::Cards);
     assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
-    assert_eq!(app.homes.aside(), 0);
+    assert_eq!(app.homes.what_waits().aside, 0);
     // Signing out takes it and everything else away.
     presses(&mut app, Entry::SignOut);
     assert!(!app.homes.is_signed_in());
@@ -1417,7 +1600,7 @@ fn a_form_has_its_text_copied() {
 #[test]
 fn the_switcher_is_the_hosts() {
     let mut app = App::live();
-    app.app(&host(1, "homes"));
+    app.lists();
     let homes = app.shown["page"]["homes"].clone();
     let row = |name: &str, shown: bool| {
         let origin = format!("https://{name}.example");
@@ -1429,13 +1612,9 @@ fn the_switcher_is_the_hosts() {
     let show = json!({"page": "homes", "act": {"show": {"home": "https://bob.example"}}});
     app.submits(&show);
     assert_eq!(app.did(), [format!("destroy {old}")]);
-    // It closed before its realm did, and nothing more is told to either.
-    assert_eq!(form_state(&mut app), Some("done".into()));
 
     let mut app = App::live();
-    let now = app.now();
-    let acts = app.homes.open_switcher(now);
-    app.done(acts);
+    app.lists();
     app.submits(&json!({"page": "homes", "act": {"rename": {"home": "https://alice.example", "name": "Mine"}}}));
     let told = app.told();
     assert_eq!(
@@ -1459,23 +1638,27 @@ fn a_home_that_is_removed_takes_everything_with_it() {
     app.done(acts);
     assert_eq!(app.did(), [format!("create {} bob.example", old + 1)]);
     // Enrolled again, it has none of what it had.
-    app.homes.enroll(origin("alice"), "alice", None).unwrap();
+    app.homes
+        .enroll(origin("alice"), None, "alice", None)
+        .unwrap();
     app.listens();
     app.shows("alice");
     assert!(app.told().iter().all(|it| it.get("draft").is_none()));
     assert_eq!(
-        app.homes.enroll(origin("bob"), "bob", None),
+        app.homes.enroll(origin("bob"), None, "bob", None),
         Err(Unenrolled::Already)
     );
     // In the clear nobody is gone to but this very computer.
     let mut enroll = |home: &str| {
         let home = Home::parse(home).unwrap();
-        app.homes.enroll(home, "one", None)
+        app.homes.enroll(home, None, "one", None)
     };
     assert_eq!(enroll("http://carol.example"), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://10.0.0.1:4000"), Err(Unenrolled::InTheClear));
+    let linked = "http://h-xeypbemm44chehc5.localhost:4000";
+    assert_eq!(enroll(linked), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://localhost:4000"), Ok(()));
-    assert_eq!(enroll("http://h-one.localhost:4000"), Ok(()));
+    assert_eq!(enroll("http://one.localhost:4000"), Ok(()));
 
     app.did();
     let acts = app.homes.sign_out(now);
@@ -1509,22 +1692,12 @@ fn nothing_the_application_asks_opens_over_a_card() {
     assert_eq!(reasons, ["card_open"; 3]);
 }
 
-/// The strip's way to the list of homes is what somebody presses first whose
-/// home turned them away: it is the host's own page, and no session's.
+/// The name at the top of the strip is what somebody presses first whose home
+/// turned them away: its menu is the host's own, and no session's.
 #[test]
-fn the_list_of_homes_opens_whatever_became_of_the_session() {
+fn the_menu_of_the_homes_opens_whatever_became_of_the_session() {
     let goes: [fn(&mut App); 3] = [
-        |app| {
-            let (home, now) = (origin("alice"), app.now());
-            let at = app.homes.at(&home).unwrap();
-            let socket = app.homes.homes[at].socket(Line::Device);
-            let why = Closed {
-                code: Close::StandingEnded.code(),
-                reason: String::new(),
-            };
-            let acts = app.homes.closed(&home, socket, Some(&why), now);
-            app.done(acts);
-        },
+        |app| app.is_put_out_by("alice"),
         |app| {
             app.watch.enter(DeviceState::KeyLocked);
             let now = app.now();
@@ -1543,13 +1716,12 @@ fn the_list_of_homes_opens_whatever_became_of_the_session() {
         let generation = app.homes.generation;
         for id in [1, 2] {
             app.app(&host(id, "homes"));
-            assert_eq!(app.shown["page"]["page"], "homes", "{nth}");
-            assert!(app.shown["showing"]["home"].is_null(), "of no home");
+            assert!(!app.menu.is_empty(), "{nth}");
             assert_eq!(
                 app.posts_as(generation, 1, &host(3, "security")),
                 Err(Fault::EpochOver)
             );
-            app.closes();
+            app.chooses(None);
             let told = app.told();
             let ret = told.iter().find(|it| it["msg"]["t"] == "ret").unwrap();
             assert_eq!(
@@ -1561,13 +1733,248 @@ fn the_list_of_homes_opens_whatever_became_of_the_session() {
 
     // One that ends or begins meanwhile leaves the list where it is.
     let mut app = App::live();
-    app.app(&host(1, "homes"));
+    app.lists();
     app.says("alice", &json!({"t": "revoke", "reason": "expired"}));
     assert_eq!(app.shown["page"]["page"], "homes");
     app.connects("alice", ACT, 2);
     assert!(app.homes.surface.is_open());
     app.closes();
     assert!(!app.homes.surface.is_open());
+}
+
+/// Only the platform is told that there is another home, and the application
+/// that the menu is gone.
+#[test]
+fn the_menu_at_the_name_leads_to_the_other_homes() {
+    let mut app = App::live();
+    app.told();
+    app.app(&host(1, "homes"));
+    assert_eq!(
+        app.offers(),
+        ["* alice", "bob", "Add a CYFR…", "Your CYFRs…"]
+    );
+    assert!(!app.homes.surface.is_open(), "it is no page");
+    assert!(app.told().is_empty());
+    app.chooses(Some(Choice::Home(origin("alice"))));
+    assert_eq!(form_state(&mut app), Some("closed".into()));
+    assert!(app.did().is_empty(), "it is shown already");
+
+    app.app(&host(2, "homes"));
+    let old = app.homes.generation;
+    app.chooses(Some(Choice::Home(origin("bob"))));
+    assert_eq!(form_state(&mut app), Some("closed".into()));
+    assert_eq!(app.did(), [format!("destroy {old}")]);
+}
+
+#[test]
+fn the_menu_is_gone_once_and_leads_nowhere_by_itself() {
+    let mut app = App::live();
+    app.told();
+    for id in [1, 2] {
+        app.app(&host(id, "homes"));
+        app.chooses(None);
+        assert_eq!(form_state(&mut app), Some("closed".into()));
+    }
+    // Asked for again while it is open, the first asking is over.
+    app.app(&host(3, "homes"));
+    app.app(&host(4, "homes"));
+    let told = app.told();
+    assert_eq!((told.len(), &told[0]["msg"]["id"]), (1, &json!(3)));
+    app.chooses(None);
+    assert_eq!(app.told()[0]["msg"]["id"], 4);
+    app.chooses(None);
+    assert!(app.told().is_empty() && app.did().is_empty());
+    assert!(!app.homes.surface.is_open());
+}
+
+#[test]
+fn a_home_that_needs_its_person_first_leads_to_the_list() {
+    let mut app = App::live();
+    let at = app.homes.at(&origin("bob")).unwrap();
+    app.homes.homes[at].note = Some(Note::Waits {
+        says: "Let it in.".to_owned(),
+        code: "1234".to_owned(),
+    });
+    app.app(&host(1, "homes"));
+    assert_eq!(app.offers()[1], "bob…");
+    app.chooses(Some(Choice::Home(origin("bob"))));
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert!(app.did().is_empty(), "the one that is shown stays");
+    app.closes();
+    // What goes with the next try keeps nobody from it.
+    app.homes.homes[at].note = Some(Note::Untrusted {});
+    app.app(&host(2, "homes"));
+    assert_eq!(app.offers()[1], "bob");
+    // One that was taken out meanwhile leads there too.
+    let now = app.now();
+    let acts = app.homes.remove(&origin("bob"), now);
+    app.done(acts);
+    app.chooses(Some(Choice::Home(origin("bob"))));
+    assert_eq!(app.shown["page"]["page"], "homes");
+}
+
+/// One line of the menu adds a home and the other lists them, and the newer
+/// release there is has its own.
+#[test]
+fn each_line_of_the_menu_leads_to_its_own_page() {
+    let mut app = App::live();
+    app.app(&host(1, "homes"));
+    assert_eq!(
+        app.offers(),
+        ["* alice", "bob", "Add a CYFR…", "Your CYFRs…"]
+    );
+    app.chooses(Some(Choice::Add));
+    assert_eq!(app.shown["page"]["adds"], true);
+    // It stands as the homes come to say something else, until its person
+    // has the list again.
+    app.loses("bob");
+    assert_eq!(app.shown["page"]["adds"], true);
+    app.submits(&json!({"page": "homes", "act": {"stop": {}}}));
+    assert_eq!(app.shown["page"].get("adds"), None);
+    app.closes();
+    app.chooses(Some(Choice::Add));
+    app.closes();
+    app.chooses(Some(Choice::All));
+    assert_eq!(app.shown["page"].get("adds"), None);
+    app.closes();
+}
+
+/// Nobody is told of a release that is found while the program runs, nor again
+/// of one they said "not now" to: from then on both menus name it, and a press
+/// in either brings its page, as often as its person asks.
+#[test]
+fn a_release_that_waits_is_reached_from_both_menus() {
+    for at_start in [false, true] {
+        let mut app = App::live();
+        // What the shell draws of the program's menu, and what it hands on of a
+        // press there.
+        let entry = Entry::of("update").unwrap();
+        let drawn = |app: &App| {
+            let waits = app.homes.what_waits();
+            (entry.label(&waits), entry.is_live(&waits))
+        };
+        let named = ("Update to 2.2.0…".to_owned(), true);
+        assert_eq!(drawn(&app), ("No update waiting".to_owned(), false));
+        app.app(&host(1, "homes"));
+        assert_eq!(
+            app.offers(),
+            ["* alice", "bob", "Add a CYFR…", "Your CYFRs…"]
+        );
+        app.chooses(None);
+        let found = |app: &mut App, at_start| {
+            let now = app.now();
+            let acts = app.homes.newer(version("2.2.0"), at_start, now);
+            app.done(acts);
+        };
+        found(&mut app, at_start);
+        if at_start {
+            assert_eq!(app.update()["newer"], "2.2.0");
+            app.puts_away();
+        }
+        for press in 2..4 {
+            // The look of the next day finds the same one.
+            found(&mut app, false);
+            app.pass(1);
+            assert_eq!(app.shown, Json::Null, "it does not come by itself");
+            assert_eq!(drawn(&app), named);
+            let now = app.now();
+            let acts = app.homes.pressed(entry, now);
+            app.done(acts);
+            assert_eq!(app.update()["newer"], "2.2.0");
+            app.puts_away();
+            app.app(&host(press, "homes"));
+            assert_eq!(app.offers().last(), Some(&named.0));
+            app.chooses(Some(Choice::Update));
+            assert_eq!(app.update()["newer"], "2.2.0");
+            app.puts_away();
+        }
+    }
+}
+
+#[test]
+fn whoever_comes_back_to_a_home_is_in_the_thread_they_left() {
+    let mut app = App::live();
+    let thread = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+    app.app(&json!({"t": "page", "page": "thread", "thread": thread}));
+    app.told.clear();
+    app.shows("bob");
+    let at = |told: &[Json]| [told[0]["page"].clone(), told[0]["thread"].clone()];
+    assert_eq!(at(&app.told()), [Json::Null, Json::Null]);
+    app.app(&json!({"t": "page", "page": "files"}));
+    app.told.clear();
+    app.shows("alice");
+    assert_eq!(at(&app.told()), ["thread", thread]);
+    // Today's has no name, and the one before it is not kept.
+    app.app(&json!({"t": "page", "page": "thread"}));
+    app.told.clear();
+    app.listens();
+    assert_eq!(at(&app.told()), [json!("thread"), Json::Null]);
+}
+
+#[test]
+fn the_window_is_called_by_its_home_and_says_what_waits_elsewhere() {
+    let mut app = App::live();
+    assert_eq!(app.homes.title(), "alice · CYFR");
+    // What waits at the home that is shown its own page counts.
+    app.card("alice", &line(1));
+    app.closes();
+    assert_eq!(
+        (
+            app.homes.what_waits().aside,
+            app.homes.what_waits().elsewhere
+        ),
+        (1, 0)
+    );
+    app.card("bob", &line(2));
+    assert_eq!(app.homes.title(), "alice · CYFR", "it is asked just now");
+    app.closes();
+    let waits = "alice · CYFR · 1 card waiting elsewhere";
+    assert_eq!(app.homes.title(), waits);
+    app.shows("bob");
+    assert_eq!(app.homes.title(), waits.replace("alice", "bob"));
+    let now = app.now();
+    let acts = app.homes.rename(&origin("alice"), "bob", now);
+    app.done(acts);
+    app.takes_up();
+    assert_eq!(app.homes.title(), "bob (bob.example) · CYFR");
+}
+
+#[test]
+fn two_homes_of_one_name_are_told_apart_in_the_menu() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.rename(&origin("bob"), "alice", now);
+    app.done(acts);
+    app.app(&host(1, "homes"));
+    assert_eq!(
+        app.offers()[..2],
+        ["* alice (alice.example)", "alice (bob.example)"]
+    );
+}
+
+/// One computer may have several, and one that nobody named is called by it.
+#[test]
+fn two_homes_at_one_host_are_told_apart_by_the_port() {
+    let mut app = App::live();
+    for (home, name) in [
+        ("https://p1.example:10443", "p1.example"),
+        ("https://p1.example:10444", "p1.example"),
+        ("http://localhost:4000", "This computer"),
+        ("http://localhost:4002", "This computer"),
+    ] {
+        let home = Home::parse(home).unwrap();
+        app.homes.enroll(home, None, name, None).unwrap();
+    }
+    app.app(&host(1, "homes"));
+    assert_eq!(
+        app.offers()[2..6],
+        [
+            "p1.example (p1.example:10443)",
+            "p1.example (p1.example:10444)",
+            "This computer (localhost:4000)",
+            "This computer (localhost:4002)",
+        ]
+    );
 }
 
 #[test]
@@ -2013,6 +2420,50 @@ fn a_list_names_nobody_who_is_signed_out() {
     assert_eq!(app.did(), ["say \"malformed\""]);
 }
 
+/// Where the system says that it opened no browser, the sign-in is over and
+/// says why, and can be begun again. Where its person closed the window the
+/// system had for it, they know: the first page comes back without a word.
+#[test]
+fn a_sign_in_that_no_browser_opened_for_says_so() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    let start = json!({"page": "sign_in", "act": {"start": {}}});
+    app.submits(&start);
+    assert_eq!(app.shown["page"]["step"], "waiting");
+    let now = app.now();
+    let acts = app.homes.not_opened(now);
+    app.done(acts);
+    let page = &app.shown["page"];
+    assert_eq!(
+        (&page["step"], &page["why"]),
+        (&json!("failed"), &json!("no_browser"))
+    );
+    assert_eq!(page["account"]["name"], "alice");
+    assert_eq!(app.homes.sign_in.attempt(), None);
+    // Said once more, where nothing waits, it changes nothing.
+    let acts = app.homes.not_opened(now);
+    assert!(acts.is_empty());
+    // The account's log is read as after any attempt that ended, and then
+    // another begins.
+    let mut log = FakeLog::new(1);
+    log.add(app.holder.key());
+    let directory = Directory::Answered {
+        log: log.values(),
+        handle: Called::Held("alice".to_owned()),
+    };
+    let acts = app.homes.account_read(&log.account(), &directory, now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["why"], "no_browser", "it stands");
+    app.submits(&start);
+    assert_eq!(app.shown["page"]["step"], "waiting");
+    let now = app.now();
+    let acts = app.homes.not_returned(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["step"], "start");
+}
+
 /// The device is open, and its keyring is not: a home says so by a word of its
 /// own, and its person can be asked once more.
 #[test]
@@ -2081,24 +2532,33 @@ fn a_locked_device_cancels_what_was_to_be_signed() {
 }
 
 /// The lock ends the prompt, and with it every session. The card that is asked
-/// again after it says that nobody answered, and comes back by itself.
+/// again after it says that nobody answered, and comes back by itself. It alone
+/// says so, also where its home was out of reach by then and a page said that.
 #[test]
 fn a_card_whose_prompt_a_lock_took_away_says_so_after_it() {
-    let mut app = App::live();
-    app.card("alice", &confirmation("alice", 1));
-    app.takes_up();
-    app.verdict("sign");
-    for state in [DeviceState::Suspended, DeviceState::Unlocked] {
-        app.watch.enter(state);
-        let now = app.now();
-        let acts = app.homes.device(state, now);
-        app.done(acts);
+    for is_lost in [false, true] {
+        let mut app = App::live();
+        app.card("alice", &confirmation("alice", 1));
+        app.takes_up();
+        app.verdict("sign");
+        if is_lost {
+            app.loses("alice");
+            assert_eq!(app.shown["page"]["notice"], "lost");
+        }
+        for state in [DeviceState::Suspended, DeviceState::Unlocked] {
+            app.watch.enter(state);
+            let now = app.now();
+            let acts = app.homes.device(state, now);
+            app.done(acts);
+            assert!(!app.homes.surface.is_open(), "{state:?}: {}", app.shown);
+        }
+        app.connects("alice", ACT, 2);
+        assert!(!app.homes.surface.is_open(), "{}", app.shown);
+        app.did();
+        app.card("alice", &confirmation("alice", 1));
+        assert_eq!(app.shown["card"]["title"], "Store this credential");
+        assert_eq!(app.did(), ["say \"not_answered\""]);
     }
-    app.connects("alice", ACT, 2);
-    app.did();
-    app.card("alice", &confirmation("alice", 1));
-    assert_eq!(app.shown["card"]["title"], "Store this credential");
-    assert_eq!(app.did(), ["say \"not_answered\""]);
 }
 
 /// The home ends the session, or starts again and is there with another. What
@@ -2137,7 +2597,38 @@ fn a_session_that_ends_during_a_prompt_leaves_its_window_there() {
         let acts = app.homes.remove(&origin("alice"), now);
         app.done(acts);
         assert_eq!(app.shown["page"], lost(false));
+        // It is said to nobody who comes after them.
+        app.pass(system::TYPES_ON_MS);
+        assert!(!app.homes.surface.is_open(), "{}", app.shown);
     }
+}
+
+/// A keyring that locks ends the prompt and the session, and is no screen of
+/// its own to type to: the window stands, and nothing of the card comes before
+/// its person closes it.
+#[test]
+fn a_keyring_that_locks_during_a_prompt_leaves_its_window_there() {
+    let mut app = App::live();
+    app.card("alice", &confirmation("alice", 1));
+    app.takes_up();
+    app.verdict("sign");
+    app.did();
+    for state in [DeviceState::KeyLocked, DeviceState::Unlocked] {
+        app.watch.enter(state);
+        let now = app.now();
+        let acts = app.homes.device(state, now);
+        app.done(acts);
+        assert!(app.homes.surface.is_open());
+        assert_eq!(app.shown["page"]["notice"], "lost", "{state:?}");
+        assert_eq!(app.shown["showing"]["rests"], true);
+    }
+    app.connects("alice", ACT, 2);
+    app.did();
+    app.card("alice", &confirmation("alice", 1));
+    assert_eq!(app.shown["page"]["notice"], "lost");
+    app.closes();
+    assert_eq!(app.shown["card"]["title"], "Store this credential");
+    assert_eq!(app.did(), ["say \"not_answered\""]);
 }
 
 /// Something that is typed in a window is said before that is closed itself.
@@ -2284,7 +2775,7 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
         let acts = app.homes.closed(&home, socket, Some(&why), now);
         app.done(acts);
     };
-    let is_ended = |app: &mut App| closes(app, Close::StandingEnded);
+    let is_ended = |app: &mut App| app.is_put_out_by("bob");
     // Its channel is lost, and waits to be dialed again.
     let channel_goes = |app: &mut App| closes(app, Close::Closing);
     let nothing = |_: &mut App| {};
@@ -2300,11 +2791,12 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
             }
             end(&mut app);
             let bobs = app.left.iter().filter(|it| *it == "bob").count();
-            assert_eq!(bobs, 1, "{nth}");
+            // One that is put out asks why, and that is left too.
+            assert_eq!(bobs, if nth == 2 { 2 } else { 1 }, "{nth}");
             // What ends after it has nothing left to end.
             if nth == 2 {
                 signs_out(&mut app);
-                assert_eq!(app.left.iter().filter(|it| *it == "bob").count(), 1);
+                assert_eq!(app.left.iter().filter(|it| *it == "bob").count(), 2);
             }
         }
     }
@@ -2313,7 +2805,7 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
 /// However its computer is called, a home reads what the device calls itself,
 /// and it is what the account pages were told.
 #[test]
-fn a_device_calls_itself_the_same_everywhere() {
+fn a_home_is_told_what_the_device_calls_itself() {
     let long = "\u{5bb6}".repeat(30);
     for (written, name) in [
         // As Linux says what a computer is called.
@@ -2327,23 +2819,12 @@ fn a_device_calls_itself_the_same_everywhere() {
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_on(written, keys, following(&holder, true));
         let (home, now) = (origin("alice"), FakeClock::at(1_000).now());
-        homes.enroll(home.clone(), "alice", None).unwrap();
+        homes.enroll(home.clone(), None, "alice", None).unwrap();
         let door = FakeHome::new(home.clone(), holder.key());
         let mut doors = BTreeMap::from([(home.as_str().to_owned(), door)]);
         let acts = homes.connect(&home, None, now).unwrap();
         at_the_doors(&mut homes, &mut doors, acts, now);
         assert_eq!(doors[home.as_str()].device_name, name);
-
-        let mut homes = homes_on(
-            written,
-            Keys::new(holder.clone(), watch, Box::new(|_| ())),
-            following(&holder, false),
-        );
-        let shown = homes
-            .sign_in
-            .start(&homes.device, &FakeDraw::default(), now.wall);
-        let is_name = |act: &signin::Act| matches!(act, signin::Act::Show(signin::Step::Waiting { name: it, .. }) if *it == name);
-        assert!(shown.iter().any(is_name), "{shown:?}");
     }
 }
 
@@ -2409,8 +2890,12 @@ fn who_is_not_vouched_for_is_told_by_either_socket() {
         nth: socket.nth - 1,
         ..socket
     };
-    assert!(app.homes.untrusted(&home, Some(before), now).is_empty());
-    let acts = app.homes.untrusted(&home, Some(socket), now);
+    assert!(
+        app.homes
+            .unmet(&home, Some(before), Unmet::Untrusted, now)
+            .is_empty()
+    );
+    let acts = app.homes.unmet(&home, Some(socket), Unmet::Untrusted, now);
     app.done(acts);
     assert_eq!(
         app.row_of(origin("alice").as_str())["note"],
@@ -2450,20 +2935,9 @@ fn an_account_that_is_closed_takes_no_key() {
 #[test]
 fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     let mut app = App::live();
-    let ends = |app: &mut App| {
-        let (home, now) = (origin("alice"), app.now());
-        let at = app.homes.at(&home).unwrap();
-        let socket = app.homes.homes[at].socket(Line::Device);
-        let why = Closed {
-            code: Close::StandingEnded.code(),
-            reason: String::new(),
-        };
-        let acts = app.homes.closed(&home, socket, Some(&why), now);
-        app.done(acts);
-    };
-    ends(&mut app);
+    app.is_put_out_by("alice");
     assert_eq!(app.did(), ["read"]);
-    assert_eq!(std::mem::take(&mut app.left), ["alice"]);
+    assert_eq!(std::mem::take(&mut app.left), ["alice", "alice"]);
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
     assert_eq!(home["home"]["state"], "signed_out");
@@ -2522,7 +2996,9 @@ fn what_one_sign_in_asked_is_never_answered_in_the_next() {
     app.homes.sign_in = following(&app.holder, true);
     app.homes.keys.follow(&app.homes.sign_in);
     let client = Some(app.doors[home.as_str()].client());
-    app.homes.enroll(home.clone(), "alice", client).unwrap();
+    app.homes
+        .enroll(home.clone(), None, "alice", client)
+        .unwrap();
     app.sent.get_mut("alice").unwrap().clear();
     app.connects("alice", ACT, 9);
     app.shows("alice");
@@ -2642,9 +3118,12 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
             let now = app.now();
             let came = refuse(&mut app.homes, generation, now);
             assert_eq!(app.homes.current(Command::BridgePost), None);
-            let Some(due) = app.homes.due(now) else {
+            // It is given up, and its person is told: the list is there, and
+            // what is due from then on is the list's.
+            if came.iter().any(|it| matches!(it, Act::Unmade { .. })) {
                 break came;
-            };
+            }
+            let due = app.homes.due(now).expect("it is tried again");
             assert!(came.is_empty(), "nothing is made in answer: {came:?}");
             assert!(due > now.steady);
             app.clock.pass(due - now.steady);
@@ -2654,7 +3133,11 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
         assert!(
             matches!(
                 last[..],
-                [Act::Unmade { webview: MAIN }, Act::CreateSystem { .. }]
+                [
+                    Act::Unmade { webview: MAIN },
+                    Act::Calls(Some(Calls::Word)),
+                    Act::CreateSystem { .. }
+                ]
             ),
             "{last:?}"
         );
@@ -2708,7 +3191,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.homes = homes_of(keys, following(&holder, false));
     let client = app.doors[origin("alice").as_str()].client();
     app.homes
-        .enroll(origin("alice"), "alice", Some(client))
+        .enroll(origin("alice"), None, "alice", Some(client))
         .unwrap();
     let now = app.now();
     assert_eq!(
@@ -2729,36 +3212,39 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     assert_eq!(app.did(), ["keep", "open"]);
     assert_eq!(app.shown["page"]["step"], "waiting");
+    // The account lists this device's key already: its person is asked for a
+    // passkey, and nothing is written.
     let mut log = FakeLog::new(1);
     log.add(holder.key());
-    let known = holder.key().kid();
-    let attempt = app.homes.sign_in.attempt().unwrap().encoded();
-    let account = log.account();
-    let link =
-        format!("run.cyfr.app:/account/done?attempt={attempt}&account={account}&kid={known}");
+    log.passkey();
+    let id = app.homes.sign_in.attempt().unwrap();
+    let attempt = Attempt { id, expires_at: 0 };
+    let offered = holder.create_pending(&attempt).unwrap().kid();
+    let proof = prima::json::object([("proof", log.proves(&id, &offered).to_json())]);
+    let signed = prima::identity::sign_in::fragment(&proof);
+    let attempt = id.encoded();
+    let link = format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}");
     let now = app.now();
     let acts = app.homes.returned(&link, now);
     app.done(acts);
     assert_eq!(app.did(), ["read"]);
+    // Nothing is dialed before the log has said that it was theirs.
+    assert_eq!(
+        app.homes.connect(&origin("alice"), None, now).err(),
+        Some(SignedOut)
+    );
     let directory = Directory::Answered {
         log: log.values(),
         handle: Called::Held("alice".to_owned()),
     };
     let acts = app.homes.account_read(&log.account(), &directory, now);
     app.done(acts);
-    assert_eq!(app.did(), ["forget", "remember false"]);
+    // It is the account the app was of: the home there is comes before its
+    // person at once.
     assert_eq!(
-        app.shown["page"]["account"],
-        json!({"id": account.to_string(), "name": "alice"})
+        app.did(),
+        ["forget", "remember true", "create 1 alice.example"]
     );
-    // The account lists the key, and still nothing is dialed.
-    assert_eq!(
-        app.homes.connect(&origin("alice"), None, now).err(),
-        Some(SignedOut)
-    );
-    app.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
-    // The home there is comes before its person.
-    assert_eq!(app.did(), ["remember true", "create 1 alice.example"]);
     assert_eq!(app.homes.keys().key(), Some(holder.key()));
     let now = app.now();
     let dialed = app.homes.connect(&origin("alice"), None, now).unwrap();
@@ -3062,6 +3548,38 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         app.shown["page"], not_finished,
         "the session that asked is over"
     );
+    app.closes();
+    assert!(!app.homes.surface.is_open(), "it is said once");
+    // Nor does the page lead anywhere then that was to be opened yet.
+    let mut app = signed(&page);
+    app.reconnects("alice", ACT, 2);
+    assert_eq!(app.shown["page"], not_finished);
+    app.closes();
+    assert!(!app.homes.surface.is_open());
+    // Behind a lock it is the same, and nothing else is said of that page.
+    let mut app = signed(&page);
+    for state in [DeviceState::Locked, DeviceState::Unlocked] {
+        app.watch.enter(state);
+        let acts = app.homes.device(state, app.now());
+        app.done(acts);
+    }
+    app.sent.get_mut("alice").unwrap().clear();
+    app.connects("alice", ACT, 2);
+    assert_eq!(app.shown["page"], not_finished);
+    app.closes();
+    assert!(!app.homes.surface.is_open(), "{}", app.shown);
+    // Of a session that ends for good nobody is told: another may be there next.
+    let goes: [fn(&mut App) -> Vec<Act>; 2] = [
+        |app| app.homes.sign_out(app.now()),
+        |app| app.homes.remove(&origin("alice"), app.now()),
+    ];
+    for goes in goes {
+        let mut app = signed(&page);
+        let acts = goes(&mut app);
+        app.done(acts);
+        let says_it = |page: &Page| *page == Page::Notice(Notice::NotFinished);
+        assert!(app.homes.surface.page(says_it).is_none(), "{}", app.shown);
+    }
     // One that names no page a person is sent to is said so, and leads nowhere.
     let mut app = signed("http://provider.example/a");
     assert_eq!(
@@ -3199,7 +3717,7 @@ fn asks() -> [(&'static str, App); 7] {
     [
         ("the sign-in, alone", App::signed_out()),
         ("the list, alone", App::homeless()),
-        ("the list", over(&|app| app.app(&host(1, "homes")))),
+        ("the list", over(&|app| app.lists())),
         ("a card", over(&|app| app.card("bob", &line(1)))),
         ("a card of a call made here", over(&own)),
         ("a form", over(&|app| opens(app, "secret_form"))),
@@ -3231,7 +3749,7 @@ fn a_page_that_ends_by_itself_answers_nothing() {
         app.says_by(Command::SystemVerdict, says);
         app.says_by(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
         assert_eq!(app.did(), Vec::<String>::new(), "{what}");
-        assert_eq!(app.homes.aside(), 0, "{what}");
+        assert_eq!(app.homes.what_waits().aside, 0, "{what}");
         let told = app.told();
         assert!(!told.iter().any(|it| it["msg"]["t"] == "ret"), "{what}");
         assert!(!app.sent["bob"].iter().any(|it| it["t"] == "call"));
@@ -3273,11 +3791,16 @@ fn what_ends_each_time_is_given_up_and_said_to_be() {
         assert_eq!(app.did(), did, "{what}");
         let told = app.told();
         let ended = told.iter().any(|it| it["msg"]["t"] == "ret");
-        assert_eq!(ended, !is_alone && !is_card, "{what}");
+        // Whoever asked for it is told, and nobody asked for the others.
+        let is_asked = matches!(what, "a form" | "a question");
+        assert_eq!(ended, is_asked, "{what}");
         if !is_alone {
             // Its person asks for something, and it is tried again.
-            let act = if is_card { "cards" } else { "homes" };
-            app.app(&host(90, act));
+            if is_card {
+                app.app(&host(90, "cards"));
+            } else {
+                app.lists();
+            }
             assert!(app.homes.surface.is_open(), "{what}");
         }
     }
@@ -3423,6 +3946,7 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 
 mod adding;
 mod carried;
+mod leaving;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }
@@ -3431,7 +3955,7 @@ impl App {
     /// There is a newer release.
     fn hears_of(&mut self, of: &str) {
         let now = self.now();
-        let acts = self.homes.newer(version(of), now);
+        let acts = self.homes.newer(version(of), true, now);
         self.done(acts);
     }
 
@@ -3461,12 +3985,15 @@ fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     let door = FakeHome::new(origin("carol"), app.holder.key());
     let client = Some(door.client());
     app.doors.insert(origin("carol").as_str().to_owned(), door);
-    app.homes.enroll(origin("carol"), "carol", client).unwrap();
+    app.homes
+        .enroll(origin("carol"), None, "carol", client)
+        .unwrap();
     app.sent.insert("carol", VecDeque::new());
     app.did.clear();
     app.hears_of("2.2.0");
     let said = json!({"page": "update", "step": "asks", "this": "2.1.0", "newer": "2.2.0",
-        "older": ["alice", "bob"], "unknown": ["carol"], "why": null});
+        "older": ["alice", "bob"], "unknown": ["carol"], "unsent": [], "why": null,
+        "notes": "github.com/cyfrworks/cyfr/releases"});
     assert_eq!(*app.update(), said);
     assert_eq!(app.shown["showing"]["home"], Json::Null, "it is of no home");
     // One says so only now.
@@ -3535,6 +4062,55 @@ fn an_update_that_is_closed_is_not_installed() {
     assert_eq!(app.shown, Json::Null);
 }
 
+/// The app that starts anew has nothing of what was not sent. So that is said
+/// where its person agrees, and what is written later is asked about once more
+/// before the app ends.
+#[test]
+fn an_update_says_what_is_not_sent_before_it_goes() {
+    let writes = |app: &mut App| app.app(&json!({"t": "draft", "draft": "half a"}));
+    let installs = |app: &mut App| {
+        let now = app.now();
+        let (goes_on, acts) = app.homes.installs(now);
+        app.done(acts);
+        goes_on
+    };
+    let mut app = App::live();
+    writes(&mut app);
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["unsent"], json!(["alice"]));
+    app.begins_update();
+    assert_eq!(app.did(), ["update 2.2.0"]);
+    assert!(installs(&mut app), "they agreed to it");
+
+    // Written while the page stands, which did not say so yet.
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["unsent"], json!([]));
+    app.pass(GUARD_MS);
+    writes(&mut app);
+    app.says_by(
+        Command::SystemSubmit,
+        json!({"t": "submit", "submit": {"page": "update"}}),
+    );
+    assert_eq!(app.update()["unsent"], json!(["alice"]));
+    assert_eq!(app.did(), [""; 0]);
+    app.begins_update();
+    assert_eq!(app.did(), ["update 2.2.0"]);
+
+    // Or while it is fetched.
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    app.begins_update();
+    writes(&mut app);
+    assert!(!installs(&mut app));
+    assert_eq!(
+        (&app.update()["step"], &app.update()["unsent"]),
+        (&json!("asks"), &json!(["alice"]))
+    );
+    app.begins_update();
+    assert!(installs(&mut app));
+}
+
 #[test]
 fn a_newer_release_waits_for_whatever_is_up_and_takes_an_older_ones_place() {
     let mut app = App::live();
@@ -3588,10 +4164,92 @@ fn where_the_system_installs_the_app_its_person_is_given_the_command() {
         "copy sudo it",
         "it is there still"
     );
-    let now = app.now();
-    let acts = app.homes.command_copied(page, Ok(()), now);
-    app.done(acts);
-    app.shown = Json::Null;
+    // It is on the clipboard: the page says so and stands, since it says
+    // what to do with it, and copies it again as often as it is asked.
+    for again in [false, true] {
+        if again {
+            app.begins_update();
+            assert_eq!(app.did().last().unwrap(), "copy sudo it");
+        }
+        let now = app.now();
+        let acts = app.homes.command_copied(page, Ok(()), now);
+        app.done(acts);
+        let mut copied = fetched.clone();
+        copied["copied"] = true.into();
+        assert_eq!(*app.update(), copied);
+    }
+    // Closed, it waits in the menus, and comes back as it was.
+    app.puts_away();
     app.pass(1);
     assert_eq!(app.shown, Json::Null);
+    assert_eq!(app.homes.update_waits(), Some(&version("2.2.0")));
+    let now = app.now();
+    let acts = app.homes.asks_update(now);
+    app.done(acts);
+    assert_eq!(app.update()["command"], "sudo it");
+}
+
+/// A release that is found while the program runs comes up over nobody's
+/// work: the menus name it, and its page comes when its person asks for it
+/// there. So does one they said "not now" to.
+#[test]
+fn an_update_comes_by_itself_only_at_a_start() {
+    let mut app = App::live();
+    assert_eq!(app.homes.update_waits(), None);
+    let now = app.now();
+    let acts = app.homes.newer(version("2.2.0"), false, now);
+    app.done(acts);
+    app.pass(1);
+    assert_eq!(app.shown, Json::Null, "nothing comes up");
+    assert_eq!(app.homes.update_waits(), Some(&version("2.2.0")));
+    let now = app.now();
+    let acts = app.homes.asks_update(now);
+    app.done(acts);
+    assert_eq!(app.update()["step"], "asks");
+    // A later one takes its place on the page that stands.
+    let now = app.now();
+    let acts = app.homes.newer(version("2.3.0"), false, now);
+    app.done(acts);
+    assert_eq!(app.update()["newer"], "2.3.0");
+    app.puts_away();
+    app.pass(1);
+    assert_eq!(app.shown, Json::Null, "not now");
+    assert_eq!(app.homes.update_waits(), Some(&version("2.3.0")));
+    let now = app.now();
+    let acts = app.homes.asks_update(now);
+    app.done(acts);
+    assert_eq!(app.update()["newer"], "2.3.0");
+    // While something else is up it waits for that, as the start's does.
+    app.puts_away();
+    let now = app.now();
+    let mut acts = app.homes.open_switcher(now);
+    acts.extend(app.homes.asks_update(now));
+    app.done(acts);
+    assert_eq!(app.shown["page"]["page"], "homes");
+}
+
+/// A home that is known and does not come back is given thirty seconds
+/// before its row says so, and says so no more once it is there.
+#[test]
+fn the_row_of_a_home_that_does_not_come_back_says_so_after_a_while() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    let row = |app: &App| app.shown["page"]["homes"][0].clone();
+    assert_eq!(row(&app)["state"], "live");
+    app.loses("alice");
+    assert_eq!(row(&app)["state"], "lost");
+    assert_eq!(row(&app).get("note"), None);
+    for _ in 0..29 {
+        app.pass(1_000);
+        assert_eq!(row(&app)["state"], "lost");
+        assert_eq!(row(&app).get("note"), None, "it is given a while");
+    }
+    app.pass(2_000);
+    assert_eq!(row(&app)["note"], json!({"unreached": {}}));
+    // It is there again.
+    app.finds("alice", ACT, 2);
+    assert_eq!(row(&app)["state"], "live");
+    assert_eq!(row(&app).get("note"), None);
 }

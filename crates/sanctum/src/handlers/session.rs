@@ -1,28 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Sessions: where a person is signed in, signing out, and what a device
-//! unlocks and locks.
+//! Sessions: where a person is signed in, signing out here and elsewhere, and
+//! what a device unlocks and locks.
 
 use arca::{EitherRead, Lane, ReadTx};
+use prima::confirm::Detail;
 use prima::device::unlock::{Unlock, challenged, read_lock};
 use prima::json::{self, Document, Value, object};
 use prima::op::Projected;
 use prima::task::BoxFuture;
-use prima::{Class, PersonId, Reason, Refusal, ScopeId, Seq};
+use prima::words::time;
+use prima::{Class, OpDecl, Operation, PersonId, Reason, Refusal, ScopeId, Seq, SessionId, Stage};
 
+use crate::called::quoted;
+use crate::cards::{Also, Arguments, Called, Says};
 use crate::devices::{begins, locks, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
 use crate::ops::{
     SessionChanges, SessionEnd, SessionEndAnswer, SessionHandlers, SessionList, SessionListAnswer,
-    SessionLock, SessionLockAnswer, SessionUnlock, SessionUnlockAnswer,
+    SessionLock, SessionLockAnswer, SessionRevoke, SessionRevokeAnswer, SessionRevokeOthers,
+    SessionRevokeOthersAnswer, SessionUnlock, SessionUnlockAnswer, SessionWhose,
+    SessionWhoseAnswer,
 };
 use crate::people::{SESSIONS, end_session};
 use crate::projection::{Picture, Telling, projects};
-use crate::rows::{DeviceRow, DeviceState, SessionRow};
+use crate::rows::{DeviceRow, DeviceState, Kept, SessionRow};
 use crate::tables::Rows;
-use crate::{Admitted, Event, Grant, Sanctum, Source};
+use crate::{Admitted, Event, Grant, Repeat, Sanctum, Source};
 
 /// The most sessions, and the most devices, one page says.
 pub(super) const MAX_LISTED: usize = 64;
@@ -31,6 +37,21 @@ const NO_SESSION: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("no_session"),
     "You are not signed in by a session here.",
+);
+const NOT_THIS_ONE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("not_this_session"),
+    "You are not in that session. To sign out another place, open Security.",
+);
+const NOT_THERE: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("session_not_found"),
+    "You are not signed in there.",
+);
+const NOWHERE_ELSE: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("no_other_session"),
+    "You are signed in nowhere else.",
 );
 const UNSAID: Refusal = Refusal::new(
     Class::Internal,
@@ -77,19 +98,187 @@ fn going_on(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Vec<Sessi
     Ok(sessions)
 }
 
+/// Where `person` is signed in at `now` but for `here`, the newest first.
+pub(crate) fn elsewhere(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    (here, now): (Option<SessionId>, u64),
+) -> Result<Vec<SessionRow>, Refusal> {
+    let mut sessions = going_on(rows, person, now)?;
+    sessions.retain(|row| Some(row.id) != here);
+    Ok(sessions)
+}
+
+/// The one of `elsewhere` that is `named`. The session it is asked from, one
+/// that is over and anybody else's are no such place.
+fn there(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    at: (Option<SessionId>, u64),
+    named: SessionId,
+) -> Result<SessionRow, Refusal> {
+    let mut others = elsewhere(rows, person, at)?.into_iter();
+    others.find(|row| row.id == named).ok_or(NOT_THERE)
+}
+
+/// Where `session` is, as its person knows it: with the device that opened it,
+/// by the name they let that in by, or in a browser, and at which address.
+fn placed(rows: &Rows<'_, '_>, session: &SessionRow) -> Kept<String> {
+    let device = session.device.map(|kid| rows.device(&kid)).transpose()?;
+    let by = match device.flatten() {
+        Some(device) => quoted(&device.name),
+        None => "A browser".to_owned(),
+    };
+    Ok(format!("{by} at {}", session.address))
+}
+
+/// What a card calls the place that a call of `decl` signs out.
+pub(crate) fn place(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Kept<Called> {
+    let mut called = Called::new();
+    if decl.name == SessionRevoke::NAME
+        && let Some(named) = named_by(asked)
+        && let Some(row) = rows.session(named)?.filter(|row| row.person == person)
+    {
+        called.insert("session", Says::Name(placed(rows, &row)?));
+    }
+    Ok(called)
+}
+
+fn named_by(asked: Arguments<'_>) -> Option<SessionId> {
+    let named = asked.get("session").and_then(Value::as_text)?;
+    SessionId::parse(named).ok()
+}
+
+/// What a confirmation shows of what a call of `decl`, asked `at` a session and
+/// a time, ends: since when its person is signed in there, or each place, as
+/// far as a card has room for them. Nothing for any other operation, and nobody
+/// is asked to sign where there is nothing to end.
+pub(crate) fn ended(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    at: (Option<SessionId>, u64),
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Vec<Also>, Refusal> {
+    const MOST: usize = 10;
+    let fresh = |why: Refusal| why.at(Stage::Fresh);
+    if decl.name == SessionRevoke::NAME {
+        let named = named_by(asked).ok_or(fresh(NOT_THERE))?;
+        let row = there(rows, person, at, named).map_err(fresh)?;
+        return Ok(vec![Also::says("since", "Signed in", time(row.opened_at))]);
+    }
+    if decl.name != SessionRevokeOthers::NAME {
+        return Ok(Vec::new());
+    }
+    let others = elsewhere(rows, person, at).map_err(fresh)?;
+    if others.is_empty() {
+        return Err(fresh(NOWHERE_ELSE));
+    }
+    let each = others.iter().take(MOST).map(|row| {
+        let since = time(row.opened_at);
+        Ok(format!("{}, since {since}", placed(rows, row)?))
+    });
+    let mut places: Vec<_> = each.collect::<Kept<_>>()?;
+    if let more @ 1.. = others.len().saturating_sub(MOST) {
+        places.push(format!("and {more} more"));
+    }
+    Ok(vec![Also {
+        name: "places",
+        label: "Where",
+        value: Detail::List(places),
+    }])
+}
+
 impl SessionHandlers for Sanctum {
     fn end(&self, call: Admitted<SessionEnd>) -> BoxFuture<'_, Result<SessionEndAnswer, Refusal>> {
         let core = self.core.clone();
         Box::pin(self.core.store.write(Lane::Control, move |tx| {
             drop(call.enter(tx)?);
             // A device is in none: it locks what it unlocked.
-            call.session().ok_or(NO_SESSION)?;
-            let row = core.rows(tx).session(call.args().session)?;
-            // Anybody else's is no session to them.
-            let own = row.filter(|row| row.person == call.person());
-            let row = own.ok_or(NO_SESSION)?;
+            let own = call.session().ok_or(NO_SESSION)?.id();
+            if call.args().session != own {
+                return Err(NOT_THIS_ONE);
+            }
+            let row = core.rows(tx).session(own)?.ok_or(NO_SESSION)?;
             end_session(&core, tx, row)?;
             Ok(SessionEndAnswer::Ended {})
+        }))
+    }
+
+    fn revoke(
+        &self,
+        call: Admitted<SessionRevoke>,
+    ) -> BoxFuture<'_, Result<SessionRevokeAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            drop(call.consume_confirmation(tx)?);
+            let at = (call.session().map(|it| it.id()), tx.now().0);
+            let session = call.args().session;
+            let row = there(&core.rows(tx), call.person(), at, session)?;
+            end_session(&core, tx, row)?;
+            Ok(SessionRevokeAnswer::Revoked { session })
+        }))
+    }
+
+    fn revoke_repeat(
+        &self,
+        call: Repeat<SessionRevoke>,
+    ) -> BoxFuture<'_, Result<SessionRevokeAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            call.read(tx)?;
+            let session = call.args().session;
+            let at = (None, tx.now().0);
+            match there(&core.rows(tx), call.person(), at, session) {
+                Err(why) if why == NOT_THERE => Ok(SessionRevokeAnswer::Revoked { session }),
+                Ok(_) => Err(Repeat::<SessionRevoke>::unanswerable()),
+                Err(why) => Err(why),
+            }
+        }))
+    }
+
+    fn revoke_others(
+        &self,
+        call: Admitted<SessionRevokeOthers>,
+    ) -> BoxFuture<'_, Result<SessionRevokeOthersAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            drop(call.consume_confirmation(tx)?);
+            let at = (call.session().map(|it| it.id()), tx.now().0);
+            for row in elsewhere(&core.rows(tx), call.person(), at)? {
+                end_session(&core, tx, row)?;
+            }
+            Ok(SessionRevokeOthersAnswer::RevokedOthers {})
+        }))
+    }
+
+    fn revoke_others_repeat(
+        &self,
+        call: Repeat<SessionRevokeOthers>,
+    ) -> BoxFuture<'_, Result<SessionRevokeOthersAnswer, Refusal>> {
+        Box::pin(self.core.store.read(move |tx| {
+            // Whoever signed in since is of no call that was made before.
+            call.read(tx)?;
+            Ok(SessionRevokeOthersAnswer::RevokedOthers {})
+        }))
+    }
+
+    fn whose(
+        &self,
+        call: Admitted<SessionWhose>,
+    ) -> BoxFuture<'_, Result<SessionWhoseAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            drop(call.enter(tx)?);
+            let person = core.rows(tx).person(call.person())?.ok_or(NO_SESSION)?;
+            Ok(SessionWhoseAnswer::Whose {
+                account: person.account,
+            })
         }))
     }
 

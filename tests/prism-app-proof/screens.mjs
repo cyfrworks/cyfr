@@ -11,14 +11,39 @@
 import { until } from "../../web/prism/test/browser.mjs";
 import { run } from "../slice-proof/stack.mjs";
 
-/** An X server, with openbox for its windows and i3lock for its lock. */
-export async function x11({ name, root, ada, text, hand }) {
+/**
+ * The lockers of a desktop: how each is begun for a session, how it is asked to
+ * lock, by what it says that it does, and what it wants before a password. The
+ * app hears of the one from the login manager, and of the other from itself.
+ */
+const LOCKERS = {
+  "xss-lock": (session, { root, ada, text }) => ({
+    begins: () => ada("--unit=locker", "xss-lock", `--session=${session}`, "--", "i3lock", "--nofork"),
+    locks: () => root(`loginctl lock-session ${session}`),
+    isLocked: async () => (await text(root(`loginctl show-session ${session} --property LockedHint --value`))) === "yes",
+    asks: () => {},
+  }),
+  "xfce4-screensaver": (session, { root, ada, text, hand }) => ({
+    begins: () => ada("--unit=locker", `--setenv=XDG_SESSION_ID=${session}`, "xfce4-screensaver"),
+    locks: () => ada("--pipe", "--wait", "xfce4-screensaver-command", "--lock"),
+    isLocked: async () => (await text(ada("--pipe", "--wait", "busctl", "--user", "call", "org.xfce.ScreenSaver", "/org/xfce/ScreenSaver", "org.xfce.ScreenSaver", "GetActive"))) === "b true",
+    /** It asks for the password once somebody is there. */
+    async asks() {
+      await hand("keys", "shift");
+      await until("the locker's question", async () => (await text(root("pgrep -f xfce4-screensaver-dialog || true"))) !== "");
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    },
+  }),
+};
+
+/** An X server, with openbox for its windows and the locker that the desktop has. */
+export async function x11({ name, root, ada, text, hand, locker: kind }) {
   const session = await text(root("loginctl show-user ada --property Display --value"));
   await ada("--unit=windows", "openbox");
-  await ada("--unit=locker", "xss-lock", `--session=${session}`, "--", "i3lock", "--nofork");
+  const locker = LOCKERS[kind](session, { root, ada, text, hand });
+  await locker.begins();
   await ada("--unit=screen-watch", "sh", "-c", "exec xev -root -event substructure >/tmp/screen");
-  /** Whether the login manager was told by their locker that the session is locked. */
-  const isLocked = async () => (await text(root(`loginctl show-session ${session} --property LockedHint --value`))) === "yes";
+  const { isLocked } = locker;
   const screen = {
     isLocked,
     unasked: [],
@@ -48,7 +73,7 @@ export async function x11({ name, root, ada, text, hand }) {
       isReadLocked: true,
       /** Their session is asked to lock, as by the key for it, and their locker stands over the screen. */
       async locks() {
-        await root(`loginctl lock-session ${session}`);
+        await locker.locks();
         await until("the locker", isLocked);
       },
       /** It sleeps, and is woken a second later, with the locker over the screen. */
@@ -58,6 +83,7 @@ export async function x11({ name, root, ada, text, hand }) {
       },
       /** They open it by their password. */
       async unlocks() {
+        await locker.asks();
         await hand("writes", "lovelace");
         await hand("keys", "Return");
         await until("the end of the locker", async () => !(await isLocked()));

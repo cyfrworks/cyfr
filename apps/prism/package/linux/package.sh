@@ -11,9 +11,10 @@
 # Neither package is signed: whoever fetches one holds it to the release's
 # checksums.txt.
 #
-# It needs appstream, desktop-file-utils, dpkg-dev, jq, rpm and what
-# apps/prism/webview-packages.txt names, on the oldest Ubuntu the app is for:
-# what the program is linked with is asked for in the versions that are there.
+# It needs appstream, desktop-file-utils, dpkg-dev, jq, libgdk-pixbuf2.0-bin,
+# rpm and what apps/prism/webview-packages.txt names, on the oldest Ubuntu the
+# app is for: what the program is linked with is asked for in the versions that
+# are there.
 # It compiles nothing, and packs no file that a desktop would not read.
 set -euo pipefail
 

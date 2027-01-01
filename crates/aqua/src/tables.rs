@@ -278,6 +278,13 @@ arca::statements! { AquaTables;
     ADD_REVISION = insert aqua_crew_revisions (
         name, revision, text, tools, brain, content, at
     );
+    // One whose person chose its face, and the face of one, for whoever is
+    // shown the crew. Who answers a turn is read without it.
+    FACE_AT = query "SELECT r.avatar FROM own_aqua_crew_revisions r
+        WHERE r.name = :name AND r.revision = :revision";
+    ADD_FACED_REVISION = insert aqua_crew_revisions (
+        name, revision, text, tools, brain, avatar, content, at
+    );
     CREW_AT = query "SELECT c.name, c.kind, r.revision, c.retired, c.shipped, c.offered,
             r.text, r.tools, r.brain, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r ON r.name = c.name
@@ -894,6 +901,15 @@ impl Record for CrewRow {
             brain: text(row, "brain")?,
             content: row.text("content")?.to_owned(),
         })
+    }
+}
+
+/// The face its person chose for one of the crew at a revision, as JSON.
+pub(crate) struct FaceRow(pub(crate) Option<String>);
+
+impl Record for FaceRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(text(row, "avatar")?))
     }
 }
 

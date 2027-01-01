@@ -224,9 +224,9 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         return desk.tab(where, credentials);
       },
       /** What came of it goes back to the system's browser, which hands it to the app. */
-      async comesBack(page, where) {
-        await page.waitFor(where, "the way back to the app", () => document.getElementById("return")?.checkVisibility());
-        relay.answers(await page.call(where, () => document.getElementById("return").getAttribute("href")));
+      async comesBack(page) {
+        // The page writes down nowhere what was signed, and has its browser go to the app with it.
+        relay.answers(await until("the way back to the app", async () => page.went.find((address) => address.startsWith("run.cyfr.app:"))));
         await system.handsOver?.(desk);
       },
       /** What was said on the way, for whoever looks into a failure. */

@@ -4,7 +4,7 @@
 //! What the system says of this computer.
 
 /// What it is called, or nothing where the system does not say. How much of
-/// that is shown is `prism_host::signin::device_name`'s.
+/// that is shown is `prism_host::channel::device_name`'s.
 pub(crate) fn name() -> String {
     said().unwrap_or_default()
 }

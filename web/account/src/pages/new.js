@@ -41,6 +41,7 @@
 import {Refusal, refuse} from "../encoding.js"
 import {genesis, identifier as identifierOf, next, passkeyAdded, signWith, userId, walk} from "../identity.js"
 import {attempts} from "../attempts.js"
+import {remembered} from "../remembered.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here, showAccount} from "./common.js"
@@ -304,12 +305,16 @@ export async function run(doc, env) {
   accept.addEventListener("change", ready)
   ready()
 
-  if (request) showAsked(doc, "return-what", request)
+  if (request) {
+    showAsked(doc, "return-what", request)
+    $(doc, "continue").textContent = `Open ${request.audience}`
+  }
   // The name is the account's: the page's address is from here on the one its
   // new passkey is used at, so that loaded again it makes no second account.
   const finish = () => {
     const account = {...creation.made(), called: `@${creation.attempt.name}`}
-    if (app && !isOver(app, env.now())) return goToDevice(env, device, app, account)
+    remembered(env.storage).keep(account)
+    if (app && !isOver(app, env.now())) return goToDevice(env, device)
     env.readdress(request ? `sign#${params.get("request")}` : "devices")
     const ends = (section) => {
       showAccount(doc, section, account)
