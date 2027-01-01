@@ -14,7 +14,7 @@ import { type NamedWords, named } from "./rows.ts";
 import { credentialChoices, listed } from "./settings/credentials.ts";
 import { quoted } from "../../shared/src/names.ts";
 
-const TOOLS: NamedWords = { all: "Every tool it offers", only: "Only these", one: "A tool", like: "search, or read_* for each that begins so" };
+const TOOLS: NamedWords = { all: "Every tool it offers", only: "Only these", one: "A tool", like: "search, or read_* for every tool that starts with read_" };
 
 /** What a person has that a server may be reached by. */
 interface Has {
@@ -27,36 +27,36 @@ function fieldsOf({ programs, credentials }: Has, is?: { at: At; tools?: Pattern
   const address = is && "url" in is.at ? is.at.url : undefined;
   const attached = address?.attached;
   return [
-    { name: "url", label: "Its address", optional: true, value: address?.url ?? "", like: "https://mcp.example/mcp" },
-    { name: "program", label: "Or a program of yours", optional: true, kind: "pick", choices: programs, value: is && "program" in is.at ? is.at.program : "" },
-    { name: "entry", label: "A credential it takes", optional: true, kind: "pick", choices: credentials, value: attached?.entry ?? "" },
-    { name: "header", label: "The header that credential goes in", optional: true, value: attached?.header ?? "authorization" },
-    { name: "template", label: "How it stands there, or nothing for the credential alone", optional: true, exact: true, value: attached ? (attached.template ?? "") : "Bearer {}" },
+    { name: "url", label: "Address", optional: true, value: address?.url ?? "", like: "https://mcp.example/mcp" },
+    { name: "program", label: "Or one of your programs", optional: true, kind: "pick", choices: programs, value: is && "program" in is.at ? is.at.program : "" },
+    { name: "entry", label: "Credential", optional: true, kind: "pick", choices: credentials, value: attached?.entry ?? "" },
+    { name: "header", label: "Header for the credential", optional: true, value: attached?.header ?? "authorization" },
+    { name: "template", label: "Format, with {} for the credential, or empty for the credential alone", optional: true, exact: true, value: attached ? (attached.template ?? "") : "Bearer {}" },
     named("tools", "Tools", TOOLS, is && (is.tools ?? "all")),
   ];
 }
 
 /** How a server is reached, as its person filled it in. */
 export function atOf({ url, program, entry, header, template }: Record<string, any>): At {
-  if (program && (url || entry)) throw new Missing("It is a program of yours, or at an address with its credential: clear the other.");
+  if (program && (url || entry)) throw new Missing("Give a program, or an address with its credential, not both.");
   if (program) return { program };
-  if (!url) throw new Missing("Its address is missing, or the program it is.");
-  if (entry && !header) throw new Missing("The header its credential goes in is missing.");
+  if (!url) throw new Missing("Give its address, or choose a program.");
+  if (entry && !header) throw new Missing("Give the header for its credential.");
   return { url: { url, ...(entry ? { attached: { entry, header, ...(template ? { template } : {}) } } : {}) } };
 }
 
 /** Why a server fails, and what its person can do about it. */
 const FAILING: Record<FailingFor, string> = {
-  unreachable: "Nothing answers at its address. See that it runs, and that this CYFR can reach it.",
-  troubled: "It says that it cannot answer now. Try again later, or look at what it writes down itself.",
-  credential: "It does not take its credential, or that cannot be used any more. Look at it under Credentials, then press Change to name one that works.",
-  address: "It is at an address this CYFR sends nothing to. Press Change to give its https address, or have whoever runs this CYFR let it be reached.",
-  moved: "It sends whoever asks to another address. If you trust that one, press Change to name it.",
-  unreadable: "It answers what your CYFR cannot read: something that is not MCP, or more at once than is read. See that its address, or the command of its program, is the one its maker gives for MCP.",
-  too_many: "It has more tools than are kept of one server. Press Change to name those it may offer.",
-  too_long: "Its list of tools is longer than your CYFR reads, whichever of them you name. Ask its maker for an address, or a command, that offers fewer.",
-  starting: "Its program is still starting. The first start of one can take minutes, and it is asked again by itself.",
-  program: "Its program did not start, ended, or gave no answer. Look under Automation, at Programs, how it ended and what it wrote.",
+  unreachable: "Nothing answers at its address. Check that it is running, and that this CYFR can reach it.",
+  troubled: "It says it can’t answer right now. Try again later, or check its own logs.",
+  credential: "It refused its credential, or the credential can no longer be used. Check it under Credentials, then press Change to choose one that works.",
+  address: "This CYFR doesn’t send to its address. Press Change to give its https address, or ask an administrator to allow the address.",
+  moved: "It redirects to another address. If you trust that one, press Change to enter it.",
+  unreadable: "Your CYFR couldn’t read its answer: it isn’t a tool server’s, or it is too large. Check that its address, or its program’s command, is the one its maker gives for a tool server (MCP).",
+  too_many: "It has more tools than one server may offer. Press Change to choose the ones it may.",
+  too_long: "Its list of tools is too long for your CYFR to read, whichever you choose. Ask its maker for an address, or a command, that offers fewer.",
+  starting: "Its program is still starting. A first start can take minutes, and CYFR tries again automatically.",
+  program: "Its program didn’t start, stopped, or gave no answer. See how it ended under Automation, at Programs.",
 };
 
 /** How a server stands: said once, wherever it is shown. */
@@ -66,19 +66,19 @@ interface Stands {
   count: number;
 }
 const isSame = (one: Stands, other: Stands) => one.state === other.state && one.reason === other.reason && one.count === other.count;
-const whyOf = ({ state, reason }: Stands) => (state !== "failing" ? undefined : reason ? FAILING[reason] : "It does not answer as it should.");
+const whyOf = ({ state, reason }: Stands) => (state !== "failing" ? undefined : reason ? FAILING[reason] : "It isn’t answering as it should.");
 /** Whether it is still to answer, as it is or as it starts: how it stands is another in a moment, without anybody's doing. */
 const isComing = ({ state, reason }: Pick<Stands, "state" | "reason">) => state === "unasked" || reason === "starting";
 /** How often the list is read again while one in it is still to answer. */
 const ASKED_EVERY = 3000;
 /** Why it may offer something else later, or nothing where what it said stands. */
-const unsettled = (stands: Stands): string | undefined => (stands.state === "unasked" ? "It has not answered yet. What it offers is listed once it has." : stands.state === "failing" ? `What it offers now is not known. ${whyOf(stands)}` : undefined);
+const unsettled = (stands: Stands): string | undefined => (stands.state === "unasked" ? "It hasn’t answered yet. Its tools are listed once it has." : stands.state === "failing" ? `Its tools aren’t known right now. ${whyOf(stands)}` : undefined);
 
 const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools === "all" ? {} : { tools });
 
 export function servers(ground: Ground, page: Page): () => void {
   const { kernel } = ground;
-  const has: Has = { programs: new Choices("You added no program that is a server of tools"), credentials: new Choices("You stored no credential one could take") };
+  const has: Has = { programs: new Choices("You have no program that is a tool server"), credentials: new Choices("You have no credential a tool server could use") };
   void has.programs.offer(() => programChoices(ground, "mcp"));
   void has.credentials.offer(() => credentialChoices(ground, "api_key", "oauth"));
   const detail = page.detail();
@@ -212,11 +212,11 @@ export function servers(ground: Ground, page: Page): () => void {
         return { items: tools, next, anew, says, asks: says === undefined ? undefined : () => check(server) };
       },
       ({ tool, description }, _, called) => row(called, description, button("Try it", () => tried(server, tool, called))),
-      "This server offers no tools, or none of those it may.",
+      "This server offers no tools, or none of those you chose.",
       ({ tool }) => [tool, tool],
     );
     offers = { server, list };
-    return part(`What ${server} offers`, list.element);
+    return part(`Tools of ${server}`, list.element);
   };
   async function tried(server: string, tool: string, title: string): Promise<void> {
     const { shows, says } = chooses(server);

@@ -2097,16 +2097,16 @@ test("a tool server is changed from how it is, and what was read of it goes back
   assert.deepEqual(await change({}, ["all"]), { server: "search", seen: 7, at: is.at });
   // An address and a program are two servers, and neither is picked.
   const sent = kernel.asked("toolserver.update").length;
-  await change({ "Its address": MCP });
+  await change({ Address: MCP });
   assert.equal(kernel.asked("toolserver.update").length, sent);
-  assert.match(form(made, "Change search").classed("trouble")[0]?.textContent ?? "", /clear the other/);
+  assert.match(form(made, "Change search").classed("trouble")[0]?.textContent ?? "", /Give a program, or an address with its credential, not both\./);
 });
 
 test("which tools a server may offer is chosen, and every one is never what an empty field says", async () => {
   const { made, kernel } = await serving(() => ({}));
   const adds = async (which: "all" | "only" | "", names: string[] = []) => {
     chooses(form(made, "Connect this server"), "Tools", which, names);
-    await fill(made, "Connect this server", { Called: "new", "Its address": MCP });
+    await fill(made, "Connect this server", { Called: "new", Address: MCP });
     return form(made, "Connect this server").classed("trouble")[0]?.textContent ?? "";
   };
   assert.match(await adds(""), /^Tools is missing/);
@@ -2127,7 +2127,7 @@ test("a tool server that is read late takes the place of nothing chosen since, a
   answers({ at: { url: { url: MCP } } });
   await settle();
   assert.equal(form(made, "Change search"), undefined);
-  assert.ok(made.tagged("h2").some(({ textContent }) => textContent === "What search offers"));
+  assert.ok(made.tagged("h2").some(({ textContent }) => textContent === "Tools of search"));
 
   const gone = await serving(() => Promise.reject(refusal("server_not_found", "You have no server of this name.", "not_found")));
   gone.made.button("Change").click();
@@ -6887,19 +6887,19 @@ test("a server that has not answered, or that fails, is not said to offer nothin
   const { stands, kernel, presses } = await offering({ state: "unasked" }, { "toolserver.check": () => ({ checked: Object.assign(stands, becomes) && { server: "search", state: stands.state } }) });
   let becomes: Json = {};
   const unasked = await presses("Its tools");
-  assert.deepEqual([unasked.pill, unasked.empty, unasked.notice, unasked.retry], ["Connecting", undefined, "It has not answered yet. What it offers is listed once it has.", true]);
+  assert.deepEqual([unasked.pill, unasked.empty, unasked.notice, unasked.retry], ["Connecting", undefined, "It hasn’t answered yet. Its tools are listed once it has.", true]);
   becomes = { state: "failing", reason: "unreachable" };
   const failing = await presses("Retry");
   assert.deepEqual(kernel.asked("toolserver.check"), [{ server: "search" }]);
   assert.deepEqual([failing.pill, failing.rows, failing.empty], ["Failing", 0, undefined]);
-  for (const said of [failing.summary, failing.notice]) assert.match(said ?? "", /Nothing answers at its address\. See that it runs/);
+  for (const said of [failing.summary, failing.notice]) assert.match(said ?? "", /Nothing answers at its address\. Check that it is running/);
   // The two say the same once it is back.
   becomes = { state: "connected", reason: undefined, names: ["search"] };
   const back = await presses("Retry");
   assert.deepEqual([back.pill, back.rows, back.notice, back.retry], ["Connected", 1, "", false]);
   assert.match(back.summary, /1 tool$/);
   Object.assign(stands, { names: [] });
-  assert.equal((await presses("Its tools")).empty, "This server offers no tools, or none of those it may.");
+  assert.equal((await presses("Its tools")).empty, "This server offers no tools, or none of those you chose.");
 });
 
 test("more of a server's tools stands with those before it only where they are of one list", async () => {
@@ -6912,7 +6912,7 @@ test("more of a server's tools stands with those before it only where they are o
   await presses("Its tools");
   Object.assign(stands, { state: "connected", reason: undefined, names: [] });
   const none = await presses("More");
-  assert.deepEqual([none.rows, none.pill, none.retry, none.empty], [0, "Connected", false, "This server offers no tools, or none of those it may."]);
+  assert.deepEqual([none.rows, none.pill, none.retry, none.empty], [0, "Connected", false, "This server offers no tools, or none of those you chose."]);
 });
 
 test("while a server is asked again it is said one thing of, however its tools are looked at meanwhile", async () => {
@@ -6969,7 +6969,7 @@ test("what is shown of a server and of its tools is read anew where it stands", 
   Object.assign(stands, { state: "failing", reason: "program" });
   assert.equal(says().pill, "Connected");
   assert.equal(await comes(), "Failing");
-  assert.match(says().notice ?? "", /Its program did not start, ended, or gave no answer\. Look under Automation/);
+  assert.match(says().notice ?? "", /Its program didn’t start, stopped, or gave no answer\. See how it ended under Automation/);
   Object.assign(stands, { state: "connected", reason: undefined });
   assert.equal(await comes(), "Connected");
   assert.equal(says().retry, false);
@@ -6995,7 +6995,7 @@ test("a server that is still to answer is followed until it has, and nothing els
   Object.assign(stands, { state: "failing", reason: "starting" });
   await waits();
   assert.equal(says().pill, "Connecting");
-  for (const said of [says().summary, says().notice]) assert.match(said ?? "", /Its program is still starting\. The first start of one can take minutes, and it is asked again by itself\./);
+  for (const said of [says().summary, says().notice]) assert.match(said ?? "", /Its program is still starting\. A first start can take minutes, and CYFR tries again automatically\./);
   // A home that does not answer for a moment ends nothing.
   const list = kernel.answers["toolserver.list"];
   kernel.answers["toolserver.list"] = refusal("busy", "Your CYFR is busy. Try again.");
@@ -7092,11 +7092,11 @@ test("what stood open of a tool server goes with it, and what stood open of anot
     "toolserver.delete": ({ server }: Json) => (there.splice(there.indexOf(server), 1), { deleted: { server } }),
   });
   const made = await shown(settings(on, "servers"));
-  const offers = () => made.tagged("h2").map(({ textContent }) => textContent).filter((title) => title.startsWith("What "));
+  const offers = () => made.tagged("h2").map(({ textContent }) => textContent).filter((title) => title.startsWith("Tools of "));
   rowOf(made, "search").button("Its tools").click();
   await settle();
   await twice(rowOf(made, "weather"), "Disconnect this server");
-  assert.deepEqual(offers(), ["What search offers"]);
+  assert.deepEqual(offers(), ["Tools of search"]);
   await twice(rowOf(made, "search"), "Disconnect this server");
   assert.deepEqual(offers(), []);
 });
