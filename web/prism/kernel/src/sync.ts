@@ -256,9 +256,13 @@ export class Sync {
     let room = 8 - [...this.#calls.values()].filter(({ sent, text }) => sent && text).length;
     for (const own of [true, false]) for (const [id, asked] of this.#calls) {
       if (asked.sent || asked.own !== own || (asked.text && room === 0)) continue;
-      // What it did not take never left, and is asked on the next.
-      if (asked.text && !this.#socket?.send(asked.text)) return;
+      const { left } = asked;
       [asked.sent, asked.left] = [true, true];
+      // What it did not take never left, and is asked on the next. It is said to have left before, so that nothing that goes wrong meanwhile has it asked twice.
+      if (asked.text && !this.#socket?.send(asked.text)) {
+        [asked.sent, asked.left] = [false, left];
+        return;
+      }
       if (asked.text) room--;
       else void this.#post(asked.call).then((outcome) => this.#answer(id, outcome));
     }

@@ -245,6 +245,19 @@ test("a socket that is closing takes nothing more: what is asked by then never l
   assert.deepEqual(await asked, { ok: 1 });
 });
 
+test("what goes wrong as a call is sent has it asked no second time by itself: whoever asked was told", async () => {
+  const { sync, home, clock } = wired();
+  sync.start();
+  home.greet();
+  home.last.broken = true;
+  const pairs = { platform: "telegram", bot: fixtureId("ent", 1) };
+  await assert.rejects(async () => sync.call("channel.pair", pairs, "k1", confirm.card, true), /InvalidStateError/);
+  home.last.heard.close();
+  clock.advance(500);
+  home.greet();
+  assert.deepEqual(home.sent.filter(({ t }) => t === "call"), []);
+});
+
 test("a kernel told of another session carries nothing of the last one over: it ends first, and the home hears nothing of it", async () => {
   const { sync, home, clock, told } = wired();
   const ended: string[] = [];
