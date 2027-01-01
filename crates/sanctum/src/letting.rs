@@ -25,7 +25,7 @@ use prima::{Actor, CardId, Class, PersonId, Reason, Refusal};
 use crate::Core;
 use crate::cards::FactKind;
 use crate::deck::{self, ShownFact};
-use crate::devices::{Devices, NOT_LET_IN, Waits, admit, key_of};
+use crate::devices::{Devices, NOT_LET_IN, Waits, admit, calls_itself, key_of};
 use crate::entropy;
 use crate::people::{Signed, held_of, make_athanor, removed, signed_by};
 use crate::rates::{Counted, Kind, Tried};
@@ -136,7 +136,7 @@ impl Devices {
     pub async fn confirmed(&self, waits: &Waits, answer: PasskeyAnswer) -> Result<(), Refusal> {
         self.counts(waits.kid)?;
         let core = &self.core;
-        let (kid, of) = (waits.kid, waits.person);
+        let (kid, of, name) = (waits.kid, waits.person, waits.name.clone());
         let request = core.letting.asked(&kid).ok_or(ASKED_ANEW)?;
         if core.store.now().0 >= request.expires_at || answer.challenge != request.challenge {
             return Err(ASKED_ANEW);
@@ -163,6 +163,7 @@ impl Devices {
             if rows.athanor_of(of)?.is_none() {
                 make_athanor(&rows, of, now, drawn)?;
             }
+            calls_itself(&mut device, &name);
             admit(&held, &rows, &person, &mut device, (signer, &home), now)?;
             let athanor = rows.athanor_of(of)?.ok_or(NOT_LET_IN)?;
             tells(&rows, &athanor, &device, now)?;
@@ -224,7 +225,11 @@ fn tells(
     };
     let facts = vec![
         fact("Code", shown_code(&device.kid), false),
-        fact("Calls itself", device.name.clone(), true),
+        fact(
+            "Calls itself",
+            device.calls_itself.as_ref().unwrap_or(&device.name).clone(),
+            true,
+        ),
         fact(
             "Was it not you?",
             "Remove it here, and take the passkey that was used off your account.".to_owned(),

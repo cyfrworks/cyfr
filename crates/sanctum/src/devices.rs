@@ -485,6 +485,16 @@ pub(crate) fn gone_for_good(rows: &RowsMut<'_, '_>, person: PersonId, state: &St
     Ok(())
 }
 
+/// Takes that `device` calls itself `name` now. Its person knows it by the name
+/// they let it in by, and whatever it calls itself later is told beside that.
+pub(crate) fn calls_itself(device: &mut DeviceRow, name: &str) {
+    if device.state == DeviceState::Waiting {
+        name.clone_into(&mut device.name);
+    } else {
+        device.calls_itself = (*name != device.name).then(|| name.to_owned());
+    }
+}
+
 /// Lets `device` in, on the word of whoever signed with `signer`, and issues
 /// its certificate.
 pub(crate) fn admit(
@@ -872,6 +882,8 @@ pub struct Waits {
     /// let in.
     pub(crate) is_out: bool,
     pub(crate) kid: Digest,
+    /// What it calls itself. Of one that is out no row says it meanwhile.
+    pub(crate) name: String,
     pub(crate) person: PersonId,
     peer: Option<PeerKey>,
     pub(crate) home: Home,
@@ -1172,13 +1184,7 @@ impl Devices {
             {
                 return Err(NOT_LET_IN);
             }
-            // Its person knows it by the name they let it in by, and whatever it
-            // calls itself later is told beside that.
-            if device.state == DeviceState::Waiting {
-                device.name = asking.name;
-            } else {
-                device.calls_itself = Some(asking.name).filter(|name| *name != device.name);
-            }
+            calls_itself(&mut device, &asking.name);
             if is_new {
                 rows.add_device(&device)?;
             }
@@ -1209,6 +1215,7 @@ impl Devices {
                         message,
                         is_out,
                         kid: device.kid,
+                        name: asking.name,
                         person: id,
                         peer: asking.came.peer().copied(),
                         home: asking.home,
