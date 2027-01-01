@@ -839,6 +839,91 @@ async fn a_device_of_somebody_who_is_here_is_told_that_its_invitation_was_not_us
     assert!(matches!(his, Ok(Greeted::LetIn(_))));
 }
 
+/// Devices that are out take no place by the link that a new one needs: those
+/// that their person removed, and one that they refuse while it waits.
+#[tokio::test]
+async fn devices_that_are_out_keep_no_new_one_waiting_outside() {
+    let home = home_with(None, everyone(), &[]);
+    let link = home.sanctum.link();
+    let me = home.alice().await;
+    invites(&home, &me).await;
+    let waits_at = async |byte: u8, device: &Account| {
+        let tracked = link.track(peer(byte), true).unwrap();
+        let greeted = home.greets_through(peer(byte), device, None).await;
+        let Ok(Greeted::Waits(waits)) = greeted else {
+            panic!("it waits for her")
+        };
+        let seated = tracked.waits(&waits);
+        (tracked, waits, seated)
+    };
+    let mut held = Vec::new();
+    for byte in 1..=2 {
+        let out = home.adds_device(alice(), "alice-recovery");
+        let (_, _, seated) = waits_at(byte, &out).await;
+        seated.unwrap();
+        answer(home.refuses_device(&me, &out).await);
+        for _ in 0..2 {
+            let (tracked, _, seated) = waits_at(byte, &out).await;
+            seated.unwrap();
+            held.push(tracked);
+        }
+    }
+    // Four of them wait, and four new ones do beside them.
+    let mut new = Vec::new();
+    for byte in 3..=6 {
+        let device = home.adds_device(alice(), "alice-recovery");
+        let (tracked, waits, seated) = waits_at(byte, &device).await;
+        seated.unwrap();
+        new.push((tracked, waits, device));
+    }
+    // One of those that she refuses leaves its place to another new one. There is
+    // none among those that are out, so it goes, as the next of them does.
+    let (tracked, mut waits, device) = new.remove(0);
+    answer(home.refuses_device(&me, &device).await);
+    let settled = home.settled(&mut waits).await;
+    assert!(matches!(settled, Ok(Settled::Refused)));
+    let full = (Class::RateLimited, "waiting_full".to_owned());
+    assert_eq!(why(tracked.waits(&waits)), full);
+    drop(held.remove(0));
+    tracked.waits(&waits).unwrap();
+    let another = home.adds_device(alice(), "alice-recovery");
+    let (_another, _, seated) = waits_at(7, &another).await;
+    seated.unwrap();
+}
+
+/// One that only waited as the home was restored is as new as it was: nobody had
+/// let it in, and nobody sent it away.
+#[tokio::test]
+async fn a_device_that_waited_as_the_home_was_restored_waits_on_as_a_new_one() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let me = home.alice().await;
+    invites(&home, &me).await;
+    let came = home.greets_through(peer(1), &alice(), None).await;
+    assert!(matches!(came, Ok(Greeted::Waits(_))));
+    let home = restored(home).await;
+    let came = home.greets_through(peer(1), &alice(), None).await;
+    let Ok(Greeted::Waits(mut waits)) = came else {
+        panic!("it waits for her")
+    };
+    assert!(waits.message.starts_with("This device is new here."));
+    home.confirms(&waits, &alice()).await.unwrap();
+    home.came_in(&mut waits).await;
+}
+
+/// What she signed for a device that a restore put out is good no more once she
+/// removes it.
+#[tokio::test]
+async fn what_was_signed_for_a_suspended_device_goes_as_it_is_removed() {
+    let home = restored_with_a_device(false).await;
+    let waits = home.waits_to_be_let_back_in(None).await;
+    let devices = home.sanctum.devices();
+    let signed = alice().passkey_answers(&devices.asked(&waits).await.unwrap());
+    let me = home.alice().await;
+    home.removes_device(&me, &alice()).await;
+    let over = devices.confirmed(&waits, signed).await.unwrap_err();
+    assert_eq!(over.reason.as_str(), "let_in_over");
+}
+
 #[tokio::test]
 async fn four_devices_of_one_person_wait_at_once_and_four_of_anothers() {
     let home = home_with(None, everyone(), &[]);

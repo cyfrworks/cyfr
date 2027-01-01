@@ -58,7 +58,8 @@ const STAY_MS: u64 = 30_000;
 const MAX_JOINING_SOCKETS: usize = 8;
 const MAX_JOINING_SOCKETS_EACH: usize = 2;
 /// The most devices of one person that wait for them at once through the link.
-/// They take none of the strangers' places.
+/// They take none of the strangers' places. Of those that are out there are as
+/// many besides, and they take no place that a new one needs.
 const MAX_WAITING_EACH: usize = 4;
 /// The most a joining peer asks in a minute.
 const MAX_JOINING_ASKS: u32 = 30;
@@ -159,8 +160,8 @@ enum Seat {
     /// It was opened on the little a joining peer reaches.
     Stranger,
     /// So was it, and the device that said hello over it waits for this person,
-    /// whose account it has shown.
-    Waits(PersonId),
+    /// whose account it has shown: one that is new, or one that is out.
+    Waits { of: PersonId, is_out: bool },
 }
 
 /// One socket a peer holds.
@@ -278,7 +279,7 @@ impl State {
     fn waits(&self, peer: &PeerKey) -> bool {
         let held = self.sockets.get(peer).into_iter().flatten();
         held.map(|held| held.seat)
-            .any(|seat| matches!(seat, Seat::Waits(_)))
+            .any(|seat| matches!(seat, Seat::Waits { .. }))
     }
 }
 
@@ -1066,19 +1067,21 @@ impl Tracked {
 
     /// The device that said hello over this socket waits for its person: it
     /// gives back the places it had among strangers, and has one of that
-    /// person's own, if there is one free.
+    /// person's own, if there is one free. One that was refused meanwhile has one
+    /// among those that are out.
     pub fn waits(&self, waits: &Waits) -> Result<(), Refusal> {
         let mut state = self.link.state();
         let held = state.sockets.get(&self.peer).into_iter().flatten();
         let held = held.filter(|held| held.id == self.id);
+        let (of, is_out) = (waits.person, waits.is_out);
+        let seat = Seat::Waits { of, is_out };
         // One whose peer stands waits on a socket of its own.
-        if !held
+        if held
             .map(|held| held.seat)
-            .any(|seat| seat == Seat::Stranger)
+            .all(|had| had == Seat::Own || had == seat)
         {
             return Ok(());
         }
-        let seat = Seat::Waits(waits.person);
         if state.seated_as(seat) >= MAX_WAITING_EACH {
             return Err(WAITING_FULL);
         }

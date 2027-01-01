@@ -276,7 +276,7 @@ server {
 }
 ```
 
-**The link.** The CYFR app also opens CYFR by a private link, from any network, with no address and no open port. It is off. `cyfr access link on` turns it on and prints the link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them, which sees who connects and never what is said. `cyfr access link expect <name>` has a computer of that person's ask to come in, for ten minutes, where they have no other that could let it in. `cyfr access link rotate` makes a new link and tells it to every computer that is connected. `cyfr access link off` turns it off.
+**The link.** The CYFR app also opens CYFR by a private link, from any network, with no address and no open port. It is off. `cyfr access link on` turns it on and prints the link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them, which sees who connects and never what is said. `cyfr access link expect <name>` opens the link for ten minutes to a new computer of that person's, which they then let in there with their passkey. `cyfr access link rotate` makes a new link and tells it to every computer that is connected. `cyfr access link off` turns it off.
 
 ## Letting people in
 

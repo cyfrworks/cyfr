@@ -13,15 +13,16 @@
 //! channel and no right that the Gate would find. Nobody else can use the answer,
 //! since it is heard from that key alone.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::Lane;
+use arca::{Lane, WriteTx};
 use prima::device::shown_code;
 use prima::digest::Digest;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request};
 use prima::op::CameTo;
 use prima::{Actor, CardId, Class, PersonId, Reason, Refusal};
 
+use crate::Core;
 use crate::cards::FactKind;
 use crate::deck::{self, ShownFact};
 use crate::devices::{Devices, NOT_LET_IN, UNREAD_SINCE, Waits, admit, key_of};
@@ -70,6 +71,10 @@ impl Letting {
         let held = self.held();
         let its = held.iter().find(|(of, _)| of == kid);
         its.map(|(_, request)| request.clone())
+    }
+
+    fn forgets(&self, kid: &Digest) {
+        self.held().retain(|(of, _)| of != kid);
     }
 
     /// Whether `request` is the one the device `kid` still has, which it has no
@@ -134,7 +139,11 @@ impl Devices {
                 return Err(UNREAD_SINCE);
             }
             key_of(&held_of(&person)?, &kid).ok_or(NOT_LET_IN)?;
-            if !held.letting.takes(&kid, &request) {
+            // It was asked as the device stood then. What lets in a new one says
+            // nothing of one that its person sent away since.
+            let removed = device.is_out();
+            let stands = request.purpose == Purpose::LetIn { kid, removed };
+            if !stands || !held.letting.takes(&kid, &request) {
                 return Err(ASKED_ANEW);
             }
             if device.state == DeviceState::Admitted {
@@ -218,6 +227,13 @@ fn tells(
     card.kept_from = Some(Through::Device(device.kid));
     card.deadline = Some(now + TOLD_MS);
     Ok(deck::raise(rows, &mut card)?)
+}
+
+/// Once `tx` has committed, what the device `kid` asked before is good no more: it
+/// ended, and its person was sent the question while it had not.
+pub(crate) fn asks_no_more(core: &Arc<Core>, tx: &WriteTx<'_>, kid: Digest) {
+    let held = core.clone();
+    tx.after_commit(move || held.letting.forgets(&kid));
 }
 
 /// What is still told of the device `kid` is over: it is let in anew, or no more.

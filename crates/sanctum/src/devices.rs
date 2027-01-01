@@ -40,7 +40,7 @@ use crate::cards::{Also, Arguments};
 use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
 use crate::handlers::elsewhere;
-use crate::letting::tells_no_more;
+use crate::letting::{asks_no_more, tells_no_more};
 use crate::link;
 use crate::live::whose;
 use crate::ops::PairingRemove;
@@ -392,8 +392,8 @@ pub(crate) fn stands(rows: &Rows<'_, '_>, kid: Digest, person: PersonId) -> Kept
 }
 
 /// Lets `device` in no more, in `tx`, which ended `by` that: its certificate is
-/// gone, and so are its sessions with what was opened in them, its connections
-/// and whatever it had begun to unlock.
+/// gone, and so are its sessions with what was opened in them, its connections,
+/// whatever it had begun to unlock and what it asked to be let in by.
 fn end(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -408,6 +408,7 @@ fn end(
     end_sessions_where(core, tx, device.person, |it| it.device == Some(kid))?;
     core.connections.end(tx, kid);
     core.unlocking.end(tx, kid, None);
+    asks_no_more(core, tx, kid);
     if let Some(athanor) = rows.athanor_of(device.person)? {
         tells_no_more(&rows, &athanor, kid, tx.now().0)?;
     }
@@ -427,8 +428,10 @@ pub(crate) fn end_where(
 ) -> Result<(), Refusal> {
     let rows = core.rows(tx);
     for device in rows.devices_of(person)? {
-        if !device.is_out() && ends(&device) {
-            end(core, tx, device, by.cloned())?;
+        match ends(&device) {
+            true if device.is_out() => asks_no_more(core, tx, device.kid),
+            true => end(core, tx, device, by.cloned())?,
+            false => {}
         }
     }
     Ok(())
@@ -827,7 +830,7 @@ pub struct Waits {
     pub message: String,
     /// Whether it waits as one that is out, and not among those that ask to be
     /// let in.
-    is_out: bool,
+    pub(crate) is_out: bool,
     pub(crate) kid: Digest,
     pub(crate) person: PersonId,
     peer: Option<PeerKey>,
