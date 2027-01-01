@@ -40,13 +40,13 @@ pub use later::later;
 pub use system::notices;
 #[cfg(not(target_os = "linux"))]
 pub use system::presses;
-#[cfg(target_os = "macos")]
-pub use system::quits;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
 pub use system::{drawn, page_ends};
+#[cfg(target_os = "macos")]
+pub use system::{exchange, exchanges, quits};
 #[cfg(any(target_os = "macos", windows))]
 pub use system::{hold, stands_alone};
 

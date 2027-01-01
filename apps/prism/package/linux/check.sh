@@ -87,6 +87,8 @@ programs=$(grep '/bin/' "$work/brought" | sort | paste -sd ' ')
 for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do
   grep -q "^$of.*: " /usr/share/cyfr/licences.txt || refuse "its licences do not name $of"
 done
+# By this the app tells its person what renews it, whatever else is here.
+[ "$(cat /usr/share/cyfr/package)" = "${package##*.}" ] || refuse "it does not say that it is a ${package##*.}"
 # It reads a line, and goes nowhere by this one.
 ended=0
 says=$(echo '{}' | runuser -u "$person" -- /usr/bin/cyfr-dial 2>"$work/said") || ended=$?
