@@ -494,7 +494,7 @@ func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
 		says    string
 	}{
 		"another schema": {string(shippedCompose(t)), map[string]string{"schema.out": "booting\nCYFR_SCHEMA=" + schemaOther + "\n"}, false,
-			"A database cannot be moved from one to the other, so nothing was stopped, and nothing else was changed" + replaced + ".\n"},
+			"Release 0.9.0 cannot use the database of your CYFR, so nothing was stopped, and nothing else was changed" + replaced + ".\n"},
 		"a newer release":  {newer, nil, false, "never takes CYFR back to an older release"},
 		"no bundled stack": {"services:\n  web:\n    image: nginx\n", nil, false, "so it is not one that cyfr update can update; nothing else was changed" + replaced + ".\n"},
 		"a step before the stop": {string(shippedCompose(t)), map[string]string{"config.out": "not json"}, true,
