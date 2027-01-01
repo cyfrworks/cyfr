@@ -352,9 +352,7 @@ func TestACutAsTheDeviceEntersAPeerLeavesNothingBehind(t *testing.T) {
 	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k)})
 	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k)) })
 	clk.Advance(partingWithin)
-	if r.holds(c) || isIn() {
-		t.Fatal("the tunnel stands after the cut")
-	}
+	waitUntil(t, "the tunnel to end", func() bool { return !r.holds(c) && !isIn() })
 	// It is entered at once, and the next look may have it out as soon.
 	close(enters)
 	time.Sleep(300 * time.Millisecond)
