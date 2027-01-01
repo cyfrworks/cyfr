@@ -333,6 +333,10 @@ $defs:
       by: { $ref: "#/$defs/By" }
       body: { type: string, maxLength: 32768 }
       at: { $ref: "#/$defs/Time" }
+      # There where the home says this in an Aqua's place, since no turn can
+      # begin that answers what was said: why. That waits, and is answered by
+      # itself once it can be.
+      waits: { $ref: "#/$defs/Unanswered" }
       # What its person pointed at with it, as `message.send` took it.
       pointing: { $ref: "#/$defs/Pointing" }
       attachments:
@@ -458,6 +462,10 @@ $defs:
   Unanswered:
     type: string
     enum:
+      # It is nobody of its person's crew yet. What was said waits.
+      - nobody
+      # What it needs to begin does not read. What was said waits.
+      - not_begun
       # There is no key here for the model.
       - key_missing
       # A key is here, and none for where the reagent was changed to ask.

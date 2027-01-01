@@ -709,6 +709,12 @@ pub mod thread {
             skip_serializing_if = "Option::is_none"
         )]
         pub pointing: Option<::prima::canvas::Pointing>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub waits: Option<Unanswered>,
     }
     ::prima::object_only!(PostedMessage);
     impl ::std::fmt::Debug for PostedMessage {
@@ -918,6 +924,10 @@ pub mod thread {
     )]
     #[serde(remote = "Self")]
     pub enum Unanswered {
+        #[serde(rename = "nobody")]
+        Nobody,
+        #[serde(rename = "not_begun")]
+        NotBegun,
         #[serde(rename = "key_missing")]
         KeyMissing,
         #[serde(rename = "key_elsewhere")]
