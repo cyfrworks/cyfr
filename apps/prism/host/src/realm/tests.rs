@@ -191,9 +191,8 @@ impl App {
     /// pages where it `has_passkeys`.
     fn signed_out_on(has_passkeys: bool) -> Self {
         let mut app = Self::new();
-        let watch = Arc::new(FakeLockWatch::unlocked());
-        let holder = Arc::new(FakeHolder::empty(watch.clone()));
-        let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
+        let holder = Arc::new(FakeHolder::empty(app.watch.clone()));
+        let keys = Keys::new(holder.clone(), app.watch.clone(), Box::new(|_| ()));
         let sign_in = SignIn::new(holder, directory(), None).with_passkeys(has_passkeys);
         app.homes = homes_of(keys, sign_in);
         let now = app.now();
