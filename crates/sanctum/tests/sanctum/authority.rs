@@ -665,7 +665,7 @@ fn reads_alone(name: &str) -> bool {
 /// whether the kernel alone sends it.
 #[test]
 fn what_is_signed_for_is_signed_for_under_its_row() {
-    let table: [(Fresh, &[(&str, bool)]); 13] = [
+    let table: [(Fresh, &[(&str, bool)]); 14] = [
         (
             Fresh::ChannelPairing,
             &[("channel.create", true), ("channel.pair", true)],
@@ -699,6 +699,10 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
             &[("registry.add", false), ("registry.offer", false)],
         ),
         (Fresh::RestoreReenable, &[("system.reenable", true)]),
+        (
+            Fresh::SessionRevocation,
+            &[("session.revoke", true), ("session.revoke_others", true)],
+        ),
     ];
     assert_eq!(table.map(|(row, _)| row), Fresh::ALL);
     let signed = signed();
@@ -737,6 +741,8 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
     for name in [
         "session.end",
         "session.lock",
+        "session.revoke",
+        "session.revoke_others",
         "system.answers",
         "system.broaden",
         "system.forget",
@@ -891,7 +897,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 50] = [
+    let roster: [(&str, &str); 52] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -940,6 +946,14 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         (
             "session.lock",
             "person athanor write external kernel reduces",
+        ),
+        (
+            "session.revoke",
+            "person athanor write external kernel fresh reduces",
+        ),
+        (
+            "session.revoke_others",
+            "person athanor write external kernel fresh reduces",
         ),
         ("session.unlock", "person athanor write external kernel"),
         ("settings.get", "person home read external"),

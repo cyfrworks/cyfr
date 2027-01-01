@@ -539,6 +539,29 @@ pub(crate) struct Met {
     /// What the call is counted as. None for one that is not counted: a
     /// subscription, and a read that is not written down.
     pub(crate) tried: Option<Tried>,
+    pub(crate) alone: Alone,
+}
+
+/// The card that a call waits for, or answers, and whom that is asked of, once
+/// it is known that this is one device or session alone (`deck::is_asked_of`).
+/// Nobody else is told of the call while the card goes on.
+#[derive(Clone, Default)]
+pub(crate) struct Alone(Arc<OnceLock<(Through, CardId)>>);
+
+impl Alone {
+    pub(crate) fn is_of(&self, through: Option<Through>, card: CardId) {
+        if let Some(through) = through {
+            let _ = self.0.set((through, card));
+        }
+    }
+
+    pub(crate) fn whose(&self) -> Option<Through> {
+        self.0.get().map(|it| it.0)
+    }
+
+    pub(crate) fn card(&self) -> Option<CardId> {
+        self.0.get().map(|it| it.1)
+    }
 }
 
 /// The digest of a call's arguments. A text with no canonical form is
@@ -590,6 +613,7 @@ impl Met {
             first_at: None,
             defining: None,
             tried: None,
+            alone: Alone::default(),
         }
     }
 }
@@ -837,6 +861,7 @@ pub(crate) struct Admission {
     /// its card said of that is asked once more as the change is made. None for
     /// any other call.
     pub(crate) defining: Option<Arc<Members>>,
+    pub(crate) alone: Alone,
 }
 
 /// What an owner keeps and finds a call's answer by: the person the caller's
@@ -1454,6 +1479,7 @@ impl Gate {
                     confirmation: met.confirmation,
                     unwritten,
                     defining: met.defining.clone(),
+                    alone: met.alone.clone(),
                 },
                 working,
                 footing,
@@ -1481,6 +1507,9 @@ impl Gate {
         let found = self.core.store.read(move |tx| {
             let found = core.judge.admit(&core, tx, O::DECL, &asked)?;
             let rows = core.rows(tx);
+            if let Some(card) = deck::answers_alone(&rows, O::DECL, &found, &said)? {
+                asked.alone.is_of(found.through, card);
+            }
             let reduces = room::only_takes_away(&core, &rows, O::DECL, &found, &said)?;
             let basis = core.stands(tx, &asked.caller, found, (O::DECL.scope, reduces))?;
             let earlier = match asked.idem.as_ref().filter(|_| asked.once) {
@@ -1581,6 +1610,7 @@ impl Gate {
         let (reach, athanor) = (call.reach, call.admission.basis.found.athanor);
         let taking = call.admission.basis.taking.clone();
         met.reach = Some(reach);
+        met.alone = call.admission.alone.clone();
         // One that has a row says itself that it was let in, and of a read
         // that is not recorded nothing does.
         let judge = &self.core.judge;

@@ -267,15 +267,15 @@ arca::statements! { SanctumTables;
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
 
-    DECISION = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE decision_id = :decision_id";
-    DECISION_OF = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
-    DECISIONS_BEFORE = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND place < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY place DESC LIMIT :limit";
+    DECISION = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE decision_id = :decision_id";
+    DECISION_OF = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
+    DECISIONS_BEFORE = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND place < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) AND NOT EXISTS (SELECT 1 FROM sanctum_cards c WHERE c.card_id = sanctum_decisions.card_id AND c.asked_of IS NOT :through AND (c.state = 'open' OR (c.state = 'settled' AND c.verdict = 'sign')) AND c.deadline > :now) ORDER BY place DESC LIMIT :limit";
     DECISIONS_OVER = query "SELECT decision_id FROM sanctum_decisions WHERE at <= :before ORDER BY at, decision_id LIMIT :most";
     // Under a person's id their own, and under none the home's.
     LAST_PLACE = query "SELECT last AS decision_id FROM sanctum_decision_places WHERE person_id = :person_id";
     ADD_PLACE = insert sanctum_decision_places (person_id, last);
     SET_PLACE = update sanctum_decision_places set "last = :last" where "person_id = :person_id";
-    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more);
+    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more, card_id);
     SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes, came_to = :came_to, read_scopes = :read_scopes" where "decision_id = :decision_id";
     DROP_DECISION = delete sanctum_decisions where "decision_id = :decision_id";
 
@@ -1071,7 +1071,21 @@ impl Record for DecisionRow {
             came_to: read.maybe_parsed("came_to", |it| CameTo::parse(it).ok_or(()))?,
             read_scopes: read.maybe_text("read_scopes")?.map(str::to_owned),
             more: read.number("more")?,
+            card: read.maybe_parsed("card_id", CardId::parse)?,
         })
+    }
+}
+
+/// How far apart the places are of what a person is told wherever they are.
+pub(crate) const APART: u64 = 1 << 16;
+
+/// The place after `last`. What is told to one device or session `alone` has one
+/// between two of those that everyone of its person's is told, so that nobody
+/// else finds a place left out.
+fn place_after(last: u64, alone: bool) -> u64 {
+    match alone {
+        true => last + 1,
+        false => (last / APART + 1) * APART,
     }
 }
 
@@ -1101,6 +1115,7 @@ fn decision(row: &DecisionRow) -> Binds {
         ("came_to", maybe(row.came_to, |it| text(it.as_str()))),
         ("read_scopes", maybe(row.read_scopes.as_ref(), text)),
         ("more", number(row.more)),
+        ("card_id", maybe(row.card, text)),
     ])
 }
 
@@ -2035,10 +2050,12 @@ impl Rows<'_, '_> {
 
     /// The decisions of `person`'s calls before their own `before`, the newest first
     /// and `limit` at most: of the operation `named` where one is, and of
-    /// that outcome where one is.
+    /// that outcome where one is. One whose card is asked of another than whoever
+    /// calls by `through` is not among them while that goes on at `now`
+    /// (`CardRow::goes_on`).
     pub(crate) fn decisions_before(
         &self,
-        person: PersonId,
+        (person, through, now): (PersonId, Option<Through>, u64),
         before: u64,
         (named, admitted): (Option<&str>, Option<bool>),
         limit: u64,
@@ -2048,6 +2065,8 @@ impl Rows<'_, '_> {
             ("before", number(before)),
             ("named", maybe(named, text)),
             ("admitted", maybe(admitted, flag)),
+            ("through", maybe(through, text)),
+            ("now", number(now)),
             ("limit", number(limit)),
         ]);
         self.many(DECISIONS_BEFORE, binds)
@@ -2571,11 +2590,13 @@ impl RowsMut<'_, '_> {
         self.run(SET_CARD, card(row).only(&names))
     }
 
-    /// The place of the next change to a card, which nothing else is given.
-    pub(crate) fn next_card_seq(&self) -> Kept<u64> {
-        let next = self.last_card_seq()? + 1;
+    /// The place of the next change to a card, which nothing else is given: of
+    /// one that is asked of one device or session `alone`, or of everyone's.
+    pub(crate) fn next_card_seq(&self, alone: bool) -> Kept<u64> {
+        let last = self.last_card_seq()?;
+        let next = place_after(last, alone);
         let mut place = vec![("last", number(next))];
-        let change = if next == 1 {
+        let change = if last == 0 {
             place.push(("id", number(1)));
             ADD_CARD_SEQ
         } else {
@@ -2703,16 +2724,18 @@ impl RowsMut<'_, '_> {
     /// Writes `row` down under a number of its own, which no decision had
     /// before it, and gives it that.
     pub(crate) fn add_decision(&self, row: &mut DecisionRow) -> Kept<()> {
-        row.id = self.next_decision(None)?;
-        row.place = self.next_decision(Some(row.person))?;
+        row.id = self.next_decision(None, |last| last + 1)?;
+        let card = row.card.map(|card| self.card(card)).transpose()?.flatten();
+        let alone = card.is_some_and(|card| card.goes_on(self.now()));
+        row.place = self.next_decision(Some(row.person), |last| place_after(last, alone))?;
         self.run(ADD_DECISION, decision(row))
     }
 
-    /// The next number of the home's, or of `person`'s, which is given to no
-    /// other.
-    fn next_decision(&self, person: Option<PersonId>) -> Kept<u64> {
+    /// The number `after` the last of the home's, or of `person`'s, which is
+    /// given to no other.
+    fn next_decision(&self, person: Option<PersonId>, after: impl Fn(u64) -> u64) -> Kept<u64> {
         let last = self.last_decision(person)?;
-        let next = last.unwrap_or_default() + 1;
+        let next = after(last.unwrap_or_default());
         let place = Binds(vec![
             ("person_id", place_of(person)),
             ("last", number(next)),
@@ -2725,7 +2748,7 @@ impl RowsMut<'_, '_> {
     /// anyone.
     #[cfg(feature = "testkit")]
     pub(crate) fn skip_decision(&self) -> Kept<()> {
-        self.next_decision(None).map(drop)
+        self.next_decision(None, |last| last + 1).map(drop)
     }
 
     pub(crate) fn set_decision(&self, row: &DecisionRow) -> Kept<()> {

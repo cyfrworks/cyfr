@@ -339,6 +339,7 @@ fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
         came_to: None,
         read_scopes: None,
         more: 0,
+        card: met.alone.card(),
     })
 }
 
@@ -526,7 +527,13 @@ impl Judge for Live {
             let decided = core.store.write(lane, move |tx| {
                 Ok::<_, Refusal>(deck::fresh(&held, tx, &change, Arguments(&members)))
             });
-            decided.await?
+            let decided = decided.await?;
+            if let Some(card) = decided.as_ref().err().and_then(GateRejection::card)
+                && deck::only_takes(decl)
+            {
+                met.alone.is_of(basis.found.through, card);
+            }
+            decided
         })
     }
 
@@ -626,7 +633,8 @@ impl Judge for Live {
                 ended_at: Some(row.at),
                 ..row
             };
-            tally::keeps(core, by, refused.map(|why| why.class), row).await;
+            let alike = (refused.map(|why| why.class), met.alone.whose());
+            tally::keeps(core, by, alike, row).await;
         })
     }
 
@@ -636,7 +644,8 @@ impl Judge for Live {
             admitted: true,
             ..row(core, met).ok()?
         };
-        Some(Unsaid::of(core, Counted::of(&met.caller)?, None, row))
+        let by = Counted::of(&met.caller)?;
+        Some(Unsaid::of(core, by, (None, met.alone.whose()), row))
     }
 
     fn finish<'a>(

@@ -36,9 +36,10 @@ use crate::called::quoted;
 use crate::cards::{Also, Arguments};
 use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
+use crate::handlers::elsewhere;
 use crate::link;
 use crate::live::whose;
-use crate::ops::system::AnsweredOnKind;
+use crate::ops::system::{AnsweredOn, AnsweredOnKind};
 use crate::ops::{PairingReadmit, PairingRemove};
 use crate::people::{
     Arrival, Curves, Drawn, NewSession, Reading, SESSIONS, Signs, draw, end_session,
@@ -629,29 +630,47 @@ pub(crate) fn refuses(
     end(core, tx, device, by)
 }
 
+/// Where its person did something, as a sentence goes on with it.
+fn place(on: &AnsweredOn) -> String {
+    match on.kind {
+        AnsweredOnKind::Device => format!("on {}", quoted(&on.name)),
+        AnsweredOnKind::Browser => format!("in a browser at {}", on.name),
+        AnsweredOnKind::Chat => format!("in {}", on.name),
+    }
+}
+
+/// The key of the device that is called so, or of a passkey, as a sentence
+/// begins with it.
+fn key(of: Option<&str>) -> String {
+    of.map_or_else(
+        || "The passkey".to_owned(),
+        |name| format!("The key of {}", quoted(name)),
+    )
+}
+
+/// How long `ms` is, to whoever reads it at a glance.
+fn lasting(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    let (many, of) = match minutes {
+        0 => return "less than a minute".to_owned(),
+        1..60 => (minutes, "minute"),
+        60..1_440 => (minutes / 60, "hour"),
+        _ => (minutes / 1_440, "day"),
+    };
+    format!("{many} {of}{}", if many == 1 { "" } else { "s" })
+}
+
 /// Why `device` is let in no more, and how its person lets it back in, for
 /// whoever has just proved its key.
 fn let_out(device: &DeviceRow) -> Refusal {
     const BACK: &str = "To let it back in, open this CYFR in a browser or on another device of yours, and choose “Let back in” under Security.";
     let why = match &device.ended_by {
         None => return NOT_LET_IN,
-        Some(EndedBy::Person(on)) => {
-            let on = match on.kind {
-                AnsweredOnKind::Device => format!("on {}", quoted(&on.name)),
-                AnsweredOnKind::Browser => format!("in a browser at {}", on.name),
-                AnsweredOnKind::Chat => format!("in {}", on.name),
-            };
-            format!("This device was removed here, {on}.")
-        }
-        Some(EndedBy::Key(of)) => {
-            let of = match of {
-                Some(name) => quoted(name),
-                None => "The passkey".to_owned(),
-            };
-            format!(
-                "{of} that had let this device in was taken from your account, and this device went with it."
-            )
-        }
+        Some(EndedBy::Person(on)) => format!("This device was removed here, {}.", place(on)),
+        Some(EndedBy::Key(of)) => format!(
+            "{}, which had let this device in, is gone from your account, and this device went with it.",
+            key(of.as_deref())
+        ),
     };
     Refusal {
         message: format!("{why} {BACK}").into(),
@@ -694,11 +713,15 @@ pub(crate) fn is(
 /// cannot be shown is left out and keeps nobody from signing. Of one that a
 /// restore put out it says that a passkey alone lets it back in, which holds
 /// whoever answers the card to one (`is_by_passkey`).
-/// Nothing for any other operation, and nobody is asked to sign for a device
-/// there is none of.
+/// Of one that was removed it says when that was, and where, since whoever asks
+/// for it back may be the one it was removed for; and of one that is to go which
+/// browsers stay. It is asked `at` a session, where its person is in one, and a
+/// time. Nothing for any other operation, and nobody is asked to sign for a
+/// device there is none of.
 pub(crate) fn confirming(
     rows: &Rows<'_, '_>,
     person: PersonId,
+    at: (Option<SessionId>, u64),
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Vec<Also>, Refusal> {
@@ -712,9 +735,9 @@ pub(crate) fn confirming(
         return Ok(Vec::new());
     };
     let found = found.map_err(|why| why.at(Stage::Fresh))?;
-    let let_in = match decl.name == PairingRemove::NAME {
-        true => let_in_by(rows, &found)?,
-        false => None,
+    let (first, last) = match decl.name == PairingRemove::NAME {
+        true => (browsers(rows, person, at)?, let_in_by(rows, &found)?),
+        false => (Some(removed(&found, at.1)), None),
     };
     let names = [
         ("name", "Name", Some(found.name)),
@@ -726,7 +749,49 @@ pub(crate) fn confirming(
     });
     let by_passkey = (decl.name == PairingReadmit::NAME && found.put_out)
         .then(|| Also::says(BY_PASSKEY, "Confirm with", WITH_PASSKEY));
-    Ok(shown.chain(let_in).chain(by_passkey).collect())
+    Ok(shown.chain(first).chain(last).chain(by_passkey).collect())
+}
+
+/// When `device` was let in no more, by `now`, and where its person did that.
+fn removed(device: &DeviceRow, now: u64) -> Also {
+    let since = lasting(now.saturating_sub(device.at));
+    let said = match &device.ended_by {
+        Some(EndedBy::Person(on)) => {
+            format!(
+                "You removed it {}, {since} before this was asked.",
+                place(on)
+            )
+        }
+        Some(EndedBy::Key(of)) => {
+            let key = key(of.as_deref());
+            format!(
+                "{key}, which had let it in, went from your account {since} before this was asked."
+            )
+        }
+        None => format!("It has not been let in for {since}."),
+    };
+    Also::says("removed", "Removed", said)
+}
+
+/// The browsers that `person` is signed in to by themselves, but for the one they
+/// are `at`: whichever device goes, these stay. Of none of them
+/// does the home know on which computer it is.
+fn browsers(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    at: (Option<SessionId>, u64),
+) -> Result<Option<Also>, Refusal> {
+    let mut stay = elsewhere(rows, person, at)?;
+    stay.retain(|it| it.device.is_none());
+    let (many, one) = match stay.len() {
+        0 => return Ok(None),
+        1 => ("1 browser".to_owned(), "it"),
+        many => (format!("{many} browsers"), "one of them"),
+    };
+    let said = format!(
+        "{many} where you signed in with a passkey. This CYFR cannot tell whether {one} is on this device. To be safe, press “Sign out everywhere else”, under Security."
+    );
+    Ok(Some(Also::says("stays", "Stays signed in", said)))
 }
 
 /// The devices that `device` let in, for the card that removes it: they stay,

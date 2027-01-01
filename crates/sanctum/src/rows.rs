@@ -230,7 +230,7 @@ pub(crate) struct SessionRow {
 
 /// What a person calls by: a device of theirs, whichever session it is in, or
 /// one session of a browser's that no device unlocked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Through {
     Device(Digest),
     Session(SessionId),
@@ -661,6 +661,16 @@ pub(crate) struct CardRow {
     pub(crate) answered_on: Option<AnsweredOn>,
 }
 
+impl CardRow {
+    /// Whether what it asks may still come to be done by it at `now`: it waits
+    /// for its person, or has their signature, which nothing has used.
+    pub(crate) fn goes_on(&self, now: u64) -> bool {
+        let is_signed = self.state == CardState::Settled && self.verdict == Some(Verdict::Sign);
+        let goes_on = self.state == CardState::Open || is_signed;
+        goes_on && self.deadline.is_none_or(|deadline| now < deadline)
+    }
+}
+
 /// One change to one card: what was so of it from then until its next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CardEvent {
@@ -757,4 +767,7 @@ pub(crate) struct DecisionRow {
     /// name that came after it, by `ended_at`, ended as it did and were only
     /// counted (`tally`).
     pub(crate) more: u64,
+    /// The card it waits for, or answers, where that is asked of one device or
+    /// session alone: nobody else is told of it until that is over.
+    pub(crate) card: Option<CardId>,
 }

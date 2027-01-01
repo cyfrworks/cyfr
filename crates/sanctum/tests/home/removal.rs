@@ -4,10 +4,13 @@
 //! Taking a device away. It is asked of whoever began it, and of nobody else:
 //! the one that is to go hears nothing of it, and holds nothing up.
 
+use std::cell::Cell;
+
+use prima::SessionId;
 use prima::confirm::Reference;
 use sanctum::Greeted;
-use sanctum::ops::SystemCard;
 use sanctum::ops::system::AnsweredOnKind;
+use sanctum::ops::{DecisionHandlers, DecisionList, SystemCard};
 
 use super::sessions::{bob_and_device, device_of};
 use super::*;
@@ -174,33 +177,68 @@ async fn a_removal_is_asked_of_whoever_began_it_and_of_nobody_else() {
     }
 }
 
-/// A computer that is locked meanwhile, or whose session somebody else ends,
-/// goes on with it in its next.
+/// A computer that is locked meanwhile, or whose session runs out, goes on with it
+/// in its next.
 #[tokio::test]
 async fn a_removal_outlasts_the_sessions_of_the_device_that_began_it() {
     let it = Theft::new().await;
     let home = &it.home;
-    let first = home.unlocks(&it.here, &it.at_home).await.caller;
-    let card = asked(home.asks_removal(&first, raw(it.named())).await);
-    let theirs = home.unlocks(&it.there, &it.stolen).await.caller;
-    home.ends_session_of(&theirs, &first).await;
-    let again = home.unlocks(&it.here, &it.at_home).await.caller;
-    answer(home.signs_by_device(&again, &it.at_home, card).await);
-    home.ends_session_of(&theirs, &again).await;
+    let first = home.unlocks(&it.here, &it.at_home).await;
+    let card = asked(home.asks_removal(&first.caller, raw(it.named())).await);
+    answer(home.lock(&it.here, &first.lock).await);
+    let again = home.unlocks(&it.here, &it.at_home).await;
+    answer(home.signs_by_device(&again.caller, &it.at_home, card).await);
+    answer(home.lock(&it.here, &again.lock).await);
     let last = home.unlocks(&it.here, &it.at_home).await.caller;
     answer(home.asks_removal(&last, with(card, it.named())).await);
     assert!(home.probe(&it.there, raw(json!({}))).await.is_err());
 }
 
-/// One that was begun in a browser goes with its session, whoever ends that, and
-/// is nobody else's then either.
+/// Nobody ends the session that a removal was begun in, or the next that its
+/// device opens, without their person's signature: a session alone ends itself.
+/// What they ask for is on a card of their own, and the removal goes on.
+#[tokio::test]
+async fn a_removal_is_held_up_by_no_session_that_the_stolen_computer_ends() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    let theirs = home.unlocks(&it.there, &it.stolen).await.caller;
+    let in_session = home.unlocks(&it.here, &it.at_home).await.caller;
+    for me in [&it.browser, &in_session] {
+        let card = asked(home.asks_removal(me, raw(it.named())).await);
+        let session = me.session().unwrap().id();
+        for thief in [&theirs, &it.there_browser, &it.there] {
+            let refused = refusal_of(home.ends_session(thief, session).await);
+            let alone = ["not_this_session", "no_session"];
+            assert!(alone.contains(&refused.reason.as_str()), "{refused:?}");
+            let named = json!({ "session": session });
+            let own = asked(home.asks_sign_out(thief, raw(named.clone())).await);
+            let all = asked(home.asks_sign_out_elsewhere(thief, raw(json!({}))).await);
+            // Unsigned, neither does anything.
+            let again = home.asks_sign_out(thief, with(own, named)).await;
+            assert_eq!(asked(again), own);
+            let again = home
+                .asks_sign_out_elsewhere(thief, with(all, json!({})))
+                .await;
+            assert_eq!(asked(again), all);
+        }
+        let shown = home.waiting(me).await;
+        assert_eq!(shown.iter().map(|it| it.card).collect::<Vec<_>>(), [card]);
+        answer(home.says(me, card, "cancel").await);
+    }
+    home.removes_device(&it.browser, &it.stolen).await;
+    assert!(home.probe(&it.there, raw(json!({}))).await.is_err());
+}
+
+/// One that was begun in a browser goes with its session, which its person ended
+/// there, and is nobody else's then either.
 #[tokio::test]
 async fn a_removal_that_was_begun_in_a_browser_goes_with_its_session() {
     let it = Theft::new().await;
     let home = &it.home;
     let card = asked(home.asks_removal(&it.browser, raw(it.named())).await);
     let shown = home.card(&it.browser, card).await;
-    home.ends_session_of(&it.there_browser, &it.browser).await;
+    let session = it.browser.session().unwrap().id();
+    answer(home.ends_session(&it.browser, session).await);
     let args = json!({ "card": card, "revision": shown.revision, "verdict": "sign",
         "signed": it.stolen.passkey_signs(shown.signing.as_deref().unwrap()) });
     assert!(home.settle(&it.browser, raw(args.clone())).await.is_err());
@@ -210,6 +248,108 @@ async fn a_removal_that_was_begun_in_a_browser_goes_with_its_session() {
     assert_eq!(refused.reason.as_str(), "card_not_found");
     // Another is asked for there, and is its own.
     home.removes_device(&next, &it.stolen).await;
+}
+
+/// One other place is signed out under a signature. The card says where it is and
+/// since when, and nobody is asked to sign for what is no other place of theirs.
+#[tokio::test]
+async fn another_place_is_signed_out_under_a_signature() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    let theirs = home.unlocks(&it.there, &it.stolen).await.caller;
+    let bobs = home.bob_comes(&it.browser).await;
+    let id = |caller: &Caller| caller.session().unwrap().id();
+    let over = home.alice().await;
+    answer(home.ends_session(&over, id(&over)).await);
+    let named = |session: SessionId| json!({ "session": session });
+    let none = SessionId::mint(1, [9; 10]);
+    for not_there in [id(&it.browser), id(&bobs), id(&over), none] {
+        let refused = refusal_of(home.asks_sign_out(&it.browser, raw(named(not_there))).await);
+        assert_eq!(refused.reason.as_str(), "session_not_found");
+        assert_eq!(
+            (refused.class, refused.stage),
+            (Class::NotFound, Stage::Fresh)
+        );
+    }
+    assert_eq!(home.waiting(&it.browser).await, []);
+
+    let since = prima::words::time(home.clock.now().0);
+    for (other, place) in [
+        (&theirs, format!("\u{201c}{STOLEN}\u{201d} at {ORIGIN}")),
+        (&it.there_browser, format!("A browser at {ORIGIN}")),
+    ] {
+        let args = named(id(other));
+        let card = asked(home.asks_sign_out(&it.browser, raw(args.clone())).await);
+        assert_eq!(fact_of(home, &it.browser, card, "Where").await, Some(place));
+        let signed_in = fact_of(home, &it.browser, card, "Signed in").await;
+        assert_eq!(signed_in.as_ref(), Some(&since));
+        assert!(home.waiting(other).await.is_empty());
+        answer(home.signs(&it.browser, &it.stolen, card).await);
+        let keyed = || RawCall {
+            idem: Some(format!("out-{}", id(other))),
+            ..with(card, args.clone())
+        };
+        for _ in 0..2 {
+            let done = answer(home.asks_sign_out(&it.browser, keyed()).await);
+            assert_eq!(done, json!({ "revoked": args }));
+        }
+        assert!(home.probe(other, raw(json!({}))).await.is_err());
+    }
+    for stays in [&it.browser, &bobs, &it.there] {
+        assert!(home.probe(stays, raw(json!({}))).await.is_ok());
+    }
+}
+
+/// Every other place is signed out by one signature, whichever they are by then,
+/// and the one it is asked at goes on.
+#[tokio::test]
+async fn everywhere_else_is_signed_out_by_one_signature() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    let bobs = home.bob_comes(&it.browser).await;
+    let mut others = vec![it.there_browser.clone()];
+    others.push(home.unlocks(&it.there, &it.stolen).await.caller);
+    for _ in 0..10 {
+        home.clock.advance_ms(1_000);
+        others.push(home.alice().await);
+    }
+    let card = asked(
+        home.asks_sign_out_elsewhere(&it.browser, raw(json!({})))
+            .await,
+    );
+    let facts = home.card(&it.browser, card).await.facts;
+    let places: Vec<_> = facts
+        .iter()
+        .filter(|it| it.label.starts_with("Where"))
+        .collect();
+    let said = places
+        .iter()
+        .map(|it| it.value.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        said.contains(&format!("A browser at {ORIGIN}, since ")),
+        "{facts:?}"
+    );
+    assert!(said.ends_with("and 2 more"), "{said}");
+    // One that signs in meanwhile goes with the rest.
+    others.push(home.alice().await);
+    answer(home.signs(&it.browser, &it.stolen, card).await);
+    let done = home
+        .asks_sign_out_elsewhere(&it.browser, with(card, json!({})))
+        .await;
+    assert_eq!(answer(done), json!({ "revoked_others": {} }));
+    for other in &others {
+        assert!(home.probe(other, raw(json!({}))).await.is_err());
+    }
+    for stays in [&it.browser, &bobs] {
+        assert!(home.probe(stays, raw(json!({}))).await.is_ok());
+    }
+    let nowhere = refusal_of(
+        home.asks_sign_out_elsewhere(&it.browser, raw(json!({})))
+            .await,
+    );
+    assert_eq!(nowhere.reason.as_str(), "no_other_session");
 }
 
 /// Whatever else is signed for is asked everywhere, as ever. Whoever hears that
@@ -294,6 +434,211 @@ async fn a_removal_that_was_done_elsewhere_says_how_the_device_stands_now() {
     assert_eq!(told.last().unwrap().undone, Some(says));
 }
 
+/// What `caller` reads of what was asked of the home, each with its number and
+/// what came of it, the latest last.
+async fn reads_decisions(home: &Home, caller: &Caller) -> Vec<(u64, String, String)> {
+    let first = home.sanctum.clone();
+    let read = move |call| -> BoxFuture<'static, _> {
+        Box::pin(async move { DecisionHandlers::list(&*first, call).await })
+    };
+    let args = raw(json!({ "limit": 200 }));
+    let gate = home.sanctum.gate();
+    let listed = gate.answer::<DecisionList>(caller, args, read, sanctum::unrepeatable);
+    let listed = answer(listed.await);
+    let listed = listed["decisions"]["decisions"].as_array().unwrap();
+    let text = |it: &Value, of: &str| it[of].as_str().unwrap().to_owned();
+    let each = listed.iter().rev().map(|it| {
+        let number = it["decision"].as_u64().unwrap();
+        (number, text(it, "operation"), text(it, "came_to"))
+    });
+    each.collect()
+}
+
+/// While it waits nobody but its beginner is told that a removal was begun: not
+/// by what was asked of the home, nor by a number or a place that is left out.
+/// Once it is done or called off everyone of theirs reads of it.
+#[tokio::test]
+async fn nobody_else_is_told_of_a_removal_that_waits() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    let theirs = home.unlocks(&it.there, &it.stolen).await.caller;
+    let others = [&theirs, &it.there_browser, &it.browser];
+    // Something that everyone is told stands before each of what is done here,
+    // and after it.
+    let count = Cell::new(0);
+    let told = async || {
+        count.set(count.get() + 1);
+        let key = a_key(&format!("Key {}", count.get()), "api_key", OTHER, 1);
+        let card = asked(home.put(&it.browser, raw(key)).await);
+        answer(home.says(&it.browser, card, "cancel").await);
+    };
+    let apart = |numbers: &[u64]| {
+        let steps = numbers.windows(2).map(|two| two[1] - two[0]);
+        steps.collect::<BTreeSet<_>>()
+    };
+    let common = |each: &[(u64, String, String)]| -> Vec<(String, String)> {
+        let each = each.iter().map(|(_, of, came)| (of.clone(), came.clone()));
+        each.collect()
+    };
+    // Each other one reads what everyone is told since, and nothing is missing:
+    // what they are not told has no number of the common row. A subscription has
+    // one, and is listed to nobody.
+    let waits = async |since: usize| {
+        let mut read = Vec::new();
+        for other in others {
+            let all = reads_decisions(home, other).await;
+            let is_common = all[since..].iter().all(|it| it.0 % APART == 0);
+            assert!(is_common, "{all:?}");
+            let mut changes = home.cards_after(other, Some(0)).await;
+            let mut places = Vec::new();
+            while let Some(Some(event)) = ready(changes.next()) {
+                assert_ne!(event.data.title, "Remove this device");
+                places.push(event.seq.0);
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(apart(&places), BTreeSet::from([APART]), "{places:?}");
+            read.push(common(&all[since..]));
+        }
+        assert!(read.iter().all(|it| *it == read[0]));
+        read.swap_remove(0)
+    };
+    let said = |each: &[(&str, &str)]| -> Vec<(String, String)> {
+        let each = each
+            .iter()
+            .map(|(of, came)| (of.to_string(), came.to_string()));
+        each.collect()
+    };
+    let everyones = [("vault.put", "unsigned"), ("system.settle", "done")];
+    let (begun, answered) = (("pairing.remove", "unsigned"), ("system.settle", "done"));
+
+    told().await;
+    let since = reads_decisions(home, &it.browser).await.len() - 2;
+    let card = asked(home.asks_removal(&it.here, raw(it.named())).await);
+    told().await;
+    assert_eq!(waits(since).await, said(&everyones.repeat(2)));
+    // Whoever began it reads of it, and so does everyone once it is called off.
+    let its = [&everyones[..], &[begun], &everyones].concat();
+    let read =
+        async |who: &Caller, since: usize| common(&reads_decisions(home, who).await[since..]);
+    assert_eq!(read(&it.here, since).await, said(&its));
+    let hidden = reads_decisions(home, &it.here).await.swap_remove(since + 2);
+    assert_ne!(hidden.0 % APART, 0);
+    answer(home.says(&it.here, card, "cancel").await);
+    let its = [&its[..], &[answered]].concat();
+    for who in others {
+        assert_eq!(read(who, since).await, said(&its));
+    }
+
+    // One that is signed for waits until it is done, and so does each answer to it
+    // that its home refused.
+    told().await;
+    let since = reads_decisions(home, &it.browser).await.len() - 2;
+    let card = asked(home.asks_removal(&it.here, raw(it.named())).await);
+    let revision = home.card(&it.here, card).await.revision + 1;
+    let late = raw(json!({ "card": card, "revision": revision, "verdict": "cancel" }));
+    let refused = refusal_of(home.settle(&it.here, late).await);
+    assert_eq!(refused.reason.as_str(), "card_changed");
+    let forged = raw(json!({
+        "card": card, "revision": revision - 1, "verdict": "sign", "signed": "bm90aGluZw",
+    }));
+    drop(refusal_of(home.settle(&it.here, forged).await));
+    answer(home.signs_by_device(&it.here, &it.at_home, card).await);
+    told().await;
+    assert_eq!(waits(since).await, said(&everyones.repeat(2)));
+    answer(home.asks_removal(&it.here, with(card, it.named())).await);
+    let failed = ("system.settle", "failed");
+    let refused = ("system.settle", "refused");
+    let done = ("pairing.remove", "done");
+    let its = [
+        &everyones[..],
+        &[begun, failed, refused, answered],
+        &everyones,
+        &[done],
+    ]
+    .concat();
+    assert_eq!(read(&it.browser, since).await, said(&its));
+}
+
+/// Of one that ran out everyone of theirs is told too.
+#[tokio::test]
+async fn a_removal_that_ran_out_is_told_of_to_everyone() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    let before = reads_decisions(home, &it.there_browser).await;
+    drop(home.asks_removal(&it.here, raw(it.named())).await);
+    assert_eq!(reads_decisions(home, &it.there_browser).await, before);
+    home.clock.advance_ms(5 * MINUTE_MS);
+    let now = reads_decisions(home, &it.there_browser).await;
+    let [(_, of, came)] = &now[before.len()..] else {
+        panic!("{now:?}");
+    };
+    assert_eq!((&**of, &**came), ("pairing.remove", "unsigned"));
+}
+
+/// The value of the fact that is called `label` on the card `caller` is asked.
+async fn fact_of(home: &Home, caller: &Caller, card: CardId, label: &str) -> Option<String> {
+    let facts = home.card(caller, card).await.facts.into_iter();
+    facts
+        .filter(|it| it.label == label)
+        .map(|it| it.value)
+        .next()
+}
+
+/// The card says which browsers stay signed in, whichever device goes: those
+/// their person signed in themselves, but for the one they ask in.
+#[tokio::test]
+async fn a_removal_says_which_browsers_stay_signed_in() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    drop(home.unlocks(&it.there, &it.stolen).await);
+    let says = |many: &str, one: &str| {
+        Some(format!(
+            "{many} where you signed in with a passkey. This CYFR cannot tell whether {one} is on this device. To be safe, press \u{201c}Sign out everywhere else\u{201d}, under Security."
+        ))
+    };
+    for (asks, expected) in [
+        (&it.browser, says("1 browser", "it")),
+        (&it.here, says("2 browsers", "one of them")),
+    ] {
+        let card = asked(home.asks_removal(asks, raw(it.named())).await);
+        assert_eq!(fact_of(home, asks, card, "Stays signed in").await, expected);
+        answer(home.says(asks, card, "cancel").await);
+    }
+    let (home, stolen) = (super::home(), alice());
+    let alone = home.alice().await;
+    drop(home.lets_in_as(&alone, &stolen, STOLEN).await);
+    let named = raw(json!({ "device": stolen.device_kid() }));
+    let card = asked(home.asks_removal(&alone, named).await);
+    assert_eq!(fact_of(&home, &alone, card, "Stays signed in").await, None);
+}
+
+/// Whoever is asked to let a device back in is told when it was removed, and
+/// where: it may be the one that was, which asks.
+#[tokio::test]
+async fn whoever_lets_a_device_back_in_is_told_when_and_where_it_was_removed() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    home.removes_device(&it.here, &it.stolen).await;
+    for (more, since) in [
+        (0, "less than a minute"),
+        (1, "1 minute"),
+        (1, "2 minutes"),
+        (58, "1 hour"),
+        (60, "2 hours"),
+        (22 * 60, "1 day"),
+    ] {
+        home.clock.advance_ms(more * MINUTE_MS);
+        let card = asked(home.asks_return(&it.there_browser, raw(it.named())).await);
+        let said = fact_of(home, &it.browser, card, "Removed").await.unwrap();
+        let on = format!("on \u{201c}{AT_HOME}\u{201d}");
+        assert_eq!(
+            said,
+            format!("You removed it {on}, {since} before this was asked.")
+        );
+        answer(home.says(&it.browser, card, "cancel").await);
+    }
+}
+
 /// The words of the refusal a device is told that says hello.
 async fn turned_away(home: &Home, account: &Account) -> String {
     let refused = home.says_hello_as(account, "any name").await;
@@ -340,8 +685,9 @@ async fn a_device_that_was_shut_out_is_told_why_and_how_it_comes_back() {
     let without = gone.without_its_device("alice-recovery");
     home.directory.serve(&gone.identifier, without);
     let told = turned_away(home, &it.at_home).await;
-    let with =
-        format!("\u{201c}{STOLEN}\u{201d} that had let this device in was taken from your account");
+    let with = format!(
+        "The key of \u{201c}{STOLEN}\u{201d}, which had let this device in, is gone from your account"
+    );
     assert!(told.starts_with(&with) && told.ends_with(back), "{told}");
 }
 

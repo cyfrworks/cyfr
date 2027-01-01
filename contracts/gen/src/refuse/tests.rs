@@ -1179,6 +1179,8 @@ fn what_the_kernel_alone_sends_is_declared_so() {
         ("pairing", "pairing.settle"),
         ("session", "session.end"),
         ("session", "session.lock"),
+        ("session", "session.revoke"),
+        ("session", "session.revoke_others"),
         ("session", "session.unlock"),
         ("share", "share.audience"),
         ("share", "share.create"),
@@ -1255,6 +1257,13 @@ fn what_is_signed_for_names_its_row() {
         ),
         ("share", "sanctum", "share.audience", "credential_sharing"),
         ("share", "sanctum", "share.create", "credential_sharing"),
+        ("session", "sanctum", "session.revoke", "session_revocation"),
+        (
+            "session",
+            "sanctum",
+            "session.revoke_others",
+            "session_revocation",
+        ),
         ("system", "sanctum", "system.broaden", "question_always_any"),
         ("system", "sanctum", "system.reenable", "restore_reenable"),
         (

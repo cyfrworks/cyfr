@@ -751,7 +751,9 @@ fn ones_own_card_is_asked_before_what_anything_else_asks() {
     }
     let now = desk.now();
     let own = confirmation(40);
-    let acts = desk.surface.own(&home("alice"), own.id, false, now);
+    let acts = desk
+        .surface
+        .own(&home("alice"), own.id, Waits::default(), now);
     assert!(desk.heard(acts).is_empty());
     assert!(
         desk.card("alice", own).is_empty(),

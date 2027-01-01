@@ -9,6 +9,10 @@ UPDATE sanctum_cards SET deadline = 0
     WHERE state = 'open' AND kind = 'fresh_confirmation'
     AND asker IN ('pairing.remove', 'athanor.erase');
 
+-- The card that a call waits for, or answers, where that is asked of one alone:
+-- nobody else is told of the call until that card is over.
+ALTER TABLE sanctum_decisions ADD COLUMN card_id TEXT;
+
 -- What a device ended by that is let in no more, for whoever comes with its key
 -- again: JSON. Of one that ended before nothing is known.
 ALTER TABLE sanctum_devices ADD COLUMN ended_by TEXT;

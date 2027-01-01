@@ -1859,7 +1859,7 @@ fn unattended(error: PresenceError) -> GateRejection {
         PresenceError::Unavailable => (
             "no_presence",
             "This computer has no way to ask whether it is you. Nothing was signed: \
-             open this CYFR in your browser and sign there.",
+             open this CYFR in your browser and ask for it there.",
         ),
     };
     refused(Class::Unavailable, reason, message)

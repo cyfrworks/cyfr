@@ -27,6 +27,7 @@ use prima::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
@@ -567,7 +568,7 @@ fn reduces(catalog: &Catalog, row: &CardRow) -> bool {
 
 /// Whether `decl` takes authority away and gives none, whatever it is called
 /// with.
-fn only_takes(decl: &OpDecl) -> bool {
+pub(crate) fn only_takes(decl: &OpDecl) -> bool {
     decl.reduces_authority == Reduces::Yes
 }
 
@@ -752,7 +753,7 @@ pub(crate) fn late(row: &CardRow, now: u64) -> bool {
 
 /// Keeps a new card, and its raising as the first change to it.
 pub(crate) fn raise(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
-    row.seq = rows.next_card_seq()?;
+    row.seq = rows.next_card_seq(row.asked_of.is_some())?;
     rows.add_card(row)?;
     rows.add_card_event(&CardEvent::of(row))?;
     rows.signal(CARDS);
@@ -786,7 +787,7 @@ pub(crate) fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
         forget_passing(row)?;
     }
     row.revision += 1;
-    row.seq = rows.next_card_seq()?;
+    row.seq = rows.next_card_seq(row.asked_of.is_some())?;
     rows.set_card(row)?;
     rows.add_card_event(&CardEvent::of(row))?;
     rows.signal(CARDS);
@@ -1405,7 +1406,15 @@ fn is_confirmed(
     standings::may_be_signed(&rows, found.athanor, decl, asked)?;
     crate::handlers::may_be_entered(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
-    let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
+    let at = (change.session, now);
+    let mut naming = crate::devices::confirming(&rows, found.person, at, decl, asked)?;
+    naming.extend(crate::handlers::ended(
+        &rows,
+        found.person,
+        at,
+        decl,
+        asked,
+    )?);
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
         if row.stood == stood && !late(&row, now) {
@@ -1434,6 +1443,7 @@ fn is_confirmed(
     also.extend(lending.said);
     let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
+    called.extend(crate::handlers::place(&rows, found.person, decl, asked).map_err(read)?);
     called.extend(lent);
     let given_back = standings::given_back(core, tx, &change.basis, decl, asked);
     let (named, needs) = given_back.map_err(|why| why.at(Stage::Fresh))?;
@@ -3312,6 +3322,25 @@ pub(crate) fn waiting(
         return Err(CHANGED);
     }
     Ok(row)
+}
+
+/// The card that a call of `decl` with the arguments `said` answers, where that
+/// is asked of whoever `found` is alone: nobody else is told of the answer either,
+/// whatever it comes to, while the card goes on.
+pub(crate) fn answers_alone(
+    rows: &Rows<'_, '_>,
+    decl: &OpDecl,
+    found: &Found,
+    said: &RawValue,
+) -> Result<Option<CardId>, Refusal> {
+    if decl.reduces_authority != Reduces::ByCard {
+        return Ok(None);
+    }
+    let Ok(args) = serde_json::from_str::<SystemSettleArgs>(said.get()) else {
+        return Ok(None);
+    };
+    let alone = |row: &CardRow| row.asked_of.is_some() && is_asked_of(row, found);
+    Ok(rows.card(args.card)?.filter(alone).map(|row| row.id))
 }
 
 /// Whether `settlement`, which `found`'s person may give now, allows nothing:
