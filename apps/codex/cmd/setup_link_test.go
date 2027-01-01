@@ -266,7 +266,7 @@ func TestSetupLinkDoesNothingUnconfirmed(t *testing.T) {
 		"no terminal":   {func(*updateScenario) {}, "Nothing was done. Run it again at a terminal, or with --yes"},
 		"never started": {func(s *updateScenario) { s.lose(databaseAt) }, "CYFR has never started here, so nothing was done. Run `cyfr up`, which prints its setup link"},
 		"Docker does not answer": {func(s *updateScenario) { s.engine.status = access.Status{Unobserved: errors.New("docker ps failed")} },
-			"Docker could not say whether CYFR runs (docker ps failed), so nothing was done"},
+			"Docker could not say whether CYFR runs (docker ps failed), so nothing was done. Once `docker ps` answers, run `cyfr setup-link` again"},
 		"an unfinished restore": {func(s *updateScenario) { s.edit(".env", scenarioEnv+"CYFR_RESTORE_INCOMPLETE=/tmp/copy\n") }, "was cut short"},
 	} {
 		t.Run(name, func(t *testing.T) {

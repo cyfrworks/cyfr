@@ -802,10 +802,10 @@ func TestAccessTailnetServesAClosedHomeAgain(t *testing.T) {
 
 	// The machine still not ready: started_local's sentence, exit 3.
 	s.serveClosed = true
-	local := startedLocalFor("switch", "tailnet_https_off", httpsOff())
+	local := startedLocalFor("switch", "tailnet_https_off", unservedHTTPSOff())
 	s.reopenReceipt = &local
 	err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{}, true, &bytes.Buffer{})
-	if want := access.Refuse("tailnet_https_off", httpsOff()).Message(); err == nil || err.Error() != want || ExitStatus(err) != exitStartedLocally {
+	if want := access.Refuse("tailnet_https_off", unservedHTTPSOff()).Message(); err == nil || err.Error() != want || ExitStatus(err) != exitStartedLocally {
 		t.Errorf("a reopen on a machine still not ready answered %v (exit %d), want %q and exit 3", err, ExitStatus(err), want)
 	}
 }

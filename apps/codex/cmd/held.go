@@ -134,7 +134,7 @@ func readEnv() (folderFile, map[string]string, error) {
 
 // edit changes the settings of the dotenv file f through the engine's editor
 // (access.EditEnv), which keeps every other line, while the file is still what f
-// was read as.
+// was read as. What an error came to is in it, as replace says it (unkept, unclear).
 func (f folderFile) edit(set map[string]string, removed []string) error {
 	next := f
 	var err error

@@ -156,7 +156,8 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, again string, ou
 }
 
 // linkSwitched is what a change of the link ends on once made, under its
-// lock, after its closing sentence (sayDone): turned off, that nothing
+// lock, after its closing sentence (sayDone), or that the link is on or off where
+// Tailscale does not serve CYFR, which the command's failure then says: turned off, that nothing
 // reaches this CYFR through it any more; turned on, the link once the server
 // holds it (readyLink), at a terminal with its QR code (sayLink), or how to
 // start a CYFR that is not running.
@@ -164,9 +165,20 @@ func linkSwitched(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 	return func(e stackEngine, c accessChange, done bool) {
 		if done {
 			sayDone(ctx, e, c, out)
+		} else {
+			sayLinkIs(out, c.p.New)
 		}
 		linkTurned(ctx, e, c.p.New, out)
 	}
+}
+
+// sayLinkIs says that a change made the private link of the CYFR at head on or off.
+func sayLinkIs(out io.Writer, head access.Head) {
+	is := "off"
+	if head.Link() {
+		is = "on"
+	}
+	fmt.Fprintln(out, "Done. CYFR's private link is "+is+".")
 }
 
 // linkTurned says what a change that turned the private link of the CYFR at
@@ -180,7 +192,7 @@ func linkTurned(ctx context.Context, e stackEngine, head access.Head, out io.Wri
 	case err != nil:
 		fmt.Fprintf(out, "%v. `cyfr access link show` prints the link once it is ready.\n", err)
 	case !runs:
-		fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link.")
+		fmt.Fprintln(out, "CYFR is not running. `cyfr up` starts it and prints the link.")
 	default:
 		l, err := readyLink(ctx, e, head, linkWait, out)
 		sayLink(out, l, err)
@@ -669,7 +681,7 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 	running := false
 	if head.Link() || !edit.linkAlone {
 		if running, err = stackRuns(ctx, e, endpointService, linkService); err != nil {
-			return fmt.Errorf("%w. Nothing was changed.", err)
+			return fmt.Errorf("%w. Nothing was changed. Once `docker ps` answers, run the command again.", err)
 		}
 	}
 	if running {
@@ -677,16 +689,25 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 			return fmt.Errorf("cyfr %s could not note that it starts CYFR again (%v). Nothing was changed.", edit.cause, engineFailure(err))
 		}
 	}
-	written := env.edit(edit.set, edit.removed)
+	// One that is in .env is made, also where the disk did not confirm it: a start
+	// reads it there, and it leads the former link nowhere.
+	written, unsure := env.edit(edit.set, edit.removed), ""
+	if disk := (unkept{}); errors.As(written, &disk) {
+		unsure = fmt.Sprintf("\nThe disk did not confirm that it keeps the new %s (%v). If this computer loses its power now, CYFR may have its former link again: `cyfr access link show` prints the one it has.", edit.what, disk.why)
+		written = nil
+	}
+	unknown := errors.As(written, new(unclear))
 	if !running {
-		if written != nil {
+		switch {
+		case unknown:
+			return fmt.Errorf("CYFR's new %s: %w. %s", edit.what, written, linkAgain)
+		case written != nil:
 			return fmt.Errorf("The new %s could not be written to .env (%v). Nothing was changed.", edit.what, written)
+		case !head.Link():
+			fmt.Fprintln(out, edit.done+linkOffToldNone+unsure)
+		default:
+			fmt.Fprintln(out, edit.done+" CYFR is not running, so no computer was told. Open the new link in the CYFR app on each one that uses it. `cyfr up` starts CYFR and prints the link."+unsure)
 		}
-		if !head.Link() {
-			fmt.Fprintln(out, edit.done+linkOffToldNone)
-			return nil
-		}
-		fmt.Fprintln(out, edit.done+" CYFR is not running, so no computer was told. Open the new link in the CYFR app on each one that uses it. `cyfr up` starts CYFR and prints the link.")
 		return nil
 	}
 	// Whoever is connected hears of the new link before the old one ends, and not
@@ -704,18 +725,28 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 	started := answerFailure(e.Start(context.WithoutCancel(ctx), edit.cause))
 	local := startedLocally{}
 	switch {
+	case unknown:
+		again := "CYFR was started again"
+		if started != nil {
+			again = fmt.Sprintf("CYFR did not start again (%v). `cyfr up` starts it", started)
+		}
+		return fmt.Errorf("CYFR's new %s: %w. %s. %s", edit.what, written, again, linkAgain)
 	case written != nil && started != nil:
 		return fmt.Errorf("The new %s could not be written to .env (%v), so nothing was changed, but CYFR did not start again (%v). `cyfr up` starts it.", edit.what, written, started)
 	case written != nil:
 		return fmt.Errorf("The new %s could not be written to .env (%v), so nothing was changed. CYFR was started again as it was.", edit.what, written)
 	case started != nil && !errors.As(started, &local):
+		// The computers were told already, and no later command knows which.
+		if says != "" {
+			fmt.Fprintln(out, says+"\nThe new link leads to CYFR once CYFR runs."+unsure)
+		}
 		return fmt.Errorf("CYFR has its new %s in .env, but it did not start again (%v). `cyfr up` starts it with the new one.", edit.what, started)
 	}
 	if !head.Link() {
-		fmt.Fprintln(out, edit.done+linkOffToldNone)
+		fmt.Fprintln(out, edit.done+linkOffToldNone+unsure)
 		return started
 	}
-	fmt.Fprintln(out, edit.done+"\n"+says)
+	fmt.Fprintln(out, edit.done+"\n"+says+unsure)
 	l, err := readyLink(ctx, e, head, linkWait, out)
 	sayLink(out, l, err)
 	if err != nil && back != "" {

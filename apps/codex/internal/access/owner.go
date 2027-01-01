@@ -664,7 +664,7 @@ func (e *Engine) listed(ctx context.Context, fields []string, args ...string) ([
 		}
 		var row []string
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
-			return nil, errUnsaid{fmt.Errorf("its answer does not read: %w", err)}
+			return nil, errUnsaid{fmt.Errorf("its answer could not be read: %w", err)}
 		}
 		if len(row) != len(fields) {
 			return nil, errUnsaid{fmt.Errorf("its answer has %d fields of a thing where %d were asked", len(row), len(fields))}

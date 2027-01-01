@@ -822,7 +822,7 @@ func TestAFolderThatCannotBeReadKeepsItsStack(t *testing.T) {
 func TestNothingIsDoneWhereDockerDoesNotSayWhoseTheStackIs(t *testing.T) {
 	for answer, said := range map[string]string{
 		"":               "Cannot connect to the Docker daemon",
-		"/home/ada\n":    "its answer does not read: ",
+		"/home/ada\n":    "its answer could not be read: ",
 		"[]\n":           "its answer has 0 fields of a thing where 3 were asked",
 		"[\"/a\",\"b\"]": "its answer has 2 fields of a thing where 3 were asked",
 	} {

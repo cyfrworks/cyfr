@@ -247,7 +247,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 // start keeps its own sentence and exit status.
 func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n"
-	refusal := access.Refuse("tailnet_https_off", httpsOff()).Message()
+	refusal := access.Refuse("tailnet_https_off", unservedHTTPSOff()).Message()
 	l := serverLink(t)
 	here := strings.TrimPrefix(setHere(testPrivate, madeToken), "\n") + hereAlone
 	up := func(out *bytes.Buffer) error { return runUp(t.Context(), out, false) }
@@ -264,7 +264,7 @@ func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 			s := linkScenario(t, "")
 			s.edit(".env", tailnet+testHomeLine+scenarioKeys+appArmorEnv+"="+apparmor.ProfileName+"\nCYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "running"}}}
-			s.engine.startReceipt = startedLocalFor("start", "tailnet_https_off", httpsOff())
+			s.engine.startReceipt = startedLocalFor("start", "tailnet_https_off", unservedHTTPSOff())
 			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
 			s.answer("rpc.out", linkText(l))
 			askTerminal = func() bool { return false }
@@ -737,7 +737,7 @@ func TestANewLinkNeedsToKnowWhetherCYFRRuns(t *testing.T) {
 			before := read(t, ".env")
 			var out strings.Builder
 			err := change(&out)
-			if err == nil || err.Error() != "Docker could not say whether CYFR runs (Docker did not answer in time). Nothing was changed." || strings.Contains(out.String(), "not running") {
+			if err == nil || err.Error() != "Docker could not say whether CYFR runs (Docker did not answer in time). Nothing was changed. Once `docker ps` answers, run the command again." || strings.Contains(out.String(), "not running") {
 				t.Errorf("it answered %v and printed\n%s", err, out.String())
 			}
 			if read(t, ".env") != before || s.engine.starts != 0 {
@@ -810,6 +810,116 @@ func TestARecoveredNewLinkSaysHowItIsHadAgain(t *testing.T) {
 		}
 		if out.String() != want {
 			t.Errorf("%s: it said\n%s\nwant\n%s", cause, out.String(), want)
+		}
+	}
+}
+
+// What came of the write of a new key decides what follows, and not that it failed.
+// One that is in .env, which the disk did not confirm, is told and started with, and
+// that is said. One that is not changes nothing and tells nobody. Where .env does not
+// read, neither is claimed.
+func TestARotateGoesByWhatCameOfItsWrite(t *testing.T) {
+	failed := errors.New("no such disk")
+	for name, c := range map[string]struct {
+		replaces     func(from, to string) error
+		syncs        func(string) error
+		isNew, tells bool
+		says         string
+		answers      string
+	}{
+		"in place, the disk unsure": {nil, func(string) error { return failed }, true, true,
+			"\nThe disk did not confirm that it keeps the new tunnel key (no such disk). If this computer loses its power now, CYFR may have its former link again: `cyfr access link show` prints the one it has.\n", ""},
+		"in place, and the step failed": {func(from, to string) error { return errors.Join(access.ReplaceFile(from, to), failed) }, nil, true, true, "", ""},
+		"not in place": {func(string, string) error { return failed }, nil, false, false, "",
+			"The new tunnel key could not be written to .env (write .env: write "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, l := linkScenario(t, "CYFR_LINK_KEY="+testLinkKey+"\n"), serverLink(t)
+			s.answer("rpc.out", linkText(l)+toldMarker+`{"told":1,"later":0,"by_hand":2}`+"\n")
+			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+			t.Cleanup(func() { replaceFile, syncDir = access.ReplaceFile, access.SyncDir })
+			if c.replaces != nil {
+				replaceFile = c.replaces
+			}
+			if c.syncs != nil {
+				syncDir = c.syncs
+			}
+			var out strings.Builder
+			err := runLink(t.Context(), "rotate", true, "", &out)
+			if isNew := envAssignments(".env")[link.KeyVar] != testLinkKey; isNew != c.isNew || (s.told() != "") != c.tells || s.engine.starts != 1 {
+				t.Errorf("the key is new: %v, its devices were told %q and CYFR was started %d times", isNew, s.told(), s.engine.starts)
+			}
+			if c.answers == "" && err != nil || c.answers != "" && (err == nil || !strings.HasPrefix(err.Error(), c.answers) || !strings.HasSuffix(err.Error(), "so nothing was changed. CYFR was started again as it was.")) {
+				t.Errorf("it answered %v", err)
+			}
+			if strings.Contains(out.String(), "1 computer has the new link.\n2 computers were off or locked") != c.tells || !strings.Contains(out.String(), c.says) || strings.Contains(out.String(), "The disk did not") != (c.says != "") {
+				t.Errorf("it printed\n%s", out.String())
+			}
+		})
+	}
+	t.Run("does not read", func(t *testing.T) {
+		s, l := linkScenario(t, "CYFR_LINK_KEY="+testLinkKey+"\n"), serverLink(t)
+		s.answer("rpc.out", linkText(l)+toldMarker+`{"told":1,"later":0,"by_hand":2}`+"\n")
+		s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+		t.Cleanup(func() { replaceFile = access.ReplaceFile })
+		replaceFile = func(_, to string) error { return errors.Join(os.Remove(to), os.Mkdir(to, 0o700), failed) }
+		err := runLink(t.Context(), "rotate", true, "", io.Discard)
+		if err == nil || !strings.HasPrefix(err.Error(), "CYFR's new tunnel key: ") || !strings.Contains(err.Error(), "cyfr cannot tell whether .env was changed (") || !strings.HasSuffix(err.Error(), linkAgain) || strings.Contains(err.Error(), "nothing was changed") || s.told() != "" {
+			t.Errorf("it told its devices %q and answered %v", s.told(), err)
+		}
+	})
+}
+
+// A new key whose start failed says who was told of it and who has to be given the
+// link before it says that CYFR does not run: no later command knows.
+func TestARotateWhoseStartFailsSaysWhoWasTold(t *testing.T) {
+	s, l := linkScenario(t, ""), serverLink(t)
+	s.answer("rpc.out", linkText(l)+toldMarker+`{"told":1,"later":0,"by_hand":2}`+"\n")
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+	s.engine.startErr = errors.New("the link service did not come up")
+	var out strings.Builder
+	err := runLink(t.Context(), "rotate", true, "", &out)
+	if want := "CYFR has its new tunnel key in .env, but it did not start again (the link service did not come up). `cyfr up` starts it with the new one."; err == nil || err.Error() != want {
+		t.Errorf("it answered %v, want %s", err, want)
+	}
+	if want := "1 computer has the new link.\n2 computers were off or locked and have no other way to CYFR. Open the new link in the CYFR app on each.\nThe new link leads to CYFR once CYFR runs.\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("it printed\n%s\nwant it to end\n%s", out.String(), want)
+	}
+}
+
+// A link that was turned on or off is said to be so also where Tailscale does not
+// serve CYFR, which is a sentence of its own, after it, and claims nothing of what
+// was changed.
+func TestALinkThatIsTurnedIsSaidWithoutTailscaleToo(t *testing.T) {
+	for code, payload := range map[string]map[string]string{
+		"tailnet_not_joined":    {"started": "local"},
+		"tailnet_https_off":     unservedHTTPSOff(),
+		"tailnet_node_mismatch": mismatch(),
+	} {
+		for turned, says := range map[string]string{
+			access.LinkOn:  "Done. CYFR's private link is on.\n",
+			access.LinkOff: "Done. CYFR's private link is off.\nNothing reaches this CYFR by its private link any longer.\n",
+		} {
+			t.Run(code+" "+turned, func(t *testing.T) {
+				s := linkScenario(t, "")
+				if turned == access.LinkOn {
+					turnLinkOff(s)
+				}
+				s.answer("rpc.out", linkText(serverLink(t)))
+				made := startedLocalFor("switch", code, payload)
+				s.engine.switchReceipt = &made
+				var out strings.Builder
+				err := runLink(t.Context(), turned, true, "", &out)
+				if err == nil || err.Error() != access.Refuse(code, payload).Message() || ExitStatus(err) != exitStartedLocally {
+					t.Errorf("it answered %v (exit %d)", err, ExitStatus(err))
+				}
+				if said := err.Error(); strings.Contains(said, "changed") || !strings.Contains(said, "so Tailscale does not serve CYFR") {
+					t.Errorf("it ends on %q", said)
+				}
+				if !strings.Contains(out.String(), says) {
+					t.Errorf("it printed\n%s\nwant %q", out.String(), says)
+				}
+			})
 		}
 	}
 }

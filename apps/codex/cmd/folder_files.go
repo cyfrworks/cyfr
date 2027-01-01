@@ -357,6 +357,10 @@ func (f folderFile) lay(held folderFile) (folderFile, error) {
 	return left, err
 }
 
+// replaceFile gives one file the name of another (access.ReplaceFile). Tests stand in
+// a disk that fails it.
+var replaceFile = access.ReplaceFile
+
 // give gives the file tmp the name target, in the place of the one there, and where
 // fresh only while nothing is. One that is not the person's own goes to its name in
 // CYFR's folder through an os.Root of it, so no link leads it elsewhere.
@@ -365,7 +369,7 @@ func (f folderFile) give(tmp, target string, fresh bool) error {
 	case f.linked && fresh:
 		return access.PlaceFile(tmp, target)
 	case f.linked:
-		return access.ReplaceFile(tmp, target)
+		return replaceFile(tmp, target)
 	}
 	root, err := os.OpenRoot(".")
 	if err != nil {

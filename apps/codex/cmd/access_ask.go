@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -249,11 +250,27 @@ func offerProxy(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOp
 }
 
 // nginxSiteFile is where a proxy's change leaves nginx's site for CYFR, in
-// CYFR's folder, beginning with nginxSiteNote.
+// CYFR's folder (siteFile).
+const nginxSiteFile = "nginx-site.conf"
+
+// What that file begins with: in its first line a digest of everything after that
+// line, by which cyfr knows what it wrote itself, and a note to whoever opens it.
 const (
-	nginxSiteFile = "nginx-site.conf"
-	nginxSiteNote = "# CYFR's site for nginx. `cyfr access browser proxy` writes this file again, so\n# copy it into nginx's own folder rather than change or link it here.\n\n"
+	siteDigest = "# CYFR's site for nginx, as cyfr wrote it: sha256:"
+	siteNote   = "# Copy it into nginx's own folder. cyfr updates this file when CYFR's address\n# changes, unless you changed it here: then it stays as you left it.\n\n"
 )
+
+// siteFile is the file nginxSiteFile with site.
+func siteFile(site string) string {
+	return fmt.Sprintf("%s%x\n%s%s", siteDigest, sha256.Sum256([]byte(siteNote+site)), siteNote, site)
+}
+
+// isSiteFile is whether held is such a file as cyfr wrote it, for whichever address:
+// any other, one that a person changed anything in among them, is the person's.
+func isSiteFile(held string) bool {
+	first, rest, _ := strings.Cut(held, "\n")
+	return first == fmt.Sprintf("%s%x", siteDigest, sha256.Sum256([]byte(rest)))
+}
 
 // nginxSiteTemplate is nginx's site for CYFR; README.md shows it filled in
 // for cyfr.example.com:8443.
@@ -289,7 +306,7 @@ func nginxSite(h access.Head) string {
 	return strings.NewReplacer("@NAME@", name, "@PORT@", cmp.Or(port, "443"), "@PUBLISH@", h.Publish).Replace(nginxSiteTemplate)
 }
 
-// The lines of nginx's site that say which CYFR it serves, a person's own
+// The lines of a site for nginx that say which CYFR it serves, in a person's own
 // writing of them too.
 var (
 	siteListens = regexp.MustCompile(`(?m)^\s*listen\s+(?:\S*:)?(\d+)\b`)
@@ -297,34 +314,24 @@ var (
 	sitePasses  = regexp.MustCompile(`(?m)^\s*proxy_pass\s+http://([^\s;/]+)`)
 )
 
-// readSite reads the file held, a site in CYFR's folder: serves is the site as
-// cyfr writes it for the CYFR that one is for, and isOwn whether it is that very
-// one, with nothing in it a person changed.
-func readSite(held string) (serves string, isOwn bool) {
-	said := func(line *regexp.Regexp) string {
-		if found := line.FindStringSubmatch(held); found != nil {
-			return found[1]
-		}
-		return ""
-	}
-	h := access.Head{Host: said(siteNames), Publish: said(sitePasses)}
-	if port := said(siteListens); port != "443" {
-		h.Host += ":" + port
-	}
-	serves = nginxSite(h)
-	return serves, held == nginxSiteNote+serves
+// servesSite is whether the site held, whoever wrote it, is for the CYFR that site,
+// one of cyfr's, is for: by the name, the port and the address those lines say.
+func servesSite(held, site string) bool {
+	return !slices.ContainsFunc([]*regexp.Regexp{siteNames, siteListens, sitePasses}, func(line *regexp.Regexp) bool {
+		its, to := line.FindStringSubmatch(held), line.FindStringSubmatch(site)
+		return its == nil || its[1] != to[1]
+	})
 }
 
 // settleSite has nginx's site in CYFR's folder, the working directory, be for
 // the CYFR at head h, under the lock of what brought CYFR there: a change, one
 // that is finished later, or a restore. What cyfr wrote there, for whichever
 // address, it writes anew, or removes where no proxy serves CYFR. What the
-// person changed is theirs and stays. The site is printed, unless the one there
-// is for h and nobody asked. Of nginx nothing is changed.
+// person changed is theirs and stays (isSiteFile). The site is printed, unless the
+// one there is for h and nobody asked. Of nginx nothing is changed.
 func settleSite(out io.Writer, h access.Head, asked bool) {
 	held, err := folderFile{name: nginxSiteFile}.read()
-	serves, isOwn := readSite(string(held.data))
-	isOwn = isOwn && err == nil
+	isOwn := err == nil && isSiteFile(string(held.data))
 	if h.Browser != access.BrowserProxy {
 		if !held.gone {
 			dropNginxSite(out, held, isOwn)
@@ -332,7 +339,7 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 		return
 	}
 	site := nginxSite(h)
-	if err == nil && !held.gone && serves == site && !asked {
+	if err == nil && !held.gone && servesSite(string(held.data), site) && !asked {
 		return
 	}
 	fmt.Fprintf(out, "\nYour proxy must serve %s and forward to %s.\n", h.PublicURL, h.Publish)
@@ -343,7 +350,7 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 		path = filepath.Join(dir, nginxSiteFile)
 	}
 	next := held
-	next.data = []byte(nginxSiteNote + site)
+	next.data = []byte(siteFile(site))
 	switch {
 	case err != nil:
 	case held.gone:
@@ -355,7 +362,7 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 	if err == nil {
 		_, err = next.replace(held)
 	}
-	if err != nil {
+	if !isThere(err) {
 		fmt.Fprintf(out, "It could not be written to %s (%v), so copy it from above. cyfr does not change nginx.\n", path, err)
 		return
 	}
