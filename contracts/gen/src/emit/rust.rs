@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{ComesTo, Family, Field, Object, Operation, Stream, Type, halves, pascal};
-use crate::refuse::{takes_unsealed, thread_type};
+use crate::refuse::thread_type;
 
 /// Words Rust keeps for itself that a catalog may use as a name. The four it
 /// lets nobody use, `self` among them, are refused by the catalog's schema.
@@ -382,7 +382,7 @@ impl Writer<'_> {
             Type::Integer { min, max, .. } => Some(format!(
                 "::prima::op::check_integer({field:?}, i128::from({copied}), {min}, {max})?;"
             )),
-            Type::Document { max_bytes, .. } => Some(format!(
+            Type::Document { max_bytes } => Some(format!(
                 "::prima::op::check_document({field:?}, {by_ref}, {max_bytes})?;"
             )),
             Type::Object(_) | Type::OneOf(_) => {
@@ -469,7 +469,6 @@ impl Writer<'_> {
                      replay: ::prima::op::Replay::{replay},\n\
                      reduces_authority: ::prima::op::Reduces::{reduces},\n\
                      recorded: {recorded},\n\
-                     unsealed: {unsealed},\n\
                      resource: {resource},\n\
                      labels: &[{labels}],\n\
                      whether: &[{whether}],\n\
@@ -494,7 +493,6 @@ impl Writer<'_> {
             door = pascal(&op.door),
             replay = pascal(&op.replay),
             recorded = op.recorded,
-            unsealed = takes_unsealed(self.family, op),
             summary = op.summary,
             title = op.words.title,
             sentence = match &op.words.sentence {

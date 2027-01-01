@@ -182,7 +182,6 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         replay: Replay::Safe,
         reduces_authority: Reduces::No,
         recorded: true,
-        unsealed: false,
         resource: None,
         labels: &[],
         as_written: &[],

@@ -91,7 +91,7 @@ fn schema(family: &Family, kind: &Type, for_test: bool) -> Value {
             "minItems": min,
             "maxItems": max,
         }),
-        Type::Document { max_bytes, .. } if for_test => {
+        Type::Document { max_bytes } if for_test => {
             json!({ "type": "object", "maxDocumentBytes": max_bytes })
         }
         Type::Document { .. } => json!({ "type": "object" }),

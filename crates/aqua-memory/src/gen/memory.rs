@@ -62,7 +62,6 @@ pub mod memory {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "memory",
                 kind: "memory",
@@ -168,7 +167,6 @@ pub mod memory {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            unsealed: false,
             resource: None,
             labels: &[("before", "Before"), ("thread", "Thread")],
             whether: &[],
@@ -240,7 +238,6 @@ pub mod memory {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            unsealed: false,
             resource: None,
             labels: &[("about", "About"), ("limit", "At most")],
             whether: &[],

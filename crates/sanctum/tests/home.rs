@@ -134,8 +134,7 @@ struct Start;
 /// Something its person signs for that only takes authority away, as
 /// removing a device is.
 struct Remove;
-/// Something that is done and not recorded, and may bring a secret, as typing
-/// into a program is.
+/// Something that is done and not recorded, as typing into a program is.
 struct Typing;
 
 #[derive(serde::Deserialize)]
@@ -172,7 +171,6 @@ const fn declared(
         replay: Replay::Keyed,
         reduces_authority: Reduces::No,
         recorded: true,
-        unsealed: false,
         resource,
         labels: &[],
         as_written: &[],
@@ -242,7 +240,6 @@ impl Operation for Typing {
         let mut decl = declared(Self::NAME, Effect::Execute, &[Plane::External], None);
         decl.replay = Replay::Never;
         decl.recorded = false;
-        decl.unsealed = true;
         decl
     };
     type Args = ProbeArgs;

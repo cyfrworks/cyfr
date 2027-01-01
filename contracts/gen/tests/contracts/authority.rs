@@ -707,7 +707,7 @@ fn most(family: &Family, kind: &Type, wide: u64) -> u64 {
         Type::Integer { min, max, .. } => min.to_string().len().max(max.to_string().len()) as u64,
         Type::Boolean => 5,
         Type::List { items, max, .. } => 2 + max * (1 + most(family, items, wide)),
-        Type::Document { max_bytes, .. } => *max_bytes,
+        Type::Document { max_bytes } => *max_bytes,
         Type::OneOf(cases) => {
             let cases = cases.iter();
             let held = cases.map(|(name, kind)| name.len() as u64 + 5 + most(family, kind, wide));

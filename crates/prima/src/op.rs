@@ -337,9 +337,6 @@ pub struct OpDecl {
     pub replay: Replay,
     pub reduces_authority: Reduces,
     pub recorded: bool,
-    /// Whether a call of it may bring a secret that nobody sealed
-    /// (`x-unsealed`): nothing is written down that says what one brought.
-    pub unsealed: bool,
     pub resource: Option<Resource>,
     /// What each argument a person is shown is called to them, by its name.
     /// One that is not here is shown to nobody.
@@ -961,7 +958,6 @@ mod tests {
             replay: Replay::Safe,
             reduces_authority: Reduces::No,
             recorded: false,
-            unsealed: false,
             resource: None,
             labels: &[],
             as_written: &[],

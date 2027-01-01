@@ -81,7 +81,6 @@ pub mod usage {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            unsealed: false,
             resource: None,
             labels: &[("days", "Days"), ("until", "Until")],
             whether: &[],

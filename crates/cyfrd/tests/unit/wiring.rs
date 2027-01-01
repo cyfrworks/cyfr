@@ -304,17 +304,6 @@ async fn a_home_answers_every_name_of_the_catalog() {
     assert_eq!(BTreeSet::from_iter(opened), streams);
 }
 
-/// What may bring a secret that nobody sealed is what a person types into a
-/// program, and nothing else of the whole catalog (SECURITY.md §1.3).
-#[tokio::test]
-async fn what_may_bring_a_secret_as_it_is_is_what_is_typed_into_a_program() {
-    let (home, _root) = opened();
-    let catalog = home.sanctum.gate().catalog();
-    let unsealed = catalog.operations().filter(|decl| decl.unsealed);
-    let unsealed: Vec<_> = unsealed.map(|decl| decl.name.as_str()).collect();
-    assert_eq!(unsealed, ["program.input"]);
-}
-
 /// A card shows its person each argument that the catalog gives a label, and
 /// each part of one. What is named as a secret is no card may show, and every
 /// call that carries it is refused before anybody is asked.

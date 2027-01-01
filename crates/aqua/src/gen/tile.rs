@@ -78,7 +78,6 @@ pub mod tile {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            unsealed: false,
             resource: None,
             labels: &[("acts", "What to do"), ("thread", "Thread")],
             whether: &[],
@@ -198,7 +197,6 @@ pub mod tile {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            unsealed: false,
             resource: None,
             labels: &[
                 ("after", "After"),
@@ -299,7 +297,6 @@ pub mod tile {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            unsealed: false,
             resource: None,
             labels: &[
                 ("revision", "As read"),

@@ -209,7 +209,6 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
             max,
             examples,
             rust,
-            ..
         } => {
             let mut edges = vec![
                 Edge::new("empty", json!(""), *min == 0 && rust.is_none()),
@@ -298,7 +297,7 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
             }
             edges
         }
-        Type::Document { max_bytes, .. } => vec![
+        Type::Document { max_bytes } => vec![
             refused("a text", json!("{}")),
             refused("a list", json!([])),
             refused(

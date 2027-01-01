@@ -51,7 +51,6 @@ pub mod invitation {
             replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            unsealed: false,
             resource: None,
             labels: &[("label", "For")],
             whether: &[],
@@ -118,7 +117,6 @@ pub mod invitation {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
-            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "invitation",
                 kind: "invitation",

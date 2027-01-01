@@ -58,7 +58,6 @@ pub mod system {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            unsealed: false,
             resource: None,
             labels: &[],
             whether: &[],
@@ -121,7 +120,6 @@ pub mod system {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "answer",
                 kind: "standing_answer",
@@ -194,7 +192,6 @@ pub mod system {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            unsealed: false,
             resource: None,
             labels: &[],
             whether: &[],
@@ -257,7 +254,6 @@ pub mod system {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
-            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "answer",
                 kind: "standing_answer",
@@ -327,7 +323,6 @@ pub mod system {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            unsealed: false,
             resource: None,
             labels: &[("item", "What")],
             whether: &[],
@@ -412,7 +407,6 @@ pub mod system {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::ByCard,
             recorded: true,
-            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "card",
                 kind: "card",

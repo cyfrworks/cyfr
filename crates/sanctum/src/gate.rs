@@ -15,7 +15,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::op::{
-    Bound, Bounded, CameTo, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
+    Bound, Bounded, CameTo, Effect, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
     ScopeClass,
 };
 use prima::task::{BoxFuture, Canceller, Token};
@@ -595,16 +595,16 @@ impl Met {
         }
     }
 
-    /// A call of `O`. Where it may bring a secret that nobody sealed
-    /// (`OpDecl::unsealed`), nothing is kept of what it brought: whoever reads
-    /// the digest of a short secret can try until they have it, and its size
-    /// helps them.
+    /// A call of `O`. What is done and not recorded may bring a secret, as what
+    /// is typed into a program: where such a call is refused and that is
+    /// written down, nothing is of what it brought. Whoever reads the digest of
+    /// a short secret can try until they have it, and its size helps them.
     fn call_of<O: Operation>(caller: &Caller, raw: &RawCall) -> Self {
         let met = Self {
             recorded: O::DECL.recorded,
             ..Self::call(caller, O::NAME, raw)
         };
-        if !O::DECL.unsealed {
+        if met.recorded || O::DECL.effect == Effect::Read {
             return met;
         }
         Self {
