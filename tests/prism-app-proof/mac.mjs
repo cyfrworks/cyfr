@@ -54,6 +54,7 @@ const MAC = {
     const isRunning = async () => (await run("pgrep", ["-x", "prism"], { check: false })).code === 0;
     return {
       isRunning,
+      trace: () => hand("trace"), raw: hand, runs: run,
       /** Installs the app from its image, over the one that is there. */
       async installs(file) {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);

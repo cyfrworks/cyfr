@@ -133,6 +133,38 @@ async function slice() {
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
 
+  {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const CASE = process.env.CASE;
+    const began = performance.now();
+    const says = async (when) => { const t = await desk.trace(); console.log(`TRACE ${((performance.now() - began) / 1000).toFixed(1)} ${when}: ${/the keyboard is at [^|]*/.exec(t)?.[0]}| ${/prism \d+ active \w+/.exec(t)?.[0]} | ${/windows \[.*/.exec(t)?.[0]}`); };
+    const fields = async () => (await desk.shows()).split("\n").filter((line) => /^(entry|password text): (Name|Secret|Hosts)/.test(line)).join(" // ");
+    const leaves = {
+      none: async () => {},
+      kill: async () => { await opensLicences(); },
+      quit: async () => { await desk.raw("goes", "prism"); await desk.raw("chooses", "CYFR", "Licences"); await desk.sees("licences", "TextEdit"); await desk.keys("cmd+q"); },
+      close: async () => { await desk.raw("goes", "prism"); await desk.raw("chooses", "CYFR", "Licences"); await desk.sees("licences", "TextEdit"); await desk.keys("cmd+w"); await wait(800); },
+      click: async () => { await desk.raw("goes", "prism"); await desk.raw("chooses", "CYFR", "Licences"); await desk.sees("licences", "TextEdit"); },
+    };
+    for (let n = 1; n < 5; n++) {
+      try {
+        await leaves[CASE]();
+        for (const ms of [0, 300, 1500]) { await wait(ms); await says(`${CASE} ${n} left ${ms}`); }
+        await app.looksAtSettings(); await says("pressed Settings"); await wait(400); await says("400 later");
+        if (!(await desk.shows()).includes("button: Add a credential")) { console.log("TRACE no such button, Settings once more"); await app.looksAtSettings(); }
+        await desk.presses("button", "Add a credential");
+        for (const ms of [0, 200, 600]) { await wait(ms); await says(`pressed Add, ${ms}`); }
+        await desk.sees("Hosts it may be sent to"); await says("the form is there");
+        await desk.types("entry", "Name", "Kept one"); await says("typed a name"); console.log(`TRACE fields: ${await fields()}`);
+        await desk.types("password text", "Secret", "secret-two"); await says("typed a secret"); console.log(`TRACE fields: ${await fields()}`);
+        await desk.picture(`${CASE}-${n}`);
+        await app.cancels().catch(() => {}); await wait(900); if ((await desk.shows()).includes("Hosts it may be sent to")) await desk.presses("button", "Cancel"); await wait(900);
+        await desk.presses("button", "Today").catch(() => {});
+      } catch (why) { console.log(`TRACE ${CASE} ${n} failed: ${String(why).slice(0, 160)}`); await desk.picture(`${CASE}-${n}-failed`); }
+      await desk.runs("pkill", ["-x", "TextEdit"], { check: false });
+    }
+    throw new Error("the experiment is over");
+  }
   if (!desk.isThere) {
     await sendsPicture(desk, said);
     await opensAgain("home.test");

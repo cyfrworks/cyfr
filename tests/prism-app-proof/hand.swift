@@ -186,7 +186,28 @@ func mouse(_ kind: CGEventType, _ at: CGPoint) {
   usleep(60_000)
 }
 
+var pressedLast = CGPoint.zero
+func traces() -> String {
+  var out: [String] = []
+  let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], 0) as? [[String: Any]] ?? []
+  let under = windows.filter { CGRect(dictionaryRepresentation: $0["kCGWindowBounds"] as! CFDictionary)!.contains(pressedLast) }
+  out.append("at \(Int(pressedLast.x)),\(Int(pressedLast.y)) lie " + under.map { "\($0["kCGWindowOwnerName"] ?? "?")/\($0["kCGWindowOwnerPID"] ?? "?")/layer \($0["kCGWindowLayer"] ?? "?")/\($0["kCGWindowName"] ?? "")" }.joined(separator: ", "))
+  let focused: AXUIElement? = value(AXUIElementCreateSystemWide(), "AXFocusedApplication")
+  var pid: pid_t = 0
+  if let focused { AXUIElementGetPid(focused, &pid) }
+  out.append("the keyboard is at \(pid) \(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "?")")
+  for program in app() {
+    let its = NSRunningApplication(processIdentifier: program)
+    let front: Bool = value(AXUIElementCreateApplication(program), "AXFrontmost") ?? false
+    let all: [AXUIElement] = value(AXUIElementCreateApplication(program), "AXWindows") ?? []
+    let said = all.map { "\(value($0, "AXTitle") as String? ?? "") main \(value($0, "AXMain") as Bool? ?? false) focused \(value($0, "AXFocused") as Bool? ?? false)" }
+    out.append("prism \(program) active \(its?.isActive ?? false) policy \(its?.activationPolicy.rawValue ?? -1) launched \(its?.isFinishedLaunching ?? false) front \(front) windows [\(said.joined(separator: "; "))]")
+  }
+  return out.joined(separator: " || ")
+}
+
 func press(_ at: CGPoint) {
+  pressedLast = at
   mouse(.mouseMoved, at)
   usleep(100_000)
   mouse(.leftMouseDown, at)
@@ -378,6 +399,7 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
   case "keys": try presses(rest)
   case "goes": programs(rest[0]).first.flatMap(NSRunningApplication.init(processIdentifier:))?.activate()
   case "windows": return watch.names
+  case "trace": return traces()
   case "before": return before()
   case "screen": return onScreen().map(\.whose)
   case "locked": return isLocked()
