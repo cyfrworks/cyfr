@@ -1054,7 +1054,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
 #[test]
 fn a_card_of_nothing_but_control_characters_fits_a_frame() {
     use sanctum::ops::system::{
-        AnsweredOn, AnsweredOnKind, Card as Item, CardLine, CardState, Fact,
+        AnsweredOn, AnsweredOnKind, Card as Item, CardLine, CardState, Fact, NewsDevice,
     };
     let text = |chars: usize| "\u{0}".repeat(chars);
     let fact = || Fact {
@@ -1070,7 +1070,10 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         asked_at: Some(9_007_199_254_740_991),
         card: prima::CardId::mint(u64::MAX >> 16, [0xff; 10]),
         deadline: Some(9_007_199_254_740_991),
-        device: Some(text(71)),
+        device: Some(NewsDevice {
+            key: text(71),
+            name: text(64),
+        }),
         facts: (0..32).map(|_| fact()).collect(),
         kind: CardKind::FreshConfirmation,
         line: Some(CardLine::Credential),

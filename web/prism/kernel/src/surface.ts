@@ -297,6 +297,18 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** The kernel's own forms, for the presentation `mine` of `home` and for no other: what one began is asked and answered under its own token, and of nobody once that is gone. */
   function formsOf(mine: Presented, home: HomeFace, accounts: string): Forms {
     let visits = false;
+    /** Has the host open the page that the form leads to, and answers whether the form stands still and it was opened. Pressed twice it opens once. */
+    const goes = async (): Promise<boolean> => {
+      if (visits) return false;
+      visits = true;
+      const page = forms.open;
+      const came = await asks(mine, { t: "visit" });
+      visits = false;
+      // Another page stands there by now, or none.
+      if (forms.open !== page) return false;
+      if ("refusal" in came) forms.status.textContent = came.refusal.message;
+      return !("refusal" in came);
+    };
     const its: Home = {
       origin: home.origin,
       accounts,
@@ -310,16 +322,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       // Whatever waits for a card is kept by the host.
       holds: () => true,
       async visit(url) {
-        // Pressed twice it opens once.
-        if (visits) return;
-        visits = true;
-        const page = forms.open;
-        const came = await asks(mine, { t: "visit" });
-        visits = false;
-        // Another page stands there by now, or none.
-        if (forms.open !== page) return;
-        if ("refusal" in came) return void (forms.status.textContent = came.refusal.message);
-        void forms.ask("Go on in your browser", `Allow it at ${new URL(url).host}. Your browser brings you back.`, []);
+        if (await goes()) void forms.ask("Go on in your browser", `Allow it at ${new URL(url).host}. Your browser brings you back.`, []);
+      },
+      async devices() {
+        if (await goes()) forms.status.textContent = "It is open in your browser.";
       },
     };
     const forms: Forms = new Forms(its, () => false, guard, {
