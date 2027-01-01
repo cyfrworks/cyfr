@@ -94,7 +94,7 @@ func TestTheProgram(t *testing.T) {
 			Name: "a", RegionID: 1, HostName: "relay.example", IPv4: "192.0.2.1",
 		}}}},
 	}
-	l := link.Link{Port: 4000, Tailcat: ci.Addr()}
+	l := link.Link{Port: 4000, Tailcat: ci.Addr(), Home: link.HomeKey{7}}
 	it := exec.Command(built(t))
 	it.Env = []string{}
 	var said bytes.Buffer
@@ -118,7 +118,7 @@ func TestTheProgram(t *testing.T) {
 		t.Fatalf("%v: %s", err, said.String())
 	}
 	var leads struct{ Home, Server string }
-	if err := json.Unmarshal(told, &leads); err != nil || leads.Home != l.Public().Address(4000) || leads.Server != l.Public().String() {
+	if err := json.Unmarshal(told, &leads); err != nil || leads.Home != l.Home.Address(4000) || leads.Server != l.Public().String() {
 		t.Errorf("it said %s, %v", told, err)
 	}
 	ended := make(chan error, 1)

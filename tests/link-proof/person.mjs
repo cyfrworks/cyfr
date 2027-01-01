@@ -1,88 +1,182 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// What the person and their device do in tests/link-proof/run.sh:
+// What the people of tests/link-proof/run.sh do at their CYFR, one action a run,
+// said on standard input. Each has a browser on the server itself, and the CYFR
+// app on a computer of theirs, whose device comes by that computer's cyfr-dial
+// (`link-proof through`).
 //
-//   setup   draws alice's account, publishes it to the local directory
-//           stand-in, and sets up the home with the setup token.
-//   admit   opens an invitation so the tunnel peer reaches Joining, runs a
-//           real device hello through the peer's tailcat tunnel proxy, settles
-//           the waiting device with pairing.settle (admitting the device and
-//           recording the peer as Standing), and revokes the invitation.
-//   remove  removes the admitted device via pairing.remove, which drops the
-//           bound link peer in Sanctum and tells cyfr-link to cut it off.
+//   setup     draws both accounts, publishes them to the local directory
+//             stand-in, and has alice set the home up with the setup token.
+//   join      has `who` join by an invitation that alice makes them.
+//   expect    has `who` say that they add a computer of theirs, for which the
+//             link then lets a hello of theirs through (pairing.expect).
+//   add       has `who`'s device say hello from there, and `who` let it in
+//             there, by their passkey.
+//   use       has the device say hello and ask the home something: it stands
+//             without anybody's answer.
+//   follow    has the device say hello and stay, until the home tells it of
+//             another link, which is said last.
+//   remove    has `who` remove their device (pairing.remove).
+//   told      has the device say hello, which is told that it was removed,
+//             where, and how it comes back, and waits.
+//   back      has the device say hello and `who` let it back in there.
+//
+// Before a device says anything on its computer's way to the home, it has the
+// home show which one it is.
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:net";
 
-import { channel } from "../browser/device.mjs";
+import { asksWhose, greetDevice, letsIn } from "../browser/device.mjs";
 import { accountsIn, accountsOf, published } from "../lib/accounts.mjs";
-import { Home } from "../lib/home.mjs";
+import { Home, passkeyAnswers } from "../lib/home.mjs";
 
+const WITHIN_MS = 30_000;
 const cfg = JSON.parse(readFileSync(0, "utf8"));
 const home = new Home({ origin: cfg.origin, at: cfg.at });
 
-function deviceOf(account) {
-  const { kid, seed, public: pub } = account.device;
+function deviceOf({ device: { kid, seed, public: pub } }) {
   const privateKey = createPrivateKey({ key: { kty: "OKP", crv: "Ed25519", d: seed, x: pub }, format: "jwk" });
   return { name: "link-proof device", privateKey, pub, kid, clientId: null, certificate: null };
 }
 
-if (cfg.action === "setup") {
-  const [alice] = accountsOf(cfg.accounts_file, cfg.directory, ["alice"]);
-  await published(cfg.stand_in, alice);
-  const session = await home.setUp(alice, cfg.setup_token);
-  console.log(JSON.stringify({ identifier: alice.identifier, cookie: session.cookie }));
-} else if (cfg.action === "admit") {
-  const { alice } = accountsIn(cfg.accounts_file);
-  const session = home.session(cfg.cookie, alice);
-  const device = deviceOf(alice);
-
-  const { invited } = await session.confirmed("invitation.create", { label: "link-proof" });
-  assert.ok(invited?.invitation, `no invitation created: ${JSON.stringify(invited)}`);
-
-  const through = new Home({ origin: cfg.tunnel_origin, at: cfg.tunnel_at });
-  const ch = channel(device, {
-    base: cfg.tunnel_origin,
-    home: cfg.tunnel_origin,
-    upgrades: () => through.upgrade("/device/websocket"),
-    hello: { identifier: alice.identifier, admission: null },
+/** How a device of this process is on `computer`: each connection of its is one of the computer's installation to the home. */
+async function on({ container, installation, origin, key, home_key }) {
+  const programs = new Set();
+  const local = createServer((socket) => {
+    const program = spawn("docker", ["exec", "-i", container, "/link-proof", "through", installation], { stdio: ["pipe", "pipe", "inherit"] });
+    programs.add(program);
+    program.on("close", () => (programs.delete(program), socket.destroy()));
+    for (const end of [socket, program.stdin, program.stdout]) end.on("error", () => socket.destroy());
+    socket.on("close", () => program.stdin.destroy());
+    socket.pipe(program.stdin);
+    program.stdout.pipe(socket);
   });
+  await new Promise((resolve) => local.listen(0, "127.0.0.1", resolve));
+  const there = new Home({ origin, at: `http://127.0.0.1:${local.address().port}` });
+  const upgrades = async () => {
+    await asksWhose(there, { key: home_key, peer: key });
+    return there.upgrade("/device/websocket");
+  };
+  return {
+    options: { base: origin, peer: key, upgrades },
+    leaves() {
+      local.close();
+      for (const program of programs) program.kill();
+    },
+  };
+}
 
-  // Wait until the device appears in pairing.waiting (its hello reached cyfrd through the tunnel).
-  const deadline = Date.now() + 30_000;
-  let seen = false;
-  while (Date.now() < deadline) {
-    const { waiting } = await session.call("pairing.waiting", {});
-    if (waiting?.devices?.some((d) => d.device === device.kid)) {
-      seen = true;
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 200));
+const inTime = (what, outcome) => Promise.race([
+  outcome,
+  new Promise((_, reject) => setTimeout(() => reject(new Error(`${what}: nothing within ${WITHIN_MS} ms`)), WITHIN_MS).unref()),
+]);
+
+async function stands(what, outcome) {
+  const it = await inTime(what, outcome);
+  assert.ok(it.channel, `${what}: ${it.code} ${JSON.stringify(it.refused)} ${JSON.stringify(it.log)}`);
+  return it.channel;
+}
+
+/** Asks the home something over the device's channel, and ends it. */
+async function asks(what, channel) {
+  const said = await channel.intent("athanor.get");
+  channel.close();
+  assert.ok(said.ok, `${what}: the home does not answer it: ${JSON.stringify(said.error)}`);
+}
+
+/** Has the device, which was removed, say hello from its computer, and hear so. */
+async function isTold(one) {
+  const computer = await on(cfg.computer);
+  try {
+    const { channel, outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
+    const told = await inTime("the removed device", Promise.race([channel.waits, outcome.then((it) => `it does not wait: ${JSON.stringify(it.refused ?? it.code)}`)]));
+    assert.match(told, /^This device was removed here, .* Confirm with your passkey, on this device, to let it back in\.$/);
+    channel.close();
+  } finally {
+    computer.leaves();
   }
-  assert.ok(seen, `device ${device.kid} never appeared in pairing.waiting; log=${JSON.stringify(ch.log)}`);
+  return { device: one.device.kid };
+}
 
-  const settled = await session.confirmed("pairing.settle", { device: device.kid, verdict: "admit" });
-  assert.equal(settled.admitted?.device, device.kid);
+/** Has the device say hello from its computer, `meanwhile` be done on its channel, and `then` once it stands. */
+async function saysHello(one, { meanwhile = async () => {}, then = (channel) => asks("the device", channel) } = {}) {
+  const computer = await on(cfg.computer);
+  try {
+    const { channel, outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
+    await meanwhile(channel);
+    return { device: one.device.kid, ...(await then(await stands("the device", outcome))) };
+  } finally {
+    computer.leaves();
+  }
+}
 
-  const opened = await Promise.race([
-    ch.opened,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`device channel did not open: ${JSON.stringify(ch.log)}`)), 20_000)),
-  ]);
-  const clientId = opened?.standing?.client_id ?? opened?.client_id;
-  assert.ok(clientId, `device did not connect after settle: ${JSON.stringify(opened)}`);
-  ch.close();
+/** Has the device say hello and its person let it in there, where what they sign says whether they had `removed` it. */
+const comesIn = (one, removed) => saysHello(one, {
+  async meanwhile(channel) {
+    const { request } = await letsIn(channel, (request) => passkeyAnswers(one.account, request), { timeoutMs: WITHIN_MS });
+    assert.equal(request.removed ?? false, removed);
+  },
+});
 
-  await session.call("invitation.revoke", { invitation: invited.invitation });
-  console.log(JSON.stringify({ device: device.kid, client_id: clientId }));
-} else if (cfg.action === "remove") {
-  const { alice } = accountsIn(cfg.accounts_file);
-  const session = home.session(cfg.cookie, alice);
-  const removed = await session.confirmed("pairing.remove", { device: cfg.device });
-  assert.equal(removed.removed?.device, cfg.device);
-  console.log(JSON.stringify({ removed: removed.removed.device }));
-} else {
+/** The link the home tells the device of over `channel` that `finds` holds for. */
+async function toldLink(channel, finds, within = WITHIN_MS) {
+  for (const until = Date.now() + within; Date.now() < until;) {
+    const link = channel.ways?.link;
+    if (link && finds(link)) return link;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`the device is told no such link within ${within} ms: ${JSON.stringify(channel.log.slice(-5))}`);
+}
+
+const acts = {
+  async setup() {
+    const [alice, bob] = accountsOf(cfg.accounts_file, cfg.directory, ["alice", "bob"]);
+    for (const account of [alice, bob]) await published(cfg.stand_in, account);
+    return { identifier: alice.identifier, cookie: (await home.setUp(alice, cfg.setup_token)).cookie };
+  },
+  async join({ account, owner }) {
+    const { invited } = await owner.confirmed("invitation.create", { label: cfg.who });
+    return { identifier: account.identifier, cookie: (await home.join(account, invited.code)).cookie };
+  },
+  async expect({ session, device }) {
+    const { expected } = await session.call("pairing.expect", { open: true });
+    assert.ok(expected?.links.app?.includes("/open#1/") && expected.links.app.endsWith(`/${cfg.computer.home_key}`), "the page is given no plain link of the home's");
+    return { device: device.kid };
+  },
+  add: (one) => comesIn(one, false),
+  use: (one) => saysHello(one),
+  follow: (one) => saysHello(one, {
+    async then(channel) {
+      const had = await toldLink(channel, () => true);
+      console.log(JSON.stringify({ follows: one.device.kid }));
+      const link = await toldLink(channel, (now) => now !== had, 5 * 60_000);
+      channel.close();
+      return { link };
+    },
+  }),
+  async remove({ session, device }) {
+    const { removed } = await session.confirmed("pairing.remove", { device: device.kid });
+    assert.equal(removed?.device, device.kid);
+    return { device: device.kid };
+  },
+  told: (one) => isTold(one),
+  back: (one) => comesIn(one, true),
+};
+
+if (!Object.hasOwn(acts, cfg.action)) {
   console.error(`unknown action: ${cfg.action}`);
   process.exit(64);
 }
+const people = cfg.action === "setup" ? {} : accountsIn(cfg.accounts_file);
+const account = people[cfg.who];
+console.log(JSON.stringify(await acts[cfg.action]({
+  account,
+  owner: cfg.owner_cookie && home.session(cfg.owner_cookie, people.alice),
+  session: cfg.cookie && home.session(cfg.cookie, account),
+  device: account && deviceOf(account),
+})));

@@ -174,15 +174,13 @@ func (k *envKeys) newHome(values map[string]string) error {
 	}
 
 	// The tunnel key, minted once for a new .env: its private half and
-	// pre-shared key, which only the link service reads, and its public
-	// half, which names the server's private address.
-	if values[link.KeyVar] == "" && values[link.PublicVar] == "" {
-		key, public, err := link.Mint()
+	// pre-shared key, which only the link service reads.
+	if values[link.KeyVar] == "" {
+		key, err := link.Mint()
 		if err != nil {
 			return fmt.Errorf("generate %s: %w", link.KeyVar, err)
 		}
 		k.set(link.KeyVar, key)
-		k.set(link.PublicVar, public.String())
 	}
 	// The link service's key to CYFR's control channel, which the two
 	// alone read.

@@ -137,7 +137,7 @@ Every catalog entry must explicitly declare the fields that govern admission, ho
 | `turn_card` | Guard policy when invoked on the `turn` plane (`none`, `scoped`, `once_only`): `none` executes directly, `scoped` checks or raises a `Line` that can be allowed for good, and `once_only` raises a `Line` restricted to once (`allow_once` or `deny` only, never `allow_always`, and allowed on Prism's system surface alone) | Required on every operation with the `turn` plane; forbidden without `turn` |
 | `fresh` | Confirmation-table row required for step-up verification | Absent |
 | `refuses` | The reasons of its family's own that it is refused for and that its caller can do something about, a closed set. The generator writes them as a type of Prism's application, which has one table of words with an entry for each (`refusals.ts`) | Absent |
-| `reduces_authority` | When `true`, the operation only removes or restricts authority and stays admitted when storage is depleted; `by_card` is reserved for `system.settle`, where the verdict and card decide; `by_arguments` is reserved for `channel.update`, `vault.update`, and `pairing.settle`, where the arguments decide ([arca.md](arca.md) §4.6) | `false` |
+| `reduces_authority` | When `true`, the operation only removes or restricts authority and stays admitted when storage is depleted; `by_card` is reserved for `system.settle`, where the verdict and card decide; `by_arguments` is reserved for `channel.update` and `vault.update`, where the arguments decide ([arca.md](arca.md) §4.6) | `false` |
 | `effect`, `replay` | Side-effect class (`read`, `write`, `execute`, `destructive`, `external`) and retry behavior (`safe`, `keyed`, `never`) when a response is lost. Operations whose answer returns a one-time secret stored only as a hash (`channel.pair`, `channel.create`, `invitation.create`) use `replay: never`. | None (required) |
 | `recorded` | Whether calls are audit-logged; `false` is allowed only on `read` operations | `true` |
 | `comes_to` | What each answer of a recorded operation says came of the call, which is all its record keeps of the answer ([sanctum.md](sanctum.md) §3.4): `done` is what was asked, `begun` is what goes on or what somebody has still to finish, `asked` is that nothing was done and its person is asked first, `nothing` is that nothing was changed, and `failed` is that whoever did it says that it failed, which does not say that nothing came of it. `{ done_unless: <field> }` names a boolean of the answer that says so itself. It covers every answer and no other | Absent only where `recorded: false` |
@@ -155,7 +155,7 @@ These fields are the **authority fields**: changing any of them runs the fortres
 | `system` | `system.settle`, `system.answers`, `system.forget`, and the stream `system.cards` |
 | `vault` | `vault.intake`, `vault.put`, `vault.authorize` |
 | `share` | `share.create`, `share.audience` |
-| `channel`, `pairing` | Every operation that pairs, creates an external token, or readmits |
+| `channel`, `pairing` | Every operation that pairs or creates an external token |
 | `invitation` | `invitation.create` |
 | `session` | `session.end`, `session.lock`, `session.revoke`, `session.revoke_others`, `session.whose` |
 
@@ -184,7 +184,7 @@ Every operation exposed on the `turn` plane declares `turn_card`:
 | `caller: channel` or `caller: any` on an operation that accepts a sealed secret (found by walking all object properties, array items, `oneOf`/`anyOf`/`allOf`, and `$defs` recursively) | Secrets are entered and sealed only inside a trusted host |
 | Any operation argument carrying an athanor ID | `scope: athanor` always derives the target athanor from the caller |
 | `x-rust` outside the canonical approved path allowlist, any label on a sealed secret, or annotations on `oneOf` wrapper objects | Prevents non-canonical type aliases (such as `prima::id::AthanorId`) or wrapper unwrapping from bypassing semantic checks |
-| `recorded: false` on a non-`read` operation; `reduces_authority` on a `read`; `by_card` anywhere other than `system.settle`; `by_arguments` anywhere other than `channel.update`, `vault.update`, and `pairing.settle` | The combination is semantically invalid |
+| `recorded: false` on a non-`read` operation; `reduces_authority` on a `read`; `by_card` anywhere other than `system.settle`; `by_arguments` anywhere other than `channel.update` and `vault.update` | The combination is semantically invalid |
 | A recorded operation whose `comes_to` leaves out one of its answers, or names one it does not have; `comes_to` on an unrecorded one; a `done_unless` that is no required boolean of its answer; `asked` of any other answer than `asked` | A person is told of each call what came of it, and only its owner knows which answer means that nothing did |
 | `fresh` on a `read`, or on an operation without the `external` plane | Reads need no confirmation, and non-external callers cannot sign one |
 | `fresh` on an operation with the `run` plane | A run cannot sign, and nobody is asked in its place |

@@ -48,7 +48,7 @@ const scenarioKeys = "CYFR_LOCUS_RUNTIME_ROOT=0707070707070707070707070707070707
 
 // scenarioEnv is the .env of the scenarios' home: public at
 // cyfr.example.com.
-const scenarioEnv = "CYFR_BROWSER=domain\nCYFR_HOST=cyfr.example.com\nCYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
+const scenarioEnv = "CYFR_BROWSER=domain\nCYFR_HOST=cyfr.example.com\nCYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PORT=4000\n" + testHomeLine + scenarioKeys
 
 // stackServices are the services the scenarios' stack runs.
 var stackServices = []string{"caddy", "cyfrd", "locus", "locus-guard", "teller"}
@@ -246,7 +246,7 @@ var shellLines = [][]string{{"setup-link", "--yes"}}
 
 // templateKeys are the settings the shipped template assigns empty for a first
 // run to write.
-var templateKeys = []string{instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar, workerRootVar, appArmorEnv}
+var templateKeys = []string{instanceIDVar, link.KeyVar, link.SecretVar, workerRootVar, appArmorEnv}
 
 // homeAnswers is what the real engine's stand-ins answer a call that asks of
 // the home itself, ok false for every other: it is open, and its folders are

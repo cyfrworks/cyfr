@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/link"
 	"gopkg.in/yaml.v3"
 )
 
@@ -759,4 +761,44 @@ func barredText(t *testing.T, env []byte, snapshot string) []byte {
 		t.Fatal(err)
 	}
 	return text
+}
+
+// A restore leaves CYFR's private link as it is now: one that was given up since the
+// snapshot may be in somebody's hands, and the computers that are let in have the
+// one that took its place. A folder of another CYFR's, or of none, takes the
+// snapshot's, and hears that there is one of that CYFR from then on.
+func TestARestoreKeepsTheLinkThatIsThere(t *testing.T) {
+	before, since := "privkey:"+strings.Repeat("1", 64)+",psk:"+strings.Repeat("2", 64), "privkey:"+strings.Repeat("3", 64)+",psk:"+strings.Repeat("4", 64)
+	set := func(env, name, value string) string {
+		return regexp.MustCompile(`(?m)^`+name+`=.*\n`).ReplaceAllString(env, "") + name + "=" + value + "\n"
+	}
+	for name, c := range map[string]struct {
+		here         func(env string) string
+		key          string
+		stays, moved bool
+	}{
+		"as it was": {func(env string) string { return env }, before, false, false},
+		"changed":   {func(env string) string { return set(env, link.KeyVar, since) }, since, true, false},
+		"another CYFR": {func(env string) string {
+			return set(set(env, link.KeyVar, since), access.InstanceVar, "anotheranotheran")
+		}, before, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				s.edit(".env", set(read(t, ".env"), link.KeyVar, before))
+			})
+			r.edit(".env", c.here(string(r.live)))
+			askWith(t, true, strings.NewReader(filepath.Base(r.project)+"\n"))
+			out, err := r.restore(false)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if key := envAssignments(filepath.Join(r.project, ".env"))[link.KeyVar]; key != c.key {
+				t.Errorf("the restore left another tunnel key")
+			}
+			if strings.Contains(out, restoredLinkStays) != c.stays || strings.Contains(out, restoredElsewhere) != c.moved {
+				t.Errorf("the restore said\n%s", out)
+			}
+		})
+	}
 }

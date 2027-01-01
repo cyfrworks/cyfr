@@ -155,7 +155,7 @@ jobs:
           sha256: ${{ needs.web.outputs.sha256 }}
 
       - name: Compile the app
-        run: apps/prism/package/tauri.sh build --bundles app --no-sign -- --locked
+        run: apps/prism/package/tauri.sh build --bundles app --no-sign --config ../package/mac/links.json -- --locked
 
       # A zip, which is what an artifact is, would lose who may run what.
       - name: Set the app in one file, and its digest

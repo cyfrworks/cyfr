@@ -802,7 +802,7 @@ var accessCmd = &cobra.Command{
 
 Typed alone at a terminal, it says how CYFR is reached and whom each way lets through, and asks what the first 'cyfr up' asks: with the CYFR app by a private link, the same and in a browser with Tailscale, at your domain or through your own proxy, or not at all. What you choose is the whole of it, shown before it is made, and Enter changes nothing.
 
-'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off its private link, by which the CYFR app reaches it, prints the link, or gives it a new one. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
+'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate|expect>' turns on or off its private link, by which the CYFR app reaches it, prints the link, gives it a new one, or expects somebody's computer by it. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
 	Example: `  cyfr access
   cyfr access browser tailnet
   cyfr access link show
@@ -815,7 +815,7 @@ Typed alone at a terminal, it says how CYFR is reached and whom each way lets th
 			return err
 		}
 		if resume, _ := cmd.Flags().GetBool("resume"); !resume && !askTerminal() {
-			return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show or rotate sets or prints the link, and cyfr access status shows how CYFR is reached")
+			return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show, rotate or expect sets, prints or renews the link or expects somebody's computer by it, and cyfr access status shows how CYFR is reached")
 		}
 		return nil
 	},

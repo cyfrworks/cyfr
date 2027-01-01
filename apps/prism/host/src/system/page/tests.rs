@@ -49,6 +49,7 @@ fn a_change_of_the_homes() {
         account: None,
         adds: false,
         adding: None,
+        offered: None,
     };
     let written = serde_json::to_value(&page).unwrap();
     assert_eq!(

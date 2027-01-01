@@ -8,7 +8,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"regexp"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -172,7 +173,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := linkScenario(t, "")
 			if c.local {
-				s.edit(".env", "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+testLinkLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+				s.edit(".env", "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+testHomeLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			}
 			terminal := !c.local
 			askTerminal = func() bool { return terminal }
@@ -520,16 +521,15 @@ func TestAccessLinkShow(t *testing.T) {
 }
 
 // `cyfr access link rotate` mints a new tunnel key, as the first run does, and
-// writes both halves to .env under the lock: a new public half, 64
-// lowercase hex, beside the key it is the public half of, after what the
-// change says of itself (rotateSays), this CYFR having booted with someone
-// set up on it. A running CYFR is held
-// before the write and started again after it, which closes the hold, and
-// the new link is printed; a stopped one is left stopped.
+// writes it to .env under the lock, after what the change says of itself
+// (rotateSays). A running CYFR is held before the write. Once the key is kept it
+// tells its devices where its tunnel is about to be, by standard input, and is
+// started again, which closes the hold, and how many were told and the new link
+// are printed; a stopped one is left stopped.
 func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	s := linkScenario(t, "CYFR_LINK_KEY=privkey:"+strings.Repeat("1", 64)+",psk:"+strings.Repeat("2", 64)+"\n")
 	l := serverLink(t)
-	s.answer("rpc.out", linkText(l))
+	s.answer("rpc.out", linkText(l)+toldMarker+`{"told":3,"later":0,"by_hand":1}`+"\n")
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	oldKey := envAssignments(".env")[link.KeyVar]
 	before := read(t, ".env")
@@ -544,21 +544,27 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 		t.Fatalf("cyfr access link rotate: %v\n%s", err, out.String())
 	}
 	env := envAssignments(".env")
-	public := env[link.PublicVar]
-	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(public) || public == testLinkPublic {
-		t.Fatalf("rotate left CYFR_LINK_PUBLIC %q", public)
-	}
-	if _, _, err := link.ParseKey(env[link.KeyVar]); err != nil || env[link.KeyVar] == oldKey {
+	key := env[link.KeyVar]
+	if _, _, err := link.ParseKey(key); err != nil || key == oldKey {
 		t.Errorf("rotate left CYFR_LINK_KEY unread (%v) or unchanged", err)
 	}
-	want := rotateSays + rotateEnds + linkPasted(linkLine, l.String())
+	want := rotateSays + rotateEnds +
+		"3 computers have the new link.\n1 computer was off and has no other way to CYFR: open the new link in the CYFR app there.\n" +
+		linkPasted(linkLine, l.String())
 	if out.String() != want {
 		t.Errorf("rotate printed\n%s\nwant\n%s", out.String(), want)
 	}
+	if to, err := l.Moved(key); err != nil || s.told() != string(to)+"\n" {
+		t.Errorf("the devices were told %q, and the new key's is %q (%v)", s.told(), to, err)
+	}
 	log := s.log()
+	tell := slices.IndexFunc(log, func(line string) bool { return strings.Contains(line, " admin link-moves ") })
 	hold, start := slices.Index(log, "ENGINE hold "+rotateCause), slices.Index(log, "ENGINE start "+rotateCause)
-	if hold < 0 || start < hold {
-		t.Errorf("rotate did not hold the running stack before its start:\n%s", strings.Join(log, "\n"))
+	if hold < 0 || tell < hold || start < tell {
+		t.Errorf("rotate did not hold the running stack, then tell the devices, then start it:\n%s", strings.Join(log, "\n"))
+	}
+	if tell >= 0 && strings.Contains(log[tell], "tc") {
+		t.Errorf("the address is an argument: %s", log[tell])
 	}
 
 	// A stopped CYFR gets the key in .env and no start.
@@ -568,14 +574,144 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	if err := runLink(context.Background(), "rotate", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link rotate: %v", err)
 	}
-	if envAssignments(".env")[link.PublicVar] == public {
-		t.Error("a second rotate kept the public half")
+	if envAssignments(".env")[link.KeyVar] == key {
+		t.Error("a second rotate kept the key")
 	}
 	restarted := slices.ContainsFunc(s.log()[mark:], func(line string) bool {
 		return strings.HasPrefix(line, "ENGINE hold") || strings.HasPrefix(line, "ENGINE start")
 	})
-	if restarted || !strings.Contains(out.String(), "CYFR is not running; `cyfr up` starts it and prints the link.\n") {
+	if restarted || !strings.Contains(out.String(), "CYFR is not running, so no computer was told: open the new link in the CYFR app on every one that comes by it. `cyfr up` starts CYFR and prints the link.\n") {
 		t.Errorf("a rotate of a stopped CYFR ran\n%s\nand printed\n%s", strings.Join(s.log()[mark:], "\n"), out.String())
+	}
+	if holder := s.engine.held(); holder != "" {
+		t.Errorf("the lock is still held, by %s", holder)
+	}
+}
+
+// told is what the scenario's CYFR was told of where its tunnel is about to be.
+func (s *updateScenario) told() string {
+	s.t.Helper()
+	told, err := os.ReadFile(filepath.Join(s.fake, "told"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.t.Fatal(err)
+	}
+	return string(told)
+}
+
+// A rotate whose devices cannot be told is made all the same and says so, since
+// the old key may be in somebody else's hands. One that cannot record its start
+// or keep the key tells them nothing: they would be left with a link that nothing
+// leads to.
+func TestARotateThatTellsNobody(t *testing.T) {
+	running := access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+	for name, answer := range map[string]string{
+		"no link yet": linkMarker + "\n",
+		"no numbers":  linkText(serverLink(t)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := linkScenario(t, "")
+			s.answer("rpc.out", answer)
+			s.engine.status = running
+			var out strings.Builder
+			if err := runLink(t.Context(), "rotate", true, "", &out); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := link.ParseKey(envAssignments(".env")[link.KeyVar]); err != nil || !strings.Contains(out.String(), "No computer could be told the new link (") {
+				t.Errorf("the rotate left the key unread (%v) and printed\n%s", err, out.String())
+			}
+		})
+	}
+	for name, fails := range map[string]func(*testing.T, *updateScenario){
+		"no hold": func(_ *testing.T, s *updateScenario) { s.engine.holdErr = errors.New("no room") },
+		"no key kept": func(t *testing.T, _ *updateScenario) {
+			// What .env is written by has its name taken.
+			if err := os.Chmod(".", 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(".", 0o700) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, l := linkScenario(t, ""), serverLink(t)
+			s.answer("rpc.out", linkText(l)+toldMarker+`{"told":1,"later":0,"by_hand":0}`+"\n")
+			s.engine.status = running
+			before := read(t, ".env")
+			fails(t, s)
+			err := runLink(t.Context(), "rotate", true, "", &strings.Builder{})
+			if err == nil || !strings.Contains(strings.ToLower(err.Error()), "nothing was changed") || read(t, ".env") != before {
+				t.Errorf("the rotate answered %v", err)
+			}
+			if told := s.told(); told != "" {
+				t.Errorf("its devices were told %q", told)
+			}
+		})
+	}
+}
+
+func TestWhatARotateSaysOfTheComputers(t *testing.T) {
+	for want, told := range map[string]linkTold{
+		"No computer is let in yet that would need it.": {},
+		"1 computer has the new link.":                  {Told: 1},
+		"3 computers have the new link.\n2 computers were off and get it when they next come by https://cyfr.example.com.": {Told: 3, Later: 2},
+		"1 computer was off and gets it when it next comes by https://cyfr.example.com.":                                   {Later: 1},
+		"2 computers were off and have no other way to CYFR: open the new link in the CYFR app on each.":                   {ByHand: 2},
+	} {
+		if says := told.says("https://cyfr.example.com"); says != want {
+			t.Errorf("%+v is said as %q, want %q", told, says, want)
+		}
+	}
+}
+
+// `cyfr access link expect` has whoever is named knock for ten minutes and ends
+// on the link; with nobody named it is of the one person there is, and else says
+// who is here. It lets nobody in and says so.
+func TestAccessLinkExpect(t *testing.T) {
+	s, l := linkScenario(t, ""), serverLink(t)
+	expect := func(args ...string) (string, error) {
+		t.Helper()
+		var out strings.Builder
+		if err := accessLinkCmd.Args(accessLinkCmd, append([]string{"expect"}, args...)); err != nil {
+			t.Fatal(err)
+		}
+		err := runLinkExpect(t.Context(), strings.Join(args, ""), &out)
+		return out.String(), err
+	}
+	s.answer("rpc.out", expectMarker+`{"whose":"alice","link":"`+l.String()+`","page":"https://cyfr.run/open#1/4000/tc","until":"2026-12-31T12:10:00Z"}`+"\n")
+	said := "For ten minutes a computer of alice's can ask to be let in by CYFR's private link. Nobody is let in by this: alice does that on that computer, with their passkey. Have them open this there, or add CYFR by it in the app:\nhttps://cyfr.run/open#1/4000/tc\n"
+	if out, err := expect("alice"); err != nil || out != said {
+		t.Errorf("expect alice answered %v and printed\n%s\nwant\n%s", err, out, said)
+	}
+	asked := func() bool {
+		return slices.ContainsFunc(s.log(), func(line string) bool {
+			return strings.Contains(line, " admin expect ") && strings.HasSuffix(line, " --whose alice")
+		})
+	}
+	if !asked() {
+		t.Errorf("CYFR was not asked for alice:\n%s", strings.Join(s.log(), "\n"))
+	}
+	for _, c := range []struct{ here, named, says string }{
+		{`["alice","bob"]`, "", "Say whose computer it is: `cyfr access link expect <name>`. Here are: alice, bob. Nobody is expected."},
+		{`["alice","bob"]`, "carol", "Nobody here is called \"carol\". Say whose computer it is: `cyfr access link expect <name>`. Here are: alice, bob. Nobody is expected."},
+		{`[]`, "", "Nobody is in this CYFR yet, so there is nobody whose computer it could be. `cyfr setup-link` makes the link that sets up its first person."},
+	} {
+		s.answer("rpc.out", expectMarker+`{"here":`+c.here+"}\n")
+		if out, err := expect(c.named); err == nil || err.Error() != c.says || out != "" {
+			t.Errorf("expect %q answered %v and printed %q", c.named, err, out)
+		}
+	}
+	s.answer("rpc.exit", "4")
+	if _, err := expect("alice"); err == nil || !strings.Contains(err.Error(), "Nobody is expected.") {
+		t.Errorf("a CYFR that does not answer: %v", err)
+	}
+	s.edit(".env", scenarioEnv)
+	mark := len(s.log())
+	if _, err := expect("alice"); err == nil || !strings.Contains(err.Error(), "`cyfr access link on` turns it on.") || strings.Contains(strings.Join(s.log()[mark:], "\n"), " admin expect ") {
+		t.Errorf("with the link off: %v", err)
+	}
+	for _, wrong := range [][]string{{"expect", "a", "b"}, {"rotate", "alice"}, {}} {
+		if accessLinkCmd.Args(accessLinkCmd, wrong) == nil {
+			t.Errorf("cyfr access link takes %q", wrong)
+		}
 	}
 	if holder := s.engine.held(); holder != "" {
 		t.Errorf("the lock is still held, by %s", holder)
@@ -606,11 +742,12 @@ func TestAccessStatusSaysTheLink(t *testing.T) {
 
 const (
 	// rotateSays is what a rotate prints before it is made: that the link
-	// changes, that whoever comes by the new one is let in anew, and that no
+	// changes, that whoever is let in stays so and who is told, and that no
 	// address a browser opens changes.
-	rotateSays = "This gives CYFR a new tunnel key, and with it a new link, so every installation that reaches it by its link must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + testPrivate + " on this computer among them.\n"
-	// rotateEnds is what it prints once made, before the new link.
-	rotateEnds = "Done. CYFR's private link is new: give every installation that reaches it by its link the new link.\n"
+	rotateSays = "This gives CYFR a new tunnel key, and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in. Those that are connected are told the new link first; one that is off needs another address of CYFR's, or the new link by hand. The addresses a browser opens CYFR at stay as they are, " + testPrivate + " on this computer among them.\n"
+	// rotateEnds is what it prints once made, before how many were told and the
+	// new link.
+	rotateEnds = "Done. CYFR's private link is new.\n"
 )
 
 // The tunnel key names the link and no address: the one CYFR has on this
@@ -642,7 +779,7 @@ func TestARotateIsOfTheLinkAlone(t *testing.T) {
 			t.Errorf("cyfr access link says %q of itself", wrong)
 		}
 	}
-	for _, says := range []string{"rotate  gives CYFR a new tunnel key", "has to let in again before it opens"} {
+	for _, says := range []string{"rotate  gives CYFR a new tunnel key", "Every computer that is let in stays let in"} {
 		if !strings.Contains(accessLinkCmd.Long, says) {
 			t.Errorf("cyfr access link does not say %q of its rotate", says)
 		}

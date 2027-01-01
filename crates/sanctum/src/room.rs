@@ -12,24 +12,22 @@ use serde_json::value::RawValue;
 use crate::deck::{self, Settlement};
 use crate::gate::{Found, Met};
 use crate::ops::channel::ChannelUpdateArgs;
-use crate::ops::pairing::{PairingSettleArgs, PairingSettleArgsVerdict as Verdict};
 use crate::ops::system::SystemSettleArgs;
 use crate::ops::vault::VaultUpdateArgs;
-use crate::rows::DeviceState;
 use crate::tables::Rows;
-use crate::{Core, channels, devices, handlers};
+use crate::{Core, channels, handlers};
 
 /// Whether a call of `decl` with the arguments `said`, by the caller that
 /// was `found`, only takes authority away. Most operations do or do not by
 /// their declaration. Of those whose arguments decide, a call does where it
 /// says nothing that gives and takes something from what is the caller's
 /// own as it stands: it pauses a chat of theirs that acts or takes back
-/// that one may allow once, refuses a device of theirs that waits, names
-/// nothing but where a credential of theirs may be sent, narrower than it
-/// is, or answers a card of theirs so that nothing is allowed by it: it says
-/// no, or signs for a change that only takes away itself. A call that names what is anyone else's, what never was or what it
-/// would leave as it is takes nothing away, whatever it says: it is counted
-/// and held to the home's room as any other. It is asked once for each
+/// that one may allow once, names nothing but where a credential of theirs may
+/// be sent, narrower than it is, or answers a card of theirs so that nothing is
+/// allowed by it: it says no, or signs for a change that only takes away itself.
+/// A call that names what is anyone else's, what never was or what it would
+/// leave as it is takes nothing away, whatever it says: it is counted and held
+/// to the home's room as any other. It is asked once for each
 /// call, before the call is written down or counted, and whoever answers
 /// the call writes in the lane that answer gives it (`Admitted::lane`).
 pub(crate) fn only_takes_away(
@@ -49,12 +47,6 @@ pub(crate) fn only_takes_away(
         "channel.update" => match serde_json::from_str::<ChannelUpdateArgs>(said) {
             Ok(args) => channels::only_takes_away(rows, found.athanor, &args),
             Err(_) => Ok(false),
-        },
-        "pairing.settle" => match serde_json::from_str::<PairingSettleArgs>(said) {
-            Ok(args) if args.verdict == Verdict::Refuse => {
-                devices::is(rows, found.person, &args.device, DeviceState::Waiting)
-            }
-            Ok(_) | Err(_) => Ok(false),
         },
         "system.settle" => match serde_json::from_str::<SystemSettleArgs>(said) {
             Ok(args) => deck::only_takes_away(core, rows, found, &Settlement::of(&args)),

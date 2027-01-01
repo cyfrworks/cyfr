@@ -213,7 +213,8 @@ fn split(text: &str) -> Option<(&str, &str, &str)> {
         None => authority,
         Some((host, port)) => {
             let number: u16 = port.parse().ok()?;
-            (number.to_string() == port && number != default).then_some(host)?
+            let is_one = number.to_string() == port && number != 0;
+            (is_one && number != default).then_some(host)?
         }
     };
     is_host(host).then_some((scheme, host, rest))

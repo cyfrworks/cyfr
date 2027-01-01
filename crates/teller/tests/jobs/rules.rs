@@ -31,6 +31,22 @@ fn every_job_is_refused_by_the_one_rule_it_breaks() {
         for case in vectors.cases("rules") {
             let job: Job = serde_json::from_value(case["job"].clone()).unwrap();
             jobs.insert(case["job"]["job"].as_str().unwrap());
+            if let Some(key) = case.get("vouched") {
+                let Job::Vouch {
+                    generation, home, ..
+                } = job
+                else {
+                    panic!("{}", case["why"]);
+                };
+                let key = key.as_str().unwrap().to_owned();
+                let first = Job::Vouch {
+                    generation,
+                    home,
+                    key,
+                };
+                let said = rig.ask(first).await;
+                assert!(matches!(said, Answer::Vouched { .. }), "{said:?}");
+            }
             let mut client = rig.connect();
             client.say(job).await;
             // The first word and the last: nothing was begun.
@@ -65,7 +81,7 @@ fn the_jobs_the_rules_are_made_from_are_done() {
         let mut done = Vec::new();
         for case in vectors.cases("frames") {
             let name = case["control"]["job"].as_str().unwrap_or_default();
-            if !["rewrap", "disclose", "mask", "verify"].contains(&name) {
+            if !["rewrap", "disclose", "mask", "verify", "vouch"].contains(&name) {
                 continue;
             }
             let job: Job = serde_json::from_value(case["control"].clone()).unwrap();
@@ -82,12 +98,20 @@ fn the_jobs_the_rules_are_made_from_are_done() {
                 Control::Answer(Answer::Disclosed(_)) => "disclosed",
                 Control::Answer(Answer::Masking) => "masking",
                 Control::Answer(Answer::Verified { valid: true }) => "valid",
+                Control::Answer(Answer::Vouched { .. }) => "vouched",
                 other => panic!("{}: {other:?}", case["why"]),
             });
         }
         assert_eq!(
             done,
-            ["sealed", "disclosed", "disclosed", "masking", "valid"]
+            [
+                "sealed",
+                "disclosed",
+                "disclosed",
+                "masking",
+                "valid",
+                "vouched"
+            ]
         );
     });
 }

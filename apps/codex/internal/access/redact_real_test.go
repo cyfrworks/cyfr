@@ -552,7 +552,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 // said as it is where it is a path, a port or the name Docker shows of the
 // stack (plainSettings), and refused where it is none (refusedSettings, and "a
 // .env that says no project").
-var unplanted = []string{link.PublicVar, HTTPPortVar, HTTPSPortVar, RootsVar, ProjectVar}
+var unplanted = []string{HTTPPortVar, HTTPSPortVar, RootsVar, ProjectVar}
 
 // leastPlanted is how many settings of .env.example a secret is planted in, at
 // the least.
