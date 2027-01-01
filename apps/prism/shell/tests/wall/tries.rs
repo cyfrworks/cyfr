@@ -389,8 +389,7 @@ fn typed_into(app: &AppHandle) {
 }
 
 /// A home is switched from elsewhere, or its page ends, while its person has
-/// the menu open. Or the menu never came, since
-/// another program has the pointer.
+/// the menu open. Or the menu never came, since another program has the pointer.
 #[cfg(target_os = "linux")]
 fn nothing_taken_after_a_menu(app: &AppHandle) {
     let nothing = on_screen(id());
