@@ -435,7 +435,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       const isThere = at === place && height + stood > 0;
       said.scrollTop += from - said.getBoundingClientRect().top - (isThere ? stood : Math.max(stood, 0));
     }
-    const isThrough = ([...shown.keys()].at(-1) ?? 0) >= last && isAtEnd();
+    const isThrough = ([...shown.keys()].at(-1) ?? 0) >= last && left() < 2;
     if (isThrough) reads = undefined;
     notes(isThrough);
   }
@@ -862,6 +862,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Whether its person wrote here since it was opened: what comes from then on is new to them. */
   let wrote = false;
+  /** The last place that was drawn: where the thread is read from its start, what comes up to there is nothing new. */
+  let latest = 0;
   /** What came was not drawn yet. */
   let isDue = false;
   /** Draws all that comes until the screen is drawn next at once: a thread that opens is told of each thing in it by itself. Where no screen is drawn, as in a window behind another, it waits no longer than `UNSEEN_MS`. */
@@ -895,8 +897,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const own = [...now].filter(([place, { item }]) => !shown.has(place) && "said" in item && item.said.mine).length;
     const isSent = sending > 0 && own > 0;
     if (isSent) [sending, wrote] = [Math.max(0, sending - own), true];
-    const [old, newest] = [[...shown.keys()].at(-1) ?? 0, [...now.keys()].at(-1) ?? 0];
-    const came = wrote && follows && own === 0 ? [...now].find(([place, { item }]) => place > old && "said" in item) : undefined;
+    const newest = [...now.keys()].at(-1) ?? 0;
+    const came = wrote && follows && own === 0 ? [...now].filter(([place, { item }]) => place > latest && "said" in item) : [];
+    latest = Math.max(latest, newest);
     for (const [place, held] of shown) {
       if (now.get(place) === held) continue;
       held.element.remove();
@@ -968,9 +971,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Read while it is at its end, a thread stays there, also as the turn notice takes up room. One that was scrolled back stays where it is.
     if (isSent || (follows && (isNew || noticeChanged))) toEnd();
     else takesPlace();
-    // An answer that is longer than there is room for is read from its beginning.
-    if (came && came[1].element.getBoundingClientRect().top < said.getBoundingClientRect().top) {
-      reads = { place: came[0], below: 0, last: newest };
+    // An answer that is longer than there is room for, as it stands last, is read from its beginning. Many that are not, and come at once, are not.
+    const room = (said.lastElementChild?.getBoundingClientRect().bottom ?? 0) - said.getBoundingClientRect().top;
+    const long = came.find(([, { element }]) => element.getBoundingClientRect().height > room);
+    if (long) {
+      reads = { place: long[0], below: 0, last: newest };
       takesPlace();
     }
     tellBelow();

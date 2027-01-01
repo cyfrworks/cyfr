@@ -59,6 +59,8 @@ function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined |
       return "CYFR sends it only to the registry you name. Nobody can read it back. For a publishing key, tick the box below.";
     case "oauth_client":
       return `Everyone on this CYFR connects their accounts at this provider with it. Only an administrator can add one.${at === undefined ? ` ${NO_WAY_BACK}` : at === null ? "" : ` Give the provider this address to send people back to: ${at}/auth/oauth/callback`}`;
+    case "chat":
+      return "CYFR sends it only to the hosts you name. Nobody can read it back.";
     default:
       return seen
         ? "CYFR sends it only to the hosts you name. Reagents and programs you allow on a card can read it, and send it anywhere they can connect to."
@@ -67,7 +69,7 @@ function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined |
 }
 
 /** Said after the one field of where a key goes that nobody can fill in but its person. */
-const REST_STAYS = "For most services, the rest can stay as it is.";
+const REST_STAYS = "For a model provider, the rest can stay as it is.";
 /** What every key begins with that the page of an account service made to publish with. */
 const PUBLISHING = "cyfr_pt_";
 
@@ -194,15 +196,15 @@ export const timed = (at: unknown): string => new Date(Number(at)).toLocaleStrin
 /** That, where an invitation is made or shown whose link leads there. */
 const LEADS_HOME = (): HTMLElement => el("p", { class: "warning" }, LOCAL);
 /** Where the link of an invitation opens that is no address of everybody's. */
-const BY_APP = "It opens in the CYFR app, or says where to get it.";
+const BY_APP = "It opens in the CYFR app, or says where to get the app.";
 const BY_NETWORK = "It opens only for people in this CYFR’s Tailscale network.";
 /** What is said of a home that no way leads to but its own computer. */
 const LOCAL_ALONE = "This CYFR can only be reached from its own computer. Run “cyfr access” to change that.";
 /** What the link for a new computer does, said before it is asked for: for one's own, and for somebody else's. By the private link a new computer may ask to come in only for a while, which the home calls expecting one. */
 const BY_IT = (whose: string) => `For ten minutes, one new computer of ${whose} can ask to be let in with it.`;
-const OWN_LINK = `You get a link to open on the new computer. ${BY_APP} ${BY_IT("yours")} You confirm there with your passkey.`;
+const OWN_LINK = `You get a link to open on the new computer. ${BY_IT("yours")} You confirm there with your passkey.`;
 /** The same, to whoever the home has not told whether it has a private link: no link is promised. */
-const OWN_LINK_MAYBE = `If this CYFR has a private link, you get a link to open on the new computer. ${BY_APP} ${BY_IT("yours")} You confirm there with your passkey.`;
+const OWN_LINK_MAYBE = `If this CYFR has a private link, you get a link to open on the new computer. ${BY_IT("yours")} You confirm there with your passkey.`;
 const THEIR_LINK = `For a member with a new computer and no other device to add it from. You get a link to send them. ${BY_IT("theirs")}`;
 /** How one's own link gets to one's other computer. */
 const TO_YOURSELF = "Send it to yourself, in a message or an email, and open it on the other computer. It lets nobody in without your passkey.";
@@ -814,7 +816,7 @@ export class Forms extends FormDialog {
     const came = await this.does(op, { ...args, open: false }, () => this.open === form);
     if (this.open !== form) return undefined;
     if ("refusal" in came) return void (this.status.textContent = came.refusal.message), came;
-    void this.ask("Cancelled", `${whose === undefined ? "The link for adding a computer of yours was cancelled." : `The link for adding a computer of ${whose} was cancelled.`} If a computer has already asked with it, it still waits to be let in.`, []);
+    void this.ask("Cancelled", `${whose === undefined ? "The link for adding a computer of yours was cancelled." : `The link for adding a computer of ${whose} was cancelled.`} If a computer already asked, it still waits to be let in.`, []);
     return came;
   }
 

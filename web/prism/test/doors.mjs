@@ -111,7 +111,7 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "that it was copied", () => /Copied|Select it and copy it/.test(document.querySelector("dialog.form[open] .status")?.textContent ?? ""));
   await press("Cancel the link");
   await shown("Cancelled");
-  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["The link for adding a computer of yours was cancelled. If a computer has already asked with it, it still waits to be let in."], [{ open: true }, { open: false }]]);
+  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["The link for adding a computer of yours was cancelled. If a computer already asked, it still waits to be let in."], [{ open: true }, { open: false }]]);
   await shoot("4-called-off");
   await press("Close");
   step("Security opens the door for another computer of one's own by the keys alone, shows the link and until when, copies it, and closes the door again");
@@ -155,7 +155,7 @@ await proof(async (keep) => {
   await page.resize(1280, 860);
   await press("Cancel the link");
   await shown("Cancelled");
-  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["The link for adding a computer of @bob (…bob) was cancelled. If a computer has already asked with it, it still waits to be let in."], { account: "bob", open: false }]);
+  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["The link for adding a computer of @bob (…bob) was cancelled. If a computer already asked, it still waits to be let in."], { account: "bob", open: false }]);
   await press("Close");
   step("an administrator opens the door for somebody else's new computer, is told what that does not do, and the link is whole in a narrow window and with large letters");
 

@@ -8262,7 +8262,7 @@ test("each entry is called what it is, each kind is explained once where the pag
   kind.dispatch("change");
   await settle();
   assert.equal(installed.classed("empty")[0]?.textContent, "No tinctures match. A tincture is a page. CYFR can’t open these yet.");
-  assert.match((await shown(entry((await ground({})).ground, "t:local.kanban"))).textContent, /A tincture is a page\. CYFR can’t open these yet\./);
+  assert.match((await shown(entry((await ground({})).ground, "t:local.kanban"))).textContent, /This tincture is a page\. CYFR can’t open it yet\./);
 });
 
 test("the defaults that may be changed are named, and none are offered where there are none", async () => {

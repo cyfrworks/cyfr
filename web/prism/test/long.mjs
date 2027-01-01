@@ -388,6 +388,13 @@ await proof(async (keep) => {
     await page.waitFor(APP, "the reply", (lines) => document.querySelectorAll(".said > li").length === lines, had + 1);
     await sleep(200);
   };
+  const writes = async (words) => {
+    await page.call(APP, () => document.querySelector(".composer textarea").focus());
+    await page.type(words);
+    await page.call(APP, () => document.querySelector(".composer .send").click());
+    await page.waitFor(APP, "what they said", (words) => document.querySelector(".said > li:last-child").textContent.includes(words), words);
+    await sleep(200);
+  };
   /** How far the line that is `back` from the last begins below the edge of the messages. */
   const begins = (back) => Math.round([...document.querySelectorAll(".said > li")].at(-1 - back).getBoundingClientRect().top - document.querySelector(".said").getBoundingClientRect().top);
   await replies("In a word: yes.");
@@ -397,12 +404,43 @@ await proof(async (keep) => {
   assert.deepEqual([(await page.call(APP, end)).at, await page.call(APP, isMore)], [false, true]);
   await replies("And one thing more.");
   assert.ok(Math.abs(await page.call(APP, begins, 1)) <= 2, "what comes then leaves it where it is");
-  await page.call(APP, () => document.querySelector(".composer textarea").focus());
-  await page.type("Thank you");
-  await page.call(APP, () => document.querySelector(".composer .send").click());
-  await page.waitFor(APP, "what they said", () => document.querySelector(".said > li:last-child").textContent.includes("Thank you"));
-  await sleep(200);
+  await writes("Thank you");
   assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
   step("an answer that is longer than there is room for is read from its beginning, and what its person says next brings them to the end");
+
+  // One that is a few pixels too long as well: its first line would be cut off.
+  const PLAN = Array.from({ length: 12 }, (_, nth) => `${nth + 1}. One more thing that I can do for you.`).join("\n");
+  /** How much higher the last line is than there is room for. */
+  const over = () => {
+    const [log, line] = [document.querySelector(".said"), document.querySelector(".said > li:last-child")].map((made) => made.getBoundingClientRect());
+    return Math.round(line.height - (line.bottom - log.top));
+  };
+  await replies(PLAN);
+  await page.resize(1280, 860 + (await page.call(APP, over)) - 24);
+  await sleep(300);
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true }, "what was read already is where it was");
+  await replies(PLAN);
+  assert.ok(Math.abs((await page.call(APP, over)) - 24) <= 2 || Math.abs(await page.call(APP, begins, 0)) <= 2, `${await page.call(APP, over)} px too high`);
+  assert.ok(Math.abs(await page.call(APP, begins, 0)) <= 2, `it begins ${await page.call(APP, begins, 0)} px below the edge`);
+  await page.resize(1280, 860);
+
+  // ── a thread where others write most ────────────────────────
+  const OTHERS = "sth_01a09fee-045b-770b-b745-a62792bb8798";
+  home.shares({ thread: OTHERS, title: "Move" });
+  const others = (nth) => home.say({ message: { id: `msg_move_${nth}`, at: from + nth * 60_000, author: nth % 60 === 0 ? { person: ME } : { aqua: ME }, body: BODIES[nth % BODIES.length] } }, OTHERS);
+  for (let nth = 0; nth < LINES; nth++) others(nth);
+  await page.waitFor(APP, "that thread", () => [...document.querySelectorAll(".thread-link")].some((made) => made.textContent.includes("Move")));
+  await page.call(APP, () => [...document.querySelectorAll(".thread-link")].find((made) => made.textContent.includes("Move")).click());
+  await page.waitFor(APP, "all of it", (lines) => document.querySelectorAll(".said > li").length === lines, LINES);
+  await writes("I have the keys.");
+  for (let nth = 0; nth < 6; nth++) {
+    await anew();
+    assert.deepEqual(await page.call(APP, end), { at: true, seen: true }, `read from its start, ${nth + 1}`);
+  }
+  for (let nth = LINES; nth < LINES + 40; nth++) others(nth);
+  await page.waitFor(APP, "what came at once", (lines) => document.querySelectorAll(".said > li").length === lines, LINES + 41);
+  await sleep(200);
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true }, "many short ones at once");
+  step("whoever wrote in a thread and is at its end stays there, also where it is read from its start and as others write much at once");
   console.log(`\n${passed} steps passed in ${ENGINE}`);
 });

@@ -262,7 +262,7 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     let [told] = &home.news(&me).await[..] else {
         panic!("she is told of it")
     };
-    assert_eq!(told.title, "A device of yours was let in with your passkey");
+    assert_eq!(told.title, "A device was let in with your passkey");
     assert_eq!(told.verdicts, [Verdict::Dismiss]);
     // It names the device as she knows it, which is what she may remove.
     let named = |card: &Card| card.device.clone().map(|it| (it.key, it.name));

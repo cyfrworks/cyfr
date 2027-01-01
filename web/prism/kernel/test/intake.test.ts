@@ -1104,7 +1104,7 @@ test("the form says what becomes of each kind, and of a key as its person marks 
   seen.checked = true;
   field("Reagents and programs").dispatch("change");
   assert.equal(says(), "CYFR sends it only to the hosts you name. Reagents and programs you allow on a card can read it, and send it anywhere they can connect to.");
-  assert.equal((choose("chat"), says()), kept);
+  assert.equal((choose("chat"), says()), "CYFR sends it only to the hosts you name. Nobody can read it back.");
   // The tick is made from the methods, whoever wrote them: taken out of them by hand, it is gone.
   choose("registry");
   const [tick, sent] = [field("It is a publishing key") as Json, field("Request methods")];

@@ -21,7 +21,7 @@ export function devices(ground: Ground, page: Page): void {
   const list = page.list(
     async (after) => {
       const { listed } = await kernel.call("session.list", after ? { after } : {});
-      // That of a device is renewed for as long as the device is let in: when this one would be over says nothing to anybody.
+      // That of a device is renewed for as long as the app is open there: when this one would be over says nothing to anybody.
       const rows = listed.sessions.map(({ address, here, opened_at, expires_at, device }) =>
         row(isByLink(address) ? "By the private link" : address, el("div", { class: "setting-meta" }, here && pill("Here"), [`Signed in ${when(opened_at)}`, device === undefined && `Expires ${when(expires_at)}`].filter(Boolean).join(" · "))),
       );

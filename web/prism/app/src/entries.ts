@@ -446,7 +446,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     news.replaceChildren();
     unbuilt.hidden = false;
     if (isUnbuilt) unbuilt.replaceChildren(part("Not built yet", el("p", { class: "quiet" }, "Build it under Source, then choose the version to use it.")));
-    const parts: HTMLElement[] = [news, ...(isTincture(entry) ? [el("p", { class: "quiet" }, PAGES)] : []), ...(isUnbuilt ? [unbuilt] : [
+    const parts: HTMLElement[] = [news, ...(isTincture(entry) ? [el("p", { class: "quiet" }, "This tincture is a page. CYFR can’t open it yet.")] : []), ...(isUnbuilt ? [unbuilt] : [
       part(
         "Version in use",
         facts({ version: active ?? "—", newer: offered, follows: follows && FOLLOWS[follows], where_from: origin && CAME[origin] }),
