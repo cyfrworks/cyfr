@@ -274,6 +274,14 @@ export async function run(doc, env) {
     only(doc, "make")
   }
 
+  // The page that asks for a passkey is told whose, where the account has one
+  // alone. Of several nobody knows which is here, and the browser shows them all.
+  $(doc, "have-link").addEventListener("click", () => {
+    const memory = remembered(env.storage)
+    const passkeys = recovery.state.keys.filter(({kind}) => kind === "passkey")
+    if (memory.account() === null && passkeys.length === 1) memory.keep({identifier: recovery.identifier, key: passkeys[0]})
+  })
+
   const go = $(doc, "continue")
   const goOn = () =>
     attempt(doc, go, "return-error", () =>

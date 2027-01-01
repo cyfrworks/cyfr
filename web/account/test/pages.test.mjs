@@ -2427,21 +2427,31 @@ describe("the way back after a loss", () => {
     }
   })
 
-  test("by the code of somebody else than this browser remembers, the way back asks for any passkey, and by that one's own for theirs", async () => {
+  test("the way back asks for the passkey of whoever's code was typed, and never for that of who was here before", async () => {
     const net = world({policy: null})
     const alice = await accountWithPasskey(net)
     const bob = await accountWithPasskey(net, "bob")
-    for (const [{code}, offers] of [[alice, ["who", "other-way"]], [bob, ["new-way"]]]) {
+    const own = [identity.keys.passkey_1.credential_id]
+    for (const [who, kept, name, several] of [[alice, alice, "alice"], [bob, alice, "bob"], [bob, null, "bob"], [bob, alice, null, true]]) {
+      if (several) await (await Recovery.open({...bob.env, passkeys: await holdingAndMaking(bob.identifier)}, await here(bob.env), bob.code)).addPasskey()
       const storage = memoryStorage()
-      remembered(storage).keep({identifier: alice.identifier, key: identity.keys.passkey_1})
-      const env = {...alice.env, storage}
+      if (kept) remembered(storage).keep({identifier: kept.identifier, key: identity.keys.passkey_1})
+      const env = {...who.env, storage}
       const doc = documentFor("recover")
       await recoveryRun(doc, {...env, location: {hash: `#device=${asks(identity.keys.device_1)}`}})
-      doc.getElementById("code-input").value = code
+      doc.getElementById("code-input").value = who.code
       await doc.getElementById("enter-code").click()
+      assert.equal(remembered(storage).account()?.identifier, kept === who ? who.identifier : undefined, "nobody else is remembered from the code on, pressed or not")
+      doc.getElementById("have-link").click()
       const back = documentFor("device")
-      await deviceRun(back, {...env, location: {hash: doc.getElementById("have-link").href.replace("device", "")}})
-      assert.deepEqual(["who", "other-way", "new-way"].filter((id) => !back.getElementById(id).hidden), offers)
+      const at = (id) => back.getElementById(id)
+      const went = []
+      const before = who.passkey.calls.length
+      await deviceRun(back, {...env, location: {hash: doc.getElementById("have-link").href.replace("device", "")}, navigate: (to) => went.push(to)})
+      assert.deepEqual([at("who").hidden, at("who").hidden ? null : at("who-name").textContent.split(" ")[0]], [name === null, name && `@${name}`])
+      await at("use-passkey").click()
+      assert.deepEqual(who.passkey.calls.slice(before).map(({assert: {allow}}) => allow?.map(b64)), name ? [own] : [undefined, own])
+      assert.equal(parseFragment(went[0].split("signed=")[1]).account, who.identifier)
     }
   })
 
