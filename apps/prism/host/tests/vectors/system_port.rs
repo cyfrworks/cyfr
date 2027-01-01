@@ -14,6 +14,7 @@ use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _, PresenceError};
 use prism_host::lock::{DeviceState, Keys};
 use prism_host::outside::{Clock as _, Steady};
+use prism_host::signin::{How, Taken};
 use prism_host::sync::State;
 use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
@@ -105,6 +106,7 @@ fn note(json: &Json) -> Note {
         "waits" => Note::Waits {
             says: says(),
             code: code(),
+            new_key: of.get("new_key").is_some(),
             passkey: of.get("passkey").map(passkey),
         },
         "later" => Note::Later { says: says() },
@@ -116,6 +118,7 @@ fn note(json: &Json) -> Note {
             code: code(),
         },
         "unreached" => Note::Unreached {},
+        "unplaced" => Note::Unplaced {},
         "unrelayed" => Note::Unrelayed {},
         "not_this_time" => Note::NotThisTime {},
         "ended" => Note::Ended { code: code() },
@@ -182,6 +185,13 @@ fn page_of(json: &Json) -> Page {
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start {
                 accounts: string(&json["accounts"]),
+                taken: json.get("taken").map(|it| {
+                    let all = [How::Replaced, How::Removed];
+                    let how = all.into_iter().find(|how| how.name() == text(&it["how"]));
+                    let how = how.expect("a key comes off so");
+                    let at = spelled(&it["at"]);
+                    Taken { how, at }.into()
+                }),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },

@@ -19,14 +19,17 @@ export type Showing = { token: string; seq: number; home: HomeFace | null; rests
 /** What came of it that a person was to let this device in by their passkey: their account's page is open for that, the system opened no browser, they did not in time, they used a passkey of another account, or the home did not take what they signed and says why. */
 export type Passkey = { opened: object } | { no_browser: object } | { over: object } | { other_account: object } | { refused: { says: string } };
 
-/** What there is to say of a home beside how it is connected: by its name, with the home's own words where it has any, and with the code of this device's key where its person finds the device by it there. */
-export type Note = { waits: { says: string; code: string; passkey?: Passkey } } | { refused: { says: string; code: string } } | { ended: { code: string } } | { [name in "later" | "elsewhere"]?: { says: string } } | { [name in "unreached" | "unrelayed" | "not_this_time" | "untrusted" | "another" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
+/** What there is to say of a home beside how it is connected: by its name, with the home's own words where it has any, and with the code of this device's key where its person finds the device by it there. `new_key` where the home knew this device by another before, and `unplaced` where nobody answers by its link, which may be for not knowing it. */
+export type Note = { waits: { says: string; code: string; new_key?: true; passkey?: Passkey } } | { refused: { says: string; code: string } } | { ended: { code: string } } | { [name in "later" | "elsewhere"]?: { says: string } } | { [name in "unreached" | "unplaced" | "unrelayed" | "not_this_time" | "untrusted" | "another" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
 /** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. `home` names it in this app, and `origin` is where it is shown to be. `by_link` where it has no address but the name that its private link gives it, which no browser has the way of. */
 export type HomeRow = { home: string; name: string; origin: string; by_link?: true; state?: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
 /** What holds up the sign-in of whoever has done their part: the account's log cannot be read, or does not list this computer yet though its entry was sent. */
 export type Holdup = "unread" | "untaken";
+
+/** How an account came to list this computer no more: its recovery code replaced every key it had, or this one was taken off it. `at` is in milliseconds since 1970. */
+export type Taken = { how: "replaced" | "removed"; at: number };
 
 /** Why a sign-in ended without one. */
 export type Failure = "not_answered" | "expired" | "not_listed" | "held_up" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
@@ -69,8 +72,8 @@ export type HostPage =
   | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
   /** `offered` is a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person. `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `invited` where an invitation goes with what was given. */
   | { page: "homes"; homes: HomeRow[]; account?: AccountFace; adds?: true; adding?: { home?: string; name?: string; by_link?: true; invited?: true; note?: Note }; offered?: string }
-  /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
-  | { page: "sign_in"; step: "start"; accounts: string; account?: AccountFace; others?: true }
+  /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. `taken` is how that account came to list this computer no more, `at` which time. */
+  | { page: "sign_in"; step: "start"; accounts: string; taken?: Taken; account?: AccountFace; others?: true }
   | { page: "sign_in"; step: "waiting"; accounts: string }
   | { page: "sign_in"; step: "signing_in"; accounts: string; waits?: Holdup }
   | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace; others?: true };

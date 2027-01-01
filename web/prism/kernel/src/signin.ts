@@ -10,7 +10,7 @@ import { el } from "./dom.ts";
 import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
-import type { AccountFace, Failure, FromSurface, Holdup, HostPage, Submission } from "./wire/surface.ts";
+import type { AccountFace, Failure, FromSurface, Holdup, HostPage, Submission, Taken } from "./wire/surface.ts";
 import { moving, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
@@ -51,6 +51,19 @@ const HELD: Record<Holdup, (accounts: string) => { says: string; more: string }>
 };
 /** What the first window says to whoever has no account: it is got where one signs in. */
 const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
+/** How the account came to list this computer no more, by the title of the page that asks its person to sign in again. */
+const TAKEN: Record<Taken["how"], string> = {
+  replaced: "Your account’s keys were replaced",
+  removed: "This computer was taken off your account",
+};
+/** What whoever replaces everything on an account has by that, which is all of it: nobody but who runs a CYFR can end it there. */
+const NOT_YOU = "Was that not you? Then somebody else has your account. Tell whoever runs your CYFR to remove you there.";
+/** When something was, as a sentence goes on with it: the year where it was another. */
+const when = (at: number): string => {
+  const day = new Date(at);
+  const year = day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" as const };
+  return `on ${day.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...year })} at ${day.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+};
 /** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
 const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
 
@@ -78,6 +91,11 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   };
   switch (page.step) {
     case "start":
+      if (page.taken) {
+        const { how, at } = page.taken;
+        const warns = how === "replaced" ? [el("p", {}, NOT_YOU)] : [];
+        return void form.ask("Sign in again", `${TAKEN[how]} ${when(at)}. Sign in again on this computer.`, [...warns, ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+      }
       return void form.ask("Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? held(page) : [el("p", {}, NEWCOMER), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
     case "failed":
       return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });

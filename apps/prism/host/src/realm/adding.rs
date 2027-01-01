@@ -45,7 +45,7 @@ use prima::link::{PeerKey, PlainLink, is_private_host};
 use prima::net::is_this_computer;
 use prima::words::titled;
 
-use super::{Act, Enrolled, Homes, Unenrolled};
+use super::{Act, Enrolled, Homes, Silence, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
 use crate::channel::{Door, Known};
@@ -427,7 +427,7 @@ impl Homes {
         }
         if let Some(at) = self.at(&home) {
             let enrolled = &mut self.homes[at];
-            enrolled.unanswered = None;
+            enrolled.silence = None;
             enrolled.brought_by = way.clone().filter(|_| admission.is_some());
             match way {
                 Some(way) => enrolled.routes.begins_by(way),
@@ -599,11 +599,11 @@ impl Homes {
                 };
                 let key = self.key();
                 let mut kept = self.kept.homes_of(&account);
-                let kept = kept.find(|it| it.home == *home);
+                let new_key = kept.any(|it| it.home == *home && it.had_another_key(key));
                 let note = Note::Waits {
                     says,
                     code,
-                    new_key: kept.is_some_and(|it| it.had_another_key(key)),
+                    new_key,
                     passkey,
                 };
                 (self.homes[at].note, self.homes[at].silence) = (Some(note.clone()), None);

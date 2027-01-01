@@ -64,6 +64,9 @@ const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or th
 const USED_UP = "An invitation works once. Ask for a new link, or whether that CYFR is running.";
 const NOT_BY_LINK = "It may not be running, or may let no new computers in by its link right now.";
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
+/** Of one that only its link leads to, and that has not let this computer in by its key: what it may be, and who can help. */
+const NO_PLACE = "Nothing answered by the private link. That CYFR may not be running, or it doesn’t know this computer. Get a link for it on another computer of yours that is let in, or from an administrator there.";
+const NEW_KEY = "This computer has a new key. Confirm with your passkey, on this device, to let it in.";
 const NOT_IN = "It answered, but this computer did not get in this time.";
 /** What stands there shows by no key that it is the CYFR that is meant. A computer whose date is days off takes the right one for it too. */
 const NOT_ITS_KEY = "It didn’t show this CYFR’s key. If this computer’s date is wrong, put that right. If the CYFR was set up anew, remove it here and add it again.";
@@ -83,13 +86,13 @@ function noted(note: Note): [is: string, says: string | undefined, code: string 
 
 /** What came of it that the person of a CYFR that waits was to let this computer in by their passkey: one sentence, which is `waiting` before they pressed, and what stands under Details. The CYFR's own words are why it waits, or why it did not take what was signed. */
 function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
-  const { says: why, passkey } = "waits" in note ? note.waits : { says: undefined, passkey: undefined };
+  const { says: why, new_key: newKey, passkey } = "waits" in note ? note.waits : { says: undefined, new_key: undefined, passkey: undefined };
   if (passkey && "opened" in passkey) return { says: "Confirm in your browser. It opens here by itself." };
   if (passkey && "no_browser" in passkey) return { says: NO_BROWSER };
   if (passkey && "over" in passkey) return { says: "That took too long. Try again." };
   if (passkey && "other_account" in passkey) return { says: "That passkey is for another account. Use one of the account you’re signed in to here." };
   if (passkey && "refused" in passkey) return { says: "It wasn’t confirmed. Try again.", more: own(passkey.refused.says) };
-  return { says: waiting, more: own(why) };
+  return { says: newKey ? NEW_KEY : waiting, more: own(why) };
 }
 
 /** What is `said`, with the `code` its person finds this computer by, where there is one. */
@@ -102,6 +105,7 @@ function ofRow(note: Note, byLink?: true): Said | undefined {
     waits: { ...passkeyOf(note, "Waiting for you to let this computer in."), does: ["confirm"] },
     later: { says: "Can’t let you in right now.", tries: true, more: own(says) },
     unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING, away: true },
+    unplaced: { says: "Couldn’t connect. It may not know this computer.", tries: true, more: NO_PLACE },
     unrelayed: { says: "Couldn’t connect.", tries: true, more: NO_RELAY, away: true },
     not_this_time: { says: "Couldn’t get in.", tries: true, more: NOT_IN, away: true },
     untrusted: { says: "Certificate not trusted. Nothing is sent there.", tries: true },
@@ -145,6 +149,7 @@ function ofLinked(note: Note, invited?: true): Said | undefined {
   const adding: Record<string, Said> = {
     later: { says: "That CYFR can’t let you in right now.", tries: true, more: own(says) },
     unreached: invited ? { says: "Couldn’t connect. The invitation may have been used.", tries: true, more: USED_UP } : { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
+    unplaced: { says: "Couldn’t connect. That CYFR may not know this computer.", tries: true, more: NO_PLACE },
     unrelayed: { says: "Couldn’t connect to that CYFR.", tries: true, more: NO_RELAY },
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
     elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
