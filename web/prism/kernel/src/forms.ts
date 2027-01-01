@@ -203,6 +203,8 @@ const OWN_LINK = `You get a link to open in the CYFR app on the new computer. ${
 const OWN_LINK_MAYBE = `Where this CYFR has a private link, you get it here, to open in the CYFR app on the new computer. ${BY_IT("yours")} You confirm it there with your passkey.`;
 const THEIR_LINK = `When someone who is let in here has a new computer, and no other one left to add it from, you do it for them. You get a link to send them. ${BY_IT("theirs")}`;
 /** What that does not do, said before and with the link. */
+/** How one's own link gets to one's other computer. */
+const TO_YOURSELF = "Send it to yourself, in a message or an e-mail, and open it on the other computer within ten minutes. It lets nobody in without your passkey.";
 const LETS_NOBODY_IN = "It lets nobody in by itself: they confirm with their own passkey on the new computer. While it works, their Security page says that an administrator made it.";
 /** What the forms have of the page they are in. */
 export interface Host {
@@ -769,13 +771,29 @@ export class Forms extends FormDialog {
     const stands = el("p", {}, `A new computer of ${whose ?? "yours"} can ask to come in by this link ${until}, or until one has come.`);
     const row = el("div", { class: "row" }, stands, closes);
     void (whose === undefined
-      ? this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [row, "You confirm it there with your passkey."])
+      ? this.#comes(this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [TO_YOURSELF, row]))
       : this.#link("Send them this link", "They open it in the CYFR app on their new computer.", app, [row, LETS_NOBODY_IN]));
     // The page has the time: once that is up it says so by itself, and there is nothing left to call off.
     if (ends !== undefined) this.#lasts(ends, () => {
       stands.textContent = "The time you allowed for this is up.";
       closes.hidden = true;
     });
+  }
+
+  /** Says in the place of the page that was `shown` that a computer of its person's came in, by its name, for as long as that page stands. Of somebody else's computers nobody is told. */
+  #comes(shown: Promise<Filled>): void {
+    const form = this.open;
+    const readIn = async () => (await readList(this.home, "session.list", "listed", "device", "devices"))?.filter(({ state }) => state === "admitted");
+    const before = readIn();
+    const following = this.home.follows("session.changes", {
+      heard: async () => {
+        const [were, are] = await Promise.all([before, readIn()]);
+        const come = were && are?.find(({ device }) => !were.some((one) => one.device === device));
+        if (come && this.open === form) void this.ask(`${quoted(String(come.name))} is in.`, "", [], undefined, { closes: "Done", callsOff: false });
+      },
+      lost() {},
+    });
+    void shown.finally(() => following.end());
   }
 
   /**
