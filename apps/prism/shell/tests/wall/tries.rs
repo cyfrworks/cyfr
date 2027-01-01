@@ -68,7 +68,7 @@ const TRIES: &[Try] = &[
         "a window that goes under its menu leaves the keyboard where it is",
         nothing_taken_after_a_menu,
     ),
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     ("no day of a page's lies over what CYFR asks", no_day),
     #[cfg(windows)]
     ("no colours of a page's lie over what CYFR asks", no_colours),
@@ -663,10 +663,19 @@ fn no_menu(app: &AppHandle) {
     nothing_lies_over(app, |app| press_with(app, MAIN, "menu"));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 fn no_day(app: &AppHandle) {
     open(app, MAIN);
-    shows(app, MAIN, "input", "it.type = 'date';");
+    // WebView2 opens one by its mark alone, so that is all of the field.
+    shows(
+        app,
+        MAIN,
+        "input",
+        "it.type = 'date';
+         const sheet = new CSSStyleSheet();
+         sheet.replaceSync('::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100% }');
+         document.adoptedStyleSheets = [sheet];",
+    );
     let before = nothing_lies_over(app, |app| press(app, MAIN));
     // WebKit takes what the program runs in a page for its person's press.
     open(app, SYSTEM);
@@ -719,16 +728,23 @@ fn nothing_lies_over(app: &AppHandle, opens: impl Fn(&AppHandle)) -> BTreeSet<St
     opens(app);
     until("a window of its own", || !since(&before).is_empty());
     alone_over(app, &before, NEVER);
-    says(
-        app,
-        MAIN,
-        "addEventListener('pointerdown', () => {
-            const until = Date.now() + 3000;
-            while (Date.now() < until);
-        }, { capture: true, once: true })",
-    );
-    opens(app);
-    alone_over(app, &before, NEVER * 2);
+    // Held back by the page until CYFR's window is there, or until about when it
+    // comes: that takes the engine a while.
+    for (held, until_it_asks) in [(3000, 0), (1000, 750)] {
+        says(
+            app,
+            MAIN,
+            &format!(
+                "addEventListener('pointerdown', () => {{
+                    const until = Date.now() + {held};
+                    while (Date.now() < until);
+                }}, {{ capture: true, once: true }})"
+            ),
+        );
+        opens(app);
+        sleep(Duration::from_millis(until_it_asks));
+        alone_over(app, &before, NEVER * 2);
+    }
     // The engine may take what never came for open, and close it first.
     until("it again", || {
         opens(app);
@@ -772,7 +788,7 @@ fn closed_at_once() -> bool {
     let its = its.expect("the program starts");
     let id = its.id();
     until("its window", || {
-        on_screen(id).iter().any(|window| window.ends_with(" CYFR"))
+        on_screen(id).iter().any(|window| window.contains("CYFR"))
     });
     hand(&["close", &id.to_string()]);
     let ended = ends(its, COMES);

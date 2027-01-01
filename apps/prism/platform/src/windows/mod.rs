@@ -31,7 +31,7 @@ pub use front::front;
 pub(crate) use later::calls_back;
 pub use presses::presses;
 pub use publish::{NO_LINKS, move_new};
-pub use refuse::refuse;
+pub use refuse::{hold, refuse};
 pub use tie::ends_with_this;
 pub use zone::came_from_elsewhere;
 
