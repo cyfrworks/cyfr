@@ -404,8 +404,12 @@ impl Homes {
         if let Some(page) = self.switcher_page() {
             self.close_page(page, FormEnd::Closed, now, &mut acts);
         }
+        // They are called once for all of it, and for that.
+        let mut goes = acts.split_off(before_any_window);
+        goes.retain(|act| !matches!(act, Act::Calls(_)));
         self.called = Some(Calls::SignedOut);
-        acts.insert(before_any_window, Act::Calls(self.called));
+        acts.push(Act::Calls(self.called));
+        acts.append(&mut goes);
         acts
     }
 }

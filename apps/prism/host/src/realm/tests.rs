@@ -641,16 +641,60 @@ fn a_person_is_called_for_each_card_that_comes_to_ask_and_for_none_twice() {
     };
     app.card("alice", &over(1));
     assert_eq!(called(&mut app), []);
-    app.card("bob", &over(2));
-    assert_eq!(called(&mut app), [None]);
     // That the one they had before them is over is said on a page of its
-    // own. The next card is another again, and they answer it.
+    // own, which waits for no answer.
+    app.card("bob", &over(2));
+    assert_eq!(called(&mut app), [Some(Calls::Word)]);
+    // The next card is another again, and they answer it.
     app.card("bob", &line(4));
     assert_eq!(called(&mut app), [another]);
     app.closes();
     assert_eq!(called(&mut app), []);
     app.verdict("allow_once");
     app.answers("bob", "system.settle", &json!({"ok": {}}));
+    assert_eq!(called(&mut app), [None]);
+}
+
+#[test]
+fn a_person_is_called_for_a_page_that_comes_by_itself_while_no_card_asks() {
+    let mut app = App::live();
+    let called = |app: &mut App| std::mem::take(&mut app.called);
+    let word = Some(Calls::Word);
+    // Their device was removed from the home, and the list says so.
+    let (home, now) = (origin("alice"), app.now());
+    let socket = app.homes.homes[app.homes.at(&home).unwrap()].socket(Line::Device);
+    let why = Closed {
+        code: Close::StandingEnded.code(),
+        reason: String::new(),
+    };
+    let acts = app.homes.closed(&home, socket, Some(&why), now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(called(&mut app), [word]);
+    let says = |app: &mut App| {
+        let acts = app.homes.says(Notice::NotFinished, now);
+        app.done(acts);
+    };
+    says(&mut app);
+    assert_eq!(called(&mut app), [word], "another behind it");
+    // While a card asks for an answer, that is what they are called for.
+    app.card("bob", &line(1));
+    says(&mut app);
+    assert_eq!(called(&mut app), [Some(Calls::Card)]);
+    for _ in 0..3 {
+        app.closes();
+    }
+    assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
+    says(&mut app);
+    assert_eq!(called(&mut app), []);
+    app.verdict("allow_once");
+    app.answers("bob", "system.settle", &json!({"ok": {}}));
+    assert_eq!(
+        called(&mut app),
+        [word],
+        "what came behind the card is there"
+    );
+    app.closes();
     assert_eq!(called(&mut app), [None]);
 }
 
@@ -2577,7 +2621,11 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
         assert!(
             matches!(
                 last[..],
-                [Act::Unmade { webview: MAIN }, Act::CreateSystem { .. }]
+                [
+                    Act::Unmade { webview: MAIN },
+                    Act::Calls(Some(Calls::Word)),
+                    Act::CreateSystem { .. }
+                ]
             ),
             "{last:?}"
         );

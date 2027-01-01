@@ -6,7 +6,7 @@
 //!
 //! It is the desktop's own notification, one at a time: the last is taken
 //! back before the next is given, so that each is told of anew, and it goes as
-//! they come, or as nothing waits any more. It says that something is there,
+//! they come, or as what it says is so no more. It says that something is there,
 //! and never whose or what: others may see that screen. A press on it is the
 //! desktop's, which hands over a token of it (`crate::press`).
 
@@ -43,6 +43,7 @@ static IS_THERE: AtomicBool = AtomicBool::new(false);
 const fn says(what: Calls) -> &'static str {
     match what {
         Calls::Card => "Something is waiting for your answer.",
+        Calls::Word => "CYFR has something to tell you.",
         Calls::SignedOut => "You were signed out.",
     }
 }
@@ -182,6 +183,7 @@ mod tests {
     fn a_notification_says_that_something_is_there_and_no_more() {
         for (what, text) in [
             (Calls::Card, "Something is waiting for your answer."),
+            (Calls::Word, "CYFR has something to tell you."),
             (Calls::SignedOut, "You were signed out."),
         ] {
             let of = notification(what);

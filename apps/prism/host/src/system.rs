@@ -569,9 +569,12 @@ impl Surface {
         shown.chain(&self.waiting).filter(asks).count()
     }
 
-    /// Whether anything asks of them, or has something to say.
-    pub(crate) fn is_asking(&self) -> bool {
-        self.asks().is_some()
+    /// The same of what is no card. That something is at work keeps nobody
+    /// waiting.
+    pub(crate) fn pages(&self) -> usize {
+        let shown = self.shown.iter().map(|it| &it.item);
+        let asks = |item: &&Item| item.card().is_none() && !item.is_at_work();
+        shown.chain(&self.waiting).filter(asks).count()
     }
 
     /// Whether it is a card that cannot be presented now: it was set aside,
