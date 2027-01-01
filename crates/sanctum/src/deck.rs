@@ -1447,6 +1447,10 @@ fn is_confirmed(
     called.extend(lent);
     let given_back = standings::given_back(core, tx, &change.basis, decl, asked);
     let (named, needs) = given_back.map_err(|why| why.at(Stage::Fresh))?;
+    let first: Vec<_> = crate::devices::code(decl, asked)
+        .into_iter()
+        .chain(named)
+        .collect();
     also.extend(needs);
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + WAITS_MS;
@@ -1454,7 +1458,7 @@ fn is_confirmed(
         let asked = Content {
             args: asked,
             called: &called,
-            first: named.iter().chain(&defining.said).cloned().collect(),
+            first: first.iter().chain(&defining.said).cloned().collect(),
             also,
         };
         let preview = preview(home.clone(), athanor.name.clone(), decl, asked);

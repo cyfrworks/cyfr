@@ -4,13 +4,14 @@
 //! What a person meets who adds a home, is let in or is not, and comes back.
 
 use prima::device::login::Unnamed;
+use prima::device::shown_code;
 use prima::identity::Identifier;
 use prima::identity::grammar::Address;
 
 use super::*;
 use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
-use crate::signin::{Attempt, Called, shown_code};
+use crate::signin::{Attempt, Called};
 use crate::testkit::{Lets, note_of};
 
 const CAROL: &str = "https://carol.example";

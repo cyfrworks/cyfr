@@ -709,6 +709,33 @@ async fn a_removal_says_which_browsers_stay_signed_in() {
     assert_eq!(fact_of(&home, &alone, card, "Stays signed in").await, None);
 }
 
+/// The card that removes a device, or lets one back in, begins with the code by
+/// which its person has just compared it, and has the whole key under that.
+#[tokio::test]
+async fn a_card_of_a_device_begins_with_its_code() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    let says = async |card: CardId| {
+        let facts = home.card(&it.browser, card).await.facts;
+        answer(home.says(&it.browser, card, "cancel").await);
+        let at = facts.iter().position(|it| it.label == "Code").unwrap();
+        let of = |nth: usize| (facts[nth].label.clone(), facts[nth].value.clone());
+        assert!(facts[..at].iter().all(|it| it.label == "In"), "{facts:?}");
+        [of(at), of(at + 1)]
+    };
+    let kid = it.stolen.device_kid();
+    let named = |label: &str, value: String| (label.to_owned(), value);
+    let expected = [
+        named("Code", prima::device::shown_code(&kid)),
+        named("Device", kid.to_string()),
+    ];
+    let card = asked(home.asks_removal(&it.browser, raw(it.named())).await);
+    assert_eq!(says(card).await, expected);
+    home.removes_device(&it.browser, &it.stolen).await;
+    let card = asked(home.asks_return(&it.browser, raw(it.named())).await);
+    assert_eq!(says(card).await, expected);
+}
+
 /// Whoever is asked to let a device back in is told when it was removed, and
 /// where: it may be the one that was, which asks.
 #[tokio::test]

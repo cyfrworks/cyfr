@@ -37,10 +37,10 @@ use crate::kept::{Client, Kept};
 use crate::lock::DeviceState;
 use crate::outside::{Millis, Now};
 use crate::refusals::refused;
-use crate::signin::shown_code;
 use crate::sync::{Older, State};
 use crate::system::page::{Going, HomeRow, Note, Notice, Page};
 use crate::way::{Astray, Way};
+use prima::device::shown_code;
 use prima::net::is_this_computer;
 
 /// A home that is gone to for the page of this number.
