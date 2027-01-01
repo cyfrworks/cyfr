@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { click, proof, until } from "./browser.mjs";
 import { engine } from "./engines.mjs";
-import { APP, FORM, GUARD_MS, person, shut } from "./person.mjs";
+import { APP, FORM, person, shut } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const windows = process.argv[2] === "windows";
@@ -41,7 +41,7 @@ await proof(async (keep) => {
     await page.waitFor(KERNEL, "Security", (selector) => document.querySelector(selector)?.textContent === "Security", FORM);
     // What it reads comes while it stands, and each part that comes has it wait anew: Close is pressed until it is taken.
     await until("Security, closed", async () => {
-      await page.call(KERNEL, shut, GUARD_MS).catch(() => undefined);
+      await page.call(KERNEL, shut).catch(() => undefined);
       return page.call(KERNEL, () => document.querySelector("dialog[open]") === null);
     });
   };
