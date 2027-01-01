@@ -72,6 +72,8 @@ async function desktop() {
     "--security-opt", "systempaths=unconfined", "--cgroupns", "private",
     "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/devices/virtual/tty", "--volume", "/dev/null:/sys/power/state", "--env", "container=docker",
     ...laid("/opt/google/chrome", "/opt/google/chrome"), ...laid(program, "/usr/local/bin/prism"),
+    // Where the app looks for its list of licences from where it is. Any text does.
+    ...laid(join(ROOT, "web/prism/app/static/OFL.txt"), "/usr/local/share/cyfr/licences.txt"),
     ...laid(join(ROOT, "apps/prism/platform/src/linux/run.cyfr.app.policy"), "/usr/share/polkit-1/actions/run.cyfr.app.policy"), IMAGE]);
   await work.joins(accounts, ACCOUNTS);
   await work.joins(desk);
@@ -308,6 +310,11 @@ async function slice() {
   await until("the picture", async () => /^image: cat\.png$/m.test(await shows()));
   await picture("the-picture-that-was-sent");
   said("the picture that was sent is shown as one in the thread, read from the home");
+  await presses("menu", "CYFR");
+  await presses("menu item", "Licences");
+  await tab(/^file:.*\/share\/cyfr\/licences\.txt$/);
+  await picture("licences");
+  said("the app's menu opens the list of whose each part of it is");
 
   for (const each of [home, work]) await each.rested();
   said("each home's teller ended by nothing but its own rest");

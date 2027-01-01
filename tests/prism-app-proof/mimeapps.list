@@ -1,4 +1,5 @@
 [Default Applications]
+text/plain=browser.desktop
 x-scheme-handler/https=browser.desktop
 x-scheme-handler/http=browser.desktop
 x-scheme-handler/run.cyfr.app=prism.desktop

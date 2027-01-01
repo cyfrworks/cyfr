@@ -142,9 +142,9 @@ const BROUGHT = {
   "node_modules/three/examples/jsm/libs/basis/": { name: "Basis Universal, with Zstandard", licence: "Apache-2.0 AND BSD-3-Clause", from: "https://github.com/BinomialLLC/basis_universal", texts: ["licences/basis.txt", "../../LICENSES/Apache-2.0.txt", "licences/zstd.txt"] },
 };
 
-/** Whose everything is that `bundled` has of others, with its terms, for the desktop app's list (apps/prism/package/licences.py). */
-async function parts(root, bundled) {
-  const read = (path) => readFile(join(root, path), "utf8");
+/** Whose everything is that `bundled` has of others here, with its terms, for the desktop app's list (apps/prism/package/licences.py). */
+async function parts(bundled) {
+  const read = (path) => readFile(join(ROOT, path), "utf8");
   const others = bundled.filter((file) => file.startsWith("node_modules/"));
   // A module is compiled of a source that no package's own licence speaks of.
   const brought = (file) => Object.keys(BROUGHT).find((at) => file.startsWith(at));
@@ -153,7 +153,7 @@ async function parts(root, bundled) {
   const npm = await Promise.all(
     packages.map(async (at) => {
       const { name, version, license } = JSON.parse(await read(`${at}/package.json`));
-      const terms = (await readdir(join(root, at))).filter((file) => /^(?:licen[cs]e|copying|notice)(?:\.|$)/i.test(file)).sort();
+      const terms = (await readdir(join(ROOT, at))).filter((file) => /^(?:licen[cs]e|copying|notice)(?:\.|$)/i.test(file)).sort();
       return { name, version, licence: license ?? "", from: `https://www.npmjs.com/package/${name}/v/${version}`, texts: await Promise.all(terms.map((file) => read(`${at}/${file}`))) };
     }),
   );
@@ -265,7 +265,7 @@ async function application(root) {
     }
   }
   if (wrong.length > 0) throw new Error(`out of its ring:\n${[...new Set(wrong)].join("\n")}`);
-  return { files, first: [...first].map(named).sort(), inventory: held, parts: await parts(root, bundled) };
+  return { files, first: [...first].map(named).sort(), inventory: held, bundled };
 }
 
 /** Every TypeScript file under `directory`. */
@@ -274,17 +274,17 @@ async function sources(root, directory, language = /\.ts$/) {
   return Promise.all(found.map(async ({ parentPath, name }) => ({ path: join(parentPath, name), text: await readFile(join(parentPath, name), "utf8") })));
 }
 
-/** The application whole, the same on both hosts: its document, each file that reads beside it by its name, which of them it reads at the start, its inventory, the license of its font, and whose everything in it is. */
+/** The application whole, the same on both hosts: its document, each file that reads beside it by its name, which of them it reads at the start, its inventory, the license of its font, and every file it is bundled of. */
 async function applied(root) {
   const at = (path) => join(root, "app/static", path);
-  const [{ files, first, inventory, parts }, style, page, nunito, license] = await Promise.all([
+  const [{ files, first, inventory, bundled }, style, page, nunito, license] = await Promise.all([
     application(root),
     readFile(at("app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
     readFile(at("index.html")),
     readFile(at("nunito.woff2")),
     readFile(at("OFL.txt")),
   ]);
-  return { page, files: { ...files, "app.css": Buffer.from(style.code), "nunito.woff2": nunito }, first, inventory: Buffer.from(`${JSON.stringify(inventory, null, 2)}\n`), license, parts };
+  return { page, files: { ...files, "app.css": Buffer.from(style.code), "nunito.woff2": nunito }, first, inventory: Buffer.from(`${JSON.stringify(inventory, null, 2)}\n`), license, bundled };
 }
 
 /** Builds everything a home serves under `root` into `out`, and resolves to the manifest it wrote. */
@@ -340,8 +340,8 @@ export async function native(out = join(ROOT, "native/"), root = ROOT, applying 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const started = performance.now();
   const applying = applied(ROOT);
-  const [{ kernel, app }, script, { parts }] = await Promise.all([build(undefined, undefined, applying), native(undefined, undefined, applying), applying]);
-  await writeFile(join(ROOT, "licences.json"), `${JSON.stringify(parts, null, 1)}\n`);
+  const [{ kernel, app }, script, { bundled }] = await Promise.all([build(undefined, undefined, applying), native(undefined, undefined, applying), applying]);
+  await writeFile(join(ROOT, "licences.json"), `${JSON.stringify(await parts(bundled), null, 1)}\n`);
   const kB = (bytes) => `${(bytes / 1000).toFixed(2)} kB`;
   console.log(`kernel  ${kernel.script}  ${kB(kernel.gzip_bytes)} gzip`);
   console.log(`app     ${app.root}  ${kB(app.gzip_bytes)} gzip of ${kB(APP_GZIP_BYTES)} at the start, ${kB(app.waiting_gzip_bytes)} gzip of ${kB(APP_LAZY_GZIP_BYTES)} waiting in ${app.waiting.length}`);
