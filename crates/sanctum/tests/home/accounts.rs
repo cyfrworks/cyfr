@@ -122,6 +122,32 @@ async fn a_recovered_account_ends_all_it_had_opened_whichever_keys_it_lists() {
     assert!(!is_let_in(&home, &alice()).await);
 }
 
+/// An account whose log has an entry of a kind that this release does not know
+/// lets nobody in, whether or not the home knows it, and whoever is of it reads
+/// that the home is what has to change. What it had opened stands.
+#[tokio::test]
+async fn an_account_with_an_entry_of_a_later_release_is_told_to_update_the_home() {
+    let mut later = alice().recovered();
+    let last = later.last_mut().unwrap();
+    *last = last.replace("\"kind\":\"recover\"", "\"kind\":\"reclaim\"");
+    for is_known in [false, true] {
+        let home = home();
+        let me = if is_known {
+            Some(home.alice().await)
+        } else {
+            None
+        };
+        home.directory.serve(&alice().identifier, later.clone());
+        let why = home.signs_in(&alice()).await.map(drop).unwrap_err();
+        assert_eq!(why.reason.as_str(), "account_newer", "{is_known}");
+        let says = "This CYFR has to be updated before this account can be used here.";
+        assert_eq!(why.message, says, "{is_known}");
+        if let Some(me) = &me {
+            goes_on(&home, me, "what the home had read stands").await;
+        }
+    }
+}
+
 /// An account that a device's key changed lets nobody in, whether or not the
 /// home knows it, and whoever is of it reads that their recovery code mends it.
 /// Once it did they come in again, and all that was open before has ended. A

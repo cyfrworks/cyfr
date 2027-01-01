@@ -261,15 +261,23 @@ func TestWriteAssetWritesWhatIsSignedForTheTag(t *testing.T) {
 	}
 }
 
-// The checksums themselves are written as they were signed for the tag, and
-// not where they are another tag's or were changed.
-func TestWriteAssetWritesTheChecksumsSignedForTheTag(t *testing.T) {
+// A file that is here is the release's by the signature beside it, and by no
+// other tag's, nor by that of a run that had the tag before.
+func TestVerifyFileHoldsAFileToTheTagAndItsCommit(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		edit func(r *binaryRelease)
 		want bool
 	}{
 		{"the release's own", func(*binaryRelease) {}, true},
+		{"signed for this tag by a run at another commit", func(r *binaryRelease) {
+			r.sig.commit = strings.Repeat("b", 40)
+			r.signChecksums(t, Identity("0.9.0"), Issuer)
+		}, false},
+		{"signed by a run that names no commit", func(r *binaryRelease) {
+			r.sig.commit = ""
+			r.signChecksums(t, Identity("0.9.0"), Issuer)
+		}, false},
 		{"signed for another tag", func(r *binaryRelease) { r.signChecksums(t, Identity("0.8.0"), Issuer) }, false},
 		{"changed after signing", func(r *binaryRelease) {
 			r.assets["checksums.txt"] = append(r.assets["checksums.txt"], '\n')
@@ -280,13 +288,14 @@ func TestWriteAssetWritesTheChecksumsSignedForTheTag(t *testing.T) {
 			c.edit(r)
 			r.serve(t)
 			file := filepath.Join(t.TempDir(), "checksums.txt")
-			err := WriteAsset(context.Background(), "0.9.0", "checksums.txt", file)
-			got, unread := os.ReadFile(file)
-			if c.want && (err != nil || string(got) != string(r.assets["checksums.txt"])) {
-				t.Errorf("WriteAsset = %v, and wrote %q", err, got)
+			for name, data := range map[string][]byte{file: r.assets["checksums.txt"], file + BundleSuffix: r.assets["checksums.txt"+BundleSuffix]} {
+				if err := os.WriteFile(name, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if !c.want && (!errors.Is(err, ErrUnverified) || !os.IsNotExist(unread)) {
-				t.Errorf("WriteAsset = %v, want ErrUnverified, and wrote %q", err, got)
+			err := VerifyFile(context.Background(), "0.9.0", testCommit, file)
+			if c.want && err != nil || !c.want && !errors.Is(err, ErrUnverified) {
+				t.Errorf("VerifyFile = %v", err)
 			}
 		})
 	}

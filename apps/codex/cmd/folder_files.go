@@ -74,7 +74,7 @@ func (u *updater) ownerFilesReady() error {
 	}
 	for _, name := range ownerFiles {
 		if _, _, err := readOwned(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("A snapshot cannot hold %s, which does not read (%v); %s", name, err, u.unchanged(nothingWasChanged))
+			return fmt.Errorf("A backup cannot hold %s, which could not be read (%v); %s", name, err, u.unchanged(nothingWasChanged))
 		}
 	}
 	return nil
@@ -136,11 +136,11 @@ func checkModes(s *snapshotFiles) error {
 	}
 	for part, list := range s.manifest.Lists {
 		if _, has := s.modes[part]; !s.parts[part] || !has && part != ".env" && part != rootsPart || !strings.HasPrefix(list, "D:P(") {
-			return fmt.Errorf("snapshot.json records an access list of %q that it can hold none of (lists)", part)
+			return fmt.Errorf("snapshot.json records an access list for %q, which has none (lists)", part)
 		}
 	}
 	if len(s.modes) != len(s.manifest.Modes) {
-		return errors.New("snapshot.json records permissions of what is no file of CYFR's folder in it (modes)")
+		return errors.New("snapshot.json records permissions of a file that is not in the backup (modes)")
 	}
 	return nil
 }
@@ -357,6 +357,10 @@ func (f folderFile) lay(held folderFile) (folderFile, error) {
 	return left, err
 }
 
+// replaceFile gives one file the name of another (access.ReplaceFile). Tests stand in
+// a disk that fails it.
+var replaceFile = access.ReplaceFile
+
 // give gives the file tmp the name target, in the place of the one there, and where
 // fresh only while nothing is. One that is not the person's own goes to its name in
 // CYFR's folder through an os.Root of it, so no link leads it elsewhere.
@@ -365,7 +369,7 @@ func (f folderFile) give(tmp, target string, fresh bool) error {
 	case f.linked && fresh:
 		return access.PlaceFile(tmp, target)
 	case f.linked:
-		return access.ReplaceFile(tmp, target)
+		return replaceFile(tmp, target)
 	}
 	root, err := os.OpenRoot(".")
 	if err != nil {
@@ -380,7 +384,7 @@ func (f folderFile) give(tmp, target string, fresh bool) error {
 	if inside, err := root.Stat(beside); err != nil {
 		return err
 	} else if !os.SameFile(made, inside) {
-		return fmt.Errorf("%s does not lie in this project", f.says())
+		return fmt.Errorf("%s is not in CYFR's folder", f.says())
 	}
 	if fresh {
 		return root.Link(beside, f.name)
@@ -433,7 +437,7 @@ func refuseFolder(snap *snapshotFiles) error {
 	defer root.Close()
 	for _, name := range snap.manifest.Scaffold {
 		if _, err := root.Stat(filepath.FromSlash(path.Dir(name))); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return refuse("the directory of its scaffold file %s does not lie in this project (%v)", name, err)
+			return refuse("the folder of its release file %s is not inside CYFR's folder (%v)", name, err)
 		}
 	}
 	files, err := snap.folderFiles()
@@ -456,7 +460,7 @@ func refuseFolder(snap *snapshotFiles) error {
 		places = append(places, filepath.Dir(at))
 	}
 	if err := firstUnwritable(places); err != nil {
-		return fmt.Errorf("cyfr restore cannot put the snapshot back: this account may not write %v; nothing was changed", strings.TrimPrefix(err.Error(), "write "))
+		return fmt.Errorf("cyfr restore cannot restore the backup, because this account does not have permission to write %v; nothing was changed", strings.TrimPrefix(err.Error(), "write "))
 	}
 	return nil
 }
@@ -472,7 +476,7 @@ func refuseBeside(snap *snapshotFiles) error {
 	}
 	for _, name := range ownerFiles {
 		if _, err := os.Lstat(name); err == nil && !snap.parts[name] && !(name == caddyfile && snap.laidStill()) {
-			return fmt.Errorf("%s cannot be restored yet: CYFR's folder holds %s and the snapshot has none, so what is put back would run with it. Nothing was changed. Give it another name or move it out of the folder, then run 'cyfr restore %s' again", snap.dir, name, snap.dir)
+			return fmt.Errorf("%s cannot be restored yet: CYFR's folder has %s and the backup has none, so the restored CYFR would use it. Nothing was changed. Rename it or move it out of the folder, then run `%s` again", snap.dir, name, restoreCommand(snap.dir))
 		}
 	}
 	return nil
@@ -488,7 +492,7 @@ func composeSet() (main, override string, err error) {
 		return "", "", errors.New(strings.TrimPrefix(err.Error(), "access: "))
 	}
 	if main != composeName {
-		return "", "", fmt.Errorf("the project's compose file is %s, and cyfr keeps a snapshot's as %s; rename it %s", main, composeName, composeName)
+		return "", "", fmt.Errorf("CYFR's compose file is named %s, and a backup holds it as %s. Rename it to %s", main, composeName, composeName)
 	}
 	return main, override, nil
 }
@@ -515,14 +519,14 @@ func (r *restorer) holdFolder() error {
 	}
 	for _, f := range all {
 		if r.held[f.name], err = f.read(); err != nil {
-			return fmt.Errorf("%s does not read (%v)", f.name, err)
+			return fmt.Errorf("%s could not be read (%v)", f.name, err)
 		}
 	}
 	if roots, err := r.snap.rootsFile(); err != nil {
 		return err
 	} else if roots != nil {
 		if r.held[roots.name], err = roots.read(); err != nil {
-			return fmt.Errorf("%s does not read (%v)", roots.says(), r.snap.rootsQuiet(err))
+			return fmt.Errorf("%s could not be read (%v)", roots.says(), r.snap.rootsQuiet(err))
 		}
 	}
 	return nil
@@ -537,7 +541,7 @@ func (r *restorer) putFolderFiles(composed bool) error {
 		}
 		r.made = append(r.made, absentDirs(filepath.Dir(f.name))...)
 		if err := r.change(f); err != nil {
-			return fmt.Errorf("put %s in place: %w", f.name, err)
+			return fmt.Errorf("write %s: %w", f.name, err)
 		}
 	}
 	return nil

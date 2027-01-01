@@ -35,6 +35,7 @@ export const HELD: Record<string, Json> = {
   "feed.list": { feeds: { feeds: [{ feed: fixtureId("std", 14), name: "weather", label: "Weather", state: "paused" }, { feed: fixtureId("std", 15), name: "news", label: "News", state: "active" }] } },
   "webhook.list": { webhooks: { webhooks: [{ webhook: fixtureId("std", 16), title: "Pushes", state: "paused" }, { webhook: fixtureId("std", 17), title: "Orders", state: "active" }] } },
   "athanor.get": { athanor: { administrator: true } },
+  "settings.ways": { ways: { app: true } },
 };
 /** Standing answers, a page at a time. */
 export const ANSWERS = [

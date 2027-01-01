@@ -23,18 +23,29 @@ func overSSH(t *testing.T) {
 // tunnelledTo is how a first start over SSH (overSSH) says its setup link of
 // token at the address private, which this computer alone answers at.
 func tunnelledTo(private, token string) string {
-	return "\n" + tunnelled(private) + "\nThen open " + private + "/setup#" + token + " in a browser there to set up its first person.\n" + lostLink
+	return "\n" + tunnelled(private) + "\nThen open " + private + "/setup#" + token + " in a browser there to set up its first administrator.\n" + lostLink
 }
 
 // hereAlone is what follows a setup link of a CYFR that started on this
 // computer alone.
-const hereAlone = "A browser opens it at this address alone. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there.\n"
+const hereAlone = "It opens in a browser only at this address. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there.\n"
 
 // besides is how a first start over SSH (overSSH) says its setup link of token
 // at both of its addresses: private, and beside it the browser's, at, with
 // what it opens on.
 func besides(private, at, token, on string) string {
-	return strings.TrimSuffix(tunnelledTo(private, token), lostLink) +
+	return andAt(tunnelledTo(private, token), at, token, on)
+}
+
+// hereAnd is besides at this computer's own terminal.
+func hereAnd(private, at, token, on string) string {
+	return andAt(setHere(private, token), at, token, on)
+}
+
+// andAt is here, how a setup link of token is said at this computer's address, with
+// the browser's beside it.
+func andAt(here, at, token, on string) string {
+	return strings.TrimSuffix(here, lostLink) +
 		"Or open " + at + "/setup#" + token + on + " to do it there, once that address answers.\n" + lostLink
 }
 
@@ -43,7 +54,7 @@ func besides(private, at, token, on string) string {
 // port where that is not SSH's own, and a place to fill in where the session
 // does not say.
 func TestAnAddressIsBroughtOverSSH(t *testing.T) {
-	const said = " answers on this machine alone. On your own computer, run this and leave it open, with the name you reached this machine by:\n"
+	const said = " opens only on this machine. On your own computer, run this with the name you reached this machine by, and leave it open:\n"
 	for name, c := range map[string]struct{ address, connection, user, want string }{
 		"SSH's own port":     {"http://localhost:4123", "198.51.100.4 50000 203.0.113.7 22", "ops", "  ssh -L 4123:127.0.0.1:4123 ops@203.0.113.7"},
 		"another":            {"http://localhost:4000", "198.51.100.4 50000 203.0.113.7 2222", "ops", sshLine},

@@ -318,7 +318,7 @@ func TestAFolderBehindALinkHasOneName(t *testing.T) {
 		if err := e.CheckOwner(bg); err != nil {
 			t.Fatal(err)
 		}
-		if said, err := e.heldBy(bg, c.Networks); err != nil || !strings.HasPrefix(said, "Docker still holds a CYFR that was in this folder, as home") {
+		if said, err := e.heldBy(bg, c.Networks); err != nil || !strings.HasPrefix(said, "Docker still has a CYFR that was in this folder, as home") {
 			t.Errorf("at %s, with its folder gone, it says %q (%v)", dir, said, err)
 		}
 	}
@@ -822,7 +822,7 @@ func TestAFolderThatCannotBeReadKeepsItsStack(t *testing.T) {
 func TestNothingIsDoneWhereDockerDoesNotSayWhoseTheStackIs(t *testing.T) {
 	for answer, said := range map[string]string{
 		"":               "Cannot connect to the Docker daemon",
-		"/home/ada\n":    "its answer does not read: ",
+		"/home/ada\n":    "its answer could not be read: ",
 		"[]\n":           "its answer has 0 fields of a thing where 3 were asked",
 		"[\"/a\",\"b\"]": "its answer has 2 fields of a thing where 3 were asked",
 	} {
@@ -834,7 +834,7 @@ func TestNothingIsDoneWhereDockerDoesNotSayWhoseTheStackIs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.Lock("down"); err == nil || !strings.HasPrefix(err.Error(), "Docker could not say whose the stack is ("+said) || !strings.HasSuffix(err.Error(), "). Nothing was started or changed") {
+			if _, err := e.Lock("down"); err == nil || !strings.HasPrefix(err.Error(), "Docker could not say which folder owns this CYFR ("+said) || !strings.HasSuffix(err.Error(), "). Nothing was started or changed") {
 				t.Errorf("the lock answered %v", err)
 			}
 			if len(silent.calls) != 1 {

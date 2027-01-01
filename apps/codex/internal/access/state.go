@@ -292,7 +292,7 @@ func (j *journal) receipt() Receipt {
 // names it.
 func observedText(observed []string) string {
 	if len(observed) == 0 {
-		return "containers docker could not report"
+		return "containers that Docker could not report"
 	}
 	return strings.Join(observed, ", ")
 }

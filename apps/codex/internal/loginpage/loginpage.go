@@ -100,7 +100,7 @@ func directoryOf(values []string) (string, error) {
 
 // busy is said of a CYFR that answers no more connections for a moment, which
 // is a CYFR and no wrong address.
-const busy = "This CYFR takes no more connections from this computer for a moment. Try again in a minute."
+const busy = "This computer has too many connections to CYFR right now. Try again in a minute."
 
 // Read reads the directory home names on its sign-in page (/login)
 // with one GET that carries no credential and follows no redirect,

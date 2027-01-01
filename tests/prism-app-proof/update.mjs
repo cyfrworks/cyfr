@@ -19,6 +19,7 @@ import { pages, SAYS } from "./pages.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const NAMES = JSON.parse(await readFile(join(ROOT, "contracts/vectors/app_packages.json"), "utf8"));
+const HERE = { linux: { x64: "linux-amd64", arm64: "linux-arm64" }, darwin: { arm64: "macos-arm64" }, win32: { x64: "windows-x64", arm64: "windows-arm64" } }[process.platform][process.arch];
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** What the update to `version` is for `system`: its file's name, and what a release calls it. A system that installs packages of two kinds has one for each, by the ending `kind`. */
@@ -52,9 +53,8 @@ export async function update(desk, { packaged, older }, hosts, said) {
   const app = pages(desk);
   const newer = await desk.version();
   const kind = extname(packaged);
-  // A Windows for ARM runs the one for x64 as well: it is the package that says which system it is for.
-  const isFor = ({ system }) => basename(packaged, kind).endsWith(`-${system}`);
-  const { system } = NAMES.systems.find(isFor);
+  // A Windows for ARM runs the package for x64 as well, whose name says which system it is for. One made here is for this.
+  const { system } = NAMES.systems.find((it) => basename(packaged, kind).endsWith(`-${it.system}`)) ?? { system: HERE };
   const bytes = await readFile(packaged.replace(/\.dmg$/, ".app.tar.gz"));
   const ours = await testKey();
   const { file, target } = named(newer, kind, system);
@@ -93,7 +93,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
   await desk.closes();
 
   const stranger = { key: generateKeyPairSync("ed25519").privateKey, id: ours.id };
-  const other = named(newer, kind, NAMES.systems.find((it) => !isFor(it)).system).file;
+  const other = named(newer, kind, NAMES.systems.find((it) => it.system !== system).system).file;
   const old = named(own, kind, system).file;
   const changed = Buffer.from(bytes);
   changed[changed.length >> 1] ^= 1;

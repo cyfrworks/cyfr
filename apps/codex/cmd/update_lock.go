@@ -12,7 +12,7 @@ import (
 )
 
 // errUpdateRuns is the refusal of a second cyfr update while one runs.
-var errUpdateRuns = errors.New("Another cyfr update is changing CYFR on this computer; nothing was changed. Run 'cyfr update' again once it has finished")
+var errUpdateRuns = errors.New("Another cyfr update is running on this computer. Nothing was changed. Run 'cyfr update' again once it has finished")
 
 // lockUpdate takes the lock one cyfr update at a time holds while it
 // replaces this program (updateLockPath), before anything is downloaded, and

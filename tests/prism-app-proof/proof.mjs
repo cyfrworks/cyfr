@@ -193,6 +193,39 @@ async function slice() {
 
   // ── another home, and what is of each ───────────────────────
   await app.writes(HELD);
+  const { readFile } = await import("node:fs/promises");
+  const traced = async (from) => (await readFile(join(process.env.TEMP, "cyfr-trace.txt"), "utf8")).split("\n").slice(from);
+  let [from, missed] = [0, 0];
+  for (let n = 1; n <= 16; n++) {
+    await app.looksAtHomes();
+    await app.leavesMenu();
+    await desk.keys("Return");
+    await desk.sees(SAYS.another);
+    await app.leavesMenu();
+    await new Promise((resolve) => setTimeout(resolve, 11_000));
+    console.log(`== ${n}: presses by no hand at ${Date.now()}`);
+    await desk.acts("button", SAYS.named("home.test"));
+    const came = async () => { for (let i = 0; i < 16; i++) { if ((await desk.shows()).includes(SAYS.all)) return true; await new Promise((resolve) => setTimeout(resolve, 500)); } return false; };
+    let is = await came();
+    console.log(`== ${n}: ${is ? "the list came" : "NOTHING came"} by ${Date.now()}`);
+    if (!is) {
+      missed++;
+      console.log(`== ${n}: ${JSON.stringify(await desk.told("before"))} windows ${JSON.stringify(await desk.told("windows"))}`);
+      await desk.picture(`missed-${n}`);
+      await desk.acts("button", SAYS.named("home.test"));
+      is = await came();
+      console.log(`== ${n}: once more: ${is ? "the list came" : "NOTHING came"} by ${Date.now()}`);
+    }
+    const lines = await traced(from);
+    from += lines.length - 1;
+    for (const line of lines) console.log(`== ${n}:    ${line}`);
+    if (is) {
+      await desk.presses("button", "Close");
+      await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+    }
+  }
+  console.log(`== missed ${missed} of 16`);
+  process.exit(0);
   // By the keys alone: once the menu is closed, its person is back at the name.
   await app.looksAtHomes();
   await app.leavesMenu();

@@ -46,7 +46,7 @@ ed25519-dalek.workspace = true
 prism-host = { workspace = true, features = ["testkit"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_System_Shutdown"] }
+windows = { workspace = true, features = ["Win32_System_Shutdown"] }
 
 # What `linux` brings, held to a desktop's own services (proof/linux/run.sh).
 [[example]]

@@ -32,10 +32,10 @@ func olderFolder(t *testing.T) *updateScenario {
 	s := newFirstRunScenario(t)
 	template, own := readShippedTemplate(t), switched(shippedCompose(t))
 	fetchScaffold = func(string) (scaffoldRelease, error) {
-		return releaseFiles{"docker-compose.yml": own, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
+		return releaseFiles{"docker-compose.yml": own, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}.whole(), nil
 	}
 	s.edit(".env.example", string(template))
-	env, _, _, err := newEnv(".env.example", "cyfr-0123456789ab", noDevices())
+	env, err := newEnv(".env.example", "cyfr-0123456789ab", noDevices())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,15 +82,13 @@ func upHere(t *testing.T) error {
 	return err
 }
 
-const otherSchemaBuilt = "This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
-	"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'"
+const otherSchemaBuilt = "Your CYFR's database has the layout a0a0a0a0a0a0…, and release 0.9.0 runs only on one with the layout 5e5e5e5e5e5e…. A database cannot be moved from one to the other, so nothing was stopped or changed.\nYour CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'"
 
-const filesFirst = "The files in it are on its Files page: download the ones you want before you start over.\n"
+const filesFirst = "Its files are on its Files page: download the ones you want before you start over.\n"
 
 // upForced is cyfr up --force in CYFR's folder.
 func upForced(t *testing.T) error {
 	t.Helper()
-	t.Cleanup(func() { _ = upCmd.Flags().Set("force", "false") })
 	_, err := runCommand(t, t.Context(), "up", "--force", "--no-pull")
 	return err
 }
@@ -115,7 +113,7 @@ func TestUpForceRefusesARunningCYFRAnotherSchemaBuilt(t *testing.T) {
 			version.Version = "0.8.0"
 			older := composeOf("0.8.0", digestOld, shippedCompose(t))
 			fetchScaffold = func(string) (scaffoldRelease, error) {
-				return releaseFiles{"docker-compose.yml": []byte(older)}, nil
+				return releaseFiles{"docker-compose.yml": []byte(older)}.whole(), nil
 			}
 			fetchManifest = func(_ context.Context, v string) (*release.Manifest, error) {
 				return &release.Manifest{Version: v, Images: testImages, SchemaFingerprint: schemaOther}, nil
@@ -179,16 +177,16 @@ func TestUpForceOfItsOwnSchemaGoesOn(t *testing.T) {
 			version.Version = "dev"
 			s.edit("docker-compose.yml", string(shippedCompose(s.t)))
 			s.answer("schema.exit", "1")
-			fetchScaffold = func(string) (scaffoldRelease, error) { return releaseFiles{}, nil }
+			fetchScaffold = func(string) (scaffoldRelease, error) { return releaseFiles{}.whole(), nil }
 		}},
-		{"Docker does not answer", "cyfr up --force could not read which schema this CYFR's database was built from (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
+		{"Docker does not answer", "cyfr up --force could not read which layout your CYFR's database has (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
 			s.answer("cyfrps.exit", "1")
 			s.answer("cyfrps.err", noDaemon)
 		}},
-		{"a schema that does not read", "cyfr up --force could not read which schema this CYFR's database was built from (0 lines starting CYFR_SCHEMA=, want one), and release 0.9.0 runs only on a database built from its own schema; nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
+		{"a schema that does not read", "cyfr up --force could not read which layout your CYFR's database has (0 lines begin with CYFR_SCHEMA=, instead of one), and release 0.9.0 runs only on its own; nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
 			s.answer("schema.out", "booting\n")
 		}},
-		{"no manifest", "cyfr up --force needs network access to release 0.9.0's manifest: offline; nothing was changed", func(*updateScenario) {
+		{"no manifest", "cyfr up --force could not download release 0.9.0's signed manifest: offline; nothing was changed", func(*updateScenario) {
 			fetchManifest = func(context.Context, string) (*release.Manifest, error) { return nil, errors.New("offline") }
 		}},
 	} {
