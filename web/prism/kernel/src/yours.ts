@@ -54,13 +54,10 @@ interface Said {
   code?: string;
 }
 
-/** The way back for a computer that a CYFR lets in no more, which it says of no device: so it is asked, and not told. */
-const LET_BACK_IN = "Removed this computer there? In a browser or on another device, open that CYFR’s Security and press Let back in.";
 const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or this computer cannot reach it.";
 const NOT_IN = "It answered, but this computer did not get in this time.";
 const OTHER_ACCOUNTS = "Its accounts are at another service than this app’s.";
 const own = (says: string | undefined) => (says ? `It says: ${quoted(says, says.length)}` : "");
-const both = (...said: string[]) => said.filter(Boolean).join(" ");
 
 /** The note `note` has, by its name, the CYFR's own words where it has any, and the code of this computer's key where it waits. */
 function noted(note: Note): [is: string, says: string | undefined, code: string | undefined] {
@@ -79,7 +76,8 @@ function ofRow(note: Note): Said | undefined {
     not_this_time: { says: "Couldn’t get in.", tries: true, more: NOT_IN, away: true },
     untrusted: { says: "Certificate not trusted. Nothing is sent there.", tries: true },
     elsewhere: { says: "Says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer does not sign in there. Whoever runs it can put that right.` },
-    refused: { says: "Didn’t let this computer in.", more: both(own(says), LET_BACK_IN), does: ["again"], no: true },
+    // One that was removed there is told so by its CYFR, and how it comes back.
+    refused: { says: "Didn’t let this computer in.", more: own(says), does: ["again"], no: true },
     ended: { says: "No longer lets this computer in. To come back: in a browser, open its Security and press Let back in.", does: ["browser", "again"], no: true },
     no_home: { says: "No CYFR at this address.", does: ["again"] },
     other_directory: { says: "This app can’t sign in there.", more: OTHER_ACCOUNTS, does: ["browser"] },
@@ -100,7 +98,7 @@ function ofAdding(note: Note, host: string, home: string): Said | undefined {
     not_this_time: { says: `Couldn’t get in at ${host}.`, tries: true, more: NOT_IN },
     untrusted: { says: `${host}’s certificate isn’t trusted. Nothing was sent.`, tries: true, more: "It may have expired, or be for another address." },
     elsewhere: { says: `${host} says it is at another address.`, tries: true, more: `It says that it is at ${says}, and not at ${home}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
-    refused: { says: `${host} didn’t let this computer in.`, more: both(own(says), LET_BACK_IN) },
+    refused: { says: `${host} didn’t let this computer in.`, more: own(says) },
     no_home: { says: `No CYFR at ${host}. Check the link.` },
     other_directory: { says: `This app can’t sign in at ${host}. Open it in your browser.`, more: OTHER_ACCOUNTS },
   };

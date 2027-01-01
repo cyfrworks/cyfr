@@ -786,6 +786,14 @@ async fn a_device_that_was_shut_out_is_told_why_and_how_it_comes_back() {
         "The key of \u{201c}{STOLEN}\u{201d}, which had let this device in, is gone from your account"
     );
     assert!(told.starts_with(&with) && told.ends_with(back), "{told}");
+    // Of one that the home does not know why, it says how it comes back all the
+    // same.
+    let of_before = home.adds_device(alice(), "alice-recovery");
+    let person = person_of(&it.browser);
+    testing::has_device(&home.sanctum, person, &of_before, "removed").await;
+    let told = turned_away(home, &of_before).await;
+    let no_more = "This device is let in here no more.";
+    assert!(told.starts_with(no_more) && told.ends_with(back), "{told}");
 }
 
 /// The card says which devices the one that is to go had let in, since they stay,

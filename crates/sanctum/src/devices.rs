@@ -665,7 +665,7 @@ fn lasting(ms: u64) -> String {
 fn let_out(device: &DeviceRow) -> Refusal {
     const BACK: &str = "To let it back in, open this CYFR in a browser or on another device of yours, and choose “Let back in” under Security.";
     let why = match &device.ended_by {
-        None => return NOT_LET_IN,
+        None => "This device is let in here no more.".to_owned(),
         Some(EndedBy::Person(on)) => format!("This device was removed here, {}.", place(on)),
         Some(EndedBy::Key(of)) => format!(
             "{}, which had let this device in, is gone from your account, and this device went with it.",
