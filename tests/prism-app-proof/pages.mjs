@@ -15,10 +15,10 @@ export const SAYS = {
   signIn: "Sign in to CYFR",
   browser: "Go on in your browser",
   who: "Is this you?",
-  homes: "Your CYFRs",
+  first: "Add a CYFR",
   live: (host) => `Live · ${host}`,
   locked: (host) => `Locked · ${host}`,
-  today: "Today is your thread with your Aqua",
+  keyless: "Add a model key so your Aqua can reply",
   carries: (name) => `Take ${name} off`,
   sent: (name) => `${name},`,
   // Cards, by what they ask, and what is said of one that was signed.
@@ -33,15 +33,22 @@ export const SAYS = {
   tooSlow: "That took too long.",
   nothingRuns: "This CYFR cannot run anything just now.",
   // An update.
-  update: "Update CYFR?",
-  offer: (newer, own) => `Version ${newer} is ready. You have ${own}.`,
-  notTaken: "It was not taken, and nothing was changed.",
-  install: "is ready to install",
+  update: "Update to CYFR ",
+  notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
+  install: "Install CYFR ",
+  updated: (version) => `CYFR is now ${version}`,
 };
 
 /** What their person does on the app's pages, with the hands of `desk`. */
 export function pages(desk) {
   const presses = (called) => desk.presses("button", called);
+  /** Types the link to a home where the page asks for it, which opens it once it has let this computer in. */
+  async function adds(field, host, link) {
+    await desk.types("entry", field, link);
+    await presses("Add");
+    await desk.sees(SAYS.live(host));
+    await desk.sees(SAYS.keyless);
+  }
   const app = {
     async signsIn() {
       await presses("Sign in");
@@ -49,25 +56,22 @@ export function pages(desk) {
     },
     async isThem() {
       await presses("This is me");
-      await desk.sees(SAYS.homes);
+      await desk.sees(SAYS.first);
     },
 
     looksAtHomes: () => presses("Your CYFRs"),
-    /** Adds a home by the link to it, with the page of their homes before them. */
-    async adds(host, link) {
-      await desk.types("entry", "A link to it, or its address", link);
-      await presses("Add");
-      await desk.sees(SAYS.live(host));
-      await desk.sees(SAYS.today);
-    },
-    /** Has the app show the other of their two homes. */
-    async goesOver() {
+    /** Adds their first home, for which the app asks as they have none. */
+    addsFirst: (host, link) => adds("Link", host, link),
+    /** Adds another, with the page of their homes before them. */
+    adds: (host, link) => adds("Add a CYFR", host, link),
+    /** Opens the home at `host` by its row, which says after its name how it stands. */
+    async opens(host) {
       await app.looksAtHomes();
-      await presses("Open");
+      await presses(`${host}…`);
     },
-    /** The same, where that is the home at `host`. */
+    /** The same, until it is there. */
     async goes(host) {
-      await app.goesOver();
+      await app.opens(host);
       await desk.sees(SAYS.live(host));
     },
 
@@ -106,6 +110,11 @@ export function pages(desk) {
     closes: () => presses("Close"),
 
     updates: () => presses("Update"),
+    /** Reads that the app is of `version` now, which it says once, and puts that away. */
+    async isUpdated(version) {
+      await desk.sees(SAYS.updated(version));
+      await app.closes();
+    },
   };
   return app;
 }

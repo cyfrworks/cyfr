@@ -14,7 +14,8 @@
 #
 #   ["shows", PROGRAM]                       what it shows, a line for each
 #   ["sees", PROGRAM, TEXT]                  waits until it shows TEXT
-#   ["presses", PROGRAM, ROLE, NAME]         presses what is called NAME
+#   ["presses", PROGRAM, ROLE, NAME]         presses what is called NAME, or with … at its
+#                                            end what is called so and goes on
 #   ["types", PROGRAM, ROLE, NAME, TEXT]     presses it and types TEXT
 #   ["measures", PROGRAM, ROLE, NAME]        how wide and how high what is called NAME is
 #   ["scrolls", PROGRAM]                     turns the wheel over its dialog, to its end
@@ -250,8 +251,9 @@ def place(node):
 def presses(name, role, called):
     def look():
         for node, is_, text in lines(name):
-            # A field's name goes on with what stands in it.
-            if is_ == role and (text == called or role == "entry" and text.startswith(called)):
+            # A field's name goes on with what stands in it, and so does one that is told with … at its end.
+            goes_on = role == "entry" or called.endswith("…")
+            if is_ == role and (text == called or goes_on and text.startswith(called.removesuffix("…"))):
                 try:
                     x, y = place(node)
                 except (GLib.Error, Never):

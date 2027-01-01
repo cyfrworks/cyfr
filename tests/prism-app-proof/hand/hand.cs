@@ -171,8 +171,9 @@ static class Hand
 
     static void Presses(string name, string role, string called)
     {
-        // A field's name goes on with what stands in it.
-        var at = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && (it.Text == called || role == "entry" && it.Text.StartsWith(called))));
+        // A field's name goes on with what stands in it, and so does one that is told with … at its end.
+        var goesOn = role == "entry" || called.EndsWith('…');
+        var at = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && (it.Text == called || goesOn && it.Text.StartsWith(called.TrimEnd('…')))));
         Press(at.X, at.Y);
     }
 

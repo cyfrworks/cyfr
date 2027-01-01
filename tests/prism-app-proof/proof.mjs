@@ -114,7 +114,7 @@ async function slice() {
 
   // ── a home ──────────────────────────────────────────────────
   await desk.picture("your-cyfrs");
-  await app.adds("home.test", home.setup);
+  await app.addsFirst("home.test", home.setup);
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
 
