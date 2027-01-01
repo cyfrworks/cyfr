@@ -545,6 +545,46 @@
           "why": "proof a member given its most"
         }
       ]
+    },
+    "session.whose": {
+      "answers": {
+        "whose": {
+          "least": {
+            "whose": {
+              "account": "a"
+            }
+          },
+          "most": {
+            "whose": {
+              "account": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [],
+          "expect": "refused",
+          "why": "as a list of its members"
+        }
+      ]
     }
   },
   "streams": {

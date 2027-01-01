@@ -87,6 +87,31 @@ operations:
       title: Sign out everywhere else
       sentence: This CYFR closes everywhere but here. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.
 
+  # The account is the same at every CYFR of a person's, so the host alone
+  # reads it: it says who is signed in by it, as the desktop app does, and
+  # the application is told nothing of it.
+  session.whose:
+    summary: Whose session this is, by their account.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      whose:
+        type: object
+        additionalProperties: false
+        required: [account]
+        properties:
+          # The caller's own account, as its directory names it.
+          account: { type: string, minLength: 1, maxLength: 255 }
+    words:
+      title: Who is signed in
+
   # The person's sessions that go on, the newest first, the last that one
   # frame holds, and a page of their devices here: first those that are let in
   # or suspended, then those that were removed, each the newest first. A
