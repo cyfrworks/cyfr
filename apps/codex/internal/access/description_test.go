@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -141,10 +142,11 @@ func TestDescriptionsAreOnesCyfrdOpensBy(t *testing.T) {
 // Each way in answers to its own names, and no name is served by two: this
 // computer's at the port it is published at, whoever ends TLS at the home's
 // socket, and the link service at its own, with the secret it opens its
-// channel by.
+// channel by. Whoever is invited is told where a browser opens it, which is
+// nowhere where it is reached from this computer alone.
 func TestTheWaysInOfEachHead(t *testing.T) {
 	here := AddressListener{Bind: "172.16.241.130:4000", Hosts: []string{"localhost", "127.0.0.1"}}
-	tunnel := &SocketListener{Socket: "/run/cyfr-link/endpoint.sock", Hosts: []string{"h-xeypbemm44chehc5.localhost"}, Secret: testSecret}
+	tunnel := &SocketListener{Socket: "/run/cyfr-link/endpoint.sock", Secret: testSecret}
 	for name, want := range map[string]HomeListeners{
 		"none":         {Proxy: here},
 		"none, linked": {Proxy: here, Tunnel: tunnel},
@@ -158,6 +160,13 @@ func TestTheWaysInOfEachHead(t *testing.T) {
 			got, _ := json.Marshal(h.described().Listeners)
 			if want, _ := json.Marshal(want); string(got) != string(want) {
 				t.Errorf("the listeners are\n%s, want\n%s", got, want)
+			}
+			var ways *HomeWays
+			if at := map[string]string{"domain": "https://home.example.com", "proxy": "https://home.example.com:8443"}[name]; at != "" {
+				ways = &HomeWays{Browser: at}
+			}
+			if told := h.described().Ways; !reflect.DeepEqual(told, ways) {
+				t.Errorf("the ways it tells are %+v, want %+v", told, ways)
 			}
 			if trusted := h.described().TrustedProxies; !slices.Equal(trusted, []string{"172.16.241.129"}) {
 				t.Errorf("it trusts %v, not the gateway this machine comes by", trusted)

@@ -333,7 +333,7 @@ fn a_browser_finds_a_home_by_the_name_of_whoever_is_before_it() {
     let home = json!({ "fd": 4, "hosts": ["home-01.example"] });
     let proxy = json!({ "bind": "127.0.0.1:4001", "hosts": ["home.example"] });
     let tunnel = json!({
-        "socket": "/run/cyfr-link/a.sock", "hosts": ["h-a.localhost"], "secret": "0a".repeat(32),
+        "socket": "/run/cyfr-link/a.sock", "secret": "0a".repeat(32),
     });
     let found = |text: &str| Some(text.to_owned());
     let local = json!({ "loopback": loopback });

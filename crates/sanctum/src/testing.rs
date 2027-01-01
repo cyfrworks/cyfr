@@ -103,7 +103,7 @@ pub use cards::{
 pub use conformance::{
     CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
 };
-pub use devices::{connected, has_device, home_key, linked};
+pub use devices::{connected, has_device, home_key, linked, vouched};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use outside::Outside;
@@ -2231,7 +2231,7 @@ impl FakeCustody {
         let is_verify = matches!(asked.0, Job::Verify { .. });
         let job = asked.0.clone();
         // Every home asks for its teller's word, and no test is about that.
-        let vouched = devices::vouched(&job);
+        let vouched = devices::vouched(&job, arca::testkit::EPOCH.0);
         if vouched.is_none() {
             lock(&self.asked).push(asked);
         }

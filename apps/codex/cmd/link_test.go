@@ -8,7 +8,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -170,7 +169,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := linkScenario(t, "")
 			if c.local {
-				s.edit(".env", "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+testLinkLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+				s.edit(".env", "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+testHomeLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			}
 			terminal := !c.local
 			askTerminal = func() bool { return terminal }
@@ -530,11 +529,8 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 		t.Fatalf("cyfr access link rotate: %v\n%s", err, out.String())
 	}
 	env := envAssignments(".env")
-	public := env[link.PublicVar]
-	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(public) || public == testLinkPublic {
-		t.Fatalf("rotate left CYFR_LINK_PUBLIC %q", public)
-	}
-	if _, _, err := link.ParseKey(env[link.KeyVar]); err != nil || env[link.KeyVar] == oldKey {
+	key := env[link.KeyVar]
+	if _, _, err := link.ParseKey(key); err != nil || key == oldKey {
 		t.Errorf("rotate left CYFR_LINK_KEY unread (%v) or unchanged", err)
 	}
 	want := rotateSays + rotateEnds + linkPasted(linkLine, l.String())
@@ -554,8 +550,8 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	if err := runLink(context.Background(), "rotate", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link rotate: %v", err)
 	}
-	if envAssignments(".env")[link.PublicVar] == public {
-		t.Error("a second rotate kept the public half")
+	if envAssignments(".env")[link.KeyVar] == key {
+		t.Error("a second rotate kept the key")
 	}
 	restarted := slices.ContainsFunc(s.log()[mark:], func(line string) bool {
 		return strings.HasPrefix(line, "ENGINE hold") || strings.HasPrefix(line, "ENGINE start")

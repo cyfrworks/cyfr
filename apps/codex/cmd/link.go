@@ -201,13 +201,13 @@ const rotateCause = "access link rotate"
 // runLinkRotate is `cyfr access link rotate`: a new tunnel key, minted as
 // the first run (cyfr up) mints one (link.Mint), shown with what it changes and, once
 // confirmed, written to .env under the lock through the engine's editor
-// (CYFR_LINK_KEY and CYFR_LINK_PUBLIC in one write). A stack that runs is
+// (CYFR_LINK_KEY). A stack that runs is
 // held before the write (Hold) and started again after it, which recreates
 // cyfr and the link service, the two that read the key; a rotate
 // interrupted between the two leaves that start to the next command's
 // recovery. It ends on the new link once the link is on and CYFR runs.
 func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) error {
-	key, public, err := link.Mint()
+	key, err := link.Mint()
 	if err != nil {
 		return fmt.Errorf("generate %s: %w", link.KeyVar, err)
 	}
@@ -266,7 +266,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 			return fmt.Errorf("cyfr access link rotate could not record that it starts CYFR again (%v). Nothing was changed.", engineFailure(err))
 		}
 	}
-	written := access.EditEnvFile(".env", map[string]string{link.KeyVar: key, link.PublicVar: public.String()}, nil)
+	written := access.EditEnvFile(".env", map[string]string{link.KeyVar: key}, nil)
 	if !running {
 		if written != nil {
 			return fmt.Errorf("The new tunnel key could not be written to .env (%v). Nothing was changed.", written)

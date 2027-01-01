@@ -173,12 +173,12 @@ func TestKeyVectors(t *testing.T) {
 }
 
 // A minted key is the text the link service reads: a clamped private
-// key whose public half is the one answered, and a pre-shared key that
+// key that has a public half, and a pre-shared key that
 // is not all zero; no two mints are one.
 func TestMint(t *testing.T) {
 	seen := map[string]bool{}
 	for range 8 {
-		key, public, err := Mint()
+		key, err := Mint()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,11 +193,10 @@ func TestMint(t *testing.T) {
 		if psk, _ := hex.DecodeString(m[2]); bytes.Equal(psk, make([]byte, 32)) {
 			t.Error("the pre-shared key is all zero")
 		}
-		if got := publicOf(t, key); got != public.String() {
-			t.Errorf("the public half is %s, the key's is %s", public, got)
-		}
-		if p, ok := ParsePublic(public.String()); !ok || p != public {
-			t.Errorf("%s does not read back", public)
+		if public := publicOf(t, key); seen[public] {
+			t.Errorf("%s was minted twice", public)
+		} else if seen[public] = true; len(public) != 64 {
+			t.Errorf("the key's public half is %q", public)
 		}
 		for _, part := range strings.Split(key, ",") {
 			if seen[part] {

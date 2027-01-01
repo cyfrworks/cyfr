@@ -107,13 +107,14 @@ pub fn linked() -> String {
     private_address(&home_key(), std::num::NonZeroU16::new(4000).unwrap())
 }
 
-/// The teller's word for the key that `job` names, where it asks for one.
-pub(super) fn vouched(job: &Job) -> Option<Answer> {
+/// The teller's word at `now` for the key that `job` names, where it asks for
+/// one.
+pub fn vouched(job: &Job, now: u64) -> Option<Answer> {
     let Job::Vouch { key, .. } = job else {
         return None;
     };
     let key = b64::decode_url(key)?.try_into().ok()?;
-    let until = arca::testkit::EPOCH.0 + MOST_MS;
+    let until = now + MOST_MS;
     let statement = Statement::make(key, until, &Signs(&lasting()));
     Some(Answer::Vouched {
         home_key: home_key().to_string(),

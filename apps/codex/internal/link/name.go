@@ -27,7 +27,7 @@
 // captive portal detection, log upload, client metrics and the port
 // mapper. An admitted peer is told the public address and port the relay's
 // STUN sees and never this container's own interface addresses: the
-// compose file runs the service with TS_DEBUG_OMIT_LOCAL_ADDRS=true, which
+// service sets TS_DEBUG_OMIT_LOCAL_ADDRS for itself, which
 // drops magicsock's EndpointLocal kind alone. The service still answers
 // the endpoints a peer advertises, so whether a peer on the server's
 // network forms a direct path depends on the peer's end. The library
@@ -38,7 +38,6 @@
 package link
 
 import (
-	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
@@ -47,15 +46,11 @@ import (
 	"errors"
 	"regexp"
 	"strconv"
-	"strings"
 )
 
-// The .env names of the tunnel key: its private half and pre-shared key,
-// read by the link service alone, and its public half.
-const (
-	KeyVar    = "CYFR_LINK_KEY"
-	PublicVar = "CYFR_LINK_PUBLIC"
-)
+// KeyVar is the .env name of the tunnel key: its private half and pre-shared
+// key, read by the link service alone.
+const KeyVar = "CYFR_LINK_KEY"
 
 // Public is a tunnel public key, the X25519 public half.
 type Public [32]byte
@@ -66,8 +61,8 @@ var (
 	base32Lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 )
 
-// ParsePublic reads CYFR_LINK_PUBLIC's text: exactly 64 lowercase
-// hexadecimal digits, the form the first run writes and the boot reads.
+// ParsePublic reads a tunnel public key as the home and cyfr-dial name one:
+// exactly 64 lowercase hexadecimal digits.
 func ParsePublic(text string) (Public, bool) {
 	var p Public
 	if !publicText.MatchString(text) {
@@ -77,7 +72,7 @@ func ParsePublic(text string) (Public, bool) {
 	return p, err == nil
 }
 
-// String is p as CYFR_LINK_PUBLIC holds it.
+// String is p as ParsePublic reads it.
 func (p Public) String() string { return hex.EncodeToString(p[:]) }
 
 // HomeKey is the public half of the key a server lasts by, which every device
@@ -110,8 +105,8 @@ func (k HomeKey) Name() string {
 }
 
 // Address is the server's private address on port:
-// http://<private name>.localhost:<port>, the address its own machine
-// reaches it at whatever browser address it has. It is the origin as a
+// http://<private name>.localhost:<port>, where its link leads, which
+// cyfr-dial alone goes to. It is the origin as a
 // browser serialises it, so on port 80, http's default, it has no port.
 func (k HomeKey) Address(port int) string {
 	if port == 80 {
@@ -122,28 +117,22 @@ func (k HomeKey) Address(port int) string {
 
 // Mint is a new tunnel key: CYFR_LINK_KEY's text, the private key and the
 // pre-shared key in the text forms the link service reads
-// (`privkey:<hex>,psk:<hex>`), and the public half. The private key is 32
+// (`privkey:<hex>,psk:<hex>`). The private key is 32
 // random bytes clamped as an X25519 node key is; the pre-shared key is 32
 // random bytes, never all zero.
-func Mint() (string, Public, error) {
+func Mint() (string, error) {
 	var private, psk [32]byte
 	if _, err := rand.Read(private[:]); err != nil {
-		return "", Public{}, err
+		return "", err
 	}
 	private[0] &= 248
 	private[31] = (private[31] & 127) | 64
 	for psk == ([32]byte{}) {
 		if _, err := rand.Read(psk[:]); err != nil {
-			return "", Public{}, err
+			return "", err
 		}
 	}
-	k, err := ecdh.X25519().NewPrivateKey(private[:])
-	if err != nil {
-		return "", Public{}, err
-	}
-	var public Public
-	copy(public[:], k.PublicKey().Bytes())
-	return strings.Join([]string{"privkey:" + hex.EncodeToString(private[:]), "psk:" + hex.EncodeToString(psk[:])}, ","), public, nil
+	return "privkey:" + hex.EncodeToString(private[:]) + ",psk:" + hex.EncodeToString(psk[:]), nil
 }
 
 // errKeyText is ParseKey's one refusal. It names the variable and its

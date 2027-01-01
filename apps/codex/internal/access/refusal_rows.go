@@ -29,18 +29,6 @@ var refusalRows = map[string]refusalRow{
 			{Fixed: map[string]string{}, Slots: []string{"address"}, Template: "CYFR is already reached that way, at {address}. Nothing was changed."},
 		},
 	},
-	"access_link_missing": {
-		Class: "setup_required",
-		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{}, Template: "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr up` writes it with the tunnel key it mints when it sets a new CYFR up; a CYFR installed by an earlier build is not carried across."},
-		},
-	},
-	"access_link_invalid": {
-		Class: "invalid_argument",
-		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{}, Template: "CYFR_LINK_PUBLIC in .env is not a tunnel public key: it is 64 lowercase hexadecimal digits, as `cyfr up` writes it. Nothing started."},
-		},
-	},
 	"access_invalid": {
 		Class: "invalid_argument",
 		Variants: []refusalVariant{

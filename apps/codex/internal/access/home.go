@@ -98,7 +98,7 @@ const (
 var settings = slices.Concat(headKeys(), []string{
 	"CYFR_TRUSTED_PROXY_HOPS", "CYFR_TRUSTED_PROXY_CIDRS",
 	InstanceVar, directoryVar, RootsVar, privateVar, runtimeVar,
-	link.KeyVar, link.PublicVar, link.SecretVar,
+	link.KeyVar, link.SecretVar,
 	"CYFR_LOCUS_APPARMOR", "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN",
 	HTTPPortVar, HTTPSPortVar, "CYFR_RESTORE_INCOMPLETE",
 })
@@ -241,13 +241,22 @@ type Description struct {
 	DirectoryRoots []string      `json:"directory_roots,omitempty"`
 	Listeners      HomeListeners `json:"listeners"`
 	TrustedProxies []string      `json:"trusted_proxies"`
+	Ways           *HomeWays     `json:"ways,omitempty"`
 	PrivateHosts   []string      `json:"private_hosts,omitempty"`
 	Prism          string        `json:"prism"`
 	Seed           string        `json:"seed"`
 	Locus          *HomeLocus    `json:"locus,omitempty"`
 }
 
-// HomeListeners are the ways in: Proxy the one published on this machine,
+// HomeWays are where a browser opens the home, as its devices and whoever is
+// invited are told: Browser from anywhere, Network on its operator's own
+// network alone.
+type HomeWays struct {
+	Browser string `json:"browser,omitempty"`
+	Network string `json:"network,omitempty"`
+}
+
+// HomeListeners are the listeners it answers by: Proxy the one published on this machine,
 // Home the socket of whoever ends TLS in front of the home, Tunnel the link
 // service's.
 type HomeListeners struct {
@@ -262,11 +271,12 @@ type AddressListener struct {
 	Hosts []string `json:"hosts"`
 }
 
-// SocketListener is a listener at a socket; Secret is what the link service
+// SocketListener is a listener at a socket, with the names it answers to,
+// which of the tunnel's the home knows itself; Secret is what the link service
 // opens its channel with, the tunnel's alone.
 type SocketListener struct {
 	Socket string   `json:"socket"`
-	Hosts  []string `json:"hosts"`
+	Hosts  []string `json:"hosts,omitempty"`
 	Secret string   `json:"secret,omitempty"`
 }
 
@@ -481,11 +491,13 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 	case BrowserDomain, BrowserTailnet:
 		d.Listeners.Home = &SocketListener{Socket: edgeSocket, Hosts: []string{name}}
 	}
+	switch h.Browser {
+	case BrowserProxy, BrowserDomain:
+		d.Ways = &HomeWays{Browser: h.PublicURL}
+	case BrowserTailnet:
+		d.Ways = &HomeWays{Network: h.PublicURL}
+	}
 	if h.Link() {
-		public, ref := linkOf(set(link.PublicVar))
-		if ref != nil {
-			return Description{}, ref
-		}
 		secret, err := need(link.SecretVar, "the key the link service opens its channel to CYFR with")
 		if err != nil {
 			return Description{}, err
@@ -493,7 +505,7 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 		if !lowerKey.MatchString(secret) {
 			return Description{}, fmt.Errorf("access: %s in .env is not 64 lowercase hexadecimal digits. Nothing started. Replace it with `openssl rand -hex 32`", link.SecretVar)
 		}
-		d.Listeners.Tunnel = &SocketListener{Socket: linkSocket, Hosts: []string{linkName(public)}, Secret: secret}
+		d.Listeners.Tunnel = &SocketListener{Socket: linkSocket, Secret: secret}
 	}
 	if at.island == "" {
 		return d, nil
@@ -521,10 +533,6 @@ var homeID = regexp.MustCompile(`^[a-z2-7]{16}$`)
 
 // lowerKey is 32 bytes in lowercase hexadecimal.
 var lowerKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// linkName is the name the CYFR app calls the server by through its link,
-// which its tunnel key names.
-func linkName(public link.Public) string { return public.Name() + ".localhost" }
 
 // privateHosts are the names and addresses text lists, by commas, each once.
 // Locus's guard takes a range too, and CYFR and its teller none, so one is

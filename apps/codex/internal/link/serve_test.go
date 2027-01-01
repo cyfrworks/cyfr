@@ -834,7 +834,7 @@ func TestServiceAskLimits(t *testing.T) {
 // Every refusal of the environment names the variable and never the
 // value given; a minted key and a full environment are read.
 func TestConfigFromEnv(t *testing.T) {
-	keyText, _, err := Mint()
+	keyText, err := Mint()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -920,7 +920,7 @@ func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "endpoint.sock")
-	keyText, _, err := Mint()
+	keyText, err := Mint()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,7 +55,10 @@ fn written(description: &Description, told: &Value) -> Value {
             Ingress::Tunnel => "tunnel",
             Ingress::HomeSocket => "home",
         };
-        let mut listener = json!({ "hosts": hosts });
+        let mut listener = match ingress {
+            Ingress::Tunnel => json!({}),
+            _ => json!({ "hosts": hosts }),
+        };
         match at {
             At::Address(bind) => listener["bind"] = bind.to_string().into(),
             At::Socket(path) => listener["socket"] = path.to_str().into(),
@@ -67,6 +70,15 @@ fn written(description: &Description, told: &Value) -> Value {
         let said = &told["listeners"]["tunnel"]["secret"];
         assert!(secret.is(text_of(said)));
         whole["listeners"]["tunnel"]["secret"] = said.clone();
+    }
+    assert_eq!(description.ways.app, description.link_secret.is_some());
+    for (name, way) in [
+        ("browser", &description.ways.browser),
+        ("network", &description.ways.network),
+    ] {
+        if let Some(way) = way {
+            whole["ways"][name] = way.as_str().into();
+        }
     }
     let mut lists = [
         ("directory_roots", description.directory_roots.clone()),
@@ -240,6 +252,7 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         "teller",
         "trusted_proxies",
         "version",
+        "ways",
         "whatsapp_api",
         "witness",
     ];
@@ -403,8 +416,7 @@ fn a_tunnel_has_the_secret_that_the_link_service_proves_itself_with() {
     let vectors = prima::testkit::vectors("link");
     let tunnel = |secret: &Value| {
         json!({
-            "socket": "/run/cyfr-link/cyfrd.sock", "hosts": ["home.link.example"],
-            "secret": secret,
+            "socket": "/run/cyfr-link/cyfrd.sock", "secret": secret,
         })
     };
     for case in vectors.cases("secrets") {
