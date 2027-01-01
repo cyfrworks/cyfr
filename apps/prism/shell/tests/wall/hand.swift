@@ -76,10 +76,16 @@ case "reads":
     }
     all += has(one, kAXChildrenAttribute) as? [AXUIElement] ?? []
   }
-case "key":
+case "key", "down", "again", "up":
   let key: CGKeyCode = said.last == "enter" ? 36 : 0
-  for isDown in [true, false] {
-    posts(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: isDown))
+  if said.first != "up" {
+    let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)
+    // One that is held down says so again and again.
+    event?.setIntegerValueField(.keyboardEventAutorepeat, value: said.first == "again" ? 1 : 0)
+    posts(event)
+  }
+  if said.first == "key" || said.first == "up" {
+    posts(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false))
   }
 case "close":
   let program = AXUIElementCreateApplication(pid_t(numbers[0]))
@@ -95,5 +101,9 @@ case "quit":
   let program = NSRunningApplication(processIdentifier: pid_t(numbers[0]))
   guard program?.terminate() == true else { fatalError("nobody is asked to quit") }
 default:
-  fatalError("windows PID, press X Y, menu X Y, key a or enter, reads PID, close PID or quit PID")
+  fatalError(
+    """
+    windows PID, press X Y, menu X Y, key, down, again or up, and a or enter, reads PID, close PID \
+    or quit PID
+    """)
 }
