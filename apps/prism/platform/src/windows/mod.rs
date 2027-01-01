@@ -30,7 +30,7 @@ mod zone;
 pub use clipboard::copy;
 pub use drawn::drawn;
 pub use ended::page_ends;
-pub use front::front;
+pub use front::{front, stands_alone};
 pub(crate) use later::calls_back;
 pub use presses::presses;
 pub use publish::{NO_LINKS, move_new};

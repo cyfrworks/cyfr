@@ -267,7 +267,7 @@ fn notices(window: HWND) -> Result<()> {
 
 /// Hands on what this thread is sent, for as long as it is not told to end.
 #[expect(unsafe_code, reason = "Windows' messages have no safe way in")]
-fn messages() {
+pub(super) fn messages() {
     let mut message = MSG::default();
     // SAFETY: `message` is written to, and Windows waits for one of this
     // thread's.

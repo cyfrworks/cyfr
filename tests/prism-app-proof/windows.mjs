@@ -50,21 +50,17 @@ async function hello({ desk, hand, password }) {
   await hand("presses", SETTINGS, "button", "Close Settings");
   if (!offered) return {};
   const isAsked = async () => (await hand("shows", ASKS)) !== "";
-  const away = () => run("powershell", ["-NoProfile", "-NonInteractive", "-Command", "$t = Add-Type -Name W -PassThru -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(System.IntPtr w, int how);'; Get-Process msedge | ? MainWindowHandle -ne 0 | % { $t::ShowWindowAsync($_.MainWindowHandle, 7) }"]);
-  const comes = async () => { const its = (await hand("shows", "prism")).split("\n").find((it) => it.startsWith("title bar: ")); console.log(`TRIAL in front after it: ${(await hand("before")).front}; they press ${its}`); if (its) await hand("presses", "prism", "title bar", its.slice(11)); await wait(1500); };
   return {
     isAsked,
     /** Calls the system's own question off. */
-    async callsOff() { await until("the system's question", isAsked); await away(); await hand("presses", ASKS, "button", "Cancel"); await until("the end of the system's question", async () => !(await isAsked())); await comes(); },
+    callsOff: () => hand("presses", ASKS, "button", "Cancel"),
     /** Says to the system's own question that it is them. Windows takes a PIN with its last figure. */
     async isThere() {
       await until("the system's question", isAsked);
       await wait(1000);
       await desk.picture("is-it-you");
-      await away();
       await hand("writes", pin);
       await until("the end of the system's question", async () => !(await isAsked()));
-      await comes();
     },
   };
 }
@@ -86,6 +82,8 @@ const WINDOWS = {
   },
   /** While it is locked, the screen is the system's alone, and there is nothing to have a picture of. */
   pictured: async (hand, file) => (await hand("locked")) || hand("picture", file),
+  /** The system's browser hands a second link to the app only where its person has pressed in it since. */
+  lets: (desk) => desk.presses("heading", "The account's page is open in another browser", "msedge"),
   /** The system's browser asks whether to open the app, and they say yes. */
   handsOver: (desk) => desk.presses("button", "Open", "msedge"),
   said: () => shell("Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction Ignore | Where-Object Message -Match 'prism|WebView2' | Select-Object -First 5 | Format-List TimeCreated, Message | Out-String").catch(String),

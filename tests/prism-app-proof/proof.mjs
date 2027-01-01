@@ -28,6 +28,7 @@ import { extname, join, resolve } from "node:path";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { lock } from "./lock.mjs";
+import { answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { readsPicture, sendsPicture } from "./picture.mjs";
 import { stores } from "./stores.mjs";
@@ -60,10 +61,16 @@ said("the desktop is there, with its homes and the account pages");
 
 /** The account page at `path`, and no other whose path begins so. */
 const at = (path) => ({ test: (url) => new URL(url).pathname === path, toString: () => path });
-/** In a page: presses what has this id, once it can be seen. */
+/** In a page: presses what has this id, once it can be seen. It is the mouse that presses: a browser hands a second link to the app only where its person has pressed since. */
 async function pressed(page, where, id) {
   await page.waitFor(where, `#${id}`, (id) => document.getElementById(id)?.checkVisibility(), id);
-  await page.call(where, (id) => document.getElementById(id).click(), id);
+  const [x, y] = await page.call(where, (id) => {
+    const it = document.getElementById(id);
+    it.scrollIntoView({ block: "center" });
+    const { left, top, width, height } = it.getBoundingClientRect();
+    return [left + width / 2, top + height / 2];
+  }, id);
+  await page.press(x, y);
 }
 
 const app = pages(desk);
@@ -71,6 +78,38 @@ const app = pages(desk);
 const whose = watched(desk, ["home.test", "work.test", ACCOUNTS]);
 /** Whether the app has a window before its person that is called `title`. */
 const isCalled = async (title) => (await desk.shows()).split("\n").includes(`frame: ${title}`);
+
+/** Signs in from where the app asks for it, by the passkey `held`, until the app shows `then`, as the desktop `tells` whoever is at the browser. Returns the passkey as it is after that. */
+async function signsIn(held, then, tells) {
+  await app.signsIn();
+  const DEVICE = at("/account/device");
+  const { page, passkeys } = await desk.signsIn(DEVICE, held);
+  await page.waitFor(DEVICE, "who it is for", (name) => document.getElementById("who-name")?.checkVisibility() && document.getElementById("who-name").textContent.startsWith(`@${name} `), NAME);
+  await desk.picture("browser-asks");
+  said("the system's browser opens on the account's page, which knows whose account was made here");
+  await pressed(page, DEVICE, "use-passkey");
+  await page.waitFor(DEVICE, "that it is signed", () => document.getElementById("signed")?.checkVisibility());
+  const written = await page.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
+  assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
+  const after = await passkeys();
+  await desk.comesBack(page, tells);
+  await desk.sees(then);
+  // The next sign-in has a page of its own at the same address.
+  await page.goto("about:blank");
+  return after;
+}
+
+/** With the home at `host` open, whose window goes as its person signs out: they are asked to sign in, also by a start of the app, and are at that home again once they have. */
+async function signsOut(host, held) {
+  await app.signsOut();
+  await until("the home's window gone", async () => !(await desk.shows()).includes(host));
+  await desk.picture("signed-out");
+  await desk.opens("again");
+  await signsIn(held, SAYS.live(host), SAYS.ready);
+  if (desk.notices) await openAgain(desk);
+  await desk.picture("signed-in-again");
+  said("signed out with a home open, the app asks its person to sign in, which a start of it leads to, and is at that home again once they have");
+}
 
 /** Closes the app and opens it again, where it is at `host` by itself. */
 async function opensAgain(host) {
@@ -112,21 +151,11 @@ async function slice() {
   await desk.sees(SAYS.signIn);
   await desk.picture("asks-to-sign-in");
   said("the app opens and asks its person to sign in");
-  await app.signsIn();
-  const DEVICE = at("/account/device");
-  const { page: signs } = await desk.signsIn(DEVICE, held);
-  await signs.waitFor(DEVICE, "who it is for", (name) => document.getElementById("who-name")?.checkVisibility() && document.getElementById("who-name").textContent.startsWith(`@${name} `), NAME);
-  await desk.picture("browser-asks");
-  said("the system's browser opens on the account's page, which knows whose account was made here");
-  await pressed(signs, DEVICE, "use-passkey");
-  await signs.waitFor(DEVICE, "that it is signed", () => document.getElementById("signed")?.checkVisibility());
-  const written = await signs.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
-  assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
-  await desk.comesBack(signs, DEVICE);
-  await desk.sees(SAYS.first);
+  const again = await signsIn(held, SAYS.first, SAYS.word);
   assert.match(await desk.shows(), SAYS.signedIn(NAME));
   await desk.picture("add-a-cyfr");
   said("one touch later the browser hands what was signed to the app, which writes it and says whose account it is, over the page that adds a home");
+  if (desk.notices) await ready(desk, said);
 
   // ── a home ──────────────────────────────────────────────────
   await app.addsFirst("home.test", home.setup);
@@ -137,13 +166,14 @@ async function slice() {
     await sendsPicture(desk, said);
     await opensAgain("home.test");
     await readsPicture(desk, said);
+    await signsOut("home.test", again);
     await opensLicences();
     return said("what its person signs for is not shown here: this machine cannot ask whether they are there");
   }
 
   // ── what its Aqua thinks with ───────────────────────────────
   await stores(desk, "OpenAI", KEY, said);
-  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored; one press closes what says so");
+  said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, and one press closes what says so");
 
   // ── a turn, and its card ────────────────────────────────────
   await app.writes("Hello there");
@@ -205,19 +235,9 @@ async function slice() {
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
   said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
-  if (desk.notices) {
-    // What its Aqua answered there is told by the desktop, and of no home but that.
-    const its = async () => (await desk.notices.told()).gives.filter(({ title }) => title === "home.test");
-    const [notice] = await until("a notice of the answer", async () => ((all) => all.length > 0 && all)(await its()));
-    assert.deepEqual([notice.text, (await desk.notices.told()).icon], [SAYS.answered, 1]);
-    await desk.notices.presses(notice);
-    await desk.sees(SAYS.live("home.test"));
-    await until("nothing new any more", async () => (await desk.notices.told()).icon === 0);
-    const { takes } = await desk.notices.told();
-    assert.deepEqual([(await its()).length, takes.filter((it) => it === notice.number).length], [1, 1]);
-    await desk.picture("come-by-a-notice");
-    said("the desktop tells of a new message at that home, and not what it says; a press on that leads to it, and once it is seen nothing is new");
-  } else await app.goes("home.test");
+  // By the desktop's notice of what its Aqua answered there, where it shows any.
+  if (desk.notices) await answered(desk, "home.test", said);
+  else await app.goes("home.test");
   await desk.sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();
@@ -235,6 +255,16 @@ async function slice() {
   await app.goesToToday();
   said("whoever goes to the other home and comes back is in the thread they left");
 
+  // ── asked while they are elsewhere ──────────────────────────
+  if (desk.notices) {
+    await app.writes(HELD);
+    await app.sends();
+    await until("the model holding its answer", async () => (await home.asked()).at(-1)?.held);
+    await asksElsewhere(desk, home.release, said);
+    await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
+    await home.release();
+  }
+
   // ── a picture ───────────────────────────────────────────────
   await sendsPicture(desk, said);
 
@@ -246,6 +276,9 @@ async function slice() {
   said("closed and opened again, the app asks nobody to sign in, and is at the home it was at");
   await app.goes("home.test");
   await readsPicture(desk, said);
+
+  // ── signed out, and in again ────────────────────────────────
+  await signsOut("home.test", again);
 
   await opensLicences();
 

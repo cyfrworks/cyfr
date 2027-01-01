@@ -20,7 +20,7 @@ import { showOwn } from "./own.ts";
 import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
 import type { FormName, FromSurface, HomeFace, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
-import { type Pasted, goesOn, medal, menuOpen, more, moving, tiled, trouble, yours } from "./yours.ts";
+import { goesOn, medal, menuOpen, more, moving, nothingPasted, tiled, trouble, yours } from "./yours.ts";
 
 /** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
 const PRESENCE = "Your computer asks whether it is you. If you see no such window, close this one and sign again.";
@@ -56,8 +56,8 @@ function notSent(homes: string[], once: string): string {
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
 const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"] } as const;
 
-/** What each question is called, and its yes. */
-const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
+/** What each question is called, what comes of its yes where that is not seen yet, and its yes. */
+const QUESTIONS = { open_link: ["Open this in your browser?", "", "Open"], download: ["Save this file?", "You choose where it goes next.", "Save"] } as const;
 
 /** What stands there while a form reads its home. */
 const READING: Record<FormName, string> = { secret: "Credential", pair: "Pair a chat", share: SHARE, security: "Security" };
@@ -79,7 +79,13 @@ interface Presented {
   given?: true;
   /** The host was told that something is typed in its form that goes with it unsaid. */
   typed?: boolean;
-  /** Hears what became of what the page sent. */
+  /** Its page says of a CYFR that it is to say what they sign, as they pressed for it. */
+  pressed?: boolean;
+  /** The host was told that they are at something else there since. */
+  begun?: boolean;
+  /** What the page sent, until the host says that it did not take it. */
+  sent?: Submission | undefined;
+  /** Hears what became of that. */
   taken?: ((outcome: Outcome) => void) | undefined;
   /** Who waits for a call, by its number. */
   calls: Map<number, (outcome: Outcome) => void>;
@@ -94,8 +100,8 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   let now: Presented | undefined;
   /** The number of the last call: each is higher than the one before, whichever form makes it. */
   let last = 0;
-  /** What is typed where a CYFR's link goes, and what was typed there as the page was replaced. */
-  let pasted: Pasted | undefined;
+  /** What is typed where a CYFR's link goes, for as long as its pages follow one another. */
+  let pasted = nothingPasted();
   /** The list as the host told it while a menu stood open over the one before: it is drawn once that is put away, and under no press meanwhile. */
   let held: (() => void) | undefined;
   const shut = (): boolean => {
@@ -146,7 +152,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** Something is presented from here on. The host's guard is not over before the host says so. */
   function holds({ token, rests }: Showing, its: Presented): Presented {
-    [its.token, its.armed, its.typed] = [token, false, false];
+    [its.token, its.armed, its.typed, its.begun] = [token, false, false, false];
     guard.awaits(true);
     // The document that the system was asking under may have been another: what is typed on is meant for that all the same.
     if (rests) guard.lends();
@@ -190,7 +196,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Whoever sent what stands there hears what became of it. Answers whether anybody did. */
   function comes(outcome: Outcome): boolean {
     const taken = now?.taken;
-    if (now) now.taken = undefined;
+    if (now) [now.taken, now.sent] = [undefined, undefined];
     taken?.(outcome);
     return taken !== undefined;
   }
@@ -198,7 +204,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Has the page `mine` send `submit`, and resolves to what the host says of it. */
   const sends = (mine: Presented, submit: Submission) =>
     new Promise<Outcome>((resolve) => {
-      mine.taken = resolve;
+      [mine.taken, mine.sent] = [resolve, submit];
       say(mine, { t: "submit", submit });
     });
 
@@ -217,6 +223,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** Asks its person for more before the page `mine` sends something, in that page's place. Where they keep it, `again` shows the page as it was: neither is the end of it. */
   function aside(mine: Presented, form: FormDialog, again: () => void, title: string, sentence: string, fields: HTMLElement[], submit: () => Submission, yes: string, no: string): void {
+    marks();
     // What the host tells again is shown again, though it is as it was.
     mine.under = mine.page ?? "";
     delete mine.page;
@@ -228,11 +235,28 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     });
   }
 
+  /** Whether a CYFR of `page` is to say what its person signs, as they pressed for it. */
+  const isPressed = (page: HostPage) => page.page === "homes" && page.homes.some(({ note }) => note !== undefined && "waits" in note && note.waits.passkey !== undefined && "pressed" in note.waits.passkey);
   /** Whether the page that was told as `told` is the list of a person's CYFRs. */
   const listed = (told: string | undefined) => !!told && (JSON.parse(told) as HostPage).page === "homes";
 
   /** What a page of the surface's own is drawn with. */
   const draws: Draws<Presented> = { guard, sends, goes, aside };
+
+  /** Takes note of where its person is in the list of their CYFRs, and in the field for a link, before another page takes its place. */
+  function marks(): void {
+    const { address, list } = pasted;
+    pasted.scrolled = list?.scrollTop ?? 0;
+    pasted.at = address && document.activeElement === address ? [address.selectionStart ?? 0, address.selectionEnd ?? 0] : undefined;
+  }
+
+  /** Whether what the page that stands there sent, and the host took, lets go of the link in it: of one that is gone to, or that somebody else put there. What its person only typed stays theirs. */
+  const letsGo = () => now?.sent?.page === "homes" && "stop" in now.sent.act && (pasted.isGoing || !pasted.isTheirs);
+
+  /** Draws the page of a person's CYFRs as `page` tells it, with what they had typed for a link. Whoever comes back from a page of one CYFR has it as the host told it last. */
+  function homes(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "homes" }>): void {
+    yours(draws, mine, form, page, pasted, shut, () => void (shut() || homes(mine, form, page)));
+  }
 
   /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
   function works(mine: Presented, form: FormDialog, later: boolean): void {
@@ -366,18 +390,22 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       holds(showing, now);
       return guard.arm();
     }
-    if (page.page === "homes" && now?.form?.open && now.page !== undefined && menuOpen(now.form.dialog)) {
+    // What the system asks for is said at once, over whatever its person was at: its own window says nothing of it.
+    const isList = page.page === "homes" && !page.confirms;
+    if (isList && now?.form?.open && now.page !== undefined && menuOpen(now.form.dialog)) {
       // What is done with one CYFR stands open over the list: nothing is drawn under it, so that no press meant for it falls on another row. The page is the new one all the same, and answers by its token.
       const [mine, form] = [holds(showing, now), now.form];
       mine.page = told;
-      held = () => void (pasted = yours(draws, mine, form, page, pasted, shut));
+      mine.pressed = isPressed(page);
+      held = () => homes(mine, form, page);
       return guard.arm();
     }
-    if (page.page === "homes" && now?.form?.open && listed(now.under) && !now.taken) {
+    if (isList && now?.form?.open && listed(now.under) && !now.taken) {
       // Its person is asked for more about one CYFR, and may be typing its name: that stands while any CYFR comes to stand otherwise. What they send goes by the page the host has now, and whoever goes back has the list as it was told last.
       const [mine, form] = [holds(showing, now), now.form];
       mine.under = told;
-      held = () => void (pasted = yours(draws, mine, form, page, pasted, shut));
+      mine.pressed = isPressed(page);
+      held = () => homes(mine, form, page);
       return guard.arm();
     }
     if (page.page === "form" && showing.home) {
@@ -387,7 +415,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     }
     const [mine, form] = begins(showing, plain, told);
     if (page.page === "sign_in") signIn(draws, mine, form, page);
-    else if (page.page === "homes") pasted = yours(draws, mine, form, page, pasted, shut);
+    else if (page.page === "homes") {
+      mine.pressed = isPressed(page);
+      homes(mine, form, page);
+    }
     else if (page.page === "works") works(mine, form, page.later === true);
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
@@ -401,6 +432,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       asked.passes();
       now?.passes?.();
       asking.looks();
+      // What they pressed for does not come over what they are at since: the host hears of that, and the press is over.
+      const begun = now?.pressed === true && now.form?.open !== undefined && (now.under !== undefined || menuOpen(now.form.dialog) || now.form.isAtField);
+      if (now && (now.begun === true) !== begun && (now.begun = begun)) say(now, { t: "begins" });
       // The window's own close is the host's to hear, which has to know by then whether something would go unsaid.
       const typed = now?.form?.untold === true;
       if (now && (now.typed === true) !== typed) say(now, { t: "typed", is: (now.typed = typed) });
@@ -413,9 +447,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       if (message.t === "page") return shows(message.showing, message.page);
       if (message.t === "ask") {
         const [mine, form] = begins(message.showing, plain);
-        const [title, yes] = QUESTIONS[message.ask];
+        const [title, next, yes] = QUESTIONS[message.ask];
         const facts = message.facts.flatMap(({ label, value, untrusted }) => [el("dt", {}, label), el("dd", untrusted ? { class: "untrusted" } : {}, value)]);
-        return void form.ask(title, "", [el("dl", {}, ...facts)], () => new Promise((resolve) => {
+        return void form.ask(title, next, [el("dl", {}, ...facts)], () => new Promise((resolve) => {
           mine.taken = resolve;
           say(mine, { t: "answer", yes: true });
         }), { sends: yes });
@@ -461,8 +495,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
           return message.lost ? now.hears?.lost() : now.hears?.heard();
         case "close":
           // One that is replaced stands until what takes its place is here.
-          if (message.why === "replaced") return void (pasted && ([pasted.typed, pasted.scrolled] = [pasted.address?.value || pasted.typed, pasted.list?.scrollTop ?? 0]));
-          pasted = undefined;
+          if (message.why === "replaced" && !letsGo()) return marks();
+          pasted = nothingPasted();
+          if (message.why === "replaced") return;
           ends();
       }
     },

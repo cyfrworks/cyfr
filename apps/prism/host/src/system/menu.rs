@@ -96,6 +96,8 @@ pub struct Waits {
     /// How many of them are of another home than the one that is shown. That
     /// one's page counts its own, and knows of no other.
     pub elsewhere: usize,
+    /// Whether another home than that one has something new.
+    pub is_new_elsewhere: bool,
     /// The newer release there is, for as long as the program is not that one.
     pub newer: Option<Version>,
     /// Whether its person is told of what is new, for which there is a tick.
@@ -105,10 +107,16 @@ pub struct Waits {
 impl Waits {
     /// What the program is called over its menu, and in its window's title.
     pub fn head(&self) -> String {
-        match self.elsewhere {
-            0 => "CYFR".to_owned(),
-            1 => "CYFR · 1 card waiting elsewhere".to_owned(),
-            more => format!("CYFR · {more} cards waiting elsewhere"),
+        let cards = match self.elsewhere {
+            0 => None,
+            1 => Some("1 card waiting".to_owned()),
+            more => Some(format!("{more} cards waiting")),
+        };
+        match (cards, self.is_new_elsewhere) {
+            (None, false) => "CYFR".to_owned(),
+            (None, true) => "CYFR · New in another CYFR".to_owned(),
+            (Some(cards), false) => format!("CYFR · {cards} in another CYFR"),
+            (Some(cards), true) => format!("CYFR · {cards} · New in another CYFR"),
         }
     }
 }
@@ -186,14 +194,20 @@ mod tests {
         waits = Waits {
             aside: 1,
             elsewhere: 1,
+            is_new_elsewhere: false,
             newer: Some(Version::new(2, 2, 0)),
             is_told: true,
         };
         assert_eq!(labels(&waits)[2..4], ["1 card waiting", "Update to 2.2.0…"]);
         assert_eq!(live(&waits), [true; 7]);
-        assert_eq!(waits.head(), "CYFR · 1 card waiting elsewhere");
+        assert_eq!(waits.head(), "CYFR · 1 card waiting in another CYFR");
         (waits.aside, waits.elsewhere) = (12, 11);
         assert_eq!(labels(&waits)[2], "12 cards waiting");
-        assert_eq!(waits.head(), "CYFR · 11 cards waiting elsewhere");
+        assert_eq!(waits.head(), "CYFR · 11 cards waiting in another CYFR");
+        waits.is_new_elsewhere = true;
+        let both = "CYFR · 11 cards waiting · New in another CYFR";
+        assert_eq!(waits.head(), both);
+        waits.elsewhere = 0;
+        assert_eq!(waits.head(), "CYFR · New in another CYFR");
     }
 }
