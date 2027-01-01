@@ -335,6 +335,91 @@ operations:
       title: Install or update this program
       labels: { program: Program }
 
+  # Each asks the program itself, in a process of its own that is there for
+  # some seconds, and changes nothing of it. Whoever asks the same meanwhile
+  # has the same answer. What it says is the program's word. Nothing of it
+  # names the account.
+  program.status:
+    summary: Ask a program your Aqua thinks with whether it is installed and signed in.
+    effect: execute
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      status:
+        type: object
+        additionalProperties: false
+        required: [program, revision, is, installs, updates]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          # The program as it was asked. One that was changed since stands in
+          # some other way.
+          revision: { $ref: "#/$defs/Revision" }
+          # Blocked is one that is there and cannot be run. Unknown is one that
+          # runs and names no version.
+          is: { type: string, enum: [missing, blocked, outdated, available, unknown] }
+          version: { type: string, minLength: 1, maxLength: 128 }
+          # Of one that is available. Without it the program did not say, and
+          # may if it is asked again.
+          account: { $ref: "#/$defs/Account" }
+          # Whether program.install has something to do for it.
+          installs: { type: boolean }
+          updates: { type: boolean }
+      unanswered: { $ref: "#/$defs/Unanswered" }
+    comes_to: { status: done, unanswered: failed }
+    words:
+      title: Ask this program how it stands
+      labels: { program: Program }
+
+  program.models:
+    summary: Ask a program your Aqua thinks with which models it has.
+    effect: execute
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      models:
+        type: object
+        additionalProperties: false
+        required: [program, models]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          # In the program's own order, and those alone that one of your crew
+          # can be set to.
+          models:
+            type: array
+            maxItems: 512
+            items: { $ref: "#/$defs/Model" }
+          # The one of them that it takes where nobody names any.
+          default: { $ref: "#/$defs/ModelId" }
+      unanswered: { $ref: "#/$defs/Unanswered" }
+    comes_to: { models: done, unanswered: failed }
+    words:
+      title: Ask this program for its models
+      labels: { program: Program }
+
   # Of a server of tools alone, and only until this CYFR stops. What a program
   # wrote that keeps a folder is not shown: it may be of what its person signed
   # in with there.
@@ -496,6 +581,35 @@ $defs:
             properties:
               megabytes: { $ref: "#/$defs/Megabytes" }
   Megabytes: { type: integer, minimum: 1, maximum: 1048576 }
+  # How a program stands with its account. Nothing of it says that the
+  # provider still takes that.
+  Account:
+    type: object
+    additionalProperties: false
+    required: [is]
+    properties:
+      # Key is one that was given in the place of an account. Not needed is a
+      # program that asks for none, and unknown one that has no way to say.
+      is: { type: string, enum: [signed_in, key, signed_out, not_needed, unknown] }
+      # Of one that is signed in, where the program names it.
+      plan: { type: string, minLength: 1, maxLength: 32 }
+  # As crew.set takes one.
+  ModelId: { type: string, minLength: 1, maxLength: 120 }
+  Model:
+    type: object
+    additionalProperties: false
+    required: [model, name]
+    properties:
+      model: { $ref: "#/$defs/ModelId" }
+      name: { type: string, minLength: 1, maxLength: 120 }
+  # The program did not do it, and says why in its own words.
+  Unanswered:
+    type: object
+    additionalProperties: false
+    required: [program, says]
+    properties:
+      program: { $ref: "#/$defs/Name" }
+      says: { type: string, maxLength: 1024 }
   # Which folder a program keeps. One that is emptied is another.
   FolderId:
     type: string

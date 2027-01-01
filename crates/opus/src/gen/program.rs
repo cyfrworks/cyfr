@@ -712,6 +712,90 @@ pub mod program {
             None
         }
     }
+    /// Ask a program your Aqua thinks with which models it has.
+    pub struct ProgramModels;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramModelsArgs {
+        pub program: String,
+    }
+    ::prima::object_only!(ProgramModelsArgs);
+    impl ::std::fmt::Debug for ProgramModelsArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramModelsArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramModelsArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramModelsAnswer {
+        #[serde(rename = "models")]
+        Models {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            default: Option<String>,
+            models: Vec<Model>,
+            program: String,
+        },
+        #[serde(rename = "unanswered")]
+        Unanswered(Unanswered),
+    }
+    ::prima::object_only!(ProgramModelsAnswer);
+    impl ::std::fmt::Debug for ProgramModelsAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramModelsAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramModels {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.models");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Execute,
+            planes: &[::prima::Plane::External],
+            turn_card: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            whether: &[],
+            as_written: &[],
+            summary: "Ask a program your Aqua thinks with which models it has.",
+            args_schema: None,
+            title: "Ask this program for its models",
+            sentence: None,
+        };
+        type Args = ProgramModelsArgs;
+        type Answer = ProgramModelsAnswer;
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ProgramModelsAnswer::Models { .. } => ::prima::op::CameTo::Done,
+                    ProgramModelsAnswer::Unanswered(..) => ::prima::op::CameTo::Failed,
+                },
+            )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// The hosts a program of yours asked for by name and did not reach.
     pub struct ProgramRefusals;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -859,6 +943,122 @@ pub mod program {
         }
     }
     impl ::prima::op::Keyed for ProgramSession {}
+    /// Ask a program your Aqua thinks with whether it is installed and signed in.
+    pub struct ProgramStatus;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramStatusArgs {
+        pub program: String,
+    }
+    ::prima::object_only!(ProgramStatusArgs);
+    impl ::std::fmt::Debug for ProgramStatusArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramStatusArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramStatusArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum ProgramStatusStatusIs {
+        #[serde(rename = "missing")]
+        Missing,
+        #[serde(rename = "blocked")]
+        Blocked,
+        #[serde(rename = "outdated")]
+        Outdated,
+        #[serde(rename = "available")]
+        Available,
+        #[serde(rename = "unknown")]
+        Unknown,
+    }
+    ::prima::name_only!(ProgramStatusStatusIs);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramStatusAnswer {
+        #[serde(rename = "status")]
+        Status {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            account: Option<Account>,
+            installs: bool,
+            is: ProgramStatusStatusIs,
+            program: String,
+            revision: u64,
+            updates: bool,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            version: Option<String>,
+        },
+        #[serde(rename = "unanswered")]
+        Unanswered(Unanswered),
+    }
+    ::prima::object_only!(ProgramStatusAnswer);
+    impl ::std::fmt::Debug for ProgramStatusAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramStatusAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramStatus {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.status");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Execute,
+            planes: &[::prima::Plane::External],
+            turn_card: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            whether: &[],
+            as_written: &[],
+            summary: "Ask a program your Aqua thinks with whether it is installed and signed in.",
+            args_schema: None,
+            title: "Ask this program how it stands",
+            sentence: None,
+        };
+        type Args = ProgramStatusArgs;
+        type Answer = ProgramStatusAnswer;
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ProgramStatusAnswer::Status { .. } => ::prima::op::CameTo::Done,
+                    ProgramStatusAnswer::Unanswered(..) => ::prima::op::CameTo::Failed,
+                },
+            )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Change what a program of yours runs and what it is given.
     pub struct ProgramUpdate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -1040,6 +1240,54 @@ pub mod program {
         type Item = Written;
         fn thread(_subject: &Self::Subject) -> Option<::prima::ThreadRef> {
             None
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum AccountIs {
+        #[serde(rename = "signed_in")]
+        SignedIn,
+        #[serde(rename = "key")]
+        Key,
+        #[serde(rename = "signed_out")]
+        SignedOut,
+        #[serde(rename = "not_needed")]
+        NotNeeded,
+        #[serde(rename = "unknown")]
+        Unknown,
+    }
+    ::prima::name_only!(AccountIs);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Account {
+        pub is: AccountIs,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub plan: Option<String>,
+    }
+    ::prima::object_only!(Account);
+    impl ::std::fmt::Debug for Account {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Account")
+        }
+    }
+    impl ::prima::op::Bounded for Account {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.plan {
+                ::prima::op::check_text("plan", value, 1, 32)?;
+            }
+            Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -1243,6 +1491,25 @@ pub mod program {
                     },
                 )?;
             }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Model {
+        pub model: String,
+        pub name: String,
+    }
+    ::prima::object_only!(Model);
+    impl ::std::fmt::Debug for Model {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Model")
+        }
+    }
+    impl ::prima::op::Bounded for Model {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("model", &self.model, 1, 120)?;
+            ::prima::op::check_text("name", &self.name, 1, 120)?;
             Ok(())
         }
     }
@@ -1527,6 +1794,25 @@ pub mod program {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Unanswered {
+        pub program: String,
+        pub says: String,
+    }
+    ::prima::object_only!(Unanswered);
+    impl ::std::fmt::Debug for Unanswered {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Unanswered")
+        }
+    }
+    impl ::prima::op::Bounded for Unanswered {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            ::prima::op::check_text("says", &self.says, 0, 1024)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum VariableIs {
         #[serde(rename = "text")]
         Text(String),
@@ -1731,6 +2017,11 @@ pub mod program {
             &self,
             call: ::sanctum::Admitted<ProgramList>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramListAnswer, ::prima::Refusal>>;
+        /// Ask a program your Aqua thinks with which models it has.
+        fn models(
+            &self,
+            call: ::sanctum::Admitted<ProgramModels>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ProgramModelsAnswer, ::prima::Refusal>>;
         /// The hosts a program of yours asked for by name and did not reach.
         fn refusals(
             &self,
@@ -1755,6 +2046,11 @@ pub mod program {
             '_,
             Result<ProgramSessionAnswer, ::prima::Refusal>,
         >;
+        /// Ask a program your Aqua thinks with whether it is installed and signed in.
+        fn status(
+            &self,
+            call: ::sanctum::Admitted<ProgramStatus>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ProgramStatusAnswer, ::prima::Refusal>>;
         /// Change what a program of yours runs and what it is given.
         fn update(
             &self,
@@ -1786,8 +2082,10 @@ pub mod program {
             .with::<ProgramInspect>()
             .with::<ProgramInstall>()
             .with::<ProgramList>()
+            .with::<ProgramModels>()
             .with::<ProgramRefusals>()
             .with::<ProgramSession>()
+            .with::<ProgramStatus>()
             .with::<ProgramUpdate>()
             .with_stream::<ProgramOutput>()
     }
@@ -1799,7 +2097,9 @@ pub use program::{
     ProgramFolder, ProgramFolderAnswer, ProgramFolderArgs, ProgramHandlers,
     ProgramInspect, ProgramInspectAnswer, ProgramInspectArgs, ProgramInstall,
     ProgramInstallAnswer, ProgramInstallArgs, ProgramList, ProgramListAnswer,
-    ProgramListArgs, ProgramOutput, ProgramOutputSubject, ProgramRefusals,
-    ProgramRefusalsAnswer, ProgramRefusalsArgs, ProgramSession, ProgramSessionAnswer,
-    ProgramSessionArgs, ProgramUpdate, ProgramUpdateAnswer, ProgramUpdateArgs,
+    ProgramListArgs, ProgramModels, ProgramModelsAnswer, ProgramModelsArgs,
+    ProgramOutput, ProgramOutputSubject, ProgramRefusals, ProgramRefusalsAnswer,
+    ProgramRefusalsArgs, ProgramSession, ProgramSessionAnswer, ProgramSessionArgs,
+    ProgramStatus, ProgramStatusAnswer, ProgramStatusArgs, ProgramUpdate,
+    ProgramUpdateAnswer, ProgramUpdateArgs,
 };

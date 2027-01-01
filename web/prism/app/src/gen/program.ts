@@ -57,6 +57,12 @@ export type ProgramInstallAnswer = { done: { did: "installed" | "updated" | "unc
 export type ProgramListArgs = Record<string, never>;
 export type ProgramListAnswer = { programs: { programs: Array<Program> } };
 
+/** Ask a program your Aqua thinks with which models it has. */
+export interface ProgramModelsArgs {
+  program: Name;
+}
+export type ProgramModelsAnswer = { models: { default?: ModelId; models: Array<Model>; program: Name } } | { unanswered: Unanswered };
+
 /** The hosts a program of yours asked for by name and did not reach. */
 export interface ProgramRefusalsArgs {
   program: Name;
@@ -69,6 +75,12 @@ export interface ProgramSessionArgs {
   program: Name;
 }
 export type ProgramSessionAnswer = { done: { session: SessionName } } | { opened: { revision?: Revision; session: SessionName } };
+
+/** Ask a program your Aqua thinks with whether it is installed and signed in. */
+export interface ProgramStatusArgs {
+  program: Name;
+}
+export type ProgramStatusAnswer = { status: { account?: Account; installs: boolean; is: "missing" | "blocked" | "outdated" | "available" | "unknown"; program: Name; revision: Revision; updates: boolean; version?: string } } | { unanswered: Unanswered };
 
 /** Change what a program of yours runs and what it is given. */
 export interface ProgramUpdateArgs {
@@ -86,6 +98,11 @@ export type ProgramUpdateAnswer = { updated: Made };
 export interface ProgramOutputSubject {
   program: Name;
   session: SessionName;
+}
+
+export interface Account {
+  is: "signed_in" | "key" | "signed_out" | "not_needed" | "unknown";
+  plan?: string;
 }
 
 export type Act = { open: Open } | { write: Write } | { resize: Resize } | { close: Close };
@@ -129,6 +146,13 @@ export interface Made {
 }
 
 export type Megabytes = number;
+
+export interface Model {
+  model: ModelId;
+  name: string;
+}
+
+export type ModelId = string;
 
 export type Name = string;
 
@@ -188,6 +212,11 @@ export interface Shown {
 
 export type Time = number;
 
+export interface Unanswered {
+  program: Name;
+  says: string;
+}
+
 export interface Variable {
   is: { text: string } | { credential: Shown };
   name: string;
@@ -211,8 +240,10 @@ export interface Operations {
   "program.inspect": { args: ProgramInspectArgs; answer: ProgramInspectAnswer };
   "program.install": { args: ProgramInstallArgs; answer: ProgramInstallAnswer };
   "program.list": { args: ProgramListArgs; answer: ProgramListAnswer };
+  "program.models": { args: ProgramModelsArgs; answer: ProgramModelsAnswer };
   "program.refusals": { args: ProgramRefusalsArgs; answer: ProgramRefusalsAnswer };
   "program.session": { args: ProgramSessionArgs; answer: ProgramSessionAnswer };
+  "program.status": { args: ProgramStatusArgs; answer: ProgramStatusAnswer };
   "program.update": { args: ProgramUpdateArgs; answer: ProgramUpdateAnswer };
 }
 
@@ -300,6 +331,15 @@ export const operations = {
       "title": "Your programs"
     }
   },
+  "program.models": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "Ask this program for its models"
+    }
+  },
   "program.refusals": {
     "replay": "safe",
     "words": {
@@ -317,6 +357,15 @@ export const operations = {
         "program": "Program"
       },
       "title": "Program"
+    }
+  },
+  "program.status": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "Ask this program how it stands"
     }
   },
   "program.update": {
