@@ -1294,6 +1294,9 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 		}
 		fmt.Fprintln(out, strings.Join(where, "\n"))
 	}
+	if firstStart && head.Browser == access.BrowserProxy {
+		fmt.Fprintln(out, "\n"+proxyNext(head))
+	}
 	return failed
 }
 
