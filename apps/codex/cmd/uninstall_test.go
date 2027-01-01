@@ -1138,7 +1138,7 @@ func TestUninstallNamesTheFolderALinkLeadsTo(t *testing.T) {
 				words += ", and " + given + ", the link to that folder"
 				paths = "'" + given + "' " + paths
 			}
-			t.Setenv(folderVar, given)
+			namedFolder(t, given)
 			out, err := runCommand(t, t.Context(), "uninstall", "--yes")
 			if err != nil {
 				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
