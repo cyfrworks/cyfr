@@ -184,6 +184,16 @@ struct Held {
     id: u64,
     over: Canceller,
     seat: Seat,
+    /// The device that said hello over it, once the home has answered that.
+    device: Option<Digest>,
+}
+
+/// How a device's channel came through the link: by which installation, and over
+/// which of its sockets.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CameBy {
+    pub(crate) peer: PeerKey,
+    id: u64,
 }
 
 #[derive(Default)]
@@ -415,6 +425,30 @@ impl Roster {
             .max_by_key(|expected| expected.until)
     }
 
+    /// Whether the device `kid` said hello over no socket of another installation that
+    /// it opened later than the one it came `by`. Its installation is that of the
+    /// last, in whichever order the home has answered them: one that was overtaken
+    /// ends, once `tx` has committed.
+    fn is_last(self: &Arc<Self>, tx: &WriteTx<'_>, by: CameBy, kid: Digest) -> bool {
+        let others = |(peer, held): (&PeerKey, &Vec<Held>)| {
+            let is_later = |held: &Held| held.device == Some(kid) && held.id > by.id;
+            *peer != by.peer && held.iter().any(is_later)
+        };
+        let is_last = !self.state().sockets.iter().any(others);
+        let roster = self.clone();
+        tx.after_commit(move || {
+            let mut state = roster.state();
+            if !is_last {
+                return state.ends(|_, held| held.id == by.id);
+            }
+            let held = state.sockets.get_mut(&by.peer).into_iter().flatten();
+            for held in held.filter(|held| held.id == by.id) {
+                held.device = Some(kid);
+            }
+        });
+        is_last
+    }
+
     /// The link the newest open control channel brought, or none while none is
     /// open: the link service is not connected.
     pub(crate) fn link(&self) -> Option<PlainLink> {
@@ -446,7 +480,7 @@ pub(crate) fn hears(
     Ok(is_theirs || rows.invitations_open(now)? > 0 || core.link.expected(account, now).is_some())
 }
 
-/// Keeps the installation `peer` for the device `kid` of `person`'s, which waits
+/// Keeps the installation that `device` of `person`'s came `by` for it, which waits
 /// for them there: it may come again and say hello, and nothing else, and nobody
 /// else comes in by it. One that is listed is one computer's, and is that of the key
 /// it comes by now: of a new key it is what it was of the one before, so what its
@@ -455,10 +489,13 @@ pub(crate) fn hears(
 pub(crate) fn waits_at(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
-    peer: &PeerKey,
+    by: CameBy,
     (person, device): (&PersonRow, &mut DeviceRow),
 ) -> Kept<()> {
-    let rows = core.rows_mut(tx);
+    if !core.link.is_last(tx, by, device.kid) {
+        return Ok(());
+    }
+    let (rows, peer) = (core.rows_mut(tx), &by.peer);
     let known = rows.link_peer(peer)?;
     let before = match known.as_ref().and_then(|row| row.device) {
         Some(kid) if kid != device.kid => rows.device(&kid)?,
@@ -607,6 +644,21 @@ pub(crate) fn came_through(
     // Whoever else was provisional or joining is read again.
     core.link.changed(tx);
     Ok(())
+}
+
+/// Lists the installation that the device `kid` of `person`'s came `by`, in the
+/// transaction that let it in through that (`came_through`).
+pub(crate) fn device_came(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    by: CameBy,
+    person: PersonId,
+    kid: Digest,
+) -> Result<(), Refusal> {
+    match core.link.is_last(tx, by, kid) {
+        true => came_through(core, tx, &by.peer, person, Some(kid)),
+        false => Ok(()),
+    }
 }
 
 /// Lists the installation `peer` as the one by which the device `kid` of
@@ -798,7 +850,12 @@ impl Link {
             }
         }
         let id = state.number();
-        let held = Held { id, over, seat };
+        let held = Held {
+            id,
+            over,
+            seat,
+            device: None,
+        };
         state.sockets.entry(peer).or_default().push(held);
         Ok(Tracked {
             link: Self::new(self.core.clone()),
@@ -1086,6 +1143,12 @@ pub struct Tracked {
 }
 
 impl Tracked {
+    /// What a device that says hello over this socket came by.
+    pub(crate) const fn came_by(&self) -> CameBy {
+        let (peer, id) = (self.peer, self.id);
+        CameBy { peer, id }
+    }
+
     /// Ready once the peer may hold this socket no more: it is refused, or
     /// it is joining and this was not opened as a joining peer's.
     pub async fn ended(&mut self) {

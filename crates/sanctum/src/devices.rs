@@ -45,7 +45,7 @@ use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
 use crate::handlers::elsewhere;
 use crate::letting::{asks_no_more, tells_no_more};
-use crate::link;
+use crate::link::{self, CameBy, Tracked};
 use crate::live::whose;
 use crate::ops::PairingRemove;
 use crate::ops::system::{AnsweredOn, AnsweredOnKind};
@@ -899,6 +899,7 @@ pub struct Asking {
     /// How it came, as the home sees it: by which installation through the
     /// link, if by one. What it signs names the same.
     came: Came,
+    by: Option<CameBy>,
     request: Request,
     home: Home,
     ingress: Ingress,
@@ -922,7 +923,7 @@ pub struct Waits {
     pub(crate) is_out: bool,
     pub(crate) kid: Digest,
     pub(crate) person: PersonId,
-    peer: Option<PeerKey>,
+    by: Option<CameBy>,
     pub(crate) home: Home,
     ingress: Ingress,
 }
@@ -1072,14 +1073,14 @@ fn let_in(rows: &Rows<'_, '_>, kid: Digest) -> Result<(PersonRow, DeviceRow), Re
 pub struct Devices {
     pub(crate) core: Arc<Core>,
     client: Client,
-    /// The installation whoever has the channel came through the link by.
-    peer: Option<PeerKey>,
+    /// What whoever has the channel came through the link by.
+    by: Option<CameBy>,
 }
 
 impl Devices {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        let (client, peer) = (Client::default(), None);
-        Self { core, client, peer }
+        let (client, by) = (Client::default(), None);
+        Self { core, client, by }
     }
 
     /// The same for whoever reaches the home from `client`: their tries
@@ -1088,12 +1089,16 @@ impl Devices {
         Self { client, ..self }
     }
 
-    /// The same for a device whose channel came through the link by the
-    /// installation `peer`: once the device is let in, the installation is
+    /// The same for a device whose channel came through the link over the socket
+    /// `tracked`: once the device is let in, the installation that holds it is
     /// listed as its person's, for as long as the device is.
-    pub fn through(self, peer: PeerKey) -> Self {
-        let peer = Some(peer);
-        Self { peer, ..self }
+    pub fn through(self, tracked: &Tracked) -> Self {
+        let by = Some(tracked.came_by());
+        Self { by, ..self }
+    }
+
+    fn peer(&self) -> Option<PeerKey> {
+        self.by.map(|by| by.peer)
     }
 
     /// Takes the hello of a device the home has no certificate of, and asks
@@ -1107,7 +1112,7 @@ impl Devices {
             return Err(NOT_A_NAME);
         }
         let request = sign_in_at(&self.core, origin)?;
-        let came = Came::to(&request.audience, self.peer, hello.reads).ok_or(NOT_LET_IN)?;
+        let came = Came::to(&request.audience, self.peer(), hello.reads).ok_or(NOT_LET_IN)?;
         let (invitation, setup) = match &hello.admission {
             Some(Admission::Invitation(code)) => (Some(known_by(code)), None),
             Some(Admission::Setup(token)) => {
@@ -1123,6 +1128,7 @@ impl Devices {
             invitation,
             setup,
             came,
+            by: self.by,
             home: request.audience.clone(),
             request,
             ingress,
@@ -1247,8 +1253,8 @@ impl Devices {
                         rows.set_device(&device)?;
                         rows.signal(DEVICES);
                     }
-                    if let Some(peer) = asking.came.peer() {
-                        link::waits_at(&held, tx, peer, (&person, &mut device))?;
+                    if let Some(by) = asking.by {
+                        link::waits_at(&held, tx, by, (&person, &mut device))?;
                     }
                     let message = match asking.invitation {
                         _ if returns => format!("{RESTORED} {LETS_BACK_IN}"),
@@ -1263,14 +1269,14 @@ impl Devices {
                         is_out,
                         kid: device.kid,
                         person: id,
-                        peer: asking.came.peer().copied(),
+                        by: asking.by,
                         home: asking.home,
                         ingress: asking.ingress,
                     }));
                 }
             };
-            if let Some(peer) = asking.came.peer() {
-                link::came_through(&held, tx, peer, id, Some(device.kid))?;
+            if let Some(by) = asking.by {
+                link::device_came(&held, tx, by, id, device.kid)?;
             }
             let let_in = connected(&held, tx, &device, (issued, true), at)?;
             Ok(Greeted::LetIn(Box::new(let_in)))
@@ -1307,7 +1313,7 @@ impl Devices {
     /// meanwhile waits on, as one that is out, and is told that.
     pub async fn settled(&self, waits: &mut Waits) -> Result<Settled, Refusal> {
         let (core, was_out) = (self.core.clone(), waits.is_out);
-        let (kid, of, peer) = (waits.kid, waits.person, waits.peer);
+        let (kid, of, by) = (waits.kid, waits.person, waits.by);
         let (home, ingress) = (waits.home.clone(), waits.ingress);
         let settled = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
@@ -1326,8 +1332,8 @@ impl Devices {
                 Some(certificate) => certificate,
                 None => certify(&core, &rows, &person, &mut device, &home, now.0)?,
             };
-            if let Some(peer) = &peer {
-                link::came_through(&core, tx, peer, of, Some(kid))?;
+            if let Some(by) = by {
+                link::device_came(&core, tx, by, of, kid)?;
             }
             let at = (&home, ingress);
             let let_in = connected(&core, tx, &device, (issued, true), at)?;
@@ -1402,7 +1408,7 @@ impl Devices {
         tried: Tried,
     ) -> Result<Proving, Refusal> {
         let kid = kid_of(client).ok_or(NOT_LET_IN)?;
-        let came = Came::to(&home, self.peer, reads).ok_or(NOT_LET_IN)?;
+        let came = Came::to(&home, self.peer(), reads).ok_or(NOT_LET_IN)?;
         let is_its = |it: &Certificate| it.terms().kid == kid && it.terms().client_id == *client;
         if !certificate.as_deref().is_none_or(is_its) {
             return Err(NOT_LET_IN);

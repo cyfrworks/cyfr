@@ -429,7 +429,6 @@ async fn route<C: AsyncConn>(
                 origin: reached.address(),
                 ingress,
                 client: arrived.client,
-                peer: arrived.peer(),
                 tracked: arrived.tracked(home)?,
                 joining: through.is_some_and(|through| through.reach.only_knocks()),
                 place: stranger.map(|stranger| Box::new(stranger) as Held),
