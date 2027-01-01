@@ -1121,8 +1121,11 @@ async fn a_place_is_reached_by_the_address_that_answers() {
         assert_eq!(stream.peer_addr().unwrap(), there);
         assert!(began.elapsed() < Duration::from_secs(5));
     }
-    drop(listener);
-    assert!(first(vec![there]).await.is_err());
+    // A port that is held and not listened at, so that nobody else takes it.
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind(at("127.0.0.1:0")).unwrap();
+    let silent = held.local_addr().unwrap();
+    assert!(first(vec![silent]).await.is_err());
     assert!(first(Vec::new()).await.is_err());
 }
 
