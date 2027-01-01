@@ -326,11 +326,27 @@ async function driven(address, isOurs, finds, ends) {
   };
 }
 
-/** In a page: clicks the first `selector` whose text is `text`, and says whether it found one. */
+/**
+ * In a page: clicks the first `selector` whose text is `text`, as soon as there is one. What a page shows comes after what led
+ * there, a thread's messages after its heading, and a click on nothing would be missed only by what never comes of it. Where
+ * none comes, that is what fails, by its name.
+ */
 export function click(selector, text) {
-  const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === text);
-  found?.click();
-  return Boolean(found);
+  const clicks = () => {
+    const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === text);
+    found?.click();
+    return Boolean(found);
+  };
+  if (clicks()) return true;
+  const since = performance.now();
+  return new Promise((clicked, fails) => {
+    const again = () => {
+      if (clicks()) clicked(true);
+      else if (performance.now() - since > 10_000) fails(new Error(`never: "${text}" to click, at ${selector}`));
+      else setTimeout(again, 20);
+    };
+    again();
+  });
 }
 
 /** In a page: whether an element matching `selector` has exactly the text `text`. */
