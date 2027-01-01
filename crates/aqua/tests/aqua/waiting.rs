@@ -17,9 +17,11 @@ use sanctum::authority::StandingKind;
 use sanctum::testing::{self, Parts, person};
 use serde_json::json;
 
-use aqua::ops::ThreadStopAnswer;
+use aqua::ops::{CrewHandlers, CrewSet, ThreadStopAnswer};
 
-use super::assistant::{asked_on, fires, fires_unheard, hears, owes, schedule, workspace};
+use super::assistant::{
+    admitted, asked_on, fires, fires_unheard, hears, owes, schedule, workspace,
+};
 use super::turns::{
     Home, Meanwhile, calls, ended, held_up, home, home_with, me, says, turn, turns_of,
     until_it_waits, waiting,
@@ -356,6 +358,46 @@ async fn of_what_waits_the_newest_is_told_and_that_there_is_more() {
     assert_eq!(named(), ((1..=20).collect(), false));
     asks_next(22).await;
     assert_eq!(named(), ((2..=21).collect(), true));
+}
+
+/// So is it where the question leaves no room for all of it, though there are few:
+/// what has none is left out whole, the oldest first, and the question is answered.
+/// All there is would take nearly twice the room there is.
+#[tokio::test]
+async fn of_what_waits_as_much_is_told_as_the_question_leaves_room_for() {
+    // A letter that is told a model as six, and as seven within a line of JSON.
+    let long = |words: String, most: usize| format!("{words} {}", "\u{1}".repeat(most));
+    let mut script = Scripted::default();
+    for _ in 0..20 {
+        script = script.then(keeps_a_note());
+    }
+    let home = home(script.then(ended(&says("At seven."))));
+    testing::resident(&home.sanctum, me()).await;
+    // Its Aqua's own words are told each time. Each of these is told as two.
+    let words = json!({ "name": "aqua", "seen": 0, "text": "\"".repeat(14_000) });
+    let set = admitted::<CrewSet>(&home, me(), "words", &words).await;
+    CrewHandlers::set(&*home.aqua, set).await.unwrap();
+    let thread = workspace(&home).await;
+    for nth in 1..=20 {
+        asks_first(&home, card(nth));
+        let body = long(format!("Note {nth}."), 290);
+        asks(&home, thread, &format!("k{nth}"), &body).await;
+        home.carry().await;
+    }
+    let question = long("When does it open?".to_owned(), 32_700);
+    asks(&home, thread, "last", &question).await;
+    home.carry().await;
+    let read = said(&home, thread).await;
+    assert_eq!(read[read.len() - 2..], ["aqua: At seven.", "Answered"]);
+    let told = told_last(&home);
+    let waits = |nth: &u8| told.contains(&format!(r#"{{\"asked\":[\"Note {nth}. "#));
+    let named: Vec<u8> = (1..=20).filter(waits).collect();
+    assert!(
+        (3..=17).contains(&named.len()),
+        "no clear margin: {named:?}"
+    );
+    assert_eq!(named, (21 - named.len() as u8..=20).collect::<Vec<_>>());
+    assert!(told.contains("More than is named here waits for them like this."));
 }
 
 /// Two questions of hers wait at a card each as she asks a third, which is
