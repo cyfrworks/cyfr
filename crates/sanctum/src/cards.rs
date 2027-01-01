@@ -13,7 +13,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
+use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WallTime, WriteTx};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
@@ -571,7 +571,26 @@ impl Allowed {
             revision: binding.revision,
         })
     }
+
+    /// How long what it goes with may take from `now` on, in milliseconds, where
+    /// that may be `most`: no longer than its account's token lasts, if that could
+    /// not be renewed.
+    pub fn lasts(&self, most: u64, now: WallTime) -> Result<u64, Refusal> {
+        let ends_by = self.credential.as_ref().and_then(|held| held.ends_by);
+        let Some(ends_by) = ends_by else {
+            return Ok(most);
+        };
+        let left = ends_by.saturating_sub(now.0);
+        (left > 0).then_some(left.min(most)).ok_or(RAN_OUT)
+    }
 }
+
+/// An account's token that could not be renewed ended before it was sent.
+const RAN_OUT: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("account_ran_out"),
+    "The account's sign-in ran out before this was sent. Try again.",
+);
 
 /// A credential as it was last entered or narrowed: one that was since is
 /// another.
@@ -589,6 +608,9 @@ pub(crate) struct Attachable {
     pub(crate) bound: Digest,
     pub(crate) binding: Binding,
     pub(crate) envelope: Envelope,
+    /// When whatever it goes with has to be over: its account's token ends then,
+    /// and was not renewed. None where nothing holds it to a time.
+    pub(crate) ends_by: Option<u64>,
 }
 
 /// One field of a credential that one recipient may be shown. Whoever holds

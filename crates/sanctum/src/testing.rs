@@ -882,6 +882,7 @@ fn attachable(
             oauth: None,
         },
         envelope: Envelope("test".to_owned()),
+        ends_by: None,
     }
 }
 
@@ -2042,6 +2043,7 @@ pub mod custody {
                 bound: Digest::of(b"as it stands"),
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
+                ends_by: None,
             })),
             lent: None,
             disclosure: None,
@@ -2076,6 +2078,7 @@ pub mod custody {
             bound: Digest::of(b"as it stands"),
             binding: (*held.binding).clone(),
             envelope: held.envelope.clone(),
+            ends_by: None,
         };
         let leave = Disclosure::unrecorded(shown, field.to_owned(), reader.clone());
         Allowed {

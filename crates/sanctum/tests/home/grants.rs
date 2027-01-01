@@ -5,6 +5,7 @@
 //! step by the home's own rows and with no secret among them.
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use arca::testkit::by_hand;
 use prima::identity::grammar::Home as Address;
@@ -1670,6 +1671,73 @@ async fn a_renewal_that_fails_changes_nothing_and_a_lost_one_is_asked_again() {
     let refreshes: Vec<_> = home.grants().split_off(2);
     assert_eq!(refreshes.len(), 7);
     assert!(refreshes.iter().all(|it| *it == refreshes[0]));
+}
+
+/// No address is found while the network is away.
+struct Away;
+
+impl Addresses for Away {
+    fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        const AWAY: Refusal = Refusal::new(
+            Class::Unavailable,
+            prima::Reason::new("provider_unreached"),
+            "The account's provider could not be reached.",
+        );
+        Box::pin(async { Err(AWAY) })
+    }
+}
+
+/// A token that still works serves a request that is over before it ends, where its
+/// provider could not be asked for the next. It serves no other, none that nobody
+/// knows the end of, and none once the provider may have been asked.
+#[tokio::test]
+async fn a_token_that_could_not_be_renewed_serves_what_ends_before_it_does() {
+    let refused = |why, sent| vec![Ok(Answer::Refused { why, sent })];
+    let lost = || {
+        let why = prima::Reason::new("lost");
+        Err(Refusal::new(Class::Uncertain, why, "Lost."))
+    };
+    let unmet = || refused(TellerRefusal::ConnectFailed, false);
+    let spent = || refused(TellerRefusal::GrantFailed, true);
+    let seconds = |most| Some(Duration::from_secs(most));
+    for (answers, within, is_served) in [
+        (Vec::new(), seconds(30), true),
+        (unmet(), seconds(30), true),
+        (Vec::new(), seconds(31), false),
+        (unmet(), None, false),
+        (
+            refused(TellerRefusal::GrantRefused, true),
+            seconds(1),
+            false,
+        ),
+        ([spent(), spent()].concat(), seconds(1), false),
+        ([vec![lost()], unmet()].concat(), seconds(1), false),
+    ] {
+        let case = format!("{answers:?} {within:?}");
+        let home = home();
+        let ends = home.now() + 30_000;
+        let me = home.connected(Some(ends)).await;
+        let (vault, pins) = (home.sanctum.vault(), Pins::default());
+        let addresses: &dyn Addresses = if answers.is_empty() { &Away } else { &pins };
+        for answer in answers {
+            let _ = home.teller.clone().answers(answer);
+        }
+        let allowed = home.attaches(&me, 1).await;
+        let served = vault.renewed_for(allowed, within, addresses).await;
+        assert_eq!(served.is_ok(), is_served, "{case}");
+        let Ok(served) = served else { continue };
+        // It is good for as long as that token is.
+        let lasts = |most| {
+            served
+                .lasts(most, home.clock.now())
+                .map_err(|why| why.reason)
+        };
+        assert_eq!((lasts(20_000), lasts(40_000)), (Ok(20_000), Ok(30_000)));
+        home.clock.advance_ms(30_000);
+        assert_eq!(lasts(1), Err(prima::Reason::new("account_ran_out")));
+        home.teller.forgets();
+        assert_eq!(home.sends(served).await.envelope.0, "tokens 1");
+    }
 }
 
 /// An account that ended while leave to use it was held is renewed for

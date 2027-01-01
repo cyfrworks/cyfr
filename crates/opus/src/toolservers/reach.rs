@@ -267,24 +267,27 @@ impl Outward {
         let store = self.opus.sanctum.store();
         let of = self.clone();
         let allowed = store.read(move |tx| of.leave(tx, line)).await?;
-        drop(self.opus.renewed(allowed).await?);
+        let within = Duration::from_millis(post.limits().timeout_ms);
+        let renewed = self.opus.renewed_for(allowed, within).await?;
         let address = self.opus.pins(&self.to).await?;
         // The renewal and the lookup took their time. The credential is
         // handed over, as it is by now, for what a transaction of the writer
         // finds so, and commits.
         let of = self.clone();
+        let (is_use, mut limits) = (post.is_use, post.limits());
         let allowed = store.write(Lane::Normal, move |tx| {
-            if post.is_use {
+            if is_use {
                 drop(of.whose.goes(&of.opus, tx, &of.server)?);
             }
-            of.leave(tx, line)
+            limits.timeout_ms = renewed.lasts(limits.timeout_ms, tx.now())?;
+            Ok::<_, Refusal>((of.leave(tx, line)?, limits))
         });
-        let allowed = allowed.await?;
+        let (allowed, limits) = allowed.await?;
         let attach = Attach {
             line,
             head,
             address,
-            limits: post.limits(),
+            limits,
             body: post.body,
         };
         Ok(Going::Attached(Box::new((allowed, attach))))

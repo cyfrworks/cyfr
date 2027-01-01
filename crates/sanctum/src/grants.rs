@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use arca::{Lane, SecurityCap, Store, StoreError, Tx, WallTime};
 use prima::b64;
@@ -335,6 +336,31 @@ fn attachable(core: &Core, held: Held, bound: Digest) -> Attachable {
         bound,
         binding: *held.binding,
         envelope: held.envelope,
+        ends_by: None,
+    }
+}
+
+/// Why an account was not renewed.
+struct Unrenewed {
+    why: Refusal,
+    /// Whether its provider was asked nothing, and may be another time: what there
+    /// is of the account is as good as it was.
+    is_unasked: bool,
+}
+
+impl Unrenewed {
+    /// Nothing had left the home as `why` came.
+    fn before(why: Refusal) -> Self {
+        let passes = [Class::Unavailable, Class::Timeout, Class::RateLimited];
+        let is_unasked = passes.contains(&why.class);
+        Self { why, is_unasked }
+    }
+}
+
+impl From<Refusal> for Unrenewed {
+    fn from(why: Refusal) -> Self {
+        let is_unasked = false;
+        Self { why, is_unasked }
     }
 }
 
@@ -1003,6 +1029,18 @@ impl Vault {
         allowed: Allowed,
         addresses: &dyn Addresses,
     ) -> Result<Allowed, Refusal> {
+        self.renewed_for(allowed, None, addresses).await
+    }
+
+    /// The same for what is over `within` a time. Where its account could not be
+    /// renewed, and the provider was asked nothing yet, the token there is serves
+    /// whatever ends before that does, and is good for no longer (`Allowed::lasts`).
+    pub async fn renewed_for(
+        &self,
+        allowed: Allowed,
+        within: Option<Duration>,
+        addresses: &dyn Addresses,
+    ) -> Result<Allowed, Refusal> {
         let core = &self.core;
         let shown = allowed.disclosure.as_ref().map(|shown| shown.held());
         let (entry, revision, bound) = match allowed.credential.as_deref().or(shown) {
@@ -1021,29 +1059,33 @@ impl Vault {
                     let row = as_bound(&rows, entry, bound)?;
                     let due = Self::runs_out(row.expires_at, tx.now());
                     let current = held(&rows, &row)?;
-                    Ok::<_, Refusal>((due.then_some(row.oauth).flatten(), current))
+                    let due = due.then_some(row.oauth.zip(row.expires_at)).flatten();
+                    Ok::<_, Refusal>((due, current))
                 }
             })
         };
         let (due, mut current) = look().await?;
-        if let Some(oauth) = due {
-            let address = dial(&oauth, addresses).await?;
-            let step = || GrantStep::Refresh { revision, address };
-            let came_to = match core.custody.exchange(entry, step()).await {
-                // The teller remembers what it came to, and says it again.
-                Err(why) if why.class == Class::Uncertain => {
-                    core.custody.exchange(entry, step()).await
+        let mut ends_by = None;
+        if let Some((oauth, expires_at)) = due {
+            match self.renews((entry, revision), &oauth, addresses).await {
+                Ok((renewed, stands)) if stands == bound => current = renewed,
+                Ok(_) => return Err(NOT_NEXT),
+                Err(Unrenewed { why, is_unasked }) => {
+                    let now = core.store.now();
+                    let within = within.and_then(|it| u64::try_from(it.as_millis()).ok());
+                    let over = within.and_then(|within| now.0.checked_add(within));
+                    if !is_unasked || over.is_none_or(|over| over > expires_at) {
+                        return Err(why);
+                    }
+                    ends_by = Some(expires_at);
                 }
-                came_to => came_to,
-            };
-            let (renewed, stands) = self.keep_renewed(tokens(finished(came_to)?)?).await?;
-            if stands != bound {
-                return Err(NOT_NEXT);
             }
-            current = renewed;
         }
         let Some(shown) = allowed.disclosure else {
-            let credential = Some(Box::new(attachable(core, current, bound)));
+            let credential = Some(Box::new(Attachable {
+                ends_by,
+                ..attachable(core, current, bound)
+            }));
             return Ok(Allowed {
                 credential,
                 ..allowed
@@ -1058,6 +1100,28 @@ impl Vault {
             disclosure: Some(disclosure),
             ..allowed
         })
+    }
+
+    /// Renews the account `entry`, which was at `revision` as leave to use it was
+    /// given, and answers its new tokens and how it stands with them.
+    async fn renews(
+        &self,
+        (entry, revision): (EntryId, u64),
+        oauth: &OauthBinding,
+        addresses: &dyn Addresses,
+    ) -> Result<(Held, Digest), Unrenewed> {
+        let custody = &self.core.custody;
+        let address = dial(oauth, addresses).await.map_err(Unrenewed::before)?;
+        let step = || GrantStep::Refresh { revision, address };
+        let came_to = match custody.exchange(entry, step()).await {
+            // The teller remembers what it came to, and says it again. The
+            // provider may have been asked by then, whatever this one says.
+            Err(why) if why.class == Class::Uncertain => {
+                finished(custody.exchange(entry, step()).await)?
+            }
+            came_to => came_to.map_err(Unrenewed::before)?,
+        };
+        Ok(self.keep_renewed(tokens(came_to)?).await?)
     }
 
     /// Leave to show what `shown` is of as it is now, written down beside what

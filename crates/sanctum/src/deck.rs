@@ -2761,6 +2761,7 @@ fn attachable(core: &Core, rows: &Rows<'_, '_>, entry: &EntryRow) -> Result<Atta
         bound: bound(entry)?,
         binding: *held.binding,
         envelope: held.envelope,
+        ends_by: None,
     })
 }
 

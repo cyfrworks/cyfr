@@ -219,6 +219,32 @@ async fn a_token_that_ends_is_renewed_before_a_request_goes_with_it() {
     assert_eq!(home.did(from), [Renews, Sends(3), Sends(3)]);
 }
 
+/// Where the provider cannot be asked for the next token, what is over before this one
+/// ends goes with it: an asking is, and has no longer than that. A use may take longer.
+#[tokio::test]
+async fn what_ends_before_its_token_goes_with_it_though_that_is_not_renewed() {
+    let (home, who) = Home::with_an_account().await;
+    home.clock.advance_ms(59 * MINUTE_MS + 40_000);
+    let unmet = || {
+        home.renews(Ok(Answer::Refused {
+            why: TellerRefusal::ConnectFailed,
+            sent: false,
+        }));
+    };
+    let from = home.custody.asked().len();
+    unmet();
+    home.answers(json!({ "capabilities": { "tools": {} } }));
+    unmet();
+    home.answers(json!({ "tools": [tool("get")] }));
+    home.round().await;
+    assert_eq!(home.did(from), [Renews, Sends(1), Renews, Sends(1)]);
+
+    unmet();
+    let (came, did) = home.uses_get(&who).await;
+    let unmet = (Class::Unavailable, "connect_failed".to_owned());
+    assert_eq!((why(came), did), (unmet, vec![Renews]));
+}
+
 /// Nothing goes where the token could not be renewed, and whoever looks, or
 /// uses a tool, is told why. That nobody knows what
 /// became of a renewal is not that nobody knows what the server did.
