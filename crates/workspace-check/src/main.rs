@@ -17,6 +17,7 @@ mod links;
 mod manifest;
 mod posture;
 mod prism;
+mod proofs;
 #[cfg(test)]
 mod scratch;
 mod size;
@@ -40,7 +41,7 @@ usage: workspace-check <check>
       more than they may be; something is of the hosting application; the
       native client's own workspace reaches the home's by another way than
       its one, or is held to less; a home's image or stack is not two
-      users'; a document links to nothing
+      users'; a document links to nothing; a proof in tests/ is run by nothing
   lane <change> [--contracts-gen <path>]
       print `fast` or `fortress`, the lane a change runs in, and on stderr
       why; fail if a generated file is not what the catalog says
@@ -155,6 +156,7 @@ fn deps(root: &Path) -> Result<String, String> {
     broken.extend(prism::broken(&workspace)?);
     broken.extend(stack::broken(root)?);
     broken.extend(links::broken(root)?);
+    broken.extend(proofs::broken(root)?);
     if !broken.is_empty() {
         return Err(format!(
             "the workspace is not what VERIFICATION §5 says\n  {}",
