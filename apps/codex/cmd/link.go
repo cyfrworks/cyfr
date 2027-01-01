@@ -172,10 +172,14 @@ func linkSwitched(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 // linkTurned says what a change that turned the private link of the CYFR at
 // head on or off comes to.
 func linkTurned(ctx context.Context, e stackEngine, head access.Head, out io.Writer) {
-	switch {
-	case !head.Link():
+	if !head.Link() {
 		fmt.Fprintln(out, "Nothing reaches this CYFR through its private link any more.")
-	case !stackRuns(ctx, e, endpointService):
+		return
+	}
+	switch runs, err := stackRuns(ctx, e, endpointService); {
+	case err != nil:
+		fmt.Fprintf(out, "%v. `cyfr access link show` prints the link once it does.\n", err)
+	case !runs:
 		fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link.")
 	default:
 		l, err := readyLink(ctx, e, head, linkWait, out)
@@ -194,7 +198,7 @@ func linkable(again string) error {
 }
 
 // linkChange is the change of e's link to value ("on" or "off") alone, its
-// browser address kept (access.Kept), worked out as a preview from the head
+// browser address kept (access.LinkTarget), worked out as a preview from the head
 // .env holds; a link that is value already is refused, and so is one that
 // cannot be turned on (linkable).
 func linkChange(ctx context.Context, e stackEngine, value string) (accessChange, error) {
@@ -210,7 +214,7 @@ func linkChange(ctx context.Context, e stackEngine, value string) (accessChange,
 			return accessChange{}, err
 		}
 	}
-	target := access.Kept(head, value)
+	target := access.LinkTarget(value)
 	p, err := e.Preview(ctx, target, "")
 	if err != nil {
 		return accessChange{}, engineFailure(err)
@@ -301,10 +305,23 @@ func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
 		}
 		return fmt.Errorf("%s: `cyfr access link expect <name>`. Here are: %s. Nobody is expected.", says, strings.Join(is.Here, ", "))
 	}
-	if _, err := link.ParseLink(is.Link); err != nil || is.Page == "" {
-		return errors.New("CYFR's private link is not ready yet. Run `cyfr access link expect` again in a minute.")
+	until, err := time.Parse(time.RFC3339, is.Until)
+	if err != nil {
+		return fmt.Errorf("what CYFR answered does not read: %v", err)
 	}
-	fmt.Fprintf(out, "For ten minutes a computer of %s's can ask to be let in by CYFR's private link. Nobody is let in by this: %[1]s does that on that computer, with their passkey. Have them open this there, or add CYFR by it in the app:\n", is.Whose)
+	// Who is expected already is so until the time that was said first.
+	can := fmt.Sprintf("Until %s a computer of %s's can ask to be let in by CYFR's private link", until.Local().Format(time.TimeOnly), is.Whose)
+	again := []string{"access", "link", linkExpect}
+	if named != "" {
+		again = append(again, named)
+	}
+	if _, err := link.ParseLink(is.Link); err != nil || is.Page == "" {
+		return fmt.Errorf("CYFR's private link is not ready yet. Run `%s` again in a minute. %s.", commandSaid(again), can)
+	}
+	if !time.Now().Before(until) {
+		can += ", which is over by this computer's clock: run `" + commandSaid(again) + "` again"
+	}
+	fmt.Fprintf(out, "%s. Nobody is let in by this: %s does that on that computer, with their passkey. Have them open this there, or add CYFR by it in the app:\n", can, is.Whose)
 	sayText(out, is.Page)
 	return nil
 }
@@ -361,9 +378,11 @@ type linkEdit struct {
 	// its devices are told before.
 	moved func(ctx context.Context, e stackEngine, head access.Head, old link.Link) (tailcat.Addr, error)
 	done  string
-	// back is how the link that was before is had again, where it can be: said
-	// where the new one is not ready.
-	back string
+	// from reads what the change is made from, the settings .env holds under the
+	// lock: it refuses one that changes nothing, and answers the command that
+	// gives the link that was before again, "" where none does. nil is a change
+	// that asks for nothing of them.
+	from func(had map[string]string) (back string, err error)
 }
 
 // runLinkRotate is `cyfr access link rotate`: a new tunnel key, minted as
@@ -395,19 +414,9 @@ const relayOfTailscale = "tailscale"
 // Tailscale's again. The link names its relay, so it is another link either way,
 // which CYFR's devices are told as they are of a new key.
 func runLinkRelay(ctx context.Context, to string, yes bool, again string, out io.Writer) error {
-	values, err := access.ReadEnvValues(".env")
-	if err != nil {
-		return engineFailure(err)
-	}
-	had := strings.TrimSpace(values[link.RelayVar])
 	edit := linkEdit{cause: relayCause, what: "relay", linkAlone: true}
-	if _, reads := link.ParseRelay(had); reads || had == "" {
-		edit.back = "cyfr access link relay " + cmp.Or(had, relayOfTailscale)
-	}
 	if to == relayOfTailscale {
-		if had == "" {
-			return errors.New("CYFR's private link goes through Tailscale's relays already. Nothing was changed.")
-		}
+		edit.from = relayFrom("", "Tailscale's relays")
 		edit.removed = []string{link.RelayVar}
 		edit.shown = func(string) string {
 			return relayShown("one of Tailscale's relays, which see who connects and from where, never what")
@@ -427,16 +436,16 @@ func runLinkRelay(ctx context.Context, to string, yes bool, again string, out io
 		return fmt.Errorf("%s is not %s. Nothing was changed.", to, link.RelayRule)
 	}
 	if !relay.At.IsValid() {
-		if relay.At, err = relayAt(ctx, relay.Host); err != nil {
+		at, err := relayAt(ctx, relay.Host)
+		if err != nil {
 			return fmt.Errorf("%s was not found from this computer (%v). Nothing was changed.", relay.Host, err)
 		}
-	}
-	if had == relay.String() {
-		return fmt.Errorf("CYFR's private link goes through %s already. Nothing was changed.", relay.Name())
+		relay.At = at
 	}
 	if fault := relayFault(ctx, relay); fault != nil {
 		return fmt.Errorf("%s does not answer as a relay from this computer (%v). Nothing was changed. It has to run Tailscale's derper, with a certificate that computers trust.", relay.Name(), fault)
 	}
+	edit.from = relayFrom(relay.String(), relay.Name())
 	edit.set = map[string]string{link.RelayVar: relay.String()}
 	edit.shown = func(string) string {
 		through := relay.Name() + " alone, and asks tailcat.dev and Tailscale for nothing"
@@ -450,6 +459,22 @@ func runLinkRelay(ctx context.Context, to string, yes bool, again string, out io
 	}
 	edit.done = "Done. CYFR's private link goes through " + relay.Name() + "."
 	return editLink(ctx, edit, yes, again, out)
+}
+
+// relayFrom is a change of the relay to the one that .env is to name as to, ""
+// for Tailscale's, called name, from the one it names then (linkEdit.from). One
+// that is no relay's name is given back by no command.
+func relayFrom(to, name string) func(map[string]string) (string, error) {
+	return func(values map[string]string) (string, error) {
+		had := strings.TrimSpace(values[link.RelayVar])
+		if had == to {
+			return "", fmt.Errorf("CYFR's private link goes through %s already. Nothing was changed.", name)
+		}
+		if _, reads := link.ParseRelay(had); had != "" && !reads {
+			return "", nil
+		}
+		return "cyfr access link relay " + cmp.Or(had, relayOfTailscale), nil
+	}
 }
 
 // relayShown is what a link through other relays changes, which are through.
@@ -571,10 +596,20 @@ func tellEdit(ctx context.Context, e stackEngine, head access.Head, edit linkEdi
 // between the two leaves that start to the next command's recovery. It ends on
 // the new link once the link is on and CYFR runs.
 func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io.Writer) error {
+	back := ""
 	change := func(e stackEngine) (access.Head, error) {
 		head, err := e.Head()
 		if err != nil {
 			return head, engineFailure(err)
+		}
+		if edit.from != nil {
+			values, err := access.ReadEnvValues(".env")
+			if err != nil {
+				return head, engineFailure(err)
+			}
+			if back, err = edit.from(values); err != nil {
+				return head, err
+			}
 		}
 		words, err := e.Words()
 		if err != nil {
@@ -619,7 +654,15 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 	if err := e.Take(ctx); err != nil {
 		return engineFailure(err)
 	}
-	running := (head.Link() || !edit.linkAlone) && stackRuns(ctx, e, endpointService, "link")
+	// With the link off nothing that runs reads a change that the link service
+	// alone does. Whether CYFR runs is what tells whether the former link is led
+	// nowhere, so a Docker that does not say has nothing written.
+	running := false
+	if head.Link() || !edit.linkAlone {
+		if running, err = stackRuns(ctx, e, endpointService, linkService); err != nil {
+			return fmt.Errorf("%w. Nothing was changed.", err)
+		}
+	}
 	if running {
 		if err := e.Hold(edit.cause); err != nil {
 			return fmt.Errorf("cyfr %s could not record that it starts CYFR again (%v). Nothing was changed.", edit.cause, engineFailure(err))
@@ -666,8 +709,8 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 	fmt.Fprintln(out, edit.done+"\n"+says)
 	l, err := readyLink(ctx, e, head, linkWait, out)
 	sayLink(out, l, err)
-	if err != nil && edit.back != "" {
-		fmt.Fprintf(out, "`%s` gives CYFR the link it had before.\n", edit.back)
+	if err != nil && back != "" {
+		fmt.Fprintf(out, "`%s` gives CYFR the link it had before.\n", back)
 	}
 	return started
 }
@@ -675,13 +718,23 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 // linkOffToldNone is what a new link of a CYFR comes to whose link is off.
 const linkOffToldNone = " The link is off, so no computer was told: `cyfr access link on` turns it on and prints it, and then open it in the CYFR app on every one that comes by it."
 
+// linkAgain is what follows for the computers where the link may be another
+// than the one they have, and cyfr cannot say which of them have it.
+const linkAgain = "Where a computer does not reach CYFR any more, open the link in the CYFR app there again: `cyfr access link show` prints it once CYFR runs."
+
 // stackRuns reports whether one of services runs, as the engine's status
-// reads Docker: no answer from Docker is none running.
-func stackRuns(ctx context.Context, e stackEngine, services ...string) bool {
+// reads Docker. Where Docker does not say, that is the error.
+func stackRuns(ctx context.Context, e stackEngine, services ...string) (bool, error) {
 	st, err := e.Status(ctx)
-	return err == nil && st.Unobserved == nil && slices.ContainsFunc(st.Containers, func(c access.Container) bool {
+	if err == nil {
+		err = st.Unobserved
+	}
+	if err != nil {
+		return false, fmt.Errorf("Docker could not say whether CYFR runs (%w)", engineFailure(err))
+	}
+	return slices.ContainsFunc(st.Containers, func(c access.Container) bool {
 		return slices.Contains(services, c.Service) && c.Running()
-	})
+	}), nil
 }
 
 // linkWait bounds how long a change of the link waits for the link service to
@@ -756,12 +809,10 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 // and the time.
 var linkLogLine = regexp.MustCompile(`(?m)^cyfr-link: \d{4}/\d\d/\d\d \d\d:\d\d:\d\d (.+?)\s*$`)
 
-// linkServes are what the link service says once it serves.
-var linkServes = []string{"serving tunnel port ", "the control channel is open"}
-
-// linkSays is why the link service among containers serves no link, by the
-// last line of its log, which Docker keeps through its restarts: "" for one
-// that serves, for none there, and where Docker does not say.
+// linkSays is why the link service among containers serves no link, by what it
+// last logged of how it stands (link.Down), which Docker keeps through its
+// restarts: "" for one that serves, for none there, and where neither its log
+// nor Docker says.
 func linkSays(ctx context.Context, e stackEngine, containers []access.Container) string {
 	at := slices.IndexFunc(containers, func(c access.Container) bool { return c.Service == linkService })
 	if at < 0 {
@@ -769,19 +820,15 @@ func linkSays(ctx context.Context, e stackEngine, containers []access.Container)
 	}
 	ctx, cancel := context.WithTimeout(ctx, linkLogTimeout)
 	defer cancel()
-	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"logs", "--tail", "20", containers[at].Name}, Deadline: linkLogTimeout})
+	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"logs", "--tail", "200", containers[at].Name}, Deadline: linkLogTimeout})
 	if err != nil || res.ExitCode != 0 {
 		return ""
 	}
-	lines := linkLogLine.FindAllStringSubmatch(string(res.Stdout)+"\n"+string(res.Stderr), -1)
-	if len(lines) == 0 {
-		return ""
+	var lines []string
+	for _, line := range linkLogLine.FindAllStringSubmatch(string(res.Stdout)+"\n"+string(res.Stderr), -1) {
+		lines = append(lines, line[1])
 	}
-	last := lines[len(lines)-1][1]
-	if slices.ContainsFunc(linkServes, func(serves string) bool { return strings.HasPrefix(last, serves) }) {
-		return ""
-	}
-	return e.Redactor().Text(last)
+	return e.Redactor().Text(link.Down(lines))
 }
 
 // linkLogTimeout bounds the read of the link service's log.

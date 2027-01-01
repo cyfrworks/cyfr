@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/cyfr/codex/internal/access"
@@ -69,14 +68,10 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 	if err != nil {
 		return engineFailure(err)
 	}
-	st, err := e.Status(ctx)
-	if err == nil {
-		err = st.Unobserved
-	}
+	running, err := stackRuns(ctx, e, access.CyfrService)
 	if err != nil {
-		return fmt.Errorf("Docker could not say whether CYFR runs (%v), so nothing was done", engineFailure(err))
+		return fmt.Errorf("%w, so nothing was done", err)
 	}
-	running := slices.ContainsFunc(st.Containers, func(c access.Container) bool { return c.Service == access.CyfrService && c.Running() })
 	if running && !yes {
 		if !askTerminal() {
 			return errors.New("CYFR runs, and is stopped for some seconds to make the link. Nothing was done: run it again with --yes, or at a terminal")
@@ -147,6 +142,9 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 	fmt.Fprintln(out, hyperlink(out, link)+where+" to administer this CYFR.")
 	if !running {
 		fmt.Fprintln(out, "It opens once CYFR runs: cyfr up.")
+		if head.Link() {
+			fmt.Fprintln(out, "For one that the CYFR app takes, from any computer, run `cyfr setup-link` again once CYFR runs: this one then opens nothing any more.")
+		}
 	}
 	return started
 }

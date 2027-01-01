@@ -246,6 +246,37 @@ type Service struct {
 	afterYes func(key.NodePublic)
 }
 
+// What the service logs of how it stands, each as its line begins. Every other
+// line, as one of a request that was not answered or of the relays' map, says
+// nothing of that.
+const (
+	saysServing = "serving tunnel port "
+	saysOpen    = "the control channel is open"
+	saysNotOpen = "the control channel did not open: "
+	saysClosed  = "the control channel closed: "
+	saysStopped = "the tunnel port stopped: "
+	// SaysNotStarted is for a start that failed or was refused.
+	SaysNotStarted = "cannot start: "
+)
+
+// Down is the last of lines, as the service logged them, that says how it
+// stands, where that is that it serves nobody: "" where it serves, and where
+// none of them says.
+func Down(lines []string) string {
+	begins := func(line string, with ...string) bool {
+		return slices.ContainsFunc(with, func(says string) bool { return strings.HasPrefix(line, says) })
+	}
+	for _, line := range slices.Backward(lines) {
+		switch {
+		case begins(line, saysServing, saysOpen):
+			return ""
+		case begins(line, saysNotOpen, saysClosed, saysStopped, SaysNotStarted):
+			return line
+		}
+	}
+	return ""
+}
+
 // tellsNoOwnAddress has the library name no address of an interface here to
 // those it lets in, the container's own among them: they are told the one the
 // relay sees. It is the library's setting for a whole process, and cyfr-dial's
@@ -371,12 +402,12 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	go func() {
 		defer s.wg.Done()
 		if err := s.http.Serve(s.ln); !errors.Is(err, http.ErrServerClosed) {
-			s.fail(fmt.Errorf("the tunnel port stopped: %w", err))
+			s.fail(fmt.Errorf(saysStopped+"%w", err))
 		}
 	}()
 	go func() { defer s.wg.Done(); s.keepControl() }()
 	go func() { defer s.wg.Done(); s.reportPeers() }()
-	s.logf("serving tunnel port %d on relay region %d", cfg.Port, s.region)
+	s.logf(saysServing+"%d on relay region %d", cfg.Port, s.region)
 	return s, nil
 }
 
@@ -554,7 +585,7 @@ func (s *Service) keepControl() {
 		c, err := s.openControl()
 		if err != nil {
 			if !quiet {
-				s.logf("the control channel did not open: %v", err)
+				s.logf(saysNotOpen+"%v", err)
 				quiet = true
 			}
 			select {
@@ -574,7 +605,7 @@ func (s *Service) keepControl() {
 		}
 		s.mu.Unlock()
 		s.fits()
-		s.logf("the control channel is open")
+		s.logf(saysOpen)
 		s.poke()
 		err = c.run(s.ctx)
 		s.mu.Lock()
@@ -586,7 +617,7 @@ func (s *Service) keepControl() {
 		}
 		s.mu.Unlock()
 		if s.ctx.Err() == nil {
-			s.logf("the control channel closed: %v", err)
+			s.logf(saysClosed+"%v", err)
 		}
 		select {
 		case <-s.ctx.Done():

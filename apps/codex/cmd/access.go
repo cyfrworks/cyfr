@@ -213,9 +213,7 @@ func openLockedOwing(ctx context.Context, command string, out io.Writer, first f
 }
 
 // lockedEngine takes e's lock for command and runs recovery, printing each
-// receipt recovery wrote and, after a hold's receipt, whose start starts
-// .env's head alone whether it ran or failed, the sentence naming the
-// services of the stack's own that start leaves stopped (unselectedLine). It answers the
+// receipt recovery wrote and what it comes to (sayRecovered). It answers the
 // engine, the function that releases the lock, and those receipts.
 func lockedEngine(ctx context.Context, e stackEngine, command string, out io.Writer) (stackEngine, func(), []access.Receipt, error) {
 	return recovered(ctx, e, e.Resume, command, out)
@@ -232,14 +230,8 @@ func recovered(ctx context.Context, e stackEngine, resume func(context.Context) 
 	receipts, err := resume(ctx)
 	for _, r := range receipts {
 		fmt.Fprintln(out, "Recovered: "+describeReceipt(r))
-		if r.Op != "hold" || r.State != "completed" {
-			continue
-		}
-		if head, err := e.Head(); err == nil {
-			u := updater{ctx: ctx, out: out, errOut: io.Discard, engine: e, head: head}
-			if line := u.unselectedLine(); line != "" {
-				fmt.Fprintln(out, line)
-			}
+		if r.State == "completed" {
+			sayRecovered(ctx, e, r, out)
 		}
 	}
 	if err != nil {
@@ -247,6 +239,32 @@ func recovered(ctx context.Context, e stackEngine, resume func(context.Context) 
 		return nil, nil, nil, engineFailure(err)
 	}
 	return e, unlock, receipts, nil
+}
+
+// sayRecovered says what the finished operation of the receipt r comes to, as
+// the command it was begun by says where nothing interrupts it: of a change of
+// how CYFR is reached, nginx's site (settleSite); of a hold, whose start starts
+// .env's head alone whether it ran or failed, the services of the stack's own
+// that start leaves stopped (unselectedLine), and of one that a change of what
+// the link is took, which may have come as far as the new link or the telling of
+// it or to neither, what gives a computer the link again (linkAgain).
+func sayRecovered(ctx context.Context, e stackEngine, r access.Receipt, out io.Writer) {
+	head, err := e.Head()
+	if err != nil {
+		return
+	}
+	switch r.Op {
+	case "switch":
+		settleSite(out, head, false)
+	case "hold":
+		u := updater{ctx: ctx, out: out, errOut: io.Discard, engine: e, head: head}
+		if line := u.unselectedLine(); line != "" {
+			fmt.Fprintln(out, line)
+		}
+		if head.Link() && (r.Cause == rotateCause || r.Cause == relayCause) {
+			fmt.Fprintln(out, "Whether CYFR's private link is the new one now, and which computers were told, cyfr cannot say. "+linkAgain)
+		}
+	}
 }
 
 // refuseUnfinished refuses while recovery left an operation unfinished
@@ -276,7 +294,7 @@ var operationNames = map[string]string{
 // says it.
 var outcomeWords = map[string]string{
 	"ok":                "is done",
-	outcomeStartedLocal: "is started on this machine only",
+	outcomeStartedLocal: "is made, but Tailscale does not serve CYFR",
 	"rolled_back":       "is rolled back",
 	"not_applied":       "is not applied",
 	"failed":            "failed",
@@ -319,25 +337,25 @@ func describeReceipt(r access.Receipt) string {
 }
 
 // describeHold is a hold's receipt (access.Engine.Hold) as a person reads
-// it: the command that stopped CYFR, and whether the start it owed has
-// been paid.
+// it: the command that was interrupted, and whether the start it owed has been
+// paid. How far that command had come, the receipt does not say.
 func describeHold(r access.Receipt) string {
 	if r.State != "completed" {
 		// Unfinished, the receipt records no start: one may have run, as
 		// when recovery's start worked and its receipt was not written.
-		line := fmt.Sprintf("cyfr %s stopped CYFR, and whether it runs again is not recorded (request %s); `cyfr access status` shows whether it runs.", r.Cause, r.RequestID)
+		line := fmt.Sprintf("cyfr %s was interrupted, and whether CYFR runs is not recorded (request %s); `cyfr access status` shows it.", r.Cause, r.RequestID)
 		if ref := r.Refusal(); ref != nil {
 			line += " " + ref.Message()
 		}
 		return line
 	}
-	line := fmt.Sprintf("CYFR was stopped by an interrupted cyfr %s and has been started again", r.Cause)
+	line := fmt.Sprintf("cyfr %s was interrupted, and CYFR has been started again", r.Cause)
 	switch r.Outcome {
 	case "ok":
 	case outcomeStartedLocal:
-		line += ", on this machine alone"
+		line += ", but Tailscale does not serve it"
 	default:
-		line = fmt.Sprintf("CYFR was stopped by an interrupted cyfr %s and did not start again", r.Cause)
+		line = fmt.Sprintf("cyfr %s was interrupted, and CYFR did not start again", r.Cause)
 	}
 	line += " (request " + r.RequestID + ")."
 	if ref := r.Refusal(); ref != nil {
@@ -388,10 +406,11 @@ type accessOptions struct {
 	// "" keeps it as it is.
 	link            string
 	newNode, noOpen bool
-	// first is the answer to the question of a CYFR's first start
-	// (askFirstWay): choosing it was the yes, and the start that follows pulls
-	// the images and says where CYFR is.
-	first bool
+	// first is the head that CYFR was at when the question of its first start
+	// was asked (askFirstWay), of a change that answers it, nil for any other.
+	// Choosing was the yes, for a CYFR still as it was then (stillUnchosen), and
+	// the start that follows pulls the images and says where CYFR is.
+	first *access.Head
 	// pull is whether the change pulls the images its new head starts
 	// that this machine lacks: cyfr access browser's change, and the first
 	// run's unless --no-pull.
@@ -679,7 +698,7 @@ func printPreview(out io.Writer, p access.Preview, consequences bool) {
 	if p.Reopen {
 		// The head is .env's already: what changes is that the home is
 		// served on the tailnet again, once the machine is checked.
-		fmt.Fprintf(out, "CYFR answers on this computer only right now. Once the tailnet machine checks out, CYFR will be reached %s.\n", reachedBy(p.New, p.NewWords))
+		fmt.Fprintf(out, "Tailscale does not serve CYFR right now. Once the tailnet machine checks out, CYFR will be reached %s.\n", reachedBy(p.New, p.NewWords))
 		return
 	}
 	fmt.Fprintf(out, "CYFR will be reached %s.\n", reachedBy(p.New, p.NewWords))
@@ -840,13 +859,13 @@ var accessBrowserCmd = &cobra.Command{
   none     no browser address: this computer only, at its private address, ` + privateForm + `, which every CYFR keeps whatever its browser address
   tailnet  your devices on Tailscale, at https://<machine>.<tailnet>.ts.net; the machine joins your tailnet first (the link it prints approves it, and on a machine with a display it opens in the default browser unless --no-open is given; --tailscale-auth-key-file joins it without one)
   domain   anyone on the internet, who still has to sign in, at https://<--domain>, through Caddy on ports ` + domainPortsHelp + `
-  proxy    a domain your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, which names the port too when your proxy serves another than 443, as the browser's address shows it (--domain cyfr.example.com:8443): CYFR starts no Caddy and publishes its proxy listener on this machine's loopback at --publish (default ` + access.DefaultPublish + `), for your proxy to forward to. ` + proxyTrustStated + ` Once the change is made it prints nginx's site for CYFR, filled in, and writes it to ` + nginxSiteFile + ` in CYFR's folder, changing nothing of nginx, and a change to another address removes that file again; confirmed at a terminal, it then offers to check from this machine that the address brings a CYFR's sign-in page and its pages' live connection, saying what does not come through
+  proxy    a domain your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, which names the port too when your proxy serves another than 443, as the browser's address shows it (--domain cyfr.example.com:8443): CYFR starts no Caddy and publishes its proxy listener on this machine's loopback at --publish (default ` + access.DefaultPublish + `), for your proxy to forward to. ` + proxyTrustStated + ` Once the change is made it prints nginx's site for CYFR, filled in, and writes it to ` + nginxSiteFile + ` in CYFR's folder, changing nothing of nginx, and a change to no proxy removes that file again. A file there that you changed it leaves as it is. Confirmed at a terminal, it then offers to check from this machine that the address brings a CYFR's sign-in page and its pages' live connection, saying what does not come through
 
 It shows the change first: who will reach CYFR and at what address, with the ports a domain opens, then each other setting that changes, as before → after (the certificate email, the ports opened on this machine, the port on this computer, the builds service), and with proxy the trust in its forwarded headers, the one .env states when none is given. When the address changes it also lists what changes with it for browsers, command lines, OAuth apps, webhook senders and saved addresses, unless no one is set up on CYFR yet; accounts and their passkeys do not change. Confirm it (or pass --yes), and the access containers are stopped, removed and checked stopped, keeping the networks, .env is rewritten, and what was running is started again with the new address; a start that fails puts CYFR back as it was. Once made, it prints CYFR's address on this computer and, with a browser address, that address and its QR code. A domain change then resolves the domain from this machine: it ends on Done only when the domain resolves, and otherwise says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine. Where another program holds one of those ports, a domain change says so and, at a terminal without --yes, offers your own proxy instead. With no terminal to confirm on and no --yes, it shows the change and makes none, and a tailnet change that needs this machine joined first is refused before the join.
 
 When CYFR has a tailnet address and its Tailscale Serve is closed, because the machine was not ready when it started (HTTPS certificates off, say), 'cyfr access browser tailnet' serves it on the tailnet again: it shows that, and once confirmed checks the machine again and opens Serve without stopping anything or rewriting .env.
 
-Exit status 3: the change was made and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it (not the one .env now names, not joined, or HTTPS off); Serve stays closed, and the message says what to do. A refused or failed change exits 1. Answering no to "Join it?" or "Make this change?" says what stands and exits 0.`,
+Exit status 3: the change was made and CYFR started, but Tailscale does not serve it, because the tailnet machine is not ready (not the one .env now names, not joined, or HTTPS off); Serve stays closed, and the message says what to do. A refused or failed change exits 1. Answering no to "Join it?" or "Make this change?" says what stands and exits 0.`,
 	Example: `  cyfr access browser tailnet
   cyfr access browser domain --domain cyfr.example.com --acme-email ops@example.com
   cyfr access browser proxy --domain cyfr.example.com --proxy-hops 1 --publish 127.0.0.1:4001
@@ -909,8 +928,8 @@ var accessStatusCmd = &cobra.Command{
 // started, the switch writes .env and starts nothing. A domain whose
 // ports another program holds (takenPorts) says so and, at a terminal,
 // offers the person's own proxy instead. With proxy it prints nginx's site
-// (sayNginxSite) and, at a terminal, offers to check the address
-// (askProxyCheck) once the lock is released.
+// (settleSite), for one that CYFR has already too, and, at a terminal, offers to
+// check the address (askProxyCheck) once the lock is released.
 // The word and the tailnet options are its command line's (Args).
 func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, out io.Writer) error {
 	// This computer's own Docker, before anything is joined, recovered or
@@ -951,8 +970,19 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	}
 	var made accessChange
 	err = confirmedChange(ctx, "access browser "+browser, o.again, id, out, func(e stackEngine) (accessChange, error) {
+		if o.first != nil {
+			if err := stillUnchosen(e, *o.first); err != nil {
+				return accessChange{}, err
+			}
+		}
 		p, join, err := previewTarget(ctx, e, target, id, o, key, out, choice)
 		if err != nil {
+			var r *access.Refusal
+			if browser == access.BrowserProxy && errors.As(err, &r) && r.Code == "access_unchanged" {
+				if h, err := e.Head(); err == nil {
+					settleSite(out, h, true)
+				}
+			}
 			return accessChange{}, err
 		}
 		c := accessChange{target: target, p: p, join: join, fresh: neverBooted()}
@@ -961,7 +991,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 		// pulled, each said, once the change is confirmed and before it
 		// starts them, as every start pulls them (warmPull).
 		pulled := func() (accessChange, error) {
-			if o.pull && !o.first {
+			if o.pull && o.first == nil {
 				images, err := e.StartImages(ctx, p.New)
 				if err != nil {
 					return accessChange{}, engineFailure(err)
@@ -972,7 +1002,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			}
 			return c, nil
 		}
-		if yes || o.first {
+		if yes || o.first != nil {
 			return pulled()
 		}
 		a, err := ask(ctx, in, out, "Make this change? (yes/no)", "no")
@@ -994,9 +1024,10 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 		}
 		return pulled()
 	}, func(e stackEngine, c accessChange, done bool) {
-		if !o.first {
+		if o.first == nil {
 			browserClose(ctx, out)(e, c, done)
 		}
+		settleSite(out, c.p.New, true)
 		made = c
 	})
 	if errors.Is(err, errDeclined) {
@@ -1005,7 +1036,6 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if err != nil || browser != access.BrowserProxy {
 		return err
 	}
-	sayNginxSite(out, made.p.New)
 	// A CYFR that never started answers nothing to check yet.
 	if yes || made.fresh {
 		return nil
@@ -1037,7 +1067,8 @@ func (c accessChange) consequences() bool { return !c.fresh }
 // switch to its target, request id id, which runs to its end once it begins:
 // an interrupt then is the journal's to recover, never a half-made change
 // walked away from; and finish, under the lock, the change's closing, told
-// whether the switch was done (rather than started on this machine only).
+// whether the switch was done (rather than started with no Tailscale to serve
+// it).
 func confirmedChange(ctx context.Context, command, again, id string, out io.Writer, confirm func(stackEngine) (accessChange, error), finish func(e stackEngine, c accessChange, done bool)) error {
 	// The switch starts the stack.
 	if err := ensureAppArmor(ctx, out, again); err != nil {
@@ -1086,8 +1117,6 @@ func browserClose(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 			printAddress(out, p.NewWords)
 			if p.New.Browser == access.BrowserProxy {
 				fmt.Fprintln(out, proxyTrustLimit(p.New.Publish))
-			} else if p.Old.Browser == access.BrowserProxy {
-				dropNginxSite(out, p.Old)
 			}
 		}
 		if p.New.Link() != p.Old.Link() && !c.fresh {

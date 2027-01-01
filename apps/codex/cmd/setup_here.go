@@ -17,11 +17,10 @@ import (
 
 // setupNext is how the first person of the CYFR at head, whose words are
 // words, which no one is set up on yet, is set up in a browser with the setup
-// link this run holds. Over SSH it is always at its address on this computer,
-// with what brings that to the person's own (tunnelled), and at its browser
-// address beside it where it has one: that one may not answer yet, as a proxy
-// of theirs that is still to serve it. On this computer it is at its browser
-// address, or at the one here where it has none. app is how it is done in the
+// link this run holds: always at its address on this computer, over SSH with
+// what brings that to the person's own (tunnelled), and at its browser address
+// beside it where it has one, which may not answer yet, as a proxy of theirs
+// that is still to serve it. app is how it is done in the
 // CYFR app (setupInApp), which comes first; "" where the private link is off.
 func setupNext(out io.Writer, head access.Head, words access.Words, app string) string {
 	return beforeBrowser(app) + setupInBrowser(out, head, words)
@@ -62,10 +61,7 @@ func setupInBrowser(out io.Writer, head access.Head, words access.Words) string 
 	if head.Browser == access.BrowserTailnet {
 		at += " on your phone or laptop, with Tailscale on,"
 	}
-	if machine.remote() {
-		return openHere(out, words) + "\nOr open " + at + " to do it there, once that address answers.\n" + setupLost
-	}
-	return "Open " + at + " to set up its first person.\n" + setupLost
+	return openHere(out, words) + "\nOr open " + at + " to do it there, once that address answers.\n" + setupLost
 }
 
 // setupHere is how the first person of a CYFR is set up at its address on

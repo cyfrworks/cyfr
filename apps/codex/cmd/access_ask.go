@@ -13,11 +13,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -152,17 +154,31 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		if chosen == 0 || chosen == notAtAll {
 			return nil
 		}
-		if err := makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: true}); err != nil {
+		if err := makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: &was}); err != nil {
 			if ctx.Err() != nil {
 				return firstRunInterrupted()
 			}
 			fmt.Fprintln(out, err)
 		}
-		if now, err := e.Head(); err == nil && now.Digest() != was.Digest() {
+		if stillUnchosen(e, was) != nil {
 			return nil
 		}
 		fmt.Fprintf(out, "CYFR is still reached from this computer alone. Choose again, or %d to go on with that.\n", notAtAll)
 	}
+}
+
+// stillUnchosen refuses the answer to the question of a first start
+// (askFirstWay), asked while CYFR was at the head was, where CYFR has started
+// since or is reached another way: another terminal chose, and that stays.
+func stillUnchosen(e stackEngine, was access.Head) error {
+	now, err := e.Head()
+	if err != nil {
+		return engineFailure(err)
+	}
+	if !neverBooted() || now.Digest() != was.Digest() {
+		return errors.New("How CYFR is reached was chosen while this question was open, and stays as it was chosen. `cyfr access` changes it.")
+	}
+	return nil
 }
 
 // askDomain asks for the domain of a browser address until valid takes
@@ -274,16 +290,61 @@ func nginxSite(h access.Head) string {
 	return strings.NewReplacer("@NAME@", name, "@PORT@", cmp.Or(port, "443"), "@PUBLISH@", h.Publish).Replace(nginxSiteTemplate)
 }
 
-// sayNginxSite prints nginx's site for the CYFR at the proxy head h and
-// writes it into CYFR's folder, the working directory, changing nothing of
-// nginx.
-func sayNginxSite(out io.Writer, h access.Head) {
+// The lines of nginx's site that say which CYFR it serves, a person's own
+// writing of them too.
+var (
+	siteListens = regexp.MustCompile(`(?m)^\s*listen\s+(?:\S*:)?(\d+)\b`)
+	siteNames   = regexp.MustCompile(`(?m)^\s*server_name\s+([^\s;]+)`)
+	sitePasses  = regexp.MustCompile(`(?m)^\s*proxy_pass\s+http://([^\s;/]+)`)
+)
+
+// readSite reads the file held, a site in CYFR's folder: serves is the site as
+// cyfr writes it for the CYFR that one is for, and isOwn whether it is that very
+// one, with nothing in it a person changed.
+func readSite(held string) (serves string, isOwn bool) {
+	said := func(line *regexp.Regexp) string {
+		if found := line.FindStringSubmatch(held); found != nil {
+			return found[1]
+		}
+		return ""
+	}
+	h := access.Head{Host: said(siteNames), Publish: said(sitePasses)}
+	if port := said(siteListens); port != "443" {
+		h.Host += ":" + port
+	}
+	serves = nginxSite(h)
+	return serves, held == nginxSiteNote+serves
+}
+
+// settleSite has nginx's site in CYFR's folder, the working directory, be for
+// the CYFR at head h, under the lock of what brought CYFR there: a change, one
+// that is finished later, or a restore. What cyfr wrote there, for whichever
+// address, it writes anew, or removes where no proxy serves CYFR. What the
+// person changed is theirs and stays. The site is printed, unless the one there
+// is for h and nobody asked. Of nginx nothing is changed.
+func settleSite(out io.Writer, h access.Head, asked bool) {
+	held, err := os.ReadFile(nginxSiteFile)
+	serves, isOwn := readSite(string(held))
+	if h.Browser != access.BrowserProxy {
+		if err == nil {
+			dropNginxSite(out, isOwn)
+		}
+		return
+	}
 	site := nginxSite(h)
-	fmt.Fprintln(out, "\nYour proxy passes on Host, X-Forwarded-For, X-Forwarded-Proto and the WebSocket upgrade. Without the Host a browser asked for, or X-Forwarded-Proto, CYFR answers nobody who comes through it. README.md has the lines for HAProxy, under \"Your own proxy\".")
+	if err == nil && serves == site && !asked {
+		return
+	}
+	fmt.Fprintf(out, "\nYour proxy has to serve %s and forward to %s.\n", h.PublicURL, h.Publish)
+	fmt.Fprintln(out, "It passes on Host, X-Forwarded-For, X-Forwarded-Proto and the WebSocket upgrade. Without the Host a browser asked for, or X-Forwarded-Proto, CYFR answers nobody who comes through it. README.md has the lines for HAProxy, under \"Your own proxy\".")
 	fmt.Fprintf(out, "\nIf your proxy is nginx, this site serves CYFR. Name your certificate's own files on its two ssl_certificate lines:\n\n%s\n", site)
 	path := nginxSiteFile
 	if dir, err := os.Getwd(); err == nil {
 		path = filepath.Join(dir, nginxSiteFile)
+	}
+	if !isOwn && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(out, "%s is left as it is, since you changed it: take from above what it lacks. cyfr changes nothing of nginx: copy the site into nginx's own folder, then reload nginx.\n", path)
+		return
 	}
 	if err := writeFileAtomic(nginxSiteFile, []byte(nginxSiteNote+site), 0o644); err != nil {
 		fmt.Fprintf(out, "It could not be written to %s (%v), so copy it from above. cyfr changes nothing of nginx.\n", path, err)
@@ -292,17 +353,13 @@ func sayNginxSite(out io.Writer, h access.Head) {
 	fmt.Fprintf(out, "It is in %s too. cyfr changes nothing of nginx: copy it into nginx's own folder, then reload nginx.\n", path)
 }
 
-// dropNginxSite is what becomes of the site a proxy's change left in CYFR's
-// folder, once no proxy serves CYFR at the head old any more: removed where
-// it is as cyfr wrote it, and otherwise left and named, being the person's.
-// nginx's own copy is theirs either way.
-func dropNginxSite(out io.Writer, old access.Head) {
-	held, err := os.ReadFile(nginxSiteFile)
-	if err != nil {
-		return
-	}
+// dropNginxSite is what becomes of the site in CYFR's folder once no proxy
+// serves CYFR any more: removed where it is as cyfr wrote it (isOwn), and
+// otherwise left and named, being the person's. nginx's own copy is theirs
+// either way.
+func dropNginxSite(out io.Writer, isOwn bool) {
 	const own = "The copy nginx reads, in its own folder, is yours to remove."
-	if string(held) == nginxSiteNote+nginxSite(old) && os.Remove(nginxSiteFile) == nil {
+	if isOwn && os.Remove(nginxSiteFile) == nil {
 		fmt.Fprintln(out, "Removed "+nginxSiteFile+", nginx's site for the address CYFR had. "+own)
 		return
 	}

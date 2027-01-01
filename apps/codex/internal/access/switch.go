@@ -51,8 +51,11 @@ func (e *Engine) readState() (envState, error) {
 	retired := e.updateRetirements
 	e.mu.Unlock()
 	st.head, st.headErr = headOf(values, env.singleAssignments(retired)...)
-	if st.headErr == nil && st.head.Browser == BrowserProxy {
-		st.cur.Publish = st.head.Publish
+	if st.headErr == nil {
+		st.cur.Head = st.head
+		if st.head.Browser == BrowserProxy {
+			st.cur.Publish = st.head.Publish
+		}
 	}
 	st.cur.Trusted, st.cur.TrustErr = proxyTrust(func(key string) string { return strings.TrimSpace(values[key]) })
 	// A switch of the browser address keeps the link as .env holds it.
@@ -185,7 +188,7 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 	if err != nil {
 		return Preview{}, err
 	}
-	// A change of the link alone keeps the machine that serves the head.
+	// A change of the link beside it keeps the machine that serves the head.
 	if t.Browser == BrowserTailnet && joinID == "" && t.Link == "" && e.tailnetActive(ctx, st) {
 		return Preview{}, Refuse("tailnet_active", map[string]string{"name": st.head.Host})
 	}
@@ -263,10 +266,17 @@ func (e *Engine) servesHead(ctx context.Context, content []byte) bool {
 
 // derive is the head t makes from .env's settings and, for tailnet, the
 // machine: the one join joinID froze, or with no join id the machine
-// this home has now (machine).
+// this home has now (machine). A change of the link alone asks no machine, and
+// needs the head that .env holds.
 func (e *Engine) derive(ctx context.Context, st envState, t Target, joinID string) (Derivation, error) {
 	if st.curErr != nil {
 		return Derivation{}, st.curErr
+	}
+	if t.isLinkAlone() {
+		if st.headErr != nil {
+			return Derivation{}, st.headErr
+		}
+		return Derive(t, st.cur, nil)
 	}
 	var join *Join
 	switch {
@@ -464,7 +474,8 @@ func (e *Engine) runSwitch(ctx context.Context, j *journal) (Receipt, error) {
 // rolls back when it cannot. A machine that is another than the head's
 // leaves the head committed and cyfr running with Serve closed
 // (started_local); one that has not joined, or has HTTPS off, is a start
-// that failed, but for a reopen, which only ever reopened Serve.
+// that failed, but for a change that leaves the address as it was: a reopen,
+// which only ever reopened Serve, and one of the link alone.
 func (e *Engine) startTarget(ctx context.Context, j *journal) (Receipt, error) {
 	done := Receipt{RequestID: j.RequestID, RequestDigest: j.RequestDigest, Op: j.Op, State: "completed", Outcome: "ok", FinalHead: j.NewHead}
 	if !j.Running {
@@ -482,7 +493,7 @@ func (e *Engine) startTarget(ctx context.Context, j *journal) (Receipt, error) {
 		return e.finishAnswer(j, e.completed(j, "not_applied", Refuse("access_stale", map[string]string{"words": wordsText(e.describe(*j.NewHead))}), j.NewHead))
 	case s.ok:
 		return e.finishAnswer(j, done)
-	case s.identityMismatch() || j.Reopen && s.local != nil:
+	case s.identityMismatch() || s.local != nil && (j.Reopen || j.keepsAddress()):
 		return e.finishAnswer(j, e.completed(j, "started_local", s.local, j.NewHead))
 	}
 	why := s.why
@@ -490,6 +501,12 @@ func (e *Engine) startTarget(ctx context.Context, j *journal) (Receipt, error) {
 		why = s.local.Message()
 	}
 	return e.rollback(ctx, j, why, s.content)
+}
+
+// keepsAddress is whether the switch j leaves CYFR at the browser address it
+// had, on the machine it had it on.
+func (j *journal) keepsAddress() bool {
+	return j.OldHead != nil && j.OldHead.Browser == j.NewHead.Browser && j.OldHead.PublicURL == j.NewHead.PublicURL && j.OldHead.NodeID == j.NewHead.NodeID
 }
 
 // rollback stops and verifies everything the target started, its proxy
