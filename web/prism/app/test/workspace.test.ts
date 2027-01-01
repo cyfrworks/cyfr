@@ -3351,6 +3351,29 @@ test("a thread has the whole width until something lies on its canvas, and the c
   const known = await opened(1200, { "canvas.read": () => later<unknown>().promise });
   assert.deepEqual(stands(known.body), { open: true, way: true, waits: false });
 
+  // While a pointer is held down in the messages neither the canvas nor the word of it comes: both take room. It is let go where no release is heard, and the next move without a button says so.
+  forgetsCanvases();
+  revision = 0;
+  const holding = await opened(1200);
+  (holding.body.classed("said")[0] as Page).dispatch("pointerdown");
+  await puts(holding);
+  assert.deepEqual(stands(holding.body), { open: false, way: true, waits: false });
+  happens("pointermove", { buttons: 1 });
+  assert.deepEqual(stands(holding.body), { open: false, way: true, waits: false });
+  happens("pointermove", { buttons: 0 });
+  assert.deepEqual(stands(holding.body), { open: true, way: false, waits: false });
+  // With words typed by then, it is the word that comes as the pointer is let go.
+  forgetsCanvases();
+  revision = 0;
+  const both = await opened(1200);
+  composer(both.body).value = "half a line";
+  composer(both.body).dispatch("input");
+  (both.body.classed("said")[0] as Page).dispatch("pointerdown");
+  await puts(both);
+  assert.deepEqual(stands(both.body), { open: false, way: true, waits: false });
+  happens("pointerup");
+  assert.deepEqual(stands(both.body), { open: false, way: true, waits: true });
+
   // In a hand the messages have the window and no row to choose from, until something lies there; the window stays on the messages.
   forgetsCanvases();
   revision = 0;

@@ -124,6 +124,15 @@ await proof(async (keep) => {
   await page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Hide messages").click());
   await page.waitFor(APP, "the whole bar", () => !document.querySelector(".cv-more").checkVisibility());
   assert.deepEqual(await bar(), { lines: 1, name: "Canvas", more: false, inBar: 2 }, "with the messages hidden");
+  // A key that has the keyboard as a narrower window takes it into the menu leaves the keyboard at the menu, and the menu's, as a wider one gives the keys back, at the first of them.
+  const focused = () => page.call(APP, () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
+  await page.call(APP, () => document.querySelector('.cv-bar > [aria-label="Zoom in"]').focus());
+  await page.resize(820, 860);
+  await page.waitFor(APP, "the menu in a narrower window", () => document.querySelector(".cv-more").checkVisibility());
+  assert.equal(await focused(), "More");
+  await page.resize(1280, 860);
+  await page.waitFor(APP, "the whole bar again", () => !document.querySelector(".cv-more").checkVisibility());
+  assert.equal(await focused(), "Zoom out");
   await page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Show messages").click());
   await page.waitFor(APP, "the menu again", () => document.querySelector(".cv-more").checkVisibility());
   step("the board's bar is one line at 1280 wide, with what is used least in a menu of its own where the bar has no room for it");

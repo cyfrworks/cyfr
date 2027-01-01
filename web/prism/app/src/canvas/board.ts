@@ -201,7 +201,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** What of the bar is used least: the board's scale, and who follows. Where the bar has no room for all it holds in one line, these stand in a menu of their own. */
   const seldom = [looks[0], zoomed, looks[2], looks[4]] as HTMLElement[];
   const spare = el("div", { class: "form-panel" });
-  const more = floating(el("details", { class: "cv-more", hidden: "" }, el("summary", { title: "The board's scale, and who follows" }, "More"), spare));
+  const summary = el("summary", { title: "The board's scale, and who follows" }, "More");
+  const more = floating(el("details", { class: "cv-more", hidden: "" }, summary, spare));
   /** Where the bar stood when it was last found too full for one line: it is tried anew once it stands elsewhere. */
   let fullAt: string | undefined;
   const lenses = LENSES.map(({ id, name: called, kind }) => ({ id, press: button(called.split(" ")[0] as string, () => options.appearance?.setLens(id), { title: `${called} (${kind})`, "aria-label": `${called}, ${kind}` }) }));
@@ -864,15 +865,22 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const { left, width } = (bar.parentElement ?? bar).getBoundingClientRect();
     const stands = `${Math.round(left)} ${Math.round(width)} ${Math.round(bar.getBoundingClientRect().left)}`;
     if (more.open || (!more.hidden && stands === fullAt)) return;
+    // What has the keyboard as its key is moved has it after: at that key in the bar, or at the menu that holds it now.
+    const had = document.activeElement;
+    const keeps = () => {
+      if (had !== summary && !seldom.some((part) => part === had || part.contains(had))) return;
+      focuses(more.hidden ? (had === summary ? seldom[0] : (had as HTMLElement)) : summary);
+    };
     if (!more.hidden) {
       (looks[3] as HTMLElement).before(...seldom.slice(0, 3));
       more.before(seldom[3] as HTMLElement);
       more.hidden = true;
     }
-    if (!wraps() || seldom.every((part) => part.hidden)) return;
+    if (!wraps() || seldom.every((part) => part.hidden)) return keeps();
     fullAt = stands;
     spare.append(...seldom);
     more.hidden = false;
+    keeps();
   }
 
   /** Mounts what is near the view and lets go of what is not, each layer in its own way. */
