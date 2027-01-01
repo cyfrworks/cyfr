@@ -345,7 +345,7 @@ async function main(browser) {
   assert.equal(verified.has, true, verified.says);
   const unsigned = await gets("http", versionOf(plain));
   assert.equal(unsigned.has, false, unsigned.says);
-  assert.match(unsigned.says, /This is not signed, and its namespace is held to a key\./);
+  assert.match(unsigned.says, /This isn’t signed, and its namespace requires a signature\./);
   await pictures(there, "pull-refused");
   // Held to no key, it gets what is public.
   await holds(there, undefined);
@@ -372,7 +372,7 @@ async function main(browser) {
   await holds(page, undefined);
   await copies("openrouter");
   const late = await publishes("ended");
-  assert.equal(late.ended[0], "That was not done", late.ended[1]);
+  assert.equal(late.ended[0], "That wasn’t done", late.ended[1]);
   // The refusal of a key that is no more, and of nothing else that keeps a release from going out.
   assert.match(late.ended[1], /^The registry didn't allow this credential to publish here\. A publishing key is for one namespace and may have been revoked/);
   assert.equal(await released("openrouter", versionOf(late)), 404);
