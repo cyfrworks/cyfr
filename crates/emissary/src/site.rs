@@ -70,7 +70,7 @@ pub(crate) const ANOTHER_HOST: Refusal = Refusal::new(
 pub(crate) const SCHEME_UNSAID: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("scheme_unsaid"),
-    "The proxy in front of this CYFR does not say in X-Forwarded-Proto whether a browser came by http or https, so CYFR answers nobody who comes through it. Whoever runs the proxy finds the lines for it in CYFR's README, under “Your own proxy”.",
+    "The proxy in front of this CYFR has to say once, in X-Forwarded-Proto, whether a browser came by http or https. CYFR answers nobody it brings without that. Whoever runs the proxy finds the lines for it in CYFR's README, under “Your own proxy”.",
 )
 .at(Stage::Surface);
 pub(crate) const ANOTHER_ORIGIN: Refusal = Refusal::new(
@@ -82,6 +82,16 @@ pub(crate) const ANOTHER_ORIGIN: Refusal = Refusal::new(
 
 const FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 const FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
+
+/// The scheme that a proxy `said` a browser came by. Some call it by a
+/// WebSocket's own name where it came for one.
+fn scheme_of(said: &str) -> Option<&'static str> {
+    match said {
+        "https" | "wss" => Some("https"),
+        "http" | "ws" => Some("http"),
+        _ => None,
+    }
+}
 
 /// The one value of `name`, none where there is none, and an error where
 /// there are more or it is no text.
@@ -186,11 +196,16 @@ impl Site {
         // say where a request is from. Nobody else is believed about it.
         let scheme = match ingress {
             Ingress::Proxy | Ingress::HomeSocket => match only(headers, &FORWARDED_PROTO) {
-                Ok(Some("https")) => Some("https"),
-                Ok(Some("http")) => Some("http"),
-                _ if is_proxied => return Err(SCHEME_UNSAID),
-                Ok(None) => None,
-                Ok(Some(_)) | Err(()) => return Err(ANOTHER_HOST),
+                Ok(None) if !is_proxied => None,
+                said => {
+                    let unsaid = if is_proxied {
+                        SCHEME_UNSAID
+                    } else {
+                        ANOTHER_HOST
+                    };
+                    let said = said.ok().flatten().and_then(scheme_of);
+                    Some(said.ok_or(unsaid)?)
+                }
             },
             Ingress::Loopback | Ingress::Tunnel => None,
         };
@@ -556,8 +571,10 @@ mod tests {
             let says = |origin: &str| served.origin(&headers(&[("origin", origin)]));
             assert!(says(&format!("https://{host}")).is_ok());
             assert_eq!(says(&format!("http://{host}")), Err(ANOTHER_ORIGIN));
-            let plain = forwarded(ingress, host, "http");
-            assert_eq!(plain.address(), format!("http://{host}"));
+            for (said, scheme) in [("http", "http"), ("wss", "https"), ("ws", "http")] {
+                let at = forwarded(ingress, host, said);
+                assert_eq!(at.address(), format!("{scheme}://{host}"));
+            }
         }
         // By the home's socket come CYFR's own alone, which all say it, and no name
         // of this computer's is served there.
@@ -635,13 +652,14 @@ mod tests {
         assert_eq!(passed, Ok(format!("https://{public}")));
         // One that says nothing would bring them there all the same. So it serves
         // nobody at the name it is for, until it says by which scheme they come.
-        let (other, empty) = (("x-forwarded-proto", "wss"), ("x-forwarded-proto", ""));
+        let (other, empty) = (("x-forwarded-proto", "ftp"), ("x-forwarded-proto", ""));
         for said in [
             vec![],
             vec![from],
             vec![other],
             vec![empty],
             vec![scheme, scheme],
+            vec![("x-forwarded-proto", "https, https")],
         ] {
             assert_eq!(at(public, &said), Err(SCHEME_UNSAID), "{said:?}");
         }

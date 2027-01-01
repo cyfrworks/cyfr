@@ -785,7 +785,7 @@ async fn a_proxy_that_says_no_scheme_serves_nobody_and_its_operator_is_told() {
         Ask::get("/nothing/is/here"),
         Ask::post("/auth/sign-in", &json!({})),
         Ask::post("/api/v2/call/athanor.get", &json!({})),
-        Ask::get("/login").header("x-forwarded-proto", "wss"),
+        Ask::get("/login").header("x-forwarded-proto", "ftp"),
     ] {
         let ask = ask.host("proxied.example").header(from.0, from.1);
         let reply = house.asks(Ingress::Proxy, ask).await;

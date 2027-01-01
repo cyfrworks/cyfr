@@ -455,7 +455,11 @@ backend cyfr
     server cyfr 127.0.0.1:4001
 ```
 
-A proxy that passes on TCP alone, and not HTTP, can say none of this, so CYFR answers nobody through it.
+Apache passes on the address and no scheme. Beside `ProxyPass / http://127.0.0.1:4001/ upgrade=websocket` it needs `ProxyPreserveHost On` and, by `mod_headers`, `RequestHeader set X-Forwarded-Proto https`. Traefik passes on all of it by itself.
+
+A health check that the proxy makes has to ask for `localhost`, or send `X-Forwarded-Proto` too: at your domain without it CYFR answers `503`, and the proxy takes it for down.
+
+A proxy that passes on TCP alone, and not HTTP, can say none of this. CYFR serves nobody at your domain through it. Do not leave it there all the same: whoever comes through it can pose as somebody at CYFR's own computer.
 
 ## Letting people in
 

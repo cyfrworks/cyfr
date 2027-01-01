@@ -390,8 +390,8 @@ async fn leaves(mut unsigned: watch::Receiver<Vec<Address>>, token: Token) -> Ex
     }
 }
 
-/// Says once that whoever comes through the proxy in front is answered nothing, and
-/// what its operator does about it.
+/// Says once that a proxy brought what it does not say the scheme of, which is
+/// answered nothing, and what its operator does about it.
 async fn unsaid(mut is_unsaid: watch::Receiver<bool>, token: Token) -> Exit {
     let found = tokio::select! {
         () = token.cancelled() => return Exit::Done,
@@ -399,9 +399,9 @@ async fn unsaid(mut is_unsaid: watch::Receiver<bool>, token: Token) -> Exit {
     };
     if found {
         eprintln!(
-            "cyfrd: the proxy in front of this home does not say in X-Forwarded-Proto whether a \
-             browser came by http or https, so nobody who comes through it is answered. CYFR's \
-             README has the lines for it, under \"Your own proxy\""
+            "cyfrd: a proxy brought a request that does not say once in X-Forwarded-Proto whether \
+             it came by http or https. Nothing that comes so is answered. CYFR's README has the \
+             lines for the proxy, under \"Your own proxy\""
         );
     }
     Exit::Done

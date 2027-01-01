@@ -1047,7 +1047,8 @@ async fn a_device_reaches_a_home_behind_a_proxy_at_the_address_the_proxy_serves(
     assert_eq!(renewed.terms().audience.as_str(), BEHIND);
     assert!(matches!(device.hears().await, FromHome::Standing(_)));
     // On another channel it connects under that one.
-    let mut again = Device::opens_behind(&house, alice(), "https").await;
+    // Traefik says the scheme of a WebSocket by that one's name.
+    let mut again = Device::opens_behind(&house, alice(), "wss").await;
     let stands = again.connects(&client, &renewed).await;
     assert!(matches!(stands, FromHome::Standing(_)));
 

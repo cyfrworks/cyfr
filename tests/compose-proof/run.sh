@@ -1194,7 +1194,7 @@ bind_checks() {
       [[ "$answer" == *'"reason":"scheme_unsaid"'*' 503' ]] || fail "a proxy that says no scheme is answered '$answer' at $path"
     done
     for _ in {1..20}; do
-      answer="$(docker logs "$cyfr_id" 2>&1 | grep -c 'does not say in X-Forwarded-Proto' || true)"
+      answer="$(docker logs "$cyfr_id" 2>&1 | grep -c 'does not say once in X-Forwarded-Proto' || true)"
       [ "$answer" = 0 ] || break
       sleep 0.5
     done
