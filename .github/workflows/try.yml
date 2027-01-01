@@ -1,14 +1,15 @@
-name: The Mac's hand, compiled
+name: Which click brings a Mac's program to the front
 on: { push: { branches: ["try/na-proof-build"] } }
 permissions: { contents: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 jobs:
-  hand:
-    runs-on: macos-26
-    timeout-minutes: 8
+  clicks:
+    strategy: { fail-fast: false, matrix: { on: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: |
-          swiftc -O -swift-version 5 tests/prism-app-proof/hand.swift -o hand
-          open -a TextEdit; sleep 4
-          (echo '["before"]'; sleep 1; open -a Calculator; sleep 4; echo '["before"]'; echo '["shows","TextEdit"]'; sleep 2) | ./hand | cut -c1-300
+      - run: swiftc -O -swift-version 5 clicks.swift -o clicks && ./clicks && screencapture -x one.png
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: "one-${{ matrix.on }}", path: one.png }
