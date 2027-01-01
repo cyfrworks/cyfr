@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use ed25519_dalek::SigningKey;
 use prima::b64;
 use prima::device::wire::is_name;
+use prima::device::{code, shown_code};
 use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::grammar::Address;
@@ -21,7 +22,7 @@ use prism_host::links::Return;
 use prism_host::outside::Draw;
 use prism_host::signin::{
     ATTEMPT_MS, Account, Act, Attempt, Called, Directory, Failure, KEPT_MS, Pending, Reconciled,
-    SignIn, Step, code_of, device_name, reconcile,
+    SignIn, Step, device_name, reconcile,
 };
 use prism_host::testkit;
 use serde_json::{Value as Json, json};
@@ -212,7 +213,8 @@ fn a_code_is_the_first_of_its_keys_name() {
     for case in vectors.cases("codes") {
         let key = PublicKey(bytes(&case["key"]));
         assert_eq!(key.kid(), kid(&case["kid"]));
-        assert_eq!(code_of(&key.kid()), case["code"]);
+        assert_eq!(code(&key.kid()), case["code"]);
+        assert_eq!(shown_code(&key.kid()), case["shown"]);
         assert_eq!(text(&case["shown"]).replace(' ', ""), case["code"]);
     }
 }

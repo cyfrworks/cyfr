@@ -242,7 +242,7 @@ Every authoritative user prompt is a **card** owned exclusively by `sanctum::car
 
 1. **Surfaces render and relay; Sanctum decides.** Prism's two hosts, chat bridges, and the `cyfr` CLI all read the same row and call `system.settle`. Any surface submitting an unauthorized verdict is rejected.
 2. **Server-authored display.** Card text comes directly from the persisted server record; untrusted fields are explicitly labeled, control-character-stripped, and rendered inert.
-3. **Single settler.** Only the user owning the run, turn, or change can settle its card.
+3. **Single settler.** Only the user owning the run, turn, or change can settle its card. **A change that only takes authority away is its beginner's alone** (§6.2).
 4. **Single-use exact execution.** The first settlement wins, and what was allowed executes once, byte for byte.
 5. **Closed surface-verdict matrix.** `contracts/authority.json` enumerates every legal `(card, surface, verdict)` triple ([sanctum.md](modules/sanctum.md) §4.10). Anything unlisted is refused, and the conformance suite exercises the entire matrix.
 6. **Only the system surface shows a card.** A trusted host presents every card in a container the application cannot draw in, script, or send input to, under the host's own line naming the home, its origin, and the account. The application learns that its host is asking and never what. Nothing drawn on a canvas is a card: pressing anything there makes a `canvas.act`, and `system.settle` takes a card's ID, which no node holds.
@@ -298,9 +298,12 @@ A fresh confirmation is an account-key signature over the digest of the stored c
 | Having a standing answer cover **any** caller | Broadest standing delegation possible |
 | Choosing a registry that was not there before, for oneself or for everyone in the home | Sends what is asked of it out of the home, to wherever its address says |
 | Readmitting or removing a device | Alters which keys can sign confirmations |
+| Signing out another place of one's own, or all of them | A session alone can end only itself; what touches another place of its person's takes their signature |
 | Promoting a user to home administrator | Grants home-wide administrative authority |
 | Re-enabling any authority suspended by a declared restore | Prevents untrusted restored state from reactivating silently |
 | Erasing an archived athanor or its disk storage | Irreversible data destruction |
+
+**Nobody can hold up their own removal.** The card of a signed change that only takes authority away, by the catalog's word (`reduces_authority: true`), which removing a device, signing out another place, and erasing an archived athanor are, is asked of whoever began it and of nobody else: the device, over its sessions and a lock, or in a browser the session. The home holds that, not the pages (`deck::is_asked_of`). To every other session, device, and chat of the same person there is no such card: it is in no stream of theirs, and whoever settles it, signs it, reads it, or repeats its call is answered as if it had never been raised. The call that waits for its signature is written down as every refusal is (§4), and shown to nobody else in `decision.list` until it is done, called off, or out of time; nor does a gap in the numbers and places that others read tell of it. So a device that is to go, a browser on the same computer, and whatever it let in are told nothing before it is done, and can neither call it off nor use its signature. They may ask for a removal of their own, on a card of its own, and whoever is quicker is signed for first; the one that was shut out is told where that was done, and how it comes back. Nor can they end what it was begun in: a session ends itself alone (`session.end`), and any other place of a person's is signed out under a signature (`session.revoke`, `session.revoke_others`). So a removal goes through wherever its person began it. One that was begun in a browser goes with that browser's own session, and is asked for again in the next.
 
 This table is immutable across all homes—no setting disables any row. Each catalog operation declares its row via the `fresh` field; modifying `fresh` requires amending this table. Readmitting a device that a declared restore put out takes a passkey alone, wherever it is given: no device's key does ([sanctum.md](modules/sanctum.md) §4.13).
 

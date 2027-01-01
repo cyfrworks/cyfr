@@ -38,7 +38,7 @@ void boot({
     socket.onopen = heard.open;
     socket.onmessage = (event) => heard.message(event.data);
     socket.onclose = heard.close;
-    return socket;
+    return { send: (text) => socket.readyState === WebSocket.OPEN && (socket.send(text), true), close: () => socket.close() };
   },
   clock: { after: (ms, run) => setTimeout(run, ms), cancel: (timer) => clearTimeout(timer as number) },
   store: sessionStorage,

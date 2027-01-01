@@ -40,6 +40,7 @@ fn a_change_of_the_homes() {
             home: HOME.to_owned(),
             name: "Alice".to_owned(),
             origin: HOME.to_owned(),
+            by_link: false,
             state: State::SignedOut,
             note: None,
             waiting: 2,

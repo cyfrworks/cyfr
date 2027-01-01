@@ -11,6 +11,8 @@
     {"why": "a restore's checklist", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8709", "revision": 0, "kind": "restore_checklist", "state": "open", "title": "This CYFR was restored", "facts": [{"label": "Suspended chats", "value": "Telegram", "untrusted": false}, {"label": "Suspended webhooks", "value": "Deploys", "untrusted": false}], "verdicts": ["dismiss"]}},
     {"why": "a checklist where nobody may answer it", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8710", "revision": 0, "kind": "restore_checklist", "state": "open", "title": "This CYFR was restored", "facts": [], "verdicts": []}},
     {"why": "an ask that was answered, and shows what would have been done no more", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8711", "revision": 1, "kind": "ask", "state": "settled", "title": "Send the report", "facts": [], "verdicts": [], "verdict": "allow_once"}},
+    {"why": "a confirmation that was called off on a device, and what is so still", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8715", "revision": 1, "kind": "fresh_confirmation", "state": "settled", "title": "Let this device back in", "facts": [], "verdicts": [], "verdict": "cancel", "answered_on": {"kind": "device", "name": "home-pc"}, "undone": "“tomas-pc” is still not let in here."}},
+    {"why": "a line that was denied from a chat", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8716", "revision": 1, "kind": "line", "state": "settled", "title": "Send a request", "facts": [], "verdicts": [], "verdict": "deny", "answered_on": {"kind": "chat", "name": "Telegram “42”"}, "line": "http"}},
     {"why": "a line that expired", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8712", "revision": 1, "kind": "line", "state": "expired", "title": "Send a request", "facts": [], "verdicts": [], "line": "credential"}}
   ],
   "refused": [
@@ -21,6 +23,7 @@
     {"why": "a verdict there is none of", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8722", "revision": 0, "kind": "line", "state": "open", "title": "Send a request", "facts": [], "verdicts": ["allow"]}},
     {"why": "a fact that says nothing of who wrote it", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8723", "revision": 0, "kind": "line", "state": "open", "title": "Send a request", "facts": [{"label": "To", "value": "example.com"}], "verdicts": []}},
     {"why": "a revision that is no number", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8724", "revision": "0", "kind": "line", "state": "open", "title": "Send a request", "facts": [], "verdicts": []}},
+    {"why": "a place there is none of", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8726", "revision": 1, "kind": "line", "state": "settled", "title": "Send a request", "facts": [], "verdicts": [], "verdict": "deny", "answered_on": {"kind": "door", "name": "home-pc"}}},
     {"why": "a state there is none of", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8725", "revision": 0, "kind": "line", "state": "asked", "title": "Send a request", "facts": [], "verdicts": []}}
   ],
   "unshown": [

@@ -778,12 +778,19 @@ pub(crate) fn keep(
         rows.reduces()?;
     }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
-    devices::end_where(core, tx, person, |device| {
-        let signer = device.signer.as_ref();
-        devices::key_of(state, &device.kid).is_none()
-            || is_gone(&device.kid)
-            || signer.is_some_and(is_gone)
-    })?;
+    devices::end_where(
+        core,
+        tx,
+        person,
+        |device| {
+            let signer = device.signer.as_ref();
+            devices::key_of(state, &device.kid).is_none()
+                || is_gone(&device.kid)
+                || signer.is_some_and(is_gone)
+        },
+        devices::with_its_key,
+    )?;
+    devices::gone_for_good(&rows, person, state)?;
     Ok(state.clone())
 }
 
@@ -797,7 +804,7 @@ pub(crate) fn keep(
 pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     end_sessions(core, tx, person)?;
-    devices::end_where(core, tx, person, |_| true)?;
+    devices::end_where(core, tx, person, |_| true, |_, _| Ok(None))?;
     rows.drop_invitations_of(person)?;
     shares::revoke_with(core, tx, person)?;
     if let Some(athanor) = rows.athanor_of(person)? {
