@@ -47,7 +47,8 @@ var restoreCmd = &cobra.Command{
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
-			return fmt.Errorf("Name the backup to restore: cyfr restore <backup>. Nothing was changed.\n%s", snapshotsSaid(true))
+			fmt.Fprintln(cmd.OutOrStdout(), snapshotsToName())
+			return nil
 		}
 		return runRestore(cmd.Context(), args[0], !restoreNoStart, cmd.OutOrStdout(), cmd.ErrOrStderr())
 	},

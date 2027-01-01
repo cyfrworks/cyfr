@@ -67,6 +67,17 @@ func snapshotsSaid(all bool) string {
 	return said
 }
 
+// snapshotsToName is what cyfr restore answers where no snapshot is named: each
+// that the CYFR in the working directory has and how one is restored, or, with
+// none, how one is made and how one that is elsewhere is named.
+func snapshotsToName() string {
+	said := snapshotsSaid(true)
+	if taken := takenSnapshots("."); len(taken) > 0 {
+		return said + "\nTo restore one, run cyfr restore with its name, such as:\n  " + restoreCommand(taken[0].name)
+	}
+	return said + " 'cyfr backup' makes one. To restore one that is elsewhere, run cyfr restore with its path."
+}
+
 // snapshotNamed is the snapshot p names: p, or, where p is a name alone and
 // nothing here is called so, the one of that name in backups/ of CYFR's
 // folder.
