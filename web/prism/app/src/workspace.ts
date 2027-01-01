@@ -213,10 +213,11 @@ export function workspace(transport: Transport): void {
       return homeName.textContent ?? "";
     },
     writes: async (person, words) => {
+      const opens = threads.opening();
       const thread = await threads.pairs(person);
       const desk = drafts.at(thread);
       if (words !== undefined && desk.draft.text === "") desk.write({ ...desk.draft, text: words });
-      go({ page: "thread", thread }, true);
+      opens({ page: "thread", thread });
     },
     secures: (way) => leads(way, "security"),
     handed(op) {

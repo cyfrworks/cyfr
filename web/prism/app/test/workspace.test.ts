@@ -3698,3 +3698,29 @@ test("whoever puts the open thread away by the keyboard has it on the page that 
     assert.equal((document.activeElement as unknown) === (isElsewhere ? title : main), true, `${isElsewhere}`);
   }
 });
+
+test("a thread that is begun late with somebody takes nobody from where they went meanwhile, whichever page began it", async () => {
+  const guest = { athanor: { ...reads("athanor.get", {})?.athanor, administrator: false, invited_by: OTHER_PERSON } };
+  for (const way of ["Begin a thread", "Message", "Ask @bob for one"]) {
+    const pending = later<unknown>();
+    const answers: Record<string, unknown> = {
+      "athanor.get": guest,
+      "thread.list": { threads: { threads: [] } },
+      "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }], more: false } },
+      "shared_thread.pair": pending.promise,
+    };
+    const on = await opened(1200, answers);
+    if (way === "Begin a thread") {
+      await on.press("Settings");
+      await on.press("This CYFR");
+    }
+    await on.press(way, on.body.classed("page")[0]);
+    assert.equal(on.asked("shared_thread.pair").length, 1, way);
+    await on.press("Automation");
+    answers["shared_thread.list"] = { threads: { threads: [{ ...garden, kind: "pair", title: "Plans" }], more: false } };
+    pending.resolve({ paired: { thread: SHARED } });
+    await on.turns();
+    assert.equal(on.heading(), "Automation", way);
+    assert.ok(titles(on.body.classed("threads")[0] as Page).includes("Plans"), way);
+  }
+});

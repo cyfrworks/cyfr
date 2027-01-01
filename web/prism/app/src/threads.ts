@@ -755,6 +755,12 @@ export class Threads {
     else if (thread !== undefined) focuses(this.#links.get(thread) ?? this.#focused);
   }
 
+  /** Made as something is pressed that begins a thread, it opens that once the home has answered: whoever went to a page meanwhile stays there, and has the thread in the list. */
+  opening(): (place: Place & { page: "thread" }) => void {
+    const went = this.#went;
+    return (place) => void (this.#went === went && this.#ground.go(place));
+  }
+
   /** The thread its person has with `whom`, which begins where they have none yet. */
   async pairs(whom: string): Promise<string> {
     const { thread } = (await this.#ground.kernel.call("shared_thread.pair", { person: whom })).paired;
@@ -804,12 +810,12 @@ export class Threads {
     const begin = button("New thread", async () => {
       const called = title.value.trim();
       trouble.textContent = "";
-      // The form stays theirs while the home answers: what they type for the next one is not this one's, and where they went meanwhile they stay.
-      const [edited, went] = [edits, this.#went];
+      // The form stays theirs while the home answers: what they type for the next one is not this one's.
+      const [edited, opens] = [edits, this.opening()];
       const open = (thread: string, fresh?: true) => {
         if (edits !== edited) return;
         empties();
-        if (this.#went === went) go({ page: "thread", thread, ...(fresh && { fresh }) });
+        opens({ page: "thread", thread, ...(fresh && { fresh }) });
       };
       const [whom, member] = [one.read(), crew.read()];
       const chosen = kind.value === "pair" ? one : kind.value === "crew" ? crew : undefined;
