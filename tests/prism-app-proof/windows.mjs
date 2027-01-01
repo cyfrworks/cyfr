@@ -124,8 +124,15 @@ const WINDOWS = {
         const goesOn = async () => /\bUn_\w+\.exe/i.test(await text(run("tasklist", ["/nh"])));
         await until("the app's removal", async () => (await run("reg", ["query", listed], { check: false })).code !== 0 && !(await goesOn()));
       },
-      /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
-      opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
+      /** By Windows' own line for what to open: what their press starts comes to the front. */
+      async opens() {
+        await desk.keys("win+r");
+        await hand("sees", "explorer", "Open:");
+        await hand("writes", app);
+        await desk.keys("Return");
+      },
+      /** By nobody's press, which Windows gives no front. Whatever starts it hands it what it writes to, and would wait for the app's end. */
+      starts: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
       closesWindow: () => desk.presses("button", "Close"),
       /** They put its window away, and close it in the taskbar. */
       async quitsFromAway() {

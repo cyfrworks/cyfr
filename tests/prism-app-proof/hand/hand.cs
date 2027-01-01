@@ -181,7 +181,7 @@ static class Hand
         {
             var parts = name.Split('+');
             byte key = parts[^1] switch { "Return" => 0x0D, "Escape" => 0x1B, "F4" => 0x73, var one => (byte)VkKeyScanW(one[0]) };
-            Key(key, parts.Contains("alt") ? [0x12] : []);
+            Key(key, parts.Contains("alt") ? [0x12] : parts.Contains("win") ? [0x5B] : []);
         }
     }
 
