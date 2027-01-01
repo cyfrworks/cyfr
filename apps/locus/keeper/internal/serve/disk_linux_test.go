@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -710,6 +711,18 @@ func TestARetirementWaitsForNoReader(t *testing.T) {
 		t.Fatalf("home_make: %v", made)
 	}
 	s, rc := k.spawnKept(t, "s", `head -c 16777216 /dev/zero; sleep 600`, path, testKeptFirst)
+	// It has written more than the relay's socket holds once its head sleeps in
+	// a write: a retirement that came before that would find nothing unread,
+	// and its `released` would come with it.
+	eventually(t, "the session's head to wait in its write", func() bool {
+		for _, pid := range pidsOf(t, testKeptFirst, "head") {
+			stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+			if fields := strings.Fields(string(stat)); err == nil && len(fields) > 2 && fields[2] == "S" {
+				return true
+			}
+		}
+		return false
+	})
 	done := make(chan struct{})
 	go func() {
 		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_unread", Athanor: k.athanorOf("vlt_unread")})
