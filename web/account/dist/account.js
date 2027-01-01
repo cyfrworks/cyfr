@@ -654,8 +654,8 @@
     const unsaid = named2.filter((on) => !facts.some(([, lines]) => lines.length === 1 && lines[0] === on));
     return { what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])] };
   }
-  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
-  var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR on this computer" : audience;
+  var LINKED = /^http:\/\/(h-[a-z2-7]{16}\.localhost)(?::[0-9]+)?$/;
+  var cyfrAt = (audience) => audience.replace(LINKED, "a CYFR at $1");
   function factsOf({ athanor, home, details = {}, labels }) {
     if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
     const names2 = Object.keys(details).sort();
@@ -1908,7 +1908,7 @@
   var ITEM = /^ {0,3}(?:[-*+]|(\d{1,9})[.)])[ \t]+(.*)$/;
   var LINK_TARGET = /^(?:https?:\/\/|mailto:)/i;
   var ESCAPED = /\\([!-/:-@[-`{-~])/y;
-  var LINKED = /\[([^[\]\n]*)\]\(([^()\s]*)\)/y;
+  var LINKED2 = /\[([^[\]\n]*)\]\(([^()\s]*)\)/y;
   var STRONG = /(\*\*|__)(?=\S)([\s\S]*?\S)\1/y;
   var EMPHASIS = /([*_])(?=\S)([\s\S]*?\S)\1/y;
   var MAX_DEPTH = 8;
@@ -1962,7 +1962,7 @@
     while (at < text.length) {
       const char = text[at];
       const intraword = char === "_" && at > 0 && /[\p{L}\p{N}]/u.test(text[at - 1]);
-      const match = char === "\\" ? sticky(ESCAPED, text, at) : char === "[" && links ? sticky(LINKED, text, at) : (char === "*" || char === "_") && !intraword && depth < MAX_DEPTH ? sticky(STRONG, text, at) ?? sticky(EMPHASIS, text, at) : null;
+      const match = char === "\\" ? sticky(ESCAPED, text, at) : char === "[" && links ? sticky(LINKED2, text, at) : (char === "*" || char === "_") && !intraword && depth < MAX_DEPTH ? sticky(STRONG, text, at) ?? sticky(EMPHASIS, text, at) : null;
       if (!match) {
         plain += char;
         at++;

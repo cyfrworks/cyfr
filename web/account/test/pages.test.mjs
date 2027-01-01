@@ -419,7 +419,8 @@ describe("/account/sign", () => {
     assert.equal(describeRequest(signIn.requests.sign_in.request), "Sign in to https://alice.example")
     assert.equal(describeRequest(signIn.requests.confirm.request), "Confirm a change to your CYFR")
     const at = (audience) => describeRequest({...signIn.requests.sign_in.request, audience})
-    assert.equal(at("http://h-abcdefghijklmn23.localhost:4000"), "Sign in to your CYFR on this computer", "a private address, which nobody typed")
+    assert.equal(at("http://h-abcdefghijklmn23.localhost:4000"), "Sign in to a CYFR at h-abcdefghijklmn23.localhost", "by its private link, which says nothing of where it is or whose")
+    for (const here of ["http://localhost:4000", "http://127.0.0.1:4000"]) assert.equal(at(here), `Sign in to ${here}`)
     assert.equal(at("http://h-abcdefghijklmn23.localhost.example:4000"), "Sign in to http://h-abcdefghijklmn23.localhost.example:4000")
   })
 })
@@ -3054,7 +3055,7 @@ test("the sign page names who asks and gets the answer, beside what is asked, wh
     const by = (who) => `Asked by ${who}, where your answer goes. Close this page if you did not expect that.`
     assert.deepEqual(await draw(request), [asked, by(audience)], name)
     const own = "http://h-abcdefghijklmn23.localhost:4000"
-    assert.equal((await draw({...request, audience: own, return: `${own}/login`}))[1], by("your CYFR on this computer"), name)
+    assert.equal((await draw({...request, audience: own, return: `${own}/login`}))[1], by("a CYFR at h-abcdefghijklmn23.localhost"), name)
   }
 })
 

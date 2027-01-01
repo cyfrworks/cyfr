@@ -72,12 +72,14 @@ export async function named(request) {
   return {what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])]}
 }
 
-// A CYFR's private address (Prima's link names it), which its own computer
-// alone reaches it at and no person ever typed.
-const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
+// The address a CYFR has by its private link (Prima's link names it), which no
+// person ever typed. It ends as a name of one's own computer does, and says
+// nothing of where that CYFR is, or whose: whoever has a link comes by it from
+// anywhere.
+const LINKED = /^http:\/\/(h-[a-z2-7]{16}\.localhost)(?::[0-9]+)?$/
 
-/** What a person calls the CYFR at `audience`: its address, or that it is on their own computer at a private one. */
-export const cyfrAt = (audience) => (PRIVATE.test(audience) ? "your CYFR on this computer" : audience)
+/** What a person is told of the CYFR at `audience`: its address, or no more than its name where it has that by its link. */
+export const cyfrAt = (audience) => audience.replace(LINKED, "a CYFR at $1")
 
 // A preview's facts (crates/prima/src/confirm.rs): the CYFR
 // where the change was asked, then each detail by the labels the preview carries and in their order, or
