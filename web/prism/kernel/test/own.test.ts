@@ -90,7 +90,7 @@ test("the page says who acts for its person and how each stands, every page of i
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
       ["Code k1, called “<b>Phone”, asks to sign in as you", ["Refuse"]],
-      ["Code k4, called “Tablet”, now named “Kitchen”, suspended by a restore", ["Remove"]],
+      ["Code k4, called “Tablet”, calls itself “Kitchen”, suspended by a restore", ["Remove"]],
       [`Code k3, called “Laptop” ${paired(OPENED - 86_400_000, OPENED)}`, ["Remove"]],
       ["Code k5, called “Lost laptop”, signed out since its key or its passkey was removed from your account. It can ask to be let back in", ["Remove"]],
       ["Code k2, called “Old laptop”, removed", []],
@@ -186,7 +186,7 @@ test("a device that waits to be let in, or back in, is found by its code, which 
   assert.ok(back.page.textContent.includes(how));
   // So does one that was removed, which waits where it is and is not among those that ask here.
   const gone = await waits([], [{ at: 1, device, name: "wren-pc", calls_itself: "code ab12 ab12 ab12 ab12", state: "removed" }]);
-  assert.deepEqual(first(gone), [["Code 7f3a 09c4 e1b2 55d8"], "Code 7f3a 09c4 e1b2 55d8, called “wren-pc”, now named “code ab12 ab12 ab12 ab12”, removed"]);
+  assert.deepEqual(first(gone), [["Code 7f3a 09c4 e1b2 55d8"], "Code 7f3a 09c4 e1b2 55d8, called “wren-pc”, calls itself “code ab12 ab12 ab12 ab12”, removed"]);
   assert.ok(gone.page.textContent.includes(how));
   const none = await waits([], [{ at: 1, device, name: "wren-pc", state: "admitted" }]);
   assert.equal(none.page.textContent.includes(how), false);
@@ -393,7 +393,7 @@ test("what a device calls itself ends no sentence of the page's", async () => {
   const { rows, press } = await shown({ "session.list": { ok: { listed: { more: false, sessions: [{ session: "s1", address: "https://home.example", opened_at: OPENED, device: "k2" }], devices } } } });
   const says = (at: number) => rows()[at]?.querySelectorAll("p")[0];
   const nth = (name: string) => rows().findIndex(isOf(name));
-  assert.equal(says(nth("Laptop”, "))?.textContent, `Code k1, called “Laptop”, now named ${said}, ${paired(1, 2)}`);
+  assert.equal(says(nth("Laptop”, "))?.textContent, `Code k1, called “Laptop”, calls itself ${said}, ${paired(1, 2)}`);
   assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}. It signs in again automatically. To stop it, remove it under Devices.`);
   // Its row goes on after it in the same sentence, before and after something was done with it.
   const removed = nth("Laptop'");
@@ -609,7 +609,7 @@ test("no two things of the page are called the same, and each button is of what 
     };
     for (const [nth, name] of called.entries()) {
       const isIn = nth >= 2;
-      assert.deepEqual(await does(name, isIn ? ", now named “Laptop”, suspended" : ", asks", isIn ? "Remove" : "Refuse"), { device: `k${nth}` });
+      assert.deepEqual(await does(name, isIn ? ", calls itself “Laptop”, suspended" : ", asks", isIn ? "Remove" : "Refuse"), { device: `k${nth}` });
       assert.deepEqual(await does(name, " at ", "Pause"), { channel: fixtureId("std", nth + 1), paused: true });
       assert.deepEqual(await does(name, " suspended", "Use again"), { item: fixtureId("ent", nth + 1) });
       assert.deepEqual(await does(`Your Aqua always allowed: ${about[nth]}`, "", "Remove"), { answer: `a${nth}` });

@@ -161,7 +161,7 @@ export function entries(ground: Ground): View {
   const pull = page.form("entry.pull", [{ name: "entry", like: "r:yourname.thing:1.0.0" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), (done) => (got(page, done), found.again()), "Get an entry from a registry");
   pull.classList.add("primary");
   const own = ({ kind, name }: Record<string, string>) => {
-    if (/[.:@]/.test(name ?? "")) throw new Missing("Give the last part alone: it is called local.my-thing. For a name of your own, build it first, then use Make your own on its page.");
+    if (/[.:@]/.test(name ?? "")) throw new Missing("Give the last part alone: it is called local.my-thing. For a name of your own, build it first, then use Make your own copy on its page.");
     if (!IS_LABEL.test(name ?? "")) throw new Missing("A name has lowercase letters, digits and hyphens, as in my-thing.");
     return `${kind}:local.${name}`;
   };

@@ -252,7 +252,7 @@ fn witness() -> ! {
                      journalctl --user"
                 .to_owned(),
         };
-        eprintln!("CYFR did not open. {says}");
+        eprintln!("CYFR didn’t open. {says}");
         // GTK may load an icon by the very program that is missing, and ends
         // with it: there is none here, and no title bar with its own.
         let dialog = gtk::MessageDialog::new(

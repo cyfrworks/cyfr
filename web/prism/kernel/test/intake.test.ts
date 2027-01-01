@@ -444,7 +444,7 @@ test("a script of its person's own is given a token, with no bot, and the token 
   assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 3).map((said) => said.textContent), [
     "That may have been done",
     "This CYFR's answer was lost.",
-    "Backup script may already be under Settings → Chats, with a token nobody saw. If it is, end it there before you start again.",
+    "Backup script may already be under Settings → Chats, with a token nobody saw. If it is, disconnect it there before you start again.",
   ]);
 });
 

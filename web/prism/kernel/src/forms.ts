@@ -90,7 +90,7 @@ const stored = (platform: string): string => `${CHATS[platform]?.[0]} needs ${CH
 const LETS = "It writes as you, to your Aqua and in any thread you are in, and reads the replies. It can stop your Aqua, and deny any card that waits for you. It can allow a card once only if you allow that in Security.";
 
 /** What became of a tool server that was signed for: it is asked what it offers after that, and may not answer. */
-/** What is said in the place of what is shown once and was taken away as the computer was locked: that it was made, and where to end it and make another. By the operation that made it, with the key to begin again where that is a form's here. */
+/** What is said in the place of what is shown once and was taken away as the computer was locked: that it was made, and where to disconnect or cancel it and make another. By the operation that made it, with the key to begin again where that is a form's here. */
 const TAKEN_AWAY: Readonly<Record<string, [title: (label: string) => string, what: string, again: string]>> = {
   "channel.create": [(label) => `A token for ${label} was made`, "It can no longer be shown. Disconnect it under Settings → Chats, and make another.", "Make another"],
   "channel.pair": [() => "The pairing code can no longer be shown", "Start again to get another.", "Start again"],
@@ -641,7 +641,7 @@ export class Forms extends FormDialog {
     if ("refusal" in outcome) {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
       const isLost = outcome.refusal.class === "uncertain" || outcome.refusal.reason === DONE_BEFORE;
-      const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may already be under Settings → Chats, with a token nobody saw. If it is, end it there before you start again.`)] : [];
+      const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may already be under Settings → Chats, with a token nobody saw. If it is, disconnect it there before you start again.`)] : [];
       const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
       const [title, what, again] = (outcome.refusal.reason === SHOWN_NO_MORE && TAKEN_AWAY[asked?.op ?? ""]) || [];
       if (title) return void this.ask(title(quoted(String(asked?.args.label))), `${outcome.refusal.message} ${what}`, [], undefined, { next: again && anew ? [again, anew] : undefined });
@@ -664,7 +664,7 @@ export class Forms extends FormDialog {
     }
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
-      "share.create": ["Shared", "It can be used now. You can end it under Settings → Shares."],
+      "share.create": ["Shared", "It can be used now. You can stop sharing under Settings → Shares."],
       "channel.pair": ["Send this code to your bot", given.code],
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
     };
