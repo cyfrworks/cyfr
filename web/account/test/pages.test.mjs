@@ -4428,8 +4428,8 @@ describe("ways on", () => {
 
   // Whatever keeps a person's passkeys gives a new one to each computer that is
   // signed in there, the lost one among them.
-  test("whoever lost a computer finds what comes first: on the recovery page before anything they press, and on the devices page beside the key that adds a passkey, before which one thing is said", () => {
-    const warning = "<strong>Is a computer of yours lost or stolen?</strong> First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too."
+  test("whoever lost a computer finds what comes first, on every page before the key that adds a passkey, and one sentence each", () => {
+    const warning = "<strong>If a computer of yours is lost or stolen</strong>, first sign it out of your Google or Apple account or password manager, or remove it there: a new passkey would reach it too."
     const before = (page, section, ...presses) => {
       const [, held] = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(new RegExp(`<section id="${section}" hidden>([\\s\\S]*?)</section>`))
       const at = held.indexOf(warning)
@@ -4438,10 +4438,7 @@ describe("ways on", () => {
     }
     before("recover", "make", "make-passkey")
     before("recover", "account", "add-passkey", "replace")
-    const [, adds] = readFileSync(new URL("../src/devices.html", import.meta.url), "utf8").match(/<h2>Add a passkey<\/h2>\n([\s\S]*?)<h2>/)
-    const [first, rest] = adds.split(/<div class="actions">.*<\/div>\n/)
-    assert.equal(first, "<p>Save it somewhere else than the one in use: another password manager, device or security key.</p>\n")
-    assert.ok(rest.includes("<summary>Is a computer of yours lost or stolen?</summary>\n<p>First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too.</p>"))
+    before("devices", "list", "add-passkey")
   })
 
   // What a page offers has to be there: a passkey is added on the devices and
