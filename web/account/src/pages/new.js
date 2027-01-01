@@ -34,7 +34,8 @@
 // handle first, so a claim whose response was lost is reconciled: ours is
 // done, another's asks for a new name, free signs a fresh claim. A name that
 // the registry refuses, as it does one that is reserved only once it is
-// claimed, asks for a new one too. The recovery key stays in page memory until the name is
+// claimed, asks for a new one too. But an account that has a name by then,
+// claimed in another tab, is done with that one. The recovery key stays in page memory until the name is
 // reconciled; a resume in a new tab asks for the code to re-derive it.
 // The account never depends on the name. A tab closed before "I saved it"
 // sent nothing and kept nothing; the passkey it made stays in the
@@ -231,7 +232,7 @@ export class Creation {
     const found = await this.asks("lookup", () => this.registry.handle(name))
     if (found.answer) {
       if (found.answer.identifier === identifier) return
-      refuse("name_taken")
+      return this.claimed("name_taken")
     }
     if (found.error !== "handle_not_found") refuse(found.error)
     const {accepted, accept} = this.attempt
@@ -242,7 +243,8 @@ export class Creation {
       }
       await this.asks("claim", () => this.send("claim", "handle.claim", {handle: name}))
     } catch (error) {
-      if (error instanceof Refusal && Object.hasOwn(NAME_REFUSED, error.reason)) refuse(NAME_REFUSED[error.reason])
+      if (error instanceof Refusal && error.reason === "has_other_handle") return this.claimed(error.reason)
+      if (error instanceof Refusal && Object.hasOwn(NAME_REFUSED, error.reason)) return this.claimed(NAME_REFUSED[error.reason])
       if (error instanceof Refusal && error.reason === "policy_required") {
         // The terms this page showed are no longer the current ones: the ones
         // to show next are read anew.
@@ -251,6 +253,14 @@ export class Creation {
       }
       throw error
     }
+  }
+
+  // The account goes on with the name it has: another tab finished this attempt
+  // with another one. An account with none is refused for `reason`.
+  async claimed(reason) {
+    const {answer, error} = await this.asks("lookup", () => this.registry.nameOf(this.attempt.identifier))
+    if (!answer) refuse(error === "handle_not_found" ? reason : error)
+    this.keep({name: answer.handle})
   }
 
   // Send the kept request `field` once: it is marked sent, and saved,

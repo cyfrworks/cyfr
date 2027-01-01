@@ -175,6 +175,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     const holder = handles.get(request.body.handle)
     if (holder && holder !== request.identifier) return envelope(409, "SLUG_TAKEN")
     if (net.refused.has(request.body.handle)) return envelope(400, net.refused.get(request.body.handle))
+    if (!holder && [...handles.values()].includes(request.identifier)) return envelope(409, "ALREADY_CLAIMED")
     handles.set(request.body.handle, request.identifier)
     return json(200, {handle: request.body.handle})
   }
@@ -639,6 +640,32 @@ describe("/account/new", () => {
       at("rename-name").value = "alice"
       await at("rename-submit").click()
       assert.deepEqual([shown(), net.logs.size, net.handles.get("alice")], [["done"], 1, [...net.logs.keys()][0]])
+    }
+  })
+
+  test("a tab whose attempt another tab finished with another name is done with that name", async () => {
+    // The first name is free still, or somebody else's by now, or refused.
+    for (const prepare of [() => {}, (net) => net.handles.set("alice", `per_${"0".repeat(64)}`), (net) => net.refused.set("alice", "RESERVED")]) {
+      const net = world({policy: null})
+      const env = environment(await authenticator(identity.keys.passkey_1, null), net)
+      const other = await Creation.open(env)
+      const code = await other.begin("alice")
+      other.savedCode()
+      const doc = documentFor("new")
+      const at = (id) => doc.getElementById(id)
+      let cut = false
+      await createdRun(doc, {...env, fetch: (url, init) => (cut && url.includes("/v1/identities/") ? Promise.reject(new TypeError("network")) : env.fetch(url, init))})
+      assert.equal(at("resume").hidden, false)
+      other.rename("alice2")
+      await other.submit()
+      prepare(net)
+      at("resume-code").value = code
+      cut = true
+      await at("resume-continue").click()
+      assert.match(at("working-error").textContent, /could not be reached/, "nothing is said of the name until it is known")
+      cut = false
+      await at("retry").click()
+      assert.deepEqual([at("done").hidden, at("done-name").textContent.split(" ")[0], other.attempts.list()], [false, "@alice2", []])
     }
   })
 
