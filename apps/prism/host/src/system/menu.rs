@@ -55,6 +55,17 @@ impl Entry {
     }
 }
 
+/// What the program is called over that menu, and in its window's title, while
+/// `elsewhere` cards wait that were set aside and are of another home than the
+/// one that is shown.
+pub fn head(elsewhere: usize) -> String {
+    match elsewhere {
+        0 => "CYFR".to_owned(),
+        1 => "CYFR · 1 card waiting elsewhere".to_owned(),
+        more => format!("CYFR · {more} cards waiting elsewhere"),
+    }
+}
+
 /// What is chosen in the menu at the name of the home that is shown. A page
 /// can have that menu come up under a press that was meant for something else:
 /// so nothing in it takes anything away, and signing out is none of it.

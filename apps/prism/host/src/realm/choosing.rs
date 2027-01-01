@@ -6,11 +6,11 @@
 //! are other homes is the host's to know. The platform draws it, and it is no
 //! page of the system surface: whatever that has to ask comes in its place.
 
-use super::{Act, Homes};
+use super::{Act, Enrolled, Homes};
 use crate::bridge::{FormEnd, Reply};
 use crate::outside::Now;
 use crate::realm::Asker;
-use crate::system::menu::{Choice, Offer};
+use crate::system::menu::{self, Choice, Offer};
 use crate::system::page::Note;
 
 impl Homes {
@@ -18,15 +18,10 @@ impl Homes {
     /// its cards wait, and an ellipsis where it needs something of its person
     /// before it can be shown, which the list of them says.
     fn lines(&self) -> Vec<Offer> {
-        let rows: Vec<_> = self.listed().collect();
-        let mut lines: Vec<Offer> = rows
-            .iter()
+        let mut lines: Vec<Offer> = self
+            .listed()
             .map(|(_, it)| {
-                let is_alone = rows.iter().filter(|(_, of)| of.name == it.name).count() == 1;
-                let mut label = it.name.clone();
-                if !is_alone {
-                    label += &format!(" ({})", it.home.host());
-                }
+                let mut label = self.told_apart(it);
                 match self.surface.waiting(&it.home) {
                     0 => {}
                     waiting => label += &format!(" · {waiting} waiting"),
@@ -44,6 +39,35 @@ impl Homes {
         lines.push(Offer::new(Choice::Add, "Add a CYFR…"));
         lines.push(Offer::new(Choice::All, "Your CYFRs…"));
         lines
+    }
+
+    /// What `it` is called, with its host where another has that name too.
+    fn told_apart(&self, it: &Enrolled) -> String {
+        let is_alone = self.listed().filter(|(_, of)| of.name == it.name).count() == 1;
+        if is_alone {
+            it.name.clone()
+        } else {
+            format!("{} ({})", it.name, it.home.host())
+        }
+    }
+
+    /// How many cards wait that were set aside and are of another home than
+    /// the one that is shown. That one's page counts its own, and knows of no
+    /// other: of these the program's own menu and title say so.
+    pub fn elsewhere(&self) -> usize {
+        self.shown()
+            .map_or(0, |home| self.surface.aside_beside(home))
+    }
+
+    /// What the application's window is called: by the home that is shown. It
+    /// stands where others see it: of the cards that wait elsewhere it says how
+    /// many, and neither what they ask nor at which home.
+    pub fn title(&self) -> String {
+        let head = menu::head(self.elsewhere());
+        match self.shown().and_then(|home| self.at(home)) {
+            Some(at) => format!("{} · {head}", self.told_apart(&self.homes[at])),
+            None => head,
+        }
     }
 
     /// Whether `home` can be shown just so: it let this device in, and its

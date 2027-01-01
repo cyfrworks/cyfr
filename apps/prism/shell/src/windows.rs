@@ -141,10 +141,25 @@ fn stays(app: &AppHandle, label: &'static str) {
 /// nobody tells before the window is there.
 const FRAME: f64 = 48.0;
 
+/// What the window is called in which CYFR asks.
 const TITLE: &str = "CYFR";
-/// The title while something is there that the person has not seen. It stands
-/// where others see it, and says no more.
-const UNREAD: &str = "• CYFR";
+
+/// What the application's window is called, by the host's word.
+static TITLED: Mutex<String> = Mutex::new(String::new());
+
+/// Whether something is there that the person has not seen, by the word of the
+/// application. A mark before the title says so and no more, since it stands
+/// where others see it.
+static IS_UNREAD: AtomicBool = AtomicBool::new(false);
+
+fn title() -> String {
+    let mark = if IS_UNREAD.load(Ordering::Acquire) {
+        "• "
+    } else {
+        ""
+    };
+    format!("{mark}{}", held(&TITLED))
+}
 
 /// Both WebViews reach no network: the documents and the port to the host are
 /// the program's own schemes. All else of WebKitGTK's goes by a proxy where
@@ -191,7 +206,11 @@ pub fn make<R: Resource>(
 ) -> tauri::Result<()> {
     let document = document_of(label).unwrap_or_default();
     let mut window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(document.into()))
-        .title(TITLE)
+        .title(if label == MAIN {
+            title()
+        } else {
+            TITLE.to_owned()
+        })
         .incognito(true)
         .devtools(false)
         .general_autofill_enabled(false)
@@ -401,11 +420,22 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
     Ok(())
 }
 
-/// Says in the title of the application's window whether something is
-/// `unread`.
+/// The application says whether something is `unread`.
 pub(crate) fn marks(app: &AppHandle, unread: bool) {
+    IS_UNREAD.store(unread, Ordering::Release);
+    names(app);
+}
+
+/// The application's window is called `title` from now.
+pub(crate) fn titled(app: &AppHandle, title: String) {
+    if std::mem::replace(&mut *held(&TITLED), title.clone()) != title {
+        names(app);
+    }
+}
+
+fn names(app: &AppHandle) {
     if let Some(main) = app.get_webview_window(MAIN) {
-        let _ = main.set_title(if unread { UNREAD } else { TITLE });
+        let _ = main.set_title(&title());
     }
 }
 

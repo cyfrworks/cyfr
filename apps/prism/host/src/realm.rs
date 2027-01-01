@@ -33,7 +33,8 @@ use self::account::Trial;
 use self::adding::Adding;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
-    Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
+    Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, Payload, Refused, Reply, Saved,
+    Whereabouts,
 };
 use crate::catalog::{Catalog, Operation};
 use crate::channel::Channel;
@@ -364,8 +365,8 @@ struct Enrolled {
     /// Counts the home's sessions here.
     epoch: u64,
     draft: Option<String>,
-    /// The page of the application its person is on, as it last said.
-    page: Option<PageName>,
+    /// Where in the application its person is, as it last said.
+    place: Option<Whereabouts>,
     errands: BTreeMap<u64, (Errands, Call)>,
     owed: Vec<Owed>,
     /// The cards that were over before the call that waits for them was heard
@@ -762,7 +763,7 @@ impl Homes {
             session: None,
             epoch: 0,
             draft: None,
-            page: None,
+            place: None,
             errands: BTreeMap::new(),
             owed: Vec::new(),
             over: BTreeMap::new(),
@@ -2306,7 +2307,7 @@ impl Homes {
         realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
         let first = Beside {
             draft: enrolled.draft.as_deref(),
-            page: enrolled.page,
+            place: enrolled.place.as_ref(),
             signed: false,
         };
         let first = realm.bridge.home(&says, first);
@@ -2387,8 +2388,8 @@ impl Homes {
                 self.homes[at].draft = Some(draft.0);
                 Vec::new()
             }
-            FromApp::Page(page) => {
-                self.homes[at].page = Some(page);
+            FromApp::Page(place) => {
+                self.homes[at].place = Some(place);
                 Vec::new()
             }
             FromApp::Unread(unread) => {

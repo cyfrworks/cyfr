@@ -1667,6 +1667,48 @@ fn a_home_that_needs_its_person_first_leads_to_the_list() {
 }
 
 #[test]
+fn whoever_comes_back_to_a_home_is_in_the_thread_they_left() {
+    let mut app = App::live();
+    let thread = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+    app.app(&json!({"t": "page", "page": "thread", "thread": thread}));
+    app.told.clear();
+    app.shows("bob");
+    let at = |told: &[Json]| [told[0]["page"].clone(), told[0]["thread"].clone()];
+    assert_eq!(at(&app.told()), [Json::Null, Json::Null]);
+    app.app(&json!({"t": "page", "page": "files"}));
+    app.told.clear();
+    app.shows("alice");
+    assert_eq!(at(&app.told()), ["thread", thread]);
+    // Today's has no name, and the one before it is not kept.
+    app.app(&json!({"t": "page", "page": "thread"}));
+    app.told.clear();
+    app.listens();
+    assert_eq!(at(&app.told()), [json!("thread"), Json::Null]);
+}
+
+#[test]
+fn the_window_is_called_by_its_home_and_says_what_waits_elsewhere() {
+    let mut app = App::live();
+    assert_eq!(app.homes.title(), "alice · CYFR");
+    // What waits at the home that is shown its own page counts.
+    app.card("alice", &line(1));
+    app.closes();
+    assert_eq!((app.homes.aside(), app.homes.elsewhere()), (1, 0));
+    app.card("bob", &line(2));
+    assert_eq!(app.homes.title(), "alice · CYFR", "it is asked just now");
+    app.closes();
+    let waits = "alice · CYFR · 1 card waiting elsewhere";
+    assert_eq!(app.homes.title(), waits);
+    app.shows("bob");
+    assert_eq!(app.homes.title(), waits.replace("alice", "bob"));
+    let now = app.now();
+    let acts = app.homes.rename(&origin("alice"), "bob", now);
+    app.done(acts);
+    app.takes_up();
+    assert_eq!(app.homes.title(), "bob (bob.example) · CYFR");
+}
+
+#[test]
 fn two_homes_of_one_name_are_told_apart_in_the_menu() {
     let mut app = App::live();
     let now = app.now();

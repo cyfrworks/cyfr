@@ -101,7 +101,7 @@ export function workspace(transport: Transport): void {
   /** Where *Threads* leads: back to that one, as long as its person sits there, and else to today's. */
   const back = (): Place => ({ page: "thread", ...(last !== undefined && threads.sits(last) && { thread: last }) });
   const kernel = new Kernel(transport, {
-    home(home, { bar, draft, page, entry, signed, refused, restarted }) {
+    home(home, { bar, draft, page, thread, entry, signed, refused, restarted }) {
       if (bar !== undefined) {
         hasBar = bar;
         heads();
@@ -144,7 +144,7 @@ export function workspace(transport: Transport): void {
       // What the crew wears may have been chosen elsewhere meanwhile.
       if (live && (!wasLive || restarted) && people.me) void dressed(kernel).catch(() => {});
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
-      if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
+      if (page) first = entry !== undefined ? { page: "entries", entry: unversioned(entry) } : thread !== undefined ? { page: "thread", thread } : placeOf(page);
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
       if (live && isOut && people.me) letIn(at ?? first);
@@ -264,7 +264,7 @@ export function workspace(transport: Transport): void {
     drawer(false);
     listed.hidden = place.page !== "thread";
     document.body.setAttribute("data-page", place.page);
-    kernel.page(place.page === "settings" ? `settings.${place.section}` : place.page);
+    kernel.page(place.page === "settings" ? `settings.${place.section}` : place.page, place.page === "thread" ? place.thread : undefined);
     // What is put among the files is put there once: the page that is read anew puts nothing.
     [at, isUsed] = [place.page === "files" ? { page: "files", ...(place.path !== undefined && { path: place.path }) } : place, false];
     if (place.page === "thread") last = place.thread;

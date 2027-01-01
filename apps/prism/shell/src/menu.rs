@@ -16,7 +16,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use prism_host::system::menu::{Choice, Entry};
+use prism_host::system::menu::{Choice, Entry, head};
 use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager as _, Wry};
 
@@ -46,6 +46,9 @@ fn chose(app: &AppHandle, choice: Option<Choice>) {
 pub struct Waiting {
     aside: AtomicUsize,
     entry: Mutex<Option<MenuItem<Wry>>>,
+    /// How many of them are of another home, and the menu whose name says so.
+    elsewhere: AtomicUsize,
+    head: Mutex<Option<Submenu<Wry>>>,
     /// What the lines of the menu at the name lead to, in their order.
     #[cfg(not(target_os = "linux"))]
     choices: Mutex<Vec<Choice>>,
@@ -72,7 +75,10 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let quit = MenuItem::with_id(app, QUIT, "Quit CYFR", true, Some("CmdOrCtrl+Q"))?;
     let own: [&dyn IsMenuItem<Wry>; 7] =
         [&security, &homes, &cards, &above, &sign_out, &below, &quit];
-    let menu = Menu::with_items(app, &[&Submenu::with_items(app, "CYFR", true, &own)?])?;
+    // A Mac calls it by the program's own name, whatever it is called here.
+    let name = head(waiting.elsewhere.load(Ordering::Acquire));
+    let its = Submenu::with_items(app, name, true, &own)?;
+    let menu = Menu::with_items(app, &[&its])?;
     #[cfg(target_os = "macos")]
     menu.append(&Submenu::with_items(
         app,
@@ -89,6 +95,7 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         ],
     )?)?;
     *held(&waiting.entry) = Some(cards);
+    *held(&waiting.head) = Some(its);
     Ok(menu)
 }
 
@@ -106,10 +113,16 @@ pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
     }
 }
 
-/// Says in the menu how many cards wait that were set aside, where that is
-/// another number than it says.
-pub(crate) fn counts(app: &AppHandle, aside: usize) {
+/// Says in the menu how many cards wait that were set aside, and over it how
+/// many of them are of another home, where that is another number than it says.
+pub(crate) fn counts(app: &AppHandle, aside: usize, elsewhere: usize) {
     let waiting = app.state::<Waiting>();
+    if waiting.elsewhere.swap(elsewhere, Ordering::AcqRel) != elsewhere {
+        let its = held(&waiting.head).clone();
+        if let Some(its) = its {
+            let _ = its.set_text(head(elsewhere));
+        }
+    }
     if waiting.aside.swap(aside, Ordering::AcqRel) == aside {
         return;
     }

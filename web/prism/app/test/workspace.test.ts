@@ -48,7 +48,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const says = (msg: Json) => tells({ epoch, msg });
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -110,6 +110,11 @@ test("whoever comes back from signing for a publication is on the page of the en
   assert.equal(await opens({ page: "entries" }), "Entries");
   // An entry is of the page of entries alone, and what is no text is none.
   assert.equal(await opens({ page: "files", entry: "r:alice.weather:1.0.0" }), "Files");
+  // Whoever was in a thread is in that one, and a thread is of its page alone.
+  const thread = THREAD.replace("8798", "8799");
+  assert.equal(await opens({ page: "thread", thread }), "Move the blog");
+  assert.equal(await opens({ page: "files", thread }), "Files");
+  assert.equal(await opens({ page: "thread" }), "Today");
   assert.equal(await opens({ page: "entries", entry: 7 }), "Entries");
 });
 
@@ -500,6 +505,9 @@ test("each page is a press away, and what one read is read no more once another 
     await press(label);
     assert.equal(heading(), title);
   }
+  // The host hears which page it is, and in which thread: today's has no name of its own.
+  const pages = posted.filter(({ t }) => t === "page").map(({ page, thread }) => thread ?? page);
+  assert.deepEqual(pages, ["thread", "entries", "automation", "files", "settings.credentials", "thread", THREAD.replace("8798", "8799")]);
   const current = body.tagged("button").filter((made) => made.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
   // The strip has the threads over the pages.
   assert.deepEqual(current, ["Move the blog", "Threads"]);
