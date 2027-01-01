@@ -221,6 +221,30 @@ test("credit is counted as the home counts it, and never past that", () => {
   assert.deepEqual([heard.length, heard.at(-2), heard.at(-1)], [CREDIT + 1, CREDIT, "gap"]);
 });
 
+test("a socket that is closing takes nothing more: what is asked by then never left, and is asked on the next", async () => {
+  const { sync, home, clock } = wired();
+  sync.start();
+  home.greet();
+  const heard: unknown[] = [];
+  const id = sync.sub("thread.events", { thread: "t" }, { ev: (_seq, data) => void heard.push(data), end() {} }, 4) as number;
+  const before = home.last.texts.length;
+  // The home closes it, and what had arrived before that is still read.
+  home.last.closing = true;
+  home.say({ t: "ev", id, seq: 1, data: "the last word" });
+  sync.credit(id, 1);
+  // One that the home answers once is not said to be uncertain either.
+  const pairs = { platform: "telegram", bot: fixtureId("ent", 1) };
+  const asked = sync.call("channel.pair", pairs, "k1", confirm.card, true);
+  assert.deepEqual([heard, home.last.texts.length], [["the last word"], before]);
+  home.last.heard.close();
+  clock.advance(500);
+  home.greet();
+  const sent = home.sent.filter(({ t }) => t === "call");
+  assert.deepEqual(sent.map(({ op, idem }) => [op, idem]), [["channel.pair", "k1"]]);
+  home.say({ t: "ret", id: sent[0]?.id, ok: 1 });
+  assert.deepEqual(await asked, { ok: 1 });
+});
+
 test("a kernel told of another session carries nothing of the last one over: it ends first, and the home hears nothing of it", async () => {
   const { sync, home, clock, told } = wired();
   const ended: string[] = [];

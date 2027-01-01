@@ -80,7 +80,7 @@ function rings(store = new FakeStore()) {
       socket.onopen = heard.open;
       socket.onmessage = (event) => heard.message(event.data);
       socket.onclose = heard.close;
-      return { send: (text) => (carried.push(JSON.parse(text)), socket.send(text)), close: () => socket.close() };
+      return { send: (text) => (carried.push(JSON.parse(text)), socket.send(text), true), close: () => socket.close() };
     },
     {
       ready(ready) {
