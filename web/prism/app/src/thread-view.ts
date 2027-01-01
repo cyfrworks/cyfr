@@ -87,6 +87,8 @@ interface Dated {
   begins(isFirst: boolean): void;
 }
 
+/** The longest that what came waits to be drawn where no screen is. */
+const UNSEEN_MS = 250;
 const zoneNow = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
@@ -309,8 +311,31 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     sees();
     tellBelow();
   }
-  /** Hears of each line, and of the thread itself, that it has another size, before that is on the screen. */
-  const sizes = new ResizeObserver(() => {
+  /** How wide the thread was when its lines were last laid out. */
+  let wide = 0;
+  /**
+   * Hears of each line, and of the thread itself, that it has another size, before that is on the screen. A line that was
+   * laid out says how high it is, and is laid out no more while it is out of sight: a long thread would take longer with
+   * each line. No height is guessed, so nobody's place moves as they come to it. In another width each is laid out anew.
+   */
+  const sizes = new ResizeObserver((changed) => {
+    const width = changed.find(({ target }) => target === said)?.contentRect.width;
+    if (width && width !== wide) {
+      wide = width;
+      // What the lines say now is of before: each is laid out, and heard of once more.
+      for (const { element } of shown.values()) {
+        element.classList.remove("laid");
+        sizes.unobserve(element);
+        sizes.observe(element);
+      }
+    } else {
+      for (const { target, contentRect: { height } } of changed) {
+        // Nothing has a height where the messages are not shown.
+        if (target === said || height === 0) continue;
+        (target as HTMLElement).style.containIntrinsicBlockSize = `${height}px`;
+        target.classList.add("laid");
+      }
+    }
     if (follows) toEnd();
   });
   sizes.observe(said);
@@ -361,7 +386,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     canvas?.resize();
   }
 
-  const thread = new Thread(kernel, draw, named, people.me?.person, live);
+  const thread = new Thread(kernel, drawsSoon, named, people.me?.person, live);
   /** Changes what is being written, and nothing of any other draft. */
   const write = (change: Partial<Draft>) => {
     desk.write({ ...desk.draft, ...change });
@@ -541,7 +566,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (isOver) kept.changed({ over: true });
   }
 
+  /** What came was not drawn yet. */
+  let isDue = false;
+  /** Draws all that comes until the screen is drawn next at once: a thread that opens is told of each thing in it by itself. Where no screen is drawn, as in a window behind another, it waits no longer than `UNSEEN_MS`. */
+  function drawsSoon(): void {
+    if (isDue) return;
+    isDue = true;
+    const draws = () => void (isDue && !over && draw(thread.state));
+    requestAnimationFrame(draws);
+    (setTimeout(draws, UNSEEN_MS) as { unref?(): void }).unref?.();
+  }
+
   function draw(state: State): void {
+    isDue = false;
     // What the home sends of it says that its person sits there again.
     if ((isOut || kept.over) && thread.last > 0 && !state.isOver && !state.isUnopened) return kept.changed({ over: false });
     const isTold = toldUnopened;
@@ -560,6 +597,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (isSent) sending = Math.max(0, sending - own);
     for (const [place, held] of shown) {
       if (now.get(place) === held) continue;
+      held.element.remove();
       sizes.unobserve(held.element);
       held.end?.();
     }
@@ -575,7 +613,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       before = said.day;
     }
     if (isNew) {
-      said.replaceChildren(...[...now.values()].map(({ element }) => element));
+      // Each new one is put where it belongs, and those that are there are left alone: put in anew, all of them would be laid out again and read out again.
+      let next = said.firstElementChild;
+      for (const { element } of now.values()) {
+        if (element === next) next = next.nextElementSibling;
+        else said.insertBefore(element, next);
+      }
       canvas?.spoke();
     }
     showHistory(state);
@@ -619,7 +662,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Follows the thread where `asked` is answered, and that of what was asked before no more. */
   function attends(asked: Asked | undefined): void {
     elsewhere?.thread.end();
-    elsewhere = asked && { of: asked, thread: new Thread(kernel, () => draw(thread.state), asked.thread, people.me?.person, live) };
+    elsewhere = asked && { of: asked, thread: new Thread(kernel, drawsSoon, asked.thread, people.me?.person, live) };
   }
 
   /** How it goes with what was asked of the person's Aqua alone. A turn that was begun before it is of something else. */

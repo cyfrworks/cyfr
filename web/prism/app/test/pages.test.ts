@@ -36,7 +36,7 @@ import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { Page, comesToFront, happens, page, settle } from "./page.ts";
+import { Page, comesToFront, happens, page, painted, settle } from "./page.ts";
 
 /** What a terminal that was opened at 1 is watched by. */
 const WATCH = `Watch the one opened ${when(1)}`;
@@ -5114,6 +5114,38 @@ test("one's own message shows no time and begins no day before the home said whe
   assert.deepEqual(shows(), [when(first), null]);
   kernel.says(THREAD, { message: { id: "m2", body: "Good night", at: night, author: { person: ME } } }, 2);
   assert.deepEqual(shows(), [when(first), new Date(night).toLocaleTimeString(undefined, { timeStyle: "short" })]);
+});
+
+test("all that comes until the screen is drawn next is drawn at once, each line is put in once, and one that stands is left alone", async (t) => {
+  const { ground: on, kernel } = await ground();
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const log = made.classed("said")[0] as Page;
+  const puts = t.mock.method(log, "insertBefore");
+  const says = (seq: number) => kernel.reading.get(THREAD)?.item({ message: { id: `m${seq}`, body: "Hello", at: seq, author: { aqua: ME } } }, String(seq));
+  for (let seq = 1; seq <= 100; seq++) if (seq !== 50) says(seq);
+  assert.equal(log.children.length, 0);
+  painted();
+  assert.deepEqual([log.children.length, puts.mock.callCount()], [99, 99]);
+  // One that is heard late stands where it belongs, and nothing else is put anywhere.
+  const before = [...log.children] as Page[];
+  says(50);
+  painted();
+  assert.deepEqual([log.children.length, puts.mock.callCount(), before.every((line, nth) => log.children[nth < 49 ? nth : nth + 1] === line && line.isConnected)], [100, 100, true]);
+  // What is heard again, as another thing than it was, takes its own place and no other.
+  kernel.says(THREAD, { message: { id: "m7", body: "Hello again", at: 7, author: { aqua: ME } } }, 7);
+  assert.deepEqual([log.children.length, puts.mock.callCount(), (log.children[6] as Page).textContent.includes("Hello again")], [100, 101, true]);
+});
+
+test("what comes is drawn in a window whose screen is not", async (t) => {
+  const { ground: on, kernel } = await ground();
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  t.mock.method(globalThis, "requestAnimationFrame", () => 0);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  kernel.reading.get(THREAD)?.item({ message: { id: "m1", body: "Hello", at: 1, author: { aqua: ME } } }, "1");
+  const lines = () => (made.classed("said")[0] as Page).children.length;
+  assert.equal(lines(), 0);
+  t.mock.timers.tick(250);
+  assert.equal(lines(), 1);
 });
 
 test("the words of a message's time are made once, however much comes after it", async (t) => {

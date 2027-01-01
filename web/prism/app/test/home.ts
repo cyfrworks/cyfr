@@ -10,6 +10,7 @@ import type { Follower, Kernel, PickedFile, Saved } from "../src/kernel.ts";
 import { Refused } from "../src/kernel.ts";
 import { zone } from "../src/starting.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
+import { painted } from "./page.ts";
 
 type Json = Record<string, any>;
 
@@ -117,14 +118,16 @@ export class FakeKernel {
     throw refusal("not_found", "There is no such asset here.", "not_found");
   }
 
-  /** Has the home say something on a stream, by its thread, its run or its name. */
+  /** Has the home say something on a stream, by its thread, its run or its name, and the screen be drawn with it. */
   says(key: string, item: Json, seq: number): void {
     this.reading.get(key)?.item(item, String(seq));
+    painted();
   }
 
   /** Has the home stop a stream, by the same: refused it says why. */
   stops(key: string, reason: string, message?: string): void {
     this.reading.get(key)?.end(reason, message);
+    painted();
   }
 
   async openLink(url: string): Promise<boolean> {

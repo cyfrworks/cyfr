@@ -19,7 +19,7 @@ import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, given, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { type Page, comesToFront, happens, page, settle } from "./page.ts";
+import { type Page, comesToFront, happens, page, settle, painted } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -45,7 +45,11 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     },
   };
   const tells = (data: Json) => port.onmessage?.({ data } as MessageEvent);
-  const says = (msg: Json) => tells({ epoch, msg });
+  /** The screen is drawn with what the home says. */
+  const says = (msg: Json) => {
+    tells({ epoch, msg });
+    painted();
+  };
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
     tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
@@ -462,7 +466,7 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
   // That the lists changed is heard of first. The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["tiles.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["thread.events", { thread: THREAD }], ["tiles.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
