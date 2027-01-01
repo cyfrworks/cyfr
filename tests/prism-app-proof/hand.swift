@@ -217,11 +217,11 @@ func presses(_ keysNamed: [String]) throws {
 }
 
 func presses(_ name: String, _ role: String, _ called: String) throws {
+  // A field's name goes on with what stands in it, and so does one that is told with … at its end.
+  let goesOn = ["entry", "password text"].contains(role) || called.hasSuffix("…")
+  let begins = called.hasSuffix("…") ? String(called.dropLast()) : called
   let found = try until("the \(role) \"\(called)\" of \(name)") {
-    things(name).first {
-      // A field's name goes on with what stands in it.
-      $0.role == role && ($0.text == called || ["entry", "password text"].contains(role) && $0.text.hasPrefix(called))
-    }?.middle
+    things(name).first { $0.role == role && ($0.text == called || goesOn && $0.text.hasPrefix(begins)) }?.middle
   }
   press(found)
 }

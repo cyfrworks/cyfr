@@ -86,7 +86,7 @@ export async function wall(desk, home, host, said, other) {
 
   // What it kept is gone with it: for a page at another home, and for one after the app was closed.
   if (other) {
-    await app.goesOver();
+    await app.opens(other);
     await finds(other);
     assert.doesNotMatch(await desk.shows(), new RegExp(host.replace(".", "\\.")), "a page at one home is told of another");
   }
