@@ -384,6 +384,14 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const newcomer = /New to CYFR\? You get your account there first: an @name of your own, and a passkey\./;
   assert.match(said, newcomer);
   assert.doesNotMatch((await step({ step: "start", accounts: "cyfr.run", account: alice.account }, `Sign in as @${alice.account.name}`))[0], newcomer);
+  // A link has no place here yet: whoever was sent one hears that it has one right after, and whoever pressed it that it is kept.
+  const later = /Were you sent a link\? Sign in first\. You add it here right after\./;
+  const keeps = /The link you opened is kept here\. Sign in first, then you add that CYFR\./;
+  const links = (page: Json) => {
+    shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run", ...page } }, null);
+    return [later, keeps].map((says) => says.test(form().textContent));
+  };
+  assert.deepEqual([{}, { offered: true }, { account: alice.account }, { account: alice.account, offered: true }].map(links), [[true, false], [false, true], [false, false], [false, true]]);
   assert.deepEqual([keys, sent], [["Close", "Sign in"], of("start").get("start")]);
   // A page of no home has no home's line.
   assert.equal((form().elements[0] as FakeElement).hidden, true);
@@ -617,9 +625,9 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
     assert.ok(!keys().some((label) => /browser/i.test(label)), is);
     assert.doesNotMatch(form().textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
   }
-  // An invitation that was used looks like a CYFR that is not there: the page says both, and what to do.
+  // An invitation that was used looks like a CYFR that is not there, and like one that waits for no new computer of somebody who is in: the page says each, and what to do.
   shows({ t: "page", page: vectors.pages.find(({ why }: Json) => why === "one that an invitation by its private link leads to, where nobody answers: it may have been used").page }, null);
-  assert.match(form().textContent, /Couldn’t connect\. The invitation may have been used\.Trying again….*An invitation works once\. Ask for a new link, or whether that CYFR is running\./);
+  assert.match(form().textContent, /Couldn’t connect\. The invitation may have been used\. If you are in that CYFR already, this new computer needs a link of its own\.Trying again…DetailsGet it on a computer that is in: open Security there, then “Add another computer of yours”\. Or an administrator of that CYFR gets it for you\. If you are new there: an invitation works once, so ask for a new one, or whether that CYFR is running\./);
 
   let token = shows({ t: "page", page }, null);
   assert.match(form().textContent, /^Waiting to be let inCCYFRPrivate linkThis computer’s code7f3a 09c4 e1b2 55d8Let this computer in with your passkey\. It opens here then\.DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Confirm with your passkeyCancelClose/);

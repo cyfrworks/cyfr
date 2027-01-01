@@ -158,6 +158,7 @@ pub(crate) fn whose(
         athanor: athanor.id,
         via,
         through: None,
+        let_in_at: None,
         standing: StandingRev(Revision(revision)),
     })
 }
@@ -266,6 +267,9 @@ impl Asked {
             return Err(ENDED);
         }
         found.through = goes_on(&rows, person, session, device)?;
+        if let Some(Through::Device(kid)) = found.through {
+            found.let_in_at = rows.device(&kid)?.map(|row| row.at);
+        }
         match self.reach {
             // Whoever has no seat there, an administrator like anyone, is
             // told what they are of a thread that is not there.

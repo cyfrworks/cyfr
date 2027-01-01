@@ -60,8 +60,9 @@ interface Said {
 }
 
 const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or this computer cannot reach it.";
-/** What lets one in who is new is used up with the first of them, and nobody new is answered by the link then. */
-const USED_UP = "An invitation works once. Ask for a new link, or whether that CYFR is running.";
+/** What lets one in who is new is used up with the first of them, and nobody new is answered by the link then: nor is a new computer of somebody who is in. */
+const USED_UP = "Couldn’t connect. The invitation may have been used. If you are in that CYFR already, this new computer needs a link of its own.";
+const OWN_LINK = "Get it on a computer that is in: open Security there, then “Add another computer of yours”. Or an administrator of that CYFR gets it for you. If you are new there: an invitation works once, so ask for a new one, or whether that CYFR is running.";
 const NOT_BY_LINK = "It may not be running, or may let no new computers in by its link right now.";
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
 const NOT_IN = "It answered, but this computer did not get in this time.";
@@ -144,7 +145,7 @@ function ofLinked(note: Note, invited?: true): Said | undefined {
   const [is, says, code] = noted(note);
   const adding: Record<string, Said> = {
     later: { says: "That CYFR can’t let you in right now.", tries: true, more: own(says) },
-    unreached: invited ? { says: "Couldn’t connect. The invitation may have been used.", tries: true, more: USED_UP } : { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
+    unreached: invited ? { says: USED_UP, tries: true, more: OWN_LINK } : { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
     unrelayed: { says: "Couldn’t connect to that CYFR.", tries: true, more: NO_RELAY },
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
     elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },

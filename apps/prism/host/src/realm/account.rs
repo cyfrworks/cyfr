@@ -27,15 +27,22 @@ use crate::update::is_newer;
 use crate::way::leads_to_a_home;
 use crate::wire::Raw;
 
-/// What a step is on the page, in an app that is `account`'s and has homes of
-/// `others` too or not. A failure is said by its name: the page has the words.
-fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool) -> SignInPage {
+/// What a step is on the page, in an app that is `account`'s, has homes of
+/// `others` too or not, and was `offered` a link that waits or not. A failure is
+/// said by its name: the page has the words.
+fn page_of(
+    step: Step,
+    accounts: String,
+    account: Option<&Account>,
+    (others, offered): (bool, bool),
+) -> SignInPage {
     let account = account.map(AccountFace::from);
     match step {
         Step::Start => SignInPage::Start {
             accounts,
             account,
             others,
+            offered,
         },
         Step::Waiting => SignInPage::Waiting { accounts },
         Step::SigningIn(holdup) => SignInPage::SigningIn {
@@ -203,7 +210,7 @@ impl Homes {
             step,
             self.sign_in.accounts(),
             self.sign_in.account(),
-            self.kept.has_others(),
+            (self.kept.has_others(), self.offered.is_some()),
         ))
     }
 
@@ -243,6 +250,15 @@ impl Homes {
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
                 signin::Act::Append(account, entry) => acts.push(Act::Append(account, entry)),
             }
+        }
+    }
+
+    /// The page of the sign-in follows what there is to say on it, where it is
+    /// open: it is shown anew as it comes to say something else.
+    pub(super) fn follow_step(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let step = self.sign_in_step();
+        if self.sign_in_page.is_some() && self.surface.page(|page| *page == step).is_none() {
+            self.present_step(now, acts);
         }
     }
 

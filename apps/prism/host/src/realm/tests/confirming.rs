@@ -57,7 +57,7 @@ impl App {
         Request::read(&parse_fragment(carried).unwrap()).unwrap()
     }
 
-    fn comes_back(&mut self, link: &str) {
+    pub(super) fn comes_back(&mut self, link: &str) {
         let now = self.now();
         let acts = self.homes.returned(link, now);
         self.done(acts);
@@ -414,8 +414,14 @@ fn a_link_that_is_pressed_is_offered_and_followed_by_nobody() {
 #[test]
 fn a_link_that_is_pressed_by_nobody_who_is_signed_in_is_offered_then() {
     let mut app = App::signed_out();
+    let says = |app: &App| {
+        let page = &app.shown["page"];
+        (page["step"].clone(), page.get("offered").cloned())
+    };
+    assert_eq!(says(&app), (json!("start"), None));
     app.comes_back(LINK);
-    assert_eq!(app.shown["page"]["page"], "sign_in");
+    // It says that there is one, and not which.
+    assert_eq!(says(&app), (json!("start"), Some(json!(true))));
     assert_eq!(app.homes.offered.as_deref(), Some(LINK));
 }
 

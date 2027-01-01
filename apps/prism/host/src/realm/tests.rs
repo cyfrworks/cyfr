@@ -1536,7 +1536,7 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
     let mut app = App::live();
     let device = json!({"device": "sha256:x"});
     let news = json!({"card": card_id(7).to_string(), "revision": 0, "kind": "news",
-        "state": "open", "title": "A computer was let in with your passkey", "facts": [],
+        "state": "open", "title": "Another device was let in with your passkey", "facts": [],
         "verdicts": ["dismiss"], "device": "sha256:x"});
     app.card("alice", &news);
     app.responds(Command::SystemCall, json!({"t": "removes"}));

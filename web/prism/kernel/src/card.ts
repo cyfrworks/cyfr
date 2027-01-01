@@ -41,7 +41,7 @@ export interface Card {
   verdicts: Verdict[];
   /** Until when it may be answered, in milliseconds since 1970. */
   deadline?: number;
-  /** When it was asked, of one that was left for its person: they were not there. */
+  /** When it was asked, of one that was left for its person, who was not there, and of news, when that came. */
   asked_at?: number;
   /** What it was answered with, once it was, and where. */
   verdict?: Verdict;
@@ -213,7 +213,7 @@ export class CardDialog {
     // It only takes something away, and is signed for.
     if (card.device !== undefined) buttons.push(guard.button("Remove", () => this.#removes(card), { class: "safe" }, "guard"));
     const facts = card.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
-    if (card.asked_at !== undefined) facts.push(el("dt", {}, "Asked at"), el("dd", {}, new Date(card.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
+    if (card.asked_at !== undefined) facts.push(el("dt", {}, card.kind === "news" ? "At" : "Asked at"), el("dd", {}, new Date(card.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     this.dialog.setAttribute("class", `system ${card.kind}${card.line === "secret" ? " secret" : ""}`);
     this.#made = [
       this.whose,

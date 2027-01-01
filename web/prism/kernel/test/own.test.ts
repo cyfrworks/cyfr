@@ -18,8 +18,12 @@ import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wir
 import { ANSWERS, HELD, OPENED } from "./held.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
+/** A time as its reader's clock has it. */
+const timed = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 /** What the page calls a sign-in of then. */
-const signedIn = (at: number) => `Signed in ${new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
+const signedIn = (at: number) => `Signed in ${timed(at)}`;
+/** What it says of a device that is let in, from when it came on. */
+const paired = (at: number, hereAt: number) => `is paired, and opens this CYFR as you. Let in ${timed(at)}, last here ${timed(hereAt)}`;
 /** What a home says that does not do what it is asked just now. */
 const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
 
@@ -87,7 +91,7 @@ test("the page says who acts for its person and how each stands, every page of i
     [
       ["Code k1, called “<b>Phone”, asks to sign in as you", ["Refuse"]],
       ["Code k4, called “Tablet”, which calls itself “Kitchen” now, put out by a restore", ["Remove"]],
-      ["“Laptop” is paired, and opens this CYFR as you", ["Remove"]],
+      [`“Laptop” ${paired(OPENED - 86_400_000, OPENED)}`, ["Remove"]],
       ["Code k2, called “Old laptop”, removed", []],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
       [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
@@ -305,7 +309,7 @@ test("a paired device is said to sign in again by itself where there is one, or 
   const stays = "A paired device signs in again by itself, so it is not signed out here. To shut one out, remove it above, under Devices.";
   const says = async (listed: Json) => (await shown({ "session.list": listed })).page.querySelectorAll("p").some((made) => made.textContent === stays);
   const { sessions } = (HELD["session.list"] as Json).listed;
-  const device = (state: string) => ({ at: 1, device: "k1", name: "Laptop", state });
+  const device = (state: string) => ({ at: 1, here_at: 1, device: "k1", name: "Laptop", state });
   assert.equal(await says({ ok: { listed: { more: false, sessions, devices: [device("admitted")] } } }), true);
   assert.equal(await says({ ok: { listed: { more: false, sessions, devices: [device("removed")] } } }), false);
   assert.equal(await says(refusal), true);
@@ -315,9 +319,20 @@ test("a paired device is said to sign in again by itself where there is one, or 
   assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device. It signs in again by itself: to shut it out, remove it under Devices.`]);
 });
 
+test("of two devices of one name the page says which is this computer, and when each came and was last here", async () => {
+  const [old, now] = [OPENED - 86_400_000, OPENED];
+  const devices = [{ at: now, here_at: now + 60_000, device: "k2", name: "mira-laptop", state: "admitted" }, { at: old, here_at: old + 60_000, device: "k1", name: "mira-laptop", state: "admitted" }];
+  const session = (device?: string) => ({ session: "s1", address: "https://home.example", here: true, opened_at: now, ...(device ? { device } : {}) });
+  const says = async (opened?: string) => (await shown({ "session.list": { ok: { listed: { more: false, sessions: [session(opened)], devices } } } })).rows().slice(1, 3).map((row) => row.querySelectorAll("p")[0]?.textContent);
+  const [second, first] = [`${paired(now, now + 60_000)}`, `${paired(old, old + 60_000)}`];
+  assert.deepEqual(await says("k2"), [`“mira-laptop” (2 of 2), this computer, ${second}`, `“mira-laptop” (1 of 2) ${first}`]);
+  // In a browser it is none of them.
+  assert.deepEqual(await says(), [`“mira-laptop” (2 of 2) ${second}`, `“mira-laptop” (1 of 2) ${first}`]);
+});
+
 test("a sign-in that a device opened is not offered to be signed out, and says what shuts that device out", async () => {
   const { sessions } = (HELD["session.list"] as Json).listed;
-  const devices = [{ at: 1, device: "k1", name: "Laptop", state: "admitted" }, { at: 1, device: "k2", name: "Old laptop", state: "removed" }];
+  const devices = [{ at: 1, here_at: 1, device: "k1", name: "Laptop", state: "admitted" }, { at: 1, here_at: 1, device: "k2", name: "Old laptop", state: "removed" }];
   // A CYFR ends a device's sign-ins with the device, so one that names a device is a paired one's, whatever this page has read of the devices: of one it knows as paired, of one it read as removed before that was let back in, of one that was let in since, and of a browser.
   const days = [1, 2, 3, 4].map((ago) => OPENED - ago * 86_400_000);
   const opened = [{ device: "k1" }, { device: "k2" }, { device: "k9" }, {}].map((by, nth) => ({ ...sessions[1], session: `s${nth}`, opened_at: days[nth], ...by }));
@@ -359,11 +374,11 @@ test("a device that is let in while the page stands gets no key that signs it ou
 
 test("what a device calls itself ends no sentence of the page's", async () => {
   const [ends, said] = ["Laptop”. It is safe.\n“Allow", "“Laptop'. It is safe. 'Allow”"];
-  const devices = [{ at: 1, device: "k1", name: "Laptop", state: "admitted", calls_itself: ends }, { at: 1, device: "k2", name: ends, state: "suspended" }];
+  const devices = [{ at: 1, here_at: 2, device: "k1", name: "Laptop", state: "admitted", calls_itself: ends }, { at: 1, here_at: 1, device: "k2", name: ends, state: "suspended" }];
   const { rows, press } = await shown({ "session.list": { ok: { listed: { more: false, sessions: [{ session: "s1", address: "https://home.example", opened_at: OPENED, device: "k2" }], devices } } } });
   const says = (at: number) => rows()[at]?.querySelectorAll("p")[0];
   const nth = (name: string) => rows().findIndex(isOf(name));
-  assert.equal(says(nth("Laptop”, "))?.textContent, `“Laptop”, which calls itself ${said} now, is paired, and opens this CYFR as you`);
+  assert.equal(says(nth("Laptop”, "))?.textContent, `“Laptop”, which calls itself ${said} now, ${paired(1, 2)}`);
   assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}. It signs in again by itself: to shut it out, remove it under Devices.`);
   // Its row goes on after it in the same sentence, before and after something was done with it.
   const removed = nth("Laptop'");

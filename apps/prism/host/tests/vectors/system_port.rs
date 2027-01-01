@@ -184,6 +184,7 @@ fn page_of(json: &Json) -> Page {
                 accounts: string(&json["accounts"]),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
+                offered: json.get("offered").is_some(),
             },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),

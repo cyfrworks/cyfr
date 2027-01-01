@@ -912,6 +912,7 @@ fn connected(
         expires_at: terms.expires_at,
     };
     let connection = Connection::of(key, home.clone(), WallTime(terms.expires_at));
+    core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
     core.connections.begin(tx, connection.clone());
     Ok(LetIn {
         caller: PersonCaller {
@@ -1124,6 +1125,7 @@ impl Devices {
                 suspended: false,
                 unread: false,
                 at: now.0,
+                here_at: now.0,
                 ended_by: None,
             });
             if device.person != id {
@@ -1504,6 +1506,7 @@ impl Devices {
         let (core, person) = (self.core.clone(), caller.person());
         let closed = self.core.store.write(Lane::Control, move |tx| {
             if core.connections.close(&device) {
+                core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
                 core.unlocking.end(tx, device.kid, None);
                 end_sessions_where(&core, tx, person, |it| device.unlocked(it))?;
             }

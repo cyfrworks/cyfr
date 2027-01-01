@@ -69,6 +69,9 @@ function opened(expected: unknown): HTMLElement[] {
   return [el("p", {}, `${OPENED_BY[String(expected.by)] ?? "Somebody"} opened the door for a new computer of yours, until ${until}.`)];
 }
 
+/** A time, as its reader's clock has it. */
+const timed = (at: unknown): string => new Date(Number(at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
 /** Which sign-ins these are, by their ids. */
 const idsOf = (sessions: readonly Record<string, unknown>[] | undefined): string => (sessions ?? []).map(({ session }) => session).join();
 
@@ -129,14 +132,16 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     const seen = typeof now === "string" ? titled(now) : undefined;
     return seen === undefined ? "" : `, which calls itself ${quoted(seen)} now,`;
   };
+  const listedIn = (answer: Outcome) => ("ok" in answer && isObject(answer.ok) && isObject(answer.ok.listed) && Array.isArray(answer.ok.listed.sessions) ? answer.ok.listed.sessions.filter(isObject) : undefined);
+  const listed = listedIn(signedIn);
+  /** The device that opened the sign-in this page is in, where one did. */
+  const own = listed?.find(({ here }) => here === true)?.device;
   const devices = [
     ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), ", asks to sign in as you", [["Refuse", "pairing.refuse", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} put out by a restore`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
-    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} is paired, and opens this CYFR as you`, [["Remove", "pairing.remove", { device }, "takes"]])),
+    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? `, this computer${since(calls_itself) || ","}` : since(calls_itself)} is paired, and opens this CYFR as you. Let in ${timed(at)}, last here ${timed(here_at)}`, [["Remove", "pairing.remove", { device }, "takes"]])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} removed`, [], { code: codeOf(String(device)) })),
   ];
-  const listedIn = (answer: Outcome) => ("ok" in answer && isObject(answer.ok) && isObject(answer.ok.listed) && Array.isArray(answer.ok.listed.sessions) ? answer.ok.listed.sessions.filter(isObject) : undefined);
-  const listed = listedIn(signedIn);
   /** The paired device that opened a session, by the name it has here. */
   const by = (opened: unknown) => {
     const name = opened === undefined ? undefined : known?.find(({ device }) => device === opened)?.name;
@@ -147,7 +152,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   /** Where its person is signed in, as the home `listed` it. */
   const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
     const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
-      row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${by(device)}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
+      row(session, `Signed in ${timed(opened_at)}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${by(device)}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
     const isElsewhere = (listed ?? []).some(({ here, device }) => here !== true && !comesBack(device));
     const all = "Everywhere else";
     return [

@@ -270,6 +270,7 @@ mod tests {
             suspended: false,
             unread: false,
             at: 1,
+            here_at: 1,
             ended_by: None,
         };
         held(

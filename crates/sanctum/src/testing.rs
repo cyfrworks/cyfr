@@ -656,6 +656,7 @@ impl Allow {
             athanor: athanor_of(person),
             via: met.caller.standing(),
             through: None,
+            let_in_at: None,
             standing: REV,
         };
         if lock(&self.rights.0).denied.contains(&person) {
@@ -805,6 +806,7 @@ impl Judge for Allow {
             athanor: athanor_of(person),
             via,
             through: None,
+            let_in_at: None,
             standing: REV,
         })
     }

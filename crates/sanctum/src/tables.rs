@@ -158,10 +158,11 @@ arca::statements! { SanctumTables;
     ADD_SESSION = insert sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended);
     SET_SESSION = update sanctum_sessions set "expires_at = :expires_at, ended = :ended" where "session_id = :session_id";
 
-    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at, ended_by FROM sanctum_devices WHERE device_kid = :device_kid";
-    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at, ended_by FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
-    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at, ended_by);
+    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at, here_at, ended_by FROM sanctum_devices WHERE device_kid = :device_kid";
+    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at, here_at, ended_by FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
+    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at, here_at, ended_by);
     SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, put_out = :put_out, suspended = :suspended, unread = :unread, at = :at, ended_by = :ended_by" where "device_kid = :device_kid";
+    SET_DEVICE_HERE = update sanctum_devices set "here_at = :here_at" where "device_kid = :device_kid";
 
     STANDING = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE standing_id = :standing_id";
     STANDINGS_OF = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE athanor_id = :athanor_id ORDER BY standing_id";
@@ -1302,6 +1303,7 @@ impl Record for DeviceRow {
             suspended: read.flag("suspended")?,
             unread: read.flag("unread")?,
             at: read.number("at")?,
+            here_at: read.number("here_at")?,
             ended_by: read.maybe_parsed("ended_by", |it| serde_json::from_str(it))?,
         })
     }
@@ -1320,6 +1322,7 @@ fn device(row: &DeviceRow) -> Binds {
         ("suspended", flag(row.suspended)),
         ("unread", flag(row.unread)),
         ("at", number(row.at)),
+        ("here_at", number(row.here_at)),
         ("ended_by", maybe(row.ended_by.as_ref().map(kept_as), text)),
     ])
 }
@@ -2412,6 +2415,12 @@ impl RowsMut<'_, '_> {
             "ended_by",
         ];
         self.run(SET_DEVICE, device(row).only(&names))
+    }
+
+    /// Keeps that the device `kid` was last here at `now`.
+    pub(crate) fn set_device_here(&self, kid: &Digest, now: u64) -> Kept<()> {
+        let binds = [("device_kid", text(kid)), ("here_at", number(now))];
+        self.run(SET_DEVICE_HERE, Binds(binds.into()))
     }
 
     pub(crate) fn add_share(&self, row: &ShareRow) -> Kept<()> {

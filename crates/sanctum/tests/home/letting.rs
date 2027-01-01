@@ -216,7 +216,7 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     let [told] = &home.news(&me).await[..] else {
         panic!("she is told of it")
     };
-    assert_eq!(told.title, "A computer was let in with your passkey");
+    assert_eq!(told.title, "Another device was let in with your passkey");
     assert_eq!(told.verdicts, [Verdict::Dismiss]);
     assert_eq!(told.device, Some(alice.device_kid().to_string()));
     let facts: Vec<_> = told
@@ -224,12 +224,13 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
         .iter()
         .map(|it| (&*it.label, &*it.value))
         .collect();
-    let (code, at) = (shown_code(&alice.device_kid()), prima::words::time(at));
+    // When it was is a time, which each place says by its own clock.
+    assert_eq!(told.asked_at, Some(at));
+    let code = shown_code(&alice.device_kid());
     let says = "Remove it here, and take the passkey that was used off your account.";
     let expected = [
         ("Code", &*code),
         ("Calls itself", PHONE),
-        ("At", &*at),
         ("Was it not you?", says),
     ];
     assert_eq!(facts, expected);
@@ -249,21 +250,35 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     };
     assert_ne!(anew.card, told.card);
 
-    // One that comes after it is told of it, and it of that one. What she puts
-    // away is away for all of them, and the rest ends after a month.
-    let other = home.adds_device(alice, "alice-recovery");
-    let other = home.lets_in_as(&other, "another").await;
+    // One that comes after it is told nothing of it, and neither is a session
+    // that one opened: whoever sits there would take it for that computer. The
+    // one before hears of the one after, and so does every browser.
+    home.clock.advance_ms(1);
+    let account = home.adds_device(alice, "alice-recovery");
+    let other = home.lets_in_as(&account, "another").await;
+    let in_its = home.unlocks(&other, &account).await.caller;
     let of = async |caller: &Caller| {
         let told = home.news(caller).await.into_iter();
         told.map(|card| card.card).collect::<Vec<_>>()
     };
-    assert_eq!(of(&other).await, [anew.card]);
+    for its in [&other, &in_its] {
+        assert_eq!(of(its).await, []);
+        let dismisses = json!({ "card": anew.card, "revision": 0, "verdict": "dismiss" });
+        assert_eq!(
+            why(home.settle(its, raw(dismisses)).await).0,
+            Class::NotFound
+        );
+    }
     let [its] = of(&device).await[..] else {
         panic!("it is told of the other one")
     };
     assert_eq!(of(&me).await, [anew.card, its]);
-    answer(home.says(&me, anew.card, "dismiss").await);
-    assert_eq!((of(&me).await, of(&other).await), (vec![its], vec![]));
+    // What she puts away is away for all of them, and the rest ends after a month.
+    answer(home.says(&me, its, "dismiss").await);
+    assert_eq!(
+        (of(&me).await, of(&device).await),
+        (vec![anew.card], vec![])
+    );
     home.clock.advance_ms(30 * 24 * 60 * 60 * 1_000);
     let me = home.alice().await;
     assert_eq!(home.news(&me).await, []);

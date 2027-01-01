@@ -368,7 +368,8 @@ impl Homes {
     pub(super) fn was_pressed(&mut self, link: &str, now: Now, acts: &mut Vec<Act>) {
         self.offered = Some(link.to_owned());
         if !self.is_signed_in() {
-            return;
+            // It is kept until they are, and the page that asks them to says so.
+            return self.follow_step(now, acts);
         }
         // The page is not that of another home any more, whose person went on.
         if let Some(page) = self.switcher_page() {

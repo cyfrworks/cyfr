@@ -600,6 +600,7 @@ pub mod session {
         )]
         pub calls_itself: Option<String>,
         pub device: String,
+        pub here_at: u64,
         pub name: String,
         pub state: DeviceState,
     }
@@ -616,6 +617,12 @@ pub mod session {
                 ::prima::op::check_text("calls_itself", value, 1, 64)?;
             }
             ::prima::op::check_text("device", &self.device, 1, 71)?;
+            ::prima::op::check_integer(
+                "here_at",
+                i128::from(self.here_at),
+                0,
+                9007199254740991,
+            )?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             Ok(())
         }

@@ -456,6 +456,7 @@ fn things(
             suspended: at == 4,
             unread: false,
             at: 2,
+            here_at: 2,
             ended_by: None,
         })?;
     }

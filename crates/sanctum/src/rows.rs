@@ -286,6 +286,9 @@ pub(crate) struct DeviceRow {
     /// knew of it lets nobody back in.
     pub(crate) unread: bool,
     pub(crate) at: u64,
+    /// When it last connected, or was last connected. A device that is connected
+    /// is here now, whatever this says.
+    pub(crate) here_at: u64,
     /// What it ended by, where that is known and it is let in no more.
     pub(crate) ended_by: Option<EndedBy>,
 }
@@ -664,8 +667,8 @@ pub(crate) struct CardRow {
     /// Who alone is asked it, whichever other devices and sessions its person
     /// has. None for a card that every surface of theirs is asked.
     pub(crate) asked_of: Option<Through>,
-    /// Who is not told of it, of all that its person is signed in by: the device
-    /// that it tells them of, and whatever session that opened.
+    /// The device that it tells its person of. Neither that one nor any that was
+    /// let in since is told, nor whatever session one of them opened.
     pub(crate) kept_from: Option<Through>,
     /// Where its person answered it.
     pub(crate) answered_on: Option<AnsweredOn>,

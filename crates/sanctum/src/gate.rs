@@ -628,6 +628,9 @@ pub(crate) struct Found {
     /// The device or the session it calls by itself. None for whatever acts for
     /// its person.
     pub(crate) through: Option<Through>,
+    /// When the device it calls by, or that opened its session, was let in. None
+    /// where there is none.
+    pub(crate) let_in_at: Option<u64>,
     /// The revisions of the rows it stood on.
     pub(crate) standing: StandingRev,
 }

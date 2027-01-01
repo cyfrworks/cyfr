@@ -147,6 +147,7 @@ async function run(keep, pictures) {
     "homes-first": first.page,
     "homes-trying": of("the page while a home is gone to from it, of which there is nothing to say yet"),
     "homes-tried": of("one that says what came of the last try"),
+    "homes-invited": of("one that an invitation by its private link leads to, where nobody answers: it may have been used"),
     "homes-waiting": of("one whose home has the device wait for its person: it is theirs by now"),
     "homes-confirming": of("one whose person is at their account's page for that"),
     "homes-not-confirmed": of("one that did not take what they signed"),
