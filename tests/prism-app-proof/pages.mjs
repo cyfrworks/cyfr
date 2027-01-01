@@ -39,6 +39,10 @@ export const SAYS = {
   live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Connect a program you have a plan for, or an API key, so your Aqua can reply",
+  /** What Today says to whoever has a key and nobody in their crew yet, the one press for it, and what it says once somebody is their Aqua by that. */
+  keyed: "You have a key for OpenAI. Use it, and your Aqua can reply.",
+  usesKey: "Use your key",
+  ready: "Your Aqua is ready. Write below.",
   /** The first step of what shows whoever is new at a home around, and each step after it as far as the one of the home's name, which the app alone has. */
   around: "This is your Aqua",
   aroundSteps: ["Today and your threads", "Entries, Automation, Files", "This is the CYFR you are in."],
@@ -91,6 +95,12 @@ export function pages(desk) {
     async signsIn() {
       await presses(await until("the key that signs in", async () => /^button: (Sign in( as @.+)?)$/m.exec(await desk.shows())?.[1]));
       await desk.sees(SAYS.browser);
+    },
+    /** Has their Aqua use the key they stored, in one press on Today: that adds the first of their crew, who is their Aqua by that. */
+    async usesKey() {
+      await desk.sees(SAYS.keyed);
+      await presses(SAYS.usesKey);
+      await desk.sees(SAYS.ready);
     },
     /** Signs out, in the list of their homes. */
     async signsOut() {
