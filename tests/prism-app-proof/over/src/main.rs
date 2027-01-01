@@ -65,6 +65,8 @@ fn main() {
         CreateWindowExW(WINDOW_EX_STYLE(0), w!("BUTTON"), w!("Sign here"), WS_CHILD | WS_VISIBLE, 350, 560, 120, 40, Some(system), None, None, None).unwrap();
         if kind("owned") { let _ = EnableWindow(main, false); }
         let _ = SetForegroundWindow(system);
+        // Over whatever is there, as what its person has just been at; their press has it in front.
+        for after in [HWND_TOPMOST, HWND_NOTOPMOST] { for it in [main, system] { if !it.is_invalid() { SetWindowPos(it, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap(); } } }
         std::thread::spawn(|| { let (begun, mut before) = (Instant::now(), String::new()); while begun.elapsed() < Duration::from_secs(25) { let it = now(); if it != before { println!("{:>6} ms {it}", begun.elapsed().as_millis()); before = it; } std::thread::sleep(Duration::from_millis(2)); } std::process::exit(0) });
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() { let _ = TranslateMessage(&message); DispatchMessageW(&message); }
