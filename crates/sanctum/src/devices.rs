@@ -663,13 +663,16 @@ fn lasting(ms: u64) -> String {
 /// Why `device` is let in no more, and how its person lets it back in, for
 /// whoever has just proved its key.
 fn let_out(device: &DeviceRow) -> Refusal {
-    const BACK: &str = "To let it back in, open this CYFR in a browser or on another device of yours, and choose “Let back in” under Security.";
+    const BACK: &str = "Open Security in a browser or on another device, and press “Let back in”.";
     let why = match &device.ended_by {
         None => "This device is let in here no more.".to_owned(),
         Some(EndedBy::Person(on)) => format!("This device was removed here, {}.", place(on)),
-        Some(EndedBy::Key(of)) => format!(
-            "{}, which had let this device in, is gone from your account, and this device went with it.",
-            key(of.as_deref())
+        Some(EndedBy::Key(None)) => {
+            "The passkey that let this device in is gone from your account.".to_owned()
+        }
+        Some(EndedBy::Key(Some(name))) => format!(
+            "{} let this device in, and its key is gone from your account.",
+            quoted(name)
         ),
     };
     Refusal {

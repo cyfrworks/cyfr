@@ -42,6 +42,10 @@ pub fn shown_code(kid: &Digest) -> String {
     groups.join(" ")
 }
 
+/// The most characters that a device's host shows of what a home says to it:
+/// what its person is to do about it stands within them.
+pub const MAX_SAID_CHARS: usize = 200;
+
 /// Signs with one Ed25519 key, which it does not show.
 pub trait Signer {
     fn sign(&self, message: &[u8]) -> [u8; 64];

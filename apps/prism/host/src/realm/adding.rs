@@ -40,7 +40,7 @@ use crate::refusals::refused;
 use crate::sync::{Older, State};
 use crate::system::page::{Going, HomeRow, Note, Notice, Page};
 use crate::way::{Astray, Way};
-use prima::device::shown_code;
+use prima::device::{MAX_SAID_CHARS, shown_code};
 use prima::net::is_this_computer;
 
 /// A home that is gone to for the page of this number.
@@ -72,9 +72,6 @@ fn called(home: &Home) -> String {
 
 /// How long until what could not be written is tried again.
 const KEEP_AGAIN_MS: Millis = 30_000;
-
-/// The most characters of a home's own words that are shown.
-const MAX_SAID_CHARS: usize = 200;
 
 /// What a home says, as it is shown beside the host's own words: on one line,
 /// without what nobody sees, and no longer than is read at a glance. Nothing

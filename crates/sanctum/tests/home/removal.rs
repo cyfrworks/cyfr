@@ -8,6 +8,8 @@ use std::cell::Cell;
 
 use prima::SessionId;
 use prima::confirm::Reference;
+use prima::device::MAX_SAID_CHARS;
+use prima::device::wire::MAX_DISPLAY_NAME_BYTES;
 use sanctum::Greeted;
 use sanctum::ops::system::AnsweredOnKind;
 use sanctum::ops::{DecisionHandlers, DecisionList, SystemCard};
@@ -777,7 +779,8 @@ async fn turned_away(home: &Home, account: &Account) -> String {
 async fn a_device_that_was_shut_out_is_told_why_and_how_it_comes_back() {
     let it = Theft::new().await;
     let home = &it.home;
-    let back = "choose \u{201c}Let back in\u{201d} under Security.";
+    let back =
+        "Open Security in a browser or on another device, and press \u{201c}Let back in\u{201d}.";
     let nothing = turned_away(home, &bob_and_device()).await;
     assert_eq!(nothing, "This CYFR does not let this device in.");
 
@@ -810,9 +813,12 @@ async fn a_device_that_was_shut_out_is_told_why_and_how_it_comes_back() {
     home.directory.serve(&gone.identifier, without);
     let told = turned_away(home, &it.at_home).await;
     let with = format!(
-        "The key of \u{201c}{STOLEN}\u{201d}, which had let this device in, is gone from your account"
+        "\u{201c}{STOLEN}\u{201d} let this device in, and its key is gone from your account."
     );
     assert!(told.starts_with(&with) && told.ends_with(back), "{told}");
+    // Its app shows all of it, however long that name is.
+    let longest = told.chars().count() - STOLEN.len() + MAX_DISPLAY_NAME_BYTES;
+    assert!(longest <= MAX_SAID_CHARS, "{longest}");
     // Of one that the home does not know why, it says how it comes back all the
     // same.
     let of_before = home.adds_device(alice(), "alice-recovery");
