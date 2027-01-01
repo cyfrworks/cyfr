@@ -41,6 +41,10 @@ const TRIES: &[Try] = &[
         no_menu_but_for_a_press,
     ),
     (
+        "no menu comes for a press from before its person left",
+        no_menu_for_who_left,
+    ),
+    (
         "what CYFR asks waits for no menu that is open",
         nothing_waits_for_a_menu,
     ),
@@ -374,6 +378,25 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
     }
     types_elsewhere(app, |_| ());
     none_comes("its person is at another program");
+}
+
+/// They press, go to another program, and are back by no press in the window,
+/// while that press would still count.
+fn no_menu_for_who_left(app: &AppHandle) {
+    open(app, MAIN);
+    press(app, MAIN);
+    types_elsewhere(app, |_| ());
+    there(app, |app| {
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        main.set_focus().expect("it comes to the front");
+    });
+    let before = on_screen(id());
+    sleep(NEVER / 4);
+    asks_for_the_menu(app);
+    sleep(NEVER);
+    assert_eq!(since(&before), [""; 0]);
+    press(app, MAIN);
+    until("the menu", || !since(&before).is_empty());
 }
 
 /// The person goes to another program and types there, once this one `does`
