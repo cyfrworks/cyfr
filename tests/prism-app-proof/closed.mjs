@@ -88,7 +88,7 @@ export async function closed(desk, home, held, said) {
     await until("no dot any more", async () => (await panel.now()).points === plain.points);
     await closes();
     await desk.hands(NOBODYS);
-    await given("that something is to be read", ({ title, text }) => title === "CYFR" && text === SAYS.ready);
+    await given("that something is to be read", ({ title, text }) => title === "CYFR" && text === SAYS.word);
     assert.ok(!(await isInSight()), "a link that nobody here waits for opens nothing");
     await panel.presses();
     await desk.sees(SAYS.notFinished);
