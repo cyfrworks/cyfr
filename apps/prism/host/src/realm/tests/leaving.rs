@@ -143,6 +143,7 @@ fn whoever_signs_out_is_told_the_same() {
     for stays in [true, false] {
         if stays {
             app.app(&host(1, "homes"));
+            app.chooses(Some(Choice::All));
         }
         app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
         assert_eq!(app.unsent(), says("sign_out", &["alice"]));

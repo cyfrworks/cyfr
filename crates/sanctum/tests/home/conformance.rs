@@ -30,11 +30,12 @@ use sanctum::ops::{
     DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke, PairingHandlers,
     PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionChanges, SessionEnd,
     SessionHandlers, SessionList, SessionLock, SessionRevoke, SessionRevokeOthers, SessionUnlock,
-    SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareHandlers,
-    ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone,
-    SharedThreadHandlers, SharedThreadList, SharedThreadPair, SharedThreadPeople,
-    SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden, SystemCard, SystemForget,
-    SystemReenable, VaultAuthorize, VaultList, VaultProviders, VaultRevoke, VaultUpdate,
+    SessionWhose, SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate,
+    ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate,
+    SharedThreadEveryone, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
+    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
+    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultProviders,
+    VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -365,6 +366,7 @@ fn answered() -> Vec<Bound> {
         SessionRevoke: SessionHandlers::revoke / revoke_repeat;
         SessionRevokeOthers: SessionHandlers::revoke_others / revoke_others_repeat;
         SessionUnlock: SessionHandlers::unlock;
+        SessionWhose: SessionHandlers::whose;
         SettingsGet: SettingsHandlers::get;
         SettingsUpdate: SettingsHandlers::update;
         ShareAudience: ShareHandlers::audience / audience_repeat;
@@ -460,6 +462,7 @@ fn args(name: &str, of: &Things) -> Value {
         | "session.list"
         | "session.revoke_others"
         | "session.unlock"
+        | "session.whose"
         | "settings.get"
         | "share.list"
         | "shared_thread.everyone"

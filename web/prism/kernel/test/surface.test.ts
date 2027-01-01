@@ -590,6 +590,9 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
     assert.ok(!keys().some((label) => /browser/i.test(label)), is);
     assert.doesNotMatch(form().textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
   }
+  // An invitation that was used looks like a CYFR that is not there: the page says both, and what to do.
+  shows({ t: "page", page: vectors.pages.find(({ why }: Json) => why === "one that an invitation by its private link leads to, where nobody answers: it may have been used").page }, null);
+  assert.match(form().textContent, /Couldn’t connect\. The invitation may have been used\.Trying again….*An invitation works once\. Ask for a new link, or whether that CYFR is running\./);
 
   let token = shows({ t: "page", page }, null);
   assert.match(form().textContent, /^Waiting to be let inCCYFRPrivate linkThis computer’s code7f3a 09c4 e1b2 55d8On another device of yours that is let in, open this CYFR’s Security and press Let in beside the same code\. It opens here by itself\.CancelClose/);
@@ -676,6 +679,14 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   // With CYFRs in the list, a page that goes to one leads back to them.
   const { page: list } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
   token = shows({ t: "page", page: { ...list, adding: { home: "https://carol.example", name: "carol.example", note: { no_home: {} } } } }, null);
+  assert.deepEqual(labels(), ["Close", "Add", "Your CYFRs", "Set up your own", "Sign out"]);
+  wait(GUARD_MS);
+  button("Your CYFRs").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { stop: {} } }, token });
+  // So does the one its person asked for, which goes to none yet.
+  token = shows({ t: "page", page: { ...list, adds: true } }, null);
+  assert.match(form().textContent, /^Signed in as @alice \(…593fabb5\)Add a CYFRPaste the link you were given\./);
   assert.deepEqual(labels(), ["Close", "Add", "Your CYFRs", "Set up your own", "Sign out"]);
   wait(GUARD_MS);
   button("Your CYFRs").click();
