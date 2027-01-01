@@ -73,6 +73,7 @@
                     16384
                   ]
                 },
+                "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "tools": {
                   "$repeat": [
                     [
@@ -233,6 +234,7 @@
                           16384
                         ]
                       },
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "tools": {
                         "$repeat": [
                           [
@@ -536,6 +538,7 @@
                 16384
               ]
             },
+            "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "tools": {
               "$repeat": [
                 [
@@ -595,6 +598,7 @@
                 16384
               ]
             },
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             {
               "$repeat": [
                 [
@@ -2262,6 +2266,59 @@
           },
           "expect": "refused",
           "why": "text a number"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "title left out"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0,
+            "title": null
+          },
+          "expect": "refused",
+          "why": "title null"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0,
+            "title": ""
+          },
+          "expect": "refused",
+          "why": "title empty"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0,
+            "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "title one character past its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0,
+            "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "title at its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0,
+            "title": 1
+          },
+          "expect": "refused",
+          "why": "title a number"
         },
         {
           "args": {

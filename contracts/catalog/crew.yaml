@@ -94,11 +94,15 @@ operations:
       required: [name, seen]
       properties:
         # `aqua` is your Aqua, and `rules` what all of them are told, which
-        # has a text and nothing else.
+        # has a text and nothing else. Whoever adds one makes its name, and
+        # nobody is shown that.
         name: { $ref: "#/$defs/Name" }
         # The revision this changes, or 0 for one that is new. Whoever
         # changed it first is kept, and this is answered `changed`.
         seen: { $ref: "#/$defs/Revision" }
+        # What its person calls it: each of the crew is called something, and
+        # nobody else is.
+        title: { $ref: "#/$defs/Title" }
         # No release has one for anybody but your Aqua and the rules. One of
         # the crew who has none is told what your Aqua and the rules say.
         text: { $ref: "#/$defs/Text" }
@@ -143,7 +147,7 @@ operations:
     comes_to: { set: done, changed: nothing }
     words:
       title: Change your crew
-      labels: { name: Who, seen: Changed from version, text: Instructions, tools: May use, brain: Model or program, in_use: Version in use, release: CYFR's text of revision, avatar: Avatar, retired: Retired }
+      labels: { name: Who, seen: Changed from version, title: Name, text: Instructions, tools: May use, brain: Model or program, in_use: Version in use, release: CYFR's text of revision, avatar: Avatar, retired: Retired }
 
   # The role goes to another, and with it nothing else: what your Aqua is told,
   # what it may use and what it keeps stay as they are, and so does everybody of
@@ -184,7 +188,15 @@ operations:
       labels: { name: Who, was: Who it was }
 
 $defs:
+  # What one of the crew is known by wherever it is meant, for good: small
+  # letters without an accent, digits, `-` and `_`.
   Name: { type: string, minLength: 1, maxLength: 64 }
+  # What one of the crew is called, in its person's own words and letters. It
+  # is kept on one line with one space where there are any, without what nobody
+  # sees, and with each letter in its usual spelling. Two of those who are not
+  # retired are not called the same, in capitals or not, and nobody is called
+  # as your Aqua or the rules are.
+  Title: { type: string, minLength: 1, maxLength: 64 }
   Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Digest: { type: string, minLength: 71, maxLength: 71 }
@@ -276,9 +288,10 @@ $defs:
   Member:
     type: object
     additionalProperties: false
-    required: [name, text, tools, brain, revision, retired]
+    required: [name, title, text, tools, brain, revision, retired]
     properties:
       name: { $ref: "#/$defs/Name" }
+      title: { $ref: "#/$defs/Title" }
       # Its own, for the threads that are with it. It may be empty.
       text: { $ref: "#/$defs/Text" }
       tools: { $ref: "#/$defs/Tools" }
@@ -297,13 +310,14 @@ $defs:
       answered_at: { $ref: "#/$defs/Time" }
   # Your Aqua, one of the crew or the rules, as its person has chosen it. A
   # text or tools that are not here were chosen by nobody, and nobody has a
-  # brain but one of the crew.
+  # title or a brain but one of the crew.
   Whole:
     type: object
     additionalProperties: false
     required: [name, revision, retired, offered, release]
     properties:
       name: { $ref: "#/$defs/Name" }
+      title: { $ref: "#/$defs/Title" }
       revision: { $ref: "#/$defs/Revision" }
       text: { $ref: "#/$defs/Text" }
       tools: { $ref: "#/$defs/Tools" }

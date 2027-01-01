@@ -32,6 +32,7 @@ export interface CrewSetArgs {
   retired?: boolean;
   seen: Revision;
   text?: Text;
+  title?: Title;
   tools?: Tools;
 }
 export type CrewSetAnswer = { changed: { revision: Revision } } | { set: { revision: Revision } };
@@ -63,6 +64,7 @@ export interface Member {
   retired: boolean;
   revision: Revision;
   text: Text;
+  title: Title;
   tools: Tools;
 }
 
@@ -94,6 +96,8 @@ export type Text = string;
 
 export type Time = number;
 
+export type Title = string;
+
 export type Tools = Array<string>;
 
 export interface Whole {
@@ -105,6 +109,7 @@ export interface Whole {
   retired: boolean;
   revision: Revision;
   text?: Text;
+  title?: Title;
   tools?: Tools;
 }
 
@@ -166,6 +171,7 @@ export const operations = {
         "retired": "Retired",
         "seen": "Changed from version",
         "text": "Instructions",
+        "title": "Name",
         "tools": "May use"
       },
       "title": "Change your crew"
