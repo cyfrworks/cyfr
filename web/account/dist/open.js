@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+// Built from web/account/src by web/account/build.mjs.
+(() => {
+  // base64url.js
+  function b64url(bytes) {
+    const view = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let binary2 = "";
+    for (const byte of view) binary2 += String.fromCharCode(byte);
+    return btoa(binary2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function fromB64url(text) {
+    if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text)) throw new TypeError("not unpadded base64url");
+    const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
+    const binary2 = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
+    const bytes = new Uint8Array(binary2.length);
+    for (let i = 0; i < binary2.length; i++) bytes[i] = binary2.charCodeAt(i);
+    return bytes;
+  }
+
+  // encoding.js
+  var MAX_INTEGER = Number.MAX_SAFE_INTEGER;
+  function unb64(value, min, max = min) {
+    if (typeof value !== "string") return null;
+    let bytes;
+    try {
+      bytes = fromB64url(value);
+    } catch (_error) {
+      return null;
+    }
+    if (bytes.length < min || bytes.length > max || b64url(bytes) !== value) return null;
+    return bytes;
+  }
+
+  // open_link.js
+  var VERSION = "1";
+  var MAX_BYTES = 1024;
+  var SCHEME = "cyfr://link/";
+  var isPort = (text) => /^[1-9][0-9]{0,4}$/.test(text) && Number(text) <= 65535;
+  var is32 = (text) => unb64(text, 32) !== null;
+  function kindOf(text) {
+    if (/\/setup(?:[/#]|$)/.test(text)) return "setup";
+    const [version, port, address, key, role, code, ...more] = text.split("/");
+    if (/^[1-9][0-9]*$/.test(version) && version !== VERSION && port !== void 0) return "newer";
+    const reaches = version === VERSION && isPort(port ?? "") && /^tc[A-Za-z0-9_-]+$/.test(address ?? "") && is32(key ?? "") && `${SCHEME}${version}/${port}/${address}/${key}`.length <= MAX_BYTES;
+    if (!reaches || more.length > 0) return "broken";
+    if (role === void 0) return "reaches";
+    return role === "invite" && is32(code ?? "") ? "invitation" : "broken";
+  }
+  var appLink = (text) => `run.cyfr.app:/open#${text}`;
+
+  // attempts.js
+  var LIFETIME_MS = 24 * 60 * 60 * 1e3;
+
+  // network.js
+  var ANSWER_MS = 15 * 1e3;
+
+  // view.js
+  var LONGEST_HOLD_S = 60 * 60;
+  var $ = (doc, id) => doc.getElementById(id);
+  var waitSaid = /* @__PURE__ */ new WeakMap();
+  function only(doc, id) {
+    for (const section of doc.querySelectorAll("main > section")) section.hidden = section.id !== id;
+  }
+  function say(doc, id, text) {
+    const element = $(doc, id);
+    waitSaid.delete(element);
+    element.textContent = text;
+    element.hidden = text === "";
+  }
+
+  // pages/open.js
+  var TITLES = {
+    invitation: "You've been invited to a CYFR",
+    reaches: "Open this CYFR in the app"
+  };
+  function shows(doc, env2) {
+    const text = env2.location.hash.slice(1);
+    const kind = kindOf(text);
+    for (const id of ["copied", "copy-error"]) say(doc, id, "");
+    if (!TITLES[kind]) return only(doc, kind);
+    $(doc, "link-title").textContent = TITLES[kind];
+    $(doc, "go").onclick = () => env2.navigate(appLink(text));
+    $(doc, "copy").onclick = async () => {
+      for (const id of ["copied", "copy-error"]) say(doc, id, "");
+      try {
+        await env2.copy(`${env2.location.origin}/open#${text}`);
+        say(doc, "copied", "Copied.");
+      } catch (_error) {
+        say(doc, "copy-error", "The link could not be copied. Copy this page's whole address instead.");
+      }
+    };
+    only(doc, "link");
+  }
+
+  // open.js
+  var env = {
+    location: window.location,
+    navigate: (url) => window.location.assign(url),
+    copy: (text) => navigator.clipboard.writeText(text)
+  };
+  shows(document, env);
+  window.addEventListener("hashchange", () => shows(document, env));
+})();

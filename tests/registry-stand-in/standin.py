@@ -66,8 +66,8 @@
 #                                      of that built bundle
 #                                      (web/account/dist): new, sign, device,
 #                                      recover, devices and publishing from
-#                                      their .html files, and sw.js, account.js and
-#                                      account.css, each with the quoted
+#                                      their .html files, and sw.js, account.js,
+#                                      open.js and account.css, each with the quoted
 #                                      SHA-256 hex of its bytes as ETag,
 #                                      answered 304 to an If-None-Match
 #                                      naming it, weakly or not, or naming *;
@@ -78,6 +78,12 @@
 #                                      load their own script and style and
 #                                      talk to the origin. Without --pages
 #                                      no page is served.
+#   GET  /open                         with --pages DIR, the page that a
+#                                      CYFR's private link is sent as
+#                                      (open.html), under cyfr.run's headers
+#                                      for it: no referrer, kept nowhere, and
+#                                      a CSP that lets it load its one script
+#                                      and the stylesheet and talk to nobody
 # A signed request carries no directory, so, as the real registry reads
 # every identity at its one configured directory, every handle answer names
 # the stand-in's one directory: --directory URL, else its origin, whose
@@ -137,8 +143,11 @@ PAGES = [
     ("publishing", "publishing.html", "text/html; charset=utf-8"),
     ("sw.js", "sw.js", "text/javascript; charset=utf-8"),
     ("account.js", "account.js", "text/javascript; charset=utf-8"),
+    ("open.js", "open.js", "text/javascript; charset=utf-8"),
     ("account.css", "account.css", "text/css; charset=utf-8"),
 ]
+# The page served at /open with --pages.
+OPEN = "open.html"
 MAX_ENTRY = 16_384
 PAGE_BYTES = 65_536 - 1_024
 MAX_POSITION = 2_147_483_647
@@ -239,7 +248,7 @@ def read_pages(folder):
     """Each page's bytes, type and ETag, read once at the start: a file
     missing from the bundle refuses it."""
     pages = {}
-    for name, file, content_type in PAGES:
+    for name, file, content_type in [*PAGES, (OPEN, OPEN, "text/html; charset=utf-8")]:
         path = os.path.join(folder, file)
         if not os.path.isfile(path):
             raise SystemExit("standin: %s is not in the account pages' bundle %s" % (file, folder))
@@ -287,7 +296,7 @@ class StandIn:
         if name == "config.json":
             _, text = self.config()
             body, content_type = text.encode("utf-8"), "application/json"
-        elif name in self.pages:
+        elif name in self.pages and name != OPEN:
             body, content_type, _ = self.pages[name]
         else:
             return 404, jcs({"error": "not_found"}), "application/json", headers
@@ -296,6 +305,17 @@ class StandIn:
         if revalidated(request_headers.get_all("If-None-Match") or [], tag):
             return 304, b"", content_type, headers
         return 200, body, content_type, headers
+
+    def opens(self):
+        """The page that a CYFR's private link is sent as."""
+        body, content_type, _ = self.pages[OPEN]
+        return 200, body, content_type, {
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "no-store",
+            "Content-Security-Policy":
+                "default-src 'none'; script-src %s/account/open.js; style-src %s/account/account.css; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % (self.origin, self.origin),
+        }
 
     # ---- the registry -------------------------------------------------------
 
@@ -608,6 +628,10 @@ class StandIn:
             if method != "GET":
                 raise Refused(405, {"error": "method_not_allowed"})
             return self.account("/".join(parts[1:]), headers)
+        if self.pages is not None and parts == ["open"]:
+            if method != "GET":
+                raise Refused(405, {"error": "method_not_allowed"})
+            return self.opens()
         routes = {
             ("account", "config.json"): ("GET", self.config),
             (".well-known", "cyfr-registry.json"): ("GET", self.discovery),
