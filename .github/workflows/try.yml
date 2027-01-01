@@ -6,7 +6,7 @@ jobs:
   clicks:
     strategy: { fail-fast: false, matrix: { on: [macos-26, macos-15] } }
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: swiftc -O -swift-version 5 clicks.swift -o clicks && ./clicks && screencapture -x one.png
