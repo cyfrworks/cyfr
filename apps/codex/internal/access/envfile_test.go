@@ -97,7 +97,7 @@ func TestEnvWriterChangesOnlyTheHeadsKeys(t *testing.T) {
 	// The node id's inheriting line is its assignment, rewritten in
 	// place; the email's two lines both go.
 	edit := func(text string, h Head) string {
-		out, err := editHeadKeys([]byte(text), keysOf(h))
+		out, err := editHeadKeys([]byte(text), derivationOf(h, "").keys())
 		if err != nil {
 			t.Fatal(err)
 		}

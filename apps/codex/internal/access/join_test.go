@@ -468,6 +468,39 @@ func TestTheLinkTurnsOnAndOffOnAServedTailnet(t *testing.T) {
 	}
 }
 
+// What was decided of the link stays in .env through every change of the browser
+// address, off as well as on, and turning it off writes that down; of a link that
+// nobody has decided, nothing is written.
+func TestASwitchKeepsWhatWasDecidedOfTheLink(t *testing.T) {
+	h := newHome(t)
+	said := func() string {
+		t.Helper()
+		values, err := ReadEnvValues(filepath.Join(h.dir, ".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return values["CYFR_LINK"]
+	}
+	for i, c := range []struct {
+		target Target
+		want   string
+	}{
+		{Target{Browser: BrowserDomain, Domain: "first.example.com"}, ""},
+		{Target{Browser: BrowserNone, Link: LinkOn}, LinkOn},
+		{LinkTarget(LinkOff), LinkOff},
+		{Target{Browser: BrowserDomain, Domain: "second.example.com"}, LinkOff},
+		{Target{Browser: BrowserNone}, LinkOff},
+		{LinkTarget(LinkOn), LinkOn},
+	} {
+		if sw, err := h.e.Switch(bg, h.request(id(i+1), c.target, "")); err != nil || sw.Outcome != "ok" {
+			t.Fatalf("the change to %+v answered %+v, %v", c.target, sw, err)
+		}
+		if got := said(); got != c.want {
+			t.Errorf("after the change to %+v .env says %q of the link, want %q", c.target, got, c.want)
+		}
+	}
+}
+
 // A change of the link alone keeps the browser address that .env holds, whatever
 // Tailscale says of this machine by then: that it is called something else, or that
 // no join of it is recorded, as after a restore. A CYFR that runs takes the change,
