@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 3c16f48c7403ece8
+// Built from web/account/src by web/account/build.mjs: 6b5da818e71fb6aa
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "3c16f48c7403ece8";
+  var BUILD = "6b5da818e71fb6aa";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -1103,6 +1103,10 @@
     return date.toLocaleString(locale, seconds ? { ...FORM, second: "2-digit" } : FORM);
   }
 
+  // browser_asks.js
+  var ASKS = "If you have the app, let your browser open it. On Linux it may ask about \u201Cxdg-open\u201D instead of CYFR.";
+  var ASKS_WITH_SIGNED = `${ASKS} If the app is not on this computer, press Cancel.`;
+
   // view.js
   var WORDS = {
     unreachable: "CYFR could not be reached. Check your connection and try again.",
@@ -1375,7 +1379,7 @@
     const back = $(doc, "return");
     back.addEventListener("click", () => env2.navigate(link2));
     back.hidden = false;
-    $(doc, "opens").hidden = section !== "signed";
+    say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "");
     only(doc, section);
     back.focus();
   }

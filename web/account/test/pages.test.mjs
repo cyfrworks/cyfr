@@ -774,14 +774,16 @@ describe("/account/device and /account/devices", () => {
   })
 
   // Chrome on Linux asks to open "xdg-open" where no program is there for the link, and that may hand it to a browser that shows it.
-  test("whoever is asked by their browser to open anything but CYFR is told to say no, under what they press, and once something was signed", async () => {
-    const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
-    const says = "If your browser asks to open CYFR, say yes. If it names anything else, such as “xdg-open”, press Cancel: the app is not on this computer."
-    assert.ok(html.indexOf(says) > html.indexOf('id="return"'), "the browser's question lies over what stands above it")
+  // A Chromium that is a Snap or a Flatpak asks so where the app is there too.
+  test("whoever is asked by their browser is told to go by whether they have the app, under what they press, and once something was signed", async () => {
+    for (const name of ["device", "sign"]) {
+      const html = readFileSync(new URL(`../src/${name}.html`, import.meta.url), "utf8")
+      assert.ok(html.indexOf('id="opens"') > html.indexOf('id="return"'), "the browser's question lies over what stands above it")
+    }
     const page = await openedByApp(asks(offered))
     assert.equal(page.at("opens").hidden, true)
     await page.press()
-    assert.equal(page.at("opens").hidden, false)
+    assert.deepEqual([page.at("opens").hidden, page.at("opens").textContent], [false, "If you have the app, let your browser open it. On Linux it may ask about “xdg-open” instead of CYFR. If the app is not on this computer, press Cancel."])
     assert.equal((await openedByApp(asks(offered, {expires_at: 1790000000000}))).at("opens").hidden, true, "nothing is handed over by one that is late")
   })
 
