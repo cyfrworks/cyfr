@@ -1468,6 +1468,8 @@ fn keys_for_the_menu(app: &AppHandle) {
         }
     };
     open(app, MAIN);
+    press(app, MAIN);
+    hears(app, r#"["pointerdown"]"#);
     let asks = "addEventListener('click', () => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {}))";
     says(app, MAIN, asks);
     let before = on_screen(id());
