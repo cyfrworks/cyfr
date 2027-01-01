@@ -366,6 +366,28 @@ async fn a_device_that_ended_with_a_key_says_no_more_whose_it_was() {
     assert_eq!(ended, ["a \"key\"", "b \"key\"", person]);
 }
 
+/// A device that is let in, or that a restore put out, was let in here. Of one that
+/// waits or is out nothing says that it was.
+#[tokio::test]
+async fn a_device_that_is_let_in_says_that_it_was() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(27, &[])).await;
+    by_hand(
+        &folder.0,
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at, suspended)
+            VALUES ('a', 'usr', 'A', 'admitted', 1, 0),
+                   ('b', 'usr', 'B', 'removed', 1, 1),
+                   ('c', 'usr', 'C', 'removed', 1, 0),
+                   ('d', 'usr', 'D', 'waiting', 1, 0);",
+    );
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let stood = named(&folder, "device_kid || ' ' || stood", "sanctum_devices");
+    assert_eq!(stood, ["a 1", "b 1", "c 0", "d 0"]);
+}
+
 /// A device said that its person's account was not read since a restore. The
 /// account says it now, for every device of theirs.
 #[tokio::test]

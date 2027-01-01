@@ -727,11 +727,13 @@ async fn a_replaced_account_leaves_its_place_to_each_computer_that_was_let_in() 
         "its key was taken off",
         "its key was taken off for a moment",
     );
+    let was_closed = "her account was closed for a while";
     for (what, is_back, reach) in [
         ("it stands", false, Reach::Kept),
         ("it stands", true, Reach::Kept),
         (restored_since, false, Reach::Kept),
         (no_passkey, false, Reach::Kept),
+        (was_closed, false, Reach::Kept),
         ("removed", false, Reach::Refused),
         ("removed", true, Reach::Refused),
         (no_key, false, Reach::Refused),
@@ -749,6 +751,11 @@ async fn a_replaced_account_leaves_its_place_to_each_computer_that_was_let_in() 
                 let me = home.alice().await;
                 home.removes_device(&me, &alice()).await;
             }
+            if what == was_closed {
+                home.directory.close(&alice().identifier);
+                testing::follow_all(&home.sanctum).await;
+                assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+            }
             let mut hers = alice();
             if what == no_passkey {
                 hers.log = hers.without_its_passkey();
@@ -758,15 +765,24 @@ async fn a_replaced_account_leaves_its_place_to_each_computer_that_was_let_in() 
                 hers.log = hers.with_its_device_again();
             }
             home.directory.serve(&hers.identifier, hers.log.clone());
-            if is_read_between {
+            if is_read_between && what == was_closed {
+                home.alice().await;
+                assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
+            } else if is_read_between {
                 testing::follow_all(&home.sanctum).await;
             }
             home.directory
                 .serve(&hers.identifier, hers.replaced(is_back));
             // However often it is read.
             for _ in 0..2 {
-                home.alice().await;
+                let me = home.alice().await;
                 assert_eq!(home.reach(&peer(1)).await, reach, "{case}");
+                // She sees it where it has its place, and can end that.
+                let state = &home.device_states(&me).await[0].1;
+                if !is_back {
+                    let has_one = reach == Reach::Kept;
+                    assert_eq!(*state == "key_gone", has_one, "{case}: {state}");
+                }
             }
         }
     }
@@ -792,6 +808,76 @@ async fn a_replaced_account_leaves_no_place_to_a_computer_that_only_waited() {
         home.alice().await;
         assert_eq!(home.reach(&peer(2)).await, Reach::Refused, "{refused}");
         assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
+    }
+}
+
+/// Nor was one that waited as everything was replaced, whatever it ended by then,
+/// and that waits again since.
+#[tokio::test]
+async fn a_computer_that_waited_twice_was_let_in_by_neither() {
+    let home = home_with_a_device(true).await;
+    let mut other = home.adds_device(alice(), "alice-recovery");
+    for _ in 0..2 {
+        let me = home.alice().await;
+        let (invitation, _) = invites(&home, &me).await;
+        let waits = home.greets_through(peer(2), &other, None).await;
+        assert!(matches!(waits, Ok(Greeted::Waits(_))));
+        takes_back(&home, &me, &invitation).await;
+        assert_eq!(home.reach(&peer(2)).await, Reach::Kept);
+        other.log = other.replaced(true);
+        home.directory.serve(&other.identifier, other.log.clone());
+        home.alice().await;
+        assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+    }
+}
+
+/// What she says of a computer that came by its place under a new key is said of
+/// that computer: she refuses it, or takes that key off by itself. That everything
+/// is replaced once more says nothing of it, and it comes again by the next key.
+#[tokio::test]
+async fn a_place_goes_by_the_key_that_its_computer_has_since() {
+    for (what, reach) in [
+        ("refused", Reach::Refused),
+        ("its new key was taken off", Reach::Refused),
+        ("everything was replaced again", Reach::Kept),
+    ] {
+        let home = home_with_a_device(true).await;
+        home.directory
+            .serve(&alice().identifier, alice().replaced(false));
+        let me = home.alice().await;
+        let anew = home.adds_device(alice(), "alice-recovery");
+        for _ in 0..2 {
+            let come = home.greets_through(peer(1), &anew, None).await;
+            let Ok(Greeted::Waits(waits)) = come else {
+                panic!("it waits for her")
+            };
+            assert!(waits.message.starts_with("This computer has a new key."));
+        }
+        // What is left of the key before is nothing that she could remove.
+        let before = vec![(kid_of(&alice()), json!("removed"))];
+        assert_eq!(home.device_states(&me).await, before);
+        home.has_nothing_to_remove(&me, &alice()).await;
+
+        if what == "refused" {
+            answer(home.refuses_device(&me, &anew).await);
+        } else {
+            let log = match reach {
+                Reach::Refused => anew.without_its_device("alice-recovery"),
+                _ => anew.replaced(false),
+            };
+            home.directory.serve(&anew.identifier, log);
+        }
+        let me = home.alice().await;
+        assert_eq!(home.reach(&peer(1)).await, reach, "{what}");
+        let next = home.adds_device(anew.clone(), "alice-recovery");
+        let come = home.greets_through(peer(1), &next, None).await;
+        if reach == Reach::Refused {
+            assert_eq!(why(come), not_let_in(), "{what}");
+            continue;
+        }
+        assert!(matches!(come, Ok(Greeted::Waits(_))), "{what}");
+        answer(home.refuses_device(&me, &next).await);
+        assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
     }
 }
 

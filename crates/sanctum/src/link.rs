@@ -448,16 +448,25 @@ pub(crate) fn hears(
 
 /// Keeps the installation `peer` for the device `kid` of `person`'s, which waits
 /// for them there: it may come again and say hello, and nothing else, and nobody
-/// else comes in by it. One that is listed already stays as it is.
+/// else comes in by it. One that is listed is one computer's, and is that of the key
+/// it comes by now: of a new key it is what it was of the one before, so what its
+/// person says of either is said of that computer. Only where the one before is let
+/// in still it stays that one's, until this one is.
 pub(crate) fn waits_at(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     peer: &PeerKey,
-    (person, device): (&PersonRow, &DeviceRow),
+    (person, device): (&PersonRow, &mut DeviceRow),
 ) -> Kept<()> {
     let rows = core.rows_mut(tx);
     let known = rows.link_peer(peer)?;
-    if known.is_none() {
+    let before = match known.as_ref().and_then(|row| row.device) {
+        Some(kid) if kid != device.kid => rows.device(&kid)?,
+        _ => None,
+    };
+    let before =
+        before.filter(|before| before.person == person.id && before.state != DeviceState::Admitted);
+    if known.is_none() || before.is_some() {
         rows.put_link_peer(&LinkPeerRow {
             key: *peer,
             person: person.id,
@@ -466,6 +475,10 @@ pub(crate) fn waits_at(
             at: tx.now().0,
         })?;
         rows.drop_link_peers_by(&device.kid, Some(peer))?;
+    }
+    if device.state == DeviceState::Waiting && before.is_some_and(|before| before.stood) {
+        device.stood = true;
+        rows.set_device(device)?;
     }
     // The computer that was expected has come. One that has its place here, its
     // own or the one it had under another key, needs nobody to expect it. Nor is

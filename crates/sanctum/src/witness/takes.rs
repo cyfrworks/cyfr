@@ -268,6 +268,7 @@ mod tests {
             signer: None,
             state: DeviceState::Waiting,
             suspended: false,
+            stood: false,
             at: 1,
             here_at: 1,
             ended_by: None,

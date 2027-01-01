@@ -282,6 +282,9 @@ pub(crate) struct DeviceRow {
     /// Whether a declared restore put it out and it waits for its person since:
     /// until they let it back in, with their passkey alone, or remove it.
     pub(crate) suspended: bool,
+    /// Whether it was let in, itself or as the computer whose place at the link it
+    /// came by, and its person has not sent it away since (`devices::end_places`).
+    pub(crate) stood: bool,
     pub(crate) at: u64,
     /// When it last connected, or was last connected. A device that is connected
     /// is here now, whatever this says.

@@ -158,10 +158,10 @@ arca::statements! { SanctumTables;
     ADD_SESSION = insert sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended);
     SET_SESSION = update sanctum_sessions set "expires_at = :expires_at, ended = :ended" where "session_id = :session_id";
 
-    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, suspended, at, here_at, ended_by FROM sanctum_devices WHERE device_kid = :device_kid";
-    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, suspended, at, here_at, ended_by FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
-    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, suspended, at, here_at, ended_by);
-    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, suspended = :suspended, at = :at, ended_by = :ended_by" where "device_kid = :device_kid";
+    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, suspended, stood, at, here_at, ended_by FROM sanctum_devices WHERE device_kid = :device_kid";
+    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, suspended, stood, at, here_at, ended_by FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
+    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, suspended, stood, at, here_at, ended_by);
+    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, suspended = :suspended, stood = :stood, at = :at, ended_by = :ended_by" where "device_kid = :device_kid";
     SET_DEVICE_HERE = update sanctum_devices set "here_at = :here_at" where "device_kid = :device_kid";
 
     STANDING = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE standing_id = :standing_id";
@@ -1310,6 +1310,7 @@ impl Record for DeviceRow {
             signer: read.maybe_parsed("signing_kid", Digest::parse)?,
             state: read.parsed("state", device_state_of)?,
             suspended: read.flag("suspended")?,
+            stood: read.flag("stood")?,
             at: read.number("at")?,
             here_at: read.number("here_at")?,
             ended_by: read.maybe_parsed("ended_by", |it| serde_json::from_str(it))?,
@@ -1327,6 +1328,7 @@ fn device(row: &DeviceRow) -> Binds {
         ("signing_kid", maybe(row.signer, text)),
         ("state", text(device_state_word(row.state))),
         ("suspended", flag(row.suspended)),
+        ("stood", flag(row.stood)),
         ("at", number(row.at)),
         ("here_at", number(row.here_at)),
         ("ended_by", maybe(row.ended_by.as_ref().map(kept_as), text)),
@@ -2417,6 +2419,7 @@ impl RowsMut<'_, '_> {
             "signing_kid",
             "state",
             "suspended",
+            "stood",
             "at",
             "ended_by",
         ];

@@ -55,7 +55,7 @@ use crate::people::{
     ticket_known_by,
 };
 use crate::rates::{Client, Counted, Kind, Tried};
-use crate::rows::{DeviceRow, DeviceState, EndedBy, Kept, LinkPeerRow, PersonRow, SessionRow};
+use crate::rows::{DeviceRow, DeviceState, EndedBy, Kept, PersonRow, SessionRow};
 use crate::shared_threads::rises_for;
 use crate::tables::{Rows, RowsMut};
 use crate::{Admitted, Core, entropy};
@@ -456,7 +456,16 @@ pub(crate) fn end_where(
     let rows = core.rows(tx);
     for device in rows.devices_of(person)? {
         match ends(&device) {
-            true if device.is_out() => asks_no_more(core, tx, device.kid),
+            true if device.is_out() => {
+                asks_no_more(core, tx, device.kid);
+                // One that went with its account, which was closed, is out by its
+                // own key from here on.
+                if device.stood && device.ended_by.is_none() {
+                    let ended_by = by.cloned();
+                    core.rows_mut(tx)
+                        .set_device(&DeviceRow { ended_by, ..device })?;
+                }
+            }
             true => end(core, tx, device, by.cloned())?,
             false => {}
         }
@@ -470,21 +479,22 @@ pub(crate) fn end_where(
 /// computer, and whether it is listed again since makes no difference.
 ///
 /// An account that `is_anew`, with every key replaced, says nothing of which
-/// computer is the bad one: each that had been let in here keeps its place, and may
-/// say hello by the key it is given next. It is no way in, for whoever held it
-/// could come by it before. One that its person had sent away here, or that only
-/// ever waited, has none any more.
+/// computer is the bad one: each that `stood` keeps its place, and may say hello by
+/// the key it is given next. It is no way in, for whoever held it could come by it
+/// before. One that its person had sent away here, or that only ever waited, has
+/// none any more.
 pub(crate) fn end_places(
     rows: &RowsMut<'_, '_>,
     person: PersonId,
     is_named: impl Fn(&Digest) -> bool,
     is_anew: bool,
 ) -> Kept<()> {
-    for device in rows.devices_of(person)? {
-        let stood = device.state == DeviceState::Admitted
-            || device.suspended
-            || device.ended_by == Some(EndedBy::Key);
-        if is_named(&device.kid) || is_anew && !stood {
+    for mut device in rows.devices_of(person)? {
+        if is_named(&device.kid) && device.stood {
+            device.stood = false;
+            rows.set_device(&device)?;
+        }
+        if is_named(&device.kid) || is_anew && !device.stood {
             rows.drop_link_peers_by(&device.kid, None)?;
         }
     }
@@ -503,7 +513,7 @@ pub(crate) fn admit(
 ) -> Result<Certificate, Refusal> {
     device.signer = Some(signer);
     (device.state, device.at) = (DeviceState::Admitted, now);
-    (device.suspended, device.ended_by) = (false, None);
+    (device.suspended, device.stood, device.ended_by) = (false, true, None);
     rows.signal(DEVICES);
     certify(core, rows, person, device, home, now)
 }
@@ -633,15 +643,33 @@ pub(crate) fn removes(
 ) -> Result<(), Refusal> {
     let rows = core.rows(tx);
     let device = removable(&rows, found.person, device)?;
-    let by = deck::answered_on(&rows, found)?.map(EndedBy::Person);
-    let (kid, person) = (device.kid, rows.person(found.person)?.ok_or(NO_DEVICE)?);
-    if key_of(&held_of(&person)?, &kid).is_none() {
-        core.rows_mut(tx).drop_link_peers_by(&kid, None)?;
+    let person = rows.person(found.person)?.ok_or(NO_DEVICE)?;
+    let is_gone = key_of(&held_of(&person)?, &device.kid).is_none();
+    sends_away(core, tx, found, device, is_gone)
+}
+
+/// Ends `device` by the word of `found`'s person on that computer, and with it its
+/// place at the link where that `ends_too`.
+fn sends_away(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    found: &Found,
+    mut device: DeviceRow,
+    ends_too: bool,
+) -> Result<(), Refusal> {
+    let rows = core.rows_mut(tx);
+    if ends_too {
+        rows.drop_link_peers_by(&device.kid, None)?;
     }
+    device.stood = false;
+    let by = deck::answered_on(&rows, found)?.map(EndedBy::Person);
     end(core, tx, device, by)
 }
 
-/// Refuses the device `found`'s person names `device`, which waits for them.
+/// Refuses the device `found`'s person names `device`, which waits for them. One
+/// that is new here may come again, to hear so. One that came by the place of a
+/// computer that was here before is that computer, under its next key: its person
+/// has said what is to become of it, and its place ends.
 pub(crate) fn refuses(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -650,8 +678,8 @@ pub(crate) fn refuses(
 ) -> Result<(), Refusal> {
     let rows = core.rows(tx);
     let device = named(&rows, found.person, device, DeviceState::Waiting)?;
-    let by = deck::answered_on(&rows, found)?.map(EndedBy::Person);
-    end(core, tx, device, by)
+    let has_place_of_before = device.stood;
+    sends_away(core, tx, found, device, has_place_of_before)
 }
 
 /// Where its person did something, as a sentence goes on with it.
@@ -1161,11 +1189,9 @@ impl Devices {
                 Some(peer) => link::kept_for(&rows, peer)?,
                 None => None,
             };
-            let is_anothers = |row: &LinkPeerRow| row.device != Some(asking.kid);
-            if kept
-                .as_ref()
-                .is_some_and(|row| row.person != id || row.suspended && is_anothers(row))
-            {
+            if kept.is_some_and(|row| {
+                row.person != id || row.suspended && row.device != Some(asking.kid)
+            }) {
                 return Err(if begins { link::ANOTHERS } else { NOT_LET_IN });
             }
             let known = rows.device(&asking.kid)?;
@@ -1181,6 +1207,7 @@ impl Devices {
                 signer: None,
                 state: DeviceState::Waiting,
                 suspended: false,
+                stood: false,
                 at: now.0,
                 here_at: now.0,
                 ended_by: None,
@@ -1221,16 +1248,14 @@ impl Devices {
                         rows.signal(DEVICES);
                     }
                     if let Some(peer) = asking.came.peer() {
-                        link::waits_at(&held, tx, peer, (&person, &device))?;
+                        link::waits_at(&held, tx, peer, (&person, &mut device))?;
                     }
                     let message = match asking.invitation {
                         _ if returns => format!("{RESTORED} {LETS_BACK_IN}"),
                         _ if is_out => let_out(device.ended_by.as_ref()),
                         Some(_) => format!("{NOT_INVITED} {LETS_IN}"),
                         // It comes by the place of one that was here before.
-                        None if kept.as_ref().is_some_and(is_anothers) => {
-                            format!("{NEW_KEY} {LETS_IN}")
-                        }
+                        None if device.stood => format!("{NEW_KEY} {LETS_IN}"),
                         None => format!("{NEW_HERE} {LETS_IN}"),
                     };
                     return Ok(Greeted::Waits(Waits {

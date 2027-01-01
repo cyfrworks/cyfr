@@ -455,6 +455,7 @@ fn things(
             signer: admitted.then(|| digest("an account's key")),
             state,
             suspended: at == 4,
+            stood: admitted || at == 4,
             at: 2,
             here_at: 2,
             ended_by: None,
