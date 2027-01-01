@@ -26,8 +26,8 @@
 //! - At a domain, that the home answers to that name. Whoever holds the name and
 //!   a certificate for it while the home still answers to it can pass the
 //!   question on, and the answer back. What holds there is TLS.
-//! - At this computer's own address, that the home is running there or is asked
-//!   by a program that is.
+//! - At this computer's own address, that the home runs there or is asked by a
+//!   program that has the port.
 //!
 //! An answer says nothing of the home that whoever asked did not know: whose
 //! key it is by is seen by those alone who have the key.
@@ -56,9 +56,10 @@ pub const NONCE_BYTES: usize = 32;
 
 /// The number of what this release reads of a home and a device to each other:
 /// this protocol, the device's channel and whatever goes over it. A later
-/// release that says something more has another, and reads whatever an earlier
-/// one says. Each side learns the other's by the question and its answer, and
-/// says nothing that the other does not read.
+/// release that says something more has the next one, and reads whatever an
+/// earlier one says. Each side learns the other's by the question and its
+/// answer, and both speak the lower of the two: a member that nobody knows is
+/// refused, everywhere. So the question's own form is for ever.
 pub const READS: u64 = 1;
 
 /// How long a statement is good after it was made.

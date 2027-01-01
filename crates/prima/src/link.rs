@@ -253,7 +253,9 @@ pub enum NoLink {
     NotOne,
 }
 
-/// Whether `text` has the form of a tunnel's address. What it names is for
+/// Whether `text` has the form of a tunnel's address, which is tailcat's own
+/// of today. A link of version 1 is kept for years, and is read in that form
+/// whatever form a later tailcat writes. What it names is for
 /// `cyfr-dial` to read (`apps/codex/internal/link`), which goes there.
 fn is_address(text: &str) -> bool {
     let spells = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');

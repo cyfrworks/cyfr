@@ -3,6 +3,8 @@
 
 //! `identity.json` and `sign_in.json`, every signature checked on its curve.
 
+use std::num::NonZeroU16;
+
 use p256::ecdsa::signature::Verifier as _;
 
 use super::grammar::Home;
@@ -11,7 +13,10 @@ use super::sign_in::{
     Purpose, Request, Unanswered, fragment, parse_fragment,
 };
 use super::*;
+use crate::device::Signer;
+use crate::device::whose::HomeKey;
 use crate::json;
+use crate::link::private_address;
 use crate::testkit::{Vectors, integer, text, vectors};
 
 type Json = serde_json::Value;
@@ -340,6 +345,58 @@ fn sign_in_fragments() {
             "{}",
             case["name"]
         );
+    }
+}
+
+/// Somebody hands out a link of their own making, by which they show themselves
+/// as the home they are, and passes on what is said there to a home that knows
+/// the device. It names their key, so what the device signs by it names them.
+#[test]
+fn a_sign_in_that_is_passed_on_is_good_at_no_other_home() {
+    let vectors = vectors("sign_in");
+    let log = values(&vectors.section("identity")["entries"]);
+    let account = State::walk(&log, &Curves).unwrap();
+    let seed = bytes(&value(&vectors.section("keys")["device_1"]["seed"])).unwrap();
+    let device = ed25519_dalek::SigningKey::from_bytes(&seed);
+    let public = device.verifying_key().to_bytes();
+    let signed = |asked: &Request| DeviceAnswer {
+        challenge: asked.challenge,
+        kid: Key::Device { public }.kid(),
+        signature: Signer::sign(&device, asked.digest().as_bytes()),
+    };
+    let proof = crate::testkit::vectors("home_proof");
+    let by_link = |home: &str| {
+        let key = HomeKey::parse(text(&proof.section("keys")[home]["public"])).unwrap();
+        private_address(&key, NonZeroU16::new(4000).unwrap())
+    };
+    let asked_at = |home: &str| {
+        let mut asked = vectors.section("requests")["sign_in"]["request"].clone();
+        asked["audience"] = home.into();
+        asked["return"] = format!("{home}/login").into();
+        Request::read(&value(&asked)).unwrap()
+    };
+    let went_to = asked_at(&by_link("home_2"));
+    for home in [
+        &by_link("home_1"),
+        "https://alice.example",
+        "http://localhost:4000",
+    ] {
+        let minted = asked_at(home);
+        let verified = |answer: &DeviceAnswer| {
+            let at = Home::parse(home).unwrap();
+            let now = minted.expires_at - 1;
+            answer
+                .verify(&minted, &account, &at, now, &Curves)
+                .map(|key| key.kid())
+        };
+        // As it came, it names another home than the device went to.
+        assert_ne!(minted.audience, went_to.audience);
+        // Changed to name that one, it is another request.
+        let mut changed = went_to.clone();
+        changed.challenge = minted.challenge;
+        let why = verified(&signed(&changed)).unwrap_err();
+        assert_eq!(why, Unanswered::BadSignature, "{home}");
+        assert!(verified(&signed(&minted)).is_ok(), "{home}");
     }
 }
 
