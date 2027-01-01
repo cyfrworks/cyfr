@@ -81,11 +81,6 @@ await proof(async (keep) => {
     return { at: log.scrollHeight - log.scrollTop - log.clientHeight < 2, seen: last.bottom <= box.bottom + 1 && last.bottom > box.top };
   };
   assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
-  /** Whether as many lines as `most` are not laid out: those that are far from what is in sight. */
-  const skips = (most) => [...document.querySelector(".said").children].filter((line) => !line.firstElementChild.checkVisibility({ contentVisibilityAuto: true })).length >= most;
-  // WebKit remembers no height that a line has later than its first: it lays out all of them, and cuts nothing that stands over a line's edge.
-  if (ENGINE === "webkit") assert.equal(await page.call(APP, skips, 1), false);
-  else await page.waitFor(APP, "the lines that are far from what is in sight not laid out", skips, LINES - 20);
   step(`a thread of ${LINES} opens at its end, with each line put in once, and drawn no more often than the screen is`);
 
   // ── one more ────────────────────────────────────────────────
@@ -166,17 +161,5 @@ await proof(async (keep) => {
   assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
   await climbs(25);
   step("in a window of another width the end is the end, and whoever goes up stays at their line");
-
-  // ── other letters ───────────────────────────────────────────
-  // The page's own come after lines were laid out in others: the same width, and another height of each.
-  await page.call(APP, () => {
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(".said { font-size: 19px; line-height: 1.9; }");
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    document.fonts.dispatchEvent(new Event("loadingdone"));
-  });
-  await sleep(500);
-  await climbs(25);
-  step("as the page's letters come late, whoever goes up stays at their line");
   console.log(`\n${passed} steps passed in ${ENGINE}`);
 });

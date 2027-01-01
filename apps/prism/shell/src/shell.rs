@@ -300,7 +300,20 @@ impl Shell {
         });
     }
 
-    /// The person quits, or was told why there is no window.
+    /// The person quits. Answers whether the program ends by that: what they
+    /// wrote and did not send holds it back once, and says so. A desktop that
+    /// ends their session waits for nobody.
+    pub(crate) fn quits(&self) -> bool {
+        let is_unsent = held(&self.homes).is_unsent();
+        if is_unsent && !prism_platform::session_ends() {
+            self.with(|homes, now| homes.quits(now));
+            return false;
+        }
+        self.quit(0);
+        true
+    }
+
+    /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
         #[cfg(target_os = "linux")]

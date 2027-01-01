@@ -606,6 +606,8 @@ pub struct Homes {
     /// assets.
     pieces: u64,
     opened: BTreeMap<u64, Opened>,
+    /// That its person leaves, which was held back.
+    leaving: Option<leaving::Held>,
     /// The newer release there is, and how far its person and the app are
     /// with it.
     newer: Option<Newer>,
@@ -678,6 +680,7 @@ impl Homes {
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
+            leaving: None,
             waited: (0, 0),
             called: None,
             device: device_name(device),
@@ -1809,6 +1812,7 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
+        self.stays_by(number);
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
@@ -1996,10 +2000,17 @@ impl Homes {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
-            Submit::Homes(HomesAct::SignOut) => acts.extend(self.sign_out(now)),
+            Submit::Homes(HomesAct::SignOut) => {
+                // The list is there again where they stay.
+                if self.is_unsent() {
+                    self.show_rows(now, acts);
+                }
+                acts.extend(self.asks_to_sign_out(now));
+            }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
+            Submit::Leave { leaving } => self.leaves(leaving, now, acts),
         }
     }
 
@@ -2061,9 +2072,9 @@ impl Homes {
         text: Zeroizing<String>,
         now: Now,
     ) -> Vec<Act> {
-        self.on_surface(now, |surface| {
-            surface.respond(instance, command, text, now.steady)
-        })
+        let done = self.surface.respond(instance, command, text, now.steady);
+        self.goes_on_beside(&done);
+        self.on_surface(now, |_| done)
     }
 
     /// The surface of `instance` could not be made.
@@ -2076,12 +2087,18 @@ impl Homes {
     /// The person closes the window of the surface of `instance` itself.
     /// `system_gone` is told next.
     pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.dismissed(instance, now.steady))
+        let done = self.surface.dismissed(instance, now.steady);
+        self.closes_by_window(&done, now);
+        self.on_surface(now, |_| done)
     }
 
     /// The person is about to close it, and it stays: what they typed in it
-    /// goes with it, which its document says first. None where it goes.
+    /// goes with it, which its document says first, or they press yet what had
+    /// it come. None where it goes.
     pub fn system_leaves(&mut self, instance: u64, now: Now) -> Option<Vec<Act>> {
+        if !self.may_close(now) {
+            return Some(Vec::new());
+        }
         let told = self.surface.leaves(instance, now.steady)?;
         Some(self.on_surface(now, |_| told))
     }
@@ -2596,7 +2613,7 @@ impl Homes {
         match entry {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
-            Entry::SignOut => self.sign_out(now),
+            Entry::SignOut => self.asks_to_sign_out(now),
             Entry::Security => {
                 let mut acts = Vec::new();
                 if let Some(home) = self.shown().cloned() {
@@ -2864,12 +2881,14 @@ impl Homes {
         };
         // An attempt ends at a time by the wall.
         let sign_in = self.sign_in.due().map(|at| now.steady_at(at));
+        let leaves = self.leaves_at().map(|at| now.steady_at(at));
         homes
             .flatten()
             .chain(self.surface.due())
             .chain(broker)
             .chain(main)
             .chain(sign_in)
+            .chain(leaves)
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
@@ -2889,6 +2908,7 @@ impl Homes {
             self.tries_key(now, &mut acts);
         }
         self.keeps_again(now, &mut acts);
+        self.leaves_unanswered(now, &mut acts);
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
                 channel.tick(device, now.steady)
@@ -3032,6 +3052,7 @@ impl Realm {
 mod account;
 mod adding;
 mod door;
+mod leaving;
 #[cfg(test)]
 mod tests;
 mod update;

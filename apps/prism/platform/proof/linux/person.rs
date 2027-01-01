@@ -136,6 +136,10 @@ impl Computer {
         Self { session, folder }
     }
 
+    pub fn folder(&self) -> &std::path::Path {
+        &self.folder
+    }
+
     pub fn starts(&self) -> Started {
         self.starts_and(|_| ())
     }
