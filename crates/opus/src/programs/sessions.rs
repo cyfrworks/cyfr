@@ -437,6 +437,12 @@ impl Opus {
             if matches!(wants.does, Does::Install(_)) && opus.held.installs(&program.server) {
                 return Err(BEING_INSTALLED);
             }
+            // A sign-in that somebody left open is of no use beside another.
+            if matches!(wants.does, Does::SignIn(_)) {
+                for live in opus.held.signs_in(&program.server) {
+                    settle(&opus.held, tx, &rows, live.id, &Over::CLOSED)?;
+                }
+            }
             has_room(&rows, &program, wants.way)?;
             // Whoever looks after a program that ended badly is not held back.
             if let Some(wait) = program.faults.held_back_ms(tx.now().0)

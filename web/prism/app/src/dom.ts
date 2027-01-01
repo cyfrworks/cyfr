@@ -63,6 +63,17 @@ export function focuses(element: HTMLElement | null | undefined, options?: Focus
   addEventListener("focus", gets, { once: true });
 }
 
+/** Tells `hears` each time this page is before its person again: from another window, or another tab. Returns what ends the telling. */
+export function comesBack(hears: () => void): () => void {
+  const sees = () => void (document.visibilityState !== "hidden" && hears());
+  addEventListener("focus", sees);
+  document.addEventListener("visibilitychange", sees);
+  return () => {
+    removeEventListener("focus", sees);
+    document.removeEventListener("visibilitychange", sees);
+  };
+}
+
 /** What is said of something to whoever does not see it has an id of its own, by which that is described. */
 let worded = 0;
 

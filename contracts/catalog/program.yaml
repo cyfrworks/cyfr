@@ -787,7 +787,7 @@ $defs:
         items: { type: string, maxLength: 4096 }
       # Its maker's own sign-in in its place, for one that your Aqua thinks
       # with and that keeps a folder, as it was at this revision. No words go
-      # with it.
+      # with it. Another one of this program that is still open ends by it.
       sign_in: { $ref: "#/$defs/Revision" }
   Write:
     type: object

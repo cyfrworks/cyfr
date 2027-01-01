@@ -3302,12 +3302,15 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
   assert.equal(escapes(), true);
   windowOn(made).button("Close").focus();
   assert.equal(escapes(), false);
+  (windowOn(made).tagged("textarea")[0] as Page).focus();
   // Once it is done the login ends by itself. How the program stands is asked of the program, and the steps are back.
   held.is = { is: "available", version: "2.1.358", account: { is: "signed_in", plan: "Max" } };
   kernel.says("program.output", { ended: {} }, 1);
   await turnsOf(20);
   assert.deepEqual([windowOn(made).classed("window-body").map(({ hidden }) => hidden), stepsIn(made)[1]], [[false, true], ["done", "Ready · Max", "", undefined]]);
 
+  // The keyboard was in the terminal, which is gone: it is at what the window asks.
+  assert.equal(document.activeElement, windowOn(made).button("Use it") as unknown);
   // It is offered to the Aqua, which keeps all else that was chosen of it.
   assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Use Claude Code for your Aqua?");
   await press("Use it");
@@ -3347,6 +3350,79 @@ test("the window may be closed at any time: a sign-in ends with it, a terminal a
   view.end?.();
   await turnsOf();
   assert.equal(windowOn(made), undefined);
+});
+
+test("a program that was added in another window since is the one that is set up, and nobody signs for a second", async () => {
+  // It was there before the press, or is as the home takes it: the home refuses a second one of a name.
+  for (const [isLate, is, step] of [[false, { is: "missing" }, "Needs sign-in"], [true, { is: "missing" }, "Needs sign-in"], [false, { is: "available", version: "2.1.358", account: { is: "signed_in" } }, "Ready"]] as const) {
+    const { made, kernel, held, sets, press, view } = await setting();
+    await sets("Claude Code");
+    const other = knownOne({ revision: 1 });
+    held.is = is;
+    if (!isLate) held.programs = [other];
+    kernel.answers["program.create"] = () => {
+      held.programs = [other];
+      return refusal("program_exists", "You have a program of this name already.");
+    };
+    await press("Install");
+    assert.deepEqual([kernel.asked("program.create").length, stepsIn(made)[0]?.slice(0, 3), stepsIn(made)[1]?.[1]], [isLate ? 1 : 0, ["done", "Version 2.1.358", ""], step]);
+    // One that is installed by then is left as it is.
+    assert.equal(kernel.asked("program.install").length, is.is === "missing" ? 1 : 0);
+    view.end?.();
+  }
+  // Where another use has the name by now, that is said, and the next press takes one that is free.
+  const { made, kernel, held, sets, press, view } = await setting();
+  await sets("Claude Code");
+  const adds = kernel.answers["program.create"];
+  kernel.answers["program.create"] = () => ((held.programs = [knownOne({ way: "terminal", command: "bash" })]), refusal("program_exists", "You have a program of this name already."));
+  await press("Install");
+  assert.deepEqual(stepsIn(made)[0], ["now", "", "You have a program of this name already.", "Install"]);
+  kernel.answers["program.create"] = adds;
+  await press("Install");
+  assert.equal(kernel.asked("program.create").at(-1)?.program, "claude-code-2");
+  assert.equal(stepsIn(made)[1]?.[1], "Needs sign-in");
+  view.end?.();
+});
+
+test("what was added, changed or removed in another window is there once this one comes to the front, with whoever is at the page where they were", async () => {
+  const { made, kernel, held, sets, view } = await setting();
+  const front = async () => {
+    comesToFront(false);
+    comesToFront(true);
+    await turnsOf();
+  };
+  const opener = () => made.tagged("button").find((one) => one.getAttribute("aria-label") === "Set up Antigravity") as Page;
+  opener().focus();
+  await front();
+  assert.equal(document.activeElement, opener() as unknown);
+  // The window that is open goes on with the one that is there by now.
+  await sets("Claude Code");
+  held.programs = [knownOne({ revision: 1 })];
+  held.is = { is: "available", version: "2.1.358", account: { is: "signed_out" } };
+  await front();
+  assert.deepEqual(stepsIn(made).map((step) => step?.[1]), ["Version 2.1.358", "Needs sign-in"]);
+  windowOn(made).close();
+  await turnsOf();
+  assert.deepEqual(standsIn(made, "Claude Code"), ["Needs sign-in", "Sign in", ""]);
+  held.programs = [];
+  await front();
+  assert.deepEqual([standsIn(made, "Claude Code").slice(0, 2), made.tagged("button").some((one) => one.getAttribute("aria-label") === "Set up Claude Code")], [[undefined, undefined], true]);
+  view.end?.();
+  const read = kernel.asked("program.list").length;
+  await front();
+  assert.equal(kernel.asked("program.list").length, read, "a page that is left reads nothing");
+});
+
+test("nobody is asked to sign for a program where nothing runs programs, as far as the page knows that", async () => {
+  const nowhere = refusal("locus_unavailable", "Nothing can run just now.", "unavailable");
+  const { made, kernel, sets, press, view } = await setting({ "program.status": nowhere }, [knownOne({ program: "openai-codex", command: "cyfr-codex codex", revision: 1 })]);
+  await sets("Claude Code");
+  assert.deepEqual(stepsIn(made)[0], ["now", "", "This CYFR can’t run programs right now. Try again in a few minutes.", "Refresh"]);
+  // One that is there says whether any runs.
+  kernel.answers["program.status"] = stood({ is: "missing", revision: 1 });
+  await press("Refresh");
+  assert.deepEqual([stepsIn(made)[0], kernel.asked("program.create")], [["now", "", "", "Install"], []]);
+  view.end?.();
 });
 
 test("what stands in the way of a step is said at that step, and one that cannot say whether it is signed in is asked by the Aqua", async () => {

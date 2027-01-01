@@ -30,7 +30,7 @@ const LOGINS = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/pr
 const [VERSION, PLAN] = ["2.1.358", "Max"];
 
 export class StubPrograms {
-  readonly #all: { program: Json; stands: StubStands; isInstalling?: boolean }[];
+  readonly #all: { program: Json; stands: StubStands; isInstalling?: boolean; folder?: string; signsIn?: AtTerminal }[];
   readonly #opens: Opens;
   /** Whether a session is over, by its name. */
   readonly #isOver: (session: string) => boolean;
@@ -39,6 +39,11 @@ export class StubPrograms {
   asks = 120;
   /** Nothing that runs programs is there. */
   away = false;
+  /** What the next installer writes as it fails, and what a program writes that does not say how it stands. */
+  fails: string | undefined;
+  silent: string | undefined;
+  #folders = 0;
+  #revision = 0;
 
   constructor(all: readonly StubProgram[], opens: Opens, isOver: (session: string) => boolean) {
     [this.#opens, this.#isOver] = [opens, isOver];
@@ -46,7 +51,18 @@ export class StubPrograms {
   }
 
   #made({ environment = [], keys = [], ...args }: Json): Json {
-    return { ...args, environment: environment.map(({ name }: Json) => name), keys: keys.map(({ provider }: Json) => provider), revision: 1, sessions: [], ended: [] };
+    return { ...args, environment: environment.map(({ name }: Json) => name), keys: keys.map(({ provider }: Json) => provider), revision: ++this.#revision, sessions: [], ended: [] };
+  }
+
+  /** What its home refuses of `op` before anybody is asked to sign for it: there is one program of a name. */
+  refuses(op: string, args: Json): Json | undefined {
+    const isTaken = op === "program.create" && this.#all.some(({ program }) => program.program === args.program);
+    return isTaken ? { refusal: { class: "conflict", reason: "program_exists", message: "You have a program of this name already.", stage: "handler" } } : undefined;
+  }
+
+  /** What the folder is called that `one` keeps now. One that is emptied keeps another. */
+  #folderOf(one: { folder?: string }): string {
+    return (one.folder ??= `fld_${String(++this.#folders).padStart(32, "0")}`);
   }
 
   /** What `op` is answered, or nothing where it is no operation of theirs. */
@@ -59,16 +75,19 @@ export class StubPrograms {
       case "program.list":
         return { ok: { programs: { programs: this.#all.map(({ program }) => ({ ...program, sessions: program.sessions.filter(({ session }: Json) => !this.#isOver(session)) })) } } };
       case "program.create":
+        if (one) return this.refuses(op, args);
         this.#all.push({ program: this.#made(args), stands: { is: "missing" } });
-        return { ok: { created: { program: args.program, revision: 1 } } };
+        return { ok: { created: { program: args.program, revision: this.#revision } } };
       case "program.delete":
-        if (one) this.#all.splice(this.#all.indexOf(one), 1);
+        if (!one) return none;
+        this.#all.splice(this.#all.indexOf(one), 1);
         return { ok: { deleted: { program: args.program } } };
       case "program.status":
         if (!one) return none;
         // That one is being installed is the home's to say, and the program is asked nothing.
         if (one.isInstalling) return { ok: { status: { program: args.program, revision: one.program.revision, is: "installing", installs: false, updates: false } } };
         await waits(this.asks);
+        if (this.silent !== undefined && !this.away) return { ok: { unanswered: { program: args.program, says: this.silent } } };
         return this.away ? nowhere : { ok: { status: { program: args.program, revision: one.program.revision, installs: one.stands.is === "missing", updates: one.stands.is !== "missing", ...one.stands } } };
       case "program.models":
         if (!one) return none;
@@ -81,13 +100,38 @@ export class StubPrograms {
         await waits(this.installs);
         one.isInstalling = false;
         if (this.away) return nowhere;
-        one.stands = { is: "available", version: VERSION, account: { is: one.program.command.startsWith("cyfr-opencode") ? "unknown" : "signed_out" } };
-        return { ok: { done: { program: args.program, did: "installed", version: VERSION } } };
+        if (this.fails !== undefined) {
+          const says = this.fails;
+          this.fails = undefined;
+          return { ok: { not_done: { program: args.program, why: "failed", says } } };
+        }
+        // What is signed in to stays so in its folder, whichever version is there.
+        const { is, version, account = { is: one.program.command.startsWith("cyfr-opencode") ? "unknown" : "signed_out" } } = one.stands;
+        one.stands = { is: "available", version: VERSION, account };
+        return { ok: { done: { program: args.program, did: is === "missing" ? "installed" : version === VERSION ? "unchanged" : "updated", version: VERSION } } };
+      // How much is in it is known while something of it runs.
+      case "program.folder": {
+        if (!one) return none;
+        if (!("kept" in one.program.folder)) return { refusal: { class: "conflict", reason: "program_keeps_no_folder", message: "The program keeps no folder: what it writes is gone as each session ends. Change it to keep one first.", stage: "handler" } };
+        const runs = one.program.sessions.some(({ session }: Json) => !this.#isOver(session));
+        return { ok: { folder: { program: args.program, folder: this.#folderOf(one), megabytes: one.program.folder.kept.megabytes, ...(runs && { bytes: one.stands.is === "missing" ? 0 : 342_000_000 }) } } };
+      }
+      case "program.empty":
+        if (!one) return none;
+        if (this.#folderOf(one) === args.seen) {
+          delete one.folder;
+          one.stands = { is: "missing" };
+        }
+        return { ok: { emptied: { program: args.program } } };
       case "program.session": {
         const { open } = args.act;
         // What is done at a terminal that is open is the home's.
         if (!one || !open) return one ? undefined : none;
+        if (this.away) return nowhere;
+        // There is one sign-in of a program at a time.
+        if (open.sign_in !== undefined) one.signsIn?.ends("It was closed.");
         const session = this.#opens({ columns: open.columns, rows: open.rows }, (at) => {
+          if (open.sign_in !== undefined) one.signsIn = at;
           at.writes(open.sign_in === undefined ? "$ " : (LOGINS.find(({ program }) => program === args.program)?.writes ?? "Sign in here.\n").replaceAll("\n", "\r\n"));
           let typed = "";
           // Whoever sends the code is signed in, and the login ends by itself.

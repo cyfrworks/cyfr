@@ -134,8 +134,15 @@ await proof(async (keep) => {
   step("loaded anew, the page says that it is installed still, and then what is next");
 
   // ── signed in to, by its own way ───────────────────────────
-  await press(".next-step button", "Sign in");
-  await sees("its sign-in, with the keyboard", (now) => now?.title === "Sign in to Claude Code" && now.isTyping);
+  // A page that is loaded anew leaves its sign-in open. The next one takes its place.
+  for (const isLeft of [true, false]) {
+    await press(".next-step button", "Sign in");
+    await sees("its sign-in, with the keyboard", (now) => now?.title === "Sign in to Claude Code" && now.isTyping);
+    assert.equal((await home.programs.answers("program.list", {})).ok.programs.programs[0].sessions.length, 1);
+    if (!isLeft) break;
+    await page.goto(`${home.origin}/`);
+    await page.waitFor(APP, "what is next", (row) => JSON.stringify((0, eval)(`(${row})`)("Claude Code")) === '["Needs sign-in","Sign in"]', String(inRow));
+  }
   await page.waitFor(APP, "what it asks for", () => document.querySelector(".screen")?.textContent.includes("Paste code here"));
   assert.match(await page.call(APP, () => document.querySelector(".window").textContent), /Your keys go to Claude Code\./);
   await shoot("window-3-signing-in");
@@ -147,13 +154,15 @@ await proof(async (keep) => {
   await page.type("the-code");
   await page.key("Enter");
   const done = await sees("the steps, both done", (now) => now?.asks === "Use Claude Code for your Aqua?");
+  // The keyboard was in the terminal, which is gone: it is at what the window asks.
+  assert.equal(await page.call(APP, () => document.activeElement.textContent), "Use it");
   assert.deepEqual(done.steps, [["done", "Version 2.1.358"], ["done", "Ready · Max"]]);
   await shoot("window-4-done");
   await isNarrow("the question");
   step("the program's sign-in has the keyboard, Escape too, and the steps are back once it is done");
 
   // ── used ───────────────────────────────────────────────────
-  await press(".window button", "Use it");
+  await page.key("Enter");
   await sees("that it is used", (now) => now?.asks === "Your Aqua uses Claude Code.");
   await page.key("Escape");
   await sees("the page", (now) => now === undefined);

@@ -13,7 +13,7 @@ import { type Known, knownOf } from "./known.ts";
 import { type Ground, type Page, turns } from "./parts.ts";
 import { type Watched, watched } from "./session.ts";
 import { uses } from "./settings/aqua.ts";
-import { addsKnown, isReady, says, standingsOf, stepOf, titleOf } from "./standing.ts";
+import { addsKnown, isAquas, isReady, says, standingsOf, stepOf, thereOf, titleOf } from "./standing.ts";
 import { sizeIn } from "./terminal.ts";
 
 /** What is set up, among the programs that are there: one that CYFR knows and that is not there yet, or one that is. */
@@ -53,8 +53,15 @@ function step(nth: number, title: string, about: string) {
   };
 }
 
+/** A window that is open. */
+export interface Open {
+  closes(): void;
+  /** The programs that are there are these by now: one that was added or changed elsewhere since is the one that is set up. */
+  sees(programs: readonly Program[]): void;
+}
+
 /** Opens the window over `page`. It is gone with the page, or once it was closed. */
-export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, keys }: Opener): { closes(): void } {
+export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, keys }: Opener): Open {
   const { kernel } = ground;
   const standings = standingsOf(kernel);
   /** It as it is there, once it is. */
@@ -83,12 +90,15 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     if (!program && "known" in of) {
       doing = "adding";
       draws();
-      const added = await page.does(() => addsKnown(ground, of.known, of.beside), undefined, say);
+      const added = await page.does(() => addsKnown(ground, of.known), undefined, say);
       doing = undefined;
       // In a browser its person signed on another page, and this one is gone: it is opened anew there.
       if (!added) return draws();
-      program = added;
+      program = added.program;
       void changed();
+      // One that somebody added elsewhere may be installed by now, or signed in to.
+      if (!added.isNew) await standings.again(program);
+      if (!added.isNew && standings.of(program)?.state !== "missing") return;
     }
     if (program) await standings.install(program);
   };
@@ -104,13 +114,18 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     const was = at;
     turn();
     if (!was) return;
+    // Whoever is at what goes, or at nothing, goes on where the next thing is to do. Elsewhere in the window they stay.
+    const isLost = [null, document.body, back].includes(document.activeElement as HTMLElement | null) || terminal.contains(document.activeElement);
     if (ends && !was.shown.terminal.isOver && !(await was.shown.ends()) && isOpen) return;
     at = undefined;
     was.shown.terminal.end();
     terminal.replaceChildren();
     draws();
+    if (isLost && isOpen) goesOn();
     if (program && !said) void standings.again(program);
   };
+  /** Has the keyboard be at the next thing to do: what the window asks, or else the button of the step that is next. */
+  const goesOn = () => focuses([takes, asks, sign, again, install, close].find((one) => one.isConnected && !one.disabled && !one.hidden && !(offer.hidden && offer.contains(one))));
   const opens = async (isToSignIn: boolean) => {
     if (!program || doing) return;
     const of = program;
@@ -149,8 +164,9 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   const second = step(2, isFree ? "Sign in" : "Sign in with your own plan", isFree ? `${title}’s free models need no sign-in. Sign in to use a provider of your own.` : `You sign in on ${title}’s own page, so your password stays with them.`);
   const install = button("Install", () => installs());
   const sign = button("Sign in", () => opens(true));
-  const again = button("Refresh", () => program && standings.again(program));
-  const question = el("p", {});
+  /** Asks how the program stands, or, where it is not there yet, any that is: that says whether one could run. */
+  const again = button("Refresh", () => (program ? standings.again(program) : standings.asks(of.beside.filter(isAquas), true)));
+  const question = el("p", { id: "setup-question" });
   const takes = button("Use it", async () => {
     if (!program) return;
     const { program: name } = program;
@@ -166,7 +182,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     ground.go({ page: "thread" });
   });
   const notNow = button("Not now", () => closes());
-  const offer = el("div", { class: "window-asks", role: "group", hidden: "" }, question, el("div", { class: "acts" }, takes, asks, notNow));
+  const offer = el("div", { class: "window-asks", role: "group", "aria-labelledby": "setup-question", hidden: "" }, question, el("div", { class: "acts" }, takes, asks, notNow));
   const steps = el("div", { class: "window-body" }, el("ol", { class: "steps" }, first.element, second.element), offer);
   const own = button("Use its own terminal", () => opens(false), { class: "link" });
   const key = button("Use an API key instead", () => {
@@ -194,9 +210,10 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     install.classList.add("primary");
     again.disabled = isAsked;
     const asksAgain = ["no_answer", "unversioned"].includes(state ?? "");
+    // Nobody signs for what could not run, or presses for it.
     const nowhere = standings.isAway ? "This CYFR can’t run programs right now. Try again in a few minutes." : "";
-    const canInstall = !program || standings.isAway || ["asking", "installing", "missing", "install_failed", "outdated"].includes(state ?? "");
-    first.draws(isThere ? "done" : "now", word, isThere ? "" : trouble || nowhere || (is?.why ?? ""), isThere ? undefined : asksAgain ? again : canInstall && !(state === "missing" && is?.why) ? install : undefined);
+    const canInstall = !program || ["asking", "installing", "missing", "install_failed", "outdated"].includes(state ?? "");
+    first.draws(isThere ? "done" : "now", word, isThere ? "" : trouble || nowhere || (is?.why ?? ""), isThere ? undefined : asksAgain || standings.isAway ? again : canInstall && !(state === "missing" && is?.why) ? install : undefined);
 
     sign.disabled = doing === "opening";
     sign.textContent = doing === "opening" ? "Opening…" : "Sign in";
@@ -246,5 +263,14 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   if (program) standings.asks([program]);
   if (begins === "install") void installs();
   if (begins === "sign_in") void opens(true);
-  return { closes };
+  return {
+    closes,
+    sees(programs) {
+      const now = program ? programs.find((one) => one.program === program?.program) : "known" in of && thereOf(of.known, programs);
+      if (!now || now.revision === program?.revision) return;
+      program = now;
+      standings.asks([now]);
+      draws();
+    },
+  };
 }

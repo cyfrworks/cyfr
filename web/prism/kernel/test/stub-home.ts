@@ -462,6 +462,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const { op, args } = frame;
     const bad = invalid(op, args);
     if (bad) return { refusal: bad };
+    const taken = programs?.refuses(op, args);
+    if (taken) return taken;
     if (programs && op === "program.create") {
       const waits = fresh(frame, "Add this program", "It runs whatever it was written to do, with what you give it here.", [
         fact("Called", args.program),

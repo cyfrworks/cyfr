@@ -6,7 +6,7 @@
 // these are two steps that lead the page of the Aqua, and after that they
 // are folded under its crew.
 
-import { button, el, focuses } from "../dom.ts";
+import { button, comesBack, el, focuses } from "../dom.ts";
 import type { Brain } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
 import { type Keyed, goesThere, keyed, keysOf } from "../keyed.ts";
@@ -87,10 +87,17 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
     }
   };
   let draws: (() => void)[] = [];
+  /** What the rows are of. */
+  let drawn = "";
   const there = el("div", { class: "rows" });
   const services = el("div", { class: "rows", id: "aqua-keys" });
   /** A row for each program: those that CYFR knows, in its order, whether or not they are there, and any other that is. */
   function rows(): void {
+    // What is there already stays, with whoever is at it.
+    const now = JSON.stringify([programs.map(({ program, revision }) => [program, revision]), used(), ...[has.own, has.lent].map((has) => [...has].map(({ title }) => title))]);
+    if (now === drawn) return;
+    drawn = now;
+    const was = rowsOf.contains(document.activeElement) ? document.activeElement?.closest(".row")?.querySelector("strong")?.textContent : undefined;
     draws = [];
     const missing = new Set(addable(programs));
     const aquas = programs.filter(isAquas);
@@ -111,6 +118,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
       const isThere = has.own.has(service) || has.lent.has(service);
       return row(`${title} key`, metadata(isThere && pill(has.own.has(service) ? "Key added" : "Shared with you", "good"), `An API key for the host ${host}`), !isThere && adds);
     }));
+    if (was) focuses([...rowsOf.querySelectorAll(".row")].find((row) => row.querySelector("strong")?.textContent === was)?.querySelector("button"));
   }
 
   // ── the second step ────────────────────────────────────────
@@ -244,10 +252,12 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
   }
   const ordered = () => programs.filter(isAquas).sort((one, other) => Number(other.program === used()) - Number(one.program === used()));
   const latest = turns();
-  async function reads(): Promise<void> {
+  /** Reads how all of it is by now, and says where that could not be read. `quietly` leaves what the page says as it is: nobody asked. */
+  async function reads(quietly = false): Promise<void> {
     const isLast = latest();
     // What cannot be read of the keys keeps nobody from a program.
-    const found = await page.reads(() => Promise.all([kernel.call("program.list", {}), keyed(ground).catch(() => undefined), keysOf(ground).catch(() => undefined)]), "How your Aqua is set up couldn’t be read.");
+    const all = () => Promise.all([kernel.call("program.list", {}), keyed(ground).catch(() => undefined), keysOf(ground).catch(() => undefined)]);
+    const found = await (quietly ? all().catch(() => undefined) : page.reads(all, "How your Aqua is set up couldn’t be read."));
     // Where it is not known, what was chosen is said as it was.
     if (!found && isLast() && !isRead) tells(true);
     if (!found || !isLast()) return;
@@ -255,17 +265,20 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
     [programs, aqua, isRead] = [list.programs.programs, is, true];
     const goes = (held: Parameters<typeof goesThere>[0]) => new Set(SERVICES.filter(({ host }) => goesThere(held, host)));
     has = { own: goes(keys?.own ?? []), lent: goes(keys?.offered ?? []) };
+    window?.sees(programs);
     rows();
     shows();
     standings.asks(ordered());
   }
   const unwatched = standings.watch(shows);
+  const isLeft = comesBack(() => void reads(true));
   void reads().then(() => void (keys && toKeys()));
   return {
     leads,
     folded,
     end() {
       unwatched();
+      isLeft();
       window?.closes();
     },
   };

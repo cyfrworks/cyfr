@@ -1347,6 +1347,29 @@ async fn a_program_for_thinking_is_signed_in_to_at_its_terminal() {
     let start: Start = home.backends.running().remove(0).1;
     assert_eq!(start.argv, ["cyfr-sign-in"]);
     assert!(!start.apart);
+    // A page that was loaded anew left it open. Another takes its place, and
+    // whatever else is open of the program stays.
+    let terminal =
+        raw(&json!({ "program": "thinker", "act": { "open": { "columns": 80, "rows": 24 } } }));
+    home.acts(terminal).await.unwrap();
+    home.acts(signs_in("thinker", 1, json!([]))).await.unwrap();
+    let left = || {
+        home.backends
+            .running()
+            .into_iter()
+            .map(|(_, start)| start.argv)
+    };
+    let is_ended = async {
+        while left().count() > 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), is_ended)
+        .await
+        .unwrap();
+    let mut open: Vec<_> = left().collect();
+    open.sort();
+    assert_eq!(open, [vec![], vec!["cyfr-sign-in".to_owned()]]);
     for (name, seen, why) in [
         ("shell", 2, "program_no_brain"),
         ("thinker", 2, "program_changed"),
@@ -1356,7 +1379,11 @@ async fn a_program_for_thinking_is_signed_in_to_at_its_terminal() {
         let no = no.unwrap_err();
         assert_eq!(refused(&no), (Class::Conflict, why), "{name}");
     }
-    assert_eq!(home.backends.running().len(), 1);
+    assert_eq!(
+        home.backends.running().len(),
+        2,
+        "and none was ended for it"
+    );
     let words = signs_in("thinker", 1, json!(["--help"]));
     let no = home.acts(words).await.unwrap_err();
     assert_eq!(refused(&no).1, "program_arguments_invalid");

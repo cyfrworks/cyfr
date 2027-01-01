@@ -68,8 +68,10 @@ const NOWHERE = "locus_unavailable";
 const GOES_ON = "program_being_installed";
 /** How long until a program that is being installed is asked about once more. */
 const INSTALLS_MS = 3_000;
-/** How long what a program said is taken for how it stands: a sign-in may end at its maker's at any time. */
+/** How long what a program said is taken for how it stands: a sign-in may end at its maker's at any time. What its person has still to do for it they may have done elsewhere since. */
 const KEPT_MS = 10 * 60_000;
+const UNDONE_MS = 30_000;
+const UNDONE: readonly State[] = ["missing", "outdated", "signed_out", "unknown", "no_answer", "unsaid", "unversioned"];
 
 /** The models a program has, as it lists them. */
 export type Models = Extract<ProgramModelsAnswer, { models: unknown }>["models"];
@@ -92,11 +94,28 @@ export function titleOf(program: Program, all: readonly Program[]): string {
   const isOnly = all.every((one) => one.program === program.program || makersTitle(one) !== title);
   return isOnly || title === program.program ? title : `${title} (${program.program})`;
 }
-/** Has `known` be there beside `programs`, which its person signs for. Resolves to it as it is now. */
-export async function addsKnown({ kernel }: Ground, known: Known, programs: readonly Program[]): Promise<Program | undefined> {
-  const { created } = await kernel.call("program.create", { program: freeName(known, programs), way: "brain", command: known.command, folder: { kept: { megabytes: MEGABYTES } } });
-  const now = await kernel.call("program.list", {});
-  return now.programs.programs.find(({ program }) => program === created.program);
+/** The one of `programs` that is `known`, where an Aqua may use it. */
+export const thereOf = (known: Known, programs: readonly Program[]): Program | undefined => programs.find((one) => isAquas(one) && knownOf(one.command) === known);
+/** Why a program is not added by a name that another has by then. */
+const TAKEN = "program_exists";
+/**
+ * Has `known` be there, which its person signs for, and resolves to it as it is now and whether it is new. Another window
+ * may have added it since this one was opened: that one is taken, and nobody signs for a second.
+ */
+export async function addsKnown({ kernel }: Ground, known: Known): Promise<{ program: Program; isNew: boolean } | undefined> {
+  const reads = async () => (await kernel.call("program.list", {})).programs.programs;
+  const all = await reads();
+  const there = thereOf(known, all);
+  if (there) return { program: there, isNew: false };
+  try {
+    const { created } = await kernel.call("program.create", { program: freeName(known, all), way: "brain", command: known.command, folder: { kept: { megabytes: MEGABYTES } } });
+    const program = (await reads()).find(({ program }) => program === created.program);
+    return program && { program, isNew: true };
+  } catch (error) {
+    const since = error instanceof Refused && error.refusal.reason === TAKEN ? thereOf(known, await reads()) : undefined;
+    if (!since) throw error;
+    return { program: since, isNew: false };
+  }
 }
 /** The program that the person's Aqua uses, by its name, where it uses one and that can be read. */
 export async function aquasProgram({ kernel }: Ground): Promise<string | undefined> {
@@ -143,7 +162,7 @@ export class Standings {
     if (anew) for (const { program } of programs) this.#ages(program);
     const isOld = ({ program, revision }: Program) => {
       const last = this.#said.get(program);
-      return !last || last.revision < revision || last.is.state === "installing" || Date.now() - last.at > KEPT_MS;
+      return !last || last.revision < revision || last.is.state === "installing" || Date.now() - last.at > (UNDONE.includes(last.is.state) ? UNDONE_MS : KEPT_MS);
     };
     const waited = this.#queue.filter(({ done }) => done.length > 0);
     const isWaited = ({ program }: Program) => waited.some((one) => one.program.program === program);

@@ -5,7 +5,7 @@
 // CYFR knows to add.
 
 import { words } from "./catalog.ts";
-import { button, el, sure } from "./dom.ts";
+import { button, comesBack, el, focuses, sure } from "./dom.ts";
 import type { Environment, Keys, Made, Program, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
@@ -260,6 +260,8 @@ export function programs(ground: Ground, page: Page): () => void {
     /** What was read of it until now is of before, and is said no more. */
     const emptied = () => {
       void list.again();
+      // What it was installed as and signed in to went with that.
+      standings.asks(all.filter((one) => one.program === program && isAquas(one)), true);
       panel.replaceChildren(el("p", { role: "status" }, GONE), el("div", { class: "acts" }, closes));
       void holds(program, `${GONE} `);
     };
@@ -353,6 +355,7 @@ export function programs(ground: Ground, page: Page): () => void {
       all = programs.programs;
       used = uses;
       return { items: all, shown() {
+        window?.sees(all);
         yours.hidden = all.length === 0;
         offers();
         asksAll();
@@ -393,7 +396,17 @@ export function programs(ground: Ground, page: Page): () => void {
   const yours = part("Your programs", list.element);
   /** Each that CYFR knows and that is not there yet, with the one button that adds it. */
   const offered = el("div", { class: "rows" });
-  const offers = () => void offered.replaceChildren(...addable(all).map((known) => row(known.title, need(known), button("Set up", () => sets({ known, beside: all }), { "aria-label": `Set up ${known.title}` }))));
+  let offering = "";
+  const offers = () => {
+    const now = addable(all);
+    // What is there already stays, with whoever is at it. Who was at one that is added by now is at its row.
+    if (now.map(({ name }) => name).join() === offering) return;
+    offering = now.map(({ name }) => name).join();
+    const was = offered.contains(document.activeElement) ? document.activeElement?.closest(".row")?.querySelector("strong")?.textContent : undefined;
+    offered.replaceChildren(...now.map((known) => row(known.title, need(known), button("Set up", () => sets({ known, beside: all }), { "aria-label": `Set up ${known.title}` }))));
+    if (was) focuses([...yours.querySelectorAll(".row"), ...offered.children].find((row) => row.querySelector("strong")?.textContent === was)?.querySelector("button"));
+  };
+  ends.push(comesBack(() => void list.again()));
   const stored = new Stored(ground, page);
   ends.push(() => stored.end());
   /** The form of a program, filled in as it `is`, or with what was `filled` in before and handed back, and what is sent of it. */
