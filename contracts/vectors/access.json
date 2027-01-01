@@ -1462,10 +1462,11 @@
         "profiles": []
       },
       "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "who": "only this computer",
       "sentences": [
-        "Who can reach CYFR: only this computer",
+        "The CYFR app, by a private link: off.",
+        "A browser on other devices: off.",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
     },
@@ -1477,10 +1478,11 @@
         "profiles": []
       },
       "private": "http://h-xeypbemm44chehc5.localhost:8080",
+      "who": "only this computer",
       "sentences": [
-        "Who can reach CYFR: only this computer",
+        "The CYFR app, by a private link: off.",
+        "A browser on other devices: off.",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:8080",
-        "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
     },
@@ -1496,11 +1498,11 @@
         ]
       },
       "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "who": "your devices on Tailscale, and people you share this machine with",
       "sentences": [
-        "Who can reach CYFR: your devices on Tailscale, and people you share this machine with",
+        "The CYFR app, by a private link: off.",
+        "A browser, at https://cyfr.tail1a2b3c.ts.net: on. Your devices on Tailscale, and people you share this machine with there, can open the page. Only people who are let in can sign in.",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "Browser address: https://cyfr.tail1a2b3c.ts.net",
-        "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
     },
@@ -1516,11 +1518,11 @@
         ]
       },
       "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "who": "anyone on the internet, who still has to sign in",
       "sentences": [
-        "Who can reach CYFR: anyone on the internet, who still has to sign in",
+        "The CYFR app, by a private link: off.",
+        "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only people who are let in can sign in.",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "Browser address: https://cyfr.example.com",
-        "CYFR's link: off",
         "Certificate email: ops@example.com",
         "Ports opened on this machine: 80 and 443"
       ]
@@ -1536,11 +1538,11 @@
         ]
       },
       "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "who": "anyone on the internet, who still has to sign in",
       "sentences": [
-        "Who can reach CYFR: anyone on the internet, who still has to sign in",
+        "The CYFR app, by a private link: off.",
+        "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only people who are let in can sign in.",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "Browser address: https://cyfr.example.com",
-        "CYFR's link: off",
         "Ports opened on this machine: 80 and 443"
       ]
     },
@@ -1554,11 +1556,11 @@
         "profiles": []
       },
       "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "who": "whoever your own proxy lets through, who still has to sign in",
       "sentences": [
-        "Who can reach CYFR: whoever your own proxy lets through, who still has to sign in",
+        "The CYFR app, by a private link: off.",
+        "A browser, at https://cyfr.example.com: on. Whoever your own proxy lets through can open the page. Only people who are let in can sign in.",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "Browser address: https://cyfr.example.com",
-        "CYFR's link: off",
         "Ports opened on this machine: none",
         "Your proxy sends CYFR's requests to: http://127.0.0.1:4001"
       ]
@@ -1573,10 +1575,11 @@
         ]
       },
       "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "who": "this computer, and the CYFR app of people who are let in",
       "sentences": [
-        "Who can reach CYFR: this computer, and the devices you approve through CYFR's link",
+        "The CYFR app, by a private link: on. Only people who are let in get through.",
+        "A browser on other devices: off.",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "CYFR's link: on",
         "Ports opened on this machine: none"
       ]
     },
@@ -1592,11 +1595,11 @@
         ]
       },
       "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "who": "anyone on the internet, who still has to sign in",
       "sentences": [
-        "Who can reach CYFR: anyone on the internet, who still has to sign in",
+        "The CYFR app, by a private link: on. Only people who are let in get through.",
+        "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only people who are let in can sign in.",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "Browser address: https://cyfr.example.com",
-        "CYFR's link: on",
         "Ports opened on this machine: 80 and 443"
       ]
     }

@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -13,6 +12,7 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,16 +25,24 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/repotest"
 )
 
-// Each answer to the first run's question of another way in runs the
-// command of that way, which shows its change and asks before it makes
-// it: CYFR, started first, is switched once to it, with the same tunnel
-// key and setup token, and the setup link is said at the new address. A wrong
-// number is asked again, and an address pasted whole is read as its
-// domain.
-func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
+// appSetup is how a first start says its setup link, with token, for the CYFR
+// app, by the private link l.
+func appSetup(l link.Link, token string) string {
+	return "\nIn the CYFR app, on any computer, paste this under Add a CYFR to set up its first person:\n\n" + l.String() + "/setup#" + token +
+		"\n\nIt is a key: whoever uses it first administers this CYFR, from anywhere. It is good for an hour.\n" +
+		"The app: https://github.com/cyfrworks/cyfr#the-cyfr-app\n\nOr, in a browser:\n"
+}
+
+// Each answer to the question of a CYFR's first start is what it starts with:
+// .env has it before anything runs, so CYFR starts once, and the setup link is
+// said for the CYFR app and at the address chosen. Enter is the private link. A
+// wrong number is asked again, an address pasted whole is read as its domain,
+// and only what joins a tailnet asks once more.
+func TestEachAnswerOfTheFirstStartIsWhatItStartsWith(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		answers []string
@@ -42,13 +50,15 @@ func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
 		host    string
 		joins   int
 	}{
-		{"Tailscale", []string{"2", "yes", "yes"}, access.Target{Browser: access.BrowserTailnet}, "cyfr.tail1234.ts.net", 1},
-		{"a domain", []string{"9", "3", "cyfr", "https://CYFR.example.com/", "yes"}, access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com"}, "cyfr.example.com", 0},
-		{"their own proxy", []string{"4", "cyfr.example.com:8443", "yes", "no"}, access.Target{Browser: access.BrowserProxy, Domain: "cyfr.example.com:8443", Hops: "1"}, "cyfr.example.com:8443", 0},
+		{"Enter", []string{""}, access.Target{Browser: access.BrowserNone, Link: access.LinkOn}, "localhost", 0},
+		{"Tailscale", []string{"2", "yes"}, access.Target{Browser: access.BrowserTailnet, Link: access.LinkOn}, "cyfr.tail1234.ts.net", 1},
+		{"a domain", []string{"9", "3", "cyfr", "https://CYFR.example.com/"}, access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com", Link: access.LinkOn}, "cyfr.example.com", 0},
+		{"their own proxy", []string{"4", "cyfr.example.com:8443"}, access.Target{Browser: access.BrowserProxy, Domain: "cyfr.example.com:8443", Hops: "1", Link: access.LinkOn}, "cyfr.example.com:8443", 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			s.engine.addressChanges = []string{"Every browser signs in again."}
+			l := serverLink(t)
+			s.answer("rpc.out", linkText(l))
 			out, err := firstUp(t, true, c.answers...)
 			if err != nil {
 				t.Fatalf("cyfr up: %v\n%s", err, out)
@@ -56,12 +66,18 @@ func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
 			if s.engine.starts != 1 || len(s.engine.joins) != c.joins || len(s.engine.switches) != 1 || s.engine.switches[0].Target != c.target {
 				t.Fatalf("started %d times, joined %v and switched %+v, want one switch to %+v\n%s", s.engine.starts, s.engine.joins, s.engine.switches, c.target, out)
 			}
-			env := envAssignments(".env")
-			if env["CYFR_BROWSER"] != c.target.Browser || env["CYFR_HOST"] != c.host {
-				t.Errorf(".env says %s at %s, want %s at %s", env["CYFR_BROWSER"], env["CYFR_HOST"], c.target.Browser, c.host)
+			if env := s.engine.under[0].env; !strings.Contains(env, "\nCYFR_LINK=on\n") || !strings.Contains(env, "\nCYFR_BROWSER="+c.target.Browser+"\n") || !strings.Contains(env, "\nCYFR_HOST="+c.host+"\n") {
+				t.Errorf("it started under\n%s", env)
 			}
-			if at := "Open https://" + c.host + "/setup#" + setupTokenOf(t); strings.LastIndex(out, at) < strings.Index(out, "Do you want another way in?") {
-				t.Errorf("the setup link is not said at the new address, %q:\n%s", at, out)
+			address := "https://" + c.host
+			if c.target.Browser == access.BrowserNone {
+				address = projectPrivate(t)
+			}
+			if at := appSetup(l, setupTokenOf(t)) + "Open " + address + "/setup#" + setupTokenOf(t); !strings.Contains(out, at) {
+				t.Errorf("the setup link is not said as\n%s\nbut:\n%s", at, out)
+			}
+			if n := strings.Count(out, "How do you want to reach this CYFR"); n != 1 {
+				t.Errorf("it asked %d times", n)
 			}
 			if holder := s.engine.held(); holder != "" {
 				t.Errorf("the lock is still held, by %s", holder)
@@ -70,125 +86,188 @@ func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
 	}
 }
 
-// CYFR runs once the question is asked, so nothing after it changes cyfr
-// up's exit status: a change that fails, one that leaves CYFR on this
-// machine only, and an interrupt at the question are said in their own
-// words, then that CYFR runs as before, only where it does.
-func TestNothingAfterTheQuestionFailsCyfrUp(t *testing.T) {
-	const (
-		asBefore = "CYFR runs as before, and `cyfr access` asks again, any time.\n"
-		look     = "`cyfr access status` shows what runs, and `cyfr access` asks again, any time.\n"
-	)
+// Not at all, no terminal, and an input that ends before an answer each leave
+// CYFR to this computer alone, and its link, which speaks to somebody else's
+// servers, off.
+func TestWithoutAYesTheLinkStaysOff(t *testing.T) {
+	for name, c := range map[string]struct {
+		terminal bool
+		input    io.Reader
+	}{
+		"not at all":         {true, typed(t, "5")},
+		"no terminal":        {false, noInput{t}},
+		"an input that ends": {true, strings.NewReader("")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			askTerminal, askInput = func() bool { return c.terminal }, c.input
+			out, err := runCommand(t, t.Context(), "up", "--no-pull")
+			if err != nil || s.engine.starts != 1 || len(s.engine.switches) != 0 {
+				t.Fatalf("cyfr up answered %v, started %d times and switched %+v\n%s", err, s.engine.starts, s.engine.switches, out)
+			}
+			if on, _ := projectEnv(t).value("CYFR_LINK"); on != "" || accessOf(t) != access.BrowserNone || strings.Contains(out, "cyfr://") {
+				t.Errorf(".env has CYFR_LINK=%s at %s:\n%s", on, accessOf(t), out)
+			}
+			if asked := strings.Contains(out, waysAsked); asked != c.terminal {
+				t.Errorf("asked: %v, want %v\n%s", asked, c.terminal, out)
+			}
+		})
+	}
+}
+
+// The question is the first start's alone, and only where no way is on: a CYFR
+// that started once, and one whose .env has a way, are asked nothing and start
+// as they are. One whose first start failed is asked again.
+func TestOnlyAFirstStartWithNoWayAsks(t *testing.T) {
+	for name, c := range map[string]struct {
+		started bool
+		env     map[string]string
+		asks    bool
+	}{
+		"started before, no way on":    {started: true},
+		"never started, its link on":   {env: map[string]string{"CYFR_LINK": "on"}},
+		"never started, at a domain":   {env: map[string]string{"CYFR_BROWSER": "domain", "CYFR_HOST": "cyfr.example.com", "CYFR_PUBLIC_URL": "https://cyfr.example.com"}},
+		"never started, no way on yet": {asks: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newAccessProject(t)
+			if c.started {
+				if err := os.MkdirAll("data/home", 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(databaseFile, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.env != nil {
+				if err := access.EditEnvFile(".env", c.env, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := read(t, ".env")
+			askTerminal = func() bool { return true }
+			askInput = noInput{t}
+			if c.asks {
+				askInput = typed(t, "5")
+			}
+			var out bytes.Buffer
+			if err := askFirstWay(t.Context(), &out, false); err != nil {
+				t.Fatal(err)
+			}
+			if asked := out.Len() > 0; asked != c.asks || read(t, ".env") != before || len(s.switches) != 0 {
+				t.Errorf("asked: %v, want %v; switched %+v, .env changed: %v\n%s", asked, c.asks, s.switches, read(t, ".env") != before, out.String())
+			}
+		})
+	}
+}
+
+// A way that did not come to be is said in its own words, and the question
+// stands: the next answer is taken, and CYFR starts.
+func TestAWayThatFailsIsAskedAgain(t *testing.T) {
+	const still = "CYFR is still reached from this computer alone. Choose again, or 5 to go on with that.\n"
 	for _, c := range []struct {
 		name    string
 		set     func(s *fakeStack)
 		answers []string
-		// block leaves the question past answers unanswered, where the
-		// person interrupts it.
-		block bool
-		said  string
+		said    string
 	}{
-		{"a change that fails", func(s *fakeStack) { s.switchErr = errors.New("the address could not be installed") },
-			[]string{"3", "cyfr.example.com", "yes"}, false, "the address could not be installed\n" + asBefore},
-		{"a change that leaves CYFR stopped and Locus running", func(s *fakeStack) {
-			s.switchErr = errors.New("CYFR did not start again")
-			s.status.Containers = []access.Container{{Service: endpointService, Name: "p-cyfr-1", State: "exited"}, {Service: "locus", Name: "p-locus-1", State: "running"}}
-		}, []string{"3", "cyfr.example.com", "yes"}, false, "CYFR did not start again\n" + look},
-		{"a tailnet not ready", func(s *fakeStack) {
-			local := startedLocalReceipt("switch")
-			s.switchReceipt = &local
-		}, []string{"2", "yes", "yes"}, false, access.Refuse("tailnet_node_mismatch", mismatch()).Message() + "\n"},
-		{"an interrupt of their proxy's check, the change made", func(*fakeStack) {}, []string{"4", "cyfr.example.com", "yes"}, true,
-			"\nInterrupted. CYFR is set to be reached at https://cyfr.example.com, and whether your proxy serves it was not checked.\n" + look},
-		{"an interrupt", func(*fakeStack) {}, nil, true, "\nInterrupted; how CYFR is reached was not changed.\n" + asBefore},
+		{"a change that fails", func(s *fakeStack) { s.switchErr = errors.New("the address could not be installed") }, []string{"3", "cyfr.example.com", "5"}, "the address could not be installed\n" + still},
+		{"a tailnet not joined", func(*fakeStack) {}, []string{"2", "no", "5"}, "Nothing changed.\n" + still},
+		{"no domain given", func(*fakeStack) {}, []string{"3", "", "5"}, "Nothing changed.\n" + still},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			s.engine.status.Containers = []access.Container{{Service: endpointService, Name: "p-cyfr-1", State: "running"}}
 			c.set(s.engine)
-			var out string
-			var err error
-			if !c.block {
-				out, err = firstUp(t, true, c.answers...)
-			} else {
-				in, asked := blockAfter(t, c.answers...)
-				askTerminal = func() bool { return true }
-				askInput = bufio.NewReader(in)
-				err = interruptAt(t, asked, func(ctx context.Context) error {
-					var err error
-					out, err = runCommand(t, ctx, "up", "--no-pull")
-					return err
-				})
-			}
-			if err != nil || !strings.Contains(out, "CYFR is running.\n") || !strings.Contains(out, c.said) {
-				t.Errorf("cyfr up exits %v, want 0, and it to say:\n%s\nit printed:\n%s", err, c.said, out)
+			out, err := firstUp(t, true, c.answers...)
+			if err != nil || s.engine.starts != 1 || accessOf(t) != access.BrowserNone || !strings.Contains(out, c.said) {
+				t.Errorf("cyfr up answered %v and started %d times, at %s; want it to say\n%s\nit said\n%s", err, s.engine.starts, accessOf(t), c.said, out)
 			}
 		})
 	}
 }
 
-// A tailnet chosen at the question that cannot serve CYFR yet leaves it on this
-// machine alone, where the setup link opens: the last one said is that one,
-// over SSH with what brings it to the person's own computer, with what makes
-// one for the tailnet once it serves CYFR, and then why it does not. No setup
-// link is given where nothing answers.
-func TestATailnetThatIsNotReadyLeavesTheSetupLinkHere(t *testing.T) {
-	overSSH(t)
-	for _, remote := range []bool{false, true} {
-		t.Run(fmt.Sprintf("over SSH %v", remote), func(t *testing.T) {
-			s := newFirstRunScenario(t)
-			saved := machine.remote
-			t.Cleanup(func() { machine.remote = saved })
-			machine.remote = func() bool { return remote }
-			s.engine.addressChanges = []string{"Every browser signs in again."}
-			local := startedLocalReceipt("switch")
-			s.engine.switchReceipt = &local
-			out, err := firstUp(t, true, "2", "yes", "yes")
-			if err != nil {
-				t.Fatalf("cyfr up: %v\n%s", err, out)
-			}
-			_, after, _ := strings.Cut(out, "Do you want another way in?")
-			want := setHere(projectPrivate(t), setupTokenOf(t))
-			if remote {
-				want = tunnelledTo(projectPrivate(t), setupTokenOf(t))
-			}
-			want = strings.TrimPrefix(want, "\n") + hereAlone + access.Refuse("tailnet_node_mismatch", mismatch()).Message() + "\n"
-			if !strings.Contains(after, want) {
-				t.Errorf("cyfr up ended\n%s\nwant it to say\n%s", after, want)
-			}
-			if strings.Contains(out, "ts.net/setup#") {
-				t.Errorf("cyfr up gives a setup link where nothing answers:\n%s", out)
-			}
-		})
+// An interrupt at the question starts nothing and changes nothing of how CYFR
+// is reached, and the next cyfr up goes on from there.
+func TestAnInterruptAtTheFirstQuestionStartsNothing(t *testing.T) {
+	s := newFirstRunScenario(t)
+	in, asked := blockAfter(t)
+	askTerminal = func() bool { return true }
+	askInput = in
+	err := interruptAt(t, asked, func(ctx context.Context) error {
+		_, err := runCommand(t, ctx, "up", "--no-pull")
+		return err
+	})
+	if ExitStatus(err) != exitInterrupted || !strings.Contains(fmt.Sprint(err), "has not started: run 'cyfr up' to start it.") || s.engine.starts != 0 || len(s.engine.switches) != 0 {
+		t.Errorf("the interrupted question answered %v, started %d times and switched %+v", err, s.engine.starts, s.engine.switches)
 	}
 }
 
-// An interrupt at the question leaves CYFR started and reached as it was.
-func TestTheQuestionOfAnotherWayInEndsOnAnInterrupt(t *testing.T) {
+// An interrupt at cyfr access's question leaves CYFR reached as it was.
+func TestTheQuestionOfAccessEndsOnAnInterrupt(t *testing.T) {
 	s := newAccessProject(t)
 	in, asked := blockAfter(t)
 	askInput = in
-	err := interruptAt(t, asked, func(ctx context.Context) error { return askWayIn(ctx, &bytes.Buffer{}, true) })
+	err := interruptAt(t, asked, func(ctx context.Context) error { return runAccessAsk(ctx, &bytes.Buffer{}) })
 	wantInterrupted(t, err, "Interrupted; how CYFR is reached was not changed.")
 	if len(s.switches) != 0 {
 		t.Errorf("the interrupted question switched %+v", s.switches)
 	}
 }
 
-// cyfr access alone says how CYFR is reached and asks the first run's
-// question.
+// cyfr access alone says how CYFR is reached and whom each way lets through,
+// then asks the first start's question, where Enter keeps what is. What is
+// chosen is the whole of it: a domain brings the link, the link alone ends the
+// domain, and not at all ends both. Each is shown, and asked about, first.
 func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	s := newAccessProject(t)
 	askTerminal = func() bool { return true }
-	askInput = typed(t, "")
-	out, err := runCommand(t, t.Context(), "access")
-	want := "CYFR is reached as .env says:\n  Who can reach CYFR: only this computer\n  Address on this computer: " + projectPrivate(t) + "\n"
-	if err != nil || !strings.HasPrefix(out, want) || !strings.Contains(out, "\nDo you want another way in?\n  1. No, leave it as it is (`cyfr access` asks again, any time)\n  2. Tailscale") || len(s.switches) != 0 {
-		t.Errorf("cyfr access answered %v after the switches %+v:\n%s", err, s.switches, out)
+	at := func(answers ...string) string {
+		t.Helper()
+		askInput = typed(t, answers...)
+		out, err := runCommand(t, t.Context(), "access")
+		if err != nil {
+			t.Fatalf("cyfr access, answered %q: %v\n%s", answers, err, out)
+		}
+		return out
 	}
-	askInput = typed(t, "3", "cyfr.example.com", "yes")
-	if out, err := runCommand(t, t.Context(), "access"); err != nil || accessOf(t) != access.BrowserDomain {
-		t.Errorf("cyfr access, answered a domain, left CYFR at %s (%v):\n%s", accessOf(t), err, out)
+	want := "How this CYFR is reached, as .env says:\n  The CYFR app, by a private link: off.\n  A browser on other devices: off.\n  Address on this computer: " + projectPrivate(t) + "\n"
+	if out := at(""); !strings.HasPrefix(out, want) || !strings.HasSuffix(out, "\n\n"+waysAsked+"Choose, or press Enter to keep it as it is: ") || len(s.switches) != 0 {
+		t.Errorf("cyfr access switched %+v and said:\n%s", s.switches, out)
+	}
+	if out := at("5"); !strings.Contains(out, "CYFR is already reached that way") || len(s.switches) != 0 {
+		t.Errorf("what is already so switched %+v and said:\n%s", s.switches, out)
+	}
+	for _, c := range []struct {
+		answers []string
+		browser string
+		link    string
+		shown   string
+	}{
+		{[]string{"3", "cyfr.example.com", "no"}, access.BrowserNone, "", "CYFR will be reached by the CYFR app, through its private link, and by anyone on the internet, who still has to sign in, at https://cyfr.example.com"},
+		{[]string{"3", "cyfr.example.com", "yes"}, access.BrowserDomain, "on", "  CYFR's private link: off → on\n"},
+		{[]string{"1", "yes"}, access.BrowserNone, "on", "CYFR will be reached by the CYFR app, through its private link, and from this computer at "},
+		{[]string{"5", "yes"}, access.BrowserNone, "", "  CYFR's private link: on → off\n"},
+	} {
+		out := at(c.answers...)
+		if on, _ := projectEnv(t).value("CYFR_LINK"); accessOf(t) != c.browser || on != c.link || !strings.Contains(out, c.shown) {
+			t.Errorf("answered %q, CYFR is at %s with its link %q, want %s and %q, and it to show %q:\n%s", c.answers, accessOf(t), on, c.browser, c.link, c.shown, out)
+		}
+	}
+}
+
+// Enter at the address asked for keeps the one CYFR has, its certificate's email
+// with it, where only the private link is new beside it.
+func TestTheLinkComesBesideTheDomainThatIs(t *testing.T) {
+	s := newAccessProject(t)
+	if err := runAccess(t.Context(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com", acmeEmail: "ops@example.com"}, true, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	askTerminal = func() bool { return true }
+	askInput = typed(t, "3", "", "yes")
+	out, err := runCommand(t, t.Context(), "access")
+	want := access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com", ACMEEmail: "ops@example.com", Link: access.LinkOn}
+	if got := s.switches[len(s.switches)-1].Target; err != nil || got != want || strings.Contains(out, "The address changes") {
+		t.Errorf("cyfr access answered %v and switched to %+v, want %+v:\n%s", err, got, want, out)
 	}
 }
 
@@ -272,9 +351,9 @@ func TestADomainsPortsAreEnvs(t *testing.T) {
 	if len(s.switches) != 0 {
 		t.Errorf("it switched to %+v", s.switches)
 	}
-	askInput = typed(t, "")
+	askInput = typed(t, "3", "")
 	out.Reset()
-	if err := runAccessAsk(context.Background(), &out); err != nil || !strings.Contains(out.String(), "A domain, for anyone who signs in, on this machine's ports 8080 and 8443\n") {
+	if err := runAccessAsk(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR serves the domain on ports 8080 and 8443 of this machine, and the domain's DNS has to name it.\n") {
 		t.Errorf("cyfr access answered %v:\n%s", err, out.String())
 	}
 	out.Reset()

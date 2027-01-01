@@ -42,7 +42,8 @@ var setupLinkCmd = &cobra.Command{
 // runSetupLink is `cyfr setup-link` in the working directory: under the
 // stack's lock and after recovery, CYFR stopped where it runs, the link made
 // (mintSetupToken), CYFR started again, whatever became of the link, and the
-// link printed last. A CYFR that runs is stopped only once a person said yes.
+// link printed last, for the CYFR app too where the private link is on
+// (setupInApp). A CYFR that runs is stopped only once a person said yes.
 // One that started again on this machine alone has its link at the address it
 // has here, and that start's sentence and exit status are the command's.
 func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
@@ -127,6 +128,10 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		return errors.Join(fmt.Errorf("No link was made: %w", minted), started)
 	}
 	setupMinted = token
+	if running && started == nil && head.Link() {
+		l, err := readyLink(ctx, e, head, linkWait, out)
+		fmt.Fprintln(out, setupInApp(l, err, "administer this CYFR")+"\n\nOr, in a browser:")
+	}
 	link, _ := setupLink(address)
 	if address == words.Private && machine.remote() {
 		fmt.Fprintln(out, tunnelled(address))
