@@ -39,7 +39,7 @@ const FORMS: Record<string, [place: Place, called: string]> = {
 };
 /** The place that a page is by the name a host has of it. */
 /** What is said on another page of a change that waits on the one that is `called` so. */
-const keptAt = (called: string): string => `Your change was not made. It is kept at the top of ${called}.`;
+const keptAt = (called: string): string => `Your change wasn’t made. It is kept at the top of ${called}.`;
 const placeOf = (page: PageName): Place => {
   const section = SECTIONS.find((name) => page === `settings.${name}`);
   return section ? { page: "settings", section } : { page: page as "thread" | "entries" | "automation" | "files" };
@@ -58,15 +58,15 @@ const STANDING: Record<Home["state"], string> = {
   locked: "Locked",
   key_locked: "Keyring locked",
   mismatch: "Not compatible",
-  signed_out: "Not let in",
+  signed_out: "Signed out",
 };
 
 /** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
-  lost: "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.",
-  locked: "This computer is locked. Unlock it to go on.",
+  lost: "Your CYFR is out of reach. You see what was here last, and what you send waits until it is back.",
+  locked: "This computer is locked. Unlock it to continue.",
   key_locked: KEYRING_LOCKED,
-  signed_out: "This CYFR does not let this computer in. Press its name at the top, then “Your CYFRs”, to see why.",
+  signed_out: "This computer is signed out of this CYFR. Press its name at the top, then “Your CYFRs”, to see why.",
 };
 
 export function workspace(transport: Transport): void {
@@ -185,7 +185,7 @@ export function workspace(transport: Transport): void {
       cardsWait = waiting;
       ways();
       if (isDone) returns();
-      const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
+      const notice = waiting === 0 ? "CYFR has something open. Close it to continue here." : "A card from your CYFR is open.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
@@ -202,7 +202,7 @@ export function workspace(transport: Transport): void {
   // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
   for (const used of ["input", "change", "click"]) main.addEventListener(used, ({ target }) => void (isUsed ||= main.contains(target as Node)));
   const people = new People(kernel);
-  const says = (error: unknown) => void (trouble.textContent = why(error, "That could not be done."));
+  const says = (error: unknown) => void (trouble.textContent = why(error, "That couldn’t be done."));
   const ground: Ground = {
     kernel,
     people,
@@ -321,7 +321,7 @@ export function workspace(transport: Transport): void {
     if (at.page === "thread") return void shown.anew?.();
     const [focused, top, tall] = [document.activeElement, main.scrollTop, shown.element.offsetHeight];
     if (isUsed || (focused !== main && main.contains(focused))) {
-      if (!shown.anew?.()) trouble.textContent = "This page may still show what was there before. Open it again to see what is there now.";
+      if (!shown.anew?.()) trouble.textContent = "This page may be out of date. Open it again to see it as it is now.";
       return;
     }
     go(at);
@@ -419,7 +419,7 @@ export function workspace(transport: Transport): void {
       "nav",
       { class: "tools", "aria-label": "Tools" },
       button("Add a credential", () => void kernel.form("secret_form").catch(says)),
-      button("Pair a chat", () => void kernel.form("pair_form").catch(says)),
+      button("Connect a chat", () => void kernel.form("pair_form").catch(says)),
     );
     made.element.append(tools);
     return made;
@@ -558,7 +558,7 @@ export function workspace(transport: Transport): void {
     try {
       await people.know();
     } catch (error) {
-      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "Your CYFR did not say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
+      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "Your CYFR didn’t say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
       return;
     } finally {
       beginning = false;

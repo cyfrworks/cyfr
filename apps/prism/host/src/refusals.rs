@@ -72,22 +72,24 @@ impl Fault {
     const fn message(self) -> &'static str {
         match self {
             Self::KernelOnly => "Only CYFR itself does that.",
-            Self::UseAsset => "A picture or a model is asked for as one.",
-            Self::Malformed => "That is not what this may be.",
-            Self::Unsendable => "That is nested deeper than a request may be.",
-            Self::NumberReused => "That number was used before.",
-            Self::EpochOver => "The session this was asked in is over.",
-            Self::TooLarge => "That is more than a request holds.",
+            Self::UseAsset => "That picture or 3D model couldn’t be loaded.",
+            Self::Malformed => "That request isn’t valid.",
+            Self::Unsendable => "That is nested too deeply to send.",
+            Self::NumberReused => "That request was sent twice.",
+            Self::EpochOver => "This page has started over since that was asked. Try again.",
+            Self::TooLarge => "That is too large to send.",
             Self::Busy => "Too much at once. Try again in a moment.",
-            Self::CardOpen => "Answer what CYFR is asking first.",
+            Self::CardOpen => "Answer the card first.",
             Self::FormOpen => "Finish the page that is open first.",
             Self::QuestionOpen => "Answer the question that is open first.",
-            Self::NotGranted => "You cannot see this just now.",
-            Self::AssetCorrupt => "This file did not arrive as it should be.",
+            Self::NotGranted => "You can’t see this right now.",
+            Self::AssetCorrupt => "This file arrived damaged.",
             Self::CatalogMismatch => {
-                "This app and your CYFR are of different versions. Update the older one."
+                "This app and your CYFR are different versions. Update the older one."
             }
-            Self::Uncertain => "Your CYFR's answer was lost: this may or may not have been done.",
+            Self::Uncertain => {
+                "Your CYFR’s answer was lost, so this may or may not have been done."
+            }
         }
     }
 

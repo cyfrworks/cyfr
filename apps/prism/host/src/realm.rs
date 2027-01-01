@@ -302,14 +302,14 @@ impl Unenrolled {
             Self::InTheClear => (
                 Class::InvalidArgument,
                 "home_in_the_clear",
-                "This address begins with http://, so anybody on the way there could read and \
+                "This address begins with http://, so anyone on the way there could read and \
                  change what you do. Use the address of this CYFR that begins with https://. \
                  Only a CYFR on this computer can be opened without it.",
             ),
             Self::TooMany => (
                 Class::Conflict,
                 "homes_full",
-                "Your list holds no more CYFRs. Remove one first.",
+                "Your list is full. Remove a CYFR first.",
             ),
         };
         refused(class, reason, message)

@@ -526,7 +526,7 @@ async function hostile() {
     const answered = home.raise({ kind: "line", title: back ? "Send a request?" : "Send another?", verdicts: ["deny", "allow_once", "allow_always"] });
     await page.waitFor(KERNEL, "the card", (selector, title) => document.querySelector(selector)?.textContent === title, CARD, back ? "Send a request?" : "Send another?");
     await page.type("0123456789");
-    assert.deepEqual(await page.call(KERNEL, () => [document.querySelectorAll("iframe").length, document.querySelector("dialog.system .notice").textContent]), [0, "What was open beneath took the keyboard, so it was closed. It opens again when you are done here."]);
+    assert.deepEqual(await page.call(KERNEL, () => [document.querySelectorAll("iframe").length, document.querySelector("dialog.system .notice").textContent]), [0, "The page behind this took the keyboard, so it was closed. It opens again when you’re done here."]);
     // The application is taken down as it grabs the focus, which may be in the instant a key is on its way: that key goes to nobody. What matters is that the application hears none, and that the card hears whatever is typed from then on: a first key that nobody heard is typed again, and heard.
     const first = await typed();
     assert.ok("0123456789".length - first.length <= 1, `the kernel heard ${first} of 0123456789`);

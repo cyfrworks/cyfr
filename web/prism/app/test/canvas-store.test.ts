@@ -99,7 +99,7 @@ test("a reading starts over with nothing kept on reread, on a gap and on another
   }
   // Any other end is the end: it says so, and reads nothing by itself.
   home.ends("canvas.changes", "revoked");
-  assert.deepEqual([store.standing, store.trouble], ["over", "You may read this canvas no more. Ask someone who can to let you in again."]);
+  assert.deepEqual([store.standing, store.trouble], ["over", "You can no longer read this canvas. Ask someone who can to give you access again."]);
 });
 
 test("a page that brings no node and no end is a fault that is shown, and is not asked for again in a loop", async () => {
@@ -270,11 +270,11 @@ test("an edit the home did not keep is withdrawn, said in the words of what was 
   assert.deepEqual(home.asked("canvas.read").at(-1), { thread: THREAD, of: { nodes: ["a"] } });
   assert.deepEqual([store.view("a")?.rect, store.view("a")?.locked, textOf(store, "a")], [{ x: 9, y: 9, w: 200, h: 200 }, true, "theirs"]);
   assert.deepEqual(notices.map(({ says, by }) => [says, by?.person]), [
-    ["Your change was not kept: it was locked.", "per_ben"],
-    ["Your change was not kept: it became something else.", "per_ben"],
-    ["3 more of your changes were not kept.", undefined],
+    ["Your change wasn’t kept: it was locked.", "per_ben"],
+    ["Your change wasn’t kept: it became something else.", "per_ben"],
+    ["3 more of your changes weren’t kept.", undefined],
   ]);
-  assert.deepEqual(["gone", "there", "place", "rows.r7"].map(whyNot), ["it was removed", "something of that name is there already", "it was moved somewhere else", "its rows r7 was changed meanwhile"]);
+  assert.deepEqual(["gone", "there", "place", "rows.r7"].map(whyNot), ["it was removed", "something of that name is there already", "it was moved somewhere else", "its rows r7 was changed in the meantime"]);
 });
 
 test("out of reach nothing is written: the edit is refused here and nothing is kept for later", async () => {
@@ -300,23 +300,23 @@ test("a writing says how it ended once its own batch is answered, or as soon as 
   writes("of b", "b");
   writes("of another b", "b", 9);
   await settle();
-  assert.deepEqual([...ends], [["of another b", "Your change was not kept: it became something else."]]);
+  assert.deepEqual([...ends], [["of another b", "Your change wasn’t kept: it became something else."]]);
   // The node it waited to change is removed: it will not be written, and the one beside it still will.
   home.says("canvas.changes", batch(5, [], [{ node: "b", at: 5 }]));
   await settle();
-  assert.deepEqual([...ends].slice(1), [["of b", "Your change was not kept: it was removed."]]);
+  assert.deepEqual([...ends].slice(1), [["of b", "Your change wasn’t kept: it was removed."]]);
   answers[0]?.resolve({ applied: { revision: 6, replaced: [], more: 0 } });
   await settle();
   assert.deepEqual([[...ends].slice(2), home.asked("canvas.apply").length], [[["first", undefined]], 2]);
   answers[1]?.resolve({ changed: { revision: 6, newer: [], more: 0 } });
   await settle();
-  assert.deepEqual([...ends].slice(3), [["second", "This canvas changed meanwhile, and your change was not made. Make it again."]]);
+  assert.deepEqual([...ends].slice(3), [["second", "This canvas changed in the meantime, and your change wasn’t made. Make it again."]]);
   // A reading that ends leaves nobody waiting: neither for what is on its way, nor for what never went.
   writes("on its way", "a");
   writes("waiting", "a");
   store.open();
   await settle();
-  const unknown = "Your CYFR did not say whether your change was made. Look whether it is there.";
+  const unknown = "Your CYFR didn’t say whether your change was made. Check whether it is there.";
   assert.deepEqual([[...ends].slice(4), home.asked("canvas.apply").length], [[["on its way", unknown], ["waiting", unknown]], 3]);
 });
 
@@ -398,13 +398,13 @@ test("an edit that waits is never written to another node of the same name, nor 
   assert.deepEqual(store.view("b")?.rect, { x: 0, y: 0, w: 200, h: 200 });
   first.resolve({ applied: { revision: 7, replaced: [], more: 0 } });
   await settle();
-  assert.deepEqual([home.asked("canvas.apply").length, notices.map(({ node, says }) => [node, says])], [1, [["b", "Your change was not kept: it became something else."]]]);
+  assert.deepEqual([home.asked("canvas.apply").length, notices.map(({ node, says }) => [node, says])], [1, [["b", "Your change wasn’t kept: it became something else."]]]);
 
   // A hand that took the first `b` and lets go now writes nothing either: what it saw is not what is there.
   store.write([{ set: { node: "b", rect: { x: 9, y: 9, w: 200, h: 200 } } }], new Map([["b", 1]]));
   store.write([{ set: { node: "gone", name: "x" } }]);
   await settle();
-  assert.deepEqual([home.asked("canvas.apply").length, notices.slice(1).map(({ node, says }) => [node, says])], [1, [["b", "Your change was not kept: it became something else."], ["gone", "Your change was not kept: it was removed."]]]);
+  assert.deepEqual([home.asked("canvas.apply").length, notices.slice(1).map(({ node, says }) => [node, says])], [1, [["b", "Your change wasn’t kept: it became something else."], ["gone", "Your change wasn’t kept: it was removed."]]]);
   // The node that is there is written as itself, against the revision that was on the screen when the hand moved it.
   store.write([{ set: { node: "b", rect: { x: 9, y: 9, w: 200, h: 200 } } }], new Map([["b", 6]]));
   await settle();
@@ -421,7 +421,7 @@ test("an edit that waited is not sent once the home is out of reach: it is taken
   store.away = true;
   first.resolve({ applied: { revision: 5, replaced: [], more: 0 } });
   await settle();
-  assert.deepEqual([home.asked("canvas.apply").length, store.view("b")?.rect, notices.at(-1)?.says], [1, { x: 0, y: 0, w: 200, h: 200 }, "Your CYFR cannot be reached. Nothing was changed."]);
+  assert.deepEqual([home.asked("canvas.apply").length, store.view("b")?.rect, notices.at(-1)?.says], [1, { x: 0, y: 0, w: 200, h: 200 }, "Your CYFR can’t be reached. Nothing was changed."]);
 });
 
 test("what is typed into a form goes to the form it was typed into: never to another node of its name, and to a changed form only as written for an earlier one", async () => {
@@ -469,7 +469,7 @@ test("a reading that is over stays over, whatever of it comes late, until it is 
   home.ends("canvas.changes", "revoked");
   second.resolve(page(3, [note("b", "b", 3)]));
   await settle();
-  assert.deepEqual([store.standing, store.trouble, store.view("b")], ["over", "You may read this canvas no more. Ask someone who can to let you in again.", undefined]);
+  assert.deepEqual([store.standing, store.trouble, store.view("b")], ["over", "You can no longer read this canvas. Ask someone who can to give you access again.", undefined]);
   store.open();
   await settle();
   assert.deepEqual([store.standing, store.size, textOf(store, "z")], ["live", 1, "z"]);
@@ -555,7 +555,7 @@ test("an edit that waits keeps the revision it was made at when something unseen
     }
     // The screen has not seen revision 5. The edit of `b` goes out against 4, the revision it was made at, so the home can say what was newer.
     assert.deepEqual(home.asked("canvas.apply")[1], { thread: THREAD, base: 4, ops: [{ set: { node: "b", name: "B" } }] }, first);
-    assert.deepEqual(notices.map(({ node, says }) => [node, says]), [["b", "Your change was not kept: it was removed."]], first);
+    assert.deepEqual(notices.map(({ node, says }) => [node, says]), [["b", "Your change wasn’t kept: it was removed."]], first);
     home.says("canvas.changes", replaced);
     assert.equal(textOf(store, "b"), "theirs", first);
   }
@@ -585,7 +585,7 @@ test("a reading that ends while its last page is on its way back is over, and st
   // The seat is lost in the very moment the last page is merged.
   store.watch((told) => told.nodes.has("b") && home.ends("canvas.changes", "revoked"));
   await settle();
-  assert.deepEqual([store.standing, store.trouble], ["over", "You may read this canvas no more. Ask someone who can to let you in again."]);
+  assert.deepEqual([store.standing, store.trouble], ["over", "You can no longer read this canvas. Ask someone who can to give you access again."]);
 });
 
 test("an answer to something said in a reading that is over says nothing of the reading there is", async () => {
@@ -624,14 +624,14 @@ test("what a question no longer takes in its form is never sent: a day is a day,
   // What its person types into the question as it stands is kept as typed, and said to be no day when they send it.
   store.fill("signup", seen(store, "signup"), "who", { words: "2026-02-30" });
   assert.equal(await store.send("signup", seen(store, "signup")), "refused");
-  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["When is not a day.", { who: { words: "2026-02-30" } }, 1]);
+  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["When isn’t a date.", { who: { words: "2026-02-30" } }, 1]);
   store.fill("signup", seen(store, "signup"), "who", { words: "2026-02-28" });
   assert.equal(await store.send("signup", seen(store, "signup")), "acted");
   assert.deepEqual(home.asked("canvas.act")[1]?.did, { sent: [{ key: "who", value: { words: "2026-02-28" } }] });
   // A figure has a point before its parts, and never a comma.
   store.fill("signup", seen(store, "signup"), "much", { words: "12,50" });
   assert.equal(await store.send("signup", seen(store, "signup")), "refused");
-  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["How much is not a figure.", { much: { words: "12,50" } }, 2]);
+  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["How much isn’t a number.", { much: { words: "12,50" } }, 2]);
 });
 
 test("a day there is none of is no day, and a draft that holds one does not stop the document from being merged", async () => {
@@ -827,7 +827,7 @@ test("what goes with something that is removed is not named beside it, however f
   await settle();
   store.remove(["fixed"]);
   await settle();
-  assert.deepEqual([home.asked("canvas.apply"), notices], [[], [{ node: "fixed", says: "It is locked, and was not removed." }]]);
+  assert.deepEqual([home.asked("canvas.apply"), notices], [[], [{ node: "fixed", says: "It is locked, and wasn’t removed." }]]);
 });
 
 test("Undo takes back what its person and their Aqua did, the last first and each once, and never what somebody else did or a press", async () => {
@@ -887,11 +887,11 @@ test("what could not be taken back is said, and only what may still be is asked 
   const newer = { node: "a", what: "text", by: { person: "per_ana", through: "hand" }, at: 9 };
   const cases: [answer: unknown, says: string | undefined, again: boolean][] = [
     [applied(8), undefined, false],
-    [applied(8, [newer]), "Some of that was not taken back: it was changed or used since.", false],
-    [{ changed: { revision: 8, newer: [newer], more: 0 } }, "That was not taken back: it was changed or used since.", false],
+    [applied(8, [newer]), "Some of that wasn’t undone: it was changed or used since.", false],
+    [{ changed: { revision: 8, newer: [newer], more: 0 } }, "That wasn’t undone: it was changed or used since.", false],
     [refusal("history_gone", "That is too long ago to be undone."), "That is too long ago to be undone.", false],
     [refusal("too_many", "Wait a little."), "Wait a little.", true],
-    [new Error("no answer"), "That could not be taken back.", true],
+    [new Error("no answer"), "That couldn’t be undone.", true],
   ];
   for (const [answer, says, again] of cases) {
     const { home, store, notices } = opened({ "canvas.read": page(4, [note("a", "a")]), "canvas.apply": () => answer });
@@ -908,5 +908,5 @@ test("what could not be taken back is said, and only what may still be is asked 
   store.reach(false, false);
   store.undo();
   await settle();
-  assert.deepEqual([wrote(home), notices.map(({ says }) => says), store.undoes], [[], ["Your CYFR cannot be reached. Nothing was changed."], true]);
+  assert.deepEqual([wrote(home), notices.map(({ says }) => says), store.undoes], [[], ["Your CYFR can’t be reached. Nothing was changed."], true]);
 });

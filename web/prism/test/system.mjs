@@ -32,7 +32,7 @@ const card = exchanges[0].steps[0].card;
 const steps = exchanges.flatMap(({ steps }) => steps);
 /** One that is signed, and what the host says of it once nobody answered the system. */
 const signed = { ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] };
-const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer to whether it is you. Nothing was signed. Press Sign to be asked again.", stage: "surface" };
+const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer from you, so nothing was signed. Press Sign to be asked again.", stage: "surface" };
 /** For how long the keys rest after the system's prompt before one counts (`kernel/src/guard.ts`). */
 const REST_MS = 1_000;
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
@@ -117,7 +117,7 @@ async function run(keep, pictures) {
   await picture("card-held");
   await sleep(450);
   await press("Allow once");
-  assert.deepEqual(await asked(), [], "the host's guard is not over");
+  assert.deepEqual(await asked(), [], "the host's guard isn’t over");
   await says({ t: "arm", token: "one" });
   await picture("card");
   await press("Allow once");
@@ -177,7 +177,7 @@ async function run(keep, pictures) {
     "homes-invited": of("one that an invitation by its private link leads to, where nobody answers: it may have been used"),
     "homes-waiting": of("one whose home has the device wait for its person: it is theirs by now"),
     "homes-confirming": of("one whose person is at their account's page for that"),
-    "homes-not-confirmed": of("one that did not take what they signed"),
+    "homes-not-confirmed": of("one that didn’t take what they signed"),
     "homes-pressed": of("the list, where a home is to say what its person signs"),
     "homes-pressed-waiting": of("one that is to say what its person signs, as they pressed for it"),
     "homes-waiting-here": of("the same where the system asks for the passkey itself"),
@@ -435,7 +435,7 @@ async function run(keep, pictures) {
   await page.waitFor(PAGE, "the guard to be over", () => document.body.getAttribute("data-held") === "");
   await picture("card-long");
   await press("Allow once");
-  assert.notEqual((await asked()).at(-1)[1].token, "long", "it was not read to its end");
+  assert.notEqual((await asked()).at(-1)[1].token, "long", "it wasn’t read to its end");
   await call(() => {
     const dialog = document.querySelector("dialog[open]");
     dialog.scrollTop = dialog.scrollHeight;
@@ -462,8 +462,8 @@ async function run(keep, pictures) {
 
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
-  assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
-  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed since you signed.*for \d+ more seconds/);
+  assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for isn’t set aside");
+  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed after you signed.*for \d+ more seconds/);
   await picture("card-again");
   await says({ t: "close", token: "lost", why: "expired" });
   await says({ t: "page", showing: { token: "over", seq: 5, home: alice }, page: { page: "notice", notice: "card", title: card.title, why: "expired" } });
@@ -656,7 +656,7 @@ async function run(keep, pictures) {
   assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "form-secret" }]);
   step("a form that holds what was typed is closed by a second press, which it says");
 
-  await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
+  await opens("pair", "needs a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
   await opens("share", "One person", { "vault.list": { entries: { more: false, entries: [credential] } } });
   await opens("security", "Sign out of this app");
   const numbers = (await asked()).filter(([, { t, token }]) => t === "call" && token === "form-security").map(([, { id }]) => id);

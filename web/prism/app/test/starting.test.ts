@@ -68,11 +68,11 @@ test("a time is chosen in words, and only what it needs is asked for", () => {
   }
   assert.equal(when().made.read(), undefined);
   for (const [values, why] of [
-    [{ "How often": "day", At: "" }, /time it starts at is missing/],
-    [{ "How often": "hour", "At minute": "60" }, /one of 0 to 59/],
-    [{ "How often": "hour", "At minute": "" }, /one of 0 to 59/],
+    [{ "How often": "day", At: "" }, /^Enter the time it starts/],
+    [{ "How often": "hour", "At minute": "60" }, /a number from 0 to 59/],
+    [{ "How often": "hour", "At minute": "" }, /a number from 0 to 59/],
     [{ "How often": "once" }, /day and the time/],
-    [{ "How often": "cron", "Minute, hour, day, month and weekday": " " }, /cron line is missing/],
+    [{ "How often": "cron", "Minute, hour, day, month and weekday": " " }, /^Enter the cron line/],
   ] as [Record<string, string>, RegExp][]) assert.throws(() => when().set(values), (error) => error instanceof Missing && why.test(error.refusal.message));
 });
 
@@ -81,7 +81,7 @@ test("a time that the clocks pass over is none, and one of before is kept to the
   process.env["TZ"] = "America/New_York";
   try {
     for (const [at, is] of [["2027-03-14T01:59", 1_805_007_540_000], ["2027-03-14T03:00", 1_805_007_600_000]] as const) assert.deepEqual(when().set({ "How often": "once", "On the day and at the time": at }), { at: is });
-    assert.throws(() => when().set({ "How often": "once", "On the day and at the time": "2027-03-14T02:30" }), (error) => error instanceof Missing && /clocks are put forward/.test(error.refusal.message));
+    assert.throws(() => when().set({ "How often": "once", "On the day and at the time": "2027-03-14T02:30" }), (error) => error instanceof Missing && /clocks go forward/.test(error.refusal.message));
     const kept: When = { at: 1_805_007_540_123 };
     assert.equal(when(kept).made.read(), kept);
   } finally {
@@ -94,9 +94,9 @@ test("another clock than this screen's is said, kept and changed only as its per
   const other = zone() === 345 ? 60 : 345;
   const is = cron("0 8 * * *", other);
   const { set, shown } = when(is);
-  assert.deepEqual(shown(), ["How often", "At", "By the clock of"]);
+  assert.deepEqual(shown(), ["How often", "At", "Time zone"]);
   assert.deepEqual(set({ At: "09:00" }), cron("0 9 * * *", other));
-  assert.deepEqual(set({ "By the clock of": String(zone()) }), cron("0 9 * * *"));
+  assert.deepEqual(set({ "Time zone": String(zone()) }), cron("0 9 * * *"));
   assert.equal(often(is), `Every day at 08:00, ${clock(other)}`);
   assert.deepEqual([345, -210, 0].map(clock), ["UTC+05:45", "UTC-03:30", "UTC+00:00"]);
 });
@@ -168,25 +168,25 @@ test("a reagent, its version and its function are chosen among those there are, 
   await set("Reagent", "r:local.http");
   assert.deepEqual(offers("Version"), ["Whichever is in use", "2.0.0", "1.5.0", "1.0.0"]);
   assert.deepEqual(offers("Function"), ["Choose one", "api#fetch", "api#read"]);
-  assert.throws(read, refused(/Which function/));
+  assert.throws(read, refused(/Choose the function/));
   await set("Function", "api#fetch");
-  assert.deepEqual(labels(), ["Reagent", "Version", "Function", "url", "And with"]);
+  assert.deepEqual(labels(), ["Reagent", "Version", "Function", "url", "More input"]);
   assert.throws(read, refused(/^url is missing/));
   await set("url", " https://a.example/ ");
   assert.deepEqual(read(), { entry: "r:local.http", function: "api#fetch", input: { url: " https://a.example/ " } });
-  await set("And with", '{"headers": ["a", 1]}');
+  await set("More input", '{"headers": ["a", 1]}');
   assert.throws(read, refused(/^headers, number 2, has to be text/));
-  await set("And with", '{"header": []}');
-  assert.throws(read, refused(/^header is nothing it takes/));
-  await set("And with", '{"headers": ["a"]}');
+  await set("More input", '{"header": []}');
+  assert.throws(read, refused(/^header isn’t something it takes/));
+  await set("More input", '{"headers": ["a"]}');
   assert.deepEqual(read()?.input, { headers: ["a"], url: " https://a.example/ " });
   // Another version may take something else of the same function. What it does not take is there to be taken out.
   await set("Version", "1.0.0");
-  assert.deepEqual([field("Function").value, labels()], ["api#fetch", ["Reagent", "Version", "Function", "address", "And with"]]);
+  assert.deepEqual([field("Function").value, labels()], ["api#fetch", ["Reagent", "Version", "Function", "address", "More input"]]);
   await set("address", "a.example");
-  assert.deepEqual(JSON.parse(field("And with").value), { headers: ["a"], url: " https://a.example/ " });
-  assert.throws(read, refused(/^headers is nothing it takes/));
-  await set("And with", "{}");
+  assert.deepEqual(JSON.parse(field("More input").value), { headers: ["a"], url: " https://a.example/ " });
+  assert.throws(read, refused(/^headers isn’t something it takes/));
+  await set("More input", "{}");
   assert.deepEqual(read(), { entry: "r:local.http:1.0.0", function: "api#fetch", input: { address: "a.example" } });
 });
 
@@ -204,7 +204,7 @@ test("another version keeps the function and what was typed, and one that has ne
   assert.equal(field("Function").value, "api#fetch");
   assert.throws(read, refused(/^address is missing/));
   await set("address", "a.example");
-  assert.throws(read, refused(/^headers is nothing it takes/));
+  assert.throws(read, refused(/^headers isn’t something it takes/));
   await set("address", "");
   await set("Version", "2.0.0");
   assert.deepEqual(read(), { ...is, input: { url: "https://b.example/", headers: ["a"] } });
@@ -212,7 +212,7 @@ test("another version keeps the function and what was typed, and one that has ne
   await set("Function", "api#read");
   await set("path", "a.txt");
   await set("Version", "1.0.0");
-  assert.equal(offers("Function")[1], "api#read, which this version does not have");
+  assert.equal(offers("Function")[1], "api#read, which this version doesn’t have");
   assert.throws(read, refused(/^This version has no api#read\./));
   await set("Version", "2.0.0");
   assert.deepEqual(read(), { entry: "r:local.http:2.0.0", function: "api#read", input: { path: "a.txt" } });
@@ -236,7 +236,7 @@ test("a function of one reagent is chosen of no other, while that is read and af
   waits["r:local.files"] = () => {};
   await set("Reagent", "r:local.files");
   assert.equal(field("Function").value, "");
-  assert.throws(read, refused(/Which function/));
+  assert.throws(read, refused(/Choose the function/));
   const files = waits["r:local.files"];
   // What comes late says nothing of what is chosen by then.
   delete waits["r:local.files"];
@@ -244,9 +244,9 @@ test("a function of one reagent is chosen of no other, while that is read and af
   await set("Function", "api#fetch");
   files?.();
   await rest();
-  assert.deepEqual([field("Function").value, labels().slice(3)], ["api#fetch", ["url", "And with"]]);
+  assert.deepEqual([field("Function").value, labels().slice(3)], ["api#fetch", ["url", "More input"]]);
   await set("Reagent", "r:local.files");
-  assert.throws(read, refused(/Which function/));
+  assert.throws(read, refused(/Choose the function/));
   await set("Function", "api#read");
   await set("file", "b.txt");
   // A feed keeps the version that was looked at.
@@ -259,10 +259,10 @@ test("a function of one reagent is chosen of no other, while that is read and af
 test("a webhook starts one of those the home says take a delivery, and nobody is asked for that", async () => {
   const { labels, set, offers, read } = chosen({ optional: true, receives: true });
   await set("Reagent", "r:local.http");
-  assert.deepEqual(offers("Function that takes the delivery"), ["It has none that takes a webhook's delivery"]);
+  assert.deepEqual(offers("Function for the delivery"), ["It has no function for a webhook’s delivery"]);
   await set("Reagent", "r:local.files");
-  assert.deepEqual(offers("Function that takes the delivery"), ["Choose one", "api#push"]);
-  await set("Function that takes the delivery", "api#push");
+  assert.deepEqual(offers("Function for the delivery"), ["Choose one", "api#push"]);
+  await set("Function for the delivery", "api#push");
   assert.deepEqual(labels().slice(3), ["branch"]);
   await set("branch", "main");
   assert.deepEqual(read(), { entry: "r:local.files", function: "api#push", input: { branch: "main" } });
@@ -295,7 +295,7 @@ function receiver(reads: (what: "functions" | number, is: { digest: string; name
   };
   return { asked, made, set, offers: () => field(TAKES).tagged("option").map(({ textContent }) => textContent) };
 }
-const TAKES = "Function that takes the delivery";
+const TAKES = "Function for the delivery";
 
 test("a webhook's function is chosen of every one there is, however many answers they take", async () => {
   const { asked, made, set, offers } = receiver();
@@ -339,21 +339,21 @@ test("the functions a webhook may start and what they take are of one version, t
   await rest();
   await set("Reagent", "r:local.many");
   assert.equal(asked.length, 8);
-  assert.deepEqual(offers(), ["This could not be read"]);
+  assert.deepEqual(offers(), ["This couldn’t be read"]);
 });
 
 test("what is there already and cannot be read, or is given what it does not take, stays as it is until it is changed", async () => {
   const gone: Reagent = { entry: "r:local.http", function: "api#gone", input: { any: 1 } };
   const lost = chosen({ optional: true }, gone);
   await rest();
-  assert.deepEqual(lost.offers("Function").slice(0, 2), ["Choose one", "api#gone, which is not there any more"]);
+  assert.deepEqual(lost.offers("Function").slice(0, 2), ["Choose one", "api#gone, which is no longer there"]);
   assert.equal(lost.read(), gone);
   const odd: Reagent = { entry: "r:local.http", function: "api#fetch", input: { url: 7, more: true } };
   const { labels, set, field, read } = chosen({ optional: true }, odd);
   await rest();
-  assert.deepEqual([labels().slice(3), JSON.parse(field("With").value)], [["With"], odd.input]);
+  assert.deepEqual([labels().slice(3), JSON.parse(field("Input").value)], [["Input"], odd.input]);
   assert.equal(read(), odd);
-  await set("With", '{"url": 8}');
+  await set("Input", '{"url": 8}');
   assert.throws(read, refused(/^url has to be text/));
 });
 
@@ -370,7 +370,7 @@ test("a new feed takes anything its function returns, and nothing too, unless it
     await rest();
   }
   assert.equal((field("Shown as").tagged("input")[0] as Page).getAttribute("maxlength"), "80");
-  assert.match(field("Holds to").textContent, /takes anything.*There are string, number,/);
+  assert.match(field("Holds to").textContent, /accepts anything.*Types: string, number,/);
   form.open = true;
   const send = async () => {
     form.button("New feed").click();

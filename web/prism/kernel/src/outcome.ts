@@ -12,7 +12,7 @@ export type Outcome = { ok: unknown } | { refusal: Rejection };
 export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 
 /** What is said of an answer that is none. */
-export const unreadable = () => refused("corrupt", "unreadable_answer", "The answer could not be read.");
+export const unreadable = () => refused("corrupt", "unreadable_answer", "The answer couldn’t be read.");
 
 /** The reason of a call whose card is raised and that could not be kept: it is not made again. */
 export const NOT_KEPT = "not_kept";
@@ -28,30 +28,30 @@ export const SHOWN_NO_MORE = "shown_no_more";
 export const DONE_ELSEWHERE = "done_elsewhere";
 
 /** What is said where a provider's account may be connected and the home's answer was lost. */
-export const NOT_CONFIRMED = ["That account was not confirmed", "Look under Settings, Credentials before you try again."] as const;
+export const NOT_CONFIRMED = ["That account wasn’t confirmed", "Look under Settings → Credentials before you try again."] as const;
 
 /** The reason of text that was not put on the clipboard. */
 export const NOT_COPIED = "not_copied";
 /** What it came to that a browser `writes` text to its clipboard. */
-export const copied = (writes: Promise<void>): Promise<Outcome> => writes.then((): Outcome => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", NOT_COPIED, "This browser did not let that be copied.") }));
+export const copied = (writes: Promise<void>): Promise<Outcome> => writes.then((): Outcome => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", NOT_COPIED, "This browser didn’t allow the copy.") }));
 
 /** What a publication came to that is no yes and no no: the version may be public all the same. The home's words beside it say the rest. */
 export const PUBLISHED: Readonly<Record<string, string>> = {
   signature_not_published: "Published, without its signature",
   signatures_full: "Published, without this signature",
-  signature_unknown: "Published, signature not known",
+  signature_unknown: "Published, signature unknown",
   release_not_taken: "The registry took this version down",
-  release_not_there: "The registry has this version no more",
+  release_not_there: "The registry no longer has this version",
 };
 /** The same of any call, with what there is to say of it in the place of the home's words. */
 const ANSWERED: Readonly<Record<string, [title: string, why: string]>> = {
-  [DONE_BEFORE]: ["That was done", "What your CYFR answered was lost on its way here, and it says that once."],
+  [DONE_BEFORE]: ["That was done", "Your CYFR’s answer was lost on its way here."],
   // Whoever does it again would have it twice.
-  [AT_WORK]: ["Your CYFR is still doing this", "How it ends is not said here. In a moment, open the page again and look whether it is there, before you do it again."],
+  [AT_WORK]: ["Your CYFR is still doing this", "Open the page again in a moment, and check whether it is there before you do it again."],
 };
 /** What is said of a call that was signed for and refused: what became of it, and why. One whose answer was lost may be done. */
 export const undone = ({ class: kind, reason, message }: Rejection): [title: string, why: string] =>
-  (Object.hasOwn(ANSWERED, reason) && ANSWERED[reason]) || [(Object.hasOwn(PUBLISHED, reason) && PUBLISHED[reason]) || (kind === "uncertain" ? "That may have been done" : "That was not done"), message];
+  (Object.hasOwn(ANSWERED, reason) && ANSWERED[reason]) || [(Object.hasOwn(PUBLISHED, reason) && PUBLISHED[reason]) || (kind === "uncertain" ? "That may have been done" : "That wasn’t done"), message];
 
 /** The card that `outcome` waits for, if it waits for one. */
 export const cardOf = (outcome: Outcome): string | undefined => ("refusal" in outcome && outcome.refusal.class === "confirmation_required" ? outcome.refusal.card : undefined);

@@ -104,7 +104,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** one API key for the models of many providers, [free ones](https://openrouter.ai/docs/guides/routing/model-variants/free) among them, within OpenRouter's limits and terms.
-- **A coding program you already have a subscription or account for:** add it under **Automation → Programs**, as [Programs](#programs) says. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**) set **Thinks with** to **A program of yours** and choose it under **For a program: its name**.
+- **A coding program you already have a subscription or account for:** add it under **Automation → Programs**, as [Programs](#programs) says. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add a crew member**) set **Thinks with** to **A program of yours** and choose it under **For a program: its name**.
 
 Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your key for it:
 
@@ -114,11 +114,11 @@ Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs 
 
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-**With OpenRouter instead,** make an account there and add its API key in **Settings → Credentials**, for `openrouter.ai`. In **Settings → Your Aqua**, press **Change** on your Aqua or **Add one to your crew**, set **Thinks with** to **A model**, choose `r:local.openrouter` under **For a model: the reagent that asks it**, and type the model's full ID under **Which model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
+**With OpenRouter instead,** make an account there and add its API key in **Settings → Credentials**, for `openrouter.ai`. In **Settings → Your Aqua**, press **Change** on your Aqua or **Add a crew member**, set **Thinks with** to **A model**, choose `r:local.openrouter` under **For a model: its reagent**, and type the model's full ID under **Which model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
 
 **With a service that answers as OpenAI's does,** open `r:local.openai` under **Entries**, press **Change its defaults**, and set `base_url` to its `https` address, without a port, like `{"base_url": "https://models.example.com"}`. The reagent adds `/v1/responses` and `/v1/models` to it. Your key has to be for that address. It then holds for all that uses that reagent.
 
-To talk to a crew member, press **Begin a thread** and choose **With one of your crew**.
+To talk to a crew member, press **New thread** and choose **With one of your crew**.
 
 ## The words
 
@@ -261,8 +261,8 @@ Prism is one page at CYFR's address, or a window of the app. Your threads and th
 **Threads**
 
 - **Today** is your daily thread with Aqua, one a day. Aqua is told when you wrote, by the clock of the device you write on. What comes from a paired chat or a script it is told in UTC, so say there whose time you mean.
-- **Your threads** are for one piece of work each. **Begin a thread** makes one.
-- **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own. You begin a thread with one under **Begin a thread**, as **With one of your crew**, and it stands here from then on.
+- **Your threads** are for one piece of work each. **New thread** makes one.
+- **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own. You begin a thread with one under **New thread**, as **With one of your crew**, and it stands here from then on.
 - **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can rename it and draw on its canvas, and in a group each can add or remove people. A pair stays the two of you. Whoever is added reads everything in the thread, also what was said before they came. No Aqua answers there. You can ask yours about a shared thread without anyone else there seeing it. It answers in **Today**, where only you read it. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
 - On a canvas's board, **Remove** above a thing takes it off, and **Undo** takes back what you or your Aqua did there since you opened it, the last first.
 - A dot beside a thread, and before CYFR in the browser tab's title, says that there is something you have not seen.
@@ -283,9 +283,9 @@ Prism is one page at CYFR's address, or a window of the app. Your threads and th
 
 When the provider gives you a new key, press **Replace** beside the old one there. The card you sign names each tool server, program, webhook and paired chat that has the old one, and says whether it goes on with the new one. Whatever else you had allowed with the old one, a card asks once more.
 
-**Paired chats.** **Pair a chat** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A card there says what it says in Prism, the page and the kind of a request too, and how long you have to answer. If you answer later, the chat tells you that the card has expired. A chat can say no to a card. It can say yes once only where you allowed that, and never always. What it cannot show whole can be refused there, and allowed in Prism alone.
+**Paired chats.** **Connect a chat** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A card there says what it says in Prism, the page and the kind of a request too, and how long you have to answer. If you answer later, the chat tells you that the card has expired. A chat can say no to a card. It can say yes once only where you allowed that, and never always. What it cannot show whole can be refused there, and allowed in Prism alone.
 
-**A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script is a chat like any other: it talks with your Aqua, and Aqua decides which tools to use. It has three calls, `message.send`, `thread.stop` and `system.settle`, and two streams, `thread.events` and `system.cards`. With the token it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it under **Settings → Security**, and never always. End it in **Settings → Chats**.
+**A script of yours.** In **Connect a chat**, choose *A script or app of your own*. You get a token, shown once. A script is a chat like any other: it talks with your Aqua, and Aqua decides which tools to use. It has three calls, `message.send`, `thread.stop` and `system.settle`, and two streams, `thread.events` and `system.cards`. With the token it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it under **Settings → Security**, and never always. End it in **Settings → Chats**.
 
 What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. Where no answer comes, it says why and ends with a code of 1. It needs Node 22 or later:
 
@@ -342,11 +342,11 @@ A program is a command of yours that Locus runs, each session in a sandbox of it
 
 | Use | For |
 |---|---|
-| **At its terminal** | A program you type to |
-| **A server of tools** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
+| **In its terminal** | A program you type to |
+| **A tool server** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
 | **What your Aqua thinks with** | A coding program as a brain. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
 
-Set **Megabytes of a folder it keeps, or 0** for how much its folder keeps (0 for a folder that goes when the session ends: a kept one that is set to 0 is erased with all that is in it). **Its folder** says how full it is while the program runs, and empties it. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: for a program used as **What your Aqua thinks with** with a kept folder, press **Install or update** on its row once it is added—which runs its maker's own installer in its folder and with nothing else of yours—and then **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again). Its maker's hosts have to be among those it may reach. Under **May reach**, choose **Every public host** or **Only these hosts**. A program that names its hosts sees any other as one there is not: **Hosts it did not reach** on its row, and below its terminal, says which it asked for and lets you add one. Never put a credential into the command: everything the program starts can read it there.
+Set **Folder size in megabytes, or 0 for none** for how much its folder keeps (0 for a folder that goes when the session ends: a kept one that is set to 0 is erased with all that is in it). **Its folder** says how full it is while the program runs, and empties it. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: for a program used as **What your Aqua thinks with** with a kept folder, press **Install or update** on its row once it is added—which runs its maker's own installer in its folder and with nothing else of yours—and then **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again). Its maker's hosts have to be among those it may reach. Under **Can connect to**, choose **Every public host** or **Only these hosts**. A program that names its hosts sees any other as one there is not: **Hosts it couldn’t reach** on its row, and below its terminal, says which it asked for and lets you add one. Never put a credential into the command: everything the program starts can read it there.
 
 Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your vault; Antigravity takes no vault key and uses **Sign in** alone. For those four, keep the key in your vault, where it need never be shown to code, then press **Add a key** under **Provider keys, which the program never sees**, pick the **Provider**, set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR attaches the key as each request leaves, so the program never has it.
 
@@ -358,7 +358,7 @@ A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads an
 
 ### Tool servers
 
-**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. Disconnecting the last server that is such a program stops what runs of it as one, and leaves it and its folder under **Automation → Programs**. Where it ended by itself, **What it wrote as it ended** shows the end of its errors there, unless it keeps a folder or its errors could not be checked for credentials from your vault. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
+**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. Disconnecting the last server that is such a program stops what runs of it as one, and leaves it and its folder under **Automation → Programs**. Where it ended by itself, **Its last errors** shows the end of its errors there, unless it keeps a folder or its errors could not be checked for your credentials. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
 
 ## Reaching it from other devices
 
@@ -487,7 +487,7 @@ Browsers that used the old passkey sign in again. If a computer of your own was 
 
 **Not sure what it had, or was your recovery code with it?** Do steps 1 and 2, and cut it off as in step 4. Then [use your recovery code](https://cyfr.run/account/recover) and press **Replace everything**, and again where it asks. It ends every passkey, device, recovery code and publishing key of your account. Save the new code, **Add a passkey**, and sign in again.
 
-**Was it unlocked?** Some things go on after all this. Look through **Answered for good** in **Settings → Security**, the chats and scripts in **Settings → Chats**, unused invitations in **Settings → People**, and the schedules in **Automation**.
+**Was it unlocked?** Some things go on after all this. Look through **Always allowed** in **Settings → Security**, the chats and scripts in **Settings → Chats**, unused invitations in **Settings → People**, and the schedules in **Automation**.
 
 **Can you do none of this now?** An administrator can shut you out of the CYFR at once, and the thief with you: **Settings → People → Remove from this CYFR**. That stops your schedules, ends your shares and what others shared with you by name, and takes you out of shared threads. What you kept stays sealed until they let you back in.
 

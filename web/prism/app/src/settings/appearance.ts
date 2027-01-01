@@ -14,9 +14,9 @@ const KEPT: Record<Kept, string> = {
   current: "",
   saving: "",
   saved: "Saved to your CYFR",
-  away: "Your CYFR is out of reach. Your choice shows here and is saved once it is back.",
-  unread_error: "Your saved appearance could not be read. What you choose still shows here.",
-  unsaved_error: "Your choice shows here, and could not be saved to your CYFR.",
+  away: "Your CYFR can’t be reached. Your choice is saved once it is back.",
+  unread_error: "Your saved appearance couldn’t be read. What you choose still shows here.",
+  unsaved_error: "Your choice shows here, but couldn’t be saved to your CYFR.",
 };
 
 /** A small Prism in a theme: the strip, a message and its answer, a note and a box on the board, and the theme's accent. */
@@ -53,7 +53,7 @@ export function appearance({ appearance }: Ground, page: Page): () => void {
   page.add(
     kept,
     part("Theme", el("div", { class: "looks", role: "group", "aria-label": "Theme" }, ...themes.map(({ choice }) => choice))),
-    part("Thread view", el("p", { class: "quiet" }, "The same thread, shown as a board or as a place you walk through."), el("div", { class: "looks", role: "group", "aria-label": "Thread view" }, ...lenses.map(({ choice }) => choice))),
+    part("Canvas", el("p", { class: "quiet" }, "A thread’s canvas, flat or as a place you walk through."), el("div", { class: "looks", role: "group", "aria-label": "Canvas" }, ...lenses.map(({ choice }) => choice))),
   );
   // Another device of theirs may have changed it since.
   const end = appearance.subscribe(shows);

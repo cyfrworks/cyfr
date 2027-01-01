@@ -172,15 +172,15 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   const status = el("p", { class: "cv-standing quiet", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });
-  const notices = el("ul", { class: "cv-notices", role: "status", "aria-label": "What was not kept" });
+  const notices = el("ul", { class: "cv-notices", role: "status", "aria-label": "What wasn’t kept" });
   const ink = el("canvas", { class: "cv-ink", "aria-hidden": "true" });
   const plane = el("div", { class: "cv-plane" });
   const over = el("canvas", { class: "cv-over", "aria-hidden": "true" });
-  const stage = el("div", { class: "cv-stage", tabindex: "0", role: "application", "aria-label": "The board. Drag to move things, scroll to pan, and use the outline to reach everything by keyboard." }, ink, plane, over);
+  const stage = el("div", { class: "cv-stage", tabindex: "0", role: "application", "aria-label": "The canvas. Drag to move items, scroll to pan, and use the outline to reach everything by keyboard." }, ink, plane, over);
   const stack = el("div", { class: "cv-stack", hidden: "" });
   const alone = el("div", { class: "cv-alone", hidden: "" });
   const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
-  const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "What Aqua put in this thread", hidden: "" });
+  const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Tile", hidden: "" });
   /** What stands there while there is nothing on it, not hidden either. The board beneath it is moved all the same. */
   /** Whether anything lies here, as it was last told: nothing is told before the home has said. */
   let lying: boolean | undefined;
@@ -190,12 +190,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const lens = () => options.appearance?.get().lens ?? "studio";
   const follow = el("input", { type: "checkbox" });
   const zoomed = el("output", { class: "cv-zoom" }, "100%");
-  const flip = button("Board", () => {
+  const flip = button("Canvas", () => {
     listed = !listed;
     sync();
   });
   /** What moves the board, and is of no use while a hand reads the canvas as a column. */
-  const looks = [button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Lets the others here see where you look" }, follow, "Let others follow")];
+  const looks = [button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Others in this thread see where you look" }, follow, "Let others follow")];
   /** What of those a world has no use for: it has no scale, and nobody follows a walk. */
   const flat = [zoomed, looks[4] as HTMLElement];
   /** What of the bar is used least: the board's scale, and who follows, which nobody can where a thread is one's own. Where the bar has no room for all it holds in one line, these stand together in a menu of their own. */
@@ -213,8 +213,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const sent = new Sent(words);
   const unadded = el("p", { class: "trouble", role: "alert" });
   const add: HTMLButtonElement = button("Add", addNote, { class: "send" });
-  const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
-  const undo = button("Undo", () => store.undo(), { title: "Takes back the last thing that you or your Aqua did here since you opened it", class: "cv-undo" });
+  const adding = floating(el("details", { class: "cv-add" }, el("summary", {}, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
+  const undo = button("Undo", () => store.undo(), { title: "Undoes the last change you or your Aqua made since you opened this canvas", class: "cv-undo" });
   undo.replaceChildren(symbol("undo"), el("span", {}, "Undo"));
   const bar = el("header", { class: "cv-bar" }, el("strong", { class: "cv-name" }, "Canvas"), status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, undo, flip, more);
 
@@ -417,7 +417,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const parts: Part[] = [];
       for (let after: string | undefined; ; ) {
         const answer = await port.call("canvas.read", { thread, of: { parts: blob }, ...(after === undefined ? {} : { after }) });
-        if (!("parts" in answer) || answer.parts.blob !== blob) throw new Error("Your CYFR answered with something that is no list of this file's parts.");
+        if (!("parts" in answer) || answer.parts.blob !== blob) throw new Error("Your CYFR's answer about this file couldn’t be read.");
         parts.push(...answer.parts.parts);
         // A page may name movements alone: the parts go on after it. One that brings nothing at all, or leads nowhere new, is the last.
         const { next } = answer.parts;
@@ -612,7 +612,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const read = await readActs(of, (page) => void list.append(...page.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act, store.view(node))}`))), wanted);
       if (read && list.children.length === 0) list.append(el("li", { class: "quiet" }, "Nobody has used it yet."));
     } catch {
-      if (!ended && listing === mine) list.append(el("li", { class: "trouble" }, "That could not be read."));
+      if (!ended && listing === mine) list.append(el("li", { class: "trouble" }, "That couldn’t be read."));
     }
   }
 
@@ -650,8 +650,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** Why an image node's file is not one this screen reads at all, from its asset's facts. */
   function unfit(of: NodeView): string | undefined {
     const asset = store.asset(propsOf(of, "image")?.asset);
-    if (!asset) return "its picture is not on this canvas.";
-    if (asset.model || asset.media === "ktx2") return "what it names is no picture a board shows.";
+    if (!asset) return "its picture isn’t on this canvas.";
+    if (asset.model || asset.media === "ktx2") return "its file isn’t a picture.";
     const past = canvasFit().assets.get(asset.asset);
     if (past !== undefined) return past;
     const fits = preflightAsset(asset, budgetOf(options.posture()), 16);
@@ -745,7 +745,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const held: Picture = { isSeen };
     if (was && (was.waits === undefined || store.away || !roomFor(held, was.waits))) return;
     pictures.set(of, held);
-    if (store.away) Object.assign(held, { why: "its picture cannot be read while your CYFR is out of reach.", retry: true });
+    if (store.away) Object.assign(held, { why: "its picture can’t be read while your CYFR is out of reach.", retry: true });
     else void readsPicture(of, blob, held);
   }
 
@@ -791,7 +791,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
         bitmap.close();
         delete held.bitmap;
         held.waits = takes;
-        held.why = "its picture was let go of to make room for what is looked at now.";
+        held.why = "its picture was unloaded to make room for what you are looking at.";
       });
       repaint();
       world.changed();
@@ -801,7 +801,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       delete held.isDecoding;
       if (ended) return dropPicture(of);
       if (assetInterrupted(error)) held.retry = true;
-      refuse("its picture could not be read.");
+      refuse("its picture couldn’t be read.");
     }
   }
 
@@ -890,7 +890,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const walks = lens() !== "studio";
     const column = hand && listed && !walks;
     flip.hidden = !hand || walks;
-    flip.textContent = listed ? "Board" : "List";
+    flip.textContent = listed ? "Canvas" : "List";
     for (const one of looks) one.hidden = column || (walks && flat.includes(one)) || (one === looks[4] && !shared);
     for (const { id, press } of lenses) press.setAttribute("aria-pressed", String(id === lens()));
     if (inspected !== undefined && !store.view(inspected)) inspected = undefined;
@@ -963,7 +963,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     plots = [...wanted].reverse().flatMap((node) => mounted.get(node)?.made.plot ?? []);
     // One scene alone fills the stage, in the same context.
     const lone = walks || inspected === undefined ? undefined : mounted.get(inspected)?.made;
-    if (lone && lone.element.parentElement !== alone) alone.replaceChildren(button("Back to the board", () => drawing.inspect(inspected as NodeId), { class: "cv-back" }), lone.element);
+    if (lone && lone.element.parentElement !== alone) alone.replaceChildren(button("Back to the canvas", () => drawing.inspect(inspected as NodeId), { class: "cv-back" }), lone.element);
     if (lone) place(lone, undefined, true);
     marks();
     redraw();
@@ -996,7 +996,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       if (of !== undefined && change.nodes.has(of)) old.add(node);
     }
     const isReading = store.standing === "reading";
-    status.textContent = store.away ? (isReading ? "Out of reach. This canvas is read once your CYFR is back." : "Out of reach. What you see is as it was.") : isReading ? "Reading…" : "";
+    status.textContent = store.away ? (isReading ? "Out of reach. This canvas loads once your CYFR is back." : "Out of reach. You see what was here last.") : isReading ? "Reading…" : "";
     trouble.textContent = store.trouble ?? "";
     undo.disabled = !store.undoes;
     // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.

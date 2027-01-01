@@ -71,7 +71,7 @@ const WAYS: [string, (made: Page) => void][] = [
   ["its summary", (made) => (made.tagged("summary")[0] as Page).click()],
 ];
 const ENDS: [string, unknown, string][] = [
-  ["done", { added: { note: "one" } }, "It is done."],
+  ["done", { added: { note: "one" } }, "Done."],
   ["refused", refusal("unavailable", "Your CYFR is out of reach."), "Your CYFR is out of reach."],
 ];
 for (const [way, close] of WAYS) {
@@ -83,14 +83,14 @@ for (const [way, close] of WAYS) {
       close(made);
       await rest();
       made.open = true;
-      assert.match(late(made), /not answered yet/);
+      assert.match(late(made), /isn’t answered yet/);
       typed.value = "Another note.";
       send.click();
       assert.deepEqual([kernel.asked("note.add").length, send.disabled, made.classed("filling")[0]?.inert], [1, true, false]);
       note.resolve(answer);
       await rest();
       assert.deepEqual([done, made.open, typed.value, said(made), send.disabled], [[], true, "Another note.", "", false]);
-      assert.equal(late(made), `What was sent for this before: ${says}`);
+      assert.equal(late(made), `The last one you sent: ${says}`);
       // It is one attempt after the other: the next is sent, and what was said of the last goes.
       send.click();
       assert.deepEqual([kernel.asked("note.add").length, late(made)], [2, ""]);
@@ -108,7 +108,7 @@ test("an answer that comes between a form's closing and the browser's word of it
   note.resolve({ added: { note: "one" } });
   await rest();
   made.dispatch("toggle");
-  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What was sent for this before: It is done."]);
+  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "The last one you sent: Done."]);
 });
 
 test("a form closed and opened again before the browser says either has ended its attempt", async () => {
@@ -123,7 +123,7 @@ test("a form closed and opened again before the browser says either has ended it
   await rest();
   note.resolve({ added: { note: "one" } });
   await rest();
-  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What was sent for this before: It is done."]);
+  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "The last one you sent: Done."]);
 });
 
 test("a form closed while it looks at what is there sends nothing", async () => {
@@ -176,7 +176,7 @@ test("a conflict whose details come after Cancel does not arm the form that is o
   const fresh = later();
   const { open } = await crewed(() => fresh.promise);
   // That it was changed is said before anything more is known of it.
-  assert.match(said(open), /was changed elsewhere/);
+  assert.match(said(open), /changed elsewhere/);
   assert.equal(sends(open), "Change Ada");
   open.button("Cancel").click();
   open.open = true;
@@ -199,8 +199,8 @@ test("closing a form by its summary takes back that it may write over something"
 
 test("a conflict is said though what is there now cannot be read, and nothing may be written over it unseen", async () => {
   let isAway = true;
-  const { kernel, open } = await crewed(() => (isAway ? refusal("unavailable", "The crew cannot be read right now.") : now()));
-  assert.match(said(open), /was changed elsewhere.*could not be read/);
+  const { kernel, open } = await crewed(() => (isAway ? refusal("unavailable", "The crew can’t be read right now.") : now()));
+  assert.match(said(open), /changed elsewhere.*couldn’t be read/);
   assert.deepEqual([open.tagged("textarea")[0]?.value, sends(open)], ["My draft.", "Change Ada"]);
   isAway = false;
   open.button("Change Ada").click();
@@ -218,7 +218,7 @@ test("a form that another took the place of leaves the other as it is, and the p
   set.resolve({ set: { revision: 5 } });
   await rest();
   assert.equal(form(view, "Change Bo").tagged("textarea")[0]?.value, "Bo's draft.");
-  assert.equal(view.classed("feedback")[0]?.textContent, "Change Ada: It is done.");
+  assert.equal(view.classed("feedback")[0]?.textContent, "Change Ada: Done.");
 });
 
 test("what is there now, read too late for a form that another took the place of, arms neither", async () => {
@@ -239,11 +239,11 @@ test("someone new takes nobody's place: whoever has the name already is shown fi
   });
   const app = new AppPage(ground, "Aqua");
   aqua(ground, app);
-  const add = form(app.element as unknown as Page, "Add one to your crew");
+  const add = form(app.element as unknown as Page, "Add a crew member");
   add.open = true;
   const [name, text] = [add.tagged("input")[0], add.tagged("textarea")[0]] as [Page, Page];
   [name.value, text.value] = ["Ada", "Mine."];
-  add.button("Add one to your crew").click();
+  add.button("Add a crew member").click();
   await rest();
   assert.match(said(add), /There is already someone called Ada/);
   assert.ok(add.textContent.includes("Elsewhere."));
@@ -305,15 +305,15 @@ test("a new file of a source whose name was taken meanwhile is written over it o
   elsewhere("src/notes.txt", "Another client's.");
   const open = await makes("src/notes.txt", "My draft.");
   assert.deepEqual([held.files["src/notes.txt"], open.tagged("textarea")[0]?.value, kernel.asked("source.write").length], ["Another client's.", "My draft.", 0]);
-  assert.match(said(open), /There is a src\/notes\.txt in this source already/);
+  assert.match(said(open), /This source already has src\/notes\.txt/);
   assert.equal(open.tagged("pre")[0]?.textContent, "Another client's.");
 
   // It was changed once more since it was shown: that is shown too.
   elsewhere("src/notes.txt", "Theirs again.");
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   assert.deepEqual([held.files["src/notes.txt"], open.tagged("pre")[0]?.textContent], ["Theirs again.", "Theirs again."]);
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   assert.equal(held.files["src/notes.txt"], "My draft.");
 });
@@ -334,7 +334,7 @@ test("a text that comes in pieces is shown whole before it is written over, and 
   };
   const open = await makes("a.txt", "mine");
   assert.equal(open.tagged("pre")[0]?.textContent, long.replace("0", "X"));
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   assert.deepEqual([held.files["a.txt"], kernel.asked("source.write").at(-1)?.at], ["mine", 5]);
 });
@@ -343,8 +343,8 @@ test("what cannot be shown of a source does not look as if it had been, and is n
   const picture = Buffer.from([0x89, 0x50, 0xff, 0xfe]);
   const { held, makes, kernel } = await sourced({ "a.png": picture });
   const open = await makes("a.png", "mine");
-  assert.match(said(open), /There is a a\.png in this source already, 4 bytes/);
-  assert.match(open.textContent, /It is not text, so it is not written over from here/);
+  assert.match(said(open), /This source already has a\.png, 4 bytes/);
+  assert.match(open.textContent, /It isn’t text, so it can’t be overwritten from here/);
   assert.deepEqual([sends(open), open.tagged("pre")], ["New file", []]);
   open.button("New file").click();
   await rest();
@@ -354,7 +354,7 @@ test("what cannot be shown of a source does not look as if it had been, and is n
 test("what may be written over is the file that was shown, and none that is named after it", async () => {
   const { held, makes } = await sourced({ "a.txt": "a", "b.txt": "b" });
   const open = await makes("a.txt", "mine");
-  assert.equal(sends(open), "Write it all the same");
+  assert.equal(sends(open), "Write it anyway");
   const path = open.tagged("input")[0] as Page;
   path.value = "b.txt";
   path.dispatch("input");
@@ -379,10 +379,10 @@ test("a draft and what stands in its way outlast the rows around them being read
   assert.equal(rows(), 1);
   view.button("More").click();
   await rest();
-  assert.deepEqual([rows(), stands()], [2, [true, "My draft.", "There is a a.txt"]]);
+  assert.deepEqual([rows(), stands()], [2, [true, "My draft.", "This source alre"]]);
   view.button("Use 0.6.0").click();
   await rest();
-  assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "There is a a.txt"]]);
+  assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "This source alre"]]);
 });
 
 test("what was typed of a source and not saved is let go of on a computer that is let in no more", async () => {
@@ -411,7 +411,7 @@ test("what was typed of a source and not saved stands there again as its person 
     await rest();
     return { view, made: view.element as unknown as Page };
   };
-  const NOTE = "You typed this before. It is not saved.";
+  const NOTE = "You typed this before. It isn’t saved.";
   const first = await comes();
   first.made.button("Edit").click();
   await rest();
@@ -435,7 +435,7 @@ test("what was typed of a source and not saved stands there again as its person 
   form(made, "Build this").open = true;
   form(made, "Build this").button("Build this").click();
   await rest();
-  assert.match(form(made, "Build this").textContent, /What you typed in “a\.txt” is not saved/);
+  assert.match(form(made, "Build this").textContent, /What you typed in “a\.txt” isn’t saved/);
   // It is saved over what it was opened as, with the ends of lines the file has.
   edit.button("Save").click();
   await rest();
@@ -482,10 +482,10 @@ test("a file that is edited is saved once, though its editor is closed and opene
   const next = await edits();
   next.button("Save").click();
   assert.deepEqual([next === first, kernel.asked("source.write").length, next.classed("send")[0]?.disabled, next.open], [false, 1, true, true]);
-  assert.match(late(next), /not answered yet/);
+  assert.match(late(next), /isn’t answered yet/);
   write.resolve({ written: { revision: 5 } });
   await rest();
-  assert.deepEqual([late(next), next.classed("send")[0]?.disabled, next.tagged("textarea")[0]?.value], ["What was sent for this before: It is done.", false, "a"]);
+  assert.deepEqual([late(next), next.classed("send")[0]?.disabled, next.tagged("textarea")[0]?.value], ["The last one you sent: Done.", false, "a"]);
 });
 
 test("a file has one write under way, by whichever way its entry was come to and from whichever form", async () => {
@@ -509,7 +509,7 @@ test("a file has one write under way, by whichever way its entry was come to and
   forked.remove();
   const installed = await opens();
   const again = await edits(installed);
-  assert.deepEqual([again.classed("send")[0]?.disabled, late(again)], [true, "What was sent for this before is not answered yet. It can be sent again once it is."]);
+  assert.deepEqual([again.classed("send")[0]?.disabled, late(again)], [true, "The last one you sent isn’t answered yet. Send again once it is."]);
   // A new file of that name is the same file: it is asked as the name is typed, and once more as it is sent.
   const fresh = form(installed, "New file");
   fresh.open = true;
@@ -527,12 +527,12 @@ test("a file has one write under way, by whichever way its entry was come to and
 
   writes[0]?.resolve({ written: { revision: 5 } });
   await rest();
-  for (const made of [again, fresh]) assert.deepEqual([made.classed("send")[0]?.disabled, late(made)], [false, "What was sent for this before: It is done."]);
+  for (const made of [again, fresh]) assert.deepEqual([made.classed("send")[0]?.disabled, late(made)], [false, "The last one you sent: Done."]);
 
   // Where the form it was sent from is still there and shows how it went, the other only stops waiting.
   again.button("Save").click();
   path.dispatch("input");
-  assert.deepEqual([fresh.classed("send")[0]?.disabled, late(fresh)], [true, "What was sent for this before is not answered yet. It can be sent again once it is."]);
+  assert.deepEqual([fresh.classed("send")[0]?.disabled, late(fresh)], [true, "The last one you sent isn’t answered yet. Send again once it is."]);
   writes[1]?.resolve({ written: { revision: 6 } });
   await rest();
   assert.deepEqual([fresh.classed("send")[0]?.disabled, late(fresh)], [false, ""]);
@@ -584,7 +584,7 @@ test("a file that was removed elsewhere while it is edited is said to be, and is
   held.revision++;
   open.button("Save").click();
   await rest();
-  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], ["“a.txt” was removed elsewhere since you opened it. Nothing was written, and what you wrote is still here.", "Write it again", "mine"]);
+  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], ["“a.txt” was removed elsewhere since you opened it. Nothing was saved, and what you wrote is still here.", "Write it again", "mine"]);
   // Another is there by then: it is shown, and not written over unseen.
   elsewhere("a.txt", "theirs");
   open.button("Write it again").click();
@@ -592,7 +592,7 @@ test("a file that was removed elsewhere while it is edited is said to be, and is
   assert.deepEqual([held.files["a.txt"], open.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
   delete held.files["a.txt"];
   held.revision++;
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   open.button("Write it again").click();
   await rest();
@@ -611,14 +611,14 @@ test("a file whose whole entry was removed elsewhere while it is edited keeps it
   goes();
   open.button("Save").click();
   await rest();
-  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], [`The whole source of ${ENTRY} was removed elsewhere since you opened it. Nothing was written, and what you wrote is still here.`, "Write it again", "mine"]);
+  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], [`The whole source of ${ENTRY} was removed elsewhere since you opened it. Nothing was saved, and what you wrote is still here.`, "Write it again", "mine"]);
   // It was begun anew elsewhere since, with another file of the name: that is shown, and not written over unseen.
   Object.assign(held, { revision: 1, files: { "a.txt": "theirs" } });
   open.button("Write it again").click();
   await rest();
   assert.deepEqual([held.files["a.txt"], open.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
   goes();
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   open.button("Write it again").click();
   await rest();
@@ -639,7 +639,7 @@ test("how a file of one's own was written is said of that file, and not of anoth
   open.open = true;
   written.resolve({ written: { revision: 4, size: 3 } });
   await rest();
-  assert.equal(late(open), "What was sent for this before: It is done.");
+  assert.equal(late(open), "The last one you sent: Done.");
   path.value = "second.txt";
   path.dispatch("input");
   assert.equal(late(open), "");
@@ -736,7 +736,7 @@ test("a file that was changed elsewhere while it was edited is shown before it i
   await rest();
   assert.deepEqual([held.files["a.txt"], editor.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
   assert.match(editor.textContent, /“a\.txt” was changed elsewhere since you opened it\./);
-  editor.button("Write it all the same").click();
+  editor.button("Write it anyway").click();
   await rest();
   // A file may be saved with nothing in it, and its editor goes once it is.
   assert.deepEqual([held.files["a.txt"], form(view, "Edit a.txt")], ["", undefined]);
@@ -753,7 +753,7 @@ test("a build that was asked for before its form was closed is said to stand as 
     open.button("Cancel").click();
     built.resolve({ build: { build: "b1", entry: ENTRY, ...build } });
     await rest();
-    assert.equal(late(open), `What was sent for this before: ${says}`);
+    assert.equal(late(open), `The last one you sent: ${says}`);
   }
 });
 
@@ -789,13 +789,13 @@ test("a tool that is being called is not called again by whoever comes back to i
   const last = await comes(0);
   for (const made of [again, last]) {
     made.classed("send")[0]?.click();
-    assert.match(late(made), /not answered yet/);
+    assert.match(late(made), /isn’t answered yet/);
   }
   assert.deepEqual([kernel.asked("toolserver.call").map(({ tool }) => tool), other.classed("send")[0]?.disabled], [["pay"], false]);
 
   returned.resolve({ returned: { content: "no funds", cut: false, failed: true } });
   await rest();
-  assert.deepEqual([late(last), last.classed("send")[0]?.disabled], ["What was sent for this before: The tool was called, and it failed.", false]);
+  assert.deepEqual([late(last), last.classed("send")[0]?.disabled], ["The last one you sent: The tool was called, and it failed.", false]);
   // It was read: whoever comes again finds a form that says nothing of it.
   assert.equal(late(await comes(0)), "");
 });
@@ -809,10 +809,10 @@ test("how something ended is there for whoever comes back only once it has", asy
   note.resolve({ added: { note: "one" } });
   await rest();
   const next = new AppPage(ground, "Example").form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body })) as unknown as Page;
-  assert.equal(late(next), "What was sent for this before: It is done.");
+  assert.equal(late(next), "The last one you sent: Done.");
   next.open = true;
   await rest();
-  assert.equal(late(next), "What was sent for this before: It is done.");
+  assert.equal(late(next), "The last one you sent: Done.");
   next.button("Cancel").click();
   assert.deepEqual([late(next), kernel.asked("note.add").length], ["", 1]);
 });
