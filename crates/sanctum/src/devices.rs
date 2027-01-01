@@ -257,8 +257,8 @@ pub const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(crate) struct Connections {
     held: Mutex<Vec<Connection>>,
-    /// The time of the home's ways that each device said last that it has, since
-    /// this opening began.
+    /// The time of the latest of the home's ways that each device says it has,
+    /// since this opening began.
     ways: watch::Sender<HashMap<Digest, u64>>,
 }
 
@@ -1621,7 +1621,10 @@ impl Devices {
         let device = caller.device();
         if let Some(device) = device.filter(|it| !it.going.revoked.is_cancelled()) {
             self.core.connections.ways.send_modify(|ways| {
-                ways.insert(device.kid, at);
+                // It takes none but later ones. What it says of older ones came by
+                // another of its channels, which was slower.
+                let has = ways.entry(device.kid).or_insert(at);
+                *has = at.max(*has);
             });
         }
     }
