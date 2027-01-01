@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use hyper::header::{HeaderMap, SET_COOKIE};
 use prism_host::Raw;
 use prism_host::assets::DESK_CACHE_BYTES;
+use prism_host::by_link::{NoLink, Unled};
 use prism_host::catalog::Catalog;
 use prism_host::channel::STEP_MS;
 use prism_host::kept::Kept;
@@ -47,6 +48,7 @@ use tokio_rustls::TlsAcceptor;
 
 use super::*;
 use crate::dial::{Stream, first, in_turn};
+use crate::link::{Running, leads};
 
 const WITHIN: Duration = Duration::from_secs(20);
 
@@ -105,10 +107,24 @@ fn answer(status: &str, more: &str, body: &str) -> String {
 impl House {
     /// One for the device of `key`, in the clear or by `tls`.
     async fn opens(key: PublicKey, tls: Option<TlsAcceptor>) -> Arc<Self> {
+        Self::opens_as("localhost", key, tls).await
+    }
+
+    /// One that is called `host`, whoever leads there.
+    async fn opens_as(host: &str, key: PublicKey, tls: Option<TlsAcceptor>) -> Arc<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let scheme = if tls.is_some() { "https" } else { "http" };
-        let home = Home::parse(&format!("{scheme}://localhost:{port}")).unwrap();
+        let home = Home::parse(&format!("{scheme}://{host}:{port}")).unwrap();
+        Self::listens(listener, home, key, tls)
+    }
+
+    fn listens(
+        listener: TcpListener,
+        home: Home,
+        key: PublicKey,
+        tls: Option<TlsAcceptor>,
+    ) -> Arc<Self> {
         let house = Arc::new(Self {
             device: Mutex::new(FakeHome::new(home.clone(), key)),
             home,
@@ -403,6 +419,10 @@ impl App {
     }
 
     fn opens_by(trust: Trust) -> Arc<Self> {
+        Self::opens_with(trust, Arc::new(Gate::default()))
+    }
+
+    fn opens_with(trust: Trust, dial: Arc<dyn Starts>) -> Arc<Self> {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let homes = Homes::new(
@@ -422,7 +442,7 @@ impl App {
             kept: Mutex::default(),
             did: Mutex::default(),
         });
-        let network = Network::by(trust, app.clone(), directory(), Handle::current());
+        let network = Network::by(trust, app.clone(), directory(), Handle::current(), dial);
         assert!(app.network.set(network).is_ok());
         let ticks = Arc::downgrade(&app);
         tokio::spawn(async move {
@@ -438,7 +458,7 @@ impl App {
     /// Goes to a home, which calls the device `client` where it let it in.
     fn goes_to(&self, home: &Home, client: Option<Id>) {
         self.tell(Box::new(|homes, now| {
-            homes.enroll(home.clone(), "one", client).unwrap();
+            homes.enroll(home.clone(), None, "one", client).unwrap();
             homes.connect(home, None, now).unwrap()
         }));
     }
@@ -1104,6 +1124,425 @@ async fn a_place_is_reached_by_the_address_that_answers() {
     drop(listener);
     assert!(first(vec![there]).await.is_err());
     assert!(first(Vec::new()).await.is_err());
+}
+
+/// What a home's link and the key at it may be.
+fn by_link() -> ByLink {
+    let kept = json!({"v": 1, "homes": [{
+        "account": FakeLog::new(1).account().to_string(),
+        "home": "http://h-abcdefghijkl2345.localhost", "name": "one",
+        "link": "cyfr://link/1/4000/tcAbc", "tunnel": "1f".repeat(32),
+    }]});
+    let kept = Kept::read(kept.to_string().as_bytes()).unwrap();
+    let account = FakeLog::new(1).account();
+    let home = kept.homes_of(&account).next().unwrap();
+    home.by.clone().unwrap()
+}
+
+const BEHIND: &str = "h-abcdefghijkl2345.localhost";
+
+/// What stands for `cyfr-dial`: it leads to a house of this computer's, by the
+/// pipe that the program has.
+#[derive(Default)]
+struct Gate {
+    /// Where the house is, and the port it listens at.
+    to: Mutex<(String, u16)>,
+    /// What it says in the place of where the link leads.
+    says: Mutex<Option<String>>,
+    /// What it answers in the place of a connection.
+    answers: Mutex<Option<StatusCode>>,
+    /// What each was told, in order.
+    told: Mutex<Vec<String>>,
+    /// How many run, and the most that did at once.
+    runs: Arc<AtomicU64>,
+    most: AtomicU64,
+    /// Raised when all of them are to end by themselves.
+    ends: Option<watch::Sender<u64>>,
+}
+
+/// Counts one that runs, until it is let go of.
+struct Counts(Arc<AtomicU64>);
+
+impl Drop for Counts {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Clone)]
+struct Spawns;
+
+impl<F: Future<Output: Send> + Send + 'static> hyper::rt::Executor<F> for Spawns {
+    fn execute(&self, runs: F) {
+        tokio::spawn(runs);
+    }
+}
+
+/// It is as the program is, for whoever shares it.
+struct Shares(Arc<Gate>);
+
+impl Starts for Shares {
+    fn starts(&self) -> std::io::Result<Running> {
+        let (pipe, other) = duplex(64 * 1024);
+        let gate = self.0.clone();
+        let before = gate.runs.fetch_add(1, Ordering::SeqCst);
+        gate.most.fetch_max(before + 1, Ordering::SeqCst);
+        let counts = Counts(gate.runs.clone());
+        let (is_over, over) = tokio::sync::oneshot::channel::<()>();
+        let mut ends = gate.ends.as_ref().map(watch::Sender::subscribe);
+        tokio::spawn(async move {
+            // The count goes first, and then it is over.
+            let _its = (counts, is_over);
+            let ended = async {
+                match &mut ends {
+                    Some(ends) => drop(ends.changed().await),
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = gate.carries(Box::new(other)) => {}
+                () = ended => {}
+            }
+        });
+        let (pipe, ends) = (Box::new(pipe), Box::pin(async { drop(over.await) }));
+        Ok(Running { pipe, ends })
+    }
+}
+
+impl Starts for Gate {
+    fn starts(&self) -> std::io::Result<Running> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+
+impl Gate {
+    fn to(house: &House) -> Arc<Self> {
+        let home = house.home.as_str().to_owned();
+        let port = home.rsplit(':').next().unwrap().parse().unwrap();
+        Arc::new(Self {
+            to: Mutex::new((home, port)),
+            ends: Some(watch::Sender::new(0)),
+            ..Self::default()
+        })
+    }
+
+    async fn carries(&self, mut pipe: Stream) {
+        let mut line = Vec::new();
+        loop {
+            match pipe.read_u8().await {
+                Ok(b'\n') => break,
+                Ok(byte) => line.push(byte),
+                Err(_) => return,
+            }
+        }
+        held(&self.told).push(String::from_utf8(line).unwrap());
+        let (home, port) = held(&self.to).clone();
+        let leads = json!({"home": home, "server": "6b".repeat(32)}).to_string();
+        let says = held(&self.says).clone().unwrap_or(leads) + "\n";
+        if pipe.write_all(says.as_bytes()).await.is_err() {
+            return;
+        }
+        let at = home.trim_start_matches("http://").to_owned();
+        let answers = *held(&self.answers);
+        let service = hyper::service::service_fn(move |request: hyper::Request<_>| {
+            assert_eq!(request.method(), Method::CONNECT);
+            assert_eq!(request.uri().authority().unwrap().as_str(), at);
+            async move {
+                let mut response = hyper::Response::new(http::Whole::default());
+                if let Some(status) = answers {
+                    *response.status_mut() = status;
+                    return Ok::<_, std::convert::Infallible>(response);
+                }
+                let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                tokio::spawn(async move {
+                    let opened = hyper::upgrade::on(request).await.unwrap();
+                    let mut opened = link::Through(opened);
+                    let _ = tokio::io::copy_bidirectional(&mut opened, &mut stream).await;
+                });
+                Ok(response)
+            }
+        });
+        let speaks = hyper::server::conn::http2::Builder::new(Spawns);
+        let _ = speaks.serve_connection(http::Io(pipe), service).await;
+    }
+
+    fn is_running(&self) -> u64 {
+        self.runs.load(Ordering::SeqCst)
+    }
+
+    async fn until_running(&self, many: u64) {
+        let waits = async {
+            while self.is_running() != many {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let came = timeout(WITHIN, waits).await;
+        assert!(came.is_ok(), "{} of them run", self.is_running());
+    }
+}
+
+impl App {
+    /// Goes to a home by its link.
+    fn goes_through(&self, home: &Home) {
+        self.tell(Box::new(|homes, now| {
+            let by = Some(by_link());
+            homes.enroll(home.clone(), by, "one", None).unwrap();
+            homes.connect(home, None, now).unwrap()
+        }));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_is_gone_to_by_its_link_and_its_program_ends_with_it() {
+    let house = House::opens_as(BEHIND, key(), None).await;
+    let gate = Gate::to(&house);
+    let app = App::opens_with(Trust::of_the_system(), Arc::new(Shares(gate.clone())));
+    app.goes_through(&house.home);
+    house.until("the two agree", |it| it.agreed(1)).await;
+    let way = [
+        "GET /login",
+        "GET /device/websocket",
+        "POST /auth/device/complete",
+        "GET /sync",
+    ];
+    assert_eq!(house.lines(), way);
+    // The home hears the name it has in the tunnel, and the program what it is
+    // to be told and nothing else. One is enough for all of it.
+    for asked in house.asked() {
+        assert!(house.home.as_str().ends_with(asked.header("host").unwrap()));
+    }
+    let told: Json = serde_json::from_str(&held(&gate.told)[0]).unwrap();
+    let says = json!({"key": "1f".repeat(32), "link": "cyfr://link/1/4000/tcAbc"});
+    assert_eq!(
+        (told, held(&gate.told).len(), gate.is_running()),
+        (says, 1, 1)
+    );
+
+    // A locked device has no session there, and no program that could open one.
+    app.device(DeviceState::Locked);
+    gate.until_running(0).await;
+    assert!(held(&house.device).open.is_empty(), "the session is locked");
+    app.device(DeviceState::Unlocked);
+    house.until("the two agree again", |it| it.agreed(2)).await;
+    gate.until_running(1).await;
+    assert_eq!(held(&gate.told).len(), 2);
+
+    // One that is unlocked at once again waits until the last has ended: by one
+    // key no two are there.
+    for times in 3..8 {
+        app.device(DeviceState::Locked);
+        app.device(DeviceState::Unlocked);
+        house
+            .until("they agree each time", |it| it.agreed(times))
+            .await;
+    }
+    assert_eq!(gate.most.load(Ordering::SeqCst), 1);
+
+    app.tell(Box::new(|homes, now| homes.remove(&house.home, now)));
+    gate.until_running(0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_ended_by_itself_is_started_again() {
+    let house = House::opens_as(BEHIND, key(), None).await;
+    let gate = Gate::to(&house);
+    let app = App::opens_with(Trust::of_the_system(), Arc::new(Shares(gate.clone())));
+    app.goes_through(&house.home);
+    house.until("the two agree", |it| it.agreed(1)).await;
+    gate.ends.as_ref().unwrap().send_modify(|it| *it += 1);
+    house.until("they do again", |it| it.agreed(2)).await;
+    assert_eq!(held(&house.session).1, 1, "the home kept the session");
+    gate.until_running(1).await;
+}
+
+/// The way there by the gate, with no program around it.
+fn through(house: &House, gate: &Arc<Gate>) -> Way {
+    let starts = Arc::new(Shares(gate.clone()));
+    let (turn, runtime) = (Turn::default(), Handle::current());
+    let dialer = Dialer::to(&house.home, by_link(), starts, turn, runtime).unwrap();
+    let place = Place::through(&house.home, dialer).unwrap();
+    Way::to(place, Arc::new(Trust::of_the_system()), Handle::current())
+}
+
+#[tokio::test]
+async fn who_is_not_met_by_a_link_is_told_by_why() {
+    let house = House::opens_as(BEHIND, key(), None).await;
+    for (status, why) in [
+        (StatusCode::SERVICE_UNAVAILABLE, Unmet::Unrelayed),
+        (StatusCode::GATEWAY_TIMEOUT, Unmet::Silent),
+    ] {
+        let gate = Gate::to(&house);
+        *held(&gate.answers) = Some(status);
+        let way = through(&house, &gate);
+        assert_eq!(directory_of(&way).await, Err(why));
+        assert_eq!(gate.is_running(), 1, "the next is asked of the same one");
+        drop(way);
+        gate.until_running(0).await;
+    }
+    // A program that leads elsewhere now is asked for nothing.
+    for says in [
+        r#"{"home":"http://h-22222222222222aa.localhost:4000"}"#,
+        "{}",
+    ] {
+        let gate = Gate::to(&house);
+        *held(&gate.says) = Some(says.to_owned());
+        let way = through(&house, &gate);
+        assert_eq!(directory_of(&way).await, Err(Unmet::Silent));
+        gate.until_running(0).await;
+    }
+    assert!(house.asked().is_empty());
+}
+
+#[tokio::test]
+async fn where_a_link_leads_is_the_programs_to_say() {
+    let house = House::opens_as(BEHIND, key(), None).await;
+    let gate = Gate::to(&house);
+    let starts = Shares(gate.clone());
+    assert_eq!(leads(&starts, &by_link()).await, Ok(house.home.clone()));
+    for (says, why) in [
+        (r#"{"refused":"newer"}"#, Unled::No(NoLink::Newer)),
+        (r#"{"refused":"link"}"#, Unled::No(NoLink::Broken)),
+        (r#"{"refused":"relay"}"#, Unled::Relay),
+        (r#"{"refused":"key"}"#, Unled::NotStarted),
+        (r#"{"home":"over there"}"#, Unled::NotStarted),
+        ("usage: cyfr-dial", Unled::NotStarted),
+        (&*"x".repeat(5_000), Unled::NotStarted),
+    ] {
+        *held(&gate.says) = Some(says.to_owned());
+        assert_eq!(leads(&starts, &by_link()).await, Err(why), "{says}");
+    }
+    gate.until_running(0).await;
+    assert!(house.asked().is_empty(), "nobody is gone to for that");
+}
+
+/// Whether the system has a process of this number, by this name.
+#[cfg(unix)]
+fn is_listed(number: &str, name: &str) -> bool {
+    let lists = std::process::Command::new("ps")
+        .args(["-p", number])
+        .output();
+    let listed = String::from_utf8(lists.unwrap().stdout).unwrap();
+    listed.contains(name)
+}
+
+/// Says where its link leads, and nothing any more.
+#[derive(Default)]
+struct Hangs(Arc<AtomicU64>, AtomicU64);
+
+impl Starts for Hangs {
+    fn starts(&self) -> std::io::Result<Running> {
+        let (pipe, mut other) = duplex(64 * 1024);
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let counts = Counts(self.0.clone());
+        let ends = async move {
+            let says = json!({"home": format!("http://{BEHIND}:4000")}).to_string() + "\n";
+            other.write_all(says.as_bytes()).await.unwrap();
+            // It has its pipe open, and is ended.
+            std::future::pending::<()>().await;
+        };
+        let hangs = tokio::spawn(ends);
+        let ends = async move {
+            hangs.abort();
+            drop(counts);
+        };
+        Ok(Running {
+            pipe: Box::new(pipe),
+            ends: Box::pin(ends),
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_that_hangs_is_ended_and_begun_anew() {
+    let (starts, home) = (Arc::new(Hangs::default()), format!("http://{BEHIND}:4000"));
+    let dialer = Dialer::to(
+        &Home::parse(&home).unwrap(),
+        by_link(),
+        starts.clone(),
+        Turn::default(),
+        Handle::current(),
+    )
+    .unwrap();
+    let count = |it: &AtomicU64| it.load(Ordering::SeqCst);
+    // Whoever asks gives up before it is missed, and nobody asks it again.
+    let asked = timeout(Duration::from_secs(12), dialer.dials()).await;
+    assert!(asked.is_err());
+    assert_eq!((count(&starts.0), count(&starts.1)), (1, 1));
+    sleep(Duration::from_secs(40)).await;
+    assert_eq!((count(&starts.0), count(&starts.1)), (0, 1));
+    assert!(dialer.dials().await.is_err());
+    assert_eq!((count(&starts.0), count(&starts.1)), (1, 2));
+}
+
+/// The process itself, by programs that every such system has.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_is_started_bare_and_ends_with_its_pipe() {
+    static STARTED: AtomicU64 = AtomicU64::new(0);
+    fn notes(number: u32) -> std::io::Result<()> {
+        STARTED.store(number.into(), Ordering::SeqCst);
+        Ok(())
+    }
+    let by = |program: &str| Dial {
+        program: program.into(),
+        ties: notes,
+    };
+    // It says back what it is told, which is not where that leads.
+    let came = leads(&by("/bin/cat"), &by_link()).await;
+    assert_eq!(came, Err(Unled::NotStarted));
+    let ended = STARTED.load(Ordering::SeqCst).to_string();
+    assert!(!is_listed(&ended, "cat"));
+
+    // It is told of its environment what it needs, and of no argument.
+    let mut running = by("/usr/bin/env").starts().unwrap();
+    let mut said = String::new();
+    running.pipe.read_to_string(&mut said).await.unwrap();
+    let is_proxy = |it: &str| it.to_ascii_lowercase().contains("_proxy=");
+    assert!(said.lines().all(is_proxy), "{said}");
+
+    let none = leads(&by("/nowhere/cyfr-dial"), &by_link()).await;
+    assert_eq!(none, Err(Unled::NotStarted));
+    // One that the system would find on its path is not looked for there.
+    STARTED.store(0, Ordering::SeqCst);
+    for name in ["env", "./env", ""] {
+        assert!(by(name).starts().is_err(), "{name}");
+    }
+    assert_eq!(STARTED.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_has_its_time_to_end_and_no_more() {
+    // A shell does what its first line says.
+    let shell = Dial {
+        program: "/bin/sh".into(),
+        ties: |_| Ok(()),
+    };
+    let left = std::env::temp_dir().join(format!("prism-net-left-{}", std::process::id()));
+    let leaves = format!(
+        "while read -r it; do :; done; /bin/sleep 0.3; echo left > '{}'\n",
+        left.display()
+    );
+    let Running { mut pipe, ends } = shell.starts().unwrap();
+    pipe.write_all(leaves.as_bytes()).await.unwrap();
+    drop(pipe);
+    ends.await;
+    let did = std::fs::read_to_string(&left);
+    assert_eq!(did.unwrap(), "left\n", "it ends by itself");
+    std::fs::remove_file(left).unwrap();
+
+    // One that stays is made to end.
+    let Running { mut pipe, ends } = shell.starts().unwrap();
+    let stays = b"echo $$; exec /bin/sleep 60\n";
+    pipe.write_all(stays).await.unwrap();
+    let mut number = String::new();
+    while !number.ends_with('\n') {
+        number.push(pipe.read_u8().await.unwrap().into());
+    }
+    drop(pipe);
+    timeout(WITHIN, ends).await.unwrap();
+    assert!(!is_listed(number.trim(), "sleep"));
 }
 
 #[test]

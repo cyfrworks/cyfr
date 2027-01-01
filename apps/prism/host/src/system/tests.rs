@@ -524,6 +524,21 @@ fn a_prompt_that_fails_shows_the_card_anew_and_says_why() {
     }
 }
 
+/// Nobody is sent to a browser that has no way there.
+#[test]
+fn where_to_sign_instead_is_where_the_home_is_reached() {
+    let says = |home: &str| {
+        let home = Home::parse(home).unwrap();
+        unattended(PresenceError::Unavailable, &home)
+            .refusal()
+            .message
+            .clone()
+    };
+    assert!(says("https://alice.example").contains("in your browser"));
+    let linked = says("http://h-abcdefghijkl2345.localhost:4000");
+    assert!(linked.contains("another device") && !linked.contains("browser"));
+}
+
 #[test]
 fn a_key_that_does_not_open_shows_the_card_anew_and_says_so() {
     let mut desk = Desk::showing(confirmation(1));
@@ -1550,6 +1565,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         home: "https://alice.example".into(),
         name: "alice".into(),
         origin: "https://alice.example".into(),
+        by_link: false,
         state: State::Live,
         note: None,
         waiting: 0,

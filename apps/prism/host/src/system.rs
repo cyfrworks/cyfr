@@ -79,6 +79,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use prima::identity::grammar::Home;
+use prima::link::is_private_host;
 use prima::secret::eq_ct;
 use prima::{CardId, Class, GateRejection, b64};
 use zeroize::Zeroizing;
@@ -1740,7 +1741,7 @@ impl Surface {
                 self.unanswered.put(&place.home, card.id);
                 (None, None)
             }
-            Err(error) => (None, Some(unattended(error))),
+            Err(error) => (None, Some(unattended(error, &place.home))),
         };
         drop(decision);
         if signed.is_some() {
@@ -1996,17 +1997,18 @@ fn guarded() -> GateRejection {
 
 /// That its person did not answer the system, whoever took its prompt away.
 fn unanswered() -> GateRejection {
-    unattended(PresenceError::Cancelled)
+    refused(
+        Class::Unavailable,
+        "not_answered",
+        "Your computer got no answer to whether it is you. Nothing was signed. \
+         Press Sign to be asked again.",
+    )
 }
 
-/// Why nobody was shown to be there.
-fn unattended(error: PresenceError) -> GateRejection {
+/// Why nobody was shown to be there, for a card of `home`.
+fn unattended(error: PresenceError, home: &Home) -> GateRejection {
     let (reason, message) = match error {
-        PresenceError::Cancelled => (
-            "not_answered",
-            "Your computer got no answer to whether it is you. Nothing was signed. \
-             Press Sign to be asked again.",
-        ),
+        PresenceError::Cancelled => return unanswered(),
         PresenceError::Failed => (
             "not_recognized",
             "Your computer could not tell that it is you. Nothing was signed. \
@@ -2015,6 +2017,12 @@ fn unattended(error: PresenceError) -> GateRejection {
         PresenceError::LockedOut => (
             "locked_out",
             "Your computer takes no more tries for now. Nothing was signed.",
+        ),
+        // No browser has the way of a private link.
+        PresenceError::Unavailable if is_private_host(home.host()) => (
+            "no_presence",
+            "This computer has no way to ask whether it is you, so nothing can be signed here. \
+             Sign on another device of yours that this CYFR lets in.",
         ),
         PresenceError::Unavailable => (
             "no_presence",

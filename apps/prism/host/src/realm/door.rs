@@ -15,7 +15,7 @@ use super::{Act, Enrolled, Homes, SignedOut};
 use crate::channel::{self, Channel, Device, Door};
 use crate::outside::Now;
 use crate::sync::State;
-use crate::transport::{Line, Net, Socket};
+use crate::transport::{Line, Net, Socket, Unmet};
 
 impl Enrolled {
     /// The last socket of `line` that was dialed.
@@ -94,6 +94,10 @@ impl Homes {
                 return;
             };
             let enrolled = &mut self.homes[at];
+            if let (channel::Out::Look | channel::Out::Dial, Some(by)) = (&out, &enrolled.by) {
+                let (home, net) = (home.clone(), Net::Through(by.clone()));
+                acts.push(Act::Net { home, net });
+            }
             let net = match out {
                 channel::Out::Look => Net::Look,
                 channel::Out::Dial => enrolled.dials(Line::Device, &mut self.last),
@@ -170,16 +174,21 @@ impl Homes {
     /// is dialed until it is woken.
     pub(super) fn rest(&mut self, now: Now, acts: &mut Vec<Act>) {
         for home in self.origins() {
-            let Some(at) = self.at(&home) else {
-                continue;
-            };
-            if self.homes[at].channel.is_off() {
-                continue;
-            }
-            self.ends(&home, State::Lost, now, acts);
-            let out = self.homes[at].channel.rest();
-            self.passed(&home, out, now, acts);
+            self.rests(&home, now, acts);
         }
+    }
+
+    /// The same, of one home.
+    pub(super) fn rests(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        if self.homes[at].channel.is_off() {
+            return;
+        }
+        self.ends(home, State::Lost, now, acts);
+        let out = self.homes[at].channel.rest();
+        self.passed(home, out, now, acts);
     }
 
     // ----- What the network brings.
@@ -252,21 +261,23 @@ impl Homes {
         })
     }
 
-    /// Nobody the system trusts vouches for who answers at a home: `socket`
-    /// does not open for that, or where it is none, the page is not to be had.
-    pub fn untrusted(&mut self, home: &Home, socket: Option<Socket>, now: Now) -> Vec<Act> {
+    /// Nobody is met at a home for this: `socket` does not open, or where it is
+    /// none, the page is not to be had.
+    pub fn unmet(&mut self, home: &Home, socket: Option<Socket>, why: Unmet, now: Now) -> Vec<Act> {
         let Some(socket) = socket else {
-            return self.at_the_door(home, now, |channel, _| channel.untrusted(now.steady));
+            return self.at_the_door(home, now, |channel, _| channel.unmet(why, now.steady));
         };
         if !self.is_last(home, socket) {
             return Vec::new();
         }
         match socket.line {
-            Line::Device => self.untrusted(home, None, now),
+            Line::Device => self.unmet(home, None, why, now),
             Line::Sync => {
                 let mut acts = self.with(home, now, |sync| sync.closed(now.steady));
-                let door = channel::Out::Door(Door::Untrusted);
-                acts.extend(self.at_the_door(home, now, |_, _| vec![door]));
+                if why == Unmet::Untrusted {
+                    let door = channel::Out::Door(Door::Untrusted);
+                    acts.extend(self.at_the_door(home, now, |_, _| vec![door]));
+                }
                 acts
             }
         }

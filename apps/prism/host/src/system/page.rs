@@ -10,6 +10,7 @@
 use prima::GateRejection;
 use prima::identity::grammar::Home;
 use prima::json::Value;
+use prima::link::is_private_host;
 use serde::Serialize;
 
 use super::card::{AnsweredOn, Verdict};
@@ -54,6 +55,9 @@ pub enum Note {
     },
     /// Nobody answers there. It is tried again.
     Unreached {},
+    /// The service that its link goes through does not answer. It is tried
+    /// again.
+    Unrelayed {},
     /// Somebody answers there, and this time the device did not come in. It
     /// is tried again.
     NotThisTime {},
@@ -98,7 +102,10 @@ impl Note {
     /// Whether it says that the home did not answer: a home that is known is
     /// given a while before that is said of it.
     pub(crate) fn is_no_answer(&self) -> bool {
-        matches!(self, Self::Unreached {} | Self::NotThisTime {})
+        matches!(
+            self,
+            Self::Unreached {} | Self::Unrelayed {} | Self::NotThisTime {}
+        )
     }
 }
 
@@ -108,6 +115,10 @@ pub struct HomeRow {
     pub home: String,
     pub name: String,
     pub origin: String,
+    /// Whether it is reached by a private link, which no browser has the way
+    /// of.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
     #[serde(serialize_with = "state_name")]
     pub state: State,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,11 +131,17 @@ pub struct HomeRow {
 
 /// The home that is gone to for the page that adds one: what it is called,
 /// and what came of the last try. Nothing of that while it is tried and
-/// there is nothing to say yet.
+/// there is nothing to say yet, and no home before it is known where a link
+/// leads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Going {
-    pub home: String,
-    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// As in a home's row.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
 }
@@ -444,8 +461,11 @@ fn homes_act(
         }
         "browse" => {
             own(&["home"])?;
+            // At the name that a private link leads to, a browser would find
+            // whoever listens on this computer.
+            let browsed = |it: &Value| listed(it).filter(|home| !is_private_host(home.host()));
             HomesAct::Browse {
-                home: fields.need("home", listed)?,
+                home: fields.need("home", browsed)?,
             }
         }
         "unlock" => {

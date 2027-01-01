@@ -555,6 +555,38 @@ test("the list says what there is to know of a home in one sentence, keeps the r
   }
 });
 
+test("of a CYFR that is reached by a private link no browser is offered, and no address is said", async () => {
+  const { shows, form, answered, labels, wait, button } = surfaced();
+  const LET_IN = /On another device of yours that is let in, open/;
+  const { page } = vectors.pages.find(({ why }: Json) => why === "one of a home that is reached by a private link, which has the device wait for its person") as { page: Extract<HostPage, { page: "homes" }> };
+  const [row] = page.homes as [Extract<HostPage, { page: "homes" }>["homes"][number]];
+  const keys = () => form().all.filter((made) => made.tagName === "button").map((made) => made.textContent);
+  // Each thing there is to say of a home, said of this one: by what its person can do here or on another device.
+  const notes = (vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> }).page.homes.map(({ note }) => note);
+  for (const note of [...notes, { unrelayed: {} }]) {
+    shows({ t: "page", page: { page: "homes", homes: [{ ...row, note }] } }, null);
+    const [is] = Object.keys(note ?? {});
+    const [card] = form().all.filter((made) => made.getAttribute("class") === "cyfr") as [FakeElement];
+    assert.match(card.textContent, /^CCYFRPrivate link/, is);
+    assert.ok(!keys().some((label) => /browser/i.test(label)), is);
+    assert.doesNotMatch(card.textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
+    if (is === "waits") assert.match(card.textContent, LET_IN);
+    shows({ t: "page", page: { page: "homes", homes: [], adding: { home: row.home, name: row.name, by_link: true, ...(note ? { note } : {}) } } }, null);
+    assert.ok(!keys().some((label) => /browser/i.test(label)), is);
+    assert.doesNotMatch(form().textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
+  }
+
+  let token = shows({ t: "page", page }, null);
+  assert.match(form().textContent, /^Waiting to be let inCCYFRPrivate linkThis computer’s code7f3a 09c4 e1b2 55d8On another device of yours that is let in, open this CYFR’s Security and press Let in beside the same code\. It opens here by itself\.CancelClose/);
+  wait(GUARD_MS);
+  button("Cancel").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { stop: {} } }, token });
+  // Where it leads is asked first: the page has nothing of a home yet, and names none.
+  token = shows({ t: "page", page: vectors.pages.find(({ why }: Json) => why === "the page while it is asked where a private link leads").page }, null);
+  assert.deepEqual([form().querySelectorAll("input")[0]?.value, labels().filter(Boolean)], ["cyfr://link/…", ["Cancel", "Close", "Set up your own", "Sign out"]]);
+});
+
 test("the page that adds a CYFR says what came of the last try in one shape: a sentence, what turns while the app tries again, and the rest under Details", () => {
   const { shows, form, labels } = surfaced();
   const adding = { home: "https://p1.example.net", name: "p1.example.net" };
