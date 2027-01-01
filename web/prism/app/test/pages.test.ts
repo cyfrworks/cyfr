@@ -1408,7 +1408,7 @@ test("a schedule is changed from how it is, and what was read of it goes back to
   // Another clock than this screen's stays, until its person says otherwise.
   const { change } = await automated({ schedule: { schedule: STD, revision: 7, ...cases[0], title: "Fetch" } });
   const mine = 0 - new Date().getTimezoneOffset();
-  assert.deepEqual((await change("Change Fetch", { "By the clock of": String(mine), "How often": "day", At: "09:00" }, "schedule.set") as Json).when, { cron: { expression: "0 9 * * *", zone: mine } });
+  assert.deepEqual((await change("Change Fetch", { "Time zone": String(mine), "How often": "day", At: "09:00" }, "schedule.set") as Json).when, { cron: { expression: "0 9 * * *", zone: mine } });
   // It starts one thing: neither of two is picked.
   assert.match(await change("Change Fetch", { "Which says": "Hello" }, "schedule.set") as string, /clear the other/);
 });
@@ -1596,8 +1596,8 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
     await fill(made, "New webhook", values);
     return form(made, "New webhook").classed("trouble")[0]?.textContent ?? "";
   };
-  const called = "Function that takes the delivery";
-  assert.equal(await tries({ Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.hook" }), "Which function of the reagent it starts is missing.");
+  const called = "Function for the delivery";
+  assert.equal(await tries({ Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.hook" }), "Choose the function it starts.");
   assert.equal(await tries({ [called]: "api#push" }), "branch is missing, or cannot be read.");
   for (const [now, why] of [
     [{ is: "takes_none", others }, "api#push takes no webhook's delivery. Choose one that does: api#push."],
@@ -1670,11 +1670,11 @@ test("what a schedule or a webhook starts is one whole thing, and what is missin
     "webhook.create": { created: { path: "/h", webhook: "std" } },
   });
   const made = await shown(automation(on));
-  for (const [title, op, called, first] of [["New schedule", "schedule.set", "Function", { Called: "Morning", "How often": "day", At: "08:00" }], ["New webhook", "webhook.create", "Function that takes the delivery", { Called: "Pushes", "Signed with": fixtureId("ent", 1) }]] as const) {
+  for (const [title, op, called, first] of [["New schedule", "schedule.set", "Function", { Called: "Morning", "How often": "day", At: "08:00" }], ["New webhook", "webhook.create", "Function for the delivery", { Called: "Pushes", "Signed with": fixtureId("ent", 1) }]] as const) {
     const none = { Reagent: "", [called]: "", [WHERE]: "", "Which says": "" };
     for (const [target, said] of [
       [{}, /^What it starts is missing/],
-      [{ Reagent: "r:local.http" }, /^Which function/],
+      [{ Reagent: "r:local.http" }, /^Choose the function/],
       [{ [WHERE]: THREAD }, /^What the note says/],
       [{ "Which says": "Look" }, /^Which thread/],
       [{ Reagent: "r:local.http", [called]: "api#fetch", url: "x", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
@@ -2044,7 +2044,7 @@ test("a webhook that was handed back is not opened while what it chooses from ca
   const seen = () => webhook.tagged("input", "textarea").some(({ value }) => value.includes("dev-branch"));
   await fill(made, "New webhook", {});
   assert.deepEqual([seen(), kernel.asked("webhook.create")], [false, []]);
-  assert.match(webhook.textContent, /What api#push is given could not be read, so it is not shown here and is not sent\. Try again in a moment\./);
+  assert.match(webhook.textContent, /What api#push takes couldn’t be read, so nothing is sent\. Try again in a moment\./);
   reads.unread = false;
   // The one beside the function: the list of reagents has its own.
   (webhook.classed("target")[0] as Page).tagged("button").filter(({ textContent }) => textContent === "Try again").at(-1)?.click();
@@ -6064,7 +6064,7 @@ test("what a reagent can be asked is that of the version in use as it is chosen,
     const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
     await fill(made, ADDED, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
     const isModel = now === "1.0.0";
-    assert.deepEqual([kernel.asked("crew.set").map(({ brain }) => brain), form(made, ADDED).classed("trouble")[0]?.textContent], isModel ? [[thinksBy(ENTRY)], ""] : [[], `The version of ${ENTRY} that is in use asks no model. Choose which of its versions is asked.`]);
+    assert.deepEqual([kernel.asked("crew.set").map(({ brain }) => brain), form(made, ADDED).classed("trouble")[0]?.textContent], isModel ? [[thinksBy(ENTRY)], ""] : [[], `The version of ${ENTRY} in use is not for models. Choose one of its versions.`]);
   }
 });
 
@@ -6079,7 +6079,7 @@ test("a reagent whose version in use asks no model is asked by one of those that
   assert.deepEqual([offered(ADDED, "Version"), field(ADDED, "Version").tagged("option")[0]?.textContent], [["", "1.1.0", "1.0.0"], "Choose one of its versions"]);
   const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
   await fill(made, ADDED, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
-  assert.deepEqual([form(made, ADDED).classed("trouble")[0]?.textContent, kernel.asked("crew.set")], [`The version of ${OLDER} that is in use asks no model. Choose which of its versions is asked.`, []]);
+  assert.deepEqual([form(made, ADDED).classed("trouble")[0]?.textContent, kernel.asked("crew.set")], [`The version of ${OLDER} in use is not for models. Choose one of its versions.`, []]);
   await fill(made, ADDED, { Version: "1.0.0" });
   assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy(`${OLDER}:1.0.0`));
 });
@@ -6130,7 +6130,7 @@ test("a model's reagent and its version are chosen of what there is, alike for o
   isRead = false;
   await chooses(ADD, "Reagent", "r:local.openrouter");
   isRead = true;
-  const unread = () => form(made, ADD).classed("unread").find((one) => one.textContent.startsWith("Its versions could not be read.")) as Page;
+  const unread = () => form(made, ADD).classed("unread").find((one) => one.textContent.startsWith("Its versions couldn’t be read.")) as Page;
   assert.deepEqual([unread().hidden, offered(ADD, "Version")], [false, [""]]);
   unread().button("Try again").click();
   await rests();
@@ -6181,7 +6181,7 @@ test("one of the crew may think by an exact version of a reagent that is switche
     // None of it is in use: nothing is sent before a version is chosen.
     const sent = kernel.asked("crew.set").length;
     await fill(made, title, filled[title] as Record<string, string>);
-    assert.deepEqual([form(made, title).classed("trouble")[0]?.textContent, kernel.asked("crew.set").length], [`${OFF} is switched off. Choose which of its versions is asked.`, sent], title);
+    assert.deepEqual([form(made, title).classed("trouble")[0]?.textContent, kernel.asked("crew.set").length], [`${OFF} is switched off. Choose one of its versions.`, sent], title);
     await chooses(title, "Version", "1.0.0");
     await fill(made, title, {});
     assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy(`${OFF}:1.0.0`), title);
