@@ -81,15 +81,17 @@ static class Hand
         var asks = new CacheRequest { TreeScope = TreeScope.Subtree, TreeFilter = Automation.ControlViewCondition, AutomationElementMode = AutomationElementMode.None };
         foreach (var property in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.LocalizedControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty, AutomationElement.IsPasswordProperty, ValuePattern.ValueProperty })
             asks.Add(property);
-        void Looks(AutomationElement at)
+        void Looks(AutomationElement at, string within)
         {
+            var role = RoleOf(at);
+            // What stands in a window's bar of menus is a menu, closed or open.
+            if (within is "menu bar" && role is "menu item") role = "menu";
             var box = at.Cached.BoundingRectangle;
             if (!box.IsEmpty && box.Width > 0 && box.Height > 0 && !at.Cached.IsOffscreen)
             {
-                var role = RoleOf(at);
                 found.Add(new(role, Said(at, role), (int)(box.X + box.Width / 2), (int)(box.Y + box.Height / 2), (int)box.Width, (int)box.Height));
             }
-            foreach (AutomationElement child in at.CachedChildren) Looks(child);
+            foreach (AutomationElement child in at.CachedChildren) Looks(child, role);
         }
         var programs = Programs(name);
         foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
@@ -97,7 +99,7 @@ static class Hand
             for (var again = true; again;)
             {
                 again = false;
-                try { if (programs.Contains(window.Current.ProcessId)) Looks(window.GetUpdatedCache(asks)); }
+                try { if (programs.Contains(window.Current.ProcessId)) Looks(window.GetUpdatedCache(asks), ""); }
                 catch (Exception why) when (why is ElementNotAvailableException or COMException) { }
                 // What Windows' own reader comes to where the window changed as it was read.
                 catch (IndexOutOfRangeException) { again = true; Thread.Sleep(20); }

@@ -39,6 +39,7 @@ zbus.workspace = true
 [target.'cfg(windows)'.dependencies]
 webview2-com.workspace = true
 windows.workspace = true
+windows-future.workspace = true
 
 [dev-dependencies]
 ed25519-dalek.workspace = true

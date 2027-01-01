@@ -15,7 +15,9 @@ export const SAYS = {
   /** The window's title at the home at `host`, as long as nothing there is new to its person. */
   title: (host) => `${host} · CYFR`,
   /** What the program is called, in that title too, while a card waits at another home that was set aside. */
-  elsewhere: "CYFR · 1 card waiting elsewhere",
+  elsewhere: "CYFR · 1 card waiting in another CYFR",
+  /** The same while another home has something new. */
+  newElsewhere: "CYFR · New in another CYFR",
   signIn: "Sign in to CYFR",
   browser: "Go on in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
@@ -40,9 +42,9 @@ export const SAYS = {
   notDone: "That was not done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
-  // Notices, which say no more than this.
-  ready: "CYFR has something to tell you.",
-  answered: "New message.",
+  // Notices of what CYFR asks or says itself, which say no more than this.
+  word: "CYFR has something to tell you.",
+  ready: "You’re in.",
   // An update.
   update: "Update to CYFR ",
   notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
@@ -61,9 +63,17 @@ export function pages(desk) {
     await desk.sees(SAYS.keyless);
   }
   const app = {
+    /** Signs in as the app asks it: where it knows an account, by the key that names that. */
     async signsIn() {
-      await presses("Sign in");
+      await presses(await until("the key that signs in", async () => /^button: (Sign in( as @.+)?)$/m.exec(await desk.shows())?.[1]));
       await desk.sees(SAYS.browser);
+    },
+    /** Signs out, in the list of their homes. */
+    async signsOut() {
+      await app.looksAtHomes();
+      await desk.presses("menu item", "Your CYFRs…");
+      await presses("Sign out");
+      await desk.sees(SAYS.signIn);
     },
 
     /** Has the menu come up at the name of the home that is shown. */
@@ -88,7 +98,13 @@ export function pages(desk) {
     /** Opens the home at `host`, which is not the one that is shown, by its line of the menu. */
     async opens(host) {
       await app.looksAtHomes();
+      await desk.picture(`TRIAL-menu-for-${host}`);
+      const menu = async () => (await desk.shows()).split("\n").filter((it) => /^menu/.test(it)).join("; ");
+      console.log(`TRIAL to ${host}: ${await menu()}`);
       await desk.presses("menu item", host);
+      await new Promise((done) => setTimeout(done, 400));
+      await desk.picture(`TRIAL-pressed-${host}`);
+      console.log(`TRIAL after it: ${await menu()} ${(await desk.shows()).split("\n")[0]}`);
     },
     /** The same, until it is there. */
     async goes(host) {

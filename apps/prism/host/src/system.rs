@@ -149,6 +149,8 @@ pub enum Act {
         number: u64,
         submit: Submit,
     },
+    /// Its person is at something else of the page than what they sent.
+    Begins,
     /// A form calls its home. `Surface::came` is told what came of this, and
     /// of the three below.
     Call {
@@ -241,9 +243,29 @@ enum Subject {
 struct Item {
     place: Option<Place>,
     subject: Subject,
+    /// Whether it goes before the list of the homes and a sign-in
+    /// (`Surface::tell_page`).
+    is_told: bool,
 }
 
 impl Item {
+    fn new(place: Option<Place>, subject: Subject) -> Self {
+        Self {
+            place,
+            subject,
+            is_told: false,
+        }
+    }
+
+    /// Whether it is the list of the homes or a sign-in, and says nothing that
+    /// its person has to read while the system asks.
+    fn is_own(&self) -> bool {
+        let Subject::Page { page, .. } = &self.subject else {
+            return false;
+        };
+        matches!(page, Page::Homes { .. } | Page::SignIn(_)) && !page.is_asked_over()
+    }
+
     fn is_of(&self, home: &Home) -> bool {
         self.place.as_ref().is_some_and(|it| it.home == *home)
     }
@@ -434,14 +456,9 @@ impl Shown {
         carries
     }
 
-    /// Whether it is the list of the homes or a sign-in, and nothing sent from
-    /// it is being carried out.
+    /// The same of what stands, and nothing sent from it is being carried out.
     fn is_own(&self) -> bool {
-        let Subject::Page { page, .. } = &self.item.subject else {
-            return false;
-        };
-        let is = matches!(page, Page::Homes { .. } | Page::SignIn(_));
-        is && !matches!(self.stage, Stage::Working)
+        self.item.is_own() && !matches!(self.stage, Stage::Working)
     }
 
     /// The form that is presented, by its page's number.
@@ -491,7 +508,8 @@ impl Shown {
             | FromSystem::Answer { .. }
             | FromSystem::Closed { .. }
             | FromSystem::Removes { .. }
-            | FromSystem::Typed { .. } => return None,
+            | FromSystem::Typed { .. }
+            | FromSystem::Begins { .. } => return None,
         };
         Some(match taken {
             Ok(()) => act,
@@ -547,14 +565,6 @@ impl Cards {
     fn take(&mut self, home: &Home, card: CardId) -> bool {
         let before = self.0.len();
         self.0.retain(|it| it.0 != *home || it.1 != card);
-        self.0.len() < before
-    }
-
-    /// Lists the card of that id no more, whichever home's, and answers
-    /// whether one was listed.
-    fn take_card(&mut self, card: CardId) -> bool {
-        let before = self.0.len();
-        self.0.retain(|it| it.1 != card);
         self.0.len() < before
     }
 
@@ -700,6 +710,12 @@ impl Surface {
         self.shown.as_ref().is_some_and(|it| !it.is_carried())
     }
 
+    /// Whether the page that is before its person is one that `is_it` knows.
+    pub fn shows(&self, is_it: impl Fn(&Page) -> bool) -> bool {
+        let shown = self.shown.as_ref().map(|it| &it.item.subject);
+        matches!(shown, Some(Subject::Page { page, .. }) if is_it(page))
+    }
+
     /// The number of a page that `is_it` knows, where one is presented or is
     /// about to be.
     pub fn page(&self, is_it: impl Fn(&Page) -> bool) -> Option<u64> {
@@ -825,16 +841,42 @@ impl Surface {
     pub fn queue_page(&mut self, place: Option<Place>, page: Page, now: Steady) -> (u64, Vec<Act>) {
         let number = self.number();
         let subject = Subject::Page { number, page };
-        self.waiting.push_front(Item { place, subject });
+        self.waiting.push_front(Item::new(place, subject));
         self.is_asked_for();
         (number, self.advance(now))
     }
 
     /// Opens a page that is only read, and at once where the list of the homes
     /// or a sign-in stands, which is there again after it: whoever leaves from
-    /// there would never have read it. It waits for anything else.
+    /// there would never have read it. It waits for anything else, and also there
+    /// for as long as the system asks over that page.
     pub fn tell_page(&mut self, page: Page, now: Steady) -> (u64, Vec<Act>) {
-        self.page_before(page, Shown::is_own, now)
+        let number = self.number();
+        let subject = Subject::Page { number, page };
+        self.waiting.push_front(Item {
+            is_told: true,
+            ..Item::new(None, subject)
+        });
+        let acts = if let Some(shown) = self.shown.take_if(|shown| shown.is_own()) {
+            let item = self.after_what_is_told(shown.item);
+            self.again(&shown.token, item, now)
+        } else {
+            self.is_asked_for();
+            self.advance(now)
+        };
+        (number, acts)
+    }
+
+    /// What goes in the place of `item`: what is to be told before it, where
+    /// something is, and then `item` waits. Else itself.
+    fn after_what_is_told(&mut self, item: Item) -> Item {
+        let told = self.waiting.iter().position(|it| it.is_told);
+        let told = told.filter(|_| item.is_own());
+        let Some(told) = told.and_then(|at| self.waiting.remove(at)) else {
+            return item;
+        };
+        self.waiting.push_front(item);
+        told
     }
 
     /// Opens a page at once, before whatever stands there and is there again
@@ -847,7 +889,7 @@ impl Surface {
             let number = self.number();
             let subject = Subject::Page { number, page };
             let place = None;
-            self.waiting.push_front(Item { place, subject });
+            self.waiting.push_front(Item::new(place, subject));
             return Some((number, self.carried_is_over(now)));
         }
         let gives_way = |shown: &Shown| shown.is_live() && shown.form().is_none();
@@ -867,11 +909,10 @@ impl Surface {
         self.waiting.push_front(shown.item);
         let number = self.number();
         let subject = Subject::Page { number, page };
-        let item = Item {
-            place: None,
-            subject,
-        };
-        (number, self.again(&shown.token, item, now))
+        (
+            number,
+            self.again(&shown.token, Item::new(None, subject), now),
+        )
     }
 
     /// Asks a question the application's request raises.
@@ -892,7 +933,7 @@ impl Surface {
             facts,
         };
         let place = Some(place);
-        self.waiting.push_front(Item { place, subject });
+        self.waiting.push_front(Item::new(place, subject));
         self.is_asked_for();
         Ok((number, self.advance(now)))
     }
@@ -918,6 +959,7 @@ impl Surface {
             subject: Subject::Page { number, page },
             ..shown.item
         };
+        let item = self.after_what_is_told(item);
         self.again(&shown.token, item, now)
     }
 
@@ -1076,10 +1118,7 @@ impl Surface {
             return self.end(why, now);
         }
         let is_older = |item: &Item| item.card().is_some_and(|it| it.revision < revision);
-        let item = Item {
-            place: Some(place),
-            subject: Subject::Card(card),
-        };
+        let item = Item::new(Some(place), Subject::Card(card));
         if let Some(shown) = self.shown.as_ref().filter(|shown| is_it(&shown.item)) {
             if !is_older(&shown.item) {
                 return Vec::new();
@@ -1116,22 +1155,22 @@ impl Surface {
         }
     }
 
-    /// What settling the presented card came to.
+    /// What settling the card `card` of `home` came to, which was presented.
     pub fn settled(
         &mut self,
+        home: &Home,
         card: CardId,
         came: Result<(), GateRejection>,
         now: Steady,
     ) -> Vec<Act> {
         let is_it = |shown: &mut Shown| {
-            shown.item.card().map(|it| it.id) == Some(card)
-                && matches!(shown.stage, Stage::Settling(_))
+            shown.item.is_card(home, card) && matches!(shown.stage, Stage::Settling(_))
         };
         let Some(mut shown) = self.shown.take_if(is_it) else {
             // It was taken down as its home went out of reach. Where the
             // home did not take the answer, the card is asked again.
             let again = came.is_err_and(|why| !is_over(&why));
-            return match again && self.answered.take_card(card) {
+            return match again && self.answered.take(home, card) {
                 true => self.advance(now),
                 false => Vec::new(),
             };
@@ -1730,7 +1769,7 @@ impl Surface {
         let number = self.number();
         let page = Page::Notice(notice);
         let subject = Subject::Page { number, page };
-        self.waiting.push_front(Item { place, subject });
+        self.waiting.push_front(Item::new(place, subject));
     }
 
     /// When `tick` has something to do, if nothing happens before.
@@ -1860,6 +1899,7 @@ impl Surface {
                 shown.typed = is;
                 Vec::new()
             }
+            FromSystem::Begins { .. } => vec![Act::Begins],
             FromSystem::Verdict { verdict, .. } if armed => self.verdict(verdict),
             FromSystem::Submit { submit, .. } if armed => {
                 let Subject::Page { number, page } = &shown.item.subject else {

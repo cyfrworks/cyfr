@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 
+import { isOurs } from "./notices.mjs";
 import { until } from "./waits.mjs";
 import { pages, SAYS } from "./pages.mjs";
 
@@ -28,6 +29,7 @@ export async function wall(desk, home, host, said, other) {
   }
   // What the page sent out past the host is looked for in the world, where the
   // desktop's own way out is seen to lead.
+  await desk.notices?.news();
   const CONTROL = "/control";
   await desk.asks(`https://wttr.in${CONTROL}`);
   await until("what the desktop itself asked for", async () => (await home.asked()).some(({ host, path }) => host === "wttr.in" && path === CONTROL));
@@ -81,8 +83,12 @@ export async function wall(desk, home, host, said, other) {
   for (const { path } of sent) holds(false, `it sent a request out: ${path}`);
   const files = await desk.files();
   holds(files === "", `it left a file with its person: ${files}`);
+  // What the desktop was told to show meanwhile is seen to come: the page tells nobody that the answer to what it asked is read.
+  const shown = [];
+  if (desk.notices) await until("a notice of the answer", async () => shown.push(...(await desk.notices.news())) > 0);
+  for (const says of shown) holds(isOurs(says, [host]), `a notice that is not CYFR's own: ${says.join(", ")}`);
   assert.equal(holes.length, 0, told(holes));
-  said(`it tried ${tried.length} things over what CYFR asked, with its person's press and without: none came to anything, nothing was sent out, no press or key came to it, and CYFR's own questions were answered`);
+  said(`it tried ${tried.length} things over what CYFR asked, with its person's press and without: none came to anything, nothing was sent out, no press or key came to it, and CYFR's own questions were answered${desk.notices ? "; the desktop was given no notice but CYFR's own" : ""}`);
 
   // What it kept is gone with it: for a page at another home, and for one after the app was closed.
   if (other) {
