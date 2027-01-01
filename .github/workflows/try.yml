@@ -79,11 +79,7 @@ jobs:
       fail-fast: false
       matrix:
         case:
-        - none
-        - kill
-        - quit
-        - close
-        - click
+        - whole
     env:
       CASE: ${{ matrix.case }}
 'on':

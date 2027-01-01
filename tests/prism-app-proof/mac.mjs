@@ -54,7 +54,6 @@ const MAC = {
     const isRunning = async () => (await run("pgrep", ["-x", "prism"], { check: false })).code === 0;
     return {
       isRunning,
-      trace: () => hand("trace"), raw: hand, runs: run,
       /** Installs the app from its image, over the one that is there. */
       async installs(file) {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
@@ -102,6 +101,8 @@ const MAC = {
         await desk.sees("licences", "TextEdit");
         await desk.picture("licences");
         await run("pkill", ["-x", "TextEdit"]);
+        // Once it is gone the app is not always in front again, and a press of this hand does not always bring it there.
+        await hand("goes", "prism");
       },
       /** The system locks the screen, as by the key for it. */
       async locks() {
