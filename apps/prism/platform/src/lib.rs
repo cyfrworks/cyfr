@@ -49,7 +49,8 @@ pub use system::presses;
 pub use system::refuse;
 #[cfg(target_os = "macos")]
 pub use system::{
-    InDock, comes_forward, exchange, exchanges, hides, hides_no_more, in_dock, quits, shows_over,
+    InDock, comes_forward, exchange, exchanges, hears_of_the_dock, hides, hides_no_more, in_dock,
+    quits, shows_over,
 };
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
