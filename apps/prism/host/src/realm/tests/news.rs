@@ -733,6 +733,14 @@ fn what_a_session_did_not_say_is_told_in_the_next() {
     assert_eq!(app.given, 0);
     app.mira_writes("bob", 7);
     assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
+    // Nor does it wait for what was being read there.
+    let mut app = App::elsewhere();
+    app.waits(1_000);
+    app.changes("bob");
+    assert!(app.has_asked("bob", "thread.unread"));
+    app.reconnects("bob", ACT, 2);
+    app.mira_writes("bob", 7);
+    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
 }
 
 #[test]
