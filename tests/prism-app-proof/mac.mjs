@@ -99,10 +99,16 @@ const MAC = {
         await until("the system's lock", () => hand("locked"));
         await wait(1000);
       },
-      /** They open it by their password. */
+      /** They open it by their password, and type it once more where the lock did not take every key of it: what it refused is typed over there. */
       async unlocks() {
-        await hand("types", "a file's text", own);
-        await until("the end of the system's lock", async () => !(await hand("locked")));
+        for (let tries = 1; await hand("locked"); tries++) {
+          await hand("types", "a file's text", own);
+          try {
+            await until("the end of the system's lock", async () => !(await hand("locked")));
+          } catch (why) {
+            if (tries === 2) throw why;
+          }
+        }
       },
       /** The files its person has, by name. */
       files: () => text(run("find", [join(process.env.HOME, "Downloads"), join(process.env.HOME, "Desktop"), "-name", "taken*"], { check: false })),
