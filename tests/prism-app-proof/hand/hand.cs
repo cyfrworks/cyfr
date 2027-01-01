@@ -135,9 +135,8 @@ static class Hand
 
     [StructLayout(LayoutKind.Sequential)] struct Gui { public int Size, Flags; public nint Active, Focus, Capture, Menu, Move, Caret; public int L, T, R, B; }
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Gui into);
-    static void Press(int x, int y)
+    static void Travels(int x, int y)
     {
-        // The pointer travels there, as a mouse has it do.
         GetCursorPos(out var from);
         var screen = System.Windows.Forms.SystemInformation.PrimaryMonitorSize;
         const int Steps = 12;
@@ -148,10 +147,13 @@ static class Hand
             Thread.Sleep(10);
         }
         Thread.Sleep(60);
-        GetCursorPos(out var now);
-        Console.Error.WriteLine($"TRIAL press at {x},{y}: from {from.X},{from.Y}, now {now.X},{now.Y}");
+    }
+    static int Holds = 60;
+    static void Press(int x, int y)
+    {
+        Travels(x, y);
         mouse_event(2, 0, 0, 0, 0);
-        Thread.Sleep(60);
+        Thread.Sleep(Holds);
         mouse_event(4, 0, 0, 0, 0);
         Thread.Sleep(60);
     }
@@ -391,6 +393,8 @@ static class Hand
                 SetCursorPos(at.X, at.Y);
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
+            case "travels": Travels(int.Parse(rest[0]), int.Parse(rest[1])); break;
+            case "holds": Holds = int.Parse(rest[0]); break;
             case "keys": Keys(rest); break;
             case "writes": Writes(rest[0]); break;
             case "windows": lock (Came) return Came.ToArray();
