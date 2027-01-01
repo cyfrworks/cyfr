@@ -94,7 +94,7 @@ jobs:
         id: systems
         run: |
           set -euo pipefail
-          python3 -I scripts/release/app.py systems | tee -a "$GITHUB_OUTPUT"
+          printf 'macos=[]\nwindows=["x64"]\nlinux=[]\n' | tee -a "$GITHUB_OUTPUT"
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

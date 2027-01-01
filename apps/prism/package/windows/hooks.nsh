@@ -49,9 +49,7 @@ Var Tries
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
-  !insertmacro DialEnds
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro DialEnds
 !macroend
