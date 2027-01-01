@@ -5,7 +5,7 @@ concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 jobs:
   hello:
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm, windows-2025], n: [1, 2] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-11-arm], n: [1, 2, 3, 4] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 25
     steps:
