@@ -633,7 +633,7 @@ func layProject(ctx context.Context, dir string, rel scaffoldRelease, out io.Wri
 		}
 		// It takes the place of none: one that is there by now is somebody's.
 		if _, err := (folderFile{name: ".env", data: text, mode: 0o600, linked: true}).replace(folderFile{name: ".env", gone: true}); err != nil {
-			return nil, fmt.Errorf("Failed to write .env: %w", err)
+			return nil, fmt.Errorf("CYFR was not set up: %w", err)
 		}
 	}
 	// A .env that does not say how CYFR is reached is this computer

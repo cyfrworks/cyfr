@@ -197,8 +197,8 @@ func TestAHoldsReceiptNamesTheCommandThatWasInterrupted(t *testing.T) {
 	}{
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "update", State: "completed", Outcome: "ok"},
 			"cyfr update was interrupted, and CYFR has been started again (request r1)."},
-		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "completed", Outcome: outcomeStartedLocal, Code: "tailnet_https_off", Payload: httpsOff()},
-			"cyfr backup was interrupted, and CYFR has been started again, but Tailscale does not serve it (request r1). " + access.Refuse("tailnet_https_off", httpsOff()).Message()},
+		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "completed", Outcome: outcomeStartedLocal, Code: "tailnet_https_off", Payload: unservedHTTPSOff()},
+			"cyfr backup was interrupted, and CYFR has been started again, but Tailscale does not serve it (request r1). " + access.Refuse("tailnet_https_off", unservedHTTPSOff()).Message()},
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "completed", Outcome: "failed", Payload: map[string]string{"reason": "cyfr's health check failed"}},
 			"cyfr backup was interrupted, and CYFR did not start again (request r1). cyfr's health check failed. 'cyfr up' starts it once that is fixed."},
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "accepted", Phase: "held"},

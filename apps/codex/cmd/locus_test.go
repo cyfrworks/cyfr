@@ -62,7 +62,7 @@ func TestUpSaysThatNothingRunsWhereLocusIsDown(t *testing.T) {
 	})
 	t.Run("on this machine alone", func(t *testing.T) {
 		_, out, err := up(t, func(s *updateScenario) {
-			s.engine.startReceipt = startedLocalFor("start", "tailnet_not_joined", map[string]string{})
+			s.engine.startReceipt = startedLocalFor("start", "tailnet_not_joined", map[string]string{"started": "local"})
 			s.engine.locusDown = refusing
 		})
 		if ExitStatus(err) != exitStartedLocally || !strings.Contains(out, refusingSaid+".\n") {

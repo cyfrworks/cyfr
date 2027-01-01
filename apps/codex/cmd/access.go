@@ -1057,6 +1057,9 @@ func browserClose(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 			}
 		}
 		if p.New.Link() != p.Old.Link() && !c.fresh {
+			if !done {
+				sayLinkIs(out, p.New)
+			}
 			linkTurned(ctx, e, p.New, out)
 		}
 		if c.fresh {

@@ -3142,6 +3142,19 @@
             "payload": {},
             "sentence": "This machine has not joined your tailnet. Nothing was changed. Run `cyfr access browser tailnet` and approve the machine with the link it prints."
           }
+        },
+        {
+          "fixed": {
+            "started": "local"
+          },
+          "slots": [],
+          "template": "This machine has not joined your tailnet, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet` and approve the machine with the link it prints.",
+          "example": {
+            "payload": {
+              "started": "local"
+            },
+            "sentence": "This machine has not joined your tailnet, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet` and approve the machine with the link it prints."
+          }
         }
       ]
     },
@@ -3160,6 +3173,22 @@
               "name": "x-name"
             },
             "sentence": "This machine joined your tailnet as `x-name`, but your tailnet has HTTPS certificates turned off, and CYFR needs them. How CYFR is reached was not changed. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet` again, which uses this machine as it is. If you do not want it in your tailnet, remove `x-name` on the Machines page of the admin console."
+          }
+        },
+        {
+          "fixed": {
+            "started": "local"
+          },
+          "slots": [
+            "name"
+          ],
+          "template": "Your tailnet has HTTPS certificates turned off, so Tailscale does not serve CYFR, whose machine is on it as `{name}`. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`, which has CYFR served there.",
+          "example": {
+            "payload": {
+              "name": "x-name",
+              "started": "local"
+            },
+            "sentence": "Your tailnet has HTTPS certificates turned off, so Tailscale does not serve CYFR, whose machine is on it as `x-name`. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`, which has CYFR served there."
           }
         }
       ]
@@ -3214,13 +3243,13 @@
             "node",
             "env"
           ],
-          "template": "This machine's tailnet identity is `{node}`, but .env says CYFR is `{env}`, so it is not being served on your tailnet. Nothing else was changed. Run `cyfr access browser tailnet`, which offers to move CYFR to https://{node} after you confirm.",
+          "template": "This machine's tailnet identity is `{node}`, but .env says CYFR is `{env}`, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet`, which offers to move CYFR to https://{node} after you confirm.",
           "example": {
             "payload": {
               "env": "x-env",
               "node": "x-node"
             },
-            "sentence": "This machine's tailnet identity is `x-node`, but .env says CYFR is `x-env`, so it is not being served on your tailnet. Nothing else was changed. Run `cyfr access browser tailnet`, which offers to move CYFR to https://x-node after you confirm."
+            "sentence": "This machine's tailnet identity is `x-node`, but .env says CYFR is `x-env`, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet`, which offers to move CYFR to https://x-node after you confirm."
           }
         }
       ]

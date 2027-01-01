@@ -38,7 +38,7 @@ func TestNodeMismatchLeavesServeClosedAndCyfrRunning(t *testing.T) {
 			if rc.Refusal().Code != "tailnet_node_mismatch" {
 				t.Errorf("the receipt's refusal is %v", rc.Refusal())
 			}
-			if !strings.Contains(err.(*Refusal).Message(), "so it is not being served on your tailnet") {
+			if !strings.Contains(err.(*Refusal).Message(), "so Tailscale does not serve CYFR") {
 				t.Errorf("the sentence reads %q", err.(*Refusal).Message())
 			}
 			if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
@@ -357,7 +357,7 @@ func TestHTTPSOffInstructionCanBeFollowed(t *testing.T) {
 	}
 	h.fake.st.Volumes[stateVolume].HTTPS = false
 	rc, err := h.e.Start(bg, "up")
-	if rc.Outcome != "started_local" || refusalCode(err) != "tailnet_https_off" || !strings.Contains(rc.Refusal().Message(), "run `cyfr access browser tailnet` again") {
+	if rc.Outcome != "started_local" || refusalCode(err) != "tailnet_https_off" || !strings.Contains(rc.Refusal().Message(), "run `cyfr access browser tailnet`, which has CYFR served there") {
 		t.Fatalf("start answered %+v, %v", rc, err)
 	}
 	head := h.head()

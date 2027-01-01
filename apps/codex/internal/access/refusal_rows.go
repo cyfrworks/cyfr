@@ -58,12 +58,14 @@ var refusalRows = map[string]refusalRow{
 		Class: "setup_required",
 		Variants: []refusalVariant{
 			{Fixed: map[string]string{}, Slots: []string{}, Template: "This machine has not joined your tailnet. Nothing was changed. Run `cyfr access browser tailnet` and approve the machine with the link it prints."},
+			{Fixed: map[string]string{"started": "local"}, Slots: []string{}, Template: "This machine has not joined your tailnet, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet` and approve the machine with the link it prints."},
 		},
 	},
 	"tailnet_https_off": {
 		Class: "setup_required",
 		Variants: []refusalVariant{
 			{Fixed: map[string]string{}, Slots: []string{"name"}, Template: "This machine joined your tailnet as `{name}`, but your tailnet has HTTPS certificates turned off, and CYFR needs them. How CYFR is reached was not changed. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet` again, which uses this machine as it is. If you do not want it in your tailnet, remove `{name}` on the Machines page of the admin console."},
+			{Fixed: map[string]string{"started": "local"}, Slots: []string{"name"}, Template: "Your tailnet has HTTPS certificates turned off, so Tailscale does not serve CYFR, whose machine is on it as `{name}`. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`, which has CYFR served there."},
 		},
 	},
 	"tailnet_active": {
@@ -81,7 +83,7 @@ var refusalRows = map[string]refusalRow{
 	"tailnet_node_mismatch": {
 		Class: "conflict",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"node", "env"}, Template: "This machine's tailnet identity is `{node}`, but .env says CYFR is `{env}`, so it is not being served on your tailnet. Nothing else was changed. Run `cyfr access browser tailnet`, which offers to move CYFR to https://{node} after you confirm."},
+			{Fixed: map[string]string{}, Slots: []string{"node", "env"}, Template: "This machine's tailnet identity is `{node}`, but .env says CYFR is `{env}`, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet`, which offers to move CYFR to https://{node} after you confirm."},
 		},
 	},
 	"tailnet_node_id_unsupported": {

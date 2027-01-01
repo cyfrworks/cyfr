@@ -31,10 +31,40 @@ var errAnother = errors.New("is another than it was a moment ago, and is left as
 // another is the refusal of such a file.
 func (f folderFile) another() error { return fmt.Errorf("%s %w", f.says(), errAnother) }
 
+// A write that failed has come to one of three: the file is as it was, which every
+// other error of replace says; it is what it was to be, and the disk did not confirm
+// that it keeps that, after which a loss of power may bring the former one back
+// (unkept); or neither can be told, since the file does not read (unclear).
+type (
+	unkept struct {
+		of  string
+		why error
+	}
+	unclear struct {
+		of           string
+		why, unreads error
+	}
+)
+
+func (u unkept) Error() string {
+	return fmt.Sprintf("%s is changed, but the disk did not confirm that it keeps that: %v", u.of, u.why)
+}
+func (u unkept) Unwrap() error { return u.why }
+
+func (u unclear) Error() string {
+	return fmt.Sprintf("whether %s is changed cannot be told (%v), since it does not read: %v", u.of, u.why, u.unreads)
+}
+func (u unclear) Unwrap() error { return u.why }
+
+// isThere is whether a write that answered err has made the file what it was to be.
+func isThere(err error) bool { return err == nil || errors.As(err, new(unkept)) }
+
 // replace makes the file what f is, durably, where it is still held, by its bytes
 // and its permissions, and answers the change: nil where none was made, since the
-// file is so already or an error came first. One that was made is answered with the
-// error that came after it.
+// file is so already or an error came first. One that was made, and that the disk did
+// not confirm, is answered with that (unkept). A system may fail the very step that
+// gives the file its name after it has done it, so what an error came to is read from
+// the file that is there.
 //
 // Its own file is whole and on the disk before it looks a last time (lay), and it
 // takes nobody's place where held is none. Between that look and the rename or the
@@ -55,10 +85,25 @@ func (f folderFile) replace(held folderFile) (*fileChange, error) {
 	} else {
 		left, err = f.lay(held)
 	}
+	if err != nil && !errors.Is(err, errAnother) {
+		there, unreads := f.read()
+		switch {
+		case unreads != nil:
+			return nil, unclear{f.says(), err, unreads}
+		case left.is(there), left.same(there) && !left.same(now):
+			err = nil
+		case !held.same(there):
+			err = f.another()
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &fileChange{before: now, left: left}, f.sync()
+	change := &fileChange{before: now, left: left}
+	if err := f.sync(); err != nil {
+		return change, unkept{f.says(), err}
+	}
+	return change, nil
 }
 
 // undo puts back what was there before the change, and answers whether that is
