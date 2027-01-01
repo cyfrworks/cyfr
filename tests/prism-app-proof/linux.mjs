@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 
 import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
 import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
-import { hearsReady, shown } from "./notices.mjs";
+import { hears, shown } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import * as screens from "./screens.mjs";
 import { HAND_MS, byHand, noted, until } from "./waits.mjs";
@@ -306,11 +306,11 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     },
     /** The page that the app had the system's browser open. */
     signsIn: (where, credentials) => desk.tab(where, credentials),
-    /** The browser came in front with its page. It asks whether to open the app, and they say yes. Where it hands on no press the app is not in front: they hear that it is ready, and go there. */
-    async comesBack() {
+    /** The browser came in front with its page. It asks whether to open the app, and they say yes. Where it hands on no press the app is not in front: the desktop has what `tells` them, and they go there. */
+    async comesBack(_, tells) {
       await desk.presses("button", "Open CYFR", "Google Chrome");
       if (screen.isHandedOn) return;
-      await hearsReady(desk);
+      await hears(desk, tells);
       await screen.activates();
     },
     isHandedOn: screen.isHandedOn,

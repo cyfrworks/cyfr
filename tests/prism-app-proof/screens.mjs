@@ -60,10 +60,10 @@ export async function x11({ name, root, ada, text, hand, locker: kind }) {
       return went.code === 0;
     }),
     has: {
-      /** They open it in a menu, which says when they pressed, by the clock of the desktop's. */
-      async opens() {
+      /** They open it in a menu, which says when they pressed, by the clock of the desktop's. One more start while it runs is a `unit` of its own. */
+      async opens(unit = "prism") {
         const pressed = await text(run("docker", ["exec", name, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
-        await ada("--unit=prism", `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/bin/prism");
+        await ada(`--unit=${unit}`, `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/bin/prism");
       },
       async windows() {
         const said = await text(root(`
@@ -126,8 +126,8 @@ export async function wayland({ root, ada, text }) {
       await ada("--pipe", "--wait", "swaymsg", `[con_id=${window.id}] focus`);
     },
     has: {
-      /** They open it by a key of the desktop's, which hands it the right to the front. */
-      opens: () => ada("--pipe", "--wait", "swaymsg", "exec", `systemd-run --quiet --user --collect --unit=prism --setenv=XDG_ACTIVATION_TOKEN ${unasked.join(" ")} /usr/bin/prism`),
+      /** They open it by a key of the desktop's, which hands it the right to the front. One more start while it runs is a `unit` of its own. */
+      opens: (unit = "prism") => ada("--pipe", "--wait", "swaymsg", "exec", `systemd-run --quiet --user --collect --unit=${unit} --setenv=XDG_ACTIVATION_TOKEN ${unasked.join(" ")} /usr/bin/prism`),
       async windows() {
         const names = new Map();
         const came = [];

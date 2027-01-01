@@ -233,6 +233,7 @@ impl Homes {
                         self.arrives(now, acts);
                     } else {
                         self.come_back(now, acts);
+                        self.calls_as_ready(acts);
                     }
                 }
                 signin::Act::Keep(pending) => {

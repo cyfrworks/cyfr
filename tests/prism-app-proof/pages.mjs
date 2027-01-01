@@ -41,6 +41,9 @@ export const SAYS = {
   notDone: "That was not done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
+  // Notices of what CYFR asks or says itself, which say no more than this.
+  word: "CYFR has something to tell you.",
+  ready: "CYFR is ready.",
   // An update.
   update: "Update to CYFR ",
   notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
@@ -59,9 +62,17 @@ export function pages(desk) {
     await desk.sees(SAYS.keyless);
   }
   const app = {
+    /** Signs in as the app asks it: where it knows an account, by the key that names that. */
     async signsIn() {
-      await presses("Sign in");
+      await presses(await until("the key that signs in", async () => /^button: (Sign in( as @.+)?)$/m.exec(await desk.shows())?.[1]));
       await desk.sees(SAYS.browser);
+    },
+    /** Signs out, in the list of their homes. */
+    async signsOut() {
+      await app.looksAtHomes();
+      await desk.presses("menu item", "Your CYFRs…");
+      await presses("Sign out");
+      await desk.sees(SAYS.signIn);
     },
 
     /** Has the menu come up at the name of the home that is shown. */

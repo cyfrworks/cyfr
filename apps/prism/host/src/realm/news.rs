@@ -248,6 +248,8 @@ impl Homes {
         if is {
             self.calls_later = false;
             self.callers.clear();
+        } else if self.called == Some(Calls::Ready) {
+            self.called = None;
         }
     }
 
@@ -644,6 +646,15 @@ impl Homes {
             }
         }
         acts.push(Act::Calls(self.called));
+    }
+
+    /// Their home opened by what they did in the browser or on another device, and
+    /// they may be there yet. Where something asks of them they are called for that.
+    pub(super) fn calls_as_ready(&mut self, acts: &mut Vec<Act>) {
+        if self.surface.cards() + self.surface.pages() == 0 {
+            self.called = Some(Calls::Ready);
+            acts.push(Act::Calls(self.called));
+        }
     }
 
     /// When they are called for what asks, where that waits.

@@ -610,12 +610,11 @@ impl Homes {
                 }
                 let home = twin.as_ref().unwrap_or(home);
                 let is_first = self.shown().is_none();
-                if let Some(adding) = adding {
-                    self.close_page(adding.page, FormEnd::Done, now, acts);
-                    self.switch(home, now, acts);
-                } else if is_first && let Some(page) = self.switcher_page() {
+                let first = || self.switcher_page().filter(|_| is_first);
+                if let Some(page) = adding.map(|it| it.page).or_else(first) {
                     self.close_page(page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
+                    self.calls_as_ready(acts);
                 } else {
                     self.show_rows(now, acts);
                 }

@@ -12,8 +12,9 @@ import { pages, SAYS } from "./pages.mjs";
 import { until } from "./waits.mjs";
 
 const TOLD = "/tmp/notices";
-/** What CYFR says of itself: that it is ready, and that something is asked. */
-const READY = ["CYFR", "CYFR has something to tell you."];
+/** What CYFR says of itself: that it has something to say, as where it asks them to sign in, that their home is open, and that something is asked. */
+const WORD = ["CYFR", SAYS.word];
+const READY = ["CYFR", SAYS.ready];
 const ASKS = ["CYFR", "Waiting for your answer."];
 /** The window in which it asks that, as a hand tells of it. The app's own has the CYFR's name in its title. */
 const ASKING = "prism: CYFR";
@@ -21,7 +22,7 @@ const ASKING = "prism: CYFR";
 const ANSWERED = (host) => [host, "New message."];
 
 /** Whether what a notice says is one of these, as whoever took the application over would word none. */
-export const isOurs = (says, hosts) => [READY, ASKS, ...hosts.map(ANSWERED)].some((own) => own.join() === says.join());
+export const isOurs = (says, hosts) => [WORD, ASKS, ...hosts.map(ANSWERED)].some((own) => own.join() === says.join());
 
 /** Has the desktop show its notices so, and answers what its person has of them. */
 export async function shown({ root, ada, text }) {
@@ -53,8 +54,8 @@ async function one({ notices }, what) {
   return number;
 }
 
-/** They hear that the app is ready, which is not in front. */
-export const hearsReady = (desk) => one(desk, READY);
+/** They hear of the app, which is not in front, by the one notice of it, which says `what`. */
+export const hears = (desk, what) => one(desk, ["CYFR", what]);
 
 /**
  * Nobody's press started the app, and they heard that it is there. Where the
@@ -63,8 +64,14 @@ export const hearsReady = (desk) => one(desk, READY);
  */
 export async function ready({ notices, isHandedOn }, said) {
   await until("no notice any more", async () => (await notices.standing()).length === 0);
-  assert.deepEqual(await notices.news(), isHandedOn ? [READY] : [READY, READY]);
-  said(`the desktop says that CYFR is ready as nobody's press started it${isHandedOn ? "" : ", and as the browser hands on none"}, and no more once its person has come`);
+  assert.deepEqual(await notices.news(), isHandedOn ? [WORD] : [WORD, WORD]);
+  said(`the desktop says that CYFR has something for them as nobody's press started it${isHandedOn ? "" : ", and as the browser hands on none"}, and no more once its person has come`);
+}
+
+/** They signed in again, and heard that their home is open where they were at the browser yet, and else of nothing. */
+export async function openAgain({ notices, isHandedOn }) {
+  await until("no notice any more", async () => (await notices.standing()).length === 0);
+  assert.deepEqual(await notices.news(), isHandedOn ? [] : [READY]);
 }
 
 /** Their Aqua answered at `host`, which is not shown: they go there by the notice of that, and may write at once. */
