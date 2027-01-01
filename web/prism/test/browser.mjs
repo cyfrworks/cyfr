@@ -99,7 +99,7 @@ export async function browser({ flags = [], windows = false } = {}) {
   let over = false;
   let late;
   const fails = new Promise((_, reject) => {
-    late = setTimeout(() => reject(new Error(`the browser runs, and did not open in ${OPEN_MS} ms`)), OPEN_MS);
+    late = setTimeout(() => reject(new Error(`the browser runs, and didn’t open in ${OPEN_MS} ms`)), OPEN_MS);
     void exited.then(() => reject(new Error("the browser ended as it started")));
   }).finally(() => (over = true));
   /** Lets go of the browser, and resolves once it and its folder are gone. */
@@ -318,6 +318,15 @@ async function driven(address, isOurs, finds, ends) {
         await sleep(40);
       }
     },
+    /** Presses the key `name`, as the browser calls it, with Control or Shift held where that is said before it. */
+    async key(name) {
+      const [, held, key] = /^(Control\+|Shift\+)?(.+)$/.exec(name);
+      const code = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 }[key] ?? key.toUpperCase().charCodeAt(0);
+      const pressed = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code, modifiers: { "Control+": 2, "Shift+": 8 }[held] ?? 0 };
+      await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...pressed }, page);
+      await send("Input.dispatchKeyEvent", { type: "keyUp", ...pressed }, page);
+      await sleep(40);
+    },
     /** The page as it is drawn now, as PNG bytes. */
     async screenshot() {
       const { data } = await send("Page.captureScreenshot", { format: "png" }, page);
@@ -329,7 +338,7 @@ async function driven(address, isOurs, finds, ends) {
       await ends();
       const said = [...unsaid].map(([where, words]) => `  ${where}: ${words}`);
       unsaid.clear();
-      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these (test/untold.mjs):\n${said.join("\n")}`);
+      if (said.length > 0) throw new UntoldError(`a screen reader on Linux isn’t told these (test/untold.mjs):\n${said.join("\n")}`);
     },
   };
 }

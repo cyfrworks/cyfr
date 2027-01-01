@@ -47,7 +47,7 @@ const TOLD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const ASKED_ANEW: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("let_in_over"),
-    "That took too long, or was asked again meanwhile. Confirm with your passkey once more.",
+    "That took too long, or was asked again in the meantime. Confirm with your passkey again.",
 );
 
 /// What devices asked for, and nobody answered yet: the last request of each.
@@ -170,7 +170,7 @@ impl Devices {
             rows.set_device_here(&kid, now)?;
             let athanor = rows.athanor_of(of)?.ok_or(NOT_LET_IN)?;
             tells(&rows, &athanor, &device, now)?;
-            Ok(rows.add_decision(&mut decision(of, &request, now))?)
+            Ok(rows.add_decision(&mut decision(of, now))?)
         });
         let_in.await
     }
@@ -186,7 +186,7 @@ impl Devices {
 }
 
 /// What is written down of it, as of any change that its person made.
-fn decision(person: PersonId, request: &Request, now: u64) -> DecisionRow {
+fn decision(person: PersonId, now: u64) -> DecisionRow {
     DecisionRow {
         id: 0,
         person,
@@ -195,15 +195,12 @@ fn decision(person: PersonId, request: &Request, now: u64) -> DecisionRow {
         named: LET_IN.0.to_owned(),
         stream: false,
         scope: None,
-        digest: request.digest(),
-        bytes: 0,
+        digest: None,
         idem: None,
-        keyed: false,
         admitted: true,
         refusal: None,
         at: now,
         ended_at: Some(now),
-        answer_bytes: 0,
         came_to: Some(CameTo::Done),
         read_scopes: None,
         more: 0,
@@ -234,8 +231,9 @@ fn tells(
             true,
         ),
         fact(
-            "Was it not you?",
-            "Remove it here, and take the passkey that was used off your account.".to_owned(),
+            "If it wasn't you",
+            "Remove the device here, and remove the passkey that was used from your account."
+                .to_owned(),
             false,
         ),
     ];

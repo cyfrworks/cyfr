@@ -96,8 +96,8 @@ const AT_ONCE: u64 = 0;
 const SAID_TOO_MUCH: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("said_too_much"),
-    "This run and those it started said more than the 16 MiB of events they may in all. \
-     Have it say less as it goes, or give it less to do at once.",
+    "This run and the runs it started wrote more than the 16 MiB allowed in total. Let it write \
+     less along the way, or give it less to do at once.",
 );
 
 /// How far the home is with a tree that is over.

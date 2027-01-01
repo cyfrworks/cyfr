@@ -12,13 +12,13 @@ export interface ToolserverCallArgs {
 }
 export type ToolserverCallAnswer = { asked: { card: CardId } } | { returned: { content: string; cut: boolean; failed: boolean } };
 
-/** Ask a tool server of yours again what it offers. */
+/** Ask a tool server of yours again which tools it offers. */
 export interface ToolserverCheckArgs {
   server: Name;
 }
 export type ToolserverCheckAnswer = { checked: { reason?: FailingFor; server: Name; state: ServerState } };
 
-/** Connect a server whose tools your Aqua and your reagents may use. */
+/** Connect a server whose tools your Aqua and your reagents can use. */
 export interface ToolserverCreateArgs {
   at: At;
   server: Name;
@@ -32,7 +32,7 @@ export interface ToolserverDeleteArgs {
 }
 export type ToolserverDeleteAnswer = { deleted: { server: Name } };
 
-/** How a tool server of yours is reached, and what it may offer. */
+/** How a tool server of yours is reached, and which tools it may offer. */
 export interface ToolserverInspectArgs {
   server: Name;
 }
@@ -46,7 +46,7 @@ export interface ToolserverListArgs {
 }
 export type ToolserverListAnswer = { servers: { servers: Array<Server> } } | { tool: { declared: Digest; description?: string; input_schema: Record<string, unknown>; tool: ToolName } } | { tools: { count: number; next?: ToolName; of?: Digest; reason?: FailingFor; state: ServerState; tools: Array<Offered> } };
 
-/** Change how a tool server of yours is reached, or what it may offer. */
+/** Change how a tool server of yours is reached, or which tools it may offer. */
 export interface ToolserverUpdateArgs {
   at: At;
   seen: Revision;
@@ -123,8 +123,8 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
-        "arguments": "With",
-        "declared": "Declared",
+        "arguments": "Input",
+        "declared": "Version of the tool",
         "server": "Server",
         "tool": "Tool"
       },
@@ -137,18 +137,18 @@ export const operations = {
       "labels": {
         "server": "Server"
       },
-      "title": "Ask this server again"
+      "title": "Check this server again"
     }
   },
   "toolserver.create": {
     "replay": "keyed",
     "words": {
       "labels": {
-        "at": "At",
-        "server": "Called",
+        "at": "Address",
+        "server": "Name",
         "tools": "Tools"
       },
-      "sentence": "What it offers can be used for you, and what is sent to it leaves this CYFR.",
+      "sentence": "Its tools can be used for you, and what is sent to them leaves this CYFR.",
       "title": "Connect this server"
     }
   },
@@ -158,7 +158,7 @@ export const operations = {
       "labels": {
         "server": "Server"
       },
-      "sentence": "Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that no other server is stops serving, and stays under Programs with its folder.",
+      "sentence": "Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Automation → Programs with its folder.",
       "title": "Disconnect this server"
     }
   },
@@ -186,11 +186,11 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
-        "at": "At",
-        "server": "Called",
+        "at": "Address",
+        "server": "Name",
         "tools": "Tools"
       },
-      "sentence": "What it offers can be used for you, and what is sent to it leaves this CYFR.",
+      "sentence": "Its tools can be used for you, and what is sent to them leaves this CYFR.",
       "title": "Change this server"
     }
   }

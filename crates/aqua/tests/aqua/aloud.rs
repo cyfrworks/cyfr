@@ -253,7 +253,7 @@ async fn she_is_shown_all_that_would_be_said_aloud_or_is_not_asked() {
     assert!(seated.told().contains("Say or put less at once."));
     assert_eq!(seated.read().await, Vec::<String>::new());
     assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
-    assert_eq!(seated.shown("Words").await, whole);
+    assert_eq!(seated.shown("Message").await, whole);
     seated.answers("allow_once").await;
     seated.home.carry().await;
     assert_eq!(seated.read().await, [format!("aqua: {whole}")]);
@@ -269,7 +269,7 @@ async fn she_is_shown_which_tile_goes_where() {
             |name: &str, title: &str| json!({ "as": name, "tile_kind": "group", "title": title });
         let task = json!({
             "tile_kind": "task", "title": "Wash up",
-            "text": "By four.\nInside: tile 2 here", "inside": inside,
+            "text": "By four.\nInside: tile 2 on this card", "inside": inside,
         });
         let tiles = [group(monday, "Monday"), group(tuesday, "Tuesday"), task];
         calls(
@@ -287,18 +287,26 @@ async fn she_is_shown_which_tile_goes_where() {
         seated.asks("Put them there").await;
         assert_eq!(
             seated.shown("Tile").await,
-            "1, a new one2, a new one3, a new one"
+            "1, a new tile2, a new tile3, a new tile"
         );
-        seen.push(seated.shown("Shows").await);
+        seen.push(seated.shown("Content").await);
     }
-    assert!(seen[0].contains("; Inside: tile 1 here"), "{}", seen[0]);
-    assert!(seen[1].contains("; Inside: tile 2 here"), "{}", seen[1]);
+    assert!(
+        seen[0].contains("; Inside: tile 1 on this card"),
+        "{}",
+        seen[0]
+    );
+    assert!(
+        seen[1].contains("; Inside: tile 2 on this card"),
+        "{}",
+        seen[1]
+    );
     assert_eq!(
         seen[1], seen[2],
         "the same layout by other names is the same"
     );
     // What it wrote itself is told from what is said of it.
-    let text = r#"Text: "By four.\nInside: tile 2 here""#;
+    let text = r#"Text: "By four.\nInside: tile 2 on this card""#;
     assert!(seen[0].contains(text), "{}", seen[0]);
 
     // Of one there is already every part that is set is told, and which it is.
@@ -308,10 +316,10 @@ async fn she_is_shown_which_tile_goes_where() {
     let script = Scripted::default().then(ended(&calls("put_tiles", &changes)));
     let seated = seated(script).await;
     seated.asks("Change it there").await;
-    let tile = format!("1, {there} as it was at 7");
+    let tile = format!("1, a change of {there} as it was at revision 7");
     assert_eq!(seated.shown("Tile").await, tile);
-    let shows = r#"Choices: ["Yes","No"]; Inside: no tile any more"#;
-    assert_eq!(seated.shown("Shows").await, shows);
+    let shows = r#"Choices: "Yes", "No"; Inside: no tile"#;
+    assert_eq!(seated.shown("Content").await, shows);
 }
 
 /// What was said aloud in a thread is answered there by another: his turn
@@ -898,7 +906,7 @@ async fn what_is_asked_beside_long_messages_is_answered_from_the_newest_of_them(
         .filter(|part| told.contains(&format!("Part {part}. ")))
         .collect();
     assert_eq!(parts, [6, 7, 8, 9]);
-    assert!(told.contains("Not all that was said there last is told here"));
+    assert!(told.contains("Not all of its latest messages are here"));
     assert!(told.contains("Summarize the last part"));
 }
 
@@ -917,7 +925,7 @@ async fn that_more_was_said_beside_is_told_however_short_it_was() {
         let told = seated.told();
         assert_eq!(told.contains("Minute 0."), !is_more);
         assert!(told.contains("Minute 1.") && told.contains("Minute 19."));
-        let says_so = told.contains("Not all that was said there last is told here");
+        let says_so = told.contains("Not all of its latest messages are here");
         assert_eq!(says_so, is_more, "{said}");
     }
 }
@@ -958,5 +966,40 @@ async fn what_waits_for_her_brings_all_that_its_turn_had_read() {
     let read = seated.drew_on(&seated.alice, own).await;
     for thread in [other, seated.thread] {
         assert!(read.contains(&ScopeId::Shared(thread)), "{read:?}");
+    }
+}
+
+/// Her Aqua says the same aloud twice in one answer. Whoever else sits there reads
+/// it once, whether she is asked about it or always allows it already.
+#[tokio::test]
+async fn what_is_said_aloud_twice_in_one_answer_is_read_once() {
+    for stands in [false, true] {
+        let call = |id: &str| {
+            json!({ "tool-call": { "id": id, "name": "say_aloud",
+                "arguments": r#"{"body":"One notice."}"# } })
+        };
+        let both = super::turns::model(&json!([call("c1"), call("c2")]));
+        let script = if stands {
+            let first = Scripted::default().then(ended(&says_aloud()));
+            first.then(ended(&says("Greeted.")))
+        } else {
+            Scripted::default()
+        };
+        let script = script.then(ended(&both)).then(ended(&says("Done.")));
+        let seated = seated(script).await;
+        if stands {
+            seated.asks("Greet them").await;
+            seated.answers("allow_always").await;
+            seated.home.carry().await;
+        }
+        seated.asks("Send one notice").await;
+        if !stands {
+            seated.answers("allow_once").await;
+            seated.home.carry().await;
+        }
+        let expected = ["aqua: Hello, all.", "aqua: One notice."];
+        let expected = &expected[usize::from(!stands)..];
+        assert_eq!(seated.read().await, expected);
+        assert!(seated.card().await.is_none());
     }
 }

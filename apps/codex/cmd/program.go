@@ -100,15 +100,15 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	target, latest, none, err := updateTarget(ctx, current, o.version)
 	switch none {
 	case devBuild:
-		fmt.Fprintf(out, "This cyfr is a development build (%s), which cyfr update does not replace.\n", current)
+		fmt.Fprintf(out, "This cyfr command is a development build (%s), which cyfr update does not replace.\n", current)
 	case noReleaseYet:
-		fmt.Fprintf(out, "No newer release of CYFR is published, so this cyfr (%s) stays.\n", current)
+		fmt.Fprintf(out, "There is no newer release, so the cyfr command stays at %s.\n", current)
 	case onNewest:
-		fmt.Fprintf(out, "cyfr %s is the newest release.\n", current)
+		fmt.Fprintf(out, "The cyfr command is %s, the newest release.\n", current)
 	case pastNewest:
-		fmt.Fprintf(out, "cyfr %s is newer than the newest release, %s, so it stays.\n", current, latest)
+		fmt.Fprintf(out, "The cyfr command is %s, which is newer than the newest release, %s, so it stays.\n", current, latest)
 	case onExact:
-		fmt.Fprintf(out, "This cyfr is release %s already.\n", current)
+		fmt.Fprintf(out, "The cyfr command is release %s already.\n", current)
 	}
 	if none != 0 || err != nil {
 		return false, err
@@ -120,9 +120,9 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, err
 	}
 	if release.IsNewer(current, target) {
-		fmt.Fprintf(out, "Installing cyfr %s, older than this cyfr's %s, as --version asks...\n", target, current)
+		fmt.Fprintf(out, "Installing the cyfr command %s, which is older than the %s you have, as --version asks...\n", target, current)
 	} else {
-		fmt.Fprintf(out, "Updating cyfr from %s to %s...\n", current, target)
+		fmt.Fprintf(out, "Updating the cyfr command from %s to %s...\n", current, target)
 	}
 
 	unlock, err := lockUpdate()
@@ -135,12 +135,12 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, err
 	}
 	if err := replaceExecutable(self, binary); err != nil {
-		return false, fmt.Errorf("Release %s verified but could not be installed at %s (%v); the program there is unchanged and your CYFR was not touched. Run 'sudo cyfr update' if its directory is not yours to write", target, self, err)
+		return false, fmt.Errorf("Release %s is genuine but could not be installed at %s (%v). The cyfr command there is unchanged, and your CYFR was not touched. If you do not have permission to write to that folder, run 'sudo cyfr update'", target, self, err)
 	}
-	fmt.Fprintf(out, "cyfr %s is installed at %s.\n", target, self)
+	fmt.Fprintf(out, "The cyfr command %s is installed at %s.\n", target, self)
 	unlock()
 	if ctx.Err() != nil {
-		return false, fmt.Errorf("cyfr update was interrupted once cyfr %s was installed, before CYFR was updated; run 'cyfr update' again to update it", target)
+		return false, fmt.Errorf("cyfr update was interrupted after the cyfr command %s was installed and before CYFR was updated. Run 'cyfr update' again to update CYFR", target)
 	}
 
 	// The release named is handed over too, so the new program's sentences
@@ -158,7 +158,7 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	status, err := handOver(self, args)
 	switch {
 	case err != nil:
-		return false, fmt.Errorf("cyfr %s is installed at %s, but it could not be started (%v); your CYFR was not touched. Run 'cyfr update' again", target, self, err)
+		return false, fmt.Errorf("The cyfr command %s is installed at %s, but it could not be started (%v). Your CYFR was not touched. Run 'cyfr update' again", target, self, err)
 	case status != 0:
 		return false, handedOver{status}
 	}
@@ -280,17 +280,17 @@ func fetchSelf(ctx context.Context, out io.Writer, self, target string, exact bo
 		if exact {
 			again += " --version " + target
 		}
-		return nil, fmt.Errorf("This cyfr, %s, belongs to the package %s, which cyfr update does not change; nothing was changed. Update it with the system's package tool, then run '%s'", self, owner, again)
+		return nil, fmt.Errorf("The cyfr command, %s, belongs to the package %s, which cyfr update does not change; nothing was changed. Update it with your system's package manager, then run '%s'", self, owner, again)
 	}
-	fmt.Fprintf(out, "Downloading and verifying release %s for %s/%s...\n", target, runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(out, "Downloading release %s for %s/%s and checking its signature...\n", target, runtime.GOOS, runtime.GOARCH)
 	fetch, cancel := context.WithTimeout(ctx, fetchBinaryTimeout)
 	binary, err := fetchBinary(fetch, target, runtime.GOOS, runtime.GOARCH)
 	cancel()
 	switch {
 	case errors.Is(err, release.ErrUnverified):
-		return nil, fmt.Errorf("Release %s did not verify (%v); %s is unchanged and your CYFR was not touched", target, err, self)
+		return nil, fmt.Errorf("The signature of release %s could not be verified (%v). %s is unchanged, and your CYFR was not touched", target, err, self)
 	case err != nil:
-		return nil, fmt.Errorf("cyfr update could not download release %s (%v); %s is unchanged and your CYFR was not touched. Download it from %s/tag/%s", target, err, self, releasesPage, target)
+		return nil, fmt.Errorf("cyfr update could not download release %s (%v). %s is unchanged, and your CYFR was not touched. Download it from %s/tag/%s", target, err, self, releasesPage, target)
 	}
 	return binary, nil
 }

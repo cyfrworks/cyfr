@@ -122,7 +122,7 @@ async fn a_home_has_its_tellers_word_made_anew_long_before_the_last_is_over() {
             return Err(Refusal::new(
                 Class::Unavailable,
                 prima::Reason::new("credentials_unavailable"),
-                "Credentials cannot be used just now.",
+                "Credentials can't be used right now. Try again in a moment.",
             ));
         }
         Ok(vouched(job, said.now().0).unwrap())

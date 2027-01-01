@@ -7,7 +7,7 @@ owner: sanctum
 operations:
   # No call names an athanor: this one is its caller's own.
   athanor.get:
-    summary: Who you are here, and how your athanor stands.
+    summary: Who you are on this CYFR, and how your athanor stands.
     effect: read
     planes: [external]
     caller: person
@@ -43,7 +43,7 @@ operations:
           # What it keeps, in bytes.
           bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
     words:
-      title: Your athanor
+      title: Your account here
 
   # An administrator erases what someone who was removed left behind,
   # without opening it. No call names an athanor: this one names the account
@@ -75,8 +75,8 @@ operations:
           account: { $ref: "#/$defs/Account" }
     comes_to: { erasing: begun }
     words:
-      title: Erase this athanor
-      sentence: Everything they kept here is deleted for good, unread. What they said in shared threads stays.
+      title: Erase everything they kept
+      sentence: Everything they kept here is deleted for good, and nobody reads it first. What they said in shared threads stays.
       labels: { account: Account }
 
 $defs:

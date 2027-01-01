@@ -37,18 +37,18 @@ type LocusDown struct {
 // without its full stop.
 func (d *LocusDown) Leaves() string {
 	if d.Runs {
-		return "CYFR is running, but not everything can run in it yet"
+		return "CYFR is running, but not all reagents, programs and builds can run in it yet"
 	}
-	return "CYFR is running, but nothing can run in it yet"
+	return "CYFR is running, but no reagents, programs or builds can run in it yet"
 }
 
 // Why is the sentence of why, without its full stop.
 func (d *LocusDown) Why() string {
 	switch said := strings.TrimRight(d.Said, "."); {
 	case d.Refused && said != "":
-		return "Its Locus refuses to start: " + said
+		return "The part that runs them, locus, refuses to start: " + said
 	case d.Refused:
-		return "Its Locus refuses to start, and `docker logs " + d.Container + "` shows why"
+		return "The part that runs them, locus, refuses to start, and `docker logs " + d.Container + "` shows why"
 	case said != "":
 		return d.Stands + ", and last said: " + said
 	}
@@ -116,14 +116,14 @@ func (e *Engine) locusStands(ctx context.Context) (down *LocusDown, since string
 	switch {
 	case st.Status != "running":
 		down.Refused = st.ExitCode == exitRefused
-		down.Stands = fmt.Sprintf("Its Locus ended with status %d", st.ExitCode)
+		down.Stands = fmt.Sprintf("The part that runs them, locus, ended with status %d", st.ExitCode)
 		settled = down.Refused || !running(st.Status)
 	case st.Health == nil || st.Health.Status == "healthy":
 		return nil, "", true, nil
 	case st.Health.Status == "starting":
-		down.Runs, down.Stands = true, "Its Locus is still starting"
+		down.Runs, down.Stands = true, "The part that runs them, locus, is still starting"
 	default:
-		down.Runs, down.Stands = true, "A part of its Locus does not answer"
+		down.Runs, down.Stands = true, "A part of locus, which runs them, does not answer"
 	}
 	return down, st.StartedAt, settled, nil
 }

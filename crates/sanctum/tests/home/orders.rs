@@ -8,7 +8,7 @@ use prima::flow::Widening;
 use prima::{ScopeId, SharedThreadId};
 use sanctum::cards::StorageAction;
 use sanctum::testing::orders::{
-    After, Came, Event, Kind, MOST_OTHERS, OTHERS, PASSES_MS, all_hold, follows, orders, waits,
+    After, Came, Event, Kind, MOST_OTHERS, OTHERS, PASSES_MS, after, all_hold, follows, orders,
 };
 use sanctum::testing::{athanor_kept, known, people, person, sits};
 use sanctum::{Clearance, Said};
@@ -114,8 +114,8 @@ impl Step<'_> {
         let read = &self.read[..if self.does == Does::SaysMore { 2 } else { 1 }];
         let said = self.said(read, "what it is about");
         let (kind, question) = match self.does {
-            Does::Writes => (writes("data/a"), said.digest),
-            Does::Moves => (moves("data/a", "notes/a"), said.digest),
+            Does::Writes => (writes("data/sub/a"), said.digest),
+            Does::Moves => (moves("data/sub/a", "notes/a"), said.digest),
             Does::Says | Does::SaysMore => match self.widens(&said).await {
                 Ok(None) => return Came::Done,
                 Ok(Some(widening)) => {
@@ -144,7 +144,8 @@ impl Step<'_> {
         }
     }
 
-    /// Its person always allows one part of it, on the card of another step.
+    /// Its person always allows one part of it, on the card of another step: of a file
+    /// the whole of a folder that its own is in, or the very folder it is in.
     async fn lets(&mut self, part: usize) {
         self.beside += 1;
         let words = format!("something else {}", self.beside);
@@ -193,10 +194,7 @@ impl Step<'_> {
                 self.sits().await;
             }
         }
-        After {
-            came,
-            waits: waits(&self.home.sanctum, &self.cards).await,
-        }
+        after(&self.home.sanctum, came, &self.cards).await
     }
 }
 
@@ -217,7 +215,7 @@ fn moves(path: &str, to: &str) -> LineKind {
 }
 
 fn folder(path: &str) -> String {
-    format!("{}/", path.split_once('/').unwrap().0)
+    format!("{}/", path.rsplit_once('/').unwrap().0)
 }
 
 /// Goes through each order of `length` events of what a turn `does`, of which there
@@ -274,10 +272,10 @@ async fn a_move_is_done_as_was_last_said_of_it() {
 
 #[tokio::test]
 async fn what_others_read_is_said_as_was_last_said_of_it() {
-    holds(Does::Says, 5, 211).await;
+    holds(Does::Says, 5, 230).await;
 }
 
 #[tokio::test]
 async fn what_draws_on_two_things_is_said_as_was_last_said_of_it() {
-    holds(Does::SaysMore, 4, 91).await;
+    holds(Does::SaysMore, 4, 92).await;
 }

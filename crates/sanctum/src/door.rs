@@ -35,24 +35,24 @@ pub(crate) const INVITATION_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 const NOT_AN_ACCOUNT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("not_an_account"),
-    "That is no account.",
+    "That isn't an account.",
 );
 /// An account the home has not met, and one that is not what the change is
 /// for, said alike.
 const NO_PERSON: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("person_not_found"),
-    "There is nobody of that account here.",
+    "Nobody here has that account.",
 );
 const LAST_ADMINISTRATOR: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("last_administrator"),
-    "This CYFR keeps one administrator at least. Make someone else one first.",
+    "This CYFR needs at least one administrator. Make someone else one first.",
 );
 const ERASING: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("athanor_erasing"),
-    "What they kept here is being erased. Let them in once that is done.",
+    "What they kept here is still being erased. Allow them again once that is done.",
 );
 const NOT_REMOVED: Refusal = Refusal::new(
     Class::Conflict,
@@ -62,7 +62,7 @@ const NOT_REMOVED: Refusal = Refusal::new(
 const KEPT: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("athanor_kept"),
-    "What someone left here is kept for 30 days before it can be erased.",
+    "What someone kept here can only be erased 30 days after they were removed.",
 );
 const NO_INVITATION: Refusal = Refusal::new(
     Class::NotFound,

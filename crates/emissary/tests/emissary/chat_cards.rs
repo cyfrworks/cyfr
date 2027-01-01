@@ -94,7 +94,7 @@ async fn a_card_nobody_answered_in_time_says_so_to_whoever_answers_it_late() {
     for verdict in [ChatVerdict::AllowOnce, ChatVerdict::Deny] {
         let press = forged(&shown, verdict);
         assert_eq!(chats.presses("77", press).await, Ok(()));
-        assert_eq!(chats.hears().await, said("This card has expired."));
+        assert_eq!(chats.hears().await, said("This card has timed out."));
     }
     assert!(!chats.waits(card).await);
     chats.hears_nothing().await;
@@ -267,7 +267,8 @@ async fn nobody_but_its_person_answers_a_card() {
 /// place once it is paired anew.
 #[tokio::test]
 async fn a_button_works_in_the_chat_it_was_shown_in_alone() {
-    const NOT_SHOWN_HERE: &str = "That button is not of this chat. Open CYFR to answer it.";
+    const NOT_SHOWN_HERE: &str =
+        "That button doesn't belong to this chat. Open CYFR to answer the card.";
     let mut chats = Chats::new().await;
     let first = chats.paired().await;
     let code = chats.pairs_beside().await;
@@ -299,7 +300,7 @@ async fn a_button_works_in_the_chat_it_was_shown_in_alone() {
     // The first is paired anew, and is shown what waits as another chat.
     let (_, code) = chats.pairs().await;
     for _ in 0..2 {
-        assert!(chats.hears().await.1.starts_with("Pair a chat\n"));
+        assert!(chats.hears().await.1.starts_with("Connect a chat\n"));
     }
     assert_eq!(chats.writes("77", &code).await, Ok(()));
     let shown = loop {
@@ -332,7 +333,7 @@ async fn a_command_for_what_is_done_in_cyfr_is_said_to_nobodys_aqua() {
         assert_eq!(chats.writes("77", command).await, Ok(()));
         assert_eq!(
             chats.hears().await,
-            said("Open CYFR for that."),
+            said("Open CYFR to do that."),
             "{command}"
         );
     }
@@ -355,7 +356,7 @@ async fn a_restore_silences_every_chat_at_once() {
     let code = {
         let (_, code) = chats.pairs().await;
         let (chat, card) = chats.hears().await;
-        assert!(chat == "77" && card.starts_with("Pair a chat\n"));
+        assert!(chat == "77" && card.starts_with("Connect a chat\n"));
         code
     };
     assert_eq!(chats.writes("78", &code).await, Ok(()));
@@ -428,8 +429,7 @@ async fn what_a_platform_takes_later_is_said_once_its_person_writes() {
 }
 
 /// What a chat is told in the place of what its platform refuses.
-const NOT_TAKEN: &str =
-    "Your CYFR has something for you that this chat did not take. Open CYFR to read it.";
+const NOT_TAKEN: &str = "This CYFR couldn't deliver a message to this chat. Open CYFR to read it.";
 
 /// A platform may find something wrong with one answer, or with one card, and
 /// goes on taking others. Its person is told that there is something, once,

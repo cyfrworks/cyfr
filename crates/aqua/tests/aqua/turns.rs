@@ -92,7 +92,7 @@ pub(crate) struct Asked {
 const LOST: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("answer_lost"),
-    "What was asked may or may not have happened.",
+    "This may or may not have been done. Check before you try again.",
 );
 
 impl Handlers for Owners {
@@ -2061,10 +2061,10 @@ async fn a_call_that_cannot_be_made_is_told_to_the_brain() {
         { "tool-call": { "id": "c1", "name": "rm -rf", "arguments": "{}" } },
     ]));
     let cases = [
-        (calls("run-start", "{"), "arguments do not read"),
+        (calls("run-start", "{"), "arguments couldn't be read"),
         (
             calls("run-start", r#"{"entry":1}"#),
-            "“entry” is not written as it has to be.",
+            "“entry” isn't in the right form.",
         ),
         (unknown, "no such tool"),
     ];

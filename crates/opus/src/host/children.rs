@@ -36,18 +36,18 @@ const MAX_FUNCTION_BYTES: usize = 512;
 const NO_SHARE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("runs_full"),
-    "CYFR has as many runs just now as it can hear.",
+    "CYFR has as many runs right now as it can handle.",
 );
 
 const GIVEN_BACK: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("child_given_back"),
-    "What was to run this could not start it.",
+    "This couldn't be started.",
 );
 
 /// What a guest that holds a credential is told of a child or a tool.
 pub(super) fn holds_one() -> Answer {
-    let message = "A run that was shown a credential starts no other run and calls no tool.";
+    let message = "A run that has read a credential can't start another run or use a tool.";
     Answer::guest("credential_holder", message)
 }
 
@@ -157,28 +157,28 @@ impl Opus {
         }
         let named = EntryRef::parse(&child.reference);
         let Some(entry) = named.ok().filter(|entry| entry.version().is_some()) else {
-            return invalid("The child is named as its dependency is: r:publisher.name:version.");
+            return invalid("Name the child as the dependency is named: r:publisher.name:version.");
         };
         let function = &child.function;
         let called = (1..=MAX_FUNCTION_BYTES).contains(&function.len())
             && function.contains('#')
             && !function.contains(char::is_control);
         if !called {
-            return invalid("The function is named with its interface, as api#fetch is.");
+            return invalid("Name the function with its interface, such as api#fetch.");
         }
         if child.args.as_object().is_none() {
-            return invalid("A function is called with its arguments by name.");
+            return invalid("Give a function its arguments by name.");
         }
         if child.need.is_some() {
-            return invalid("The manifest names no dependency under a need.");
+            return invalid("Leave the need out: a dependency is started by its own name.");
         }
         if !live.runnable(of)?.invokes.contains(&entry) {
             denied(live, "child_undeclared")?;
-            let message = format!("The manifest names no dependency on {entry}.");
+            let message = format!("The manifest doesn't name {entry} as a dependency.");
             return answered(Answer::guest("tool_denied", &message));
         }
         if !DEPTH.permits_child(live.run.depth) {
-            let message = "A run is only so deep under another.";
+            let message = "Runs can't start one another any deeper than this.";
             return answered(Answer::guest("resource_limit", message));
         }
         let entries = of.compendium.entries();
@@ -201,7 +201,7 @@ impl Opus {
         let id = RunId::mint(now_ms(), random()?);
         let (run, root) = (&live.run, live.run.root);
         if !rows::hold(&live.rows, root, Kind::Children, &id.to_string())? {
-            let message = "The run has as many others as it may, or has started all it may.";
+            let message = "The run has started as many others as it is allowed to at once.";
             return answered(Answer::guest("resource_limit", message));
         }
         // It may be told whatever the one that asked was, in what it is

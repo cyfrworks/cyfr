@@ -183,8 +183,9 @@ async fn program_permission_is_denied_once_and_the_turn_can_finish() {
         }
         let read = home.read(me(), thread).await;
         assert!(
-            read.iter().any(|(_, text)| text
-                == "aqua: CYFR turned down the program’s request to run a command.")
+            read.iter().any(
+                |(_, text)| text == "aqua: CYFR denied the program’s request to run a command."
+            )
         );
         assert!(!read.iter().any(|(_, text)| text.contains("Private")));
         let replies = program.heard("reply");
@@ -292,15 +293,15 @@ async fn program_permission_notices_are_once_per_kind_across_a_turns_steps() {
     let notices: Vec<_> = read
         .iter()
         .filter_map(|(_, text)| {
-            text.starts_with("aqua: CYFR turned down")
+            text.starts_with("aqua: CYFR denied")
                 .then_some(text.as_str())
         })
         .collect();
     assert_eq!(
         notices,
         [
-            "aqua: CYFR turned down the program’s request to run a command.",
-            "aqua: CYFR turned down the program’s request to edit a file.",
+            "aqua: CYFR denied the program’s request to run a command.",
+            "aqua: CYFR denied the program’s request to edit a file.",
         ]
     );
     assert_eq!(read.last().unwrap().1, "Answered");
@@ -700,7 +701,7 @@ async fn a_program_is_told_what_waits_and_goes_on_with_its_session_for_what_is_a
     let [waits] = &before[..] else {
         panic!("{before:?}")
     };
-    assert!(waits.starts_with("The home said:"), "{waits}");
+    assert!(waits.starts_with("CYFR said:"), "{waits}");
     assert!(
         waits.ends_with(r#"{"asked":["What do I know?"],"waits":["Notes"]}"#),
         "{waits}"
@@ -2074,7 +2075,7 @@ async fn a_program_is_told_the_newest_of_a_thread_it_is_asked_beside() {
     };
     assert!(beside.ends_with(r#""said":"Tuesday at three."}"#));
     assert!(beside.contains("Part 9.") && !beside.contains("Part 0."));
-    assert!(beside.contains("Not all that was said there last is told here"));
+    assert!(beside.contains("Not all of its latest messages are here"));
 }
 
 /// A turn of hers waits at a card as she says something and stops it before her

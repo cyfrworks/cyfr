@@ -20,7 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 use arca::{AthanorGrant, Lane, ScopedRead, StoreError, Tx as _, WriteTx};
 use prima::digest::Digest;
-use prima::json;
+use prima::words::in_words;
 use prima::{CardId, Class, Reason, Refusal};
 use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
@@ -38,7 +38,7 @@ use crate::{Opus, RunEnd};
 const RUN_GONE: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("run_not_there"),
-    "The run that asked for this is not there any more.",
+    "The run that asked for this no longer exists.",
 );
 
 /// The answer that let a use go out was taken back, or used by another, while
@@ -46,8 +46,7 @@ const RUN_GONE: Refusal = Refusal::new(
 pub(super) const LEAVE_OVER: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("tool_leave_over"),
-    "This was not allowed any more as it was about to be done, and was not done. Ask for it \
-     again.",
+    "This was no longer allowed when it was about to be done, so it wasn't done. Ask for it again.",
 );
 
 /// What is decided of one use of a tool.
@@ -64,6 +63,9 @@ enum Leave {
 pub(super) struct Using {
     pub(super) op: Arc<Admitted<ToolserverCall>>,
     pub(super) tool: Declared,
+    /// How many steps of a run that are the same had been refused as this was first
+    /// looked at: which step this is. One that was refused since may be this very one.
+    began: OnceLock<u64>,
     /// The number of the answer it used, once it did.
     used: Arc<OnceLock<u64>>,
 }
@@ -94,8 +96,12 @@ impl From<StoreError> for Looked {
 
 impl Using {
     pub(super) fn new(op: Arc<Admitted<ToolserverCall>>, tool: Declared) -> Self {
-        let used = Arc::default();
-        Self { op, tool, used }
+        Self {
+            op,
+            tool,
+            began: OnceLock::new(),
+            used: Arc::default(),
+        }
     }
 
     /// Whether it may go to `server` as things are. Its person is asked where
@@ -183,12 +189,18 @@ impl Using {
         let arguments = args.arguments.value();
         let digest = tools::use_of(&args.server, &self.tool, arguments);
         // Each use of a run is a step of its own, though it is of the same: what it
-        // was refused, and told so, is over, and is held against none after it. A
-        // turn asks the same once.
+        // was refused, and told so, is over, and is held against none that begins after
+        // it. A turn asks the same once.
         let question = match &run {
             None => digest,
             Some(run) => {
-                let refused = crate::rows::refusals(rows, run.id, digest)?;
+                let refused = match self.began.get() {
+                    Some(refused) => *refused,
+                    None => {
+                        let refused = crate::rows::refusals(rows, run.id, digest)?;
+                        *self.began.get_or_init(|| refused)
+                    }
+                };
                 Digest::of(format!("{digest}\n{refused}").as_bytes())
             }
         };
@@ -205,7 +217,7 @@ impl Using {
                 tool: args.tool.clone(),
             },
             // Beside its server and its tool, which are Sanctum's to show.
-            facts: Fact::whole("With", &json::write(arguments)),
+            facts: Fact::whole("Input", &in_words(arguments)),
             until,
         };
         let asked_by = run.as_ref().map(|run| run.id);
@@ -221,7 +233,11 @@ impl Using {
                 if let Some(run) = asked_by
                     && (is_unanswered || why.reason == sanctum::DENIED_BY_PERSON)
                 {
-                    crate::rows::refused(rows, run, digest, is_unanswered)?;
+                    // Once for the step, however many uses of it are told so.
+                    let refused = crate::rows::refusals(rows, run, digest)?;
+                    if self.began.get() == Some(&refused) {
+                        crate::rows::refused(rows, run, digest, is_unanswered)?;
+                    }
                 }
                 Ok(Leave::Refused(why))
             }

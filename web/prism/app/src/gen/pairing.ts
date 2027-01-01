@@ -42,7 +42,7 @@ export const operations = {
       "labels": {
         "device": "Device"
       },
-      "sentence": "It is signed out here, with every browser it opened, and can confirm nothing for you until you let it back in there with your passkey.",
+      "sentence": "It is signed out of this CYFR, along with every browser it opened, and can't confirm anything for you until you let it back in, on that device, with your passkey.",
       "title": "Remove this device"
     }
   },
@@ -50,7 +50,7 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {},
-      "title": "Devices that wait"
+      "title": "Devices waiting to be let in"
     }
   }
 } as const;

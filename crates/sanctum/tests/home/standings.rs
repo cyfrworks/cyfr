@@ -558,9 +558,14 @@ async fn a_chats_token_is_said_once_and_kept_as_a_hash() {
     // token can do with it.
     let card = asked(ask(None).await);
     let shown = home.card(&me, card).await;
-    assert_eq!(shown.title, "Connect a script or app of your own");
+    assert_eq!(shown.title, "Connect your own script or app");
     let sentence = shown.sentence.unwrap();
-    for can in ["writes as you", "any thread you sit in", "stop", "refuse"] {
+    for can in [
+        "write as you",
+        "every thread you are in",
+        "stop",
+        "turn down",
+    ] {
         assert!(sentence.contains(can), "{sentence}");
     }
     let facts = shown.facts.iter();
@@ -1365,7 +1370,7 @@ fn unread() -> Refusal {
     Refusal::new(
         Class::Unavailable,
         prima::Reason::new("directory_unread"),
-        "Your account's keys could not be read just now.",
+        "Your account's keys couldn't be read right now. Try again in a moment.",
     )
     .at(Stage::Whose)
 }

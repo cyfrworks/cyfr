@@ -62,7 +62,7 @@ const DENIALS: [&str; 7] = [
 const NO_MASK: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("mask_unsettled"),
-    "What was said could not be kept.",
+    "This couldn't be saved.",
 );
 
 /// What waits of each attempt that was shown a credential, by its run.
@@ -118,7 +118,10 @@ fn taken() -> String {
 }
 
 fn too_much() -> String {
-    refused("resource_limit", "The run has said all it may.")
+    refused(
+        "resource_limit",
+        "The run has written as much as it is allowed to.",
+    )
 }
 
 /// The answer to a batch, of what each of its events is answered.

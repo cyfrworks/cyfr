@@ -24,7 +24,8 @@
 // {{account_directory}}, which a home writes its own into, HTML-escaped.
 // The application is held to its budgets here, and each ring to what it
 // may import: a build over one, or past the other, fails. The application
-// is built in pieces: what draws 3D waits in a piece of its own, and no
+// is built in pieces: what draws 3D waits in a piece of its own, and so does
+// what keeps the screen of a terminal. No
 // piece names a way to a network, or holds a module or a worker its
 // inventory does not list.
 //
@@ -42,11 +43,11 @@ import { drawings } from "./drawings.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 
-/** The most the application may be, gzipped: what a page reads as it opens, and what waits until 3D is drawn. */
+/** The most the application may be, gzipped: what a page reads as it opens, and what waits until it is asked for. */
 export const APP_GZIP_BYTES = 300_000;
 export const APP_LAZY_GZIP_BYTES = 800_000;
-/** The package that draws 3D: nothing of it is read at the start. */
-const WAITS = "node_modules/three/";
+/** The packages that draw 3D and keep the screen of a terminal: nothing of either is read at the start. */
+const WAITS = ["node_modules/three/", "node_modules/@xterm/"];
 
 const hashOf = (...parts) => {
   const hash = createHash("sha256");
@@ -152,7 +153,10 @@ const BUNDLED = { bundle: true, minify: true, target: "es2023", legalComments: "
 /** What a package has in it that is another maker's, by where it lies there. */
 const BROUGHT = {
   "node_modules/three/examples/jsm/libs/basis/": { name: "Basis Universal, with Zstandard", licence: "Apache-2.0 AND BSD-3-Clause", from: "https://github.com/BinomialLLC/basis_universal", texts: ["licences/basis.txt", "../../LICENSES/Apache-2.0.txt", "licences/zstd.txt"] },
+  "node_modules/@xterm/": { name: "Visual Studio Code, in @xterm", licence: "MIT", from: "https://github.com/microsoft/vscode", texts: ["licences/vscode.txt"] },
 };
+/** The terms of a package that brings none itself. */
+const TERMS = { "@xterm/headless": ["licences/xterm.txt"] };
 
 /** Whose everything is that `bundled` has of others here, with its terms, for the desktop app's list (apps/prism/package/licences.py). */
 async function parts(bundled) {
@@ -166,7 +170,7 @@ async function parts(bundled) {
     packages.map(async (at) => {
       const { name, version, license } = JSON.parse(await read(`${at}/package.json`));
       const terms = (await readdir(join(ROOT, at))).filter((file) => /^(?:licen[cs]e|copying|notice)(?:\.|$)/i.test(file)).sort();
-      return { name, version, licence: license ?? "", from: `https://www.npmjs.com/package/${name}/v/${version}`, texts: await Promise.all(terms.map((file) => read(`${at}/${file}`))) };
+      return { name, version, licence: license ?? "", from: `https://www.npmjs.com/package/${name}/v/${version}`, texts: await Promise.all([...terms.map((file) => `${at}/${file}`), ...(terms.length > 0 ? [] : (TERMS[name] ?? []))].map(read)) };
     }),
   );
   const held = [...new Set(others.map(brought).filter(Boolean))].map((at) => BROUGHT[at]);
@@ -228,7 +232,7 @@ async function kernelScript(root, entry) {
 /**
  * The application's scripts, from its `src/main.ts`, in pieces: `app.js`
  * and what it reads as it begins, and the pieces that wait for an import
- * that asks for them. What draws 3D is among those that wait. Every piece is
+ * that asks for them. What draws 3D and what keeps the screen of a terminal are among those that wait. Every piece is
  * held to the application's ring and to naming no way to a network, and all
  * of them together to the inventory.
  */
@@ -249,7 +253,7 @@ async function application(root) {
     for (const { path, kind } of metafile.outputs[output].imports) if (kind === "import-statement") reads(path);
   };
   reads("app/out/app.js");
-  for (const output of first) if (Object.keys(metafile.outputs[output].inputs).some((file) => file.startsWith(WAITS))) wrong.push(`app/ reads ${WAITS.slice(0, -1)} at the start, in ${named(output)}`);
+  for (const output of first) for (const waits of WAITS) if (Object.keys(metafile.outputs[output].inputs).some((file) => file.startsWith(waits))) wrong.push(`app/ reads ${waits.slice(0, -1)} at the start, in ${named(output)}`);
 
   // The inventory: every module and every worker's source that is bundled, by its digest, and no other; and each file that may make one.
   const pinned = JSON.parse(await readFile(join(root, "app/inventory.json"), "utf8"));

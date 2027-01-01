@@ -60,7 +60,7 @@ const MAX_MODELS: usize = 512;
 const SILENT: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("brain_silent"),
-    "The program did not answer in time.",
+    "The program didn't respond in time.",
 );
 
 /// The program's own refusal as its person is told it. What kind it is its driver says

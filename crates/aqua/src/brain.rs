@@ -75,7 +75,7 @@ const MAX_INPUT_BYTES: usize = 262_144;
 const TOO_LONG: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("question_too_long"),
-    "This is more than the model can be asked at once.",
+    "This is too large for the model.",
 );
 const UNWRITABLE: Refusal = Refusal::new(
     Class::Internal,
@@ -292,7 +292,7 @@ pub(crate) fn for_program(tools: &[Tool]) -> Result<Vec<BrainTool>, Refusal> {
 /// what its calls came to: what is longest ago is left out, which is said, and
 /// so is the end of what is too long.
 const MAX_TOLD_BYTES: usize = 262_144;
-const LEFT_OUT: &str = "The home said:\nWhat was said before this is left out here, as it is more \
+const LEFT_OUT: &str = "CYFR said:\nWhat was said before this is left out here, as it is more \
     than you can be told at once. If your person asks about that, say that you were not given it.";
 
 /// What a program is told next, and all that was said before it.
@@ -539,7 +539,7 @@ fn read(said: &Transcript, at: usize, sight: Sight) -> String {
     match &said.0[at] {
         it @ Message::Person { .. } => format!("Your person said:\n{}", it.said().join("\n\n")),
         it @ (Message::Note { .. } | Message::Context { .. }) => {
-            format!("The home said:\n{}", it.said().join("\n\n"))
+            format!("CYFR said:\n{}", it.said().join("\n\n"))
         }
         Message::Aqua { body, calls } => {
             let mut said = format!("You said:\n{body}");
@@ -565,7 +565,7 @@ fn read(said: &Transcript, at: usize, sight: Sight) -> String {
 const BRAIN_FAILED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_brain_failed"),
-    "The program could not answer.",
+    "The program couldn't answer.",
 );
 const BRAIN_OVER: Refusal = Refusal::new(
     Class::Unavailable,
@@ -575,7 +575,7 @@ const BRAIN_OVER: Refusal = Refusal::new(
 const SAID_TOO_MUCH: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_said_too_much"),
-    "The program said more than one answer holds.",
+    "The program's answer was too long.",
 );
 const SAID_NOTHING: Refusal = Refusal::new(
     Class::Unavailable,
@@ -587,12 +587,12 @@ const SAID_NOTHING: Refusal = Refusal::new(
 const PERHAPS_TOLD: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("program_uncertain"),
-    "It is not known whether the program was asked this.",
+    "It isn't known whether the program got this.",
 );
 pub(crate) const SIGNED_OUT: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("program_signed_out"),
-    "Sign the program in first.",
+    "Sign in to the program first.",
 );
 const NOT_READY: Refusal = Refusal::new(
     Class::SetupRequired,
@@ -613,7 +613,7 @@ pub(crate) fn rejection(question: &BrainQuestion) -> Option<BrainReply> {
 }
 
 pub(crate) const UNANSWERABLE_PROMPT: &str =
-    "CYFR turned down a program prompt it cannot answer in a turn.";
+    "The program asked something that can't be answered while it works, so CYFR said no.";
 
 /// What the turn says it turned down, from the wire's kind alone.
 pub(crate) fn prompt_notice(question: &BrainQuestion) -> &'static str {
@@ -621,16 +621,12 @@ pub(crate) fn prompt_notice(question: &BrainQuestion) -> &'static str {
         return UNANSWERABLE_PROMPT;
     };
     match about.as_ref().map(|(_, kind, _)| kind) {
-        Some(BrainToolKind::Read) => "CYFR turned down the program’s request to read a file.",
-        Some(BrainToolKind::Edit) => "CYFR turned down the program’s request to edit a file.",
-        Some(BrainToolKind::Run) => "CYFR turned down the program’s request to run a command.",
-        Some(BrainToolKind::Search) => "CYFR turned down the program’s request to search.",
-        Some(BrainToolKind::Fetch) => {
-            "CYFR turned down the program’s request to read from the web."
-        }
-        Some(BrainToolKind::Other) | None => {
-            "CYFR turned down the program’s request to use a tool."
-        }
+        Some(BrainToolKind::Read) => "CYFR denied the program’s request to read a file.",
+        Some(BrainToolKind::Edit) => "CYFR denied the program’s request to edit a file.",
+        Some(BrainToolKind::Run) => "CYFR denied the program’s request to run a command.",
+        Some(BrainToolKind::Search) => "CYFR denied the program’s request to search.",
+        Some(BrainToolKind::Fetch) => "CYFR denied the program’s request to read from the web.",
+        Some(BrainToolKind::Other) | None => "CYFR denied the program’s request to use a tool.",
     }
 }
 
@@ -639,7 +635,7 @@ pub(crate) fn prompt_notice(question: &BrainQuestion) -> &'static str {
 pub(crate) const NOT_KNOWN_TOLD: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("program_post_uncertain"),
-    "It is not known whether the program was asked this. Ask again if you like.",
+    "It isn't known whether the program got this. Ask again if you like.",
 );
 
 /// Why a program that did not take what the turn asks gave no answer to it.
@@ -664,17 +660,17 @@ pub(crate) fn failed(kind: BrainFailure) -> Refusal {
         BrainFailure::RateLimited | BrainFailure::UsageLimited => (
             Class::RateLimited,
             "program_rate_limited",
-            "The program's provider asks to wait.",
+            "The program's provider has reached a limit. Try again later.",
         ),
         BrainFailure::UnknownModel => (
             Class::SetupRequired,
             "program_model_unknown",
-            "The program does not have this model.",
+            "The program doesn't have this model.",
         ),
         BrainFailure::InvalidRequest => (
             Class::InvalidArgument,
             "program_refused_request",
-            "The program did not take the request.",
+            "The program didn't accept the request.",
         ),
         BrainFailure::Overloaded | BrainFailure::TimedOut | BrainFailure::ProviderError => {
             return BRAIN_FAILED;
@@ -1251,7 +1247,7 @@ mod tests {
         assert_eq!(words[..], ["What is she called?"]);
         let since = before(&told, Past::Unheard);
         let unheard = [
-            "The home said:\nGood morning",
+            "CYFR said:\nGood morning",
             "Your person said:\nMy sister is called Ada.",
         ];
         assert_eq!(since, unheard);

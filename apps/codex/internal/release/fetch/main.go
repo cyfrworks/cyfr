@@ -5,10 +5,16 @@
 //
 //	go run ./internal/release/fetch VERSION ASSET FILE
 //
-// ASSET is the release's checksums.txt, signed by the release workflow for the
-// tag VERSION, or a file which that names, as `cyfr` itself takes a release's. It
-// is for the repository's own scripts (scripts/ci/last-schema.sh and
-// published-checksums.sh), and no part of `cyfr`. Exit 0 written, 1 not, 64 usage.
+// ASSET is a file that the release's checksums.txt names, which is signed by the
+// release workflow for the tag VERSION, as `cyfr` itself takes a release's. Or it
+// says whether FILE, which is here, is signed so by a run at COMMIT, by what lies
+// beside it:
+//
+//	go run ./internal/release/fetch --signed VERSION COMMIT FILE
+//
+// It is for the repository's own scripts (scripts/ci/last-schema.sh,
+// scripts/release/publish.py), and no part of `cyfr`. Exit 0 written, or signed,
+// 1 not, 64 usage.
 package main
 
 import (
@@ -20,11 +26,17 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: fetch VERSION ASSET FILE")
+	var err error
+	switch args := os.Args[1:]; {
+	case len(args) == 4 && args[0] == "--signed":
+		err = release.VerifyFile(context.Background(), args[1], args[2], args[3])
+	case len(args) == 3 && args[0] != "--signed":
+		err = release.WriteAsset(context.Background(), args[0], args[1], args[2])
+	default:
+		fmt.Fprintln(os.Stderr, "usage: fetch VERSION ASSET FILE | fetch --signed VERSION COMMIT FILE")
 		os.Exit(64)
 	}
-	if err := release.WriteAsset(context.Background(), os.Args[1], os.Args[2], os.Args[3]); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

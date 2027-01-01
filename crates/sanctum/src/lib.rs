@@ -121,13 +121,14 @@ pub use people::{
     SignInAnswer, is_paused,
 };
 pub use ports::{
-    ACCOUNT_UNKNOWN, BegunBy, Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts,
-    ExecutionFences, Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ACCOUNT_UNKNOWN, BegunBy, Chats, Credentials, Definitions, DirectoryTransport, Dispatch,
+    EntryFacts, ExecutionFences, Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts,
+    ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
 pub use projection::{Picture, Telling, projects};
-pub use rates::{Client, retry_after_s};
+pub use rates::{Allowance, Amount, Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
 pub use shares::SHARE_USED_UP;

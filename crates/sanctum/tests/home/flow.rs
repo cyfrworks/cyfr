@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use arca::testkit::seated;
 use prima::flow::Widening;
 use prima::{Revision, ScopeId, ScopeSet, SharedThreadId};
-use sanctum::testing::orders::waits;
+use sanctum::testing::orders::after;
 use sanctum::testing::{RefuseGate, athanor_of, closes, known, people, person, sits};
 use sanctum::{Clearance, Said};
 
@@ -51,7 +51,7 @@ fn asks(said: &Said, number: u64, widening: Widening) -> Line {
         digest: said.digest,
         kind: LineKind::Aloud { widening },
         facts: vec![Fact {
-            label: "Words".to_owned(),
+            label: "Message".to_owned(),
             value: WORDS.to_owned(),
             untrusted: true,
             kind: FactKind::Plain,
@@ -191,8 +191,7 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
     // It says all of that by itself: it is read without its card in the list of
     // what she allowed.
     let for_good = format!(
-        "Whatever your Aqua says there until somebody joins. There: {}. Drawn from: your own \
-         threads, files and memory; {}.",
+        "Anything your Aqua says in this thread until someone joins it: {}. Based on: your own threads, files and memory; {}.",
         with(&others),
         with(&[bea]),
     );
@@ -207,10 +206,10 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
             ("Asked by", "Your Aqua", false),
             ("In", &*with(&others), true),
             ("Read by", &*readers, false),
-            ("Draws on", "Your own threads, files and memory", false),
-            ("Draws on", &*with(&[bea]), true),
-            ("Words", WORDS, true),
-            ("Always allows", &*for_good, false),
+            ("Based on", "Your own threads, files and memory", false),
+            ("Based on", &*with(&[bea]), true),
+            ("Message", WORDS, true),
+            ("Always allow covers", &*for_good, false),
         ]
     );
     // Nothing is said while it waits, nor once it is denied.
@@ -365,7 +364,7 @@ async fn nobody_is_asked_about_more_readers_than_a_card_can_name() {
     };
     assert_eq!(why.reason.as_str(), "audience_not_shown");
     assert!(
-        why.message.starts_with("1000 people read there"),
+        why.message.starts_with("1000 people can read this thread"),
         "{}",
         why.message
     );
@@ -374,7 +373,7 @@ async fn nobody_is_asked_about_more_readers_than_a_card_can_name() {
     sits(sanctum, thread(1), &all[..101]).await;
     let wider = clears(sanctum, (thread(1), me), &said).await;
     let long = Line {
-        facts: Fact::whole("Words", &"x".repeat(512 * 28)),
+        facts: Fact::whole("Message", &"x".repeat(512 * 28)),
         ..asks(&said, 2, wider.unwrap().unwrap())
     };
     assert_eq!(refused(home.checks(long).await), "line_not_shown");
@@ -403,8 +402,9 @@ async fn whoever_was_seated_since_is_on_the_next_card() {
     let stands = home.stands(&caller).await;
     let about = stands[0]["about"].as_str().unwrap();
     assert!(
-        about.starts_with("Whatever your Aqua says there until somebody joins. There: Group with ")
-            && about.contains(". Drawn from: "),
+        about.starts_with(
+            "Anything your Aqua says in this thread until someone joins it: Group with "
+        ) && about.contains(". Based on: "),
         "{about}"
     );
     assert_eq!(clears(sanctum, place, &said).await, Ok(None));
@@ -427,7 +427,7 @@ async fn a_card_for_those_who_read_there_before_is_gone_once_it_is_asked_anew() 
     let first = asked(1).await;
     sits(sanctum, at.0, &[me, bea, cy]).await;
     let second = asked(2).await;
-    assert!(waits(sanctum, &[first, second]).await);
+    assert!(after(sanctum, None, &[first, second]).await.waits);
 
     let told = home.records(sanctum::CARD_SETTLED, 0);
     let told: Vec<_> = told.iter().map(|it| &it.said).collect();
@@ -500,13 +500,13 @@ async fn an_answer_for_good_is_said_whole_whatever_it_draws_on() {
     let always = shown
         .facts
         .iter()
-        .filter(|fact| fact.label.starts_with("Always allows"));
+        .filter(|fact| fact.label.starts_with("Always allow covers"));
     let always: String = always.map(|fact| &*fact.value).collect();
     answer(home.says(&caller, card, "allow_always").await);
     let stands = home.stands(&caller).await;
     assert_eq!(stands[0]["about"].as_str(), Some(&*always));
-    assert!(always.starts_with("Whatever your Aqua says there until somebody joins. There: "));
-    let (_, from) = always.split_once(". Drawn from: ").unwrap();
+    assert!(always.starts_with("Anything your Aqua says in this thread until someone joins it: "));
+    let (_, from) = always.split_once(". Based on: ").unwrap();
     let from: Vec<_> = from.strip_suffix('.').unwrap().split("; ").collect();
     let (more, named) = from.split_last().unwrap();
     assert_eq!(named[0], "your own threads, files and memory");

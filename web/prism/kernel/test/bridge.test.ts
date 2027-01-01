@@ -203,7 +203,7 @@ test("the application asks for a form, and learns only how it ended", async () =
   await answer({ ok: { entries: { entries: [], more: false } } });
   dialog.dispatch("close");
   await settle();
-  assert.deepEqual([told.length, dialog.querySelectorAll("h2")[0]?.textContent], [1, "Pair a chat"]);
+  assert.deepEqual([told.length, dialog.querySelectorAll("h2")[0]?.textContent], [1, "Connect a chat"]);
   dialog.close();
   await settle();
   assert.deepEqual(told.splice(1), [{ t: "ret", id: 9, ok: { state: "closed" } }]);

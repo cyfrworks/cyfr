@@ -48,12 +48,12 @@ const FACTS: usize = 32;
 const TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("asset_too_large"),
-    "One asset is at most 20 MB.",
+    "A file on a canvas can have at most 20 MB.",
 );
 const FILE_CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_changed"),
-    "A file this brings in was written again meanwhile. Look at it again.",
+    "A file this adds has changed in the meantime. Look at it again.",
 );
 const INTERNAL: Refusal = Refusal::new(
     Class::Internal,

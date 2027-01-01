@@ -29,12 +29,12 @@ pub(super) const MAX_BUNDLE_BYTES: usize = 64 * 1024;
 const SIGNER_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("signer_invalid"),
-    "A signer is an ECDSA P-256 public key, as PEM.",
+    "A signing key has to be an ECDSA P-256 public key in PEM format.",
 );
 pub(super) const NOT_SIGNED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("signature_refused"),
-    "This is not signed by the key its namespace is held to.",
+    "This isn't signed with the key set for its namespace.",
 );
 
 /// What of these the person of a pull can do something about.

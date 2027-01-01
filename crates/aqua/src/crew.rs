@@ -104,57 +104,57 @@ const PAGE: usize = 12;
 const NO_MEMBER: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("crew_member_not_found"),
-    "There is nobody of that name in your crew.",
+    "Nobody in your crew has that name.",
 );
 const BAD_NAME: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_name_malformed"),
-    "A name is lower-case letters, digits, - and _.",
+    "A name has lowercase letters, digits, - and _.",
 );
 const BAD_BRAIN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_brain_malformed"),
-    "That is no reagent to ask a model through.",
+    "That isn't a reagent that connects to a model.",
 );
 const NOT_FOLLOWED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_follows_nothing"),
-    "Only a reagent that is named without a version goes by the one in use.",
+    "The version in use only counts for a reagent named without a version.",
 );
 const NEEDS_TEXT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_member_needs_text"),
-    "Say what this one of your crew is told.",
+    "Write the instructions for this one of your crew.",
 );
 const NOT_RETIRED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("aqua_is_not_retired"),
-    "Your Aqua itself stays.",
+    "Your Aqua itself can't be retired.",
 );
 const TOLD_ONLY: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("rules_are_told"),
-    "The rules are a text, and nothing else.",
+    "The rules are text and nothing else.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("crew_full"),
-    "Your crew is as large as one may be.",
+    "Your crew is as large as it can be.",
 );
 const OWN_FACE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_face_not_chosen"),
-    "Your Aqua has its own face, and the rules have none.",
+    "Your Aqua has its own avatar, and the rules have none.",
 );
 const NO_SUCH_FACE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_face_unknown"),
-    "That face names a part or a colour this CYFR does not have.",
+    "That avatar uses a part or a colour this CYFR doesn't have.",
 );
 const UNREADABLE: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("crew_unreadable"),
-    "One of your crew could not be read.",
+    "One of your crew couldn't be read.",
 );
 fn default_brain() -> Brain {
     Brain::Model(Model {

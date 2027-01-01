@@ -93,6 +93,12 @@ impl Homes {
         self.asks_to_leave(Leaving::Quit, now)
     }
 
+    /// The program ends. Nothing is signed from then on: what the system was
+    /// asking its person for is decided no more, whatever it says of them yet.
+    pub fn signs_no_more(&mut self, now: Now) -> Vec<Act> {
+        self.on_surface(now, |surface| surface.undecided(now.steady))
+    }
+
     /// The person signs out where nothing says what that drops.
     pub(super) fn asks_to_sign_out(&mut self, now: Now) -> Vec<Act> {
         self.asks_to_leave(Leaving::SignOut, now)
@@ -229,11 +235,11 @@ impl Homes {
 fn unsent(leaving: Leaving) -> GateRejection {
     let message = match leaving {
         Leaving::Quit => {
-            "You wrote something in a thread that is not sent yet. Quit once more, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. Quit once more, and it is lost."
         }
         Leaving::SignOut => {
-            "You wrote something in a thread that is not sent yet. \
-             Sign out once more, or leave this open for a minute, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. \
+             Sign out once more, or leave this open for a minute, and it is lost."
         }
     };
     refused(Class::Conflict, "unsent", message)

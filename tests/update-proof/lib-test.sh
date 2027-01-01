@@ -54,18 +54,18 @@ red "a container of a service the file does not declare is red" "" undeclared "$
 
 # 2. The advice of a line of .env: there, and naming the replacement.
 report() { printf '%s\n' "$@" >"$S/update.log"; }
-closing="Until each of these lines is changed so and 'cyfr up' is run, CYFR cannot reach locus."
-advice='  CYFR_PRIVATE_EGRESS_TARGETS, line 35, names locus-backends: put locus in place of locus-backends in that line, keeping the rest of it as it is'
+closing="Until you change each of these lines and run 'cyfr up', CYFR cannot reach locus."
+advice='  CYFR_PRIVATE_EGRESS_TARGETS, line 35, names locus-backends: write locus instead of locus-backends, and keep the rest of the line'
 report "$advice" "$closing" 'Updated to release 9.9.9.'
 passes "the advice that names the replacement, with its closing sentence, passes" report_sane "$S/update.log" locus-backends,fixture.test locus,fixture.test
 report 'Updated to release 9.9.9.'
 red "no advice where the egress line names a retired service is red" "" report_sane "$S/update.log" locus-backends,fixture.test locus,fixture.test
-report '  CYFR_PRIVATE_EGRESS_TARGETS, line 35, names locus-backends: put nowhere in place of locus-backends in that line, keeping the rest of it as it is' \
-  "Until each of these lines is changed so and 'cyfr up' is run, CYFR cannot reach nowhere."
+report '  CYFR_PRIVATE_EGRESS_TARGETS, line 35, names locus-backends: write nowhere instead of locus-backends, and keep the rest of the line' \
+  "Until you change each of these lines and run 'cyfr up', CYFR cannot reach nowhere."
 red "advice naming another replacement is red" "" report_sane "$S/update.log" locus-backends,fixture.test locus,fixture.test
-report '  CYFR_PRIVATE_EGRESS_TARGETS, line 35, names locus-backends: put locus in place of locus-backends in that line, keeping only the first item' "$closing"
+report '  CYFR_PRIVATE_EGRESS_TARGETS, line 35, names locus-backends: write locus instead of locus-backends, and keep only the first item' "$closing"
 red "advice that keeps less than the rest of the line is red" "" report_sane "$S/update.log" locus-backends,fixture.test locus,fixture.test
-report "$advice" "Until each of these lines is changed so and 'cyfr up' is run, CYFR cannot reach elsewhere."
+report "$advice" "Until you change each of these lines and run 'cyfr up', CYFR cannot reach elsewhere."
 red "a closing sentence that names another host is red" "" report_sane "$S/update.log" locus-backends,fixture.test locus,fixture.test
 report '  CYFR_PRIVATE_EGRESS_TARGETS, line 35, names locus-backends: write locus there' "$closing"
 red "the old 'write locus there' advice is red" "" report_sane "$S/update.log" locus-backends,fixture.test locus,fixture.test
@@ -77,21 +77,21 @@ red "advice where the egress line names no retired service is red" "" report_san
 # 3. The removal sentences against the proof's own inventories.
 before_services=$'cyfrd\nlocus-backends\nlocus-backends-guard\nlocus-runtime'
 after_services=$'cyfrd\nlocus\nlocus-guard'
-report "Removed this project's containers of services release 9.9.9 does not run: locus-backends, locus-backends-guard, locus-runtime." \
-  "Removed this project's networks release 9.9.9 does not use: locus-backends, locus-runtime."
+report "Removed CYFR's containers of services that release 9.9.9 does not run: locus-backends, locus-backends-guard, locus-runtime." \
+  "Removed CYFR's networks that release 9.9.9 does not use: locus-backends, locus-runtime."
 passes "removal sentences that name what was there and is gone pass" \
-  removed_as_said "Removed this project's containers of services" "$S/update.log" "$before_services" "$after_services" "containers of"
+  removed_as_said "Removed CYFR's containers of services" "$S/update.log" "$before_services" "$after_services" "containers of"
 passes "the network sentence that names what was there and is gone passes" \
-  removed_as_said "Removed this project's networks" "$S/update.log" $'default\nlocus-backends\nlocus-runtime' $'default\nlocus' networks
-report "Removed this project's networks release 9.9.9 does not use: locus-backends, never-existed."
+  removed_as_said "Removed CYFR's networks" "$S/update.log" $'default\nlocus-backends\nlocus-runtime' $'default\nlocus' networks
+report "Removed CYFR's networks that release 9.9.9 does not use: locus-backends, never-existed."
 red "a removal sentence naming a network that never existed is red" "" \
-  removed_as_said "Removed this project's networks" "$S/update.log" $'default\nlocus-backends\nlocus-runtime' $'default\nlocus' networks
+  removed_as_said "Removed CYFR's networks" "$S/update.log" $'default\nlocus-backends\nlocus-runtime' $'default\nlocus' networks
 report 'Updated to release 9.9.9.'
 red "no removal sentence where containers were removed is red" "" \
-  removed_as_said "Removed this project's containers of services" "$S/update.log" "$before_services" "$after_services" "containers of"
-report "Removed this project's containers of services release 9.9.9 does not run: locus-backends."
+  removed_as_said "Removed CYFR's containers of services" "$S/update.log" "$before_services" "$after_services" "containers of"
+report "Removed CYFR's containers of services that release 9.9.9 does not run: locus-backends."
 red "a removal sentence naming fewer than were removed is red" "" \
-  removed_as_said "Removed this project's containers of services" "$S/update.log" "$before_services" "$after_services" "containers of"
+  removed_as_said "Removed CYFR's containers of services" "$S/update.log" "$before_services" "$after_services" "containers of"
 
 # 4. The kept home's owners from the filesystem.
 home=/var/lib/locus/kept/mcp_1
@@ -245,12 +245,12 @@ red "a network that is not declared is red" "the networks edge" none_left networ
 
 # 11. What the update says.
 said() { printf '%s\n' "$@" >"$S/update.log"; }
-said 'Taking a snapshot into /x...' '' 'Updated to release 9.9.9.' 'CYFR runs release 9.9.9.'
+said 'Making a backup in /x...' '' 'Updated to release 9.9.9.' 'CYFR runs release 9.9.9.'
 passes "an update that says it updated passes" updated "$S/update.log" 9.9.9
 red "one to another release is red" "does not say once" updated "$S/update.log" 9.9.8
 said 'Starting release 9.9.9...'
 red "one that never says so is red" "does not say once" updated "$S/update.log" 9.9.9
-for failure in '[Locus] FATAL: no profile' 'cyfrd: the description: directory is not an address' 'The snapshot failed: no room' 'error: pull'; do
+for failure in '[Locus] FATAL: no profile' 'cyfrd: the description: directory is not an address' 'The backup failed: no room' 'error: pull'; do
   said 'Updated to release 9.9.9.' "$failure"
   red "one that updated and says '$failure' is red" "tells of a failure" updated "$S/update.log" 9.9.9
 done
@@ -276,7 +276,7 @@ passes "but one that the report had them change" settings_stand "$S/env-other" "
 grep -v CYFR_LINK "$S/env-now" >"$S/env-less"
 red "a setting that is gone is red" "CYFR_LINK" settings_stand "$S/env-less" "$S/env" "$report"
 red "permission to edit a setting does not excuse its removal" "CYFR_LINK" settings_stand "$S/env-less" "$S/env" "$report" CYFR_LINK
-removed="Removed from .env the settings release 0.8.0 shipped and release 0.9.0-alpha.1 no longer reads"
+removed="Removed from .env the settings that release 0.8.0 had and release 0.9.0-alpha.1 no longer reads"
 printf '%s: CYFR_LINK, CYFR_PORT.\n' "$removed" >"$report"
 grep -Ev '^CYFR_(LINK|PORT)=' "$S/env-now" >"$S/env-retired"
 passes "a report accounts for each retired setting" settings_stand "$S/env-retired" "$S/env" "$report"

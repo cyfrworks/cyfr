@@ -77,8 +77,8 @@ export async function there({ piece, says, send, unshown }: Reads): Promise<Ther
     if (!file) return undefined;
     const { revision, size, bytes } = file;
     const text = bytes && textOf(bytes);
-    if (text !== undefined) return { revision, now: { says: says(size), shown: [el("p", { class: "quiet" }, "All of it, as it is now:"), el("pre", { class: "log" }, text)], send } };
-    return { revision, now: { says: says(size), ...(await unshown(bytes ? "It is not text" : "It is too long to show here", size, revision)) } };
+    if (text !== undefined) return { revision, now: { says: says(size), shown: [el("p", { class: "quiet" }, "As it is now:"), el("pre", { class: "log" }, text)], send } };
+    return { revision, now: { says: says(size), ...(await unshown(bytes ? "It isn’t text" : "It is too long to show here", size, revision)) } };
   } catch (error) {
     if (error instanceof Refused && NOTHING.includes(error.refusal.reason)) return undefined;
     throw error;

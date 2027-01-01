@@ -77,7 +77,7 @@ async function slice() {
     const close = await another();
     await comesWith(on);
     await sleep(150);
-    assert.equal(await asked(title), true, "the press that came back with the window's focus is not taken");
+    assert.equal(await asked(title), true, "the press that came back with the window's focus isn’t taken");
     await sleep(GUARD_MS);
     await press(on);
     assert.equal(await within(answered, "the card's answer at the home"), "allow_once");
@@ -130,9 +130,9 @@ async function slice() {
     const taken = !(await asked(title));
     // Whenever the press came: the other window was no doing of the application's. It is not taken down for it, and a card that is still asked stands where it stood.
     assert.equal(await page.call(KERNEL, () => document.querySelectorAll("iframe").length), 1, `the application stays, with the press ${Math.round(after)} ms after the other window`);
-    if (!taken) assert.deepEqual(await spot("dialog.system button", "Allow once"), on, "the card does not move");
+    if (!taken) assert.deepEqual(await spot("dialog.system button", "Allow once"), on, "the card doesn’t move");
     if (left === 1 && after >= 0 && after < GUARD_MS - 100) {
-      assert.equal(taken, false, `a press ${Math.round(after)} ms after a window that had the focus for a moment is not taken`);
+      assert.equal(taken, false, `a press ${Math.round(after)} ms after a window that had the focus for a moment isn’t taken`);
       break;
     }
     // It says nothing of the guard. The card is answered, by that press or by one more once it has stood.
@@ -147,7 +147,7 @@ async function slice() {
   await page.devtools("Target.closeTarget", { targetId });
   await sleep(GUARD_MS + 100);
   // The other window was no doing of the application's: it is not taken down for it, and the card stands where it stood.
-  assert.deepEqual([await page.call(KERNEL, () => document.querySelectorAll("iframe").length), await spot("dialog.system button", "Allow once")], [1, on], "the application stays, and the card does not move");
+  assert.deepEqual([await page.call(KERNEL, () => document.querySelectorAll("iframe").length), await spot("dialog.system button", "Allow once")], [1, on], "the application stays, and the card doesn’t move");
   await press(on);
   assert.equal(await within(brief, "the card's answer at the home"), "allow_once");
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
@@ -175,7 +175,7 @@ async function slice() {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return document.activeElement === document.querySelector("dialog.form");
   });
-  assert.equal(lent, true, "the dialog has the focus while its field cannot");
+  assert.equal(lent, true, "the dialog has the focus while its field can’t");
   await page.call(KERNEL, () => void Object.assign(heard, { left: 0, changed: 0, down: 0 }));
   await Promise.all([page.devtools("Target.activateTarget", { targetId: other }), page.devtools("Page.bringToFront")]);
   await page.waitFor(KERNEL, "the page told once more that its window lost the focus", () => heard.left > 0);
@@ -227,7 +227,7 @@ async function slice() {
   step("and by no press that comes back with the window's focus, after another window had it");
 
   // A form with a list: Enter opens it, and comes up in the list. However the list is closed then, a press that a screen reader makes of the form's key, which no key and no pointer made, sends the form.
-  await page.call(APP, click, "button", "Pair a chat");
+  await page.call(APP, click, "button", "Connect a chat");
   await page.waitFor(KERNEL, "the form with its list", () => document.querySelector("dialog.form[open] select") !== null);
   await sleep(GUARD_MS + 300);
   const key = async (key, code) => {

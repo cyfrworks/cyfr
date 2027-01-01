@@ -23,7 +23,7 @@ use crate::tree::Fragments;
 const TOLD_OF_AN_OPERATION: [&str; 4] = ["summary", "words", "cases", "comes_to"];
 const TOLD_OF_A_STREAM: [&str; 2] = ["summary", "cases"];
 /// The same of a type: a keyword of its own, beside `type`.
-const TOLD_OF_A_TYPE: &str = "examples";
+const TOLD_OF_A_TYPE: [&str; 2] = ["examples", "x-words"];
 
 /// Every file that holds it alone, by its path from the workspace's root: one
 /// in each program that compares it, written in its language. The native
@@ -114,7 +114,7 @@ fn spelled_out(value: &mut Value, kind: &Value) {
 /// Takes what only tells a reader something from a type, and from each type
 /// in it. A name among `properties` is a member's and no keyword.
 fn plain(kind: &mut Value) {
-    untold(kind, &[TOLD_OF_A_TYPE]);
+    untold(kind, &TOLD_OF_A_TYPE);
     each(kind, "properties").for_each(plain);
     kind.get_mut("items").into_iter().for_each(plain);
     let cases = kind.get_mut("oneOf").and_then(Value::as_array_mut);

@@ -302,14 +302,14 @@ impl Unenrolled {
             Self::InTheClear => (
                 Class::InvalidArgument,
                 "home_in_the_clear",
-                "This address begins with http://, so anybody on the way there could read and \
+                "This address begins with http://, so anyone on the way there could read and \
                  change what you do. Use the address of this CYFR that begins with https://. \
                  Only a CYFR on this computer can be opened without it.",
             ),
             Self::TooMany => (
                 Class::Conflict,
                 "homes_full",
-                "Your list holds no more CYFRs. Remove one first.",
+                "Your list is full. Remove a CYFR first.",
             ),
         };
         refused(class, reason, message)
@@ -1268,6 +1268,9 @@ impl Homes {
                 let title = card.title.clone();
                 let shown = self.surface.card(place, card, now.steady);
                 self.surfaced(shown, now, acts);
+                if verdict == Some(Verdict::AllowAlways) {
+                    self.allowed_for_good(home, acts);
+                }
                 match state {
                     CardState::Open | CardState::Left => {}
                     CardState::Settled | CardState::Expired | CardState::Withdrawn => {
@@ -1275,6 +1278,19 @@ impl Homes {
                     }
                 }
             }
+        }
+    }
+
+    /// Has what stands for their person at `home` read again what they always
+    /// allow: that changed by a card's answer, on whichever of their screens,
+    /// and no stream of the home's tells of it.
+    fn allowed_for_good(&self, home: &Home, acts: &mut Vec<Act>) {
+        let pages = self.opened.iter().filter(|(_, it)| match it {
+            Opened::Form(open) => open.follows.is_some() && open.home == *home,
+            Opened::Homes | Opened::Own | Opened::Question { .. } | Opened::Update => false,
+        });
+        for (page, _) in pages {
+            self.tells(self.surface.changes(*page, false), acts);
         }
     }
 

@@ -32,12 +32,12 @@ const MOVES: usize = 3;
 const UNREADY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("packs_not_ready"),
-    "Your scrolls could not be made ready for the program. Try again.",
+    "Your scrolls couldn't be prepared for the program. Try again.",
 );
 const NO_SET: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("packs_too_large"),
-    "Your scrolls are more than a program can be given. Switch some off.",
+    "You have more scrolls switched on than a program can use. Switch some off.",
 );
 
 /// The scrolls a process was given.
