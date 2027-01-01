@@ -557,7 +557,7 @@ fn what_is_new_at_another_home_is_marked_wherever_a_card_of_it_is() {
     // Of the home that is shown its own page says what is new.
     app.shows("bob");
     assert_eq!(app.homes.title(), "bob · CYFR");
-    assert!(menu(&mut app).contains(&"* bob · 1 waiting".to_owned()));
+    assert!(menu(&mut app).contains(&"* bob · 1 card waiting".to_owned()));
 }
 
 /// What is asked is before them instead. However it is over, and whoever ends

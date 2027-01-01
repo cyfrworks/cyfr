@@ -31,7 +31,7 @@ const card = exchanges[0].steps[0].card;
 const steps = exchanges.flatMap(({ steps }) => steps);
 /** One that is signed, and what the host says of it once nobody answered the system. */
 const signed = { ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] };
-const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer to whether it is you. Nothing was signed. Press Sign to be asked again.", stage: "surface" };
+const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer from you, so nothing was signed. Press Sign to be asked again.", stage: "surface" };
 /** For how long the keys rest after the system's prompt before one counts (`kernel/src/guard.ts`). */
 const REST_MS = 1_000;
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;

@@ -960,7 +960,7 @@ fn a_card_of_a_home_that_is_out_of_reach_stands_in_nobodys_way() {
     // Its person goes on with their other home, and with the list of them.
     app.told.clear();
     app.app(&host(1, "homes"));
-    assert_eq!(app.offers()[..2], ["* alice", "bob · 1 waiting"]);
+    assert_eq!(app.offers()[..2], ["* alice", "bob · 1 card waiting"]);
     app.chooses(Some(Choice::All));
     assert_eq!(app.shown["page"]["page"], "homes");
     assert_eq!(app.shown["page"]["homes"][1]["waiting"], 1);

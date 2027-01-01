@@ -110,7 +110,7 @@ test("a sign says what it waits for and takes nothing else, and a refusal is sai
 });
 
 /** The host's words for a prompt that nobody answered. */
-const unanswered = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer to whether it is you. Nothing was signed. Press Sign to be asked again.", stage: "surface" };
+const unanswered = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer from you, so nothing was signed. Press Sign to be asked again.", stage: "surface" };
 
 test("what is typed for the system's own window answers no card and is typed nowhere else, until the keys have rested", async () => {
   const { shows, says, wait, card, button, answered, document, hand, window } = surfaced();
@@ -127,7 +127,7 @@ test("what is typed for the system's own window answers no card and is typed now
   says({ t: "close", token, why: "replaced" });
   const next = shows({ t: "card", card: fresh, own: true });
   says({ t: "say", token: next, refusal: unanswered });
-  assert.match(card.textContent, /got no answer to whether it is you\. Nothing was signed\. Press Sign to be asked again\./);
+  assert.match(card.textContent, /got no answer from you, so nothing was signed\. Press Sign to be asked again\./);
   assert.equal(document.activeElement, card, "no answer has the focus");
   for (const letter of "lace") {
     hand.types(card, letter);

@@ -15,7 +15,7 @@ const TOLD = "/tmp/notices";
 /** What CYFR says of itself: that it has something to say, as where it asks them to sign in, that their home is open, and that something is asked. */
 const WORD = ["CYFR", SAYS.word];
 const READY = ["CYFR", SAYS.ready];
-const ASKS = ["CYFR", "Waiting for your answer."];
+const ASKS = ["CYFR", "A card is waiting for you."];
 /** The window in which it asks that, as a hand tells of it. The app's own has the CYFR's name in its title. */
 const ASKING = "prism: CYFR";
 /** What it says of an answer in a thread of its person's own, which is as little as it says of anything that a home has. */

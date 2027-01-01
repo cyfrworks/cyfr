@@ -288,7 +288,7 @@ test("a browser MessagePort delivers asset bytes in the numbered HostBridge answ
 
 test("native posts preserve command refusals, and a transport failure is uncertain", { timeout: 1000 }, async () => {
   const malformed = { class: "invalid_argument", reason: "malformed", message: "That request isn’t valid.", stage: "surface" };
-  const tooLarge = { class: "invalid_argument", reason: "too_large", message: "That is more than a request holds.", stage: "surface" };
+  const tooLarge = { class: "invalid_argument", reason: "too_large", message: "That is too large to send.", stage: "surface" };
   const failures = [malformed, tooLarge, new Error("IPC disconnected")];
   let receive: (message: unknown) => void = () => {};
   const seen: number[] = [];
