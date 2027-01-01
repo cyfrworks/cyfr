@@ -22,9 +22,10 @@ use prima::json::{Value, object};
 use prima::op::Lane;
 use prima::{PersonId, ThreadRef};
 
-use super::{Act, Calls, Errands, Homes};
+use super::{Act, Calls, Enrolled, Errands, Homes};
 use crate::bridge::{Beside, Whereabouts};
 use crate::outside::{Millis, Now, Steady};
+use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::sync::{self, Owner, Reading};
 use crate::wire::Raw;
@@ -48,6 +49,10 @@ const LATER_MS: Millis = 30_000;
 const QUIET_MS: Millis = 30_000;
 /// How long a notice waits for the name of who wrote.
 const WHO_MS: Millis = 5_000;
+/// How many readings are given up in a session that had no answer for that long.
+/// The next are waited for: each of them has one of the places for a call that a
+/// home has on its line (`sync::MAX_CALLS`), until it is answered after all.
+pub(super) const GIVES_UP: usize = 3;
 /// How many pages of what is new are read, each of 500 threads at the most.
 const MAX_PAGES: usize = 4;
 /// The most that the icon says.
@@ -132,6 +137,9 @@ struct Asks {
 struct Pages {
     threads: BTreeMap<ThreadRef, u64>,
     count: usize,
+    /// Until when the next page is waited for, where there is a reason to read
+    /// it all again.
+    until: Steady,
 }
 
 /// What the host has of what is new at one home.
@@ -150,6 +158,8 @@ pub(super) struct News {
     /// Before when it is not read again.
     reads_at: Steady,
     reading: Option<Pages>,
+    /// How many readings of this session were given up.
+    given_up: usize,
     asks: Option<Asks>,
     /// Something is to be told once that is due.
     waits: bool,
@@ -161,6 +171,22 @@ pub(super) struct News {
 }
 
 impl News {
+    /// The session is over, and what was asked in it with that: nobody is told
+    /// of what is not known yet.
+    pub(super) fn session_over(&mut self) {
+        (self.reading, self.asks, self.given_up) = (None, None, 0);
+    }
+
+    /// When it is read again, where it may be another than what was read.
+    fn reads_next(&self) -> Option<Steady> {
+        let at = match &self.reading {
+            None => self.reads_at,
+            Some(_) if self.given_up == GIVES_UP => return None,
+            Some(reading) => self.reads_at.max(reading.until),
+        };
+        self.is_heard.then_some(at)
+    }
+
     /// The threads with something that their person was not told of.
     fn untold(&self) -> Vec<Place> {
         let is_new = |(thread, seq): &(&ThreadRef, &u64)| {
@@ -172,7 +198,7 @@ impl News {
 
     /// When something is to be done, if nothing happens before.
     pub(super) fn due(&self) -> impl Iterator<Item = Steady> {
-        let reads = (self.is_heard && self.reading.is_none()).then_some(self.reads_at);
+        let reads = self.reads_next();
         let asks = self.asks.as_ref().map(|it| it.until);
         let tells = self.waits.then_some(self.tells_at);
         [reads, asks, tells].into_iter().flatten()
@@ -246,6 +272,14 @@ impl Homes {
         }
     }
 
+    /// Whether `it` is another home than the one that is shown and has something
+    /// new. No application says that of a home beside its own, so the host does,
+    /// wherever it says that a card waits there. A notice may be gone by then,
+    /// or its person wants none.
+    pub(super) fn is_new_beside(&self, it: &Enrolled) -> bool {
+        self.shown() != Some(&it.home) && !it.news.threads.is_empty()
+    }
+
     /// Follows what may be new at a home, in the session that begins there.
     pub(super) fn follows_news(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         let Some(at) = self.at(home) else {
@@ -256,8 +290,8 @@ impl Homes {
             .stream(CHANGES)
             .map_or(Lane::Bulk, |it| it.lane);
         let enrolled = &mut self.homes[at];
-        // What was asked in the session before is over with it.
-        (enrolled.news.reading, enrolled.news.asks) = (None, None);
+        // What is being read goes on, and what is new by now is read after it.
+        enrolled.news.asks = None;
         let mut out = enrolled.sync.unsub(CHANGES_OWNER);
         out.extend(enrolled.sync.unsub(LAST_OWNER));
         let reading = Reading {
@@ -283,26 +317,56 @@ impl Homes {
         self.reads_news(home, now, acts);
     }
 
-    /// What tells of it ended. It begins again where the home only lost its
-    /// place, and otherwise with the next session.
+    /// What tells of it ended. It begins again where the session goes on: the
+    /// home only lost its place, or is on another catalog for now. Otherwise it
+    /// does with the next one.
     pub(super) fn news_ended(&mut self, home: &Home, reason: &str, now: Now, acts: &mut Vec<Act>) {
-        if matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED) {
+        let goes_on = [
+            sync::GAP,
+            sync::ACTIVATION_CHANGED,
+            Fault::CatalogMismatch.reason(),
+        ];
+        if goes_on.contains(&reason) {
             self.follows_news(home, now, acts);
         }
     }
 
-    /// Reads what is new, where it may be another and is read no more.
+    /// Reads what is new, where it may be another and is read no more, or was not
+    /// answered for a while: nobody hears what that one comes to.
     fn reads_news(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         let Some(at) = self.at(home) else {
             return;
         };
-        let news = &mut self.homes[at].news;
-        if !news.is_heard || news.reading.is_some() || now.steady < news.reads_at {
+        let enrolled = &mut self.homes[at];
+        let news = &mut enrolled.news;
+        if news.reads_next().is_none_or(|at| now.steady < at) {
             return;
         }
+        if news.reading.is_some() {
+            news.given_up += 1;
+            let is_it = |(errand, _): &mut (Errands, _)| matches!(errand, Errands::Unread);
+            for (number, _) in enrolled.errands.extract_if(.., |_, it| is_it(it)) {
+                enrolled.sync.take_back(Owner::Host(number));
+            }
+        }
         (news.is_heard, news.reads_at) = (false, now.steady + AGAIN_MS);
-        news.reading = Some(Pages::default());
-        let call = self.fresh(UNREAD, Raw::of(&object([])));
+        self.reads_page(home, Pages::default(), object([]), now, acts);
+    }
+
+    /// Reads the next page after those of `pages`.
+    fn reads_page(
+        &mut self,
+        home: &Home,
+        pages: Pages,
+        args: Value,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        if let Some(at) = self.at(home) {
+            let until = now.steady + LATER_MS;
+            self.homes[at].news.reading = Some(Pages { until, ..pages });
+        }
+        let call = self.fresh(UNREAD, Raw::of(&args));
         self.run(home, Errands::Unread, call, now, acts);
     }
 
@@ -328,10 +392,8 @@ impl Homes {
         pages.threads.extend(new);
         pages.count += 1;
         if let Some(last) = more.filter(|_| pages.count < MAX_PAGES) {
-            news.reading = Some(pages);
             let after = object([("after", last.to_string().as_str().into())]);
-            let call = self.fresh(UNREAD, Raw::of(&after));
-            return self.run(home, Errands::Unread, call, now, acts);
+            return self.reads_page(home, pages, after, now, acts);
         }
         news.threads = pages.threads;
         news.told
@@ -383,7 +445,7 @@ impl Homes {
             [(thread @ ThreadRef::Own(_), _)] => {
                 self.told_of(at, Some(thread), &Told::Answer, now, acts);
             }
-            [(thread, seq)] => self.asks_who(home, thread, seq, now, acts),
+            [it] => self.asks_who(home, it, now.steady + WHO_MS, now, acts),
             _ => self.told_of(at, None, &Told::Several(new.len()), now, acts),
         }
     }
@@ -397,12 +459,13 @@ impl Homes {
         realm.map_or_else(Vec::new, |it| it.reads.values().copied().collect())
     }
 
-    /// Reads the last thing of `thread`, of which its author alone is kept.
+    /// Reads the last thing of a thread, of which its author alone is kept. It is
+    /// waited for `until` then.
     fn asks_who(
         &mut self,
         home: &Home,
-        thread: ThreadRef,
-        seq: u64,
+        (thread, seq): Place,
+        until: Steady,
         now: Now,
         acts: &mut Vec<Act>,
     ) {
@@ -414,7 +477,7 @@ impl Homes {
         enrolled.news.asks = Some(Asks {
             thread,
             seq,
-            until: now.steady + WHO_MS,
+            until,
             last: None,
         });
         let reading = Reading {
@@ -476,19 +539,32 @@ impl Homes {
     }
 
     /// All is known that is to be had of who did it, and it is told, unless it
-    /// was seen meanwhile.
+    /// was seen meanwhile. Where another thing came there by then it is asked who
+    /// did that, in what is left of the time: whoever is named did the last.
     fn knows_who(&mut self, home: &Home, name: Option<Name>, now: Now, acts: &mut Vec<Act>) {
         let Some(at) = self.at(home) else {
             return;
         };
         let news = &mut self.homes[at].news;
-        let Some(Asks { thread, last, .. }) = news.asks.take() else {
+        let Some(asked) = news.asks.take() else {
             return;
         };
-        let told = last.map_or(Told::Wrote as fn(_) -> _, |it| it.told)(name);
-        let is_new = news.untold().iter().any(|(it, _)| *it == thread);
+        let thread = asked.thread;
+        let new = news.untold().into_iter().find(|(it, _)| *it == thread);
         let is_seen = self.before_them(home).contains(&thread);
-        if is_new && !is_seen && self.gives_notices() && self.stands.is_open() {
+        if let Some(new) = new
+            && !is_seen
+            && self.gives_notices()
+            && self.stands.is_open()
+        {
+            let is_last = new.1 == asked.seq;
+            if !is_last && now.steady < asked.until {
+                return self.asks_who(home, new, asked.until, now, acts);
+            }
+            let told = match asked.last.filter(|_| is_last) {
+                Some(last) => (last.told)(name),
+                None => Told::Wrote(None),
+            };
             self.told_of(at, Some(thread), &told, now, acts);
         }
         // Another may have come meanwhile.
@@ -668,17 +744,21 @@ impl Homes {
         let place = thread.map(Whereabouts::in_thread);
         if place.is_some() {
             self.homes[at].place.clone_from(&place);
+            self.homes[at].is_led = true;
         }
         let home = self.homes[at].home.clone();
         self.switch(&home, now, acts);
-        let realm = self.realm().filter(|it| it.home == home && it.listens);
-        if let (Some(realm), Some(place)) = (realm, &place) {
+        let is_there = self.realm().is_some_and(|it| it.home == home && it.listens);
+        if is_there && std::mem::take(&mut self.homes[at].is_led) {
             let says = super::says(&self.homes[at], self.state_of(at));
             let beside = Beside {
-                place: Some(place),
+                place: place.as_ref(),
+                led: true,
                 ..Beside::default()
             };
-            realm.says([realm.bridge.home(&says, beside)], acts);
+            if let Some(realm) = self.realm() {
+                realm.says([realm.bridge.home(&says, beside)], acts);
+            }
         }
     }
 }

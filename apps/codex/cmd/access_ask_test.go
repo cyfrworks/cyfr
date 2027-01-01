@@ -465,7 +465,8 @@ func forwards(to *url.URL) http.Handler {
 
 // cyfrBehind is a CYFR's proxy listener as a proxy reaches it: its sign-in
 // page, and the live connection for a page at its own address alone, by the
-// scheme the proxy says, or by either where it says none.
+// scheme the proxy says. Where it says none, or where it goes to as the host,
+// nothing is answered.
 func cyfrBehind(t *testing.T) *url.URL {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -474,7 +475,7 @@ func cyfrBehind(t *testing.T) *url.URL {
 	})
 	mux.HandleFunc(strings.SplitN(livePath, "?", 2)[0], func(w http.ResponseWriter, r *http.Request) {
 		scheme, host, _ := strings.Cut(r.Header.Get("Origin"), "://")
-		if told := r.Header.Get("X-Forwarded-Proto"); host != r.Host || told != "" && told != scheme {
+		if told := r.Header.Get("X-Forwarded-Proto"); host != r.Host || told != scheme {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -482,7 +483,20 @@ func cyfrBehind(t *testing.T) *url.URL {
 			_, _, _ = ws.Read(r.Context())
 		}
 	})
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reason := ""
+		if r.Host == r.Context().Value(http.LocalAddrContextKey).(net.Addr).String() {
+			reason = "host_unsaid"
+		} else if r.Header.Get("X-Forwarded-Proto") == "" {
+			reason = "scheme_unsaid"
+		}
+		if reason != "" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"class":"unavailable","reason":"` + reason + `"}`))
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	at, _ := url.Parse(srv.URL)
 	return at
@@ -513,7 +527,23 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 				r.SetURL(to)
 				r.Out.Host = r.In.Host
 			}}, []byte("a public log's receipt"))
-		}, home + " brings CYFR to a browser, and the CYFR app cannot sign in there. Your proxy must pass X-Forwarded-Proto, as the site above does."},
+		}, "Your proxy brings " + home + " to CYFR and does not say by which scheme, so CYFR answers nobody there. It must pass X-Forwarded-Proto, as the site above does.\n"},
+		{"it writes where it goes to as the host", func(t *testing.T) {
+			to := cyfrBehind(t)
+			personsProxy(t, &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+				r.SetURL(to)
+				r.SetXForwarded()
+			}}, []byte("a public log's receipt"))
+		}, "Your proxy brings " + home + " to CYFR and writes its own way there as the Host, so CYFR answers nobody it brings. It must pass the Host that a browser asked for, as the site above does: nginx needs `proxy_set_header Host $http_host`.\n"},
+		{"it says another scheme", func(t *testing.T) {
+			next := forwards(cyfrBehind(t)).(*httputil.ReverseProxy)
+			says := next.Rewrite
+			next.Rewrite = func(r *httputil.ProxyRequest) {
+				says(r)
+				r.Out.Header.Set("X-Forwarded-Proto", "http")
+			}
+			personsProxy(t, next, []byte("a public log's receipt"))
+		}, home + " brings CYFR's sign-in page, and the live connection its pages need does not come through ("},
 		{"it loses the port", func(t *testing.T) {
 			to := cyfrBehind(t)
 			personsProxy(t, &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
