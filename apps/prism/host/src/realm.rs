@@ -121,6 +121,9 @@ pub enum Act {
     Visit(Home),
     /// Opens `links::GUIDE` there, and nothing a page said.
     Guide,
+    /// Opens the list of whose everything in the package is, as the system
+    /// opens a text.
+    Licences,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
     /// Opens a provider's page, and says so by `Homes::replied`. Its return is
@@ -2462,6 +2465,7 @@ impl Homes {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
             Entry::SignOut => self.sign_out(now),
+            Entry::Licences => vec![Act::Licences],
             Entry::Security => {
                 let mut acts = Vec::new();
                 if let Some(home) = self.shown().cloned() {

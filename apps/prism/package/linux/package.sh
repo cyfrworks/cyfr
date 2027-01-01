@@ -4,10 +4,11 @@
 #
 # Makes the two packages a person installs CYFR from on Linux, of the program
 # that `tauri.sh build --no-bundle` compiled for this machine's processor:
-#   apps/prism/package/linux/package.sh PROGRAM DIAL DEB RPM
+#   apps/prism/package/linux/package.sh PROGRAM DIAL LICENCES DEB RPM
 #
 # DIAL is the folder that ../dial.py filled. Its cyfr-dial lies beside the app's
-# own program, where the app looks for it and root alone may change it.
+# own program, where the app looks for it and root alone may change it. LICENCES
+# is the list that ../licences.py wrote, which the app opens from its menu.
 #
 # The systems' own tools make them, and not Tauri's bundler: into every package
 # it lays a library, compiled elsewhere, for a scheme that this app has off.
@@ -19,8 +20,9 @@
 # in the versions that are there. It compiles nothing.
 set -euo pipefail
 
-[ "$#" -eq 4 ] || { echo "usage: $0 PROGRAM DIAL DEB RPM" >&2; exit 64; }
-program=$(realpath "$1") dial=$(realpath "$2")/cyfr-dial-$(uname -m)-unknown-linux-gnu deb=$(realpath -m "$3") rpm=$(realpath -m "$4")
+[ "$#" -eq 5 ] || { echo "usage: $0 PROGRAM DIAL LICENCES DEB RPM" >&2; exit 64; }
+program=$(realpath "$1") dial=$(realpath "$2")/cyfr-dial-$(uname -m)-unknown-linux-gnu licences=$(realpath "$3")
+deb=$(realpath -m "$4") rpm=$(realpath -m "$5")
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 prism=$(cd "$here/../.." && pwd)
 version=$("$prism/../../scripts/release/version.sh")
@@ -45,7 +47,9 @@ mkdir -p "$(dirname "$deb")" "$(dirname "$rpm")"
 tree=$work/tree
 install -D -m 755 "$program" "$tree/usr/bin/prism"
 install -D -m 755 "$dial" "$tree/usr/bin/cyfr-dial"
-install -D -m 644 "$dial.licences.txt" "$tree/usr/share/doc/cyfr/cyfr-dial.licences.txt"
+# Not where a system keeps what it has to read of a package: one that leaves that
+# out would leave the app's own menu with nothing to open.
+install -D -m 644 "$licences" "$tree/usr/share/cyfr/licences.txt"
 install -D -m 644 "$here/run.cyfr.app.desktop" "$tree/usr/share/applications/run.cyfr.app.desktop"
 jq -r '"MimeType=" + (.plugins["deep-link"].desktop.schemes | map("x-scheme-handler/" + . + ";") | add)' \
   "$here/../links.json" >>"$tree/usr/share/applications/run.cyfr.app.desktop"

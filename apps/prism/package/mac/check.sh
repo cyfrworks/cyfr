@@ -10,7 +10,7 @@
 # held to the hardened runtime, is given no entitlement, and runs on the oldest
 # macOS that tauri.conf.json names; and none names a path of the machine it was
 # compiled on. They are the app's own and cyfr-dial beside it, which starts and
-# refuses what is no link, and whose licences are there. The app has this tree's version, trusts the key that
+# refuses what is no link. The list of everything of others in it is there. The app has this tree's version, trusts the key that
 # scripts/release/app.py says for its updates, and opens. IMAGE.app.tar.gz
 # beside the image, which is what an update is, holds that very app.
 #
@@ -89,7 +89,9 @@ while IFS= read -r -d '' file; do
 done < <(find "$app" -type f -print0)
 held=$(printf '%s\n' ${programs[@]+"${programs[@]}"} | sort | paste -sd ' ' -)
 [ "$held" = "Contents/MacOS/cyfr-dial Contents/MacOS/prism" ] || refuse "the app holds these programs: $held"
-[ -s "$app/Contents/Resources/cyfr-dial.licences.txt" ] || refuse "the licences of cyfr-dial are not there"
+for of in 'three ' 'tauri ' "Rust's standard library " 'tailscale.com '; do
+  grep -q "^$of.*: " "$app/Contents/Resources/licences.txt" || refuse "its licences do not name $of"
+done
 # It reads a line, and goes nowhere by this one.
 ended=0
 says=$(echo '{}' | "$app/Contents/MacOS/cyfr-dial" 2>"$work/installed/said") || ended=$?

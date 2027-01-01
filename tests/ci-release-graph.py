@@ -836,17 +836,18 @@ DESKTOP_JOBS = {
 # Each of the others: what it needs, whose systems it is made for, and what in
 # its steps has to be so, once and without a condition.
 FOR_WINDOWS, FOR_LINUX = "${{ fromJSON(needs.web.outputs.windows) }}", "${{ fromJSON(needs.web.outputs.linux) }}"
+LISTED = "python3 -I apps/prism/package/licences.py licences.txt web/prism/licences.json dial"
 OTHERS = {
     "web": ([], None, None, ["python3 -I scripts/release/app.py systems | tee -a \"$GITHUB_OUTPUT\""]),
     "dial": ([], None, None, ['python3 -I apps/prism/package/dial.py dial "$KIND"']),
-    "mac-compile": (["web", "dial"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build"]),
-    "windows-compile": (["web", "dial"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build"]),
+    "mac-compile": (["web", "dial"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build", LISTED]),
+    "windows-compile": (["web", "dial"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build", LISTED]),
     "windows-sign": (["web", "dial", "windows-compile"], None, FOR_WINDOWS, [
         "sha256sum -c", 'if ($env:FOR_RELEASE -eq "true") { "signer=nobody", "signing=nobody" >> $env:GITHUB_OUTPUT; exit 0 }',
         # Apart from the step that uses it, where nothing would see it fail.
         'name=$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")\n']),
     "windows-check": (["web", "windows-sign"], None, FOR_WINDOWS, ['"$here/check.ps1" package/*.exe "$SIGNER"']),
-    "linux-compile": (["web"], "needs.web.outputs.linux != '[]'", FOR_LINUX, ["tauri.sh build"]),
+    "linux-compile": (["web", "dial"], "needs.web.outputs.linux != '[]'", FOR_LINUX, ["tauri.sh build", LISTED]),
     "linux-package": (["web", "dial", "linux-compile"], None, FOR_LINUX, ["sha256sum -c", "linux/package.sh"]),
     "linux-check": (["web", "linux-package"], None, FOR_LINUX, ["linux/check.sh"]),
 }
@@ -3193,6 +3194,7 @@ DESKTOP_MUTANTS = [
     ("the systems not asked for", desktop_step("web", "app.py systems", lambda s, steps: steps.remove(s))),
     # What it is made by.
     ("a cache", desktop_step("mac-compile", "tauri.sh", lambda _, steps: steps.insert(1, {"name": "x", "uses": "actions/cache@" + "0" * 40}))),
+    ("a package that lists nothing of others", desktop_step("linux-compile", "licences.py", lambda s, steps: steps.remove(s))),
     ("Go's cache", desktop_step("dial", "setup-go", lambda s, _: s["with"].pop("cache"))),
     ("npm's cache", desktop_step("mac-compile", "setup-node", lambda s, _: s["with"].pop("package-manager-cache"))),
     ("an action by its tag", desktop_step("linux-package", "download-artifact", lambda s, _: s.update(uses="actions/download-artifact@v8"))),

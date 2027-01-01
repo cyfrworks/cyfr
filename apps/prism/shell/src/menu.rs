@@ -38,19 +38,21 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         let (label, live) = (entry.label(aside), entry.is_live(aside));
         MenuItem::with_id(app, entry.id(), label, live, None::<&str>)
     };
-    let [security, homes, cards, sign_out] = [
+    let [security, homes, cards, sign_out, licences] = [
         made(Entry::Security)?,
         made(Entry::Homes)?,
         made(Entry::Cards)?,
         made(Entry::SignOut)?,
+        made(Entry::Licences)?,
     ];
     let (above, below) = (
         PredefinedMenuItem::separator(app)?,
         PredefinedMenuItem::separator(app)?,
     );
     let quit = MenuItem::with_id(app, QUIT, "Quit CYFR", true, Some("CmdOrCtrl+Q"))?;
-    let own: [&dyn IsMenuItem<Wry>; 7] =
-        [&security, &homes, &cards, &above, &sign_out, &below, &quit];
+    let own: [&dyn IsMenuItem<Wry>; 8] = [
+        &security, &homes, &cards, &above, &sign_out, &below, &licences, &quit,
+    ];
     let menu = Menu::with_items(app, &[&Submenu::with_items(app, "CYFR", true, &own)?])?;
     #[cfg(target_os = "macos")]
     menu.append(&Submenu::with_items(
