@@ -84,18 +84,14 @@ static IS_CLOSED: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "linux")]
 static IN_MENU: AtomicBool = AtomicBool::new(false);
 
-/// The menu at the name comes up, or it is gone.
+/// The menu at the name comes up, or it is gone: its person is back at the
+/// application then, or went to another program past it.
 #[cfg(target_os = "linux")]
-pub(crate) fn has_menu(is_open: bool) {
+pub(crate) fn has_menu(app: &AppHandle, is_open: bool) {
     IN_MENU.store(is_open, Ordering::Release);
-}
-
-/// The menu at the name is gone, and nothing was chosen of it: its person is
-/// back at the application, or went to another program past it.
-#[cfg(target_os = "linux")]
-pub(crate) fn left_menu(app: &AppHandle) {
-    has_menu(false);
-    looks(app);
+    if !is_open {
+        turns::decides(app);
+    }
 }
 
 fn is_in_menu() -> bool {
@@ -355,14 +351,8 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
         if label == MAIN {
             presses::takes();
         }
-        looks(app);
+        turns::decides(app);
     }
-}
-
-/// Has it found where the keyboard went, once a window had it no more: after whatever
-/// the windows have to say now, as that is asked from another thread.
-fn looks(app: &AppHandle) {
-    turns::later(app, Instant::now(), |_| ());
 }
 
 /// Whether a window has the front as it is shown, whatever it asks for: on Wayland
@@ -1290,7 +1280,7 @@ pub fn arrange(turn: &Turn<'_>) {
     }
     let Some(main) = main else {
         #[cfg(target_os = "linux")]
-        crate::menu::at::goes();
+        crate::menu::at::goes(app);
         return;
     };
     // The taskbar passes over a window that takes nothing, and leaves the keyboard

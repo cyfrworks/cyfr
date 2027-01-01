@@ -76,7 +76,9 @@ enum Does {
     },
     /// The window of this label that was the nth says so.
     Told((&'static str, usize), bool),
-    Looks,
+    /// The windows had their word of who has the keyboard.
+    Decides,
+    Passes,
 }
 
 /// Why the host has a window of its own.
@@ -199,7 +201,8 @@ impl World {
 
     fn comes(&mut self, does: Does) {
         let is_here = self.front.is_some() || self.is_awaited;
-        self.line.comes((is_here, does));
+        let is_word = matches!(does, Does::Told(..) | Does::Decides);
+        self.line.comes(is_word, (is_here, does));
     }
 
     // ── the desktop ─────────────────────────────────────────────
@@ -234,7 +237,6 @@ impl World {
         if let Some(from) = std::mem::replace(&mut self.front, to) {
             self.is_awaited = false;
             self.tells(from, false);
-            self.comes(Does::Looks);
         }
         if let Some(to) = to {
             self.tells(to, true);
@@ -418,9 +420,12 @@ impl World {
         }
     }
 
-    fn finds(&mut self, is_left: bool) {
-        let was = self.keyboard;
-        self.keyboard = was.found(|label| self.place(label), is_left, self.now);
+    fn settles_who(&mut self) {
+        self.finds(self.keyboard.found(|label| self.place(label), self.now));
+    }
+
+    fn finds(&mut self, is: Keyboard) {
+        let was = std::mem::replace(&mut self.keyboard, is);
         if self.keyboard == Keyboard::Elsewhere && was != Keyboard::Elsewhere {
             self.went();
         }
@@ -501,7 +506,8 @@ impl World {
 
     fn does(&mut self, does: Does) {
         match does {
-            Does::Looks => {}
+            Does::Passes => {}
+            Does::Decides => self.finds(self.keyboard.decided(|label| self.place(label))),
             Does::Pressed => {
                 self.were_at_one = self.keyboard.is_at_one();
                 self.keyboard = self.keyboard.pressed(self.now);
@@ -510,8 +516,10 @@ impl World {
                 if self.of(label).is_none_or(|it| it.nth != nth) {
                     return;
                 }
-                let came = self.keyboard;
-                self.keyboard = came.told(label, has);
+                self.keyboard = self.keyboard.told(label, has);
+                if !has {
+                    self.comes(Does::Decides);
+                }
                 // Whoever is at CYFR reads there how many wait.
                 self.unheard &= !has;
                 if has {
@@ -594,11 +602,15 @@ impl World {
 
     /// All that waits is done.
     fn goes_on(&mut self) {
-        while let Some((were_here, next)) = self.line.begins() {
+        loop {
+            self.settles_who();
+            let is_open = self.keyboard.is_open(|label| self.place(label));
+            let Some((were_here, next)) = self.line.begins(is_open) else {
+                break;
+            };
             self.were_here = were_here;
-            self.finds(!matches!(next, Does::Told(..)));
             self.does(next);
-            self.finds(false);
+            self.settles_who();
             self.sees();
             self.line.ends();
         }
@@ -608,9 +620,13 @@ impl World {
     /// called.
     fn settles(&mut self) {
         self.goes_on();
+        assert!(
+            self.line.is_done(),
+            "something waits for a word that never comes"
+        );
         self.is_read = self.page.is_some();
         self.now += Duration::from_secs(5);
-        self.comes(Does::Looks);
+        self.comes(Does::Passes);
         self.goes_on();
     }
 
