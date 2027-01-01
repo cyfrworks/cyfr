@@ -21,7 +21,7 @@ use tauri::menu::Submenu;
 use tauri::{AppHandle, Manager as _, Wry};
 
 use super::{UNDER_THE_NAME, chose, pressed_for};
-use crate::presses::Press;
+use crate::presses::{self, Press};
 use crate::windows;
 
 thread_local! {
@@ -92,6 +92,11 @@ fn shows(app: &AppHandle, offers: Vec<Offer>, press: &Press) -> Option<()> {
                 chose(&its, None);
             }
         });
+    });
+    // It has the keyboard, and with it the end of the press that it came for.
+    menu.connect_event(|_, event| {
+        presses::goes_down(event);
+        gtk::glib::Propagation::Proceed
     });
     let place = gdk::Rectangle::new(left, above, 0, 0);
     let corner = gdk::Gravity::NorthWest;

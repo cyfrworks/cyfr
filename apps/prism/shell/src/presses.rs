@@ -28,7 +28,7 @@ thread_local! {
     static LAST: Cell<Option<(Instant, Press)>> = const { Cell::new(None) };
 }
 
-/// The person pressed. A key that is held down says so again and again.
+/// The person pressed.
 fn is_one(press: Press) {
     #[cfg(not(target_os = "linux"))]
     if CLOSED.get().is_some_and(|at| at.elapsed() < CLOSING) {
@@ -53,6 +53,29 @@ thread_local! {
 pub(crate) fn closed_a_menu() {
     LAST.take();
     CLOSED.set(Some(Instant::now()));
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    /// The key that went down last, by its place, until it comes up. One that is
+    /// held says again and again that it goes down, and is one press.
+    static DOWN: Cell<Option<u16>> = const { Cell::new(None) };
+}
+
+/// Whether `event` is of a key that goes down and was up before. Whatever has the
+/// keyboard is told of each, and says so here.
+#[cfg(target_os = "linux")]
+pub(crate) fn goes_down(event: &gtk::gdk::Event) -> bool {
+    use gtk::gdk::EventType;
+    let place = event.keycode();
+    match event.event_type() {
+        EventType::KeyPress => DOWN.replace(place) != place,
+        EventType::KeyRelease if DOWN.get() == place => {
+            DOWN.take();
+            false
+        }
+        _ => false,
+    }
 }
 
 /// What the person pressed a moment ago, where nothing came for it yet. What
@@ -80,15 +103,17 @@ pub(crate) fn sees(window: &tauri::WebviewWindow) -> tauri::Result<()> {
         // time it had.
         let newest = Cell::new(None::<u32>);
         webview.inner().connect_event(move |_, event| {
+            let at = event.time();
+            let is_new = |before: u32| at.wrapping_sub(before).cast_signed() > 0;
+            if !newest.get().is_none_or(is_new) {
+                return Propagation::Proceed;
+            }
             let presses = match event.event_type() {
                 EventType::ButtonPress => event.button() == Some(1),
                 EventType::TouchBegin => true,
-                EventType::KeyPress => PRESSING.iter().any(|it| event.keyval() == Some(**it)),
-                _ => false,
+                _ => goes_down(event) && PRESSING.iter().any(|it| event.keyval() == Some(**it)),
             };
-            let at = event.time();
-            let is_new = |before: u32| at.wrapping_sub(before).cast_signed() > 0;
-            if presses && newest.get().is_none_or(is_new) {
+            if presses {
                 newest.set(Some(at));
                 is_one(event.clone());
             }

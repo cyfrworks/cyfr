@@ -358,26 +358,63 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
         sleep(NEVER);
         assert_eq!(since(&before), [""; 0], "{after}");
     };
+    let opens = || until("the menu", || !since(&before).is_empty());
+    // A person who has seen it closes it by a press beside it, which is for no
+    // other.
+    let closes = || {
+        sleep(NEVER / 2);
+        press(app, MAIN);
+        until("the menu is gone", || since(&before).is_empty());
+    };
     asks_for_the_menu(app);
     none_comes("nobody pressed");
     hand(&["key", "a"]);
     none_comes("the key was no press");
-    for by_key in [true, false] {
+    // Once more by the same key, which is let go while the menu is open.
+    for by_key in [true, true, false] {
         if by_key {
-            hand(&["key", "enter"]);
+            hand(&["down", "enter"]);
+            opens();
+            hand(&["up", "enter"]);
         } else {
             press(app, MAIN);
+            opens();
         }
-        until("the menu", || !since(&before).is_empty());
-        // A person who has seen it closes it by a press beside it, which is for
-        // no other.
-        sleep(NEVER / 2);
-        press(app, MAIN);
-        until("the menu is gone", || since(&before).is_empty());
+        closes();
         none_comes("it had come for that press");
     }
+    hand(&["down", "enter"]);
+    opens();
+    closes();
+    // One that is going away still takes the keys.
+    sleep(NEVER / 2);
+    hand(&["again", "enter"]);
+    none_comes("the key was held down since");
+    hand(&["up", "enter"]);
     types_elsewhere(app, |_| ());
-    none_comes("its person is at another program");
+    none_comes("its person was at another program");
+    // Its window is made behind another program's, and its page is given the
+    // keyboard: Windows takes it for the active one, and tells it what is typed in
+    // the other. It comes before its person a moment after they pressed there.
+    let mut before = BTreeSet::new();
+    types_elsewhere(app, |app| {
+        close(app, MAIN);
+        makes(app, MAIN, false);
+        there(app, |app| {
+            let main = app.get_webview_window(MAIN).expect("it is open");
+            main.as_ref()
+                .set_focus()
+                .expect("its page has the keyboard");
+        });
+        before = on_screen(id());
+        asks_for_the_menu(app);
+    });
+    there(app, |app| {
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        main.set_focus().expect("it comes to the front");
+    });
+    sleep(NEVER);
+    assert_eq!(since(&before), [""; 0], "the press was another program's");
 }
 
 /// They press, go to another program, and are back by no press in the window,
@@ -401,7 +438,7 @@ fn no_menu_for_who_left(app: &AppHandle) {
 
 /// The person goes to another program and types there, once this one `does`
 /// something. What they type comes to that one.
-fn types_elsewhere(app: &AppHandle, does: fn(&AppHandle)) {
+fn types_elsewhere(app: &AppHandle, does: impl FnOnce(&AppHandle)) {
     let mut another = Command::new(std::env::current_exe().expect("this program"))
         .env(TRY, ANOTHER)
         .stdout(Stdio::piped())
@@ -412,7 +449,7 @@ fn types_elsewhere(app: &AppHandle, does: fn(&AppHandle)) {
     assert_eq!(said.expect("it says so").expect("it can be read"), ANOTHER);
     press(app, MAIN);
     does(app);
-    hand(&["key", "a"]);
+    hand(&["key", "enter"]);
     assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
 }
 
@@ -873,10 +910,15 @@ fn there<T: Send + 'static>(
 /// it hears. The application is before its person, as they start it: else what
 /// is on the screen already may lie over it and take the press.
 fn open(app: &AppHandle, label: &'static str) {
+    makes(app, label, label == MAIN);
+}
+
+/// The same, where whether it comes before its person is said.
+fn makes(app: &AppHandle, label: &'static str, comes: bool) {
     there(app, move |app| {
         windows::make(app, label, u64::from(id()), Made).expect("it is made");
         windows::arrange(app);
-        if let Some(main) = app.get_webview_window(label).filter(|_| label == MAIN) {
+        if let Some(main) = app.get_webview_window(label).filter(|_| comes) {
             main.set_focus().expect("it comes to the front");
         }
     });
