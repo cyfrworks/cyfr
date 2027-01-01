@@ -16,12 +16,12 @@ use opus::ops::{
     FeedDelete, FeedInspect, FeedList, FeedPause, FeedResume, FeedSet, FeedValues, FileAccept,
     FileDecline, FileDelete, FileList, FileLook, FileMove, FileOffer, FileOffers, FileRead,
     FileWithdraw, FileWrite, ProgramCreate, ProgramDelete, ProgramEmpty, ProgramErrors,
-    ProgramFolder, ProgramInspect, ProgramInstall, ProgramList, ProgramOutput, ProgramRefusals,
-    ProgramSession, ProgramUpdate, RunEvents, RunGet, RunList, RunStart, RunStop, RunsChanges,
-    ScheduleDelete, ScheduleInspect, ScheduleList, SchedulePause, ScheduleResume,
-    ScheduleRunsChanges, ScheduleSet, SchedulesChanges, ToolserverCall, ToolserverCheck,
-    ToolserverCreate, ToolserverDelete, ToolserverInspect, ToolserverList, ToolserverUpdate,
-    UsageRead, WebhookCreate, WebhookDelete, WebhookList,
+    ProgramFolder, ProgramInspect, ProgramInstall, ProgramList, ProgramModels, ProgramOutput,
+    ProgramRefusals, ProgramSession, ProgramStatus, ProgramUpdate, RunEvents, RunGet, RunList,
+    RunStart, RunStop, RunsChanges, ScheduleDelete, ScheduleInspect, ScheduleList, SchedulePause,
+    ScheduleResume, ScheduleRunsChanges, ScheduleSet, SchedulesChanges, ToolserverCall,
+    ToolserverCheck, ToolserverCreate, ToolserverDelete, ToolserverInspect, ToolserverList,
+    ToolserverUpdate, UsageRead, WebhookCreate, WebhookDelete, WebhookList,
 };
 use prima::dest::{Destination, Scheme};
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
@@ -318,8 +318,10 @@ async fn every_example_of_the_eleven_families_is_met_as_it_says_by_every_caller(
     homes.operation::<ProgramInspect>().await;
     homes.operation::<ProgramInstall>().await;
     homes.operation::<ProgramList>().await;
+    homes.operation::<ProgramModels>().await;
     homes.operation::<ProgramRefusals>().await;
     homes.operation::<ProgramSession>().await;
+    homes.operation::<ProgramStatus>().await;
     homes.operation::<ProgramUpdate>().await;
     homes.operation::<RunGet>().await;
     homes.operation::<RunList>().await;
@@ -509,8 +511,10 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
             "program.folder",
             "program.inspect",
             "program.install",
+            "program.models",
             "program.refusals",
             "program.session",
+            "program.status",
             "program.update",
             "schedule.inspect",
             "toolserver.check",
@@ -543,7 +547,9 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
             "feed.resume",
             "feed.set",
             "program.install",
+            "program.models",
             "program.session",
+            "program.status",
             "run.start",
             "schedule.resume",
             "schedule.set",

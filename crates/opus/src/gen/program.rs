@@ -975,6 +975,8 @@ pub mod program {
     pub enum ProgramStatusStatusIs {
         #[serde(rename = "missing")]
         Missing,
+        #[serde(rename = "installing")]
+        Installing,
         #[serde(rename = "blocked")]
         Blocked,
         #[serde(rename = "outdated")]

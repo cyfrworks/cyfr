@@ -666,6 +666,14 @@ impl Held {
         self.known().live.values().cloned().collect()
     }
 
+    /// Whether the program `server` is being installed, or brought up to date. An
+    /// opening of the home that is over left nothing that goes on.
+    pub(super) fn installs(&self, server: &str) -> bool {
+        let known = self.known();
+        let is_it = |live: &Arc<Live>| live.server == server && live.apart && live.over().is_none();
+        known.live.values().any(is_it)
+    }
+
     /// The session that goes on of the program `server` under `key`.
     pub(super) fn of_key(&self, server: &str, key: &str) -> Option<Arc<Live>> {
         let known = self.known();

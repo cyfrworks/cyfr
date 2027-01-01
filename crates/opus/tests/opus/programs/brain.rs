@@ -104,12 +104,12 @@ pub(super) async fn over(brain: &mut Brain) -> (String, BrainLeft) {
 }
 
 impl Home {
-    async fn with_brain() -> (Self, FakeBrain) {
+    pub(super) async fn with_brain() -> (Self, FakeBrain) {
         Self::thinking(|_| None).await
     }
 
     /// One whose program answers what it is told as `script` says.
-    async fn thinking(
+    pub(super) async fn thinking(
         script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
     ) -> (Self, FakeBrain) {
         let home = Self::open().await;
@@ -1262,7 +1262,7 @@ async fn an_update_ends_what_rests_of_the_program() {
 }
 
 impl Home {
-    async fn installs(&self, program: &str, seen: u64) -> Result<Value, GateRejection> {
+    pub(super) async fn installs(&self, program: &str, seen: u64) -> Result<Value, GateRejection> {
         let (first, again) = (self.opus.clone(), self.opus.clone());
         let answered = self.sanctum.gate().answer::<ProgramInstall>(
             &self.who,

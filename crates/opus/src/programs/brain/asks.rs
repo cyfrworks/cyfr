@@ -42,7 +42,7 @@ use crate::ops::{
 use crate::programs::held::{Holds, lock};
 use crate::programs::output::Line;
 use crate::programs::rows::{self, Session as Row};
-use crate::programs::sessions::{Does, Enter, Wants};
+use crate::programs::sessions::{BEING_INSTALLED, Does, Enter, Wants};
 use crate::programs::{NOT_KNOWN, ProgramUser, Programs};
 
 /// How long a program may take to start and to answer, beyond what its
@@ -183,7 +183,26 @@ impl Programs<'_> {
     ) -> Result<ProgramStatusAnswer, Refusal> {
         let op = Arc::new(op);
         let program = op.args().program.clone();
-        let (answer, revision) = self.stands(&ProgramUser::of_call(&op), &program).await?;
+        let by = ProgramUser::of_call(&op);
+        let now = self.opus.thinks(&program, &by.enter).await?;
+        let installs = || self.opus.held.installs(&now.server);
+        let asked = match installs() {
+            true => None,
+            false => Some(self.stands(&by, &program).await),
+        };
+        // Whoever asked just before that began heard of what is no more.
+        let Some(asked) = asked.filter(|_| !installs()) else {
+            return Ok(ProgramStatusAnswer::Status {
+                program,
+                revision: now.revision,
+                is: ProgramStatusStatusIs::Installing,
+                version: None,
+                account: None,
+                installs: false,
+                updates: false,
+            });
+        };
+        let (answer, revision) = asked?;
         let status = match answer {
             BrainAnswer::Answered(status) => status,
             BrainAnswer::Refused(refused) => {
@@ -227,7 +246,12 @@ impl Programs<'_> {
     ) -> Result<ProgramModelsAnswer, Refusal> {
         let op = Arc::new(op);
         let program = op.args().program.clone();
-        let listed = match self.models(&ProgramUser::of_call(&op), &program).await? {
+        let by = ProgramUser::of_call(&op);
+        let now = self.opus.thinks(&program, &by.enter).await?;
+        if self.opus.held.installs(&now.server) {
+            return Err(BEING_INSTALLED);
+        }
+        let listed = match self.models(&by, &program).await? {
             BrainAnswer::Answered(listed) => listed,
             BrainAnswer::Refused(refused) => {
                 return Ok(ProgramModelsAnswer::Unanswered(unanswered(

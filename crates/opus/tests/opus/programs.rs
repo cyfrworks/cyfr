@@ -4,6 +4,8 @@
 //! The programs a person runs, in a home whose Locus is a service that hears
 //! it as the real one does. Each test plays the program.
 
+#[path = "programs/asked.rs"]
+mod asked;
 #[path = "programs/brain.rs"]
 mod brain;
 #[path = "programs/chats.rs"]
