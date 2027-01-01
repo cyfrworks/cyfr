@@ -460,7 +460,7 @@ impl Homes {
 
     fn signed_out(&mut self, done: Vec<signin::Act>, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
-        self.leaving = None;
+        let asked = self.leaving.take().and_then(|it| it.page());
         self.keys.follow(&self.sign_in);
         for home in self.origins() {
             self.leave_home(&home, now, &mut acts);
@@ -478,8 +478,9 @@ impl Homes {
             self.keeps(Kept::leave_account, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
-        // Nobody is signed in whose homes a list would be of.
-        if let Some(page) = self.switcher_page() {
+        // Nobody is signed in whose homes a list would be of, or who would lose
+        // what they wrote.
+        for page in self.switcher_page().into_iter().chain(asked) {
             self.close_page(page, FormEnd::Closed, now, &mut acts);
         }
         // They are called once for all of it, and for that.
