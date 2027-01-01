@@ -158,6 +158,30 @@ pub fn proof(computer: &Computer) {
     assert_eq!(holder.destroy_device(), Err(HolderError::Absent));
     assert!(!computer.has_a_record());
 
+    step("one that is let go while the keyring is locked is deleted once that is open");
+    holder.create_pending(&attempt()).unwrap();
+    holder.adopt().unwrap();
+    holder.create_pending(&attempt()).unwrap();
+    let another = "secret-tool store --label another application run.cyfr.app key another";
+    sh(&format!("printf another | {another}"));
+    computer.locks_the_keyring();
+    app.is(DeviceState::KeyLocked);
+    holder.disown_device();
+    assert_eq!(holder.destroy_pending(), Err(HolderError::Locked));
+    assert_eq!(holder.key(), None);
+    holder.clears();
+    holder.asks_to_open();
+    computer.answers(Window::KEYRING, PASSWORD);
+    app.is(DeviceState::Unlocked);
+    assert_eq!(computer.kept(), 3);
+    computer.starts().platform.holder.clears();
+    assert_eq!(
+        computer.kept(),
+        1,
+        "one that no file names is not the app's to delete"
+    );
+    sh("secret-tool clear application run.cyfr.app");
+
     step("where there is no keyring yet, its window makes the first");
     // The next one is started as soon as this one is gone.
     sh("rm ~/.local/share/keyrings/*; systemctl --user stop keyring");

@@ -5,8 +5,8 @@
 
 use prima::device::login::Unnamed;
 use prima::device::shown_code;
-use prima::identity::Identifier;
 use prima::identity::grammar::Address;
+use prima::identity::{Entry, Identifier};
 
 use super::*;
 use crate::by_link::Unled;
@@ -20,7 +20,7 @@ use crate::testkit::{Lets, note_of, peer};
 pub(super) const CAROL: &str = "https://carol.example";
 
 /// The link by which the account's pages hand back `entry`.
-fn link_of(attempt: AttemptId, account: &Identifier, entry: &prima::identity::Entry) -> String {
+fn link_of(attempt: AttemptId, account: &Identifier, entry: &Entry) -> String {
     let signed = prima::json::object([
         ("account", account.to_string().as_str().into()),
         ("entry", entry.to_json()),
@@ -119,7 +119,17 @@ impl App {
 
     /// The person begins on the page by `act`, and signs in to the account of
     /// `log` in their browser, whose passkey signs for the key that is offered.
-    fn signs_in(&mut self, act: &str, log: &mut FakeLog, handle: &str) {
+    pub(super) fn signs_in(&mut self, act: &str, log: &mut FakeLog, handle: &str) {
+        let entry = self.sends_its_key(act, log);
+        assert!(!self.homes.is_signed_in());
+        log.takes(entry);
+        self.reads(log, handle);
+        assert!(self.homes.is_signed_in());
+    }
+
+    /// The same until the entry for that key is sent to the account, which does
+    /// not list it yet.
+    pub(super) fn sends_its_key(&mut self, act: &str, log: &mut FakeLog) -> Entry {
         log.passkey();
         self.submits(&json!({"page": "sign_in", "act": {act: {}}}));
         let id = self.homes.sign_in.attempt().unwrap();
@@ -133,21 +143,28 @@ impl App {
         let (account, now) = (log.account(), self.now());
         let link = link_of(id, &account, &entry);
         assert!(self.homes.awaits(&link, now));
-        let mut acts = self.homes.returned(&link, now);
-        let read = |log: &FakeLog| Directory::Answered {
+        let acts = self.homes.returned(&link, now);
+        self.done(acts);
+        // The app is what writes it, and nothing did before.
+        assert_eq!(self.reads(log, "alice"), [(account, entry.clone())]);
+        entry
+    }
+
+    /// The directory answers with `log`. Says what the app sends for that, and to
+    /// whose account.
+    fn reads(&mut self, log: &FakeLog, handle: &str) -> Vec<(Identifier, Entry)> {
+        let directory = Directory::Answered {
             log: log.values(),
             handle: Called::Held(handle.to_owned()),
         };
-        acts.extend(self.homes.account_read(&account, &read(log), now));
-        // The app is what writes it, and nothing did before.
-        let is_sent =
-            |act: &Act| matches!(act, Act::Append(to, it) if *to == account && **it == entry);
-        assert!(acts.iter().any(is_sent), "the app sends it");
-        assert!(!self.homes.is_signed_in());
-        log.takes(entry);
-        acts.extend(self.homes.account_read(&account, &read(log), now));
+        let acts = (self.homes).account_read(&log.account(), &directory, self.now());
+        let sent = acts.iter().filter_map(|act| match act {
+            Act::Append(to, entry) => Some((*to, (**entry).clone())),
+            _ => None,
+        });
+        let sent = sent.collect();
         self.done(acts);
-        assert!(self.homes.is_signed_in());
+        sent
     }
 
     /// Carol's home is found again by a new key of the device's: it says
@@ -1138,26 +1155,6 @@ fn a_key_is_tried_once_the_device_is_unlocked() {
 }
 
 #[test]
-fn a_device_that_its_account_lists_no_more_keeps_nothing() {
-    let mut app = App::asks_to_add(Lets::In);
-    app.homes.kept.account = app.homes.sign_in.account().cloned();
-    app.adds(CAROL);
-    let log = FakeLog::new(1);
-    let read = Directory::Answered {
-        log: log.values(),
-        handle: Called::Held("alice".to_owned()),
-    };
-    let mut acts = Vec::new();
-    let now = app.now();
-    app.homes.check_account(now, &mut acts);
-    acts.extend(app.homes.account_read(&log.account(), &read, now));
-    app.done(acts);
-    assert_eq!(app.shown["page"]["page"], "sign_in");
-    assert_eq!(app.keeps(), []);
-    assert_eq!(app.kept.unwrap().account, None);
-}
-
-#[test]
 fn a_home_is_renamed_and_removed_from_the_list() {
     let mut app = App::asks_to_add(Lets::Wait);
     app.adds(CAROL);
@@ -1384,7 +1381,7 @@ fn no_home_is_told_of_another() {
 pub(super) const LINK: &str =
     "cyfr://link/1/4000/tcAbc/4cYxIsPrNWbu9FMUcDIval1FNltOfla7XQgPuc01Uys";
 /// Where it leads, by the word of `cyfr-dial`.
-const LINKED: &str = "http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000";
+pub(super) const LINKED: &str = "http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000";
 
 impl App {
     /// The list is open, and a home stands behind a link.
@@ -1588,6 +1585,7 @@ fn a_home_by_a_link_that_lets_the_device_go_is_told_of_in_its_words() {
     app.is_led(Ok(()));
     assert_eq!(app.goes_on(), LINKED);
     app.is_put_out(&Home::parse(LINKED).unwrap());
+    app.is_answered(&Directory::Unreachable);
     let row = app.row(LINKED);
     let code = shown_code(&app.holder.key().kid());
     let says = json!({"refused": {"says": "This CYFR lets nobody in.", "code": code}});
@@ -1608,6 +1606,7 @@ fn a_home_by_a_link_that_lets_nobody_in_is_said_to_be_one() {
     };
     let acts = app.homes.closed(&home, socket, Some(&why), now);
     app.done(acts);
+    app.is_answered(&Directory::Unreachable);
     assert_eq!(
         (app.came_of(), app.homes.at(&home)),
         ("refused".to_owned(), None)
@@ -1682,6 +1681,7 @@ fn a_relay_that_goes_away_is_told_from_a_home_that_falls_silent() {
         for _ in 0..40 {
             app.pass(1_000);
         }
+        app.is_answered(&Directory::Unreachable);
         let row = app.row_of(LINKED);
         assert!(row["note"].get(says).is_some(), "{says}: {row}");
     }

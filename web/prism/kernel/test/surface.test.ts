@@ -499,6 +499,46 @@ test("an app that has an account says which, and begins with another where its p
   }
 });
 
+test("whoever is asked to sign in again is told what became of their account and when, and what to do where that was somebody else", async () => {
+  const { shows, button, form, answered, labels } = surfaced();
+  const pages = vectors.pages.map(({ page }: Json) => page).filter((page: Json) => page.taken);
+  assert.deepEqual(pages.map(({ taken }: Json) => taken.how), ["replaced", "removed"]);
+  const day = new Date(pages[0].taken.at);
+  const year = day.getFullYear() === new Date().getFullYear() ? "" : ` ${day.getFullYear()}`;
+  const at = `on ${day.getDate()} ${day.toLocaleDateString("en-GB", { month: "long" })}${year} at ${String(day.getHours()).padStart(2, "0")}:${String(day.getMinutes()).padStart(2, "0")}`;
+  const all = "Was that not you? Then somebody else has your account. Tell whoever runs your CYFR to remove you there.";
+  const one = "Was that not you? Then somebody else can open your account. Use your recovery code at cyfr.run and press Replace everything.";
+  for (const [nth, [says, warns]] of ([["Your account’s keys were replaced", all], ["This computer was taken off your account", one]] as const).entries()) {
+    const token = shows({ t: "page", page: pages[nth] }, null);
+    assert.ok(form().textContent.startsWith(`Sign in again${says} ${at}. Sign in again on this computer.${warns}@alice`), form().textContent);
+    // What it had is there still, and goes by its person's word alone.
+    assert.deepEqual(labels(), ["Use another account", "Forget this account", "Close", "Sign in as @alice"]);
+    button("Sign in as @alice").click();
+    await settle();
+    assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { start: {} } }, token }]);
+  }
+});
+
+test("a CYFR that waits for a computer's new key says so, and one that is silent by its link says what that can be and who can help", () => {
+  const { shows, form } = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.homes?.some(({ note }: Json) => note?.unplaced)) as { page: Extract<HostPage, { page: "homes" }> };
+  const newKey = "This computer has a new key. Confirm with your passkey, on this device, to let it in.";
+  const place = "Nothing answered by the private link. That CYFR may not be running, or it doesn’t know this computer. On a computer that already opens that CYFR, open Security and press “Add another computer of yours”. Or ask an administrator there for a link.";
+  const sees = [
+    [`${newKey}Code 7f3a 09c4 e1b2 55d8`, newKey],
+    ["Couldn’t connect. It may not know this computer.Trying again…", `Couldn’t connect. That CYFR may not know this computer.Trying again…Details${place}`],
+  ] as const;
+  for (const [nth, [row, adding]] of sees.entries()) {
+    const home = page.homes[nth] as (typeof page.homes)[number];
+    shows({ t: "page", page: { page: "homes", homes: [home] } }, null);
+    assert.ok(form().textContent.includes(row), form().textContent);
+    assert.equal(form().textContent.includes(`Details${place}`), nth === 1);
+    // So does the page that goes there.
+    shows({ t: "page", page: { page: "homes", homes: [home], adding: { home: home.home, name: home.name, by_link: true, note: home.note } } }, null);
+    assert.ok(form().textContent.includes(adding), form().textContent);
+  }
+});
+
 test("what is typed of a CYFR stays while the page becomes another one, until that CYFR is in the list", () => {
   const { shows, says, form } = surfaced();
   const { page } = vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> };
