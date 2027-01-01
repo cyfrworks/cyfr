@@ -229,7 +229,8 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .cyfr { position: relative; display: flex; flex-direction: column; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
 /* The whole row is the key that opens its CYFR: it looks as the row does, and answers the pointer and the keyboard as a key. */
 .cyfr .opens { display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: 100%; min-height: 0; padding: 14px 56px 14px 15px; border: 0; border-radius: inherit; background: none; font-weight: inherit; text-align: start; white-space: normal; }
-.cyfr button.opens:hover { background: var(--surface-subtle); }
+/* The whole box answers the pointer that is at its key, and no part of it alone. */
+.cyfr:has(> button.opens:hover) { background: var(--surface-subtle); }
 .cyfr .top, .chip { display: flex; align-items: center; gap: 12px; }
 .cyfr .does { flex: none; padding: 6px 15px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-raised); font-size: 0.9rem; font-weight: var(--weight-semibold); white-space: nowrap; }
 .cyfr .now { flex: none; padding: 0 6px; color: var(--ink-muted); font-size: 0.87rem; font-weight: var(--weight-medium); white-space: nowrap; }

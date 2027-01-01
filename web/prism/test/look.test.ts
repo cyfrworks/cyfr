@@ -50,4 +50,6 @@ test("each role of the kernel's look is the application's, value for value", () 
   assert.deepEqual([...own.keys()], ["--behind", "--on-tile"]);
   assert.deepEqual([...rules.matchAll(/#[0-9a-f]{3,8}\b|rgba?\(/g)].map(([found]) => found).filter((found) => ![...own.values()].some((value) => value.includes(found))), []);
   for (const [, name = ""] of rules.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(kernel.has(name) || own.has(name), name);
+  // Aqua is drawn in one file for both, by roles: the kernel has each of them, so that no picture of it is without a colour on a page of the kernel's.
+  for (const [, name = ""] of read("../shared/src/aqua.ts").matchAll(/var\((--[\w-]+)\)/g)) assert.ok(kernel.has(name), name);
 });
