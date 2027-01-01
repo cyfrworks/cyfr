@@ -269,6 +269,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     keepBeside();
     canvas?.resize();
   });
+  // Its title says how it stands and what a press does, so it has a name besides.
+  pin.setAttribute("aria-label", "Keep beside the canvas");
   const toggle = button("Hide messages", () => {
     keepMessages(panes.hasAttribute("data-canvas-wide"));
     canvas?.resize();
@@ -1371,7 +1373,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   const folded = floating(el(
     "details",
     { class: "manage" },
-    el("summary", { class: "icon", title: called }, symbol("dots"), el("span", { class: "unseen" }, called)),
+    el("summary", { class: "icon", title: called }, symbol("dots")),
     el("div", { class: "form-panel", tabindex: "-1" },
       el("label", {}, el("span", {}, "Thread title"), name),
       el("div", { class: "acts" }, rename, putAway),

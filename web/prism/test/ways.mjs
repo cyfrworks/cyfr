@@ -112,7 +112,7 @@ await proof(async (keep) => {
   /** Presses a key of the application's with the keyboard on it, as a press leaves it, and says yes to the host. */
   const opens = async (label) => {
     await page.call(APP, (label) => {
-      const key = [...document.querySelectorAll("button")].find((made) => (made.getAttribute("aria-label") ?? made.textContent) === label);
+      const key = [...document.querySelectorAll("button")].find((made) => (made.getAttribute("aria-label") ?? (made.textContent || made.title)) === label);
       key.focus();
       key.click();
     }, label);
@@ -151,7 +151,7 @@ await proof(async (keep) => {
   assert.deepEqual(await box(), { value: "See my expenses too.", caret: 19, typed: true }, "and so after the window was put away");
   // The host's own question is put away with its Cancel: the same.
   await page.call(APP, () => {
-    const key = document.querySelector('.composer button[aria-label="Attach files"]');
+    const key = document.querySelector('.composer button[title="Attach files"]');
     key.focus();
     key.click();
   });
