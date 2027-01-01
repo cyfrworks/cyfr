@@ -153,14 +153,29 @@ class X11:
 
     def before(self):
         def asked(*what):
-            return subprocess.run(["xdotool", *what], capture_output=True, text=True).stdout.strip()
+            return subprocess.run(what, capture_output=True, text=True).stdout.strip()
+
+        def told(what, *of):
+            return {name: int(is_) for name, is_ in (line.split("=") for line in asked("xdotool", what, "--shell", *of).split())}
 
         def whose(window):
-            with open(f"/proc/{asked('getwindowpid', window) or 'self'}/comm") as name:
-                return f"{name.read().strip()}: {asked('getwindowname', window)}"
+            # Not every program says which process a window is of.
+            process = window and asked("xdotool", "getwindowpid", window)
+            program = "somebody" if window else "nobody"
+            if process:
+                with open(f"/proc/{process}/comm") as name:
+                    program = name.read().strip()
+            return f"{program}: {window and asked('xdotool', 'getwindowname', window)}"
 
-        under = dict(line.split("=") for line in asked("getmouselocation", "--shell").split())["WINDOW"]
-        return {"front": whose(asked("getactivewindow")), "under": whose(under)}
+        def holds(window, x, y):
+            its = told("getwindowgeometry", window)
+            return its["X"] <= x < its["X"] + its["WIDTH"] and its["Y"] <= y < its["Y"] + its["HEIGHT"]
+
+        mouse = told("getmouselocation")
+        # The last of them is the one on top.
+        windows = asked("xprop", "-root", "_NET_CLIENT_LIST_STACKING").partition("#")[2].replace(",", " ").split()
+        under = next((it for it in reversed(windows) if holds(it, mouse["X"], mouse["Y"])), "")
+        return {"front": whose(asked("xdotool", "getactivewindow")), "under": whose(under)}
 
 
 def american():
