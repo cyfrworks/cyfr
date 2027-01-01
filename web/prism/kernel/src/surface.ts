@@ -56,8 +56,8 @@ function notSent(homes: string[], once: string): string {
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
 const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"] } as const;
 
-/** What each question is called, and its yes. */
-const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
+/** What each question is called, what comes of its yes where that is not seen yet, and its yes. */
+const QUESTIONS = { open_link: ["Open this in your browser?", "", "Open"], download: ["Save this file?", "You choose where it goes next.", "Save"] } as const;
 
 /** What stands there while a form reads its home. */
 const READING: Record<FormName, string> = { secret: "Credential", pair: "Pair a chat", share: SHARE, security: "Security" };
@@ -413,9 +413,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       if (message.t === "page") return shows(message.showing, message.page);
       if (message.t === "ask") {
         const [mine, form] = begins(message.showing, plain);
-        const [title, yes] = QUESTIONS[message.ask];
+        const [title, next, yes] = QUESTIONS[message.ask];
         const facts = message.facts.flatMap(({ label, value, untrusted }) => [el("dt", {}, label), el("dd", untrusted ? { class: "untrusted" } : {}, value)]);
-        return void form.ask(title, "", [el("dl", {}, ...facts)], () => new Promise((resolve) => {
+        return void form.ask(title, next, [el("dl", {}, ...facts)], () => new Promise((resolve) => {
           mine.taken = resolve;
           say(mine, { t: "answer", yes: true });
         }), { sends: yes });

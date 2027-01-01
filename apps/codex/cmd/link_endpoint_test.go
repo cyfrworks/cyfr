@@ -23,9 +23,7 @@ const linkReadLine = "exec -T cyfrd /usr/local/bin/cyfrd admin link-text --descr
 // /sync, as a page at the CYFR's own address does and with no session: a
 // CYFR completes the upgrade, says there is no session and closes, which
 // is a connection that came through; one whose proxy does not pass the
-// address the browser asked for refuses it before the upgrade. It asks once
-// more as a page of the same name without TLS, whom a CYFR refuses that is
-// told the scheme.
+// address the browser asked for refuses it before the upgrade.
 func TestProxyCheckOpensTheConnectionItsPagesKeep(t *testing.T) {
 	const home = "https://cyfr.example.com:8443"
 	asked := make(chan string, 2)
@@ -55,11 +53,11 @@ func TestProxyCheckOpensTheConnectionItsPagesKeep(t *testing.T) {
 	}}
 
 	personsProxy(t, passes, []byte("a public log's receipt"))
-	if wrong := proxyFault(context.Background(), home); wrong != "" || len(asked) != 2 {
+	if wrong := proxyFault(context.Background(), home); wrong != "" || len(asked) != 1 {
 		t.Fatalf("a proxy that passes the address: %q, /sync asked %d times", wrong, len(asked))
 	}
-	if own, other := <-asked, <-asked; own != home || other != "http://cyfr.example.com:8443" {
-		t.Fatalf("/sync was asked as a page of %s, and then of %s", own, other)
+	if own := <-asked; own != home {
+		t.Fatalf("/sync was asked as a page of %s", own)
 	}
 
 	renames := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(behind) }}

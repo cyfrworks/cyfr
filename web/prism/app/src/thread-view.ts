@@ -24,7 +24,7 @@ import type { Attached, Author, PlacedTile } from "./gen/thread.ts";
 import { type PickedFile, Refused } from "./kernel.ts";
 import { keyed } from "./keyed.ts";
 import { drawn } from "./markdown.ts";
-import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
+import { Choices, type Ground, SAVED, bytes, facts, picker, row, when } from "./parts.ts";
 import { nothingYet } from "./nothing.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
@@ -151,10 +151,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
    * Why a turn failed, in words for who reads them. Of a key that is missing it is said once it is known whether one is
    * shared with them that goes elsewhere: they are not told to have one shared who have one.
    */
-  function whyNot(last: State["turn"]): { says: string; way?: Way } | undefined {
+  function whyNot(last: State["turn"], who: string): { says: string; way?: Way; whole?: true } | undefined {
     if (last?.why === undefined) return undefined;
     const runs = people.me?.administrator === true;
-    if (last.why !== "key_missing") return unanswered(last.why, runs);
+    if (last.why !== "key_missing") return unanswered(last.why, runs, who);
     if (keyless?.turn !== last.id) {
       const mine: NonNullable<typeof keyless> = (keyless = { turn: last.id });
       void keyed(ground, last.member).catch(() => undefined).then((is) => {
@@ -168,7 +168,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
     const { found } = keyless;
     if (found === undefined) return undefined;
-    if (found === "none") return unanswered(last.why, runs);
+    if (found === "none") return unanswered(last.why, runs, who);
     const { says, way } = lent(found.asked, found.lent, (person) => people.name(person));
     return { says: `${says} Then ask again.`, way };
   }
@@ -793,10 +793,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       canvas?.spoke();
     }
     showHistory(state);
-    const failed = whyNot(state.turn);
     // Who answers this one. Who answers next is as the one it is with stands now.
     const who = answered();
-    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";
+    const failed = whyNot(state.turn, who);
+    // Where nothing is at fault, nothing says that they could not answer: neither while it is found out whether a key is shared with them.
+    const unsaid = state.turn?.why === "key_missing" && failed === undefined;
+    const did = failed?.whole ? failed.says : unsaid ? "" : [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ");
+    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? did : "";
     const waiting = state.turn?.state === "waiting";
     const { asked } = desk;
     if (elsewhere?.of !== asked) attends(asked);
@@ -928,8 +931,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function drawFile(file: Attached, message: string, index: number): DrawnFile {
     const { name, media_type, size } = file;
     const element = el("figure", {});
-    const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved."));
-    const label = el("figcaption", { class: "file" }, `${name}, ${bytes(size)} `, save);
+    // That it is saved is said beside what saved it: the host says where only in its own window.
+    const saved = el("span", { class: "quiet", role: "status" });
+    const save = button("Save", async () => {
+      saved.textContent = "";
+      if (await asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved.")) saved.textContent = ` ${SAVED(ground.bar)}`;
+    });
+    const label = el("figcaption", { class: "file" }, `${name}, ${bytes(size)} `, save, saved);
     const show = button("Show", async () => {
       show.disabled = true;
       const read = await asked(() => attachment(kernel, { thread: known as string, message, index }, () => over), "That file could not be read.");
