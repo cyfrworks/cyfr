@@ -10,7 +10,8 @@
 # The tenancy unit is the athanor and a conversation is a thread. Code,
 # configuration and the operator-facing docs spell none of the retired
 # names below: the org/project tenancy vocabulary and conversation and
-# topic subscription with the prism: PubSub prefix, in every form; the
+# topic subscription with the prism: PubSub prefix, in every form (the
+# scheme of the app's links ends in that word, after a dot); the
 # athanor's retired second name and the WASM engine's, as words; and
 # apps, images, environment variables and paths that are gone: Porta and the separate Prism endpoint, spawn
 # and its spawner, the standalone Opus app and its worker image, the
@@ -80,7 +81,7 @@ for p in \
   '[Cc]onversation|CONVERSATION' \
   'topic_subscription|TopicSubscription' \
   'Cyfr\.Topics\b' \
-  'prism:[a-z_]' \
+  '(^|[^.])prism:[a-z_]' \
   '[Cc]rucible|CRUCIBLE' \
   'apps/spawn/' \
   'cyfr-spawn' \
@@ -302,6 +303,14 @@ missing="$(printf '%s\n' "$unit_hits" | STAYS="$unit_stays" awk '
 if [ -n "$missing" ]; then
   echo "::error::an exception for CYFR's unit words matches no line; take it out of unit_stays:"
   echo "$missing"
+  fail=1
+fi
+# The CYFR app has one name to every system, which its package says
+# (apps/prism/shell/tauri.conf.json). Every other is another name of it, and how
+# one looks is said in app-name.py, by which what was built is held too.
+if ! said="$(python3 -I scripts/ci/app-name.py --tree)"; then
+  echo "::error::the app goes by another name, or writes its own again"
+  echo "$said"
   fail=1
 fi
 # The assistant is written Aqua wherever it is written, in every tracked

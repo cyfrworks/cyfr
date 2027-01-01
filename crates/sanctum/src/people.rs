@@ -21,7 +21,7 @@ use prima::device::Signer;
 use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
 use prima::identity::directory::{MAX_ENTRIES, MAX_PAGES, Page};
-use prima::identity::grammar::{Address, Home};
+use prima::identity::grammar::{Address, Home, Invalid};
 use prima::identity::sign_in::{
     CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment,
     parse_fragment,
@@ -171,6 +171,12 @@ const UNFOLLOWED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_unfollowed"),
     "This account cannot be used here: its list of keys does not check out.",
+);
+/// An account whose log has a kind of entry that this release knows none of.
+const NEWER: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("account_newer"),
+    "This CYFR has to be updated before this account can be used here.",
 );
 /// An account that a device's key changed, which its recovery code mends.
 const SPOILED: Refusal = Refusal::new(
@@ -384,6 +390,11 @@ impl Sessions {
         (!going.is_over(now)).then(|| going.clone())
     }
 
+    /// Whether the session of `row` goes on.
+    pub(crate) fn goes_on(&self, row: &SessionRow) -> bool {
+        self.of(row.id, WallTime(row.expires_at)).is_some()
+    }
+
     /// Has `session`, which would have ended at `expires_at`, go on until
     /// `later` for whoever holds it, by the commit of `tx`, which says so in
     /// its row. One that is over by then stays over, and is kept as such for
@@ -568,6 +579,7 @@ async fn read(
 fn unfollowed(broken: Broken) -> Refusal {
     match broken.why {
         Unfollowed::DeviceSigned => SPOILED,
+        Unfollowed::Invalid(Invalid::UnknownKind(_)) => NEWER,
         _ => UNFOLLOWED,
     }
 }
@@ -784,6 +796,10 @@ pub(crate) fn keep(
         rows.reduces()?;
     }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
+    let is_named =
+        |kid: &Digest| since().any(|(_, taken)| matches!(taken, Taken::Key(key) if key == kid));
+    let is_anew = since().any(|(_, taken)| matches!(taken, Taken::All));
+    devices::end_places(&rows, person, is_named, is_anew)?;
     devices::end_where(
         core,
         tx,
@@ -796,7 +812,6 @@ pub(crate) fn keep(
         },
         Some(&EndedBy::Key),
     )?;
-    devices::gone_for_good(&rows, person, state)?;
     Ok(state.clone())
 }
 
@@ -1216,7 +1231,7 @@ pub(crate) fn everyone(rows: &Rows<'_, '_>) -> Kept<Vec<PersonRow>> {
 /// What `person`, whom the home lets in no more, is told of that, whichever
 /// way they come: with what became of what they kept, and, where they `brought`
 /// an invitation, that it is no way back and what is.
-fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
+pub(crate) fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
     let athanor = rows.athanor_of(person.id)?;
     let why = match athanor.map(|it| it.state) {
         Some(AthanorState::Live | AthanorState::Archived) => REMOVED,

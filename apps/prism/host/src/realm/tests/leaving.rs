@@ -8,12 +8,12 @@ use crate::realm::leaving::{ANSWERS_MS, READS_MS};
 
 impl App {
     /// The person writes `words` in a thread of the home that is shown.
-    fn writes(&mut self, words: &str) {
+    pub(super) fn writes(&mut self, words: &str) {
         self.app(&json!({"t": "draft", "draft": words}));
         self.did();
     }
 
-    fn quits(&mut self) -> Vec<String> {
+    pub(super) fn quits(&mut self) -> Vec<String> {
         let now = self.now();
         let acts = self.homes.quits(now);
         self.done(acts);
@@ -56,6 +56,46 @@ fn made(acts: &[Act]) -> Option<u64> {
         Act::CreateSystem { instance } => Some(*instance),
         _ => None,
     })
+}
+
+/// The system may say that its person is there once the host has taken their
+/// word that they quit, and before the shell has carried out what comes of it.
+#[test]
+fn nothing_is_signed_once_the_program_ends() {
+    for (is_their_word, is_signed_before) in
+        [(true, false), (true, true), (false, false), (false, true)]
+    {
+        let mut app = App::live();
+        app.writes("half a");
+        app.card("alice", &confirmation("alice", 1));
+        app.takes_up();
+        app.verdict("sign");
+        app.did();
+        if is_their_word {
+            assert_eq!(app.quits(), ["say \"unsent\""]);
+            app.pass(READS_MS);
+        }
+        if is_signed_before {
+            app.attends();
+        }
+        let now = app.now();
+        let acts = match is_their_word {
+            true => app.homes.quits(now),
+            false => app.homes.signs_no_more(now),
+        };
+        if !is_signed_before {
+            app.attends();
+        }
+        app.done(acts);
+        let did = app.did();
+        assert_eq!(did.iter().any(|it| it == "quit"), is_their_word);
+        assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
+        let settles = app.sent["alice"]
+            .iter()
+            .filter(|it| it["op"] == "system.settle");
+        let signed = settles.filter(|it| it["args"]["signed"].is_string());
+        assert_eq!(signed.count(), usize::from(is_signed_before));
+    }
 }
 
 fn says(leaving: &str, homes: &[&str]) -> Json {
@@ -227,7 +267,7 @@ fn it_is_said_beside_a_card_that_is_being_signed() {
     assert_eq!(app.quits(), ["say \"unsent\""]);
     assert_eq!(app.shown["card"]["title"], "Store this credential");
     app.pass(READS_MS);
-    assert_eq!(app.quits(), ["quit"]);
+    assert_eq!(app.quits(), ["end prompt", "say \"not_answered\"", "quit"]);
 }
 
 /// Whoever closes the page's own window was told, whatever that showed them,
@@ -428,4 +468,36 @@ fn a_program_that_cannot_say_it_is_left() {
         asked = app.homes.tick(now);
     }
     assert!(is_quit(&quits(&mut app)));
+}
+
+/// Whoever was asked before they quit is signed out meanwhile, since their
+/// account lists this device no more: what they wrote is gone, and nobody is asked
+/// about it. The same where that page waits behind another.
+#[test]
+fn nobody_is_asked_about_what_went_with_their_account() {
+    for is_behind in [false, true] {
+        let mut app = App::live();
+        app.homes.kept.account = app.homes.sign_in.account().cloned();
+        app.writes("unfinished");
+        app.quits();
+        assert_eq!(app.unsent(), says("quit", &["alice"]));
+        if is_behind {
+            let acts = app.homes.says_first(Notice::NotKept, app.now());
+            app.done(acts);
+        }
+        let log = FakeLog::new(1);
+        let read = Directory::Answered {
+            log: log.values(),
+            handle: Called::Held("alice".to_owned()),
+        };
+        let (now, mut acts) = (app.now(), Vec::new());
+        app.homes.check_account(now, &mut acts);
+        acts.extend(app.homes.account_read(&log.account(), &read, now));
+        app.done(acts);
+        assert!(!app.homes.is_signed_in());
+        if app.shown["page"]["page"] == "notice" {
+            app.closes();
+        }
+        assert_eq!(app.shown["page"]["page"], "sign_in", "{is_behind}");
+    }
 }

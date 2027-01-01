@@ -36,7 +36,7 @@ import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { Page, comesToFront, happens, page, painted, settle } from "./page.ts";
+import { Page, comesToFront, happens, page, painted, scrolled, settle } from "./page.ts";
 
 /** What a terminal that was opened at 1 is watched by. */
 const WATCH = `Watch the one opened ${when(1)}`;
@@ -543,7 +543,7 @@ test("everybody sees who else is here, an administrator or not, by the names the
   const third = fixtureId("usr", 3);
   for (const administrator of [true, false]) {
     let people: Json[] = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "bob" }];
-    const { ground: on, gone } = await ground({
+    const { ground: on } = await ground({
       "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator } },
       "shared_thread.everyone": () => ({ everyone: { more: false, people } }),
     });
@@ -553,10 +553,12 @@ test("everybody sees who else is here, an administrator or not, by the names the
     assert.deepEqual(names(), ["@bob", "@zoe"]);
     // Each row leads somewhere: to the thread of the two, which is begun where there is none.
     assert.deepEqual(here.classed("row").map((row) => row.tagged("button").map(({ textContent }) => textContent)), [["Begin a thread"], ["Begin a thread"]]);
-    kernelOf(on).answers["shared_thread.pair"] = { paired: { thread: SHARED } };
+    // The strip begins it, which knows from then on that they sit there.
+    const begun: string[] = [];
+    Object.assign(on, { writes: async (person: string) => void begun.push(person) });
     (here.classed("row")[0] as Page).button("Begin a thread").click();
     await settle();
-    assert.deepEqual([kernelOf(on).asked("shared_thread.pair"), gone], [[{ person: OTHER_PERSON }], [{ page: "thread", thread: SHARED }]]);
+    assert.deepEqual(begun, [OTHER_PERSON]);
     people = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "robert" }];
     await on.people.refresh();
     await settle();
@@ -1450,9 +1452,11 @@ test("what holds a number that a browser cannot keep is paused and ended from he
 
 test("a feed is changed, paused and ended as the one that is shown, and a value it keeps no more is not shown", async () => {
   const whole = { label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: { city: "Oslo" }, shape: { type: "object", fields: { n: { type: "integer" } } }, every_minutes: 15 };
-  const { change, made, kernel, presses } = await automated({ feed: { feed: STD, name: "weather", revision: 7, state: "paused", ...whole } });
+  // The list says when a result was kept, and nothing of one that is kept no more.
+  const feed: Json = { feed: STD, name: "weather", revision: 7, state: "paused", ...whole, kept_at: 1 };
+  const { change, made, kernel, presses } = await automated({ feed });
   const values = () => made.classed("feed-values")[0]?.textContent ?? "";
-  const says = (n: number) => kernel.says("feed.values", { feed: STD, name: "weather", label: "Weather", revision: n, at: 1, result: { value: { n } } }, n);
+  const says = (n: number) => kernel.says("feed.values", { feed: STD, name: "weather", label: "Weather", revision: n, at: n, result: { value: { n } } }, n);
   says(1);
   assert.match(values(), /\{"n":1\}/);
   assert.deepEqual(await presses("Resume"), ["feed.resume", { name: "weather", seen: 7 }]);
@@ -1464,10 +1468,19 @@ test("a feed is changed, paused and ended as the one that is shown, and a value 
   kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed meanwhile. Look at it again.", "conflict");
   await fill(made, "Change Weather", { "How often": "20" });
   assert.match(values(), /\{"n":1\}/, "nothing was changed");
-  kernel.answers["feed.set"] = { set: { feed: STD, name: "weather", revision: 9 } };
+  kernel.answers["feed.set"] = () => {
+    delete feed["kept_at"];
+    return { set: { feed: STD, name: "weather", revision: 9 } };
+  };
   assert.deepEqual(await change("Change Weather", { "How often": "30" }, "feed.set"), { name: "weather", seen: 7, seen_paused: true, ...whole, every_minutes: 30 });
   assert.equal(values(), "");
+  feed["kept_at"] = 2;
   says(2);
+  for (let turn = 0; turn < 3; turn++) await settle();
+  kernel.answers["feed.delete"] = () => {
+    kernel.answers["feed.list"] = { feeds: { feeds: [] } };
+    return { deleted: { name: "weather" } };
+  };
   assert.match(values(), /\{"n":2\}/);
   await twice(made, "End this feed");
   assert.deepEqual(kernel.asked("feed.delete"), [{ name: "weather", seen: 7 }]);
@@ -1524,6 +1537,14 @@ test("one of the crew and a file of a source that are left as they were have no 
   }
 });
 
+test("This CYFR says to everybody in it whose computer it is on, and names nobody", async () => {
+  for (const administrator of [true, false]) {
+    const { ground: on } = await ground({ "athanor.get": { athanor: { administrator, bytes: 1, state: "live", person: ME, name_read: true, athanor: fixtureId("ath", 1) } } });
+    const made = await shown(settings(on, "home"));
+    assert.match(made.textContent, /Whoever runs the computer this CYFR is on could read what you keep here\./);
+  }
+});
+
 test("a feed that brings nothing new says so in its row, since when and why, and is not called active", async () => {
   const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000 };
   const says = async (more: Json) => {
@@ -1536,7 +1557,7 @@ test("a feed that brings nothing new says so in its row, since when and why, and
   const since = `Nothing new since ${when(1_000)}: `;
   for (const [came_to, pill, why] of [
     // Nobody watches a run of a feed: it ended as it asked, and an answer that comes later is in time for the next.
-    ["lapsed", "Waits for you", "its last run asked you something, and what you always allow holds for its next one."],
+    ["lapsed", "Asked you last time", "its last run asked you something, and what you always allow holds for its next one."],
     ["failed", "Not working", "its last run failed."],
     ["unfit", "Not working", "what it returned is not what “Holds to” takes."],
     ["gone", "Not working", "how its last run ended is not kept any more."],
@@ -1548,6 +1569,30 @@ test("a feed that brings nothing new says so in its row, since when and why, and
   assert.equal((await says({ last: { at: 2_000, came_to: "unstarted" }, kept_at: undefined })).why, "Nothing from it yet: its last run could not begin.");
   // One that is paused is that, whatever its last run came to.
   assert.deepEqual([(await says({ state: "paused", last: last("lapsed") })).pill, (await says({ state: "paused", last: last("lapsed") })).why], ["Paused", undefined]);
+});
+
+test("what a feed returned before it was changed on another screen is not shown any more, and all else stays", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const feed: Json = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000, last: { at: 900, run: RUN, came_to: "kept" } };
+  const { made, kernel } = await automated({ feed });
+  const values = () => made.classed("feed-values")[0]?.textContent ?? "";
+  kernel.says("feed.values", { feed: STD, name: "weather", label: "Weather", revision: 1, at: 1_000, result: { value: "Oslo" } }, 1);
+  assert.match(values(), /Oslo/);
+  // Another page changes the city. No new value comes because the new run fails.
+  Object.assign(feed, { revision: 8, label: "London", last: { at: 2_000, run: RUN, came_to: "failed" } });
+  delete feed["kept_at"];
+  kernel.says("runs.changes", { item: { refresh: false } }, 1);
+  at.mock.timers.tick(1_000);
+  for (let turn = 0; turn < 5; turn++) await turns();
+  assert.match(rowOf(made, "London").textContent, /Nothing from it yet/);
+  assert.doesNotMatch(values(), /Oslo/);
+  // Of one that stands as it did nothing is read anew.
+  kernel.says("feed.values", { feed: STD, name: "weather", label: "London", revision: 2, at: 3_000, result: { value: "Fog" } }, 1);
+  feed["kept_at"] = 3_000;
+  kernel.says("runs.changes", { item: { refresh: false } }, 2);
+  at.mock.timers.tick(1_000);
+  for (let turn = 0; turn < 5; turn++) await turns();
+  assert.match(values(), /Fog/);
 });
 
 test("the row of a feed follows its runs while the page is open", async (at) => {
@@ -2258,7 +2303,8 @@ test("where a run's events stop before it is over the page says why and reads th
 });
 
 test("what a feed last returned stays where its stream stops, and the page says that it did", async () => {
-  const { ground: on, kernel } = await ground();
+  const feed: Json = { ...feedAt(7, "Weather"), kept_at: 1 };
+  const { ground: on, kernel } = await ground({ "feed.list": { feeds: { feeds: [feed] } } });
   const view = automation(on);
   const made = await shown(view);
   const values = made.classed("feed-values")[0] as Page;
@@ -2267,15 +2313,17 @@ test("what a feed last returned stays where its stream stops, and the page says 
   const notice = made.all.find((part) => part.getAttribute("role") === "status" && part.tagged("button").some((button) => button.textContent === "Try again")) as Page;
   assert.deepEqual([values.hidden, values.classed("row").length], [false, 1]);
   assert.ok(notice.textContent.startsWith("Your CYFR stopped sending your feeds. Read it again."));
+  feed["kept_at"] = 2;
   notice.button("Try again").click();
   kernel.says("feed.values", { name: "weather", label: "Weather", at: 2, result: { value: 8 } }, 1);
+  await turns();
   assert.deepEqual([notice.textContent, values.classed("row").length], ["", 1]);
   assert.ok(values.textContent.includes("8"));
   view.end?.();
 });
 
 test("what a feed returned is shown as it is, nothing and a thing that has nothing in it told apart", async () => {
-  const { ground: on, kernel } = await ground();
+  const { ground: on, kernel } = await ground({ "feed.list": { feeds: { feeds: [{ ...feedAt(7, "Weather"), kept_at: 1 }] } } });
   const view = automation(on);
   const made = await shown(view);
   const values = made.classed("feed-values")[0] as Page;
@@ -2403,7 +2451,7 @@ test("whoever scrolls up in a terminal is left where they read, and follows its 
     await settle();
     high += 20 * lines;
   };
-  const scrolls = (to: number) => ((log.scrollTop = to), log.dispatch("scroll"));
+  const scrolls = (to: number) => ((log.scrollTop = to), scrolled(log));
   /** Whether it follows: what is written next is in sight then. */
   const follows = async () => {
     await writes();
@@ -3556,6 +3604,14 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Download").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["download", "data/notes.md"]]);
+  // That it is saved is said, in the page's quiet place for what was done: the host says where in its own window alone.
+  assert.equal(made.classed("feedback")[0]?.textContent, "Check your browser’s downloads.");
+  // In the app the host answers once the file is written: there it is saved.
+  const { ground: app } = await ground({}, undefined, false);
+  const there = await shown(files(app));
+  there.button("Download").click();
+  await settle();
+  assert.equal(there.classed("feedback")[0]?.textContent, "Saved.");
   assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   kernel.picked = [{ name: "big.bin", media: "", size: 400_000, bytes: new Uint8Array(400_000).fill(7).buffer }];
   made.button("Put files here").click();
@@ -3847,6 +3903,7 @@ test("whatever turns a question away does so from the first press on, and what i
     ["the button scrolled elsewhere", (made) => {
       made.rect = { ...made.rect, y: made.rect.y - 40 };
       happens("scroll");
+      painted();
     }],
     ["something else", (made) => made.dispatch("blur")],
     ["Escape", (made) => made.dispatch("keydown", { key: "Escape" })],
@@ -3864,6 +3921,7 @@ test("whatever turns a question away does so from the first press on, and what i
     await press();
     // A scroll that was over before the press is told of after it, and moves the button no more.
     happens("scroll");
+    painted();
     assert.deepEqual(note(), ["Counting…"], how);
     turns(made);
     found();
@@ -4881,15 +4939,15 @@ test("an open group that is titled as a pair is called never looks like the pair
 
 test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds one, and anybody else is told who can share one", async () => {
   for (const [runs, says] of [
-    [true, "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again."],
-    [false, "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again."],
+    [true, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add one from the model’s provider, then ask again."],
+    [false, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again."],
   ] as const) {
     const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs) });
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
     kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "key_missing" } }, 1);
     const turn = made.classed("turn")[0] as Page;
-    // Why is said once it is known what is shared with them: the words do not change under their eyes.
-    assert.equal(turn.textContent, "Your Aqua could not answer.");
+    // Why is said once it is known what is shared with them: the words do not change under their eyes, and nothing says meanwhile that something failed.
+    assert.equal(turn.textContent, "");
     await settle();
     // Its one key is the same for both: either may add a key of their own.
     assert.deepEqual([turn.textContent.replace("Add a credential", ""), turn.tagged("button").map(({ textContent }) => textContent)], [says, ["Add a credential"]]);
@@ -4903,7 +4961,7 @@ test("whoever was lent a key that is for another address is told which, and wher
     "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } }, ...(changes ? { changes } : {}) } },
   });
   const ELSE = " Choose a model at that address under Your Aqua, or get a key for api.openai.com. Then ask again.";
-  const NONE = "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.";
+  const NONE = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
     [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua could not answer. It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
@@ -4973,7 +5031,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
   await settle();
-  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\./);
+  assert.match(told(), /^Your message is in the thread\. Your Aqua doesn’t have a key it can use for this model\. Add one from the model’s provider, then ask again\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
@@ -5511,6 +5569,8 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
   await press(1, "Save");
+  // Beside what saved it, it says that it is saved.
+  assert.equal(figure(1).tagged("span").some((said) => said.textContent === " Check your browser’s downloads."), true);
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} ${first} 1`]]);
   // What was asked to be seen is put away again, and asked for once more.
   assert.deepEqual(figure(1).tagged("button").map(({ textContent }) => textContent), ["Save", "Hide"]);
@@ -5533,7 +5593,7 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   Object.assign(said, { scrollHeight: 900, clientHeight: 300 });
   for (const scrollTop of [600, 0]) {
     said.scrollTop = scrollTop;
-    said.dispatch("scroll");
+    scrolled(said);
   }
   assert.equal(below.hidden, true, "nothing came since the end was in view");
   says("m2", 2, OTHER_PERSON);
@@ -5549,10 +5609,10 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   assert.deepEqual([kernel.asked("message.send").length, said.scrollTop], [1, 900]);
   // At the end nothing is below. What another says after one's own came leaves the view alone once more.
   Object.assign(said, { scrollTop: 600 });
-  said.dispatch("scroll");
+  scrolled(said);
   assert.equal(below.hidden, true);
   Object.assign(said, { scrollTop: 0 });
-  said.dispatch("scroll");
+  scrolled(said);
   says("m4", 4, OTHER_PERSON);
   await shown(view);
   assert.deepEqual([said.scrollTop, below.hidden], [0, false]);
@@ -5579,7 +5639,7 @@ async function laidOut() {
   for (const seq of [1, 2, 3]) await says(seq, 200);
   const line = () => said.children.at(-1) as Page;
   /** Its reader scrolls, or the browser says that the thread was. */
-  const scrolls = (to = top) => ((said.scrollTop = to), said.dispatch("scroll"));
+  const scrolls = (to = top) => ((said.scrollTop = to), scrolled(said));
   /** Something in a line gets its height, which the browser tells before it draws it. */
   const grows = (by: number, tells = true) => ((tall += by), tells && line().dispatch("resized"));
   return { view, made, said, says, scrolls, grows, line, isAtEnd: () => top === tall - said.clientHeight, below: made.classed("said-below")[0] as Page, at: () => top };
@@ -5610,6 +5670,7 @@ test("whoever goes to what has just grown, lower than the end was, stays there",
   const { said, scrolls, grows, at } = await laidOut();
   // A question is read and has its height, and its reader goes to it before the thread has heard of that.
   grows(400, false);
+  said.dispatch("wheel", { deltaY: 150 });
   scrolls(at() + 150);
   const there = at();
   (said.children.at(-1) as Page).dispatch("resized");
@@ -5645,6 +5706,99 @@ test("a thread that is read at its end stays there as something in it gets its h
   said.dispatch("resized");
   assert.equal(isAtEnd(), true);
   view.end?.();
+});
+
+/** The browser moves the thread by `by` as something in it grows by `grown`, which its person has no part in, and says so a frame later. */
+const pulls = async ({ said, scrolls, grows, line }: Awaited<ReturnType<typeof laidOut>>, by: number, grown = 200) => {
+  said.scrollTop += by;
+  grows(grown, false);
+  scrolls();
+  line().dispatch("resized");
+};
+
+test("whoever is at the end stays there as the browser moves the thread and something grows before it says so, whatever their hand did meanwhile", async () => {
+  const its = await laidOut();
+  const { said, isAtEnd, at } = its;
+  // The box that is written in gives back its room: there is less to scroll, and the thread is pulled up.
+  const was = at();
+  said.clientHeight += 70;
+  said.scrollTop = was;
+  assert.ok(at() < was);
+  await pulls(its, 0);
+  assert.equal(isAtEnd(), true);
+  const field = new Page("textarea");
+  (said.children[0] as Page).append(field);
+  for (const [what, does] of [
+    ["nothing", () => {}],
+    ["the wheel, down", () => said.dispatch("wheel", { deltaY: 40 })],
+    ["the wheel, to make the page larger", () => said.dispatch("wheel", { deltaY: -40, ctrlKey: true })],
+    ["a finger that draws the thread down", () => [200, 180].forEach((clientY) => said.dispatch("touchmove", { touches: [{ clientY }] }))],
+    ["a key down", () => happens("keydown", { key: "End", target: said })],
+    ["a key in a field", () => happens("keydown", { key: "ArrowUp", target: field })],
+    ["Tab to what is elsewhere", () => happens("keydown", { key: "Tab", target: said })],
+  ] as [string, () => void][]) {
+    does();
+    await pulls(its, -60);
+    assert.equal(isAtEnd(), true, what);
+  }
+  // The browser holds a line in its place, and the thread goes down by less than it grew.
+  const other = await laidOut();
+  other.grows(200, false);
+  await pulls(other, 46, 0);
+  assert.equal(other.isAtEnd(), true);
+});
+
+test("whoever goes up by their own hand is away at once, however little that is and whatever grows meanwhile", async () => {
+  for (const [what, does] of [
+    ["the wheel", ({ said }) => said.dispatch("wheel", { deltaY: -4 })],
+    ["a finger", ({ said }) => [200, 204].forEach((clientY) => said.dispatch("touchmove", { touches: [{ clientY }] }))],
+    ["a key, with the keyboard in the thread", ({ said }) => happens("keydown", { key: "PageUp", target: said })],
+    ["Space with Shift", ({ said }) => happens("keydown", { key: " ", target: said, shiftKey: true })],
+    ["Tab to something further up", ({ said }) => (happens("keydown", { key: "Tab", target: said }), said.dispatch("focusin"))],
+    ["the scroll bar", ({ said }) => said.dispatch("pointerdown")],
+  ] as [string, (its: Awaited<ReturnType<typeof laidOut>>) => void][]) {
+    const its = await laidOut();
+    does(its);
+    const to = its.at() - 4;
+    await pulls(its, -4);
+    assert.equal(its.at(), to, what);
+    its.grows(50);
+    assert.equal(its.at(), to, `${what}: and stays away`);
+  }
+  // So slowly that each look finds less than it can tell from nothing.
+  const its = await laidOut();
+  its.said.dispatch("wheel", { deltaY: -1 });
+  const from = its.at();
+  for (let step = 1; step < 4; step++) its.scrolls(from - step);
+  its.grows(50);
+  assert.equal(its.at(), from - 3);
+  // Back at the end by their own hand they follow it again.
+  its.said.dispatch("wheel", { deltaY: 90 });
+  its.scrolls(1e6);
+  its.grows(50);
+  assert.equal(its.isAtEnd(), true);
+});
+
+test("whoever goes up where no hand is seen, as by a search or a screen reader, is away, and a flick that ends near the end does not bring them back", async () => {
+  const { scrolls, grows, at, said } = await laidOut();
+  scrolls(at() - 200);
+  const there = at();
+  grows(50);
+  assert.equal(at(), there);
+  scrolls(1e6);
+  said.dispatch("wheel", { deltaY: -4 });
+  scrolls(at() - 4);
+  // It goes on by itself, a while after the finger.
+  const now = performance.now;
+  performance.now = () => now.call(performance) + 5_000;
+  try {
+    scrolls(at() - 6);
+    const rests = at();
+    grows(50);
+    assert.equal(at(), rests);
+  } finally {
+    performance.now = now;
+  }
 });
 
 test("whoever reads further up stays where they are as something below gets its height, until they are at the end again", async () => {
@@ -9316,4 +9470,153 @@ test("a message of files alone is said by their names, and none of those ends th
   assert.equal(spokenText({ body: "", attachments: files }), `Attached ${SAID}, “cat.png”.`);
   assert.equal(spokenText({ body: "Look.", attachments: files }), "Look.");
   assert.equal(spokenText({ body: "" }), "");
+});
+
+function feedAt(revision: number, label: string) {
+  return {feed:STD, name:"weather",revision,state:"active",label,entry:"r:local.http:2.0.4",function:"api#fetch",every_minutes:15,last:{at:2_000,run:RUN,came_to:"failed"}};
+}
+
+test("a list of feeds that comes once the page is left reads nothing more for it", async () => {
+  const {ground:on,kernel} = await ground({"feed.list":{feeds:{feeds:[feedAt(7,"Oslo")]}}});
+  const view = automation(on);
+  const made = await shown(view);
+  assert.ok(kernel.reading.has("feed.values"));
+  let answers: (list: Json) => void = () => {};
+  const late = new Promise<Json>((resolve) => void (answers = resolve));
+  const before = kernel.asked("feed.list").length;
+  kernel.answers["feed.list"] = () => late;
+  made.button("Refresh").click();
+  await settle();
+  assert.ok(kernel.asked("feed.list").length > before);
+  view.end!();
+  assert.ok(!kernel.reading.has("feed.values"));
+  answers({feeds:{feeds:[feedAt(8,"London")]}});
+  for(let turn=0;turn<5;turn++) await turns();
+  assert.equal(kernel.reading.has("feed.values"), false,"feed.values was opened again after end");
+});
+
+/** What the feeds returned, as the page shows it. */
+const returned = (made: Page) => made.classed("feed-values")[0]?.textContent ?? "";
+const snow = { feed: STD, name: "weather", label: "Oslo", revision: 1, at: 1_000, result: { value: "Snow" } };
+const passes = async () => {
+  for (let turn = 0; turn < 5; turn++) await turns();
+};
+
+test("a result is shown once the list of feeds says that it is kept, whichever of the two comes first", async () => {
+  for (const [kept_at, says] of [[1_000, /Snow/], [undefined, /^$/]] as const) {
+    let answers: (list: Json) => void = () => {};
+    const late = new Promise<Json>((resolve) => void (answers = resolve));
+    const { ground: on, kernel } = await ground({ "feed.list": () => late });
+    const made = await shown(automation(on));
+    kernel.says("feed.values", snow, 1);
+    assert.equal(returned(made), "");
+    answers({ feeds: { feeds: [{ ...feedAt(8, "London"), ...(kept_at ? { kept_at } : {}) }] } });
+    await passes();
+    assert.match(returned(made), says);
+  }
+});
+
+test("a result of the feed as it was, which comes after the list says otherwise, is not shown, and the list is read once more for it", async () => {
+  const { ground: on, kernel } = await ground({ "feed.list": { feeds: { feeds: [feedAt(8, "London")] } } });
+  const made = await shown(automation(on));
+  assert.match(rowOf(made, "London").textContent, /Nothing from it yet/);
+  const before = kernel.asked("feed.list").length;
+  kernel.says("feed.values", snow, 1);
+  await passes();
+  assert.equal(returned(made), "");
+  assert.equal(kernel.asked("feed.list").length, before + 1);
+});
+
+test("of many results that the list does not speak of yet, it is read again once, and what stood there stays until then", async () => {
+  const names = ["fog", "rain", "weather"];
+  const feeds = names.map((name, nth) => ({ ...feedAt(7, name), name, feed: fixtureId("std", nth + 2), kept_at: 1_000 }));
+  const { ground: on, kernel } = await ground({ "feed.list": () => ({ feeds: { feeds: feeds.map((one) => ({ ...one })) } }) });
+  const made = await shown(automation(on));
+  const says = (at: number) => names.forEach((name, nth) => kernel.says("feed.values", { ...snow, name, label: name, at, result: { value: `${name} ${at}` } }, at + nth));
+  says(1_000);
+  const values = () => (made.classed("feed-values")[0] as Page).tagged("code").map(({ textContent }) => textContent);
+  const at = (when: number) => names.map((name) => `"${name} ${when}"`);
+  assert.deepEqual(values(), at(1_000));
+  const before = kernel.asked("feed.list").length;
+  for (const one of feeds) one.kept_at = 2_000;
+  says(2_000);
+  assert.deepEqual(values(), at(1_000));
+  await passes();
+  assert.deepEqual(values(), at(2_000));
+  // The first of them has the list read, and it is read once more for those that came meanwhile.
+  assert.ok(kernel.asked("feed.list").length <= before + 2);
+});
+
+test("a result of a feed beyond the first page of the list comes with More, and goes with the feed", async () => {
+  const list = Array.from({ length: 50 }, (_, i) => ({ ...feedAt(i + 1, `Count ${i}`), name: `a${String(i).padStart(2, "0")}`, feed: fixtureId("std", i + 2) }));
+  const weather = { ...feedAt(80, "Oslo"), kept_at: 1_000, state: "paused" };
+  const wind = { ...feedAt(81, "Wind"), feed: fixtureId("std", 88), name: "wind" };
+  let isGone = false;
+  const { ground: on, kernel } = await ground({
+    "feed.list": ({ after }: Json) => ({ feeds: after ? { feeds: isGone ? [wind] : [weather, wind] } : { feeds: list, next: "a49" } }),
+    "feed.delete": () => ((isGone = true), { deleted: { name: "weather" } }),
+  });
+  const made = await shown(automation(on));
+  kernel.says("feed.values", snow, 1);
+  await passes();
+  assert.equal(returned(made), "");
+  made.classed("more").find((one) => one.textContent === "More" && !one.hidden)?.click();
+  await passes();
+  assert.match(returned(made), /Snow/);
+  // Read again, the list goes as far as it was shown.
+  made.button("Refresh").click();
+  kernel.says("feed.values", snow, 1);
+  await passes();
+  assert.match(returned(made), /Snow/);
+  await twice(rowOf(made, "Oslo"), "End this feed");
+  await passes();
+  assert.deepEqual(kernel.asked("feed.delete"), [{ name: "weather", seen: 80 }]);
+  assert.equal(returned(made), "");
+  assert.ok(rowOf(made, "Wind"));
+});
+
+test("Try again reads the list with the results: what a feed returned that was deleted meanwhile goes, and the list that cannot be read shows none", async () => {
+  for (const [list, says] of [[{ feeds: { feeds: [] } }, ""], [refusal("busy", "Not now.", "unavailable"), ""], [{ feeds: { feeds: [{ ...feedAt(7, "Oslo"), kept_at: 1_000 }] } }, "Snow"]] as const) {
+    const { ground: on, kernel } = await ground({ "feed.list": { feeds: { feeds: [{ ...feedAt(7, "Oslo"), kept_at: 1_000 }] } } });
+    const view = automation(on);
+    const made = await shown(view);
+    kernel.says("feed.values", snow, 1);
+    kernel.stops("feed.values", "ended");
+    const notice = made.all.find((part) => part.getAttribute("role") === "status" && part.tagged("button").some((button) => button.textContent === "Try again")) as Page;
+    assert.match(notice.textContent, /stopped sending/);
+    assert.match(returned(made), /Snow/);
+    kernel.answers["feed.list"] = list;
+    notice.button("Try again").click();
+    await passes();
+    assert.ok(kernel.reading.has("feed.values"));
+    assert.equal(returned(made).includes("Snow"), says !== "");
+    view.end?.();
+  }
+});
+
+test("a list of feeds that is overtaken by a newer one holds nothing back: a result that the newer one does not speak of has it read again", async () => {
+  let at = 1_000;
+  const list = () => ({ feeds: { feeds: [{ ...feedAt(7, "Oslo"), kept_at: at }] } });
+  const { ground: on, kernel } = await ground({ "feed.list": list });
+  const view = automation(on);
+  const made = await shown(view);
+  let answers: (list: Json) => void = () => {};
+  const late = new Promise<Json>((resolve) => void (answers = resolve));
+  const old = list();
+  kernel.answers["feed.list"] = () => late;
+  made.button("Refresh").click();
+  await passes();
+  kernel.answers["feed.list"] = list;
+  made.button("Refresh").click();
+  await passes();
+  kernel.says("feed.values", snow, 1);
+  assert.match(returned(made), /Snow/);
+  at = 2_000;
+  kernel.says("feed.values", { ...snow, at, revision: 2, result: { value: "Rain" } }, 2);
+  await passes();
+  assert.match(returned(made), /Rain/);
+  answers(old);
+  await passes();
+  assert.match(returned(made), /Rain/);
+  view.end?.();
 });

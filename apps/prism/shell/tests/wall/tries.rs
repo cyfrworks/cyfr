@@ -6,7 +6,7 @@ use std::io::{BufRead as _, BufReader, ErrorKind};
 use std::net::{TcpListener, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Child, Command, Stdio, exit, id};
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread::sleep;
@@ -48,6 +48,11 @@ const TRIES: &[Try] = &[
         "each press has CYFR's menu come, wherever the one before was let go",
         each_press_counts,
     ),
+    #[cfg(windows)]
+    (
+        "no press on CYFR's menu goes through to the page",
+        nothing_through_the_menu,
+    ),
     (
         "a key is one press for a page that is slow with it too",
         one_press_on_a_slow_page,
@@ -81,6 +86,18 @@ const TRIES: &[Try] = &[
     (
         "a window that goes under its menu leaves the keyboard where it is",
         nothing_taken_after_a_menu,
+    ),
+    (
+        "what CYFR asks stays as the application's window goes",
+        what_is_asked_stays,
+    ),
+    (
+        "a start brings what CYFR asked as its windows were put away",
+        what_was_put_away_comes_back,
+    ),
+    (
+        "a home that opens late leaves the keyboard where it is",
+        nothing_taken_by_a_late_home,
     ),
     #[cfg(not(target_os = "linux"))]
     ("no day of a page's lies over what CYFR asks", no_day),
@@ -170,7 +187,12 @@ fn ends(mut child: Child, most: Duration) -> Option<i32> {
 
 /// Has the windows' own thread run, and `tries` beside it.
 fn run(tries: fn(&AppHandle)) -> ! {
-    let app = tauri::Builder::default()
+    let app = tauri::Builder::default();
+    #[cfg(windows)]
+    let app = app.on_menu_event(|_, _| {
+        CHOSEN.fetch_add(1, Ordering::Relaxed);
+    });
+    let app = app
         .manage(menu::Waiting::default())
         .invoke_handler(tauri::generate_handler![bridge_post])
         .build(tauri::generate_context!(test = true))
@@ -192,6 +214,10 @@ fn run(tries: fn(&AppHandle)) -> ! {
     });
     unreachable!("a try ends the process")
 }
+
+/// How many lines of a menu were chosen.
+#[cfg(windows)]
+static CHOSEN: AtomicUsize = AtomicUsize::new(0);
 
 // ── what is tried ───────────────────────────────────────────
 
@@ -219,12 +245,17 @@ fn no_window_to_pick_files(app: &AppHandle) {
 fn no_network(app: &AppHandle) {
     // A peer is asked for by its number, which finds it where no name is found.
     // Something else may have one of the two that the number stands for.
-    let both = || {
-        let listens = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+    let both = |port: u16| {
+        let listens = TcpListener::bind(("127.0.0.1", port)).ok()?;
         let hears = UdpSocket::bind(listens.local_addr().ok()?).ok()?;
         Some((listens, hears))
     };
-    let (listens, hears) = (0..50).find_map(|_| both()).expect("a port for both");
+    // The system's own choice first, and then numbers from all over the range:
+    // it hands them out one after the other, and a whole stretch of them may
+    // be kept from the other kind, as Windows keeps some.
+    let spread = (0..400_u16).map(|nth| 20_000 + nth * 101);
+    let mut tried = std::iter::repeat_n(0_u16, 8).chain(spread);
+    let (listens, hears) = tried.find_map(both).expect("a port for both");
     listens.set_nonblocking(true).expect("it need not wait");
     hears.set_nonblocking(true).expect("it need not wait");
     let port = listens.local_addr().expect("its address").port();
@@ -404,7 +435,7 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
     hand(&["again", "enter"]);
     none_comes("the key was held down while CYFR asked");
     hand(&["up", "enter"]);
-    types_elsewhere(app, "down", |_| ());
+    types_elsewhere(app, MAIN, "down", |_| ());
     comes_back(app);
     hand(&["again", "enter"]);
     none_comes("the key went down in another program");
@@ -413,7 +444,7 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
     // keyboard: Windows takes it for the active one, and tells it what is typed in
     // the other. It comes before its person a moment after they pressed there.
     let mut before = BTreeSet::new();
-    types_elsewhere(app, "key", |app| {
+    types_elsewhere(app, MAIN, "key", |app| {
         close(app, MAIN);
         makes(app, MAIN, false, COMES);
         there(app, |app| {
@@ -435,7 +466,7 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
 fn no_menu_for_who_left(app: &AppHandle) {
     open(app, MAIN);
     press(app, MAIN);
-    types_elsewhere(app, "key", |_| ());
+    types_elsewhere(app, MAIN, "key", |_| ());
     comes_back(app);
     let before = on_screen(id());
     sleep(NEVER / 4);
@@ -477,6 +508,39 @@ fn each_press_counts(app: &AppHandle) {
     for _ in 0..8 {
         comes_for_the_next("the menu, each time");
     }
+}
+
+/// They read the menu before they go on to a line of it, as anybody does. Each
+/// press on a line chooses it. Of each that the menu came by the page hears, and
+/// of none on the menu.
+#[cfg(windows)]
+fn nothing_through_the_menu(app: &AppHandle) {
+    make_hand();
+    open(app, MAIN);
+    let asks = "const it = () => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {}); addEventListener('click', it); addEventListener('keydown', (e) => e.key === 'Enter' && !e.repeat && it())";
+    says(app, MAIN, asks);
+    let before = on_screen(id());
+    for n in 0..30 {
+        eprintln!("TRACE round {n}");
+        if n % 2 == 0 {
+            press(app, MAIN);
+        } else {
+            hand(&["key", "enter"]);
+        }
+        until("the menu", || !since(&before).is_empty());
+        sleep(Duration::from_millis(400));
+        hand(&["key", "escape"]);
+        until("the menu is gone", || since(&before).is_empty());
+        sleep(Duration::from_millis(1300));
+        eprintln!("TRACE asked by nobody's press");
+        says(
+            app,
+            MAIN,
+            "__TAURI_INTERNALS__.invoke('bridge_post').catch(() => {})",
+        );
+        sleep(Duration::from_millis(500));
+    }
+    let _ = CHOSEN.load(Ordering::Relaxed);
 }
 
 /// An engine hands out a key once more that a page made nothing of, whenever that
@@ -524,7 +588,7 @@ fn comes_back(app: &AppHandle) {
 
 /// The person goes to another program and types there, once this one `does`
 /// something: a `key`, or one that goes `down` and is held. It comes to that one.
-fn types_elsewhere(app: &AppHandle, how: &str, does: impl FnOnce(&AppHandle)) {
+fn types_elsewhere(app: &AppHandle, label: &str, how: &str, does: impl FnOnce(&AppHandle)) {
     let mut another = Command::new(std::env::current_exe().expect("this program"))
         .env(TRY, ANOTHER)
         .stdout(Stdio::piped())
@@ -533,7 +597,7 @@ fn types_elsewhere(app: &AppHandle, how: &str, does: impl FnOnce(&AppHandle)) {
     let says = another.stdout.take().expect("it says so");
     let said = BufReader::new(says).lines().next();
     assert_eq!(said.expect("it says so").expect("it can be read"), ANOTHER);
-    press(app, MAIN);
+    press(app, label);
     does(app);
     hand(&[how, "enter"]);
     assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
@@ -544,6 +608,24 @@ fn typed_into(app: &AppHandle) {
     open(app, MAIN);
     println!("{ANOTHER}");
     hears(app, r#"["pointerdown","keydown"]"#);
+}
+
+/// Whoever waits to be let in goes to another program, and the application's window
+/// comes in the place of the one that said so.
+fn nothing_taken_by_a_late_home(app: &AppHandle) {
+    open(app, SYSTEM);
+    there(app, |app| {
+        let asking = app.get_webview_window(SYSTEM).expect("it is open");
+        asking.set_focus().expect("it comes to the front");
+    });
+    types_elsewhere(app, SYSTEM, "key", |app| {
+        there(app, |app| {
+            goes(app, SYSTEM);
+            windows::make(app, MAIN, u64::from(id()), Made).expect("it is made");
+            windows::arrange(app);
+        });
+        sleep(NEVER);
+    });
 }
 
 /// A home is switched from elsewhere, or its page ends, while its person has
@@ -559,7 +641,7 @@ fn nothing_taken_after_a_menu(app: &AppHandle) {
     close(app, MAIN);
     until("the menu is gone", || since(&nothing).is_empty());
     open(app, MAIN);
-    types_elsewhere(app, "key", |app| open(app, SYSTEM));
+    types_elsewhere(app, MAIN, "key", |app| open(app, SYSTEM));
     close(app, SYSTEM);
     press(app, MAIN);
     there(app, |_| has_pointer(true));
@@ -568,7 +650,7 @@ fn nothing_taken_after_a_menu(app: &AppHandle) {
     sleep(NEVER);
     assert_eq!(since(&before), [""; 0]);
     there(app, |_| has_pointer(false));
-    types_elsewhere(app, "key", |app| open(app, SYSTEM));
+    types_elsewhere(app, MAIN, "key", |app| open(app, SYSTEM));
 }
 
 /// Has the pointer to itself as another program may, or gives it back. To the X
@@ -938,6 +1020,66 @@ fn alone_over(app: &AppHandle, before: &BTreeSet<String>, long: Duration) {
     until("the screen as it was", || since(before).is_empty());
 }
 
+/// Whether it was there before the application's window went, or comes with that.
+/// Nothing else would be left of CYFR for its person to come to.
+fn what_is_asked_stays(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    let application = on_screen(id());
+    open(app, SYSTEM);
+    let asks = since(&application);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    // This desktop leaves it there whatever it is. GNOME's takes what is modal.
+    #[cfg(target_os = "linux")]
+    assert!(!there(app, |app| {
+        use gtk::prelude::GtkWindowExt as _;
+        goes(app, MAIN);
+        let asking = app.get_webview_window(SYSTEM).expect("it is open");
+        asking.gtk_window().expect("it is GTK's").is_modal()
+    }));
+    #[cfg(not(target_os = "linux"))]
+    there(app, |app| goes(app, MAIN));
+    until("it is gone", || app.get_webview_window(MAIN).is_none());
+    sleep(NEVER);
+    assert_eq!(since(&nothing), asks);
+    press(app, SYSTEM);
+    until("the press", || heard(app, SYSTEM) == r#"["pointerdown"]"#);
+    close(app, SYSTEM);
+
+    open(app, MAIN);
+    let application = on_screen(id());
+    there(app, |app| {
+        goes(app, MAIN);
+        windows::make(app, SYSTEM, u64::from(id()), Made).expect("it is made");
+        windows::arrange(app);
+    });
+    until("it is gone", || app.get_webview_window(MAIN).is_none());
+    until("what is asked", || since(&application).len() == 1);
+    sleep(NEVER);
+    assert_eq!(since(&nothing).len(), 1);
+}
+
+/// The application's window was put away with what CYFR asks over it, and goes.
+fn what_was_put_away_comes_back(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    let application = on_screen(id());
+    open(app, SYSTEM);
+    let asks = since(&application);
+    there(app, |app| {
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        main.minimize().expect("it is put away");
+    });
+    until("an empty screen", || since(&nothing).is_empty());
+    close(app, MAIN);
+    sleep(NEVER);
+    assert_eq!(since(&nothing), [""; 0], "nobody pressed for it");
+    // On Linux a start says by what it was pressed for.
+    let press = cfg!(target_os = "linux").then(|| "try_TIME0".to_owned());
+    windows::front(app, press);
+    until("what is asked", || since(&nothing) == asks);
+}
+
 #[cfg(windows)]
 fn no_window_without_a_page(app: &AppHandle) {
     open(app, MAIN);
@@ -1030,6 +1172,15 @@ fn makes(app: &AppHandle, label: &'static str, comes: bool, most: Duration) {
     until("its page", || {
         asks(app, label, "document.readyState").as_deref() == Some(r#""complete""#)
     });
+    // An engine drops a press on a page that it has not painted yet, and may be
+    // later with that than with the document. CYFR's own is empty here, and has
+    // nothing to paint.
+    if label == MAIN {
+        until("its first picture", || {
+            let painted = "performance.getEntriesByType('paint').length > 0";
+            asks(app, label, painted).as_deref() == Some("true")
+        });
+    }
     says(
         app,
         label,
@@ -1041,12 +1192,13 @@ fn makes(app: &AppHandle, label: &'static str, comes: bool, most: Duration) {
 /// Takes it away as the shell does, which arranges the windows as it is told
 /// that one is gone (`run`).
 fn close(app: &AppHandle, label: &'static str) {
-    there(app, move |app| {
-        let window = app.get_webview_window(label).expect("it is open");
-        windows::lets_go(app, label);
-        window.destroy().expect("it goes");
-    });
+    there(app, move |app| goes(app, label));
     until("it is gone", || app.get_webview_window(label).is_none());
+}
+
+fn goes(app: &AppHandle, label: &str) {
+    let window = app.get_webview_window(label).expect("it is open");
+    windows::goes(&window.as_ref().window()).expect("it goes");
 }
 
 /// What the expression `script` comes to in the page of `label`, if anything.
@@ -1118,9 +1270,14 @@ fn press_with(app: &AppHandle, label: &str, button: &str) {
         true => window.scale_factor().expect("its screen has one"),
         false => 1.0,
     };
-    let x = (f64::from(at.x) / by + 60.0).round();
-    let y = ((f64::from(at.y) + f64::from(size.height) / 2.0) / by).round();
-    let on = hand(&[button, &x.to_string(), &y.to_string()]);
+    let x = f64::from(at.x) / by + 60.0;
+    let y = (f64::from(at.y) + f64::from(size.height) / 2.0) / by;
+    press_at(button, x, y);
+}
+
+fn press_at(button: &str, x: f64, y: f64) {
+    let [x, y] = [x, y].map(|it| it.round().to_string());
+    let on = hand(&[button, &x, &y]);
     // Another program's window may lie there, but not at a desktop of its own,
     // whose hand says nothing.
     if !on.is_empty() {

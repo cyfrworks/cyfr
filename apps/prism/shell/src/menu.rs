@@ -42,7 +42,26 @@ const UNDER_THE_NAME: (i32, i32) = (8, 50);
 /// The press that the menu at the name may come up for: of a person who is at
 /// the application, and pressed there a moment ago. The next one takes another.
 fn pressed_for(app: &AppHandle) -> Option<Press> {
-    presses::takes().filter(|_| windows::is_at(app, MAIN))
+    let took = presses::takes();
+    eprintln!(
+        "TRACE pressed {}, is at {}",
+        took.is_some(),
+        windows::is_at(app, MAIN)
+    );
+    took.filter(|_| windows::is_at(app, MAIN))
+}
+
+/// What comes in the menu's place where no press was seen for it: the list of the
+/// homes, in CYFR's own window, which keeps nothing from any other program. So
+/// whoever presses by a screen reader or by their voice comes there too, and a page
+/// that asks by itself has no more by it than by any form it may ask for.
+fn instead(app: &AppHandle) -> Option<Choice> {
+    eprintln!(
+        "TRACE instead: is at {}, lately {}",
+        windows::is_at(app, MAIN),
+        presses::was_one_lately()
+    );
+    (windows::is_at(app, MAIN) && !presses::was_one_lately()).then_some(Choice::All)
 }
 
 /// The person chose a line of the menu at the name, or it is gone.

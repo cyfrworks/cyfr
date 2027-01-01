@@ -4,8 +4,16 @@
 // The account that was last signed in to here with a passkey, and which
 // passkey that was, kept in this browser's localStorage: so the device page can
 // say whose it is and ask that passkey once. It is a memory and proves nothing.
-// It goes as its person says that they are somebody else, and as the account
-// lists the passkey no more.
+// It goes as its person says that they are somebody else, by a press or by the
+// recovery code of another account, and as the account lists the passkey no more.
+//
+// Whoever typed a recovery code and goes on with a passkey instead is expected:
+// the next page to ask reads that once. It is a memory only once the passkey was
+// used here, since it may be on another computer.
+//
+// With the account it keeps that its person answered whether they still have
+// their recovery code (`devices.js`), and not what: so that goes as the account
+// does.
 
 import {isIdentifier, unb64} from "./encoding.js"
 
@@ -13,20 +21,44 @@ const KEY = "cyfr-account"
 
 /** What `storage` remembers; every call survives a storage that throws or is absent. */
 export function remembered(storage) {
+  const read = () => {
+    try {
+      return JSON.parse(storage.getItem(KEY)) ?? {}
+    } catch (_error) {
+      return {}
+    }
+  }
+  const writes = ({identifier, key: {credential_id}}, more = {}) => {
+    try {
+      storage.setItem(KEY, JSON.stringify({identifier, key: {credential_id}, ...more}))
+    } catch (_error) {
+      // Forgotten, the device page asks for any passkey.
+    }
+  }
   return {
     /** The account `identifier` was signed in to with its passkey `key`. */
-    keep({identifier, key: {credential_id}}) {
-      try {
-        storage.setItem(KEY, JSON.stringify({identifier, key: {credential_id}}))
-      } catch (_error) {
-        // Forgotten, the device page asks for any passkey.
-      }
+    keep(account) {
+      const {identifier, asked} = read()
+      writes(account, identifier === account.identifier && asked !== undefined ? {asked} : {})
     },
 
-    /** `{identifier, key: {credential_id}}`, or null. */
+    /** Whoever is of `account`, signed in with its passkey, answered for the recovery code that was made at `at`. */
+    answers: (account, at) => writes(account, {asked: at}),
+
+    /** Whether who is of the account `identifier` answered here for the recovery code that was made at `at`. */
+    answered(identifier, at) {
+      const held = read()
+      return held.identifier === identifier && held.asked === at
+    },
+
+    /** The next page to ask is to ask for `key` of the account `identifier`, in place of whoever was here. */
+    expects: (account) => writes(account, {expected: true}),
+
+    /** `{identifier, key: {credential_id}}`, or null. One that is only expected is answered once. */
     account() {
       try {
-        const {identifier, key: {credential_id}} = JSON.parse(storage.getItem(KEY))
+        const {identifier, key: {credential_id}, expected} = JSON.parse(storage.getItem(KEY))
+        if (expected) storage.removeItem(KEY)
         return isIdentifier(identifier) && unb64(credential_id, 1, 1023) ? {identifier, key: {credential_id}} : null
       } catch (_error) {
         return null

@@ -195,13 +195,13 @@ func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
 		says    []string
 	}{
 		"another schema": {"0.9.0", "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.9.0\n", nil, []string{
-			"and release 0.10.0 runs only on a database built from schema", "so nothing was stopped or changed.\nThis CYFR works as it did.\nThe files in it are on its Files page",
+			"and release 0.10.0 runs only on one with the layout", "so nothing was stopped or changed.\nYour CYFR works as it did.\nIts files are on its Files page",
 			"To start over on release 0.10.0"}},
 		"an older CYFR's": {"0.8.0", "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", nil, []string{
-			"To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'.\n"}},
-		"no answer": {"0.9.0", "", errors.New("docker exec failed"), []string{"could not read which schema this CYFR's database was built from"}},
+			"To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'.\n"}},
+		"no answer": {"0.9.0", "", errors.New("docker exec failed"), []string{"could not read which layout your CYFR's database has"}},
 		"no answer, the file on the release": {"0.10.0", "", errors.New("docker exec failed"), []string{
-			"could not read which schema this CYFR's database was built from"}},
+			"could not read which layout your CYFR's database has"}},
 		"its own": {"0.9.0", "CYFR_SCHEMA=" + schemaRelease + "\nCYFR_RELEASE=0.9.0\n", nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -250,12 +250,12 @@ func TestUpdateInstallsOnlyANewerRelease(t *testing.T) {
 		installs        bool
 		says            string
 	}{
-		{"0.9.0", "0.9.0", false, "cyfr 0.9.0 is the newest release."},
-		{"0.9.1", "0.8.7", false, "cyfr 0.9.1 is newer than the newest release, 0.8.7, so it stays."},
-		{"0.6.0-alpha.1", "0.5.8", false, "cyfr 0.6.0-alpha.1 is newer than the newest release, 0.5.8"},
-		{"dev", "0.9.0", false, "This cyfr is a development build (dev), which cyfr update does not replace."},
-		{"0.9.0", "0.10.0", true, "Updating cyfr from 0.9.0 to 0.10.0..."},
-		{"0.6.0-alpha.1", "0.6.0", true, "Updating cyfr from 0.6.0-alpha.1 to 0.6.0..."},
+		{"0.9.0", "0.9.0", false, "The cyfr command is 0.9.0, the newest release."},
+		{"0.9.1", "0.8.7", false, "The cyfr command is 0.9.1, which is newer than the newest release, 0.8.7, so it stays."},
+		{"0.6.0-alpha.1", "0.5.8", false, "The cyfr command is 0.6.0-alpha.1, which is newer than the newest release, 0.5.8, so it stays."},
+		{"dev", "0.9.0", false, "This cyfr command is a development build (dev), which cyfr update does not replace."},
+		{"0.9.0", "0.10.0", true, "Updating the cyfr command from 0.9.0 to 0.10.0..."},
+		{"0.6.0-alpha.1", "0.6.0", true, "Updating the cyfr command from 0.6.0-alpha.1 to 0.6.0..."},
 	} {
 		t.Run(c.current+" to "+c.latest, func(t *testing.T) {
 			s := newProgramScenario(t, c.current, c.latest)
@@ -273,7 +273,7 @@ func TestUpdateInstallsOnlyANewerRelease(t *testing.T) {
 				s.unchanged()
 				return
 			}
-			if !strings.Contains(out, "cyfr "+c.latest+" is installed at "+resolvedPath(t, s.self)+".") {
+			if !strings.Contains(out, "The cyfr command "+c.latest+" is installed at "+resolvedPath(t, s.self)+".") {
 				t.Errorf("cyfr update did not say where it installed:\n%s", out)
 			}
 			if strings.Contains(out, "No CYFR") {
@@ -295,11 +295,11 @@ func TestUpdateVersionInstallsExactlyThatRelease(t *testing.T) {
 		installs         bool
 		says             string
 	}{
-		{"0.9.0", "0.10.0-rc.1", true, "Updating cyfr from 0.9.0 to 0.10.0-rc.1..."},
-		{"0.9.0", "0.8.0", true, "Installing cyfr 0.8.0, older than this cyfr's 0.9.0, as --version asks..."},
-		{"0.6.0", "0.6.0-alpha.1", true, "Installing cyfr 0.6.0-alpha.1, older than this cyfr's 0.6.0"},
-		{"dev", "0.9.0", true, "Updating cyfr from dev to 0.9.0..."},
-		{"0.9.0", "0.9.0", false, "This cyfr is release 0.9.0 already."},
+		{"0.9.0", "0.10.0-rc.1", true, "Updating the cyfr command from 0.9.0 to 0.10.0-rc.1..."},
+		{"0.9.0", "0.8.0", true, "Installing the cyfr command 0.8.0, which is older than the 0.9.0 you have, as --version asks..."},
+		{"0.6.0", "0.6.0-alpha.1", true, "Installing the cyfr command 0.6.0-alpha.1, which is older than the 0.6.0 you have"},
+		{"dev", "0.9.0", true, "Updating the cyfr command from dev to 0.9.0..."},
+		{"0.9.0", "0.9.0", false, "The cyfr command is release 0.9.0 already."},
 	} {
 		t.Run(c.current+" to "+c.version, func(t *testing.T) {
 			s := newProgramScenario(t, c.current, "1.0.0")
@@ -345,7 +345,7 @@ func TestUpdateRefusesBeforeAnyRequest(t *testing.T) {
 	s = newProgramScenario(t, "0.6.0-alpha.1", "")
 	s.latestErr = release.ErrNoRelease
 	out, err := s.run(updateOptions{})
-	if err != nil || !strings.Contains(out, "No newer release of CYFR is published, so this cyfr (0.6.0-alpha.1) stays.\n") || !strings.Contains(out, programOnlyHere(t)) {
+	if err != nil || !strings.Contains(out, "There is no newer release, so the cyfr command stays at 0.6.0-alpha.1.\n") || !strings.Contains(out, programOnlyHere(t)) {
 		t.Errorf("no published release answered %v:\n%s", err, out)
 	}
 	s.unchanged()
@@ -358,14 +358,14 @@ func TestUpdateRefusesWhatDoesNotVerify(t *testing.T) {
 		err  error
 		says string
 	}{
-		"unverified": {fmt.Errorf("%w: cyfr_0.9.1_linux_amd64.tar.gz does not match the release's signed checksums.txt", release.ErrUnverified), "did not verify"},
+		"unverified": {fmt.Errorf("%w: cyfr_0.9.1_linux_amd64.tar.gz does not match the release's signed checksums.txt", release.ErrUnverified), "could not be verified"},
 		"transport":  {errors.New("download https://github.com/x: HTTP 503"), "could not download release 0.9.1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newProgramScenario(t, "0.9.0", "0.9.1")
 			s.answer = func() ([]byte, error) { return nil, c.err }
 			out, err := s.run(updateOptions{})
-			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), "; "+resolvedPath(t, s.self)+" is unchanged and your CYFR was not touched") {
+			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), ". "+resolvedPath(t, s.self)+" is unchanged, and your CYFR was not touched") {
 				t.Fatalf("cyfr update answered %v:\n%s", err, out)
 			}
 			s.unchanged()
@@ -396,7 +396,7 @@ func TestUpdateHandsOverToTheInstalledProgram(t *testing.T) {
 	s := newProgramScenario(t, "0.9.0", "0.9.1")
 	s.handErr = errors.New("exec format error")
 	_, err := s.run(updateOptions{})
-	if err == nil || !strings.Contains(err.Error(), "cyfr 0.9.1 is installed at "+resolvedPath(t, s.self)+", but it could not be started (exec format error); your CYFR was not touched") {
+	if err == nil || !strings.Contains(err.Error(), "The cyfr command 0.9.1 is installed at "+resolvedPath(t, s.self)+", but it could not be started (exec format error). Your CYFR was not touched") {
 		t.Errorf("a failed handover answered %v", err)
 	}
 	if got := read(t, s.self); got != "new cyfr 0.9.1" {
@@ -417,7 +417,7 @@ func TestUpdateHandsOverToTheInstalledProgram(t *testing.T) {
 		return []byte("new cyfr"), nil
 	}
 	_, err = s.runContext(ctx, updateOptions{})
-	if err == nil || !strings.Contains(err.Error(), "interrupted once cyfr 0.9.1 was installed, before CYFR was updated") || len(s.handed) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "interrupted after the cyfr command 0.9.1 was installed and before CYFR was updated") || len(s.handed) != 0 {
 		t.Errorf("an interrupt during the install answered %v, handovers %v", err, s.handed)
 	}
 }
@@ -452,7 +452,7 @@ func TestUpdateGoesOnWhereTheFolderHoldsACYFR(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "absent")
 	t.Setenv(folderVar, absent)
 	out, err = s.run(updateOptions{})
-	if err != nil || !strings.Contains(out, "No CYFR is set up in the folder "+absent+", so there is nothing more to update; run 'cyfr up' to set one up.\n") {
+	if err != nil || !strings.Contains(out, "No CYFR is set up in the folder "+absent+", so there is nothing more to update. Run 'cyfr up' to set one up.\n") {
 		t.Fatalf("cyfr update started beside a compose file, its folder elsewhere, answered %v:\n%s", err, out)
 	}
 	s.unchanged()
@@ -470,7 +470,7 @@ func TestContinueAsChecksTheRelease(t *testing.T) {
 
 	s = newProgramScenario(t, "0.9.0", "1.0.0")
 	out, err = s.run(updateOptions{continueAs: "0.9.1"})
-	if err == nil || !strings.Contains(err.Error(), "The cyfr at "+s.self+" is 0.9.0, not release 0.9.1 that cyfr update installed; your CYFR was not touched") || s.lookups != 0 {
+	if err == nil || !strings.Contains(err.Error(), "The cyfr command at "+s.self+" is 0.9.0, and not release 0.9.1, which cyfr update installed. Your CYFR was not touched") || s.lookups != 0 {
 		t.Errorf("a program of another release answered %v:\n%s", err, out)
 	}
 	s.unchanged()
@@ -535,7 +535,7 @@ func TestUpdateLeavesAPackagesProgramToThePackage(t *testing.T) {
 				again += " --version " + c.options.version
 			}
 			_, err := s.run(c.options)
-			want := "This cyfr, " + s.self + ", belongs to the package cyfr-other, which cyfr update does not change; nothing was changed. Update it with the system's package tool, then run '" + again + "'"
+			want := "The cyfr command, " + s.self + ", belongs to the package cyfr-other, which cyfr update does not change; nothing was changed. Update it with your system's package manager, then run '" + again + "'"
 			if err == nil || err.Error() != want {
 				t.Errorf("cyfr update answered %v, want %q", err, want)
 			}
@@ -611,7 +611,7 @@ func TestUpdateHandsOverForReal(t *testing.T) {
 	if status != 7 {
 		t.Fatalf("the update exited %d, want the new program's 7:\n%s\n%s", status, stdout, stderr)
 	}
-	for _, line := range []string{"Updating cyfr from 0.9.0 to 0.10.0...", "cyfr 0.10.0 is installed at " + self + ".", "the new program ran"} {
+	for _, line := range []string{"Updating the cyfr command from 0.9.0 to 0.10.0...", "The cyfr command 0.10.0 is installed at " + self + ".", "the new program ran"} {
 		if !strings.Contains(stdout, line) {
 			t.Errorf("the output lacks %q:\n%s", line, stdout)
 		}

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CYFR
+Comment=A workspace for working with AI
+Exec=/usr/bin/prism %u
+Icon=@APP@
+StartupNotify=true
+StartupWMClass=@APP@
+Categories=Office;

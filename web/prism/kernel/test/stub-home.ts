@@ -80,6 +80,8 @@ export interface StubHome {
   shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
+  /** Has the person answer the open card that is called `title` on another of their screens. */
+  answers(title: string, verdict: string): void;
   /** The word of an invitation's link, which lets one person in. */
   invite(): string;
   /** A device's one-time ticket, as its shell gets one over the device channel. */
@@ -363,7 +365,18 @@ export async function stubHome(options: Options): Promise<StubHome> {
   function end(card: string, state: string, verdict?: string): void {
     const held = cards.get(card);
     if (!held || held.state !== "open") return;
+    if (verdict === "allow_always") allowed.push({ answer: id("ans"), line: "http", caller: "Your Aqua", about: held.title, may_be_for_any: false });
     showCard({ ...held, state, ...(verdict ? { verdict } : {}) });
+  }
+
+  /** What the person always allows, each from the card they answered so. */
+  const allowed: Json[] = [];
+
+  /** Ends a card with its person's answer, on whichever screen they gave it. */
+  function settle(card: string, verdict: string): void {
+    end(card, "settled", verdict);
+    settled.get(card)?.(verdict);
+    settled.delete(card);
   }
 
   // ── operations ─────────────────────────────────────────────
@@ -479,6 +492,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (waits) return waits;
         return { ok: { shared: { share: id("shr") } } };
       }
+      case "system.answers":
+        return { ok: { answers: { answers: allowed, more: false } } };
       case "system.settle": {
         const card = cards.get(args.card);
         if (!card || card.state !== "open" || card.revision !== args.revision || !card.verdicts.includes(args.verdict)) {
@@ -494,9 +509,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } else if (waits) {
           confirmations.delete(args.card);
         }
-        end(args.card, "settled", args.verdict);
-        settled.get(args.card)?.(args.verdict);
-        settled.delete(args.card);
+        settle(args.card, args.verdict);
         return { ok: { settled: { card: args.card, revision: args.revision, verdict: args.verdict } } };
       }
       case "tile.list": {
@@ -777,6 +790,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
             readings.add(reading);
             deliver(reading, ++listsSeq, { item: { refresh: true, data: { change: 1 } } });
             deliver(reading, ++listsSeq, { snapshot: { at: Date.now(), revision: 0 } });
+          } else if (frame.stream === "session.changes") {
+            // Whoever reads where they are signed in is told at once to read it, and nothing here changes it.
+            readings.add(reading);
+            deliver(reading, 1, { item: { refresh: false, data: {} } });
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });
           }
@@ -1002,6 +1019,7 @@ document.getElementById("sign").onclick = () => {
       listsChanged();
     },
     raise: (card) => raise(card).verdict,
+    answers: (title, verdict) => settle([...cards.values()].find((card) => card.title === title && card.state === "open")!.card, verdict),
     invite() {
       const code = toBase64Url(randomBytes(32));
       invitations.add(code);

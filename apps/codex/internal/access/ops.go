@@ -58,7 +58,7 @@ func (e *Engine) doStart(ctx context.Context, cause string, health time.Duration
 	if s.unwaited {
 		return r, ErrWaitStopped
 	}
-	return r, errors.New("cyfr " + cause + ": the stack did not start: " + s.why)
+	return r, errors.New("cyfr " + cause + ": CYFR did not start: " + s.why)
 }
 
 // unfinished blocks Start while the journal holds an operation Resume

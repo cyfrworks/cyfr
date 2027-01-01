@@ -49,6 +49,10 @@ pub(super) struct Held {
 }
 
 impl Held {
+    pub(super) fn page(&self) -> Option<u64> {
+        self.page
+    }
+
     /// Whether a press now is one with the press before it.
     fn is_same_press(&mut self, now: Steady) -> bool {
         let before = std::mem::replace(&mut self.pressed, now);
@@ -87,6 +91,13 @@ impl Homes {
     /// that is theirs to close.
     pub fn quits(&mut self, now: Now) -> Vec<Act> {
         self.asks_to_leave(Leaving::Quit, now)
+    }
+
+    /// The program ends, whoever ends it. Nothing is signed from then on: what
+    /// the system was asking its person for is decided no more, whatever it says
+    /// of them yet.
+    pub fn signs_no_more(&mut self, now: Now) -> Vec<Act> {
+        self.on_surface(now, |surface| surface.undecided(now.steady))
     }
 
     /// The person signs out where nothing says what that drops.
@@ -173,7 +184,10 @@ impl Homes {
             self.close_page(page, crate::bridge::FormEnd::Done, now, acts);
         }
         match leaving {
-            Leaving::Quit => acts.push(Act::Quit { failed: false }),
+            Leaving::Quit => {
+                acts.extend(self.signs_no_more(now));
+                acts.push(Act::Quit { failed: false });
+            }
             Leaving::SignOut => acts.extend(self.sign_out(now)),
         }
     }
@@ -203,7 +217,7 @@ impl Homes {
             self.surfaced(shown, now, acts);
             Some(page)
         } else if let Some((page, shown)) = self.surface.page_first(says, now.steady) {
-            self.presented(page, shown, now, acts);
+            self.presented((page, super::Opened::Own), shown, now, acts);
             Some(page)
         } else {
             let said = self.surface.says(unsent(leaving));

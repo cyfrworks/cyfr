@@ -29,16 +29,16 @@ export function button(label: string, run: () => unknown, attributes: Record<str
   return made;
 }
 
-/** A button that is a picture: what it does is its name, and no text of the page's. */
+/** A button that is a picture: what it does is its name, and no text of the page's. It is called by its title alone: a label besides would have it said twice, since a title is handed on as what a key is described by wherever it is not its name. */
 export function icon(name: string, picture: SymbolName, run: () => unknown): HTMLButtonElement {
-  const made = button("", run, { class: "icon", "aria-label": name, title: name });
+  const made = button("", run, { class: "icon", title: name });
   made.append(symbol(picture));
   return made;
 }
 
 /** A copy affordance whose icon is drawn by the application stylesheet. */
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
-  button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
+  button("", run, { class: "icon copy", title: name });
 
 /** What gets the focus once the page has it, and what had it on the page as that was asked for. */
 let next: { element: HTMLElement; from: Element | null } | undefined;
@@ -148,10 +148,10 @@ export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unkno
     made.classList.remove("sure");
   };
   // A scroll is told of after it was, so one that ended before the press is told of after it.
-  const scrolled = () => {
+  const scrolled = onceScrolled(() => {
     const { left, top } = made.getBoundingClientRect();
     if (left !== first?.at.left || top !== first.at.top) settle();
-  };
+  });
   const begins = () => {
     settle();
     const id = `asks-${++notes}`;
@@ -248,6 +248,13 @@ export function shut(folded: HTMLDetailsElement): void {
   folded.open = false;
   focuses(folded.children[0] as HTMLElement);
 }
+
+/**
+ * What hears that something was scrolled, and has `looks` measure where it is by then: in the frame that is drawn of it, and never as the scroll is told.
+ * WebKit holds the line of whoever reads further up as something above them gets another height, and ends that for good in whatever is measured while its
+ * scroll is told and something in it waits to be laid out.
+ */
+export const onceScrolled = (looks: () => void) => (): void => void requestAnimationFrame(() => looks());
 
 /** A fold whose panel floats over what is beside it: Escape closes it, and so does the focus going on to something else. */
 export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {

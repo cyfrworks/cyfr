@@ -14,12 +14,14 @@ use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _, PresenceError};
 use prism_host::lock::{DeviceState, Keys};
 use prism_host::outside::{Clock as _, Steady};
+use prism_host::passkeys::ROOM_PX;
+use prism_host::signin::{How, Taken};
 use prism_host::sync::State;
 use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, Going, HomeRow, HomesAct, Leaving, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note,
-    Notice, Over, Page, Passkey, SignInAct, SignInPage, Submit, UpdatePage,
+    Fact, Going, HomeRow, HomesAct, Leaving, LetsIn, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS,
+    Note, Notice, Over, Page, Passkey, SignInAct, SignInPage, Submit, TakenFace, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
@@ -86,8 +88,13 @@ fn state(json: &Json) -> State {
 fn passkey(json: &Json) -> Passkey {
     let (name, of) = json.as_object().unwrap().iter().next().unwrap();
     match name.as_str() {
-        "opened" => Passkey::Opened {},
+        "opened" => Passkey::Opened {
+            instead: of.get("instead").is_some(),
+        },
+        "pressed" => Passkey::Pressed {},
+        "signed" => Passkey::Signed {},
         "no_browser" => Passkey::NoBrowser {},
+        "clock" => Passkey::Clock {},
         "over" => Passkey::Over {},
         "other_account" => Passkey::OtherAccount {},
         "refused" => Passkey::Refused {
@@ -95,6 +102,14 @@ fn passkey(json: &Json) -> Passkey {
         },
         other => panic!("{other}"),
     }
+}
+
+fn taken(json: &Json) -> TakenFace {
+    let all = [How::Replaced, How::Removed];
+    let how = all.into_iter().find(|how| how.name() == text(&json["how"]));
+    let how = how.expect("a key comes off so");
+    let at = spelled(&json["at"]);
+    Taken { how, at }.into()
 }
 
 fn note(json: &Json) -> Note {
@@ -105,6 +120,7 @@ fn note(json: &Json) -> Note {
         "waits" => Note::Waits {
             says: says(),
             code: code(),
+            new_key: of.get("new_key").is_some(),
             passkey: of.get("passkey").map(passkey),
         },
         "later" => Note::Later { says: says() },
@@ -116,6 +132,7 @@ fn note(json: &Json) -> Note {
             code: code(),
         },
         "unreached" => Note::Unreached {},
+        "unplaced" => Note::Unplaced {},
         "unrelayed" => Note::Unrelayed {},
         "not_this_time" => Note::NotThisTime {},
         "ended" => Note::Ended { code: code() },
@@ -141,6 +158,7 @@ fn page_of(json: &Json) -> Page {
                 state: it.get("state").map(state),
                 note: it.get("note").map(note),
                 waiting: spelled(&it["waiting"]),
+                is_new: it.get("new").is_some(),
                 shown: it["shown"].as_bool().unwrap(),
             }),
             account: json.get("account").map(account),
@@ -156,6 +174,17 @@ fn page_of(json: &Json) -> Page {
                 })
             }),
             offered: json.get("offered").map(string),
+            passkey: json.get("passkey").is_some(),
+            confirms: json.get("confirms").map(|it| {
+                Box::new(LetsIn {
+                    home: string(&it["home"]),
+                    name: string(&it["name"]),
+                    origin: string(&it["origin"]),
+                    by_link: it.get("by_link").is_some(),
+                    code: string(&it["code"]),
+                    removed: it.get("removed").is_some(),
+                })
+            }),
         },
         "update" => {
             let names = |name: &str| each(&json[name], string);
@@ -183,12 +212,22 @@ fn page_of(json: &Json) -> Page {
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start {
                 accounts: string(&json["accounts"]),
+                passkey: json.get("passkey").is_some(),
+                taken: json.get("taken").map(taken),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
                 offered: json.get("offered").is_some(),
             },
+            "passkey" => SignInPage::Passkey {
+                accounts: string(&json["accounts"]),
+                touch: ["first", "only", "second"]
+                    .into_iter()
+                    .find(|it| json["touch"] == *it)
+                    .expect("it is for one of these"),
+            },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
+                instead: json.get("instead").is_some(),
             },
             "signing_in" => SignInPage::SigningIn {
                 accounts: string(&json["accounts"]),
@@ -196,6 +235,7 @@ fn page_of(json: &Json) -> Page {
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
+                passkey: json.get("passkey").is_some(),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },
@@ -304,7 +344,14 @@ fn submit_json(submit: &Submit) -> Json {
                 json!({"rename": {"home": home.as_str(), "name": name}})
             }
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
-            HomesAct::Confirm { home } => json!({"confirm": {"home": home.as_str()}}),
+            HomesAct::Confirm {
+                home,
+                in_browser: false,
+            } => json!({"confirm": {"home": home.as_str()}}),
+            HomesAct::Confirm {
+                home,
+                in_browser: true,
+            } => json!({"confirm": {"home": home.as_str(), "in_browser": true}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
             HomesAct::Stop => json!({"stop": {}}),
@@ -316,6 +363,7 @@ fn submit_json(submit: &Submit) -> Json {
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Another => json!({"another": {}}),
+            SignInAct::Browse => json!({"browse": {}}),
             SignInAct::Forget => json!({"forget": {}}),
             SignInAct::ForgetOthers => json!({"forget_others": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
@@ -382,6 +430,7 @@ fn a_host_counts_as_the_vector_says() {
         "address_chars": MAX_ADDRESS_CHARS,
         "listed": MAX_LISTED,
         "form_calls": MAX_FORM_CALLS,
+        "passkey_room_px": ROOM_PX,
     });
     assert_eq!(*limits, counts);
 
@@ -507,7 +556,7 @@ struct Desk {
     /// The last thing a form asked for.
     asked: Option<Asked>,
     /// The last card that was to be settled, and the last prompt.
-    settling: Option<CardId>,
+    settling: Option<(Home, CardId)>,
     prompt: Option<CardFace>,
 }
 
@@ -596,7 +645,7 @@ impl Desk {
                 Act::Open(_) => continue,
                 Act::Tell(told) => json!({"tell": self.told(&told)}),
                 Act::Settle(settle) => {
-                    self.settling = Some(settle.card);
+                    self.settling = Some((settle.home.clone(), settle.card));
                     json!({"settle": settle_json(&settle)})
                 }
                 Act::Prompt(face) => {
@@ -606,6 +655,7 @@ impl Desk {
                 }
                 Act::EndPrompt(_) => json!({"end_prompt": true}),
                 Act::Submitted { submit, .. } => json!({"submit": submit_json(&submit)}),
+                Act::Begins => json!({"begins": true}),
                 Act::Call { asked, op, args } => {
                     self.asked = Some(asked);
                     json!({"call": {"op": op, "args": read_json(args.as_str())}})
@@ -746,8 +796,8 @@ impl Desk {
             }
             ("says", _) => self.says(step),
             ("settled", with) => {
-                let card = self.settling.expect("a card was to be settled");
-                self.surface.settled(card, came(with), now)
+                let (home, card) = self.settling.as_ref().expect("a card was to be settled");
+                self.surface.settled(home, *card, came(with), now)
             }
             ("finished", with) => match came(with) {
                 Ok(()) => self.surface.close(self.number, now),

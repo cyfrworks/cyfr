@@ -44,7 +44,7 @@
 </section>
 <section id="show-code" hidden>
 <h1>Save your recovery code</h1>
-<p>If you lose your passkeys, this is the only way back. Keep it somewhere safe.</p>
+<p>If you lose your passkeys, this is the only way back. Keep it somewhere that is not this computer. If you lose it, nobody can give you another.</p>
 <p class="code" id="code"></p>
 <div class="actions">
 <button type="button" id="copy">Copy</button>
@@ -60,7 +60,7 @@
 </section>
 <section id="rename" hidden>
 <h1>Choose another name</h1>
-<p>Someone else just took that name. Your recovery code still works.</p>
+<p><span id="rename-why"></span> Your recovery code still works.</p>
 <label for="rename-name">Your @name</label>
 <div class="name"><span>@</span><input id="rename-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
 <div class="actions"><button type="button" class="primary" id="rename-submit">Use this name</button></div>

@@ -62,15 +62,15 @@ func TestAnUpdateSnapshotsAStoppedHomeBeforeItSwitches(t *testing.T) {
 		"stop caddy", "stop cyfrd", "stop teller", "stop locus", "stop locus-guard",
 		"run --rm --no-deps -T cyfrd "+testLive, "-cf - -- srv/cyfr/home", "-cf - -- srv/cyfr/teller", "SCAFFOLD WRITE", "ENGINE start update")
 	if got := folderOf(t, filepath.Join(s.snapshotDir(), "home")); !maps.Equal(got, homeFiles) {
-		t.Errorf("the snapshot's home holds %q, want %q", got, homeFiles)
+		t.Errorf("the backup's home holds %q, want %q", got, homeFiles)
 	}
 	if got := folderOf(t, filepath.Join(s.snapshotDir(), "teller")); !maps.Equal(got, tellerFiles) {
-		t.Errorf("the snapshot's teller folder holds %q, want %q", got, tellerFiles)
+		t.Errorf("the backup's teller folder holds %q, want %q", got, tellerFiles)
 	}
 	if got := read(t, "docker-compose.yml"); got != string(switched(shippedCompose(t))) {
 		t.Errorf("docker-compose.yml is not the release's:\n%s", got)
 	}
-	if !strings.Contains(out, "Scaffold files updated (wit/).\n") {
+	if !strings.Contains(out, "Updated the release's files in wit/.\n") {
 		t.Errorf("the update does not say which files it wrote:\n%s", out)
 	}
 }
@@ -83,7 +83,7 @@ func TestAnUpdateStopsNothingItCouldNotFinish(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.answer("schema.out", "CYFR_SCHEMA="+schemaOther+"\nCYFR_RELEASE=0.8.0\n")
 		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "there is no upgrade path between them, so nothing was stopped or changed") {
+		if err == nil || !strings.Contains(err.Error(), "A database cannot be moved from one to the other, so nothing was stopped or changed") {
 			t.Fatalf("cyfr update answered %v\n%s", err, out)
 		}
 		s.nothingStopped()
@@ -131,14 +131,14 @@ func TestABackupHoldsTheTellersFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := []string{"home", "teller", "homes", "scaffold", ".env", "compose", "Caddyfile"}; !slices.Equal(m.Parts, want) || m.StorageAdapter != "local" {
-		t.Errorf("the snapshot says it holds %v of a home on %s, want %v on local", m.Parts, m.StorageAdapter, want)
+		t.Errorf("the backup says it holds %v of a home on %s, want %v on local", m.Parts, m.StorageAdapter, want)
 	}
 	if got := folderOf(t, filepath.Join(dir, "teller")); !maps.Equal(got, tellerFiles) {
-		t.Errorf("the snapshot's teller folder holds %q, want %q", got, tellerFiles)
+		t.Errorf("the backup's teller folder holds %q, want %q", got, tellerFiles)
 	}
 	for name, content := range folderOf(t, dir) {
 		if strings.Contains(content, scenarioMaster) && name != "teller/keyring.json" {
-			t.Errorf("the snapshot's %s holds the keyring", name)
+			t.Errorf("the backup's %s holds the keyring", name)
 		}
 	}
 	if strings.Contains(out, scenarioMaster) {
@@ -152,12 +152,12 @@ func TestABackupHoldsTheTellersFolder(t *testing.T) {
 // it would hold data nobody reads, or none.
 func TestABackupRefusesAHomeThatWouldNotReadAgain(t *testing.T) {
 	for lost, says := range map[string]string{
-		databaseAt:                 "CYFR's database is not at data/home/home.db",
-		"data/home/home.json":      "CYFR's description is not at data/home/home.json",
-		"data/home":                "CYFR's database is not at data/home/home.db",
-		"data/teller/keyring.json": "CYFR's keyring is not at data/teller/keyring.json",
-		"data/teller/floor":        "CYFR's keyring's floor is not at data/teller/floor",
-		"data/teller":              "CYFR's keyring's floor is not at data/teller/floor",
+		databaseAt:                 "CYFR's database is missing or empty at data/home/home.db",
+		"data/home/home.json":      "CYFR's description is missing or empty at data/home/home.json",
+		"data/home":                "CYFR's database is missing or empty at data/home/home.db",
+		"data/teller/keyring.json": "CYFR's keyring is missing or empty at data/teller/keyring.json",
+		"data/teller/floor":        "CYFR's record of the keys' version is missing or empty at data/teller/floor",
+		"data/teller":              "CYFR's record of the keys' version is missing or empty at data/teller/floor",
 	} {
 		t.Run(lost, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -179,8 +179,8 @@ func TestABackupRefusesAHomeThatWouldNotReadAgain(t *testing.T) {
 // release in the update's place is written.
 func TestNoSnapshotIsLeftThatARestoreWouldRefuse(t *testing.T) {
 	spoiled := map[string]struct{ at, content, says string }{
-		"a description that is none": {"data/home/home.json", "{", "its home's description does not read"},
-		"another home's description": {"data/home/home.json", strings.Replace(scenarioDescription, "scenarioscenario", otherHome, 1), `its home is CYFR "` + otherHome + `"`},
+		"a description that is none": {"data/home/home.json", "{", "its description of CYFR could not be read"},
+		"another home's description": {"data/home/home.json", strings.Replace(scenarioDescription, "scenarioscenario", otherHome, 1), `its data is of the CYFR "` + otherHome + `"`},
 		"a database that is none":    {databaseAt, "text", "the database is not a SQLite file"},
 	}
 	for name, c := range spoiledTellers {
@@ -196,7 +196,7 @@ func TestNoSnapshotIsLeftThatARestoreWouldRefuse(t *testing.T) {
 				s.lose(c.at)
 				s.edit(c.at, c.content)
 				out, err := takes(s)
-				if err == nil || !strings.HasPrefix(err.Error(), "The snapshot failed: a restore would refuse what was copied, since "+c.says) {
+				if err == nil || !strings.HasPrefix(err.Error(), "The backup failed: the copy could not be restored, because "+c.says) {
 					t.Fatalf("cyfr %s answered %v, want it to say %q\n%s", command, err, c.says, out)
 				}
 				if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {
@@ -273,7 +273,7 @@ func TestARestorePutsTheHomeAndItsKeysBack(t *testing.T) {
 		t.Error("the declared restore stays barred")
 	}
 	inOrder(t, r.log(), "stop cyfrd", testOffline+testLive, "--entrypoint rm", "--entrypoint tar", testOffline+testMark, "ENGINE start restore")
-	if !strings.Contains(out, "Declared restore "+testDeclared+"; "+restoreTakesAway+".\n") {
+	if !strings.Contains(out, "Restored ("+testDeclared+"). CYFR's "+restoreTakesAway+".\n") {
 		t.Errorf("the restore does not say what it declared:\n%s", out)
 	}
 }
@@ -346,20 +346,20 @@ func TestARestoreRefusesASnapshotThatWouldNotOpen(t *testing.T) {
 		spoil func(t *testing.T, r *restoreScenario)
 		says  string
 	}{
-		"another CYFR's home":        {write("home/home.json", `{"version":1,"home_id":"anotheranotheran"}`), `its home is CYFR "anotheranotheran", and its .env names CYFR "scenarioscenario" (CYFR_INSTANCE_ID)`},
-		"a description that is none": {write("home/home.json", "{"), "its home's description does not read"},
-		"no database":                {remove("home/home.db"), "the database does not read"},
+		"another CYFR's home":        {write("home/home.json", `{"version":1,"home_id":"anotheranotheran"}`), `its data is of the CYFR "anotheranotheran", and its .env names the CYFR "scenarioscenario" (CYFR_INSTANCE_ID)`},
+		"a description that is none": {write("home/home.json", "{"), "its description of CYFR could not be read"},
+		"no database":                {remove("home/home.db"), "the database could not be read"},
 		"a database that is none":    {write("home/home.db", "text"), "the database is not a SQLite file"},
-		"no keyring":                 {remove("teller/keyring.json"), "its teller folder holds no keyring.json, without which nothing in its database is read again"},
-		"no floor":                   {remove("teller/floor"), "its teller folder holds no floor, without which nothing in its database is read again"},
-		"an empty floor":             {write("teller/floor", ""), "its teller folder holds no floor"},
+		"no keyring":                 {remove("teller/keyring.json"), "its folder teller has no keyring.json, without which its credentials cannot be opened"},
+		"no floor":                   {remove("teller/floor"), "its folder teller has no floor, without which its credentials cannot be opened"},
+		"an empty floor":             {write("teller/floor", ""), "its folder teller has no floor"},
 		"a list without the keys' part": {manifest(func(m *snapshotManifest) {
 			m.Parts = slices.DeleteFunc(m.Parts, func(p string) bool { return p == "teller" })
-		}), "snapshot.json does not list the part teller"},
+		}), "snapshot.json does not list teller"},
 		"a list without the kept part": {manifest(func(m *snapshotManifest) {
 			m.Parts = slices.DeleteFunc(m.Parts, func(p string) bool { return p == "homes" })
-		}), "snapshot.json does not list the part homes"},
-		"a home that is not on the host": {manifest(func(m *snapshotManifest) { m.StorageAdapter = "s3" }), "snapshot.json's storage adapter is s3"},
+		}), "snapshot.json does not list homes"},
+		"a home that is not on the host": {manifest(func(m *snapshotManifest) { m.StorageAdapter = "s3" }), "snapshot.json says that the data is kept in s3"},
 	}
 	for name, c := range spoiledTellers {
 		cases[name] = struct {
@@ -399,9 +399,9 @@ func TestARestoreRefusesAStackItCannotWrite(t *testing.T) {
 			r.editService("locus", func(locus map[string]any) { locus["image"] = "" })
 		}, "no locus service with an image"},
 		"a CYFR that takes no bar": {func(r *restoreScenario) { r.answer("config.nobar", "") },
-			"the cyfrd service takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env"},
+			"the cyfrd service reads CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env"},
 		"no teller": {func(r *restoreScenario) { r.editService("teller", nil) },
-			"the stack's configuration has no teller service"},
+			"docker-compose.yml has no teller service"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
@@ -450,15 +450,15 @@ func TestARestoreThatIsNotDeclaredStaysBarred(t *testing.T) {
 			r.answer("mark.err", "cyfrd: the home's keyring is older than its floor\n")
 			r.answer("mark.exit", "1")
 		}, "the home's keyring is older than its floor"},
-		"cyfrd names no restore": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=1\n") }, `did not answer a declaration (it counts "1" declarations and printed 0)`},
+		"cyfrd names no restore": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=1\n") }, `gave an answer that cyfr does not understand (it reported "1" restored CYFRs, but printed 0)`},
 		"cyfrd declares it for no home": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=0\n") },
-			"cyfrd admin restore-declare declared the restore of no CYFR, and it is to be declared in the one CYFR of the snapshot"},
+			"cyfrd admin restore-declare took the restore as of no CYFR, and it was for the one CYFR in the backup alone"},
 		"cyfrd declares it for another home": {func(r *restoreScenario) {
 			r.answer("mark.out", "CYFR_RESTORE_ID="+otherHome+":"+testRestored+"\nCYFR_RESTORE_DECLARED=1\n")
-		}, "cyfrd admin restore-declare declared the restore " + testRestored + " in CYFR " + otherHome + ", and it is to be declared in the one CYFR of the snapshot"},
+		}, "cyfrd admin restore-declare took the restore as " + testRestored + " in CYFR " + otherHome + ", and it was for the one CYFR in the backup alone"},
 		"cyfrd declares it for another beside it": {func(r *restoreScenario) {
 			r.answer("mark.out", "CYFR_RESTORE_ID=scenarioscenario:"+testRestored+"\nCYFR_RESTORE_ID="+otherHome+":"+testRestored+"\nCYFR_RESTORE_DECLARED=2\n")
-		}, "and it is to be declared in the one CYFR of the snapshot"},
+		}, "and it was for the one CYFR in the backup alone"},
 		"cyfrd declares none": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_ID=scenarioscenario:"+testRestored+"\n") }, "CYFR_RESTORE_DECLARED="},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -473,7 +473,7 @@ func TestARestoreThatIsNotDeclaredStaysBarred(t *testing.T) {
 				t.Errorf("an undeclared restore started CYFR:\n%s", strings.Join(r.log(), "\n"))
 			}
 			if got := read(t, databaseAt); got != sqliteBytes {
-				t.Errorf("the database is %q, want the snapshot's", got)
+				t.Errorf("the database is %q, want the backup's", got)
 			}
 			r.barred()
 		})
@@ -496,7 +496,7 @@ func TestAKeyringInEnvIsRefused(t *testing.T) {
 	}
 	defer unlock()
 	_, err = e.PlaceHome(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "CYFR_CRYPTO_KEYRING is set in .env, and a keyring is never kept there: CYFR's is in data/teller") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR_CRYPTO_KEYRING is set in .env, but CYFR's keys are never read from there: they are in data/teller") {
 		t.Fatalf("the start answered %v", err)
 	}
 	if !maps.Equal(before, treeOf(t, filepath.Join(s.project, "data"))) {

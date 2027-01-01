@@ -74,6 +74,16 @@ static class Hand
     static HashSet<int> Programs(string name) =>
         name == "*" ? [.. Process.GetProcesses().Where(it => it.ProcessName != "prism").Select(it => it.Id)] : [.. Process.GetProcessesByName(name).Select(it => it.Id)];
 
+    /// Every window there is. Where one goes as they are looked through, they are looked through again.
+    static AutomationElementCollection Windows()
+    {
+        while (true)
+        {
+            try { return AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition); }
+            catch (Exception why) when (why is ElementNotAvailableException or COMException) { Thread.Sleep(20); }
+        }
+    }
+
     /// Everything of `name` that is showing, each before what it holds.
     static List<Thing> Things(string name)
     {
@@ -94,7 +104,7 @@ static class Hand
             foreach (AutomationElement child in at.CachedChildren) Looks(child, role);
         }
         var programs = Programs(name);
-        foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+        foreach (AutomationElement window in Windows())
         {
             for (var again = true; again;)
             {
@@ -133,27 +143,13 @@ static class Hand
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char letter);
 
-    [StructLayout(LayoutKind.Sequential)] struct Gui { public int Size, Flags; public nint Active, Focus, Capture, Menu, Move, Caret; public int L, T, R, B; }
-    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Gui into);
-    static void Travels(int x, int y)
-    {
-        GetCursorPos(out var from);
-        var screen = System.Windows.Forms.SystemInformation.PrimaryMonitorSize;
-        const int Steps = 12;
-        for (var step = 1; step <= Steps; step++)
-        {
-            var (atX, atY) = (from.X + (x - from.X) * step / Steps, from.Y + (y - from.Y) * step / Steps);
-            mouse_event(0x8001, (atX * 65536 + screen.Width - 1) / screen.Width, (atY * 65536 + screen.Height - 1) / screen.Height, 0, 0);
-            Thread.Sleep(10);
-        }
-        Thread.Sleep(60);
-    }
-    static int Holds = 60;
     static void Press(int x, int y)
     {
-        Travels(x, y);
+        SetCursorPos(x, y);
+        mouse_event(1, 0, 0, 0, 0);
+        Thread.Sleep(100);
         mouse_event(2, 0, 0, 0, 0);
-        Thread.Sleep(Holds);
+        Thread.Sleep(60);
         mouse_event(4, 0, 0, 0, 0);
         Thread.Sleep(60);
     }
@@ -197,6 +193,22 @@ static class Hand
         var goesOn = role == "entry" || called.EndsWith('…');
         var at = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && (it.Text == called || goesOn && it.Text.StartsWith(called.TrimEnd('…')))));
         Press(at.X, at.Y);
+    }
+
+    /// Has it pressed by no hand, as Narrator has it.
+    static void Acts(string name, string role, string called)
+    {
+        var what = $"the {role} \"{called}\" of {name}";
+        Until(what, () => Things(name).Find(it => it.Role == role && it.Text == called));
+        var its = new AndCondition(new PropertyCondition(AutomationElement.NameProperty, called), new PropertyCondition(AutomationElement.ControlTypeProperty, Roles.First(it => it.Value == role).Key));
+        var programs = Programs(name);
+        foreach (AutomationElement window in Windows())
+        {
+            if (!programs.Contains(window.Current.ProcessId) || window.FindFirst(TreeScope.Descendants, its) is not { } found) continue;
+            ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+            return;
+        }
+        throw new Never($"a press of {what} by no hand");
     }
 
     // ── the screen, from outside ──────────────────────────────
@@ -384,6 +396,7 @@ static class Hand
             case "shows": return Shows(rest[0]);
             case "sees": Until($"\"{rest[1]}\" in {rest[0]}", () => Things(rest[0]).Exists(it => it.Text.Contains(rest[1])) ? "it" : null); break;
             case "presses": Presses(rest[0], rest[1], rest[2]); break;
+            case "acts": Acts(rest[0], rest[1], rest[2]); break;
             case "types": Presses(rest[0], rest[1], rest[2]); Writes(rest[3]); break;
             case "measures":
                 var of = Until($"the {rest[1]} \"{rest[2]}\" of {rest[0]}", () => Things(rest[0]).Find(it => it.Role == rest[1] && it.Text == rest[2]));
@@ -393,9 +406,6 @@ static class Hand
                 SetCursorPos(at.X, at.Y);
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
-            case "press": Press(int.Parse(rest[0]), int.Parse(rest[1])); break;
-            case "travels": Travels(int.Parse(rest[0]), int.Parse(rest[1])); break;
-            case "holds": Holds = int.Parse(rest[0]); break;
             case "keys": Keys(rest); break;
             case "writes": Writes(rest[0]); break;
             case "windows": lock (Came) return Came.ToArray();
@@ -422,7 +432,7 @@ static class Hand
             object answer;
             try { answer = new { did = Does(asked[0], asked[1..]) }; }
             // What Windows refuses is said as well, and it goes on.
-            catch (Exception why) when (why is Never or ExternalException or InvalidOperationException) { answer = new { never = why.Message }; }
+            catch (Exception why) when (why is Never or ExternalException or InvalidOperationException or ElementNotAvailableException) { answer = new { never = why.Message }; }
             Console.WriteLine(JsonSerializer.Serialize(answer));
         }
     }

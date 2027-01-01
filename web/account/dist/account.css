@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
 Copyright 2026 CYFR Works Inc.
-Built from web/account/src by web/account/build.mjs: 2708e13abf559539 */
+Built from web/account/src by web/account/build.mjs: 620f1b34eb3227d5 */
 /* ../../prism/kernel/src/tokens.css */
 :root {
   --font-sans:
@@ -216,6 +216,13 @@ hr {
   color: var(--ink-muted);
   font-size: 0.92rem;
 }
+details {
+  margin-top: 16px;
+}
+summary {
+  width: fit-content;
+  cursor: pointer;
+}
 .code {
   font-family: var(--font-mono);
   font-size: 1.05rem;
@@ -257,7 +264,7 @@ hr {
 }
 .ways {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
   gap: 12px;
   margin-top: 16px;
 }
@@ -322,7 +329,7 @@ button.danger {
   border-color: var(--status-bad);
   color: var(--status-bad);
 }
-button:disabled,
+:disabled,
 button[aria-disabled=true] {
   opacity: 0.55;
   cursor: default;
