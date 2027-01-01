@@ -121,7 +121,7 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     return comes;
   }
   const app = async () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
-  const pages = new Set();
+  const tabs = new Set();
   let pictured = 0;
 
   // It believes the proof's authority as a computer does that has it in its
@@ -240,7 +240,7 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     async tab(where, credentials = []) {
       const [at] = (await text(run("docker", ["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name]))).split(" ");
       const page = await until("the browser's DevTools", () => theirs(`${at}:9223`, where).catch((why) => (String(why).includes("fetch failed") ? undefined : Promise.reject(why))));
-      pages.add(page);
+      tabs.add(page);
       await page.devtools("WebAuthn.enable");
       const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
       const { authenticatorId } = await page.devtools("WebAuthn.addVirtualAuthenticator", { options });
@@ -264,7 +264,7 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     log: () => text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })),
     async leaves() {
       hands.stdin.end();
-      for (const page of pages) await page.close();
+      for (const page of tabs) await page.close();
       await rm(over, { recursive: true, force: true });
     },
   };
