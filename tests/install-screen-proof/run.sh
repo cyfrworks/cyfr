@@ -218,15 +218,17 @@ installs_the_program() {
   # cannot answer whether that folder holds a CYFR, so the script goes on into
   # no first run of its own, and this tree's cyfr meets the machine without
   # Docker below.
-  pane_step script "cat install.sh | CYFR_FOLDER=cyfr-proof sh" 900 "$SUDO_PROMPT" @password
+  pane_step script "cat install.sh | CYFR_FOLDER=cyfr-proof sh" 900 "$SUDO_PROMPT" @password '^Add cyfr to your PATH\? \[Y/n\]' y
   check "the install script exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it says it installs release $INSTALL_VERSION" transcript_has script "^Installing cyfr v${INSTALL_VERSION//./\\.}, the newest "
   check "sudo's own prompt asked once, for cosign (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "the release's signature is verified" transcript_has script 'Signature verified'
   check "the archive's checksum is verified" says script 'Checksum verified.'
-  check "it says how cyfr is found by its name" transcript_has script '^Run it as /home/proof/\.local/bin/cyfr\. After you log in again, or in this terminal after$'
+  check "it asks once whether to add cyfr to the PATH (asked ${PANE_ANSWERED[1]})" test "${PANE_ANSWERED[1]}" = 1
+  check "it says where it added the line" says script 'Added to ~/.bashrc, for every new terminal.'
+  check "a new terminal finds cyfr by its name" guest_ssh 'test "$(env PATH=/usr/bin:/bin bash -ic "command -v cyfr" 2>/dev/null)" = ~/.local/bin/cyfr'
   check "nothing is put where everybody would find it" guest_ssh '! ls -d /usr/local/bin/cyfr 2>/dev/null'
-  check "it names cyfr up" says script "Next: at a terminal, run /home/proof/.local/bin/cyfr up to set CYFR up and start it."
+  check "it ends on the line to paste" says script '  export PATH="$HOME/.local/bin:$PATH" && cyfr up'
   check "no Docker installed, no docker group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/cyfr && ! test -e ~/cyfr-proof'
   pane_step_end script
   guest_copy_in "$CANDIDATE_BIN" .local/bin/cyfr || fail "the candidate was not copied into the guest"
@@ -496,7 +498,7 @@ server_install() {
   account_standin
   if [ -n "$PUBLISHED" ]; then installs_the_program; else puts_the_program; fi
   # As the install script says it: the terminal is older than the folder.
-  pane_step by-name '. ~/.profile && command -v cyfr' 60
+  pane_step by-name 'export PATH="$HOME/.local/bin:$PATH" && command -v cyfr' 60
   check "cyfr is found by its name then" transcript_has by-name '^/home/proof/\.local/bin/cyfr$'
   pane_step_end by-name
   requirements_refused

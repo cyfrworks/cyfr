@@ -56,12 +56,14 @@ curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install
 
 On Windows, run it in a Unix shell such as Git Bash. That script is the one in this repository, as GitHub gives it out. Each release has its own beside it, `install.sh`, which you can check first: the release's signed `checksums.txt` names it.
 
-The script downloads `cyfr`, verifies the release's signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and then the download's checksum, and installs it. On Ubuntu 26.04 LTS at a terminal it installs cosign itself. Elsewhere it stops and says how to install it.
+The script downloads `cyfr`, verifies the release's signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and then the download's checksum, and installs it for you alone, in `~/.local/bin`, on Linux and on a Mac. On Ubuntu 26.04 LTS at a terminal it installs cosign itself. Elsewhere it stops and says how to install it.
+
+If your terminal doesn't find `cyfr` by its name afterwards, the script asks once whether to add it to your PATH, which is one line in your own shell file. It ends with a line to paste, which makes `cyfr` work in the terminal that is open.
 
 | Variable | What it does |
 |---|---|
 | `CYFR_VERSION` | Installs this version. Without it, the newest release, or the newest pre-release while there is no other |
-| `CYFR_INSTALL_DIR` | Installs into this folder |
+| `CYFR_INSTALL_DIR` | Installs into this folder instead of `~/.local/bin` |
 
 ### 2. Start CYFR
 
@@ -606,7 +608,7 @@ A release runs only on a database that its own version of the database's layout 
 cyfr uninstall
 ```
 
-It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and `cyfr` itself. CYFR's folder stays, with your data and backups, and so do the stack's volumes. A CYFR app on this computer stays too, with its data and key. The last lines name each, and how to remove it.
+It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and `cyfr` itself, with the line that the install script added to your shell file. CYFR's folder stays, with your data and backups, and so do the stack's volumes. A CYFR app on this computer stays too, with its data and key. The last lines name each, and how to remove it.
 
 ## Hosting many CYFRs
 

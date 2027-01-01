@@ -37,6 +37,7 @@ var uninstallCmd = &cobra.Command{
 cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It stops the stack as cyfr down does, then removes:
 - the stack's networks, the tailnet join's among them, and the images its compose file names (one another container still uses stays, and is said);
 - the link to this program in /usr/local/bin, as root through sudo;
+- the line by which your terminals find this program, where the installer added one to your shell's own file;
 - this program, by the path it runs from, and its record of the newest release in ~/.cyfr, with ~/.cyfr itself where that record is all it holds. A cyfr a package of the system's installed is left to the system's package tool.
 The program or its link stays when CYFR's folder holds it, or holds what it resolves to.
 
@@ -88,8 +89,11 @@ type uninstallPlan struct {
 	// self and link are the program and its link onto PATH, which the
 	// uninstall removes; inFolder are those of them the project folder
 	// holds, or holds what they resolve to, which stay.
-	self     string
-	link     bool
+	self string
+	link bool
+	// lines are the person's own shell files that have the installer's line
+	// (pathLines), which goes with this program. Nothing else of them does.
+	lines    []string
 	inFolder []string
 	// cache is this program's record of the newest release, which goes;
 	// "" when there is none or the folder holds it.
@@ -162,6 +166,13 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 				p.packaged, p.owner = self, owner
 			default:
 				p.self = self
+			}
+		}
+		if p.self != "" {
+			for _, file := range pathLines() {
+				if removable(file) {
+					p.lines = append(p.lines, file)
+				}
 			}
 		}
 		// The link onto PATH goes with what it links, this program.
@@ -309,6 +320,9 @@ func (p *uninstallPlan) show(out io.Writer) {
 		fmt.Fprintln(out, program)
 	} else if p.packaged != "" && p.link {
 		fmt.Fprintln(out, "  this program's link "+usrLocalLink)
+	}
+	for _, file := range p.lines {
+		fmt.Fprintln(out, "  "+lineWords(file))
 	}
 	switch {
 	case p.ownGone != "" && p.cache != "":
@@ -662,10 +676,16 @@ func (r *uninstallRun) stack(ctx context.Context, e stackEngine) error {
 // keeps a program that runs.
 var removeProgram = os.Remove
 
-// program removes this program, its record of the newest release, and its
-// folder for this account where that record is all it held.
+// program removes this program with the line by which terminals find it, its
+// record of the newest release, and its folder for this account where that record is all it held.
 func (r *uninstallRun) program() error {
 	p := r.p
+	for _, file := range p.lines {
+		if err := removePathLine(file); err != nil {
+			return r.failed("removing "+lineWords(file), err)
+		}
+		r.done(lineWords(file))
+	}
 	if p.self != "" {
 		switch err := removeProgram(p.self); {
 		case err == nil:

@@ -48,7 +48,7 @@ run_case() {
     case "$runner" in
         sh) output="$(sh "$fixture/case.sh" 2>&1)" ;;
         notty) output="$(setsid -w dash "$fixture/case.sh" 2>&1 </dev/null)" ;;
-        tty) output="$(script -qec "dash $fixture/case.sh" /dev/null 2>&1 </dev/null)" ;;
+        tty) output="$(printf '%s' "${typed:-}" | script -qec "dash $fixture/case.sh" /dev/null 2>&1)" ;;
     esac
     code=$?
     output="$(printf '%s' "$output" | tr -d '\r')"
@@ -416,24 +416,6 @@ run_case "CYFR_VERSION names a pre-release exactly" ok \
      [ \"\$version\" = 0.6.0-alpha.1 ]" \
     "resolved 0.6.0-alpha.1"
 
-# check_path says nothing when cyfr is on PATH. Off PATH it names the whole path,
-# and where it does not know the person's shell no line to put it there.
-mkdir "$fixture/on-path"
-printf '#!/bin/sh\n' >"$fixture/on-path/cyfr"
-chmod +x "$fixture/on-path/cyfr"
-run_case "a cyfr that PATH finds needs no word" ok \
-    "out=\$(PATH='$fixture/on-path:'\"\$PATH\" check_path '$fixture/on-path' '$fixture/on-path/cyfr')
-     [ -z \"\$out\" ]"
-
-run_case "off PATH it names the path to run" ok \
-    "SHELL=/bin/other
-     PATH=/usr/bin:/bin
-     out=\$(check_path /opt/cyfr-test /opt/cyfr-test/cyfr) && exit 1
-     printf '%s\n' \"\$out\"
-     case \"\$out\" in *'export PATH'*) exit 1 ;; esac" \
-    "cyfr is not on your PATH.
-Run it as /opt/cyfr-test/cyfr."
-
 # A destination that the package records name is refused before anything is
 # downloaded. A file of the person's own, or none, is installed over.
 dests="$fixture/dests"
@@ -575,9 +557,8 @@ fi
 # up is interrupted as Ctrl-C interrupts it, its whole process group
 # signalled, and says so a moment later. HOME is a new folder, whose
 # .local/bin is the install's, and TMPDIR another; sudo is a stand-in that
-# notes its runs and answers sudo.exit. SHELL is none that is known.
-# script_args are the script's own
-# arguments.
+# notes its runs and answers sudo.exit. SHELL is none that is known, but where a
+# case names one. script_args are the script's own arguments.
 fake_cyfr="$fixture/fake-cyfr"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/cyfr.runs"\n[ -t 0 ] && echo "(a terminal)" >> "%s/cyfr.runs"\n[ "$*" = "internal folder-holds-cyfr" ] && cat "%s/holds"\nif [ "$1" = up ] && [ -f "%s/up.int" ]; then\n    trap "sleep 1; echo Interrupted, as cyfr says it.; exit 130" INT\n    kill -INT 0\n    while :; do sleep 1; done\nfi\nexit 0\n' "$fixture" "$fixture" "$fixture" "$fixture" >"$fake_cyfr"
 chmod +x "$fake_cyfr"
@@ -627,17 +608,18 @@ install_case() {
          main ${script_args:-}" "$4"
 }
 bin="$fixture/home/.local/bin"
+# What the open terminal is given to paste.
+here='export PATH="$HOME/.local/bin:$PATH"'
 runs() { cat "$fixture/$1.runs" 2>/dev/null; }
 
 # With no terminal, under dash, the install ends on its last line, names
-# cyfr up by the path it is installed at, says cyfr is off PATH, runs
-# nothing of cyfr's but the question, and exits 0.
+# what sets CYFR up, runs nothing of cyfr's but the question, and exits 0.
 runner=notty
 install_case "with no terminal it ends naming cyfr up, and exits 0" ok "" \
-    "cyfr is not on your PATH.
-Run it as $bin/cyfr.
+    "cyfr v1.2.3 installed successfully to $bin/cyfr
 
-Next: at a terminal, run $bin/cyfr up to set CYFR up and start it."
+Next, at a terminal, to set up CYFR and start it, paste this:
+  $here && cyfr up"
 if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ] || [ -n "$(runs sudo)" ]; then
     printf 'FAIL: with no terminal cyfr ran as\n%s\nand sudo as\n%s\n' "$(runs cyfr)" "$(runs sudo)"
     failures=$((failures + 1))
@@ -661,7 +643,8 @@ checksum"
     fi
 done
 script_args="--enterprise --no-pull" install_case "with no terminal its line names the script's arguments" ok "" \
-    "Next: at a terminal, run $bin/cyfr up --enterprise --no-pull to set CYFR up and start it."
+    "Next, at a terminal, to set up CYFR and start it, paste this:
+  $here && cyfr up --enterprise --no-pull"
 run_case "has_tty answers no terminal under dash and ends nothing" ok \
     "has_tty && exit 1
      echo after" \
@@ -790,10 +773,11 @@ runner=tty
 install_case "on a terminal it runs cyfr up" ok "" \
     "cyfr v1.2.3 installed successfully to $bin/cyfr
 
-cyfr is not on your PATH.
-Run it as $bin/cyfr.
+Setting up CYFR: cyfr up
 
-Setting CYFR up: $bin/cyfr up"
+
+To use cyfr in this terminal, paste this:
+  $here"
 if [ "$(runs cyfr)" != "internal folder-holds-cyfr
 up
 (a terminal)" ]; then
@@ -801,7 +785,7 @@ up
     failures=$((failures + 1))
 fi
 script_args="--enterprise --no-pull" install_case "on a terminal cyfr up takes the script's arguments, in order" ok "" \
-    "Setting CYFR up: $bin/cyfr up --enterprise --no-pull"
+    "Setting up CYFR: cyfr up --enterprise --no-pull"
 if [ "$(runs cyfr)" != "internal folder-holds-cyfr
 up --enterprise --no-pull
 (a terminal)" ]; then
@@ -810,30 +794,38 @@ up --enterprise --no-pull
 fi
 install_case "with its output in a file it runs no cyfr up and names it" ok \
     "exec >'$fixture/install.log'" ""
-if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ] || ! grep -qxF "Next: at a terminal, run $bin/cyfr up to set CYFR up and start it." "$fixture/install.log"; then
+if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ] || [ "$(tail -n 1 "$fixture/install.log")" != "  $here && cyfr up" ]; then
     printf 'FAIL: with its output in a file, cyfr ran as\n%s\nand the file ends\n%s\n' "$(runs cyfr)" "$(tail -n 2 "$fixture/install.log")"
     failures=$((failures + 1))
 fi
-install_case "Ctrl-C during cyfr up waits for cyfr, whose words come last, and exits as it does" 130 \
+install_case "Ctrl-C during cyfr up waits for cyfr's words, and exits as it does" 130 \
     ": >'$fixture/up.int'" \
     "Interrupted, as cyfr says it."
-if [ "$(printf '%s\n' "$output" | tail -n 1)" != "Interrupted, as cyfr says it." ] || [ -n "$(ls -A "$fixture/tmp")" ]; then
+if [ "$(printf '%s\n' "$output" | tail -n 4)" != "Interrupted, as cyfr says it.
+
+To use cyfr in this terminal, paste this:
+  $here" ] || [ -n "$(ls -A "$fixture/tmp")" ]; then
     printf 'FAIL: after Ctrl-C during cyfr up the install printed\n%s\nand left in its temporary folder: %s\n' "$output" "$(ls -A "$fixture/tmp")"
     failures=$((failures + 1))
 fi
 holds=yes install_case "where a CYFR is set up it names cyfr up and runs nothing" ok "" \
-    "CYFR is set up on this computer: $bin/cyfr up starts it."
+    "CYFR is set up on this computer. To start it, paste this:
+  $here && cyfr up"
 if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ]; then
     printf 'FAIL: over a CYFR, cyfr ran as\n%s\n' "$(runs cyfr)"
     failures=$((failures + 1))
 fi
 
-# What a person installs for themselves is run by nobody else: nothing is put
-# where everybody on the computer would find it, whatever is there.
+# What a person installs is theirs: nothing is put where everybody on the computer
+# would find it, whatever is there.
 if [ -n "$(runs sudo)" ]; then
     printf 'FAIL: a cyfr in a person'"'"'s home had sudo run\n%s\n' "$(runs sudo)"
     failures=$((failures + 1))
 fi
+run_case "cyfr goes to ~/.local/bin on every system, whoever may write elsewhere" ok \
+    "HOME='$fixture/home'
+     unset CYFR_INSTALL_DIR
+     [ \"\$(resolve_install_dir)\" = '$bin' ]"
 # Another that the PATH finds stays as it is, and is told of: one for everybody
 # that is a program, and one that an earlier install linked into somebody's home.
 everybody="$fixture/everybody"
@@ -846,41 +838,155 @@ for kind in program link; do
     before="$(ls -l "$everybody")"
     install_case "a cyfr that is there for everybody, a $kind, stays and is told of" ok \
         "PATH='$everybody:'\"\$PATH\"" \
-        "There is a cyfr on this computer already, $everybody/cyfr, and your PATH finds that one. It stays as it is.
-Run the one installed now as $bin/cyfr.
-
-Setting CYFR up: $bin/cyfr up"
-    if [ "$(ls -l "$everybody")" != "$before" ] || ! grep -q 'the other' "$everybody/cyfr" || [ -n "$(runs sudo)" ]; then
-        printf 'FAIL: the cyfr for everybody, a %s, is changed: %s; sudo ran as %s\n' "$kind" "$(ls -l "$everybody")" "$(runs sudo)"
+        "Another cyfr is already at $everybody/cyfr. It stays as it is."
+    if [ "$(ls -l "$everybody")" != "$before" ] || ! grep -q 'the other' "$everybody/cyfr" || [ -n "$(runs sudo)" ] ||
+        [ "$(printf '%s\n' "$output" | tail -n 1)" != "  $here" ]; then
+        printf 'FAIL: the cyfr for everybody, a %s, is changed, or the one installed is not found: %s; sudo ran as %s\n%s\n' "$kind" "$(ls -l "$everybody")" "$(runs sudo)" "$output"
         failures=$((failures + 1))
     fi
 done
-# A link of the person's own that leads to the installed file is found by name.
+# One that is found by its name needs nothing: by its folder, or by a link of the
+# person's own.
 rm -rf "$everybody"
 mkdir "$everybody"
 ln -s "$bin/cyfr" "$everybody/cyfr"
-install_case "a link that leads to it has cyfr go by its name" ok \
-    "PATH='$everybody:'\"\$PATH\"" \
-    "cyfr v1.2.3 installed successfully to $bin/cyfr
+for folder in "$bin" "$everybody"; do
+    install_case "a cyfr that is found by its name asks nothing (${folder##*/})" ok \
+        "SHELL=/bin/bash PATH='$folder:'\"\$PATH\"" \
+        "cyfr v1.2.3 installed successfully to $bin/cyfr
 
-Setting CYFR up: cyfr up"
-# Off PATH, it says how a person puts it on their own: what a login reads, or a
-# line for the shell they have.
-install_case "where a login reads ~/.local/bin it says so" ok \
-    "printf 'PATH=\"\$HOME/.local/bin:\$PATH\"\\n' >\"\$HOME/.profile\"" \
-    "cyfr is not on your PATH.
-Run it as $bin/cyfr. After you log in again, or in this terminal after
-  . ~/.profile
-cyfr is found by its name."
-for shell in zsh bash; do
-    install_case "elsewhere it gives the line for $shell" ok \
-        "SHELL=/bin/$shell" \
-        "cyfr is not on your PATH.
-Run it as $bin/cyfr. To have it by its name in every new terminal of yours:
-  echo 'export PATH=\"$bin:\$PATH\"' >> ~/.${shell}rc
-
-Setting CYFR up: $bin/cyfr up"
+Setting up CYFR: cyfr up"
+    case "$output" in
+        *PATH* | *paste*)
+            printf 'FAIL: a cyfr that is found by its name is asked about:\n%s\n' "$output"
+            failures=$((failures + 1)) ;;
+    esac
 done
+
+# --- a person's own shell file ---
+
+# shell_case DESC SHELL FILE TYPED SNIPPET: an install for a person of that shell,
+# who types TYPED at its question. kept is what their file had.
+mark="# added by the CYFR installer"
+shell_case() {
+    typed="$4" install_case "$1" ok \
+        "SHELL=/usr/bin/$2
+         unset ZDOTDIR XDG_CONFIG_HOME
+         ${kept+mkdir -p \"\$(dirname \"\$HOME/$3\")\"; printf '$kept' >\"\$HOME/$3\"}
+         ${5:-:}" "${6:-}"
+}
+# holds FILE TEXT: FILE of the home has exactly TEXT.
+holds_exactly() {
+    if [ "$(cat "$fixture/home/$1" 2>/dev/null; echo .)" != "$2." ]; then
+        printf 'FAIL: %s: %s has\n%s\nand not\n%s\n' "$desc" "$1" "$(cat "$fixture/home/$1" 2>&1)" "$2"
+        failures=$((failures + 1))
+    fi
+}
+fish_here='set -gx PATH "$HOME/.local/bin" $PATH'
+for it in "bash .bashrc" "zsh .zshrc" "fish .config/fish/config.fish"; do
+    shell="${it%% *}" file="${it#* }"
+    line="$here"
+    [ "$shell" != fish ] || line="$fish_here"
+    for typed_yes in "
+" "y
+" "Yes
+"; do
+        kept='mine\n'
+        shell_case "$shell: one question, and yes by its key, a letter or the word" "$shell" "$file" "$typed_yes" "" "To use cyfr in this terminal, paste this:
+  $line"
+        holds_exactly "$file" "mine
+$line $mark
+"
+        if [ "$(printf '%s\n' "$output" | grep -c 'Add cyfr to your PATH? \[Y/n\]')" != 1 ] || ! printf '%s\n' "$output" | grep -qF "Added to ~/$file, for every new terminal." ||
+            [ "$(printf '%s\n' "$output" | tail -n 1)" != "  $line" ]; then
+            printf 'FAIL: %s is asked and told\n%s\n' "$shell" "$output"
+            failures=$((failures + 1))
+        fi
+    done
+    shell_case "$shell: no leaves the file as it is" "$shell" "$file" "n
+" "" "  $line"
+    holds_exactly "$file" "mine
+"
+    shell_case "$shell: no answer is no" "$shell" "$file" "" "" "  $line"
+    holds_exactly "$file" "mine
+"
+    unset kept
+    shell_case "$shell: a file that is not there is made" "$shell" "$file" "
+"
+    holds_exactly "$file" "$line $mark
+"
+    kept='no end'
+    shell_case "$shell: a last line without an end keeps to itself" "$shell" "$file" "
+"
+    holds_exactly "$file" "no end
+$line $mark
+"
+    # Installed again, from a terminal that is older than the line.
+    kept="mine\\n$line $mark\\n"
+    shell_case "$shell: a line that is there is not asked about, nor written again" "$shell" "$file" "
+" "" "  $line"
+    holds_exactly "$file" "mine
+$line $mark
+"
+    case "$output" in
+        *'[Y/n]'*)
+            printf 'FAIL: %s is asked about a line that is there\n' "$shell"
+            failures=$((failures + 1)) ;;
+    esac
+    runner=notty
+    kept='mine\n'
+    shell_case "$shell: with no terminal nothing is asked or changed, and both lines are printed" "$shell" "$file" "" "" \
+        "To add cyfr to your PATH:
+  echo '$line $mark' >> ~/$file
+
+Next, at a terminal, to set up CYFR and start it, paste this:
+  $line$([ "$shell" = fish ] && printf '; and ' || printf ' && ')cyfr up"
+    holds_exactly "$file" "mine
+"
+    runner=tty
+done
+unset kept
+# On a Mac each new terminal of bash's is a login.
+for has in .profile .bash_login .bash_profile; do
+    kept='mine\n'
+    shell_case "on a Mac bash reads $has" bash "$has" "
+" "detect_os() { echo darwin; }; detect_mac_arch() { echo arm64; }"
+    holds_exactly "$has" "mine
+$here $mark
+"
+done
+unset kept
+shell_case "zsh's own folder is where its file is" zsh .zshrc "
+" "ZDOTDIR=\"\$HOME/z\"; mkdir -p \"\$ZDOTDIR\""
+holds_exactly z/.zshrc "$here $mark
+"
+# A file that is a link stays one, and one that cannot be written is told of.
+shell_case "a shell file that is a link stays one" bash .bashrc "
+" "mkdir \"\$HOME/dots\"; echo mine >\"\$HOME/dots/bashrc\"; ln -s dots/bashrc \"\$HOME/.bashrc\""
+[ -L "$fixture/home/.bashrc" ] || { printf 'FAIL: the link .bashrc is replaced\n'; failures=$((failures + 1)); }
+holds_exactly dots/bashrc "mine
+$here $mark
+"
+if [ "$(id -u)" != 0 ]; then
+    shell_case "a file that cannot be written is told of, with the line" bash .bashrc "
+" "echo mine >\"\$HOME/.bashrc\"; chmod 400 \"\$HOME/.bashrc\"" "~/.bashrc couldn't be changed. To add it yourself:
+  echo '$here $mark' >> ~/.bashrc"
+fi
+# A folder whose name a shell would read otherwise is put into no line.
+rm -rf "$fixture/home"
+mkdir "$fixture/home"
+run_case "a folder that no line can have as it stands" ok \
+    "HOME='$fixture/home'
+     SHELL=/bin/bash here=
+     add_to_path \"\$HOME/it's \\\$mine\"
+     [ -z \"\$here\" ]" \
+    "cyfr is not on your PATH. Run it as $fixture/home/it's \$mine/cyfr."
+holds_exactly .bashrc ""
+# cyfr uninstall takes the line away by its end.
+if ! grep -qF "\"$mark\"" "$REPO_ROOT/apps/codex/cmd/shellpath.go"; then
+    printf 'FAIL: cyfr uninstall does not know "%s"\n' "$mark"
+    failures=$((failures + 1))
+fi
 # A sudo that will ask is announced before it asks, in cyfr's own words
 # (apps/codex/cmd/prerequisites.go holds each), naming Ubuntu on Ubuntu
 # 26.04 alone; one that asks nothing is not announced.
