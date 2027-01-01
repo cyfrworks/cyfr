@@ -8,13 +8,16 @@
 # INSTALLER, the app, cyfr-dial and the uninstaller are signed by the certificate SIGNER
 # names, which this Windows trusts, and timestamped, or none is signed where
 # SIGNER is nobody. The app trusts the key in the file TRUSTS for its updates
-# (scripts/release/app.py). CYFR installs, opens,
+# (scripts/release/app.py). This Windows is one without WebView2, by what an
+# installer looks at: nothing is installed until it is there, and its person is
+# led to Microsoft's page for it. Then CYFR installs, opens,
 # opens by a link of its own, and is removed; over OLDER, an installer of an
 # older version, it updates and keeps what the app wrote, and OLDER does not
 # go over it. Each time a cyfr-dial runs meanwhile that no app ends. This
 # script reads files of the app meanwhile, and nothing may end it for that: it is
-# waited for, and while it does not let go, nothing is changed. Nothing of it is anybody else's, and what is left behind after
-# each removal is listed: it is what was to be left and no more.
+# waited for, and while it does not let go, nothing is changed. Nothing of it is
+# anybody else's, and what is left behind after each removal is listed: it is what
+# was to be left and no more.
 #
 # Exit 0, or 1 when any of it is not so.
 param(
@@ -71,7 +74,7 @@ function Until($what, $seconds, [scriptblock]$so) {
 }
 
 function Run($file, $arguments, [scriptblock]$meanwhile) {
-  $run = Start-Process $file -ArgumentList $arguments -PassThru
+  $run = if ($arguments) { Start-Process $file -ArgumentList $arguments -PassThru } else { Start-Process $file -PassThru }
   if ($meanwhile) { & $meanwhile $run }
   if (-not $run.WaitForExit(180000)) { $run.Kill($true); throw "$(Split-Path -Leaf $file) $arguments did not end" }
   $run.ExitCode
@@ -122,6 +125,38 @@ function Refuses {
 }
 function Ended($running) {
   if (-not $running.WaitForExit(1000)) { $running.Kill(); throw "a cyfr-dial of before still runs" }
+}
+
+# Of a program, the window or the box that says so, and a press of a button in it
+# by its number: 1 is the one to go on, 2 gives up, 4 tries again.
+Add-Type -Namespace Of -Name Windows -UsingNamespace System.Text, System.Collections.Generic -MemberDefinition @"
+  delegate bool Each(IntPtr window, IntPtr nothing);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr nothing);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, Each each, IntPtr nothing);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int button);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint what, IntPtr which, IntPtr button);
+  static string Text(IntPtr window) { var text = new StringBuilder(2048); GetWindowText(window, text, text.Capacity); return text.ToString(); }
+  public static IntPtr That(uint process, string says) {
+    var found = IntPtr.Zero;
+    EnumWindows((window, _) => {
+      uint its; GetWindowThreadProcessId(window, out its);
+      if (its != process || !IsWindowVisible(window)) return true;
+      EnumChildWindows(window, (child, __) => { if (IsWindowVisible(child) && Text(child).Contains(says)) found = window; return found == IntPtr.Zero; }, IntPtr.Zero);
+      return found == IntPtr.Zero;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static void Press(IntPtr window, int button) { PostMessage(window, 0x111, (IntPtr)button, GetDlgItem(window, button)); }
+"@
+$pressed = [IntPtr]::Zero
+function Presses($run, $says, $button) {
+  # The one that was pressed last may still be there.
+  Until "the installer did not say: $says" 30 { [Of.Windows]::That($run.Id, $says) -notin [IntPtr]::Zero, $script:pressed }
+  $script:pressed = [Of.Windows]::That($run.Id, $says)
+  [Of.Windows]::Press($pressed, $button)
 }
 
 # This very program reads a file, and lets nobody take it away.
@@ -192,6 +227,48 @@ Signed $Installer
 $before = Left
 if ($before) { "before anything:"; $before | ForEach-Object { "  $_" } }
 
+"installs nothing where WebView2 is missing, and says so"
+$webview = "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+$has = "HKLM:\SOFTWARE\WOW6432Node\$webview", "HKCU:\SOFTWARE\$webview" | Where-Object { (Get-Item $_ -ErrorAction Ignore)?.GetValue("pv") }
+if ($has) { throw "this Windows has WebView2: $has" }
+function Without($how, $arguments, [scriptblock]$meanwhile) {
+  $code = Run $Installer $arguments $meanwhile
+  if ($code -ne 3) { throw "${how}: the installer ended with $code" }
+  foreach ($one in @($folder, $entry, $scheme) + $shortcuts) { if (Test-Path $one) { throw "${how}: there is $one" } }
+}
+$first, $missing, $waits = "Welcome to CYFR Setup", "CYFR needs Microsoft Edge WebView2", "then press Retry"
+Without "silent" "/S"
+Without "without pages" "/P" { param($run) Presses $run $missing 2 }
+Without "given up at once" "" { param($run) Presses $run $first 1; Presses $run $missing 2 }
+"leads to Microsoft's page where its person goes on, and waits for it"
+Without "given up later" "" {
+  param($run)
+  Presses $run $first 1
+  Presses $run $missing 1
+  # By this person's browser, or, where they have chosen none yet, by Windows'
+  # question which it is to be, which tells nobody the address.
+  $script:browser = $null
+  Until "Microsoft's page was not opened" 60 {
+    $script:browser = Get-CimInstance Win32_Process |
+      Where-Object { $_.Name -eq "OpenWith.exe" -or $_.CommandLine -like "*https://developer.microsoft.com/microsoft-edge/webview2/consumer/*" } | Select-Object -First 1
+    $script:browser
+  }
+  Write-Host "  by $($script:browser.Name)"
+  Presses $run $waits 4
+  Presses $run $waits 2
+}
+"goes on once WebView2 is there"
+$run = Start-Process $Installer -PassThru
+Presses $run $first 1
+Presses $run $missing 1
+Until "the installer did not wait" 30 { [Of.Windows]::That($run.Id, $waits) -ne [IntPtr]::Zero }
+New-Item "HKCU:\SOFTWARE\$webview" -Force | New-ItemProperty -Name pv -Value "1.0.0.0" | Out-Null
+Presses $run $waits 4
+Presses $run "Destination Folder" 2
+if (-not $run.WaitForExit(10000)) { $run.Kill(); throw "the installer did not end" }
+if (Test-Path $entry) { throw "the installer went on by itself" }
+Get-Process $script:browser.Name.Replace(".exe", "") -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+
 "installs on a computer without it, while its shortcuts cannot be written yet"
 $held = Held "Read" "Read"
 $code = Run $Installer "/S" {
@@ -205,7 +282,7 @@ if ($code) { throw "the installer ended with $code" }
 Installed $Version
 foreach ($file in $app, $dial, $uninstaller) { Signed $file }
 Refuses
-foreach ($of in "three ", "tauri ", "Rust's standard library ", "rustc-demangle ", "tailscale.com ", "NSIS, ", "Microsoft's installer of WebView2, ") {
+foreach ($of in "three ", "tauri ", "Rust's standard library ", "rustc-demangle ", "tailscale.com ", "NSIS, ") {
   if (-not (Select-String -LiteralPath (Join-Path $folder "licences.txt") -Pattern "^$([regex]::Escape($of)).*: " -CaseSensitive -Quiet)) { throw "its licences do not name $of" }
 }
 $bytes = [IO.File]::ReadAllBytes($app)

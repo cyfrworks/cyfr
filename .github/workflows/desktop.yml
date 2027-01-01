@@ -654,6 +654,11 @@ jobs:
           Export-Certificate -Cert $signer -FilePath trial.cer | Out-Null
           Import-Certificate trial.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 
+      # As an installer looks for it. The app finds it all the same.
+      - name: Have this Windows be one without WebView2
+        shell: pwsh
+        run: Remove-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" pv
+
       - name: Check it, installed, updated and removed
         env:
           ARCHITECTURE: ${{ matrix.architecture }}

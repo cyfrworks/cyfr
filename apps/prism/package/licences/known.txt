@@ -34,7 +34,6 @@
 5f517c3b81ec69d815e5bb061d5c9ade3470f40cb84a929438cd079fb1debaf0  Zlib,bzip2,CPL-1.0-WITH-NSIS-LZMA-exception  NSIS, in the installer and the uninstaller
 67724bb0a3e8eb9141fd5f4a322f74702c9efb78014d71a71822dc5155186160  MIT  Rust's standard library
 6a9b7bbbbdaa15696799230dbeac640e60f56a6abdbd3c77f49da80db350fdff  MIT  Rust's standard library
-6b3d576c118de4d2ce2683c8894c7bd150c94e4085d68ba64808f8a3a20a220e  Microsoft  Microsoft's installer of WebView2, in the installer
 6bec14e9964422603b0c4cd0a76a86683d93b6c42ec25319bbdf757e3cf3b5e3  MIT  nsis-tauri-utils, in the installer and the uninstaller
 6c34e57889f7620c8977fe9d0d383b97dc1dcdcdb6987165187ccaedaed49914  BSD-3-Clause  Basis Universal, with Zstandard
 6dfd07f610bd0ebc46b7335b12c3a780e5b14f0ee378318b2505db4a4dc7ba94  MIT  github.com/creack/pty

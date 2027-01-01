@@ -47,7 +47,7 @@ KNOWN = {
     "CDLA-Permissive-2.0": r"Community Data License Agreement",
 }
 # What a part may say of itself that it is under, beside what Cargo's may.
-CARRIED = {*KNOWN, "BSD-2-Clause", "BSD-3-Clause", "MIT-0", "0BSD", "LLVM-exception", "bzip2", "CPL-1.0", "NSIS-LZMA-exception", "Microsoft"} - {"BSD"}
+CARRIED = {*KNOWN, "BSD-2-Clause", "BSD-3-Clause", "MIT-0", "0BSD", "LLVM-exception", "bzip2", "CPL-1.0", "NSIS-LZMA-exception"} - {"BSD"}
 GNU = re.compile(r"GNU (LESSER |AFFERO |LIBRARY )?GENERAL PUBLIC LICENSE\s+Version")
 
 
@@ -131,7 +131,6 @@ def beside(target):
     """What the package has that no package manager knows of."""
     if "windows" in target:
         yield part("Microsoft's loader of WebView2", "", "BSD-3-Clause", "https://www.nuget.org/packages/Microsoft.Web.WebView2", [kept("webview2-loader")])
-        yield part("Microsoft's installer of WebView2, in the installer", "", "Microsoft", "https://developer.microsoft.com/microsoft-edge/webview2", [kept("webview2-setup")])
         yield part("NSIS, in the installer and the uninstaller", "", "Zlib AND bzip2 AND CPL-1.0 WITH NSIS-LZMA-exception", "https://nsis.sourceforge.io", [kept("nsis")])
         yield part("nsis-tauri-utils, in the installer and the uninstaller", "", "MIT OR Apache-2.0", "https://github.com/tauri-apps/nsis-tauri-utils", [kept("nsis-tauri-utils")])
 
