@@ -66,7 +66,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
           cameOf(item),
           started,
           input !== undefined && el("code", { class: "metadata-detail" }, input),
-          reason && el("span", { class: "metadata-detail" }, reason),
+          reason && el("div", { class: "metadata-detail" }, reason),
         ),
         button("Details", () => go({ page: "automation", run })),
       );

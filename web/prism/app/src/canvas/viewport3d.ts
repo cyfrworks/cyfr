@@ -891,7 +891,7 @@ export class Viewports {
     shown.notes = [...[...skipped].map(([node, why]) => `${among(store.view(node)?.name, node)} is not drawn: ${why}`), ...new Set(notes)].join(" ");
     this.#says(shown);
     shown.views.replaceChildren(...[{ name: "Everything", look: "whole" as const }, ...shown.seen.bookmarks].map(({ name, look }) => button(name, () => this.look(scene, look))));
-    shown.words.replaceChildren(...shown.seen.labels.map(({ says }) => el("span", { class: "cv-word" }, says)));
+    shown.words.replaceChildren(...shown.seen.labels.map(({ says }) => el("div", { class: "cv-word" }, says)));
     this.#ask();
   }
 

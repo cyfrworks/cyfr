@@ -3,11 +3,12 @@
 
 //! Runs: one started thing, and what became of it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{
     AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, OutboxRecord, Reaction, RecordKind,
-    ScopedRead, ScopedTx, WriteTx,
+    ScopedRead, ScopedTx, Store, WriteTx,
 };
 use compendium::{Moved, Runnable};
 use prima::digest::Digest;
@@ -63,6 +64,10 @@ const TEND_EVERY: Duration = Duration::from_secs(1);
 /// How many ends that only the home's own list says are written down in one
 /// commit.
 const WRITTEN_AT_ONCE: usize = 64;
+/// How often a change that a run begins with is made at most, where each time
+/// before ran past the time a transaction has, and how long after that.
+const TIMES: u32 = 5;
+const AGAIN_AFTER: Duration = Duration::from_millis(100);
 /// How long a close that is asked again is answered as it was.
 const KEPT_MS: u64 = 10 * 60 * 1_000;
 
@@ -799,6 +804,26 @@ pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
     Ok(ended.len() > WRITTEN_AT_ONCE)
 }
 
+/// What `f` does in a transaction of the writer, which does it again where that
+/// ran past its time: it was undone, and a machine that stood still for a moment
+/// is no reason why a run cannot be. Whoever asked for the run is told that once,
+/// and the same by the same key for good.
+pub(crate) async fn insists<T: Send + 'static>(
+    store: &Store,
+    f: impl Fn(&WriteTx<'_>) -> Result<T, Refusal> + Send + Sync + 'static,
+) -> Result<T, Refusal> {
+    let f = Arc::new(f);
+    let mut times = 1;
+    loop {
+        let f = f.clone();
+        match store.write(Lane::Normal, move |tx| f(tx)).await {
+            Err(why) if arca::ran_over(&why) && times < TIMES => times += 1,
+            done => return done,
+        }
+        tokio::time::sleep(AGAIN_AFTER).await;
+    }
+}
+
 /// Whether a refusal says the home could not decide, and not that it
 /// decided against.
 pub(crate) fn undecided(why: &Refusal) -> bool {
@@ -814,7 +839,7 @@ impl Opus {
     async fn admit(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal> {
         self.loci.run_somewhere()?;
         let opus = self.clone();
-        let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
+        let begun = insists(self.sanctum.store(), move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let (args, drew_on) = (op.args(), op.read_scopes(tx)?);
             // Whether it is run at all says something of the entry.
@@ -921,7 +946,7 @@ impl Opus {
         };
         // Whoever waits for it is told it ended, as of any other end.
         let sanctum = self.sanctum.clone();
-        let ended = self.sanctum.store().write(Lane::Normal, move |tx| {
+        let ended = insists(self.sanctum.store(), move |tx| {
             settle_anywhere(&sanctum, tx, id, &end, Ending::GONE).map(drop)
         });
         ended.await
@@ -1006,15 +1031,20 @@ impl Opus {
         };
         let locus = self.loci.runs_at(athanor).await.map_err(failed)?;
         let endpoint = locus.endpoint().map_err(failed)?;
-        let runtime = locus.runtime().await.map_err(failed)?;
+        // Nobody waits for a Locus with a run that was stopped meanwhile.
+        let runtime = tokio::select! {
+            biased;
+            runtime = locus.runtime_to_begin() => runtime.map_err(failed)?,
+            () = self.is_over(id) => return Ok(()),
+        };
         let deadline = over_by(timeout_ms(&runnable).map_err(failed)?);
         // Whatever it was for may have ended meanwhile, and it with that.
-        let given_out = self.sanctum.store().write(Lane::Normal, move |tx| {
+        let given_out = insists(self.sanctum.store(), move |tx| {
             let home = tx.home::<OpusTables>();
             let live = rows::live(&home, id)?;
             let goes = live.is_some_and(|live| !live.ended);
             if goes {
-                rows::give_out(&home, id, deadline)?;
+                rows::give_out(&home, id, deadline, tx.now().0 + CLAIM_MS)?;
             }
             Ok::<_, Refusal>(goes)
         });
@@ -1052,6 +1082,25 @@ impl Opus {
             Some(Dispatched::Lost) => Err(RunEnd::Uncertain),
             // The home is off that Locus by now, which was asked nothing.
             None => Err(failed(UNAVAILABLE)),
+        }
+    }
+
+    /// Ready once `run` has ended. Of one that cannot be read nothing is said.
+    async fn is_over(&self, run: RunId) {
+        let store = self.sanctum.store();
+        let mut ended = store.signal(RUN_ENDED);
+        loop {
+            ended.mark_unchanged();
+            let live = store.read(move |tx| rows::live(&tx.home::<OpusTables>(), run));
+            if live
+                .await
+                .is_ok_and(|live| live.is_none_or(|live| live.ended))
+            {
+                return;
+            }
+            if ended.changed().await.is_err() {
+                return std::future::pending().await;
+            }
         }
     }
 
@@ -1204,7 +1253,6 @@ mod tests {
     use sanctum::{Caller, Execution, Place, RawCall, TurnClaim};
 
     use super::*;
-    use crate::LocusEndpoint;
     use crate::ops::{
         RunGet, RunGetAnswer, RunGetArgs, RunHandlers, RunList, RunListAnswer, RunListArgs,
         RunStartArgs,
@@ -1212,6 +1260,7 @@ mod tests {
     use crate::testkit::Hosts;
     use crate::testkit::locus::runtime::Runtime;
     use crate::testkit::locus::worker::{SERVICE, root};
+    use crate::{LocusClient, LocusEndpoint};
 
     /// Locus is told the same (`authority_wire.json`), and ends a runner that
     /// does not keep its run's time by it.
@@ -1650,6 +1699,43 @@ mod tests {
         assert_eq!(owed(&store).await, []);
         tend(&opus, &mut unreached).await;
         assert!(service.asked().is_empty());
+    }
+
+    /// A home that closes has no run wait for its Locus: nobody dials it any more.
+    #[tokio::test]
+    async fn no_run_waits_for_a_locus_once_the_home_closes() {
+        let runtime = Runtime::nowhere();
+        let (opus, _clock) = opened(&runtime);
+        let (ends, closes) = prima::task::Token::new();
+        let home = opus.sanctum.store().home();
+        let endpoint = LocusEndpoint {
+            dial: Arc::new(runtime.clone()),
+            service: SERVICE.to_owned(),
+            root: root(),
+            builds: None,
+            backends: None,
+        };
+        let locus = Arc::new(LocusClient::new(home, Some(endpoint)));
+        let tasks = opus.sanctum.tasks();
+        let keeps = Arc::new(opus.clone()).keeps_on_locus(
+            locus.clone(),
+            prima::task::Token::default(),
+            tasks.clone(),
+        );
+        let waits = async {
+            let most = Duration::from_millis(300);
+            let waits = tokio::time::timeout(most, locus.runtime_to_begin());
+            assert!(waits.await.is_err(), "it waits while the home is open");
+            let began = tokio::time::Instant::now();
+            let closes = async {
+                tokio::task::yield_now().await;
+                ends.cancel();
+            };
+            let (told, ()) = tokio::join!(locus.runtime_to_begin(), closes);
+            assert!(told.is_err() && locus.runtime_to_begin().await.is_err());
+            assert!(began.elapsed() < Duration::from_secs(5), "{began:?}");
+        };
+        tokio::join!(keeps(closes), waits);
     }
 
     /// One run the service never ends keeps no other waiting: the next is

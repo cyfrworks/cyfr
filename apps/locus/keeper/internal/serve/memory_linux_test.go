@@ -359,14 +359,14 @@ func TestAFileReaderIsNotChargedItsCacheAndATmpfsWriterIsChargedItsPages(t *test
 	if err := unix.Statfs(disk, &fs); err != nil || int64(fs.Type) == unix.TMPFS_MAGIC {
 		t.Fatalf("no disk to keep a file's cache of: %v", err)
 	}
-	uncached := func(name string) string {
+	uncached := func(name string, bytes int) string {
 		path := filepath.Join(disk, name)
 		file, err := os.Create(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer file.Close()
-		if _, err := file.Write(make([]byte, 64*mib)); err != nil {
+		if _, err := file.Write(make([]byte, bytes)); err != nil {
 			t.Fatal(err)
 		}
 		if err := file.Sync(); err != nil {
@@ -436,18 +436,22 @@ func TestAFileReaderIsNotChargedItsCacheAndATmpfsWriterIsChargedItsPages(t *test
 
 	// Read again and again: active, and so charged by memory.current less
 	// inactive_file, where MGLRU is off.
-	read := uncached("read")
+	read := uncached("read", 64*mib)
 	reader := measured(strings.Repeat("c", 32), testPoolFirst,
 		"for i in 1 2 3; do cat "+read+" > /dev/null; done; exec sleep 60", "file", 56*mib)
 	if reader >= 24*mib {
 		t.Errorf("a session that only reads a 64 MiB file uses %.0f bytes", reader)
 	}
-	// Faulted in cold, as a program's code is: active on any kernel.
-	code := uncached("code")
+	// Faulted in cold, as a program's code is: active on any kernel. What the
+	// program uses of its own is measured beside it, with one page mapped: the
+	// race detector alone gives it some 25 MiB, which is no use of the code's.
+	own := measured(strings.Repeat("a", 32), testPoolLast+2,
+		"exec "+k.helper+" mapped "+uncached("page", 4096)+" 60", "file_mapped", 4096)
+	code := uncached("code", 64*mib)
 	program := measured(strings.Repeat("b", 32), testPoolLast,
 		"exec "+k.helper+" mapped "+code+" 60", "file_mapped", 56*mib)
-	if program >= 24*mib {
-		t.Errorf("a session whose program maps 64 MiB of code from a file uses %.0f bytes", program)
+	if program >= own+8*mib {
+		t.Errorf("a session whose program maps 64 MiB of code from a file uses %.0f bytes, and %.0f with one page of it", program, own)
 	}
 	writer := measured(strings.Repeat("d", 32), testPoolLast+1,
 		"head -c 33554432 /dev/zero > "+written.Name()+" && exec sleep 60", "shmem", 30*mib)

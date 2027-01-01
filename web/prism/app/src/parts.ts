@@ -846,10 +846,10 @@ export function untilCancelled(form: Form, from: Element | null, empties: () => 
   };
 }
 
-/** One thing in a list: what it is, how it stands, and what can be done with it. */
+/** One thing in a list: what it is, how it stands, and what can be done with it. How it stands is laid out under what it is, so it stands in a `div`: a screen reader on Linux is told nothing of a `span` that is laid out as a block (`test/untold.mjs`). */
 export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
   return el("div", { class: "row" },
-    el("div", { class: "what" }, el("strong", {}, what), !!stands && el("span", { class: "quiet row-meta" }, stands)),
+    el("div", { class: "what" }, el("strong", {}, what), !!stands && el("div", { class: "quiet row-meta" }, stands)),
     acts.some((act) => act !== undefined && act !== false) && el("div", { class: "acts" }, ...acts),
   );
 }
@@ -901,8 +901,8 @@ export const statePill = (state: string) => pill(
   state === "failed" ? "bad" : ["parked", "lapsed", "uncertain"].includes(state) ? "warn" : state === "running" ? "good" : undefined,
 );
 
-/** Short facts of a row, side by side. */
-export const metadata = (...parts: Child[]) => el("span", { class: "metadata numeric" }, ...parts.map((one) => typeof one === "string" ? el("span", {}, one) : one));
+/** Short facts of a row, side by side, each in a `div` as what `row` has under its name. */
+export const metadata = (...parts: Child[]) => el("div", { class: "metadata numeric" }, ...parts.map((one) => typeof one === "string" ? el("div", {}, one) : one));
 
 /** What a part says where it holds nothing. */
 export const empty = (sentence: string) => el("p", { class: "empty" }, sentence);

@@ -318,6 +318,8 @@ pub(crate) struct Inner {
     pub(crate) alarms: Alarms,
     /// Ends once every connection is closed.
     pub(crate) closed: watch::Receiver<()>,
+    #[cfg(feature = "testkit")]
+    pub(crate) runs_over: crate::testkit::RunsOver,
 }
 
 /// Nobody can ask for more.
@@ -460,6 +462,11 @@ impl Store {
         T: Send + 'static,
         E: From<StoreError> + Send + 'static,
     {
+        #[cfg(feature = "testkit")]
+        let f = {
+            let runs_over = self.0.runs_over.clone();
+            move |tx: &WriteTx<'_>| f(tx).and_then(|done| Ok(runs_over.passes(done)?))
+        };
         self.ask(lane, false, move |engine| engine.asked(lane, None, f))
             .await
     }
@@ -485,6 +492,11 @@ impl Store {
         T: Send + 'static,
         E: From<StoreError> + Send + 'static,
     {
+        #[cfg(feature = "testkit")]
+        let f = {
+            let runs_over = self.0.runs_over.clone();
+            move |tx: &ReadTx<'_>| f(tx).and_then(|done| Ok(runs_over.passes(done)?))
+        };
         self.ask(Lane::Normal, true, move |engine| engine.look(f))
             .await
     }

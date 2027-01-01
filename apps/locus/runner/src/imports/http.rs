@@ -117,7 +117,7 @@ use crate::host::{Outcome, Reading};
 use crate::relay::{
     Connection, Ended, Fetch, Header, Headers, Opener, Outgoing, Taken, Unfetched, Watch,
 };
-use crate::wire::{bounded, is_text};
+use crate::wire::{Json, bounded, is_text};
 use crate::words;
 
 /// How much longer than the node's timeout a fetch waits for the relay's
@@ -634,11 +634,16 @@ impl Url {
             }
             Some(path) => {
                 let base = self.path.as_deref().map_or("", String::as_str);
-                let merged = Zeroizing::new(match base.rfind('/') {
-                    Some(slash) => format!("{}{path}", &base[..=slash]),
-                    None if self.host.is_some() => format!("/{path}"),
-                    None => path.to_owned(),
-                });
+                let kept = match base.rfind('/') {
+                    Some(slash) => &base[..=slash],
+                    None if self.host.is_some() => "/",
+                    None => "",
+                };
+                // At its whole length at once: one that grows leaves what it
+                // held where it was.
+                let mut merged = Zeroizing::new(String::with_capacity(kept.len() + path.len()));
+                merged.push_str(kept);
+                merged.push_str(path);
                 (
                     Some(Zeroizing::new(remove_dot_segments(&merged))),
                     reference.query.clone(),
@@ -828,7 +833,7 @@ async fn pinned(
     let (places, outcome, _opening) = guarded_over(
         &run.host,
         Callback::EgressPin,
-        &args(members),
+        args(members),
         ask_no,
         ticket,
         Some(secured),
@@ -1050,12 +1055,7 @@ fn attached(
 /// The args the service posts an attached request to CYFR with, for their
 /// size alone:
 /// the body's base64 text is measured, never written.
-fn attached_args(
-    asked: &Asked,
-    ask_no: u64,
-    connection: &str,
-    call_id: &str,
-) -> serde_json::Map<String, Value> {
+fn attached_args(asked: &Asked, ask_no: u64, connection: &str, call_id: &str) -> Json {
     let headers = asked
         .headers
         .0
