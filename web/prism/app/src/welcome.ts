@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The first page of whoever sets a CYFR up: a greeting, and the one thing to
+// do first. What else there is to run here is in the settings.
+
+import { aquaFace } from "../../shared/src/aqua.ts";
+import { TAGLINE } from "../../shared/src/tagline.ts";
+import { el } from "./dom.ts";
+import type { People } from "./people.ts";
+
+/** What their Aqua lacks before it has a key. */
+export const KEYLESS = "Add a model key so your Aqua can reply, or choose another model under Your Aqua.";
+
+/** Greets them by the name that everyone here reads, once the home has one. `stands` says how it is with their Aqua, and `ways` lead on from there. */
+export function welcome(people: People, stands: HTMLElement, ...ways: HTMLElement[]): HTMLElement {
+  const greets = el("h2", {});
+  people.says(greets, () => void (greets.textContent = people.mine === undefined ? "Welcome." : `Welcome, ${people.mine}.`));
+  return el("div", { class: "first welcome" }, aquaFace(), greets, el("p", {}, TAGLINE), stands, el("div", { class: "acts" }, ...ways));
+}

@@ -12,6 +12,7 @@ import type { FileAcceptAnswer, FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
 import { Choices, type Ground, type Listing, Page, Rows, bytes, part, picker, pickers, pill, row, when } from "./parts.ts";
+import { nothingYet } from "./nothing.ts";
 import type { Puts } from "./places.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
@@ -58,7 +59,7 @@ async function under(kernel: Kernel, folder: string): Promise<{ paths: string[];
 function folder(ground: Ground, at: string, puts?: Puts): View {
   const { kernel, go } = ground;
   const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.", "Put files here for your Aqua and your reagents to work with. To give somebody a copy, choose a thread you share under Offered files.");
-  const list = page.list(
+  const list: Listing = page.list(
     async (after) => {
       const { files } = await kernel.call("file.list", { folder: at, ...(after ? { after } : {}) });
       return { items: files.files, next: files.next };
@@ -96,7 +97,7 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
         isLook ? button("Change in Settings", () => go({ page: "settings", section: "appearance" })) : page.act("file.delete", { path, seen: revision }, again),
       );
     },
-    "This folder is empty.",
+    () => (at === ROOT ? nothingYet("No files yet", "Put some here for your Aqua and your reagents to work with. What they make for you is kept here too.", button("Put files here", () => put.click(), { class: "primary" })) : "This folder is empty."),
     (listed) => ("folder" in listed ? [`${listed.folder}/`, `${listed.folder}/`] : [listed.file.name, listed.file.name]),
   );
   /** What is at `path`. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
@@ -168,7 +169,7 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
     if (left.signal.aborted) return;
     await Promise.all([list.again(), offered.again()]);
   };
-  const put = button("Put files here", async () => {
+  const put: HTMLButtonElement = button("Put files here", async () => {
     put.disabled = true;
     // A question about a page that was left is about nothing any more: it is taken back.
     const chosen = await page.does(() => kernel.pick({ accept: [], many: true }, left.signal), "Files could not be picked.");

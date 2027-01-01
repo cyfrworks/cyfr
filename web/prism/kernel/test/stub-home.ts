@@ -34,6 +34,8 @@ export interface Options {
   guest?: boolean;
   /** Its person has said nothing here yet, and their Aqua has no key: there is no thread, and what is said to it fails for want of one. */
   unused?: boolean;
+  /** It holds nothing of its person's yet but their threads. */
+  bare?: boolean;
   /** Its person's crew by their names, in place of the roster's one, the last of them retired. Their Aqua itself is first. */
   crew?: string[];
   /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
@@ -587,7 +589,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { stopped: { turn: stopped.id } } };
       }
       case "file.list": {
-        const { files } = (reads(op, args) as Json).files;
+        const { files } = options.bare ? { files: [] } : (reads(op, args) as Json).files;
         const kept = [...written].filter(([path]) => path.startsWith(args.folder) && !path.slice(args.folder.length).includes("/")).map(([path, { bytes, revision }]) => ({ file: { name: path.slice(args.folder.length), revision, size: bytes.length, written_at: 1 } }));
         const nameOf = (one: Json) => one.folder ?? one.file.name;
         const all = [...files.filter((one: Json) => !kept.some(({ file }) => file.name === nameOf(one))), ...kept].filter((one) => nameOf(one) > (args.after ?? ""));
@@ -652,11 +654,24 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { athanor: { ...athanor, administrator: !options.guest } } };
       }
       default: {
-        const ok = lent(op, args) ?? reads(op, args);
+        const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
         return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
       }
     }
   }
+
+  /** What is read where nothing of the person's is there yet. */
+  const nothing: Record<string, Json> = {
+    "channel.list": { channels: { more: false, channels: [] } },
+    "feed.list": { feeds: { feeds: [] } },
+    "program.list": { programs: { programs: [] } },
+    "run.list": { runs: { runs: [] } },
+    "schedule.list": { schedules: { schedules: [] } },
+    "share.list": { shares: { more: false, yours: [], offered: [] } },
+    "toolserver.list": { servers: { servers: [] } },
+    "usage.read": { usage: { yours: [], others: [] } },
+    "webhook.list": { webhooks: { webhooks: [] } },
+  };
 
   /** What is read where a key for another address is shared with the person: that key, and where their Aqua's model is asked. */
   function lent(op: string, args: Json): Json | undefined {

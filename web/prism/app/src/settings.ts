@@ -4,7 +4,9 @@
 // The settings: the way from one area to another, and the area that is
 // shown. Each area is a file of its own.
 
+import { aquaFace } from "../../shared/src/aqua.ts";
 import { type View, button, el, focuses } from "./dom.ts";
+import { type SymbolName, symbol } from "./icons.ts";
 import { type Ground, Page, security } from "./parts.ts";
 import type { Section } from "./places.ts";
 import { servers } from "./servers.ts";
@@ -34,6 +36,19 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | 
   people: ["People", "Manage access to this CYFR and review outstanding invitations.", (ground) => `Open ${security(ground)} to invite someone, who stands under Invitations until they come. Whoever was removed is let back in beside their name.`],
   home: ["This CYFR", "How you stand here, and what was asked of this CYFR as you.", "Decisions are what this CYFR did, refused or asked you first. Its limits hold for everyone here; an administrator sees and sets them."],
 };
+/** The picture before each section's name. */
+const PICTURES: Record<Exclude<Section, "aqua">, SymbolName> = {
+  appearance: "appearance",
+  credentials: "key",
+  shares: "link",
+  chats: "threads",
+  devices: "device",
+  servers: "plug",
+  registries: "list",
+  usage: "today",
+  home: "homes",
+  people: "shared",
+};
 const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["Personal", ["appearance"]],
   ["Access", ["credentials", "shares", "chats", "devices"]],
@@ -61,9 +76,13 @@ export function settings(ground: Ground, section: Section): View {
   const [title, subtitle, helps] = AREAS[section];
   const page = new Page(ground, title, subtitle, typeof helps === "function" ? helps(ground) : helps);
   const viewer = new Viewer(ground.people);
+  // It is no section of this page but the host's own, which its person signs in.
+  const secures: HTMLElement = button("Security", () => ground.secures(secures), { class: "secures" });
+  secures.replaceChildren(symbol("security"), el("span", {}, "Security"), symbol("right"));
   const sections = el(
     "nav",
     { class: "sections", id: "settings-sections", "aria-label": "Settings sections" },
+    secures,
     ...GROUPS.map(([label, areas]) =>
       el(
         "div",
@@ -71,6 +90,7 @@ export function settings(ground: Ground, section: Section): View {
         el("p", { class: "settings-group-name" }, label),
         ...areas.map((name) => {
           const goes = button(AREAS[name][0], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined });
+          goes.prepend(name === "aqua" ? aquaFace() : symbol(PICTURES[name]));
           if (name !== "people") return goes;
           // It is there for as long as the page beside it goes by an administrator, and not before the home has said so.
           goes.hidden = true;

@@ -4,14 +4,15 @@
 // The chats that reach a person's Aqua as them.
 
 import { el } from "../dom.ts";
-import { type Ground, type Page, asks, part, pill, row, when } from "../parts.ts";
+import { type Ground, type Listing, type Page, asks, part, pill, row, when } from "../parts.ts";
+import { nothingYet } from "../nothing.ts";
 
 /** What each chat app is called. */
 const CHATS = { telegram: "Telegram", slack: "Slack", discord: "Discord", whatsapp: "WhatsApp", external: "Another chat app" };
 
 export function chats(ground: Ground, page: Page): void {
   const { kernel } = ground;
-  const list = page.list(
+  const list: Listing = page.list(
     async (after) => {
       const { channels } = await kernel.call("channel.list", after ? { after } : {});
       return { items: channels.channels, next: channels.more ? channels.channels.at(-1)?.channel : undefined };
@@ -23,7 +24,7 @@ export function chats(ground: Ground, page: Page): void {
       const status = pill(state, state === "suspended" || silent ? "warn" : undefined);
       return row(called, el("span", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
     },
-    "No chat reaches your Aqua.",
+    () => nothingYet("No chats yet", "Write to your Aqua from Telegram, Slack, Discord or WhatsApp, and it answers you there.", asks(ground, page, "Pair a chat", "pair_form", list)),
     ({ channel, label, platform }) => [channel, label ?? CHATS[platform]],
   );
   page.actions(asks(ground, page, "Pair a chat", "pair_form", list)).add(part("Paired chats", list.element));

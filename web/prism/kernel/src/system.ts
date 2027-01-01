@@ -9,11 +9,13 @@
 import { native } from "../../shared/src/native.ts";
 import { Guard } from "./guard.ts";
 import style from "./kernel.css";
+import tokens from "./tokens.css";
 import { surface } from "./surface.ts";
 import { type ToSurface, commandOf } from "./wire/surface.ts";
 
 const sheet = new CSSStyleSheet();
-sheet.replaceSync(style);
+// The roles of every page stand before the rules that name them.
+sheet.replaceSync(tokens + style);
 document.adoptedStyleSheets = [sheet];
 
 const guard = new Guard(() => performance.now());
