@@ -620,6 +620,9 @@ pub struct Surface {
     left: Vec<u64>,
     /// Whether the device is locked, so that nobody can be before it.
     locked: bool,
+    /// Whether its person closed the app's window, and nothing of the app is to
+    /// be seen until they open it again.
+    unseen: bool,
     /// The last number given to an instance, a presentation, a page, a
     /// question or a decision.
     last: u64,
@@ -646,6 +649,7 @@ impl Surface {
             over: Vec::new(),
             left: Vec::new(),
             locked: false,
+            unseen: false,
             last: 0,
         }
     }
@@ -1472,7 +1476,7 @@ impl Surface {
                 self.document = Document::Going { number };
                 vec![Act::Destroy(number)]
             }
-            Document::None if self.next().is_some() => {
+            Document::None if self.next().is_some() && !self.unseen => {
                 let number = self.number();
                 self.document = Document::Up {
                     number,
@@ -2049,6 +2053,14 @@ impl Surface {
             None => self.advance(now),
         });
         acts
+    }
+
+    /// The app `is` out of its person's sight, or not any more. While it is, no
+    /// window is made here: whatever asks of them waits, and they are called for
+    /// it all the same.
+    pub fn out_of_sight(&mut self, is: bool, now: Steady) -> Vec<Act> {
+        self.unseen = is;
+        self.advance(now)
     }
 
     /// Nobody can sign any more, since the device or its key is locked. A

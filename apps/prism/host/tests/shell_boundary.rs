@@ -295,7 +295,7 @@ fn the_channels_transport_is_the_pinned_one() {
 #[test]
 fn each_crate_is_built_of_what_was_reviewed() {
     const LINUX: &str = r#"cfg(target_os = "linux")"#;
-    let reviewed: [(&str, &str, &str, &[&str]); 8] = [
+    let reviewed: [(&str, &str, &str, &[&str]); 9] = [
         (
             "host",
             "dependencies",
@@ -388,6 +388,14 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "dependencies",
             LINUX,
             &["gtk", "tauri-runtime-wry"],
+        ),
+        // Its picture beside the clock, by which the app is seen while its window is
+        // closed. Linux has one over the bus it has already, and a Mac has the Dock.
+        (
+            "shell",
+            "dependencies",
+            "cfg(windows)",
+            &["tauri +common-controls-v6 +tray-icon +wry"],
         ),
         (
             "shell",

@@ -283,6 +283,8 @@ impl App {
                     format!("create {generation} {}", home.host())
                 }
                 Act::DestroyMain { generation, .. } => format!("destroy {generation}"),
+                Act::HideMain => "hide".to_owned(),
+                Act::ShowMain => "show".to_owned(),
                 // The platform says so.
                 Act::DestroySystem { instance } => {
                     self.windows[1] += 1;
@@ -4010,6 +4012,7 @@ mod adding;
 mod carried;
 mod leaving;
 mod news;
+mod sight;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }

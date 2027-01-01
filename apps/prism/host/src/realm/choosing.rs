@@ -77,6 +77,7 @@ impl Homes {
             elsewhere: self.shown().map_or(0, beside),
             newer: self.update_waits().cloned(),
             is_told: self.gives_notices(),
+            stays: self.stays(),
         }
     }
 

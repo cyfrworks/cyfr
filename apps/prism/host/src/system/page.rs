@@ -280,6 +280,20 @@ pub enum Leaving {
     SignOut,
 }
 
+/// Where the app is seen while its window is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Seen {
+    /// In a Mac's Dock.
+    Dock,
+    /// By its picture beside the clock of Windows.
+    Clock,
+    /// By its picture in the panel of a Linux desktop.
+    Panel,
+    /// Nowhere: the desktop has no place for it.
+    Nowhere,
+}
+
 /// A page, from the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
@@ -318,6 +332,11 @@ pub enum Page {
         #[serde(skip_serializing_if = "Option::is_none")]
         deadline: Option<Wall>,
     },
+    /// The app goes on once its window is closed, and is `seen` there. Its
+    /// person may quit here.
+    Stays {
+        seen: Seen,
+    },
 }
 
 impl Page {
@@ -334,7 +353,8 @@ impl Page {
             | Self::SignIn(_)
             | Self::Works { .. }
             | Self::Update(_)
-            | Self::Unsent { .. } => false,
+            | Self::Unsent { .. }
+            | Self::Stays { .. } => false,
         }
     }
 }
@@ -399,6 +419,8 @@ pub enum Submit {
     Leave {
         leaving: Leaving,
     },
+    /// The app is not to go on without its window: they quit.
+    Quit,
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -410,6 +432,7 @@ impl std::fmt::Debug for Submit {
             Self::Update => "an update",
             Self::LetGo => "that something is let go of",
             Self::Leave { .. } => "that they leave",
+            Self::Quit => "that they quit",
         })
     }
 }
@@ -465,6 +488,11 @@ impl Submit {
                 of("unsent")?;
                 fields.only("submit", &["page"], &[])?;
                 Ok(Self::Leave { leaving: *leaving })
+            }
+            Page::Stays { .. } => {
+                of("stays")?;
+                fields.only("submit", &["page"], &[])?;
+                Ok(Self::Quit)
             }
             // While it goes on the page takes nothing: it is only closed.
             Page::Update(_) => Err(Unfit("page")),

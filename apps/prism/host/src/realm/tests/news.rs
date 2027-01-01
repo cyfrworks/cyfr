@@ -84,7 +84,7 @@ impl App {
     }
 
     /// Mira writes at `seq` in the shared thread.
-    fn mira_writes(&mut self, name: &str, seq: u64) {
+    pub(super) fn mira_writes(&mut self, name: &str, seq: u64) {
         self.is_new(name, &[row(SHARED, seq)]);
         self.says_last(name, seq, &message("person", MIRA));
         self.says_name(name, &json!({"person": MIRA, "name": "mira"}));
@@ -92,7 +92,7 @@ impl App {
 
     /// Both homes live, with nothing new at either, and their person at
     /// another program.
-    fn elsewhere() -> Self {
+    pub(super) fn elsewhere() -> Self {
         let mut app = Self::live();
         for name in ["alice", "bob"] {
             app.is_new(name, &[]);
@@ -108,7 +108,7 @@ impl App {
         [title, says]
     }
 
-    fn presses_notice(&mut self, name: &str) {
+    pub(super) fn presses_notice(&mut self, name: &str) {
         let at = self.homes.at(&origin(name)).unwrap();
         let (place, now) = (self.homes.homes[at].nth, self.now());
         let acts = self.homes.told_pressed(place, now);

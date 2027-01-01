@@ -497,6 +497,23 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "unsent", why: "answered" });
   step("whoever leaves something unsent is told where, stays by Return, and goes by the page's own key");
 
+  for (const seen of ["dock", "clock", "panel", "nowhere"]) {
+    const token = `stays-${seen}`;
+    await says({ t: "page", showing: { token, seq: 6, home: null }, page: { page: "stays", seen } });
+    await arms(token);
+    await picture(token);
+    await page.type("\n");
+    await until("they have read it", async () => (await asked()).at(-1)[1].token === token);
+    assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token }]);
+    await says({ t: "close", token, why: "answered" });
+  }
+  await says({ t: "page", showing: { token: "stays", seq: 6, home: null }, page: { page: "stays", seen: "dock" } });
+  await arms("stays");
+  await press("Quit CYFR");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "stays" }, token: "stays" }]);
+  await says({ t: "close", token: "stays", why: "answered" });
+  step("an app that goes on without its window says so on one page, which Return closes, and its person may quit there");
+
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
   const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));
   // A browser closes a dialog at a second Escape whatever its page says.

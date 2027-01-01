@@ -19,7 +19,7 @@ use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
     Fact, Going, HomeRow, HomesAct, Leaving, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note,
-    Notice, Over, Page, SignInAct, SignInPage, Submit, UpdatePage,
+    Notice, Over, Page, Seen, SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
@@ -193,6 +193,12 @@ fn page_of(json: &Json) -> Page {
             homes: cases(&json["homes"]).iter().map(string).collect(),
             deadline: json["deadline"].as_u64(),
         },
+        "stays" => Page::Stays {
+            seen: [Seen::Dock, Seen::Clock, Seen::Panel, Seen::Nowhere]
+                .into_iter()
+                .find(|it| serde_json::to_value(it).unwrap() == json["seen"])
+                .expect("the app is seen there"),
+        },
         "notice" => Page::Notice(match text(&json["notice"]) {
             "card" => Notice::Card(Box::new(Over {
                 title: string(&json["title"]),
@@ -293,6 +299,7 @@ fn submit_json(submit: &Submit) -> Json {
         }}),
         Submit::LetGo => json!({"page": "works", "act": {"let_go": {}}}),
         Submit::Leave { .. } => json!({"page": "unsent"}),
+        Submit::Quit => json!({"page": "stays"}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Another => json!({"another": {}}),
@@ -348,7 +355,7 @@ fn a_page_takes_its_own_submission_and_no_other() {
             assert_eq!(field, case["field"].as_str(), "{why}: {case}");
         }
     }
-    assert_eq!(pages.len(), 7, "every page there is");
+    assert_eq!(pages.len(), 8, "every page there is");
 }
 
 #[test]

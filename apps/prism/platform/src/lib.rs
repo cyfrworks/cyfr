@@ -41,13 +41,13 @@ pub use system::hold;
 pub use system::notices;
 #[cfg(not(target_os = "linux"))]
 pub use system::presses;
-#[cfg(target_os = "macos")]
-pub use system::quits;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, session_ends, shown};
 #[cfg(windows)]
 pub use system::{drawn, page_ends};
+#[cfg(target_os = "macos")]
+pub use system::{hides, hides_no_more, quits};
 
 /// What the program is given of the device it runs on.
 pub struct Platform {

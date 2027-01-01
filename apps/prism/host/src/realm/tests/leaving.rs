@@ -8,12 +8,12 @@ use crate::realm::leaving::{ANSWERS_MS, READS_MS};
 
 impl App {
     /// The person writes `words` in a thread of the home that is shown.
-    fn writes(&mut self, words: &str) {
+    pub(super) fn writes(&mut self, words: &str) {
         self.app(&json!({"t": "draft", "draft": words}));
         self.did();
     }
 
-    fn quits(&mut self) -> Vec<String> {
+    pub(super) fn quits(&mut self) -> Vec<String> {
         let now = self.now();
         let acts = self.homes.quits(now);
         self.done(acts);
@@ -35,7 +35,7 @@ impl App {
     }
 
     /// Its person closes the window that the surface is, whatever that shows.
-    fn closes_the_window(&mut self) -> bool {
+    pub(super) fn closes_the_window(&mut self) -> bool {
         let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
         if let Some(acts) = self.homes.system_leaves(instance, now) {
             self.done(acts);

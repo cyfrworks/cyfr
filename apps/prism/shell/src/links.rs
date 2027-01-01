@@ -91,6 +91,17 @@ impl Start {
 pub(crate) fn one_program() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri_plugin_single_instance::init(|app, arguments, _| {
         let start = Start::of(arguments.into_iter().map(OsString::from));
+        // A newer app lies in this one's place, and its person starts it. What a
+        // link is of is known to this one alone, and so is what is not sent.
+        #[cfg(target_os = "linux")]
+        if start.link.is_none()
+            && crate::replaced::is()
+            && let Some(shell) = app.try_state::<Shell>()
+            && !shell.is_unsent()
+        {
+            crate::replaced::pressed(start.press);
+            return shell.give_way();
+        }
         came(app, start.link, start.press);
     })
 }
@@ -107,9 +118,14 @@ pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>)
         return;
     }
     let told = app.clone();
+    let is_start = link.is_none();
     app.state::<Early>().tells(link, move |link| {
         if let Some(shell) = told.try_state::<Shell>() {
             let is_pressed = windows::is_pressed(press.as_deref());
+            // Whoever starts the app again means it. A page may open any link.
+            if is_start && is_pressed {
+                windows::comes_here(&told);
+            }
             windows::front(&told, press);
             if let Some(link) = link {
                 shell.returned(&link, is_pressed);

@@ -36,6 +36,8 @@ const NAME = "ada";
 const HELD = "Look up the weather in Paris silently";
 /** Where the desktop's stand-in for what shows notices writes what it is told. */
 const NOTICES = "/tmp/notices";
+/** And the one for its panel. */
+const PANEL = "/tmp/panel";
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 
 const [program, IMAGE, pictures] = process.argv.slice(2).filter((it) => !it.startsWith("--")).map((it, nth) => (nth === 1 ? it : resolve(it)));
@@ -73,7 +75,7 @@ async function desktop() {
     "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--security-opt", "apparmor=unconfined", "--security-opt", "seccomp=unconfined",
     "--security-opt", "systempaths=unconfined", "--cgroupns", "private",
     "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/devices/virtual/tty", "--volume", "/dev/null:/sys/power/state", "--env", "container=docker",
-    ...laid("/opt/google/chrome", "/opt/google/chrome"), ...laid(program, "/usr/local/bin/prism"),
+    ...laid("/opt/google/chrome", "/opt/google/chrome"), ...laid(program, "/prism"),
     ...laid(join(ROOT, "apps/prism/platform/src/linux/run.cyfr.app.policy"), "/usr/share/polkit-1/actions/run.cyfr.app.policy"), IMAGE]);
   await work.joins(accounts, ACCOUNTS);
   await work.joins(desk);
@@ -83,6 +85,7 @@ async function desktop() {
   // its pages in only where it takes itself to be in no container.
   await root(`
     rm -f /.dockerenv
+    cp /prism /usr/local/bin/prism
     cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates >/dev/null 2>&1
     mkdir -p /etc/opt/chrome/policies/managed
     printf '{"CACertificates":["%s"]}' "$(grep -v CERTIFICATE /tls/root.crt | tr -d '\\n')" >/etc/opt/chrome/policies/managed/proof.json
@@ -90,12 +93,25 @@ async function desktop() {
     /seated.sh true`);
   await ada("--unit=windows", "openbox");
   await ada("--unit=notices", "python3", "/notices.py", NOTICES);
-  await until("what shows notices", async () => (await root(`test -e ${NOTICES} && echo there || true`)).stdout.length > 0);
+  await ada("--unit=panel", "python3", "/panel.py", PANEL);
+  await until("what shows notices, and the panel", async () => (await root(`test -e ${NOTICES} && test -e ${PANEL} && echo there || true`)).stdout.length > 0);
   await ada("--unit=devtools", "socat", "TCP-LISTEN:9223,fork,reuseaddr", "TCP:127.0.0.1:9222");
 }
 
 /** What the desktop was told to show: each notice with its number, title and text, which of them was taken back, and the number at the app's icon. */
-const told = async () => (await text(run("docker", ["exec", desk, "cat", NOTICES]))).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+const wrote = async (file) => (await text(run("docker", ["exec", desk, "cat", file]))).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+const told = () => wrote(NOTICES);
+/** Presses the notice of this number. */
+const pressesNotice = (number) => ada("--pipe", "--wait", "busctl", "--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "test.Presses", "Press", "u", `${number}`);
+/** The app's picture in the panel as it is now, and a press on that or on a line of its menu. */
+const inPanel = async () => (await wrote(PANEL)).at(-1);
+const inPanelDoes = (...does) => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", ...does);
+/** Whether the app has a window that is to be seen, and whether it runs. */
+const isSeen = async () => (await text(ada("--pipe", "--wait", "sh", "-c", "xdotool search --onlyvisible --class prism || true"))) !== "";
+const isRunning = async () => (await text(run("docker", ["exec", desk, "pgrep", "-x", "prism"], { check: false }))) !== "";
+/** Its person closes the window that they are at. */
+const closes = () => ada("--pipe", "--wait", "xdotool", "key", "alt+F4");
+const outOfSight = () => until("the window out of sight", async () => !(await isSeen()));
 const notices = async () => (await told()).flatMap(({ gives }) => (gives ? [gives] : []));
 const icon = async () => (await told()).findLast((it) => "icon" in it)?.icon ?? 0;
 
@@ -141,10 +157,10 @@ async function seesPicture() {
   const [, , wide, high] = await measures("image", "cat.png");
   assert.ok(wide > 160 && Math.abs(wide / high - 1.6) < 0.05, `the picture is drawn ${wide} by ${high}`);
 }
-/** Starts the app as a menu does that its person pressed in: with when that was, by the X server's clock. A start that nobody pressed for takes the keyboard from nobody. */
-async function opens() {
+/** Starts the app as a menu does that its person pressed in: with when that was, by the X server's clock. A start that nobody pressed for takes the keyboard from nobody. One `as` another unit is of the app that runs already; what that starts in its own place goes on, as in a desktop's scope. */
+async function opens(as = "prism") {
   const pressed = await text(run("docker", ["exec", desk, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
-  await ada("--unit=prism", `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/local/bin/prism");
+  await ada(`--unit=${as}`, "--property=KillMode=process", `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/local/bin/prism");
 }
 let pictured = 0;
 async function picture(name) {
@@ -324,7 +340,7 @@ async function slice() {
   const [, notice] = await until("a notice of the answer", async () => ((all) => all.length > 1 && all)(await notices()));
   const [number, ...says] = notice;
   assert.deepEqual([says, await icon()], [["home.test", "New message."], 1]);
-  await ada("--pipe", "--wait", "busctl", "--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "test.Presses", "Press", "u", `${number}`);
+  await pressesNotice(number);
   await sees("Live · home.test");
   await sees("run-start came to");
   await until("nothing new any more", async () => (await icon()) === 0);
@@ -373,15 +389,89 @@ async function slice() {
   assert.doesNotMatch(await shows(), /New messages further down/);
   said("a picture is picked in the desktop's own window, sent, and shown at once, with what is said to it");
 
-  // ── closed, and opened again ────────────────────────────────
-  // At the home that is not the first of its list, where it opens by itself.
+  // ── closed, and there all the same ──────────────────────────
+  const plain = await until("the app's picture in the panel", inPanel);
+  assert.deepEqual([plain.picture, plain.size, plain.menu], ["CYFR", [64, 64], ["Open CYFR", "Quit CYFR"]]);
+  await types("entry", "Message", HELD);
+  await presses("button", "Send");
+  await until("the model holding its answer", async () => (await home.asked()).at(-1)?.held);
+  await types("entry", "Message", "half a");
+  await closes();
+  await sees("CYFR keeps running");
+  await sees("Closing the window keeps CYFR’s icon in the panel. Open its menu and choose Quit CYFR to stop it.");
+  await picture("it-keeps-running");
+  await presses("button", "OK");
+  await outOfSight();
+  assert.ok(await isRunning());
+  await picture("closed");
+  said("the first close says that the app keeps running, and where; once that is read, no window of it is there, and it runs");
+  // What its Aqua asks for meanwhile opens no window.
+  const before = (await notices()).length;
+  await home.release();
+  const waits = await until("a notice that something is asked", async () => (await notices()).slice(before).find(([, , says]) => says === "Waiting for your answer."));
+  assert.ok(!(await isSeen()));
+  assert.equal(waits[1], "CYFR", "and it does not say whose it is");
+  assert.notEqual((await until("the dot", async () => ((it) => it.points !== plain.points && it)(await inPanel()))).points, plain.points);
+  await pressesNotice(waits[0]);
+  await sees("Send a request");
+  await picture("opened-by-a-notice");
+  await answers("Allow once");
+  await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
+  assert.match(await shows(), /half a/, "what was not sent is there still");
+  // The next close says nothing, and a message is told of too.
+  await closes();
+  await outOfSight();
+  await home.release();
+  await until("a notice of the answer", async () => (await notices()).slice(before).find(([, title, says]) => title === "home.test" && says === "New message."));
+  await inPanelDoes("Press");
+  await sees("Live · home.test");
+  await until("no dot any more", async () => (await inPanel()).points === plain.points);
+  await picture("opened-by-its-picture");
+  said("while it is closed a card and a message are told by notices and by a dot at the picture, and a press on either opens the app as it was");
+  // So does a start of it. And whoever quits there is asked about what is not sent.
+  await closes();
+  await outOfSight();
+  await opens("again");
+  await until("the window there again", isSeen);
+  await closes();
+  await outOfSight();
+  await inPanelDoes("Choose", "s", "Quit CYFR");
+  await sees("Quit CYFR?");
+  assert.ok(await isSeen());
+  await picture("quit-from-the-panel");
+  await presses("button", "Cancel");
+  await until("nothing asked any more", async () => !(await shows()).includes("Quit CYFR?"));
+  said("another start opens it too, and whoever quits by the picture's menu is asked first about what is not sent");
+
+  // ── closed for good, and opened again ───────────────────────
+  // Its person wants no app that goes on. At the home that is not the first of its
+  // list, where it opens by itself.
   await goes("work.test");
-  await ada("--pipe", "--wait", "xdotool", "key", "alt+F4");
-  await until("the app's end", async () => (await text(run("docker", ["exec", desk, "pgrep", "-x", "prism"], { check: false }))) === "");
+  await presses("menu", "CYFR");
+  await presses("check menu item", "Keep running when the window is closed");
+  await until("no picture in the panel", async () => (await inPanel()).picture === null);
+  await closes();
+  await sees("Quit CYFR?");
+  await answers("Quit");
+  await until("the app's end", async () => !(await isRunning()));
   await opens();
   await sees("Live · work.test");
   await picture("opened-again");
   said("closed and opened again, the app asks nobody to sign in, and is at the home it was at");
+  // The system puts a newer app in its place while it goes on, and its person starts it.
+  await presses("menu", "CYFR");
+  await presses("check menu item", "Keep running when the window is closed");
+  await until("its picture there again", async () => (await inPanel()).picture === "CYFR");
+  await closes();
+  await outOfSight();
+  const pid = () => text(run("docker", ["exec", desk, "pgrep", "-x", "prism"], { check: false }));
+  const older = await pid();
+  await run("docker", ["exec", desk, "sh", "-c", "cp /prism /usr/local/bin/newer && mv /usr/local/bin/newer /usr/local/bin/prism"]);
+  await opens("again");
+  await until("the newer app in its place", async () => ((it) => it !== "" && it !== older)(await pid()));
+  await sees("Live · work.test");
+  await until("it in front, by the press that started it", async () => /work\.test · CYFR$/.test(await front()));
+  said("a newer app that the system put in its place runs at the next start, though the older one went on");
   await goes("home.test");
   await sees("cat.png,");
   await presses("button", "Show");

@@ -79,9 +79,15 @@ pub(crate) fn takes_back(place: u64) {
     prism_platform::notices::takes_back(place);
 }
 
-/// Tells its person what they are called for.
-pub(crate) fn asks(what: Calls) {
+/// Tells its person what they are called for, and says where the system shows
+/// none. On Linux that is heard later (`windows::is_not_told`).
+pub(crate) fn asks(what: Calls) -> bool {
     gives(ASKS, TITLE, says(what));
+    #[cfg(windows)]
+    let may_be_told = prism_platform::notices::are_shown();
+    #[cfg(not(windows))]
+    let may_be_told = true;
+    may_be_told
 }
 
 pub(crate) fn asks_no_more() {
@@ -95,8 +101,10 @@ pub(crate) fn is_enough() -> bool {
     desktop::is_enough()
 }
 
-/// Has the app's icon say `count`, and nothing where it is none.
+/// Has the app's icon say `count`, and nothing where it is none. Its picture says
+/// that something waits.
 pub(crate) fn counts(app: &AppHandle, count: usize) {
+    crate::tray::waits(app, count > 0);
     #[cfg(target_os = "linux")]
     {
         let _ = app;

@@ -12,7 +12,6 @@
 use std::fs;
 use std::io::{Error as IoError, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -206,12 +205,16 @@ async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdate
 }
 
 /// Begins the program that is in this one's place now, as this one ends. Only a
-/// Mac comes here: on Windows the installer does it, and on Linux its person.
+/// Mac comes here: on Windows the installer does it, and on Linux the next start
+/// (`crate::replaced`).
 ///
 /// It comes before them, who have just asked for it. The framework's own way to
 /// start again has it begin behind whatever else is open, and one that began so
 /// macOS hands no press in its windows, until its person looks for it in the Dock.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn begins() {
+    use std::process::{Command, ExitStatus};
+
     let own = std::env::current_exe().unwrap_or_default();
     // It is the bundle that the system opens, and this lies in its
     // `Contents/MacOS`.

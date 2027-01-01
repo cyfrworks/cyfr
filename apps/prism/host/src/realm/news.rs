@@ -643,6 +643,7 @@ impl Homes {
             return acts;
         };
         self.takes_back(at, &mut acts);
+        acts.extend(self.reopens(now));
         if self.surface.busy().is_none() {
             self.leads(at, thread, now, &mut acts);
         }

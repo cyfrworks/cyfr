@@ -50,6 +50,16 @@ pub(crate) fn begin() {
     eprintln!("the program could not start itself again: {why}");
 }
 
+/// Has `program` start by `press`, or by nobody's.
+pub(crate) fn gives(program: &mut Command, press: Option<&str>) {
+    for name in GIVEN {
+        match press {
+            Some(press) => program.env(name, press),
+            None => program.env_remove(name),
+        };
+    }
+}
+
 /// Whether this start has a press among its arguments.
 pub(crate) fn is_given() -> bool {
     env::args_os().skip(1).any(|it| of(&it).is_some())

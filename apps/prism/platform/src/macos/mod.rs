@@ -3,9 +3,9 @@
 
 //! macOS: a key sealed under one of the Secure Enclave's, the session's
 //! lock, Touch ID or the Mac's password, the browser's window for a page
-//! that a person signs in at, a window that is held while another asks, and
-//! whoever quits in the Dock. What the system offers to Swift alone is called
-//! in `swift/`.
+//! that a person signs in at, a window that is held while another asks, one
+//! that is closed while the program goes on, and whoever quits in the Dock. What
+//! the system offers to Swift alone is called in `swift/`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -29,6 +29,7 @@ mod quit;
 mod refuse;
 mod screen;
 mod session;
+mod sight;
 
 pub use clipboard::copy;
 pub use hold::hold;
@@ -38,6 +39,7 @@ pub use publish::{NO_LINKS, move_new};
 pub use quarantine::came_from_elsewhere;
 pub use quit::quits;
 pub use refuse::refuse;
+pub use sight::{hides, hides_no_more};
 
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     let watch = Arc::new(screen::Screen);

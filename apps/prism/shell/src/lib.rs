@@ -25,11 +25,14 @@ mod popups;
 mod press;
 mod presses;
 mod refuse;
+#[cfg(target_os = "linux")]
+mod replaced;
 mod rest;
 #[cfg(target_os = "linux")]
 mod sandbox;
 mod shell;
 mod store;
+pub mod tray;
 mod update;
 pub mod windows;
 
@@ -49,6 +52,7 @@ pub fn run() {
         // The witness is started as this program is, and goes no further.
         sandbox::begin();
         press::begin();
+        replaced::begin();
         if !press::is_given() {
             windows::starts_unasked();
         }
@@ -116,7 +120,17 @@ pub fn run() {
         RunEvent::ExitRequested { api, .. } if !app.state::<Shell>().is_quit() => {
             api.prevent_exit();
         }
-        RunEvent::Exit if app.state::<Shell>().gives_way() => update::begins(),
+        // Its person pressed on it in the Dock, which brings the program before them
+        // and no window of it.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => windows::comes(app, None),
+        // The one that lies in its place by now.
+        RunEvent::Exit if app.state::<Shell>().gives_way() => {
+            #[cfg(target_os = "linux")]
+            replaced::begins(app);
+            #[cfg(not(target_os = "linux"))]
+            update::begins();
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for url in urls {

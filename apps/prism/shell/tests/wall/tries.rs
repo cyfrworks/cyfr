@@ -12,6 +12,8 @@ use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use prism::tray;
 use prism::{menu, windows};
 use prism_host::commands::{MAIN, SYSTEM};
 use prism_host::system::menu::{Choice, Offer};
@@ -83,6 +85,25 @@ const TRIES: &[Try] = &[
         "no menu of the window's lies over what CYFR asks",
         no_menu_of_the_window,
     ),
+    (
+        "a window that is closed is out of sight, and there again as it was",
+        out_of_sight_and_back,
+    ),
+    #[cfg(target_os = "macos")]
+    (
+        "one that has the whole screen leaves it as it is closed",
+        out_of_the_whole_screen,
+    ),
+    #[cfg(target_os = "macos")]
+    (
+        "a program that is hidden comes before its person who pressed for it",
+        not_hidden_any_more,
+    ),
+    #[cfg(windows)]
+    (
+        "a press on the picture beside the clock opens the app",
+        opened_by_its_picture,
+    ),
     #[cfg(target_os = "macos")]
     ("whoever quits in the Dock is asked first", no_end_unasked),
     #[cfg(windows)]
@@ -132,6 +153,11 @@ pub fn main() {
     }
     #[cfg(target_os = "macos")]
     {
+        let asked = is_asked_unless_the_session_ends();
+        failed += u32::from(!says_how(
+            "a quit is asked about unless the session ends",
+            asked,
+        ));
         let ended = ends_at_once("quit");
         failed += u32::from(!says_how(
             "the program ends as it is quit in the Dock",
@@ -831,6 +857,136 @@ fn no_window_without_a_page(app: &AppHandle) {
     until("its window is gone", || {
         app.get_webview_window(MAIN).is_none()
     });
+}
+
+/// Its page goes on as it is, and one that is made meanwhile is made out of sight.
+fn out_of_sight_and_back(app: &AppHandle) {
+    let nothing = on_screen(id());
+    let is_seen = || !since(&nothing).is_empty();
+    open(app, MAIN);
+    until("the window", is_seen);
+    says(app, MAIN, "globalThis.written = 'half a'");
+    windows::hides(app);
+    until("the window is out of sight", || !is_seen());
+    windows::shows_again(app);
+    until("it is there again", is_seen);
+    assert_eq!(asks(app, MAIN, "written").as_deref(), Some(r#""half a""#));
+
+    windows::hides(app);
+    until("it is out of sight once more", || !is_seen());
+    close(app, MAIN);
+    there(app, |app| {
+        windows::make(app, MAIN, u64::from(id()), Made).expect("it is made");
+        windows::arrange(app);
+    });
+    sleep(NEVER);
+    assert!(!is_seen(), "nobody opened it");
+    windows::shows_again(app);
+    until("the one that was made meanwhile", is_seen);
+}
+
+#[cfg(target_os = "macos")]
+fn out_of_the_whole_screen(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    let main = app.get_webview_window(MAIN).expect("it is open");
+    main.set_fullscreen(true)
+        .expect("it may have the whole screen");
+    until("the whole screen", || main.is_fullscreen().unwrap_or(false));
+    // The Mac takes a while to have it there, and says so to nobody here.
+    sleep(NEVER);
+    windows::hides(app);
+    until("it is out of sight", || since(&nothing).is_empty());
+    windows::shows_again(app);
+    until("it is there again", || !since(&nothing).is_empty());
+    assert!(!main.is_fullscreen().expect("it says how it is"));
+}
+
+#[cfg(target_os = "macos")]
+fn not_hidden_any_more(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    // As Command and H do.
+    app.hide().expect("a program may hide");
+    until("the program is hidden", || since(&nothing).is_empty());
+    windows::comes(app, None);
+    open(app, SYSTEM);
+    until("what it asks", || since(&nothing).len() == 2);
+}
+
+#[cfg(windows)]
+fn opened_by_its_picture(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    tray::stands(app, true);
+    until("its picture", || tray::seen(app).is_some());
+    windows::hides(app);
+    until("the window is out of sight", || since(&nothing).is_empty());
+    let its = app.tray_by_id("CYFR").expect("it has one");
+    let presses = || {
+        let at = its
+            .rect()
+            .expect("Windows says where")
+            .expect("it is shown");
+        let size = at.size.to_physical::<f64>(1.0);
+        let at = at.position.to_physical::<f64>(1.0);
+        let middle = [at.x + size.width / 2.0, at.y + size.height / 2.0];
+        let [x, y] = middle.map(|it| (it as i32).to_string());
+        hand(&["press", &x, &y])
+    };
+    // Windows has a new one under the arrow there, and says where that is. Once the
+    // arrow is pressed it says where the picture is.
+    let pressed = [presses(), {
+        sleep(NEVER);
+        presses()
+    }];
+    println!("pressed on {pressed:?}");
+    until("the window is there", || !since(&nothing).is_empty());
+    tray::stands(app, false);
+    until("no picture any more", || app.tray_by_id("CYFR").is_none());
+}
+
+/// A program that answers a quit by what the app does, and sends itself one.
+#[cfg(target_os = "macos")]
+fn is_asked_unless_the_session_ends() -> bool {
+    const HERE: &str = env!("CARGO_MANIFEST_DIR");
+    const QUITS: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/quits");
+    let its = [
+        format!("{HERE}/tests/wall/quits/main.swift"),
+        format!("{HERE}/../platform/swift/Quit.swift"),
+    ];
+    let mut compiler = Command::new("xcrun");
+    compiler
+        .args(["swiftc", "-swift-version", "6", "-o", QUITS])
+        .args(its);
+    let done = compiler.output().expect("there is a compiler");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{said}");
+    // None, what quitting all there is has, and each by which the session ends.
+    let (asked, over) = ("asked\ngoes on\n", "");
+    let mut is_so = true;
+    for (why, says) in [
+        ("", asked),
+        ("quia", asked),
+        ("logo", over),
+        ("rlgo", over),
+        ("rrst", over),
+        ("rest", over),
+        ("rsdn", over),
+        ("shut", over),
+    ] {
+        for part in ["attribute", "parameter"] {
+            let done = Command::new(QUITS).args([why, part]).output();
+            let done = done.expect("it starts");
+            let said = String::from_utf8_lossy(&done.stdout);
+            if !done.status.success() || said != says {
+                let wrong = String::from_utf8_lossy(&done.stderr);
+                eprintln!("{why:?} as {part}: {}, {said:?} {wrong}", done.status);
+                is_so = false;
+            }
+        }
+    }
+    is_so
 }
 
 #[cfg(target_os = "macos")]

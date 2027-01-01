@@ -56,6 +56,14 @@ function notSent(homes: string[], once: string): string {
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
 const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"] } as const;
 
+/** Of the app that goes on without its window: where it is seen then, and how it is ended there. */
+const STAYS = {
+  dock: "Closing the window keeps CYFR in the Dock. Choose Quit in the Dock, or Quit CYFR in the menu bar, to stop it.",
+  clock: "Closing the window keeps CYFR beside the clock (look under the ^ arrow if hidden). Right-click its icon and choose Quit CYFR to stop it.",
+  panel: "Closing the window keeps CYFR’s icon in the panel. Open its menu and choose Quit CYFR to stop it.",
+  nowhere: "Closing the window keeps CYFR running in the background. Open CYFR and choose Quit CYFR from its menu to stop it.",
+} as const;
+
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
 
@@ -266,6 +274,11 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     void form.ask(title, notSent(homes, once), deadline === undefined ? [] : [left], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel" });
   }
 
+  /** The app goes on once its window is closed, which goes as they have read this. */
+  function stays(mine: Presented, form: FormDialog, { seen }: Extract<HostPage, { page: "stays" }>): void {
+    void form.ask("CYFR keeps running", STAYS[seen], [goes(mine, form, "Quit CYFR", { page: "stays" })], undefined, { closes: "OK", callsOff: false });
+  }
+
   /** A newer release of the app: its person says whether the app becomes it, and sees it fetched and put in place. Which CYFRs would not open in it is said before they agree. */
   function update(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "update" }>): void {
     const begins = () => sends(mine, { page: "update" });
@@ -381,6 +394,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
     else if (page.page === "unsent") unsent(mine, form, page);
+    else if (page.page === "stays") stays(mine, form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }

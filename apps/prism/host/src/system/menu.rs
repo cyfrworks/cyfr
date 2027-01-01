@@ -21,16 +21,19 @@ pub enum Entry {
     /// Has them told of what is new by a notice, and by a number at the icon.
     /// It is ticked where they are.
     Tells,
+    /// Has the app go on once its window is closed. It is ticked where it does.
+    Stays,
     SignOut,
 }
 
 impl Entry {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Security,
         Self::Homes,
         Self::Cards,
         Self::Update,
         Self::Tells,
+        Self::Stays,
         Self::SignOut,
     ];
 
@@ -42,6 +45,7 @@ impl Entry {
             Self::Cards => "cards",
             Self::Update => "update",
             Self::Tells => "tells",
+            Self::Stays => "stays",
             Self::SignOut => "sign_out",
         }
     }
@@ -66,6 +70,7 @@ impl Entry {
                 None => "No update waiting".to_owned(),
             },
             Self::Tells => "Show notifications".to_owned(),
+            Self::Stays => "Keep running when the window is closed".to_owned(),
             Self::SignOut => "Sign out".to_owned(),
         }
     }
@@ -76,7 +81,7 @@ impl Entry {
         match self {
             Self::Cards => waits.aside > 0,
             Self::Update => waits.newer.is_some(),
-            Self::Security | Self::Homes | Self::Tells | Self::SignOut => true,
+            Self::Security | Self::Homes | Self::Tells | Self::Stays | Self::SignOut => true,
         }
     }
 }
@@ -93,6 +98,9 @@ pub struct Waits {
     pub newer: Option<Version>,
     /// Whether its person is told of what is new, for which there is a tick.
     pub is_told: bool,
+    /// Whether the app goes on once its window is closed, for which there is
+    /// another.
+    pub stays: bool,
 }
 
 impl Waits {
@@ -170,19 +178,21 @@ mod tests {
                 "No cards waiting",
                 "No update waiting",
                 "Show notifications",
+                "Keep running when the window is closed",
                 "Sign out"
             ]
         );
-        assert_eq!(live(&waits), [true, true, false, false, true, true]);
+        assert_eq!(live(&waits), [true, true, false, false, true, true, true]);
         assert_eq!(waits.head(), "CYFR");
         waits = Waits {
             aside: 1,
             elsewhere: 1,
             newer: Some(Version::new(2, 2, 0)),
             is_told: true,
+            stays: true,
         };
         assert_eq!(labels(&waits)[2..4], ["1 card waiting", "Update to 2.2.0…"]);
-        assert_eq!(live(&waits), [true; 6]);
+        assert_eq!(live(&waits), [true; 7]);
         assert_eq!(waits.head(), "CYFR · 1 card waiting elsewhere");
         (waits.aside, waits.elsewhere) = (12, 11);
         assert_eq!(labels(&waits)[2], "12 cards waiting");

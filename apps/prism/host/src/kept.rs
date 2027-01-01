@@ -142,6 +142,10 @@ pub struct Kept {
     pub release: Option<Version>,
     /// Whether its person wants no notice of what is new, and no number of it.
     pub hushed: bool,
+    /// Whether its person wants the app to end as they close its window.
+    pub ends: bool,
+    /// Whether they were told that it goes on.
+    pub told_stays: bool,
     homes: Vec<KeptHome>,
 }
 
@@ -157,7 +161,16 @@ impl Kept {
         fields.only(
             "kept",
             &["v", "homes"],
-            &["account", "pending", "begun", "shown", "release", "hushed"],
+            &[
+                "account",
+                "pending",
+                "begun",
+                "shown",
+                "release",
+                "hushed",
+                "ends",
+                "told_stays",
+            ],
         )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
@@ -172,6 +185,10 @@ impl Kept {
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
             release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             hushed: fields.may("hushed", Value::as_bool)?.unwrap_or_default(),
+            ends: fields.may("ends", Value::as_bool)?.unwrap_or_default(),
+            told_stays: fields
+                .may("told_stays", Value::as_bool)?
+                .unwrap_or_default(),
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
@@ -207,8 +224,14 @@ impl Kept {
         if let Some(release) = &self.release {
             members.insert("release".to_owned(), release.to_string().as_str().into());
         }
-        if self.hushed {
-            members.insert("hushed".to_owned(), Value::Bool(true));
+        for (name, is) in [
+            ("hushed", self.hushed),
+            ("ends", self.ends),
+            ("told_stays", self.told_stays),
+        ] {
+            if is {
+                members.insert(name.to_owned(), Value::Bool(true));
+            }
         }
         json::write(&Value::Object(members))
     }
@@ -324,6 +347,9 @@ mod tests {
             ],
             "shown": "https://alice.example",
             "release": "2.1.0",
+            "hushed": true,
+            "ends": true,
+            "told_stays": true,
             "homes": [
                 {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1", "key": digest},
                 {"account": ALICE, "home": "http://localhost:4000", "name": "This one"},

@@ -278,6 +278,11 @@ fn signs_in(request: Request, device: &Device<'_>) -> Result<sign_in::DeviceAnsw
 }
 
 impl Channel {
+    /// Whether the home let this device in, by all that is known.
+    pub fn is_let_in(&self) -> bool {
+        self.client.is_some()
+    }
+
     /// `client` is what the home calls the device, where it let it in before.
     pub fn new(client: Option<Id>, draw: Arc<dyn Draw>) -> Self {
         Self {

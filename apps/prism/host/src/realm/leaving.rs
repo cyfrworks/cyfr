@@ -193,6 +193,8 @@ impl Homes {
             Leaving::Quit => None,
             Leaving::SignOut => Some(now.wall + ANSWERS_MS),
         };
+        // It is said where they see it.
+        acts.extend(self.reopens(now));
         let says = Page::Unsent {
             leaving,
             homes,

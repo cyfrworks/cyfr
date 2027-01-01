@@ -23,9 +23,11 @@ use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
 use prism_host::prima::GateRejection;
 use prism_host::prima::identity::grammar::Address;
+use prism_host::realm::sight::Closes;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, SignIn};
+use prism_host::system::page::Seen;
 use prism_host::transport::{Program, Telling, Transport as _};
 use prism_host::update::PAGE as RELEASES;
 use prism_net::{Dial, Network};
@@ -319,13 +321,17 @@ impl Shell {
     /// wrote and did not send holds it back once, and says so. A desktop that
     /// ends their session waits for nobody.
     pub(crate) fn quits(&self) -> bool {
-        let is_unsent = held(&self.homes).is_unsent();
-        if is_unsent && !prism_platform::session_ends() {
+        if self.is_unsent() && !prism_platform::session_ends() {
             self.with(|homes, now| homes.quits(now));
             return false;
         }
         self.quit(0);
         true
+    }
+
+    /// Whether something they wrote would go with the program.
+    pub(crate) fn is_unsent(&self) -> bool {
+        held(&self.homes).is_unsent()
     }
 
     /// The program ends: its person quit, or was told why there is no window.
@@ -371,6 +377,8 @@ impl Shell {
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
+            Act::HideMain => windows::hides(&self.app),
+            Act::ShowMain => windows::shows_again(&self.app),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
             Act::Menu(offers) => menu::at::opens(&self.app, offers),
             Act::Quit { failed: true } => {
@@ -537,6 +545,25 @@ impl Shell {
             });
         }
         stays
+    }
+
+    /// The person closes the last window there is, or the application's: the host's,
+    /// where that `is_own`. Answers whether it goes and the app goes on, or none
+    /// where the program is to end.
+    pub(crate) fn closes(&self, is_own: bool, seen: Option<Seen>) -> Option<bool> {
+        let mut goes = None;
+        self.with(|homes, now| match homes.closes(is_own, seen, now) {
+            Closes::Ends => Vec::new(),
+            Closes::Unseen(acts) => {
+                goes = Some(true);
+                acts
+            }
+            Closes::Held(acts) => {
+                goes = Some(false);
+                acts
+            }
+        });
+        goes
     }
 
     /// The person closed the window of `label`, which goes now.

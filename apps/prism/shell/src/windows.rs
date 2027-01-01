@@ -74,6 +74,10 @@ static IS_LEFT: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "linux")]
 const LEFT: &str = "Press here to go on.";
 
+/// Whether its person closed the application's window and the app goes on: that
+/// window is out of their sight, and so is one that is made in its place.
+static IS_CLOSED: AtomicBool = AtomicBool::new(false);
+
 /// Whether the menu at the name is open. It has the keyboard then, which is
 /// CYFR's though none of its windows says so.
 #[cfg(target_os = "linux")]
@@ -169,7 +173,18 @@ pub(crate) fn is_at(app: &AppHandle, label: &'static str) -> bool {
 /// wherever they are: a desktop's list of windows has that too. Answers whether
 /// that is held back. What says so comes before them by that press, and waits
 /// for them no more than they wait for it.
-fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
+pub(crate) fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
+    presses_here(app);
+    let is_kept = !shell.quits();
+    if is_kept {
+        leads_to_what_asks(app);
+    }
+    is_kept
+}
+
+/// Its person presses at a window of CYFR's, or in the Dock, whoever has the
+/// keyboard: what comes by that comes before them.
+fn presses_here(app: &AppHandle) {
     {
         let mut keyboard = held(&KEYBOARD);
         if matches!(*keyboard, Keyboard::Elsewhere | Keyboard::Coming(_)) {
@@ -177,13 +192,101 @@ fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
         }
     }
     attends(app, true);
-    let is_kept = !shell.quits();
-    if is_kept && let Some(asking) = app.get_webview_window(SYSTEM) {
+}
+
+/// Has the window in which CYFR asks be the one that its person has before them,
+/// where there is one by now.
+fn leads_to_what_asks(app: &AppHandle) {
+    if let Some(asking) = app.get_webview_window(SYSTEM) {
         #[cfg(target_os = "linux")]
         shows(app, &asking);
         let _ = asking.set_focus();
     }
-    is_kept
+}
+
+/// Its person closes the window of `label`: the application's, or the host's where
+/// that is the only one. Answers whether the window stays. The app goes on by that,
+/// out of their sight, or the program ends; and something may be asked or said
+/// first. A desktop that ends their session closes each window too, and has the
+/// program end.
+fn stays_open(app: &AppHandle, shell: &Shell, label: &str) -> bool {
+    let is_own = label == SYSTEM;
+    let goes_on = !prism_platform::session_ends();
+    let goes = goes_on.then(|| shell.closes(is_own, crate::tray::seen(app)));
+    match goes.flatten() {
+        None => is_kept(app, shell),
+        Some(false) => {
+            presses_here(app);
+            leads_to_what_asks(app);
+            true
+        }
+        Some(true) => {
+            if is_own {
+                lets_go(app, label);
+                shell.dismissed(label);
+            }
+            // The application's is only out of sight, with its page as it is.
+            !is_own
+        }
+    }
+}
+
+/// Puts the application's window out of its person's sight, who closed it.
+pub fn hides(app: &AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        IS_CLOSED.store(true, Ordering::Release);
+        *held(&KEYBOARD) = Keyboard::Elsewhere;
+        attends(&app, false);
+        let Some(main) = app.get_webview_window(MAIN) else {
+            return;
+        };
+        // One that has the whole screen leaves that first.
+        #[cfg(target_os = "macos")]
+        if let Ok(main) = main.ns_window() {
+            prism_platform::hides(main);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = main.hide();
+    });
+}
+
+/// Has it be seen again. It takes the keyboard where its person pressed for it, and
+/// calls for them where nobody did.
+pub fn shows_again(app: &AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if !IS_CLOSED.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let Some(main) = app.get_webview_window(MAIN) else {
+            return;
+        };
+        let is_asked_for = keyboard(&app) != Keyboard::Elsewhere;
+        #[cfg(target_os = "linux")]
+        if let Ok(window) = main.gtk_window() {
+            use gtk::prelude::GtkWindowExt as _;
+            window.set_focus_on_map(is_asked_for);
+        }
+        #[cfg(target_os = "macos")]
+        prism_platform::hides_no_more();
+        let _ = main.show();
+        if is_asked_for {
+            let _ = main.set_focus();
+        } else {
+            let _ = main.request_user_attention(Some(UserAttentionType::Informational));
+        }
+    });
+}
+
+/// Its person opens the app again, or something does for them: what is asked while
+/// its window is closed and nothing tells them of it. The wall's tries have windows
+/// and no host.
+fn reopens(app: &AppHandle) {
+    match app.try_state::<Shell>() {
+        Some(shell) => shell.with(|homes, now| homes.reopens(now)),
+        None => shows_again(app),
+    }
 }
 
 /// Has whoever quits in a Mac's Dock told first what goes with that, as whoever
@@ -325,7 +428,10 @@ fn left_goes(app: &AppHandle) {
 /// on it, and the window goes as they come to it.
 pub(crate) fn goes(window: &tauri::Window) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
-    if window.label() == MAIN && is_held_back(window.app_handle()) {
+    if window.label() == MAIN
+        && is_held_back(window.app_handle())
+        && !IS_CLOSED.load(Ordering::Acquire)
+    {
         return leaves(window);
     }
     window.destroy()
@@ -367,8 +473,9 @@ fn leaves(window: &tauri::Window) -> tauri::Result<()> {
 
 /// The host calls its person for something, or for nothing any more. Whoever is
 /// at another program is told by a notice, unless they want none. Where what is
-/// asked waits behind the application's window they hear of it by nothing else,
-/// and are told whatever they want.
+/// asked waits behind the application's window, or that is closed, they hear of it
+/// by nothing else, and are told whatever they want. Where that window is closed
+/// and the system shows no notice, it comes back for it.
 pub(crate) fn calls(app: &AppHandle, what: Option<Calls>) {
     let app = app.clone();
     // In the order in which the windows are made and go.
@@ -376,19 +483,31 @@ pub(crate) fn calls(app: &AppHandle, what: Option<Calls>) {
         let Some(what) = what else {
             return crate::notice::asks_no_more();
         };
+        let is_closed = IS_CLOSED.load(Ordering::Acquire);
         let waits = is_held_back(&app) && app.get_webview_window(MAIN).is_some();
         let is_elsewhere = keyboard(&app) == Keyboard::Elsewhere;
-        if waits || (is_elsewhere && crate::menu::tells(&app)) {
-            crate::notice::asks(what);
+        if is_closed || waits || (is_elsewhere && crate::menu::tells(&app)) {
+            let may_be_told = crate::notice::asks(what);
+            if is_closed && !may_be_told {
+                reopens(&app);
+            }
+        }
+        // A Mac says to nobody whether its person wants notices, before one is due.
+        // The Dock calls them too, as it does where a window opens.
+        #[cfg(target_os = "macos")]
+        if is_closed && let Some(main) = app.get_webview_window(MAIN) {
+            let _ = main.request_user_attention(Some(UserAttentionType::Informational));
         }
     });
 }
 
 /// The desktop shows no notice of what is asked: the window says so, where that
-/// waits behind it.
+/// waits behind it, and comes back where it is closed.
 #[cfg(target_os = "linux")]
 pub(crate) fn is_not_told(app: &AppHandle) {
-    if is_held_back(app) {
+    if IS_CLOSED.load(Ordering::Acquire) {
+        reopens(app);
+    } else if is_held_back(app) {
         calls_from(app);
     }
 }
@@ -526,7 +645,8 @@ pub fn make<R: Resource>(
     let calls = is_away || keyboard(app) == Keyboard::Elsewhere;
     window = window.focused(!calls);
     let is_behind = label == SYSTEM && app.get_webview_window(MAIN).is_some() && is_held_back(app);
-    window = window.visible(!is_behind);
+    let is_closed = label == MAIN && IS_CLOSED.load(Ordering::Acquire);
+    window = window.visible(!is_behind && !is_closed);
     if label == MAIN {
         IS_LEFT.store(false, Ordering::Release);
         IS_UNREAD.store(false, Ordering::Release);
@@ -587,6 +707,8 @@ pub fn make<R: Resource>(
     if is_told.is_err() {
         // None stays open whose engine does as a page says.
         let _ = window.destroy();
+    } else if is_closed {
+        // Nobody is called to what they do not see.
     } else if is_away {
         let _ = window.minimize();
     } else if is_behind {
@@ -611,13 +733,13 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         WindowEvent::CloseRequested { api, .. } if label == SYSTEM && shell.leaves(label) => {
             api.prevent_close();
         }
-        // Closing the application's window quits. So does closing the host's
-        // where there is no other; over the application it only puts off what
-        // is asked.
+        // Closing the application's window has the app go on without one, or
+        // quits. So does closing the host's where there is no other; over the
+        // application it only puts off what is asked.
         WindowEvent::CloseRequested { api, .. }
             if label == MAIN || app.get_webview_window(MAIN).is_none() =>
         {
-            if is_kept(app, &shell) {
+            if stays_open(app, &shell, label) {
                 api.prevent_close();
             }
         }
@@ -751,12 +873,13 @@ fn names(app: &AppHandle) {
     }
 }
 
-/// Its person pressed on a notice of the app's, which comes before them. Not
-/// every desktop hands on that press.
-pub(crate) fn comes(app: &AppHandle, press: Option<String>) {
+/// Its person pressed for the app, on a notice of its or where it is seen without
+/// a window, and it comes before them. Not every desktop hands on that press. A
+/// window that is opened by it comes all the same.
+pub fn comes(app: &AppHandle, press: Option<String>) {
     #[cfg(target_os = "linux")]
     let press = press.or_else(crate::press::now);
-    if is_pressed(press.as_deref()) {
+    if is_pressed(press.as_deref()) || IS_CLOSED.load(Ordering::Acquire) {
         comes_here(app);
     }
     front(app, press);
@@ -770,8 +893,9 @@ pub(crate) fn is_pressed(press: Option<&str>) -> bool {
 
 /// Brings the app before its person, who pressed for it elsewhere: what the
 /// host asks, where it asks, and the application otherwise. No system is made
-/// to where nobody did.
+/// to where nobody did. Where its window is closed, it is opened by that.
 pub(crate) fn front(app: &AppHandle, press: Option<String>) {
+    reopens(app);
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         let is_there = |label: &&str| *label == MAIN || press.is_some() || !waits(&app);
@@ -856,6 +980,9 @@ pub fn arrange(app: &AppHandle) {
     };
     #[cfg(windows)]
     let _ = main.set_enabled(system.is_none());
+    if IS_CLOSED.load(Ordering::Acquire) {
+        return;
+    }
     // The keyboard goes from one of CYFR's windows to the other: what asks
     // has it where the application had it, and the application where what
     // asked had it as it went.
