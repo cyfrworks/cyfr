@@ -87,6 +87,7 @@ use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{EntryRef, PersonId, Refusal, RestoreId, Revision, Seq, SharedThreadId, StandingId};
 use tokio::sync::watch;
 
+pub use called::usual;
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
 pub use consumers::{
     ENTRY_ACTIVATED, EntryActivated, PROGRAM_SESSION_ENDED, ProgramSessionEnded, ProgramVersion,

@@ -32,6 +32,8 @@ mod pictures;
 mod pressed;
 #[path = "aqua/program.rs"]
 mod program;
+#[path = "aqua/role.rs"]
+mod role;
 #[path = "aqua/seed.rs"]
 mod seed;
 #[path = "aqua/tiles.rs"]

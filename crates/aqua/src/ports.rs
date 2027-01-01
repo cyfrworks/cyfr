@@ -80,7 +80,10 @@ impl opus::ports::RunReaders for Readers {
             title => title,
         };
         Ok(Some(Called::Titled(match row.member {
-            Some(member) => format!("{title}, with {member}"),
+            Some(member) => match crate::Crew::title(rows, &member)? {
+                Some(called) => format!("{title}, with {called}"),
+                None => title.to_owned(),
+            },
             None => title.to_owned(),
         })))
     }

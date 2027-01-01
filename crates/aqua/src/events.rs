@@ -27,12 +27,13 @@ use tokio::sync::watch;
 use crate::engine::either;
 use crate::ops::ThreadEvents;
 use crate::ops::thread::{
-    Attached, Author, PlacedTile, PostedMessage, ThreadEvent, TurnChange, TurnChangeState,
+    Attached, Author, By, PlacedTile, PostedMessage, ThreadEvent, TurnChange, TurnChangeState,
     Unanswered,
 };
 use crate::tables::{
-    ATTACHED_AFTER, AttachmentRow, CHANGES_AFTER, CHANGES_OF, ChangeRow, EVENTS, MESSAGES_AFTER,
-    MESSAGES_OF, MessageRow, PAUSED, TILES_BY, TURN, TileRow, TurnRow, integer,
+    ATTACHED_AFTER, AttachmentRow, ByRow, CHANGES_AFTER, CHANGES_OF, ChangeRow, EVENTS,
+    MESSAGES_AFTER, MESSAGES_OF, MessageRow, PAUSED, TILES_BY, TURN, TURNED_BY, TileRow, TurnRow,
+    Who, integer,
 };
 use crate::threads::{self, Threads};
 use crate::tiles::Tiles;
@@ -196,7 +197,12 @@ fn page(
         events.push(change(rows, &turn)?);
     }
     for tile in placed {
-        events.push(self::tile(tile));
+        let id = tile.turn.to_string();
+        let by: Option<ByRow> = match thread {
+            ThreadRef::Own(_) => rows.one(TURNED_BY, [("turn", Value::Text(&id))])?,
+            ThreadRef::Shared(_) => None,
+        };
+        events.push(self::tile(tile, by.and_then(|ByRow(by)| by)));
     }
     events.sort_by_key(|event| event.seq);
     // Past its length a page of any kind may lack what comes between.
@@ -209,6 +215,15 @@ fn author(by: crate::tables::Author, person: prima::PersonId) -> Author {
         crate::tables::Author::Person => Author::Person(person),
         crate::tables::Author::Aqua => Author::Aqua(person),
         crate::tables::Author::Home => Author::Home(person),
+    }
+}
+
+/// Who of their person's crew it is by, as the thread says it.
+fn by(who: Who) -> By {
+    By {
+        as_aqua: who.as_aqua,
+        name: who.name,
+        title: who.title,
     }
 }
 
@@ -226,18 +241,21 @@ fn message(row: MessageRow, attached: Vec<AttachmentRow>) -> Event<ThreadEvent> 
             attachments: (!attachments.is_empty()).then_some(attachments),
             author: author(row.author, row.person),
             body: row.body,
+            by: row.by.map(by),
             id: row.id,
             pointing: row.pointing,
+            waits: row.unbegun,
         }),
     }
 }
 
-fn tile(row: TileRow) -> Event<ThreadEvent> {
+fn tile(row: TileRow, who: Option<Who>) -> Event<ThreadEvent> {
     Event {
         seq: row.seq,
         data: ThreadEvent::Tile(PlacedTile {
             at: row.made_at.0,
             author: Author::Aqua(row.person),
+            by: who.map(by),
             tile_kind: row.kind,
             id: row.id,
             title: row.title,
@@ -273,8 +291,8 @@ fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEven
     Ok(Event {
         seq: row.seq,
         data: ThreadEvent::Turn(TurnChange {
+            by: row.by.clone().map(by),
             id: row.turn,
-            member: row.member.clone(),
             program,
             state,
             why,

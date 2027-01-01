@@ -40,16 +40,17 @@ use crate::engine::may_pass;
 use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
 use crate::ops::crew::Brain as Thinks;
+use crate::ops::thread::Unanswered;
 use crate::tables::{
-    ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, BeganRow,
+    ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, BeganRow, ByRow,
     CARDS_OF_CALL, DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, ENDED_AT_CARDS, EVENTS,
     FIRST_WAITING, GOING_TURNS, GONE, HAND_OUT, HOLD_MESSAGE, LAST_STEP, LAST_TURN, LATEST_TURN,
     LISTED, LIVE_TURN, LIVE_TURNS, LOST_MESSAGES, LOST_TURNS, MESSAGES_AFTER, MessageRow,
     NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, NamedRow, PAUSED, PENDING_STEPS, Pinned,
     READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAID_SINCE, SAVE_TURN, SESSION_NAMED, SESSION_OVER,
     SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD, STEP_OF_RUN, SettledRow, StepRow,
-    TOLD_IN_SESSION, TURN, TURNS_AT_CARDS, ThreadKind, ThreadRow, ToldRow, TurnRow, UNANSWERED,
-    Via, integer, json as written, maybe, settled_as, stored,
+    TOLD_IN_SESSION, TURN, TURNED_BY, TURNS_AT_CARDS, ThreadKind, ThreadRow, ToldRow, TurnRow,
+    UNANSWERED, Via, Who, integer, json as written, maybe, settled_as, stored,
 };
 use crate::threads::{self, Threads};
 use crate::unanswered::{self, Unexplained};
@@ -58,6 +59,10 @@ use crate::unanswered::{self, Unexplained};
 const NOT_BEGUN: &str = "This isn't answered yet: something it needs to start couldn't be read. \
     Your message is kept. Ask in another thread for now, and if that doesn't help, tell an \
     administrator of this CYFR.";
+
+/// The same while their Aqua is nobody of their crew.
+const NOBODY_YET: &str = "Your Aqua isn't set up yet. Your message is kept, and is answered once \
+    it is.";
 
 /// What was said that a turn answers next: what it passes over, which has to
 /// wait, what it answers, and whether that may be.
@@ -204,8 +209,8 @@ pub(crate) struct Open {
     /// Whether its call was handed out before this, and so may have been made.
     pub(crate) handed_out: bool,
     pub(crate) work: Work,
-    /// Who of the crew answers. None is the person's Aqua itself.
-    pub(crate) member: Option<String>,
+    /// Who of the crew answers, as themselves or as the person's Aqua.
+    pub(crate) by: Option<Who>,
     /// The shared thread the turn was asked beside.
     pub(crate) beside: Option<SharedThreadId>,
     /// The session of the program that thinks for the turn, once it has one,
@@ -288,6 +293,13 @@ fn decided(state: &TurnState, row: &StepRow) -> Option<Decision> {
     }
 }
 
+/// Who of the crew answers the turn `turn`.
+pub(crate) fn by(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<Who>, Refusal> {
+    let id = turn.to_string();
+    let by: Option<ByRow> = rows.one(TURNED_BY, [("turn", Value::Text(&id))])?;
+    Ok(by.and_then(|ByRow(by)| by))
+}
+
 /// The thread the turn `turn` answers in.
 pub(crate) fn thread(rows: &impl ScopedRead, turn: TurnId) -> Result<ThreadId, Refusal> {
     let id = turn.to_string();
@@ -318,7 +330,7 @@ pub(crate) fn open(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<Open>,
         run: step.run,
         handed_out: step.handed_out,
         work,
-        member: row.member,
+        by: row.by,
         beside: row.state.beside,
         session: row.brain_session,
         posts: row.posts,
@@ -610,7 +622,10 @@ impl<'x> Turns<'_, '_, 'x> {
             return Ok(None);
         };
         let beside = last_ask.beside;
-        let (who, crew) = Crew::answers(self.rows, place.member.as_deref())?;
+        let Some((who, crew)) = Crew::answers(self.rows, place.member.as_deref())? else {
+            self.not_begun(thread, Unanswered::Nobody)?;
+            return Ok(None);
+        };
         // Only a program keeps a session, and only it goes on with one. A
         // turn a model thinks for has none, and a program that thinks after
         // it, or after another program, begins one anew, which is told all
@@ -623,7 +638,7 @@ impl<'x> Turns<'_, '_, 'x> {
         // It is in the session, and has heard, what the turn left it that went
         // on last: that need not be the one that answers what was said last.
         let last = self.latest(thread)?;
-        let last = last.filter(|turn| is_its(turn) && turn.member == who.name);
+        let last = last.filter(|turn| is_its(turn) && turn.member.as_deref() == who.member());
         let began = match &last {
             Some(turn) => self.session_of(turn)?,
             None => None,
@@ -666,7 +681,8 @@ impl<'x> Turns<'_, '_, 'x> {
                 saying: Delta::default(),
                 answering: false,
             },
-            member: who.name.clone(),
+            member: who.member().map(str::to_owned),
+            by: Some(who.by.clone()),
             via: last_ask.via,
             brain_program: program,
             brain_session: session,
@@ -789,19 +805,21 @@ impl<'x> Turns<'_, '_, 'x> {
             Err(why) if may_pass(&why) => Err(why),
             Err(_) => {
                 // What waits may be what does not read, and is told to nobody.
-                let _: Result<(), Refusal> = self.tx.apart(|| self.not_begun(thread));
+                let _: Result<(), Refusal> = self
+                    .tx
+                    .apart(|| self.not_begun(thread, Unanswered::NotBegun));
                 Ok(None)
             }
             begun => begun,
         }
     }
 
-    /// Tells whoever asked what `thread` would answer next that nothing can
+    /// Tells whoever asked what `thread` would answer next `why` nothing can
     /// begin for it, once however often that is tried: in the chat they asked
     /// it in, or in CYFR. It is said by the turn that would have answered,
     /// which there is none of, and asks for nothing. It says of what was asked
     /// that it is there, and is from what that was written from.
-    fn not_begun(&self, thread: ThreadId) -> Result<(), Refusal> {
+    fn not_begun(&self, thread: ThreadId, why: Unanswered) -> Result<(), Refusal> {
         let Some((_, asks, _)) = self.next_asked(thread)? else {
             return Ok(());
         };
@@ -810,15 +828,20 @@ impl<'x> Turns<'_, '_, 'x> {
         };
         let mut read = ScopeSet::new();
         asks.iter().for_each(|it| read.absorb(&it.source_scopes));
+        let says = match why {
+            Unanswered::Nobody => NOBODY_YET,
+            _ => NOT_BEGUN,
+        };
         let by = By::Aqua {
             person: question.person,
             turn: TurnId::mint(self.rows.now().0, threads::random()?),
             via: question.via,
-            member: None,
+            by: None,
+            unbegun: Some(why),
             read: &read,
             key: Some(&format!("{}:unbegun", question.id)),
         };
-        messages::note(self.rows, ThreadRef::Own(thread), &by, NOT_BEGUN)?;
+        messages::note(self.rows, ThreadRef::Own(thread), &by, says)?;
         Ok(())
     }
 
@@ -1069,7 +1092,8 @@ impl<'x> Turns<'_, '_, 'x> {
             person: turn.person,
             turn: TurnId::mint(self.rows.now().0, threads::random()?),
             via: turn.via,
-            member: turn.member.as_deref(),
+            by: turn.by.as_ref(),
+            unbegun: None,
             read: &turn.state.read_scopes,
             key: Some(&key),
         };
@@ -1292,7 +1316,6 @@ impl<'x> Turns<'_, '_, 'x> {
             seq: of.seq,
             person: turn.person,
             via: turn.via,
-            member: turn.member.clone(),
             read: turn.state.read_scopes.clone(),
         }
     }
@@ -1314,7 +1337,8 @@ impl<'x> Turns<'_, '_, 'x> {
             person: turn.person,
             turn: turn.id,
             via: turn.via,
-            member: turn.member.as_deref(),
+            by: turn.by.as_ref(),
+            unbegun: None,
             read: &turn.state.read_scopes,
             key: Some(key),
         };
@@ -2008,7 +2032,8 @@ impl<'x> Turns<'_, '_, 'x> {
                     person: turn.person,
                     turn: turn.id,
                     via: turn.via,
-                    member: turn.member.as_deref(),
+                    by: turn.by.as_ref(),
+                    unbegun: None,
                     read: &turn.state.read_scopes,
                     key: None,
                 };
@@ -2245,6 +2270,7 @@ impl<'x> Turns<'_, '_, 'x> {
         let standing_rev = turn.via.and_then(|(_, by)| by);
         let standing_rev = standing_rev.map_or(Value::Null, |by| integer(by.0));
         let beside = turn.state.beside.map(|id| id.to_string());
+        let by = turn.by.as_ref();
         let row = [
             ("turn_id", Value::Text(&id)),
             ("thread_id", Value::Text(&thread)),
@@ -2276,6 +2302,8 @@ impl<'x> Turns<'_, '_, 'x> {
             ("record", integer(turn.record.0)),
             ("began_after", integer(turn.began_after.0)),
             ("thinks_with", maybe(with.as_deref())),
+            ("thinks_as", maybe(by.map(|by| by.name.as_str()))),
+            ("called", maybe(by.map(|by| by.title.as_str()))),
         ];
         self.rows.run(ADD_TURN, row)?;
         self.lives(turn)
