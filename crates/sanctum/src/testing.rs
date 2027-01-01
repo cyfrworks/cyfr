@@ -103,7 +103,7 @@ pub use cards::{
 pub use conformance::{
     CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
 };
-pub use devices::{connected, has_device, home_key, is_shown, linked, vouched};
+pub use devices::{connected, has_device, home_key, is_shown, linked, nonce, vouched};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use outside::Outside;
