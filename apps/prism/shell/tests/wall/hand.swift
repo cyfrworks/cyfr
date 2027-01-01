@@ -69,5 +69,10 @@ case "close":
     AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button)
     if let button { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
   }
-default: fatalError("windows PID, press X Y, menu X Y, key a or enter, reads PID or close PID")
+case "quit":
+  // As the Dock does.
+  let program = NSRunningApplication(processIdentifier: pid_t(numbers[0]))
+  guard program?.terminate() == true else { fatalError("nobody is asked to quit") }
+default:
+  fatalError("windows PID, press X Y, menu X Y, key a or enter, reads PID, close PID or quit PID")
 }
