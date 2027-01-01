@@ -478,6 +478,7 @@ export function workspace(transport: Transport): void {
     drafts.forget();
     forgetsFaces();
     forgetsCanvases();
+    threads.forgets();
     handed = undefined;
     if (isOut) return;
     isOut = true;

@@ -194,6 +194,10 @@ export class Threads {
     void this.read();
   }, { class: "thread-history" });
   #here: string | undefined;
+  /** How often its person went to a page. */
+  #went = 0;
+  /** Empties the form that begins a thread. */
+  #empties = () => {};
   /** The day on which that was opened. */
   #since = 0;
   #focused: HTMLButtonElement | undefined;
@@ -581,6 +585,7 @@ export class Threads {
   /** Shows which thread is open. */
   show(place: Place): void {
     const left = this.#here;
+    this.#went++;
     this.#here = place.page === "thread" ? (place.thread ?? "today") : undefined;
     this.#since = day();
     if (left !== undefined && left !== this.#here) this.#tell(left);
@@ -650,6 +655,11 @@ export class Threads {
 
   focuses(): void {
     focuses(this.#focused);
+  }
+
+  /** This computer is let in no more: nothing that was typed or chosen for a thread stays in the form. */
+  forgets(): void {
+    this.#empties();
   }
 
   #draw(): void {
@@ -774,9 +784,18 @@ export class Threads {
     };
     kind.addEventListener("change", shows);
     const trouble = el("p", { class: "trouble", role: "alert" });
+    /** How often something was typed or chosen here. */
+    let edits = 0;
     const begin = button("New thread", async () => {
       const called = title.value.trim();
       trouble.textContent = "";
+      // The form stays theirs while the home answers: what they type for the next one is not this one's, and where they went meanwhile they stay.
+      const [edited, went] = [edits, this.#went];
+      const open = (thread: string, fresh?: true) => {
+        if (edits !== edited) return;
+        empties();
+        if (this.#went === went) go({ page: "thread", thread, ...(fresh && { fresh }) });
+      };
       const [whom, member] = [one.read(), crew.read()];
       const chosen = kind.value === "pair" ? one : kind.value === "crew" ? crew : undefined;
       const wants = chosen ? (chosen.wants() ?? (chosen.read() === undefined ? "Choose who it is with first." : undefined)) : kind.value === "shared" ? several.wants() : undefined;
@@ -812,15 +831,16 @@ export class Threads {
     ));
     offersPeople(this.#ground, others, folded);
     folded.addEventListener("toggle", () => void (folded.open && members.again(() => crewChoices(this.#ground))));
-    function open(thread: string, fresh?: true): void {
+    for (const edited of ["input", "change"]) folded.addEventListener(edited, () => void edits++);
+    const empties = (this.#empties = () => {
       folded.open = false;
-      title.value = "";
+      edits++;
+      title.value = trouble.textContent = "";
       crew.clear();
       faces();
       one.clear();
       several.clear();
-      go({ page: "thread", thread, ...(fresh && { fresh }) });
-    }
+    });
     return folded;
   }
 }

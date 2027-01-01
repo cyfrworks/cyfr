@@ -3546,3 +3546,62 @@ test("a thread that is begun with somebody from This CYFR is written in at once,
   assert.equal(on.heading(), "Plans");
   assert.equal(composer(on).words().disabled, false);
 });
+
+test("what was typed to begin a thread is gone from a computer that is let in no more, and stays while the home is only out of reach", async () => {
+  const on = await opened();
+  const fold = on.body.classed("new-thread")[0] as Page;
+  const title = fold.tagged("input")[0] as Page;
+  fold.open = true;
+  title.value = "Between the two of us";
+  title.dispatch("input");
+  on.home("lost");
+  on.home("live");
+  await on.turns();
+  assert.equal(title.value, "Between the two of us");
+  on.home("signed_out");
+  await on.turns();
+  on.home("live", { epoch: 2 });
+  await on.turns();
+  assert.deepEqual([title.value, fold.open], ["", false]);
+});
+
+/** The form that begins a thread, sent with the title "First" for one to share, whose answer is still to come. */
+async function beginning() {
+  const pending = later<unknown>();
+  const answers: Record<string, unknown> = { "shared_thread.create": pending.promise };
+  const on = await opened(1200, answers);
+  const fold = on.body.classed("new-thread")[0] as Page;
+  fold.open = true;
+  const kind = fold.tagged("select")[0] as Page;
+  kind.value = "shared";
+  kind.dispatch("change");
+  const title = fold.tagged("input")[0] as Page;
+  title.value = "First";
+  title.dispatch("input");
+  await on.press("New thread", fold);
+  assert.equal(on.asked("shared_thread.create").length, 1);
+  const answered = async () => {
+    answers["shared_thread.list"] = { threads: { threads: [{ ...garden, title: "First" }], more: false } };
+    pending.resolve({ created: { thread: SHARED } });
+    await on.turns();
+  };
+  return { on, fold, title, answered };
+}
+
+test("a title that is typed while the home begins another thread stays, and its person stays at it", async () => {
+  const { on, fold, title, answered } = await beginning();
+  title.value = "My second thread";
+  title.dispatch("input");
+  await answered();
+  assert.deepEqual([title.value, fold.open, on.heading()], ["My second thread", true, "Today"]);
+  assert.ok(titles(on.body.classed("threads")[0] as Page).includes("First"), "the first is in the list");
+});
+
+test("a thread that the home begins late takes nobody from the one they opened meanwhile", async () => {
+  const { on, fold, title, answered } = await beginning();
+  on.home("live", { page: "thread", thread: THREAD.replace("8798", "8799") });
+  await on.turns();
+  assert.equal(on.heading(), "Move the blog");
+  await answered();
+  assert.deepEqual([on.heading(), title.value, fold.open], ["Move the blog", "", false]);
+});
