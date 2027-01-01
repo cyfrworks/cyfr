@@ -88,7 +88,7 @@ func Describe(h Head, private string) Words {
 	case BrowserNone:
 		w.Who = "only this computer"
 		if h.Link() {
-			w.Who = "this computer, and the CYFR app of members and the people they invite"
+			w.Who = "this computer, and the CYFR app of members and people who were invited"
 		}
 	case BrowserTailnet:
 		w.Who = "your devices on Tailscale, and people you share this machine with there"
@@ -124,7 +124,7 @@ func (w Words) Shared() string {
 func (w Words) Sentences() []string {
 	app, browser := "The CYFR app, by a private link: "+w.Link+".", "A browser on other devices: off."
 	if w.Link == LinkOn {
-		app += " Only members and the people they invite get through."
+		app += " Only members and people who were invited get through."
 		if w.Relay != "" {
 			app += " It goes through your own relay, " + w.Relay + "."
 		}

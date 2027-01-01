@@ -1575,9 +1575,9 @@
         ]
       },
       "private": "http://cyfr.localhost:4000",
-      "who": "this computer, and the CYFR app of members and the people they invite",
+      "who": "this computer, and the CYFR app of members and people who were invited",
       "sentences": [
-        "The CYFR app, by a private link: on. Only members and the people they invite get through.",
+        "The CYFR app, by a private link: on. Only members and people who were invited get through.",
         "A browser on other devices: off.",
         "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: none"
@@ -1597,7 +1597,7 @@
       "private": "http://cyfr.localhost:4000",
       "who": "anyone on the internet, who still has to sign in",
       "sentences": [
-        "The CYFR app, by a private link: on. Only members and the people they invite get through.",
+        "The CYFR app, by a private link: on. Only members and people who were invited get through.",
         "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only members can sign in.",
         "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: 80 and 443"

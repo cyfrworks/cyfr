@@ -1020,7 +1020,7 @@ func TestAccessStatusSaysTheLink(t *testing.T) {
 		profiles []string
 		says     string
 	}{
-		{[]string{access.ProfileLink}, "on. Only members and the people they invite get through."},
+		{[]string{access.ProfileLink}, "on. Only members and people who were invited get through."},
 		{[]string{}, "off."},
 	} {
 		head := access.Head{Browser: access.BrowserNone, Host: "localhost", Port: 4000, Profiles: c.profiles}

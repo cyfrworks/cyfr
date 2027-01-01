@@ -364,7 +364,7 @@ A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads an
 
 ## Reaching it from other devices
 
-The [CYFR app](#the-cyfr-app) reaches your CYFR from anywhere by its **private link**. That is on by default: the first `cyfr up` turns it on when you run it at a terminal. There is nothing to set up. A browser on another device needs an address, so `cyfr up` asks:
+The [CYFR app](#the-cyfr-app) reaches your CYFR from anywhere by its **private link**. That is on by default: the first `cyfr up` turns it on when you run it at a terminal. There is nothing to set up. Only members and people who were invited get through. A browser on another device needs an address, so `cyfr up` asks:
 
 ```
 How do you want to open CYFR in a browser on your other devices?
