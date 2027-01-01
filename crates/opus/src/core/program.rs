@@ -124,24 +124,28 @@ impl Provider {
     /// and reading the models, each or all. It is for nothing else its account can
     /// do.
     pub(crate) const fn asks(self) -> &'static [ProviderAsk] {
-        const fn by(method: Method, path: &'static str) -> ProviderAsk {
-            ProviderAsk { method, path }
+        const fn by(method: Method, path: &'static str, is_of_model: bool) -> ProviderAsk {
+            ProviderAsk {
+                method,
+                path,
+                is_of_model,
+            }
         }
         match self {
             Self::Anthropic => {
                 const ASKS: &[ProviderAsk] = &[
-                    by(Method::Post, "/v1/messages"),
-                    by(Method::Post, "/v1/messages/count_tokens"),
-                    by(Method::Get, "/v1/models"),
+                    by(Method::Post, "/v1/messages", true),
+                    by(Method::Post, "/v1/messages/count_tokens", false),
+                    by(Method::Get, "/v1/models", false),
                 ];
                 ASKS
             }
             Self::Openai | Self::Xai => {
                 const ASKS: &[ProviderAsk] = &[
-                    by(Method::Post, "/responses"),
-                    by(Method::Post, "/responses/compact"),
-                    by(Method::Post, "/chat/completions"),
-                    by(Method::Get, "/models"),
+                    by(Method::Post, "/responses", true),
+                    by(Method::Post, "/responses/compact", false),
+                    by(Method::Post, "/chat/completions", true),
+                    by(Method::Get, "/models", false),
                 ];
                 ASKS
             }
@@ -526,7 +530,7 @@ mod tests {
     const ENTRY: &str = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
 
     /// What a key may be attached to at a provider is what its driver may ask there,
-    /// and the page that a key is chosen on knows the same.
+    /// and the page that a key is chosen on knows by which of that a model is asked.
     #[test]
     fn a_key_is_for_asking_models_and_for_nothing_else() {
         use relay::Verb::{Get, Post};
@@ -548,12 +552,15 @@ mod tests {
         }
         let page = include_str!("../../../../web/prism/app/src/programs.ts");
         for provider in [Provider::Anthropic, Provider::Openai, Provider::Xai] {
-            let asks = provider.asks().iter();
-            let asks: Vec<_> = asks
-                .map(|ask| format!(r#"["{}", "{}"]"#, ask.method.word(), ask.path))
+            let models = provider.asks().iter().filter(|ask| ask.is_of_model);
+            let models: Vec<_> = models
+                .map(|ask| {
+                    assert_eq!(ask.method, Method::Post, "{}", ask.path);
+                    format!(r#""{}""#, ask.path)
+                })
                 .collect();
-            let asks = format!("[{}]", asks.join(", "));
-            assert!(page.contains(&asks), "{asks}");
+            let models = format!("[{}]", models.join(", "));
+            assert!(page.contains(&models), "{models}");
         }
     }
 

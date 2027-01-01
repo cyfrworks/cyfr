@@ -11,6 +11,7 @@ use std::fmt::Display;
 
 use arca::AthanorRead;
 use prima::confirm::{Detail, MAX_ITEMS};
+use prima::digest::Digest;
 use prima::teller::CredentialKind;
 use prima::words::shortened;
 use prima::{Class, Reason, Refusal};
@@ -20,7 +21,7 @@ use crate::authority::StandingKind;
 use crate::called::quoted;
 use crate::cards::Also;
 use crate::channels;
-use crate::deck::{self, Goes, Instead, MAX_VALUE_CHARS, Stands, inert};
+use crate::deck::{self, Goes, Instead, MAX_VALUE_CHARS, Stands, UNSHOWN, inert};
 use crate::grants;
 use crate::handlers::{kind_named, paths_said};
 use crate::rows::{ChannelRow, EntryRow, EntryState, StandingState};
@@ -218,13 +219,14 @@ fn acting_by(
 
 /// What becomes of the tool servers and programs that have `held` once `now`
 /// stands there: each way one has it is said by itself, under what comes of
-/// that way, as the commit decides each by itself (`deck::gives_instead`).
+/// that way, as the commit decides each by itself (`deck::gives_instead`). Beside that,
+/// which those are, as their person signed for each: the signature is for no other.
 fn had_by(
     by: (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
     held: &EntryRow,
     now: &EntryRow,
-) -> Result<Vec<Was>, Refusal> {
+) -> Result<(Vec<Was>, Digest), Refusal> {
     let given = deck::given_of(by, rows, held, now)?;
     let each: BTreeSet<_> = given.iter().map(|it| &it.answer.definition).collect();
     let mut had = Vec::new();
@@ -241,7 +243,9 @@ fn had_by(
             had.push(Was::of(name, label, ways));
         }
     }
-    Ok(had)
+    let whose: BTreeSet<_> = given.iter().map(Instead::whose).collect();
+    let whose = serde_json::to_string(&whose).map_err(|_| UNSHOWN)?;
+    Ok((had, Digest::of(whose.as_bytes())))
 }
 
 /// How many characters of the names of webhooks and chats a card has room for,
@@ -361,7 +365,8 @@ fn instead(
         let end = "All of them end once this is done.";
         was.push(Was::of("was_shared", "Your shares of it", [end]));
     }
-    was.extend(had_by(by, rows, held, now)?);
+    let (had, whose) = had_by(by, rows, held, now)?;
+    was.extend(had);
     let through = match cut_off(rows, held, now)? {
         0 => None,
         1 => Some("1. It has to be connected again.".to_owned()),
@@ -379,5 +384,5 @@ fn instead(
     let mut shown = vec![Also::says("was_called", "Replaces", of)];
     shown.extend(was.into_iter().map(Was::shown));
     shown.extend(acting.into_iter().map(in_room));
-    Stands::of(shown, &(held.id, &held.name, kept))
+    Stands::of(shown, &(held.id, &held.name, kept, whose))
 }

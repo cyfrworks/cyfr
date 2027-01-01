@@ -11,16 +11,16 @@ import { Refused } from "./kernel.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
 import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
-import { type Request, Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
+import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import { written } from "./written.ts";
 import { type Choice, apart, quoted } from "../../shared/src/names.ts";
 
-const AS_OPENAI: readonly Request[] = [["POST", "/responses"], ["POST", "/responses/compact"], ["POST", "/chat/completions"], ["GET", "/models"]];
-/** Where each provider is asked, unless its key is one of another address, where in a request it reads a key (`Provider::placed`), and what a program asks there, past that address (`Provider::asks`). */
-const PROVIDERS: Record<string, { name: string; url: string; placement: string; asks: readonly Request[] }> = {
-  anthropic: { name: "Anthropic", url: "https://api.anthropic.com", placement: "x-api-key: {}", asks: [["POST", "/v1/messages"], ["POST", "/v1/messages/count_tokens"], ["GET", "/v1/models"]] },
-  openai: { name: "OpenAI", url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", asks: AS_OPENAI },
-  xai: { name: "xAI", url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", asks: AS_OPENAI },
+const AS_OPENAI = ["/responses", "/chat/completions"];
+/** Where each provider is asked, unless its key is one of another address, where in a request it reads a key (`Provider::placed`), and by which paths past that address a model is asked there (`Provider::asks`). */
+const PROVIDERS: Record<string, { name: string; url: string; placement: string; models: readonly string[] }> = {
+  anthropic: { name: "Anthropic", url: "https://api.anthropic.com", placement: "x-api-key: {}", models: ["/v1/messages"] },
+  openai: { name: "OpenAI", url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
+  xai: { name: "xAI", url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
 };
 /** What a provider is called. */
 const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
@@ -104,10 +104,10 @@ const keys = (stored: Stored, runs: Runs): Column[] => [
   { name: "url", label: "Its address", like: "the provider's own" },
 ];
 const isSameKey = (one: Row, other: Row) => one.provider === other.provider && one.entry === other.entry && urlOf(one) === urlOf(other);
-/** What is asked of a provider is posted to it. */
+/** A model is asked by what is posted to its provider. */
 const posted = (key: Row) => {
   const its = PROVIDERS[key.provider ?? ""];
-  return { url: urlOf(key), methods: ["POST"], ...(its && { oneOf: its.asks }), as: its?.placement ?? "" };
+  return { url: urlOf(key), methods: ["POST"], ...(its && { oneOf: its.models }), as: its?.placement ?? "" };
 };
 /** Why the driver of a program that `runs` so does not take `key`, or nothing where it does. */
 function untaken({ provider = "" }: Row, runs: Runs): string | undefined {

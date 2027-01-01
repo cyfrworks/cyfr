@@ -25,10 +25,18 @@ pub(super) fn key() -> EntryId {
     EntryId::mint(1, [1; 10])
 }
 
-/// A program as its person says of it, which is shown the credential.
-pub(super) fn shown(mut program: Value) -> Value {
-    program["environment"] = json!([{ "name": "TOKEN",
-        "is": { "credential": { "entry": key(), "field": "access_token" } } }]);
+/// A program as its person says of it, which is shown the credential: a key.
+pub(super) fn shown(program: Value) -> Value {
+    shown_of(CredentialKind::ApiKey, program)
+}
+
+/// The same of one of `kind`.
+fn shown_of(kind: CredentialKind, mut program: Value) -> Value {
+    let mut credential = json!({ "entry": key() });
+    if kind == CredentialKind::Oauth {
+        credential["field"] = "access_token".into();
+    }
+    program["environment"] = json!([{ "name": "TOKEN", "is": { "credential": credential } }]);
     program
 }
 
@@ -80,7 +88,7 @@ impl Home {
             sanctum::testing::store(&home.sanctum, home.me, kind, client).await;
         }
         sanctum::testing::store(&home.sanctum, home.me, kind, entry).await;
-        home.signs_for(&shown(program), false).await;
+        home.signs_for(&shown_of(kind, program), false).await;
         home
     }
 
@@ -354,7 +362,12 @@ async fn a_session_is_opened_only_with_what_its_person_lets_it_have_now() {
         );
         assert!(home.types("shell", first, "ls").await.is_ok());
         if is_entered_anew {
-            let mut changed = shown(shell());
+            let kind = if is_an_account {
+                CredentialKind::Oauth
+            } else {
+                CredentialKind::ApiKey
+            };
+            let mut changed = shown_of(kind, shell());
             changed.as_object_mut().unwrap().remove("way");
             changed["seen"] = 1.into();
             home.signs_for(&changed, true).await;

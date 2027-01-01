@@ -8,8 +8,9 @@ use opus::testkit::locus::backends::Operation;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::placement::Placement;
 use prima::teller::CredentialKind;
-use sanctum::VaultEntry;
+use sanctum::ops::{VaultHandlers, VaultPut};
 use sanctum::testing::{answers_kept, enters_anew, neighbour, revokes, store};
+use sanctum::{VaultEntry, unrepeatable};
 
 use super::*;
 use crate::support::Folder;
@@ -460,8 +461,11 @@ async fn a_program_s_card_says_what_a_key_is_only_good_for() {
     for (paths, says) in [
         (vec![], None),
         (
-            vec!["/v1/messages/count_tokens", "/v1/files"],
-            Some("Use “Key 7” at api.example, only for requests to /v1/messages/count_tokens"),
+            vec!["/v1/messages", "/v1/files"],
+            Some(
+                "Use “Key 7” at api.example, only for requests to \
+                 /v1/messages and /v1/messages/count_tokens",
+            ),
         ),
     ] {
         let home = Home::live().await;
@@ -480,8 +484,40 @@ async fn a_program_s_card_says_what_a_key_is_only_good_for() {
         assert_eq!(said.map(|(_, value)| &**value), says);
         // What its person signed for is what is kept of it.
         home.signs_for(&args, false).await;
+        // Another key in its place is for what the program asks by then.
+        for (paths, label) in [
+            (json!([]), "Keeps working with the new one"),
+            (json!(["/v1/messages/count_tokens", "/v1/models"]), STOPS),
+        ] {
+            let put = json!({
+                "entry": entry, "revision": 2, "name": "Key 7", "kind": "api_key",
+                "disclosable": true, "placement": "x-api-key: {}",
+                "destination": {
+                    "hosts": ["api.example"], "scheme": "https", "port": 443,
+                    "methods": ["GET", "POST"], "paths": paths,
+                },
+                "sealed": {
+                    "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40)
+                },
+            });
+            let vault = home.sanctum.clone();
+            let asked = home.sanctum.gate().answer::<VaultPut>(
+                &home.who,
+                raw(&put),
+                move |call| Box::pin(async move { VaultHandlers::put(&*vault, call).await }),
+                unrepeatable,
+            );
+            let card = asked.await.unwrap_err().card().unwrap();
+            let facts = raised(&home.sanctum, &home.who, card).await.facts;
+            let its = facts
+                .iter()
+                .find(|it| it.value.contains("Program claude: "));
+            assert_eq!(its.map(|it| &*it.label), Some(label), "{facts:?}");
+        }
     }
 }
+
+const STOPS: &str = "Stops until you set it up again";
 
 /// Whoever signs for a program is told what it runs and where it may reach,
 /// also where they named no host, and of a change what is new, before all that
@@ -614,8 +650,9 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
     let kinds = [
         (CredentialKind::Bundle, None),
         (CredentialKind::ApiKey, Some("x-api-key: {}")),
+        (CredentialKind::Bundle, None),
     ];
-    for (entry, (kind, placed)) in [one, model].into_iter().zip(kinds) {
+    for (entry, (kind, placed)) in [one, model, other].into_iter().zip(kinds) {
         let entry = VaultEntry {
             entry,
             revision: 1,
@@ -629,7 +666,6 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
         };
         store(&home.sanctum, home.me, kind, entry).await;
     }
-    home.keeps_a_key(3).await;
     let holds = |name: &str, entry: EntryId| json!({ "name": name, "is": { "credential": { "entry": entry, "field": "a; b" } } });
     let zone = |of: &str| json!({ "name": "TZ", "is": { "text": of } });
     let key =
@@ -652,13 +688,7 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
         args["seen"] = 1.into();
         home.shows_first(&args).await
     };
-    let called = |entry: EntryId| {
-        let name = match entry == other {
-            true => "Key 3".to_owned(),
-            false => format!("Its {entry}"),
-        };
-        format!("credential “{name}” ({entry})")
-    };
+    let called = |entry: EntryId| format!("credential “Its {entry}” ({entry})");
     let of_its = |it: &Value| called(EntryId::parse(it["entry"].as_str().unwrap()).unwrap());
     let variable = |it: Value| {
         let (name, is) = (it["name"].as_str().unwrap(), &it["is"]);
@@ -826,6 +856,10 @@ async fn a_program_with_a_credential_that_does_not_fit_is_refused_before_anybody
         (asks(1, "https://localhost"), "program_key_address_refused"),
         // Which of its secrets a program is given is said, or none is.
         (of_bundle(&bundled), "credential_field_unsaid"),
+        (
+            of_bundle(&json!({ "entry": EntryId::mint(1, [1; 10]), "field": "token" })),
+            "credential_field_unknown",
+        ),
     ];
     for (given, expected) in hidden.into_iter().chain(unsent).chain(elsewhere) {
         let no = home.creates(&adds("other", &given)).await.unwrap_err();
@@ -898,7 +932,11 @@ async fn the_longest_change_of_a_program_is_shown_whole() {
     made["hosts"] = json!(hosts("a"));
     home.signs_for(&made, false).await;
     for number in 10..17 {
-        home.keeps_a_key(number).await;
+        let kept = VaultEntry {
+            placement: None,
+            ..readable(number)
+        };
+        store(&home.sanctum, home.me, CredentialKind::Bundle, kept).await;
     }
     let shown = (10..17).map(|n: u8| {
         let shown = json!({ "entry": EntryId::mint(1, [n; 10]), "field": "f".repeat(64) });

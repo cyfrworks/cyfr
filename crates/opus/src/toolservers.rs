@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
+use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
 use prima::json;
 use prima::placement::Placement;
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
@@ -298,6 +298,15 @@ pub(crate) fn declared(
         digest: found.digest,
         input_schema: found.input_schema,
     }))
+}
+
+/// The server `name` as its person signed for it, if it is given any credential.
+pub(crate) fn signed(
+    rows: &impl ScopedRead,
+    name: &str,
+) -> Result<Option<cards::ToolServer>, StoreError> {
+    let server = rows::server(rows, name)?;
+    Ok(server.map(|it| it.as_signed()).transpose()?.flatten())
 }
 
 /// What a confirmation of a server shows first, and the credential the server

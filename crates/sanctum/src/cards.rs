@@ -797,6 +797,9 @@ pub struct ProgramKey {
 pub struct ProviderAsk {
     pub method: Method,
     pub path: &'static str,
+    /// Whether it asks a model. Whatever else a program asks is beside that, and a key
+    /// for nothing but it is of no use.
+    pub is_of_model: bool,
 }
 
 impl ProviderAsk {
@@ -830,10 +833,12 @@ pub struct EntryField {
 }
 
 impl EntryField {
-    /// The field that is shown: where none was named, the one that whatever is
-    /// no bundle is disclosed by.
+    /// What whatever is no bundle is disclosed by.
+    pub(crate) const UNNAMED: &str = "value";
+
+    /// The field that is shown: where none was named, that one.
     pub fn field(&self) -> &str {
-        self.named.as_deref().unwrap_or("value")
+        self.named.as_deref().unwrap_or(Self::UNNAMED)
     }
 }
 
@@ -856,6 +861,30 @@ impl fmt::Debug for Program {
 pub enum Definition {
     ToolServer(ToolServer),
     Program(Program),
+}
+
+impl Definition {
+    pub(crate) fn defined(&self) -> Defined<'_> {
+        match self {
+            Self::ToolServer(it) => Defined::ToolServer(&it.name),
+            Self::Program(it) => Defined::Program(&it.server),
+        }
+    }
+
+    /// Who asks by what was signed for with it.
+    pub(crate) fn caller(&self) -> Digest {
+        let (Self::ToolServer(ToolServer { definition, .. })
+        | Self::Program(Program { definition, .. })) = self;
+        self.defined().caller(definition)
+    }
+
+    /// What kind of thing it is, as its person reads that, and what they call it.
+    pub(crate) fn called(&self) -> (&'static str, &str) {
+        match self {
+            Self::ToolServer(it) => ("Tool server", &it.name),
+            Self::Program(it) => ("Program", &it.name),
+        }
+    }
 }
 
 /// The same by what its owner keeps it by, whatever its definition is.
@@ -884,11 +913,11 @@ impl Defined<'_> {
         }
     }
 
-    /// What a program is known as that an answer names by `word`, or none for another
-    /// thing.
-    pub(crate) fn program_of(word: &str) -> Option<&str> {
-        let (family, server) = word.split_once(':')?;
-        (family == Defined::Program("").family()).then_some(server)
+    /// What an answer names by `word`, if that is one of these.
+    pub(crate) fn of(word: &str) -> Option<Defined<'_>> {
+        let (family, its) = word.split_once(':')?;
+        let each = [Defined::ToolServer(its), Defined::Program(its)];
+        each.into_iter().find(|it| it.family() == family)
     }
 
     /// Who asks by such an answer: this at the definition `digest`, and no

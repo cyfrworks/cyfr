@@ -12,7 +12,7 @@ use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
 use prima::{Generation, OpName, Refusal, RunId, ScopeSet, Seq, StandingId, ThreadId};
-use sanctum::cards::Defining;
+use sanctum::cards::{Defined, Defining, Definition};
 use sanctum::{BegunBy, Credentials, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -313,12 +313,17 @@ impl Definitions for DefinitionTable {
         Ok(shown.unwrap_or_default())
     }
 
-    fn program(
+    fn signed(
         &self,
         rows: &AthanorRead<'_, '_>,
-        server: &str,
-    ) -> Result<Option<sanctum::cards::Program>, Refusal> {
-        Ok(Programs::signed(rows, server)?)
+        named: Defined<'_>,
+    ) -> Result<Option<Definition>, Refusal> {
+        Ok(match named {
+            Defined::ToolServer(name) => {
+                toolservers::signed(rows, name)?.map(Definition::ToolServer)
+            }
+            Defined::Program(server) => Programs::signed(rows, server)?.map(Definition::Program),
+        })
     }
 
     fn called(
