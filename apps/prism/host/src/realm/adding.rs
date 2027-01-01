@@ -568,7 +568,6 @@ impl Homes {
         let (note, lasts) = match door {
             Door::Admitted(client) => {
                 (self.homes[at].note, self.homes[at].unanswered) = (None, None);
-                self.homes[at].confirms = None;
                 let client = self.key().map(|key| Client { id: client, key });
                 let adding = self.adding.take_if(|it| it.is_of(home));
                 let twin = self.twin_of(home);
@@ -663,9 +662,6 @@ impl Homes {
             };
         } else {
             (enrolled.note, enrolled.unanswered) = (Some(note.clone()), None);
-        }
-        if lasts {
-            enrolled.confirms = None;
         }
         // What it calls the device goes only where it says so.
         if lasts && self.kept.has(&account, home) {

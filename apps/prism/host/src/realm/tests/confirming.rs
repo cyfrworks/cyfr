@@ -299,6 +299,35 @@ fn a_request_that_is_over_is_waited_for_no_more() {
     }
 }
 
+/// It is over when it is, with nothing else going on.
+#[test]
+fn a_request_is_over_when_its_time_is() {
+    let mut app = App::waits_for_carol();
+    app.presses_confirm();
+    app.page_opened();
+    let over = app.now().steady + LIFETIME_MS;
+    while app.now().steady < over {
+        assert_eq!(app.passkey(), json!({"opened": {}}));
+        let due = app.homes.due(app.now()).expect("it ends");
+        assert!(due <= over, "{due} and not {over}");
+        app.pass(due.saturating_sub(app.now().steady).max(1));
+    }
+    assert_eq!(app.passkey(), json!({"over": {}}));
+}
+
+/// A home may let the device in while its person is at the browser still: what
+/// they sign then changes nothing, and alarms nobody.
+#[test]
+fn what_is_signed_for_a_home_that_let_the_device_in_alarms_nobody() {
+    let mut app = App::waits_for_carol();
+    app.presses_confirm();
+    let request = app.page_opened();
+    app.is_said_by_carol(&app.doors[CAROL].admits());
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+    app.comes_back(&link_of(&signed(&request)));
+    assert!(!app.homes.surface.is_open());
+}
+
 /// What is refused is brought once, however often the page hands it over.
 #[test]
 fn what_a_home_refused_is_not_brought_again() {
