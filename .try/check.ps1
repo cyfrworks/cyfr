@@ -156,7 +156,6 @@ function Presses($run, $says, $button) {
   # The one that was pressed last may still be there.
   Until "the installer did not say: $says" 30 { [Of.Windows]::That($run.Id, $says) -notin [IntPtr]::Zero, $script:pressed }
   $script:pressed = [Of.Windows]::That($run.Id, $says)
-  Start-Sleep 2
   [Of.Windows]::Press($pressed, $button)
 }
 
@@ -246,13 +245,12 @@ Without "given up later" "" {
   param($run)
   Presses $run $first 1
   Presses $run $missing 1
+  # By this person's browser, or, where they have chosen none yet, by Windows'
+  # question which it is to be, which tells nobody the address.
   $script:browser = $null
-  Start-Sleep 8
-  Get-CimInstance Win32_Process | Where-Object CreationDate -gt (Get-Date).AddSeconds(-25) | ForEach-Object { Write-Host "P $($_.Name) :: $($_.CommandLine)" }
-  Get-Process | Where-Object MainWindowTitle | ForEach-Object { Write-Host "W $($_.Name) :: $($_.MainWindowTitle)" }
-  foreach ($one in "http","https") { Write-Host "U $one $((Get-ItemProperty "HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\$one\UserChoice" -ErrorAction Ignore).ProgId)" }
   Until "Microsoft's page was not opened" 60 {
-    $script:browser = Get-CimInstance Win32_Process | Where-Object CommandLine -Like "*https://developer.microsoft.com/microsoft-edge/webview2/consumer/*" | Select-Object -First 1
+    $script:browser = Get-CimInstance Win32_Process |
+      Where-Object { $_.Name -eq "OpenWith.exe" -or $_.CommandLine -like "*https://developer.microsoft.com/microsoft-edge/webview2/consumer/*" } | Select-Object -First 1
     $script:browser
   }
   Write-Host "  by $($script:browser.Name)"
