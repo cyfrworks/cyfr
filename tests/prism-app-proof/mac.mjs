@@ -93,6 +93,14 @@ const MAC = {
       },
       /** Whether the system asks them whether it is them. */
       isAsked: async () => (await hand("screen")).some((window) => ASKS.test(window)),
+      /** They open the list of licences from the app's menu, in what their Mac opens a text with, and close that. */
+      async opensLicences() {
+        await hand("goes", "prism");
+        await hand("chooses", "CYFR", "Licences");
+        await desk.sees("licences", "TextEdit");
+        await desk.picture("licences");
+        await run("pkill", ["-x", "TextEdit"]);
+      },
       /** The system locks the screen, as by the key for it. */
       async locks() {
         await hand("locks");

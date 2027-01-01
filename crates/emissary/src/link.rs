@@ -80,15 +80,17 @@ pub(crate) async fn admits(
             let setup = [
                 AdmissionEntry::ShellAssets,
                 AdmissionEntry::Setup,
+                AdmissionEntry::HomeProof,
                 AdmissionEntry::DeviceChannel,
             ];
             (is_of(&setup), false)
         }
-        // Where accounts live, and a device's hello.
+        // Which home this is, where accounts live, and a device's hello.
         Reach::Joining => {
             link.asks(&peer)?;
             let discovery = route.is_some_and(|route| route.path == "/login");
-            (discovery || is_of(&[AdmissionEntry::DeviceChannel]), true)
+            let hello = [AdmissionEntry::HomeProof, AdmissionEntry::DeviceChannel];
+            (discovery || is_of(&hello), true)
         }
         Reach::Refused => (false, false),
     };
@@ -180,8 +182,13 @@ where
                 Err(_) => break Closing::Done.code(),
             };
             match (FromService::read(&text), &open) {
-                (Some(FromService::Link(link)), None) => {
-                    open = Some(home.sanctum.link().channel_open(link));
+                (Some(FromService::Link { port, address }), None) => {
+                    let link = home.sanctum.link();
+                    match link.channel_open(port, &address).await {
+                        Ok(Some(channel)) => open = Some(channel),
+                        // The service comes again, and the home may know by then.
+                        Ok(None) | Err(_) => break Closing::Done.code(),
+                    }
                 }
                 (Some(FromService::Admit(key)), Some(channel)) => {
                     // No answer where the home could not say: that is no

@@ -24,7 +24,7 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	for _, c := range changes {
 		added = append(added, c.key)
 	}
-	want := []string{workerRootVar, appArmorEnv, instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar}
+	want := []string{workerRootVar, appArmorEnv, instanceIDVar, link.KeyVar, link.SecretVar}
 	if !slices.Equal(added, want) {
 		t.Errorf("a new .env was given %v, want %v", added, want)
 	}
@@ -36,7 +36,7 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	}
 	again, _ := newEnvFromTemplate(t)
 	values, others := envValuesOf(got), envValuesOf(again)
-	for _, key := range []string{workerRootVar, link.PublicVar, link.SecretVar} {
+	for _, key := range []string{workerRootVar, link.SecretVar} {
 		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(values[key]) || values[key] == others[key] {
 			t.Errorf("%s is %q, and %q in another .env; want 64 lowercase hexadecimal digits of its own", key, values[key], others[key])
 		}

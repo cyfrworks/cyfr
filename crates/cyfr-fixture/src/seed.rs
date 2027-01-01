@@ -14,6 +14,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use prima::device::came::READS;
 use prima::device::wire::{Admission, Hello, Holder};
 use prima::identity::Identifier;
 use prima::secret::Secret;
@@ -123,6 +124,7 @@ impl Seeding {
             holder: Holder::Software,
             display_name: "A proof's device".to_owned(),
             admission: Some(admission),
+            reads: READS,
         };
         let asks = devices.hello(&described.origin, described.ingress, hello);
         let asks = asks.map_err(failed(name))?;

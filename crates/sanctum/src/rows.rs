@@ -296,9 +296,15 @@ pub(crate) struct DeviceRow {
 pub(crate) enum EndedBy {
     /// Its person removed it, there.
     Person(AnsweredOn),
-    /// The key that had let it in is gone from their account: that of the device
-    /// of this name, or a passkey.
-    Key(Option<String>),
+    /// Its own key, or the passkey that had let it in, is gone from their account.
+    Key,
+}
+
+impl DeviceRow {
+    /// Whether its person removed it, or it ended: it does not even wait.
+    pub(crate) fn is_out(&self) -> bool {
+        self.state == DeviceState::Removed && !self.suspended
+    }
 }
 
 /// The home's setup token, as it is kept: its digest alone.
@@ -602,8 +608,9 @@ pub(crate) enum CardKind {
     /// What a reagent asks leave for itself.
     Ask,
     Fresh,
-    /// What a restore suspended, for its person to look over.
-    RestoreChecklist,
+    /// Something its person is told, and puts away: what a restore suspended, or
+    /// that a device of theirs was let in.
+    News,
 }
 
 /// Where a card stands.
@@ -657,6 +664,9 @@ pub(crate) struct CardRow {
     /// Who alone is asked it, whichever other devices and sessions its person
     /// has. None for a card that every surface of theirs is asked.
     pub(crate) asked_of: Option<Through>,
+    /// Who is not told of it, of all that its person is signed in by: the device
+    /// that it tells them of, and whatever session that opened.
+    pub(crate) kept_from: Option<Through>,
     /// Where its person answered it.
     pub(crate) answered_on: Option<AnsweredOn>,
 }

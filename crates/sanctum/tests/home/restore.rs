@@ -38,6 +38,7 @@ async fn filled() -> (Folder, Filled) {
     home.directory.names(&alice().identifier, "alice");
     home.alice().await;
     testing::reads_names(&home.sanctum).await;
+    home.sanctum.ways().told().await.unwrap();
     let filled = fill(&home.sanctum, &bob()).await;
     (closed(home).await, filled)
 }
@@ -120,7 +121,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             raised(&mut row, "security_rev");
         }
         "sanctum_door" if row["kind"] == "invitation" => return None,
-        "sanctum_answers" => return None,
+        "sanctum_answers" | "sanctum_ways" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
             // One that was let in or waited then is let back in with a passkey,
@@ -167,15 +168,17 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             }
             set(&mut row, "state", &state);
         }
-        // An installation is its device's way back. One of a device that was
-        // let in no more, and one that none came through, is listed no more.
+        // An installation is its device's way back. One of a device that its
+        // person removed before is out with that still, and one that none came
+        // through is listed no more.
         "sanctum_link_peers" => {
             let removed = prima::digest::Digest::of(b"device 3").to_string();
-            let is_out = row["state"] == "standing" && row["device_kid"] == removed;
-            if is_out || row["device_kid"] == "NULL" {
+            if row["device_kid"] == "NULL" {
                 return None;
             }
-            set(&mut row, "state", "suspended");
+            if row["device_kid"] != removed {
+                set(&mut row, "state", "suspended");
+            }
         }
         // A token nobody opened is spent, at the time of the restore.
         "sanctum_setup" if row["spent_at"] == "NULL" => {
@@ -264,7 +267,7 @@ fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
         .values()
         .map(|card| (card["kind"].as_str(), card["state"].as_str()))
         .collect();
-    assert_eq!(given, vec![("restore_checklist", "open"); athanors.len()]);
+    assert_eq!(given, vec![("news", "open"); athanors.len()]);
     let mut whose: Vec<_> = cards
         .values()
         .map(|card| card["athanor_id"].clone())
@@ -712,7 +715,7 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
     let ([mine], [theirs]) = (waiting(&home, &me).await, waiting(&home, &other).await);
     let (mine, theirs) = (&mine, &theirs);
     for card in [mine, theirs] {
-        assert_eq!(card.kind, CardKind::RestoreChecklist);
+        assert_eq!(card.kind, CardKind::News);
         assert_eq!((card.deadline, card.signing.as_ref()), (None, None));
     }
     // The denied one is not let in, and the idle one is. Nobody here has a name.
@@ -915,7 +918,7 @@ async fn a_checklist_waits_for_whoever_may_come_back_and_tells_them_only_what_is
     let restored = restores(&folder.0, declared()).await;
     assert_eq!(restored, Ok(Restored { checklists: 2 }));
     let mut cards = rows(&folder.0, "sanctum_cards");
-    cards.retain(|card| card["kind"] == "restore_checklist");
+    cards.retain(|card| card["kind"] == "news");
     let labels = |card: &Row| -> Vec<String> {
         let shown: Value = serde_json::from_str(&card["shown"]).unwrap();
         let facts = shown["facts"].as_array().unwrap().iter();

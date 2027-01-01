@@ -27,7 +27,7 @@ use prima::identity::grammar::Home as Address;
 use prima::task::{Exit, Tasks, Token};
 use prima::{Reason, Refusal};
 use sanctum::{
-    Custody, Followed, Foundation, Freshness, Notice, Ports, Sanctum, Unfollowed, Witness,
+    Custody, Followed, Foundation, Freshness, Notice, Opened, Ports, Sanctum, Unfollowed, Witness,
 };
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
@@ -53,6 +53,7 @@ use crate::scope::{Policy, Scope, work};
 pub(crate) struct Prepared {
     directory: PinnedDirectory,
     freshness: Freshness,
+    ways: Opened,
     /// What the release ships, where one is given: entries, and of Aqua.
     seed: Option<(Vec<Shipped>, OfAqua)>,
     locus: Option<LocusEndpoint>,
@@ -103,6 +104,7 @@ impl Prepared {
         Ok(Self {
             directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
             freshness: d.freshness,
+            ways: std::mem::take(&mut d.ways),
             seed: seed.map_err(|why: Refusal| wrong("seed", &why))?,
             bridges: vec![
                 Box::new(Telegram::new(telegram)),
@@ -221,6 +223,7 @@ pub(crate) fn home(
         freshness: prepared.freshness,
         custody,
         chats,
+        ways: prepared.ways,
         witness,
         tasks: tasks.clone(),
     }));
