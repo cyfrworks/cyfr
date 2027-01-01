@@ -270,7 +270,7 @@ mutate_preview '$d' refusal "the refusal after it missing"
 # shellcheck disable=SC2016
 mutate_preview '$c\panic: failed while parsing --yes' panic "a failure naming --yes in place of the refusal"
 # shellcheck disable=SC2016
-mutate_preview '$s/, or at a terminal$//' cut "the refusal cut short"
+mutate_preview '$s/, or with --yes to make the change without asking$//' cut "the refusal cut short"
 # shellcheck disable=SC2016
 mutate_preview '$s/^Error: //' bare "the refusal not printed as the command's error"
 none_head='{"browser":"none","host":"localhost","port":4123,"profiles":[]}'
