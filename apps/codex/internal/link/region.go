@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"tailscale.com/tailcfg"
+	"tailscale.com/types/logger"
 )
 
 // RegionFile is where the link service keeps the relay region it runs on,
@@ -55,12 +57,50 @@ func ReadRegion(path string) (tailcfg.DERPRegionID, error) {
 	return tailcfg.DERPRegionID(n), nil
 }
 
-// writeRegion keeps region at path: a temporary file beside it, synced,
-// renamed into place, and the folder synced, so a crash leaves no file or
-// the whole one, never a part of it.
-func writeRegion(path string, region tailcfg.DERPRegionID) (err error) {
+// writeRegion keeps region at path.
+func writeRegion(path string, region tailcfg.DERPRegionID) error {
+	return writeWhole(path, fmt.Appendf(nil, "%d\n", region))
+}
+
+// relayMap is the relay map a start last fetched, kept beside the region's
+// file. tailcat asks for the map at every start and takes the kept one, of
+// whatever age, only where it is given none (tailcat.DERPMapCache). What it is
+// given takes the kept one's place, whatever regions it holds.
+type relayMap struct {
+	path string
+	logf logger.Logf
+	// fetched is whether this start was given a map.
+	fetched bool
+}
+
+func keptRelayMap(regionFile string, logf logger.Logf) *relayMap {
+	return &relayMap{path: filepath.Join(filepath.Dir(regionFile), "relays.json"), logf: logf}
+}
+
+// Get is the map kept, as one of no known age, which tailcat takes for no
+// answer until it has asked.
+func (m *relayMap) Get(string) (data []byte, etag string, storedAt time.Time, ok bool) {
+	data, err := os.ReadFile(m.path)
+	return data, "", time.Time{}, err == nil
+}
+
+// Put keeps the map a start was given. One that cannot be kept stops nothing,
+// and is said.
+func (m *relayMap) Put(_ string, data []byte, _ string) error {
+	m.fetched = true
+	err := writeWhole(m.path, data)
+	if err != nil {
+		m.logf("the map of the relays could not be kept in %s: %v", m.path, err)
+	}
+	return err
+}
+
+// writeWhole keeps content at path: a temporary file beside it, synced,
+// renamed into place, and the folder synced, so a crash leaves what was there
+// or the whole of content, never a part of it.
+func writeWhole(path string, content []byte) (err error) {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".region-*")
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}
@@ -69,7 +109,7 @@ func writeRegion(path string, region tailcfg.DERPRegionID) (err error) {
 			os.Remove(f.Name())
 		}
 	}()
-	if _, err := fmt.Fprintf(f, "%d\n", region); err != nil {
+	if _, err := f.Write(content); err != nil {
 		f.Close()
 		return err
 	}

@@ -1,0 +1,722 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package dial
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/tailscale/tailcat"
+	"tailscale.com/derp/derpserver"
+	"tailscale.com/envknob"
+	"tailscale.com/net/netmon"
+	"tailscale.com/net/stun/stuntest"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
+	"tailscale.com/types/logger"
+	"tailscale.com/types/nettype"
+
+	"github.com/cyfr/codex/internal/link"
+)
+
+const port = 4000
+
+// server is a CYFR's end of the link on a relay of its own on loopback, that
+// says whose request it answers.
+type server struct {
+	key    key.NodePrivate
+	psk    tailcat.PresharedKey
+	region *tailcfg.DERPRegion
+	relay  *httptest.Server
+	link   link.Link
+
+	mu     sync.Mutex
+	stops  func()
+	admits map[key.NodePublic]bool
+	asked  int // how often the hook was
+}
+
+func newServer(t *testing.T) *server {
+	t.Helper()
+	s := &server{key: key.NewNode(), psk: tailcat.NewPresharedKey(), admits: map[key.NodePublic]bool{}}
+	d := derpserver.New(key.NewNode(), logger.Discard)
+	s.relay = httptest.NewUnstartedServer(derpserver.Handler(d))
+	s.relay.Config.ErrorLog = log.New(io.Discard, "", 0)
+	s.relay.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){}
+	s.relay.StartTLS()
+	stun, stunDone := stuntest.ServeWithPacketListener(t, nettype.Std{})
+	s.region = &tailcfg.DERPRegion{RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
+		Name: "t1", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1", IPv6: "none",
+		STUNPort: stun.Port, DERPPort: s.relay.Listener.Addr().(*net.TCPAddr).Port,
+		InsecureForTests: true, STUNTestIP: "127.0.0.1",
+	}}}
+	t.Cleanup(func() {
+		s.stop()
+		s.relay.CloseClientConnections()
+		s.relay.Close()
+		d.Close()
+		stunDone()
+	})
+	s.start(t)
+	return s
+}
+
+func (s *server) start(t *testing.T) {
+	t.Helper()
+	of := &tailcat.Server{Key: s.key, PresharedKey: s.psk, Region: s.region,
+		Logf: logger.Discard,
+		AllowClient: func(k key.NodePublic) bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.asked++
+			return s.admits[k]
+		}}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ln, err := of.Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.link = link.Link{Port: port, Tailcat: of.TailcatAddr()}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go echo(conn)
+		}
+	}()
+	s.stops = func() { ln.Close(); of.Close() }
+}
+
+func (s *server) stop() {
+	if s.stops != nil {
+		s.stops()
+		s.stops = nil
+	}
+}
+
+// echo says every line back, and "bye" after the other side has ended.
+func echo(conn net.Conn) {
+	defer conn.Close()
+	lines := bufio.NewReader(conn)
+	for {
+		line, err := lines.ReadString('\n')
+		if err != nil {
+			io.WriteString(conn, "bye\n")
+			return
+		}
+		io.WriteString(conn, line)
+	}
+}
+
+// lets is the installation's key in the app's text, let in.
+func (s *server) lets() (text string, k key.NodePrivate) {
+	k = key.NewNode()
+	raw := k.Raw32()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.admits[k.Public()] = true
+	return hex.EncodeToString(raw[:]), k
+}
+
+// onLoopback is Open for a relay on this computer, which Open refuses.
+func onLoopback(l link.Link, k key.NodePrivate) (*Dialer, error) {
+	ci, err := tailcat.ParseAddr(l.Tailcat)
+	if err != nil {
+		return nil, err
+	}
+	node := ci.Region[0].Nodes[0]
+	return open(l, k, []relay{{node.HostName, net.JoinHostPort(node.IPv4, fmt.Sprint(node.DERPPort))}}, logger.Discard)
+}
+
+func dialer(t *testing.T, s *server) *Dialer {
+	t.Helper()
+	_, k := s.lets()
+	d, err := onLoopback(s.link, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	return d
+}
+
+// says is what comes back of line through conn.
+func says(t *testing.T, conn net.Conn, line string) string {
+	t.Helper()
+	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	if _, err := io.WriteString(conn, line+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	back, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSuffix(back, "\n")
+}
+
+func opens(t *testing.T, d *Dialer) net.Conn {
+	t.Helper()
+	conn, err := d.Dial(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+// A server that began anew under its key knows no client of before. The next
+// connection reaches it all the same, with nothing begun anew here.
+func TestAServerThatBeganAnewIsReached(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	d := dialer(t, s)
+	if back := says(t, opens(t, d), "one"); back != "one" {
+		t.Fatalf("heard %q", back)
+	}
+	s.stop()
+	s.start(t)
+	if back := says(t, opens(t, d), "two"); back != "two" {
+		t.Fatalf("heard %q", back)
+	}
+}
+
+// A connection that the server's end refuses ends nobody else's: whoever says
+// no is there.
+func TestAnotherConnectionIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	d := dialer(t, s)
+	conn := opens(t, d)
+	says(t, conn, "one")
+	c := d.current()
+	d.link.Port = port + 1
+	if conn, err := d.Dial(context.Background()); err == nil {
+		conn.Close()
+		t.Fatal("a port nobody has was answered")
+	}
+	if d.current() != c {
+		t.Error("the client was replaced though somebody answered through it")
+	}
+	if back := says(t, conn, "two"); back != "two" {
+		t.Errorf("the other connection heard %q", back)
+	}
+}
+
+// The way out is another by another card, another address or another proxy, and
+// by nothing beside.
+func TestWhatTheWayOutIs(t *testing.T) {
+	addr := netip.MustParsePrefix
+	state := func(change func(*netmon.State)) string {
+		st := &netmon.State{DefaultRouteInterface: "en0", InterfaceIPs: map[string][]netip.Prefix{
+			"en0": {addr("192.0.2.4/24"), addr("2001:db8::4/64")}, "br0": {addr("172.17.0.1/16")},
+		}}
+		change(st)
+		return outward(st)
+	}
+	as := state(func(*netmon.State) {})
+	for name, row := range map[string]struct {
+		change    func(*netmon.State)
+		isAnother bool
+	}{
+		"nothing":          {func(*netmon.State) {}, false},
+		"in another order": {func(st *netmon.State) { slices.Reverse(st.InterfaceIPs["en0"]) }, false},
+		"a network beside": {func(st *netmon.State) { st.InterfaceIPs["br1"] = st.InterfaceIPs["br0"] }, false},
+		"another card":     {func(st *netmon.State) { st.DefaultRouteInterface = "br0" }, true},
+		"tomorrow's address": {func(st *netmon.State) {
+			st.InterfaceIPs["en0"] = append(st.InterfaceIPs["en0"], addr("2001:db8::5/64"))
+		}, false},
+		"no card":            {func(st *netmon.State) { st.DefaultRouteInterface = "" }, true},
+		"another address":    {func(st *netmon.State) { st.InterfaceIPs["en0"][0] = addr("192.0.2.5/24") }, true},
+		"an address is gone": {func(st *netmon.State) { st.InterfaceIPs["en0"] = st.InterfaceIPs["en0"][:1] }, true},
+		"a proxy":            {func(st *netmon.State) { st.HTTPProxy = "http://proxy.example:3128" }, true},
+	} {
+		if is := state(row.change) != as; is != row.isAnother {
+			t.Errorf("%s: another way out: %t", name, is)
+		}
+	}
+}
+
+// Once the network changed a new client is in the old one's place: what was
+// open is over, and the next connection is opened by the new one. No client
+// watches the network itself: that would take its port again by its number.
+func TestAChangeOfTheNetworkBeginsAnew(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	d := dialer(t, s)
+	conn := opens(t, d)
+	says(t, conn, "one")
+	before := d.current()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	// As once containers have a network of their own.
+	d.changed(&netmon.ChangeDelta{RebindLikelyRequired: true, InterfaceIPsChanged: true})
+	if d.current() != before {
+		t.Fatal("a change beside the way out began anew")
+	}
+	// As if it had gone out another way until now.
+	d.mu.Lock()
+	d.out = "another"
+	d.mu.Unlock()
+	d.changed(&netmon.ChangeDelta{RebindLikelyRequired: true, InterfaceIPsChanged: true})
+	if d.current() == before {
+		t.Fatal("the client is the one of before the change")
+	}
+	if _, err := conn.Read(make([]byte, 1)); err == nil {
+		t.Error("a connection outlived its client")
+	}
+	if back := says(t, opens(t, d), "two"); back != "two" {
+		t.Fatalf("heard %q", back)
+	}
+	made, err := netmonNew(d.events, logger.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if static := netmon.NewStatic(); fmt.Sprintf("%T", made) != fmt.Sprintf("%T", static) || watches(made) {
+		t.Error("tailcat's clients watch the network themselves")
+	}
+}
+
+// Who waits for an answer as the network changes waits for the new client's,
+// and not for one that cannot come any more.
+func TestWhoWaitsGoesOnWithTheNewClient(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	_, k := s.lets()
+	s.mu.Lock()
+	s.admits[k.Public()] = false
+	s.mu.Unlock()
+	d, err := onLoopback(s.link, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	first := d.current()
+	opened := make(chan error, 1)
+	began := time.Now()
+	go func() {
+		conn, err := d.Dial(context.Background())
+		if err == nil {
+			conn.Close()
+		}
+		opened <- err
+	}()
+	for asked := 0; asked == 0; time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		asked = s.asked
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	s.admits[k.Public()] = true
+	s.mu.Unlock()
+	d.renew(first)
+	if err := <-opened; err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > announcedWithin*3/4 {
+		t.Errorf("it waited %v", took)
+	}
+}
+
+// watches is whether m tells anybody of a change: one that does not takes no
+// callback.
+func watches(m *netmon.Monitor) bool {
+	told := make(chan struct{}, 1)
+	defer m.RegisterChangeCallback(func(*netmon.ChangeDelta) { told <- struct{}{} })()
+	m.Start()
+	defer m.Close()
+	m.InjectEvent()
+	select {
+	case <-told:
+		return true
+	case <-time.After(3 * time.Second):
+		return false
+	}
+}
+
+// Who is not let in hears that nobody answers, and who has no relay hears
+// that, and at once where the relay's port is closed.
+func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	stranger, err := onLoopback(s.link, key.NewNode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stranger.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if _, err := stranger.Dial(ctx); !errors.Is(err, ErrUnanswered) {
+		t.Errorf("one who is not let in heard %v", err)
+	}
+
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := closed.Addr().String()
+	closed.Close()
+	alone, err := open(s.link, key.NewNode(), []relay{{"127.0.0.1", at}}, logger.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alone.Close()
+	began := time.Now()
+	if _, err := alone.Dial(ctx); !errors.Is(err, ErrUnreached) {
+		t.Errorf("one without a relay heard %v", err)
+	}
+	if took := time.Since(began); took > announcedWithin/2 {
+		t.Errorf("one without a relay heard of it after %v", took)
+	}
+}
+
+// The server's end is told no address this computer has on its own networks,
+// and would be without that.
+func TestNoLocalAddressIsTold(t *testing.T) {
+	const knob = "TS_DEBUG_OMIT_LOCAL_ADDRS"
+	defer envknob.Setenv(knob, "")
+	s := newServer(t)
+	told := func() string {
+		_, k := s.lets()
+		var mu sync.Mutex
+		var said strings.Builder
+		d, err := open(s.link, k, nil, func(format string, args ...any) {
+			mu.Lock()
+			defer mu.Unlock()
+			if line := fmt.Sprintf(format, args...); strings.Contains(line, "endpoints changed: ") {
+				said.WriteString(line)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		says(t, opens(t, d), "one")
+		for until := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			mu.Lock()
+			told := said.String()
+			mu.Unlock()
+			if strings.Contains(told, "(stun)") || time.Now().After(until) {
+				return told
+			}
+		}
+	}
+	if with := told(); !strings.Contains(with, "(local)") || !strings.Contains(with, "(stun)") {
+		t.Fatalf("a client tells of itself %q: the test sees nothing", with)
+	}
+	TellNoLocalAddress()
+	if without := told(); strings.Contains(without, "(local)") || !strings.Contains(without, "(stun)") {
+		t.Errorf("the server's end was told %q", without)
+	}
+}
+
+// app is the app's end of the pipe.
+type app struct {
+	t     *testing.T
+	in    *io.PipeWriter
+	from  *bufio.Reader
+	ended chan error
+	http  *http.ClientConn
+	by    *Dialer // what the program dials by, once it has begun
+}
+
+func newApp(t *testing.T) *app {
+	in, say := io.Pipe()
+	hear, out := io.Pipe()
+	a := &app{t: t, in: say, from: bufio.NewReader(hear), ended: make(chan error, 1)}
+	go func() {
+		a.ended <- carry(in, out, func(l link.Link, k key.NodePrivate) (d *Dialer, err error) {
+			a.by, err = onLoopback(l, k)
+			return a.by, err
+		})
+	}()
+	t.Cleanup(func() { say.Close(); hear.Close() })
+	return a
+}
+
+func (a *app) begins(line string) map[string]string {
+	a.t.Helper()
+	if _, err := io.WriteString(a.in, line+"\n"); err != nil {
+		a.t.Fatal(err)
+	}
+	said, err := a.from.ReadBytes('\n')
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	var is map[string]string
+	if err := json.Unmarshal(said, &is); err != nil {
+		a.t.Fatalf("%q: %v", said, err)
+	}
+	return is
+}
+
+// speaks begins HTTP/2 over the pipe.
+func (a *app) speaks() {
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	over := &pipe{Reader: a.from, Writer: a.in, in: io.NopCloser(nil), out: a.in, over: make(chan struct{})}
+	by := &http.Transport{Protocols: &protocols, DisableCompression: true,
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return over, nil }}
+	var err error
+	if a.http, err = by.NewClientConn(context.Background(), "http", "the-pipe:80"); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+func (a *app) connects(host string) (*http.Response, *io.PipeWriter) {
+	a.t.Helper()
+	body, send := io.Pipe()
+	ask := &http.Request{Method: http.MethodConnect, URL: &url.URL{Scheme: "http", Host: host}, Host: host, Body: body, Header: http.Header{}}
+	got, err := a.http.RoundTrip(ask)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	a.t.Cleanup(func() { send.Close(); got.Body.Close() })
+	return got, send
+}
+
+func line(link, key string) string {
+	b, _ := json.Marshal(asked{Key: key, Link: link})
+	return string(b)
+}
+
+// The app says where it wants to go and by which key, is told what that is,
+// and has as many connections there as it asks for, each its own.
+func TestTheAppIsCarried(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	text, _ := s.lets()
+	a := newApp(t)
+	is := a.begins(line(s.link.String(), text))
+	public := s.key.Public().Raw32()
+	name := link.Public(public).Name()
+	if is["server"] != hex.EncodeToString(public[:]) || is["home"] != fmt.Sprintf("http://%s.localhost:%d", name, port) {
+		t.Fatalf("it leads to %v", is)
+	}
+	a.speaks()
+	host := strings.TrimPrefix(is["home"], "http://")
+	first, send := a.connects(host)
+	second, sendMore := a.connects(host)
+	if first.StatusCode != 200 || second.StatusCode != 200 {
+		t.Fatalf("answered %d and %d", first.StatusCode, second.StatusCode)
+	}
+	hears, hearsMore := bufio.NewReader(first.Body), bufio.NewReader(second.Body)
+	big := strings.Repeat("x", 3<<20)
+	for _, it := range []struct {
+		to   *io.PipeWriter
+		from *bufio.Reader
+		says string
+	}{{send, hears, "one"}, {sendMore, hearsMore, "two"}, {send, hears, big}, {sendMore, hearsMore, "three"}} {
+		go io.WriteString(it.to, it.says+"\n")
+		if back, err := it.from.ReadString('\n'); err != nil || back != it.says+"\n" {
+			t.Fatalf("of %d characters %d came back, %v", len(it.says), len(back)-1, err)
+		}
+	}
+	// The app ends its side, hears the rest, and the other goes on.
+	send.Close()
+	if rest, err := io.ReadAll(hears); err != nil || string(rest) != "bye\n" {
+		t.Errorf("after its end the app heard %q, %v", rest, err)
+	}
+	go io.WriteString(sendMore, "four\n")
+	if back, _ := hearsMore.ReadString('\n'); back != "four\n" {
+		t.Errorf("the other connection heard %q", back)
+	}
+	// What the CYFR did not end is no end, and the pipe goes on.
+	a.by.renew(a.by.current())
+	broken := make(chan error, 1)
+	go func() { _, err := io.ReadAll(hearsMore); broken <- err }()
+	select {
+	case err := <-broken:
+		if err == nil {
+			t.Error("a connection that broke looked ended")
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("a connection outlived what it went through")
+	}
+	if third, _ := a.connects(host); third.StatusCode != 200 {
+		t.Errorf("afterwards the app was answered %d", third.StatusCode)
+	}
+	a.in.Close()
+	select {
+	case err := <-a.ended:
+		if err != nil {
+			t.Errorf("the program ended with %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the program outlived its input")
+	}
+}
+
+// It goes to the one host and port of the link and does nothing else.
+func TestItGoesNowhereElse(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	text, _ := s.lets()
+	a := newApp(t)
+	is := a.begins(line(s.link.String(), text))
+	a.speaks()
+	host := strings.TrimPrefix(is["home"], "http://")
+	name, _, _ := strings.Cut(host, ":")
+	for _, other := range []string{"127.0.0.1:4000", "h-aaaaaaaaaaaaaaaa.localhost:4000", name + ":4010", "cyfr.run:443", strings.ToUpper(host)} {
+		if got, _ := a.connects(other); got.StatusCode != http.StatusMisdirectedRequest {
+			t.Errorf("%s was answered %d", other, got.StatusCode)
+		}
+	}
+	ask, _ := http.NewRequest(http.MethodGet, "http://"+host+"/", nil)
+	if got, err := a.http.RoundTrip(ask); err != nil || got.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("a page was answered %v, %v", got, err)
+	}
+	// Nobody was asked for any of it.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.asked != 0 {
+		t.Error("the server's end heard of it")
+	}
+}
+
+// What the app hears of a CYFR that lets it in no more, and of a relay that
+// is away.
+func TestTheAppHearsWhy(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	a := newApp(t)
+	is := a.begins(line(s.link.String(), strings.Repeat("5e", 32)))
+	a.speaks()
+	host := strings.TrimPrefix(is["home"], "http://")
+	if got, _ := a.connects(host); got.StatusCode != http.StatusGatewayTimeout {
+		t.Errorf("one who is not let in was answered %d", got.StatusCode)
+	}
+	s.relay.CloseClientConnections()
+	s.relay.Listener.Close()
+	if got, _ := a.connects(host); got.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("without a relay the app was answered %d", got.StatusCode)
+	}
+}
+
+// A first line that leads nowhere is answered with why, and with nothing of
+// what it said.
+func TestARefusedLine(t *testing.T) {
+	good := strings.Repeat("5e", 32)
+	safe := linkBy(nil)
+	for _, row := range []struct{ name, line, why string }{
+		{"no object", "hello", "link"},
+		{"another member", `{"key":"` + good + `","link":"` + safe + `","more":1}`, "link"},
+		{"no link", line("https://alice.example", good), "link"},
+		{"an invitation", line(safe+"/invite#"+strings.Repeat("A", 43), good), "link"},
+		{"a newer link", line("cyfr://link/2/whatever", good), "newer"},
+		{"no key", line(safe, ""), "key"},
+		{"a key of nothing", line(safe, strings.Repeat("0", 64)), "key"},
+		{"a key in capitals", line(safe, strings.ToUpper(good)), "key"},
+		{"a long line", strings.Repeat("x", 2*maxLine), "link"},
+	} {
+		var out bytes.Buffer
+		err := Carry(io.NopCloser(strings.NewReader(row.line+"\n")), nopWriteCloser{&out})
+		if !errors.Is(err, ErrRefused) || out.String() != `{"refused":"`+row.why+`"}`+"\n" {
+			t.Errorf("%s: answered %q, %v", row.name, out.String(), err)
+		}
+		if strings.Contains(fmt.Sprint(err), good) || strings.Contains(fmt.Sprint(err), "tc") {
+			t.Errorf("%s: the refusal says what was refused: %v", row.name, err)
+		}
+	}
+	if err := Carry(io.NopCloser(strings.NewReader("")), nopWriteCloser{io.Discard}); err != nil {
+		t.Errorf("an app that says nothing ended it with %v", err)
+	}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+// linkBy is the text of a link whose relay is a public one, changed by change.
+func linkBy(change func(*tailcfg.DERPNode)) string {
+	node := &tailcfg.DERPNode{Name: "a", RegionID: 1, HostName: "relay.example", IPv4: "192.0.2.1", IPv6: "2001:db8::1"}
+	if change != nil {
+		change(node)
+	}
+	server := key.NewNode()
+	ci := tailcat.ConnInfo{
+		ServerPublic: tailcat.NodePublic{NodePublic: server.Public()}, ServerDiscoPublic: tailcat.DiscoPublicForNode(server),
+		PresharedKey: tailcat.NewPresharedKey(), Region: []*tailcfg.DERPRegion{{RegionID: 1, Nodes: []*tailcfg.DERPNode{node}}},
+	}
+	return link.Link{Port: port, Tailcat: ci.Addr()}.String()
+}
+
+// A link turns no check of a certificate off, and leads the app to a relay
+// alone: to no host of this computer's, and none its own cable leads to.
+func TestWhichRelaysTheAppGoesTo(t *testing.T) {
+	type node = tailcfg.DERPNode
+	for name, row := range map[string]struct {
+		change func(*node)
+		goes   bool
+	}{
+		"as it is":                       {nil, true},
+		"by its name alone":              {func(n *node) { n.IPv4, n.IPv6 = "", "" }, true},
+		"at another port":                {func(n *node) { n.DERPPort = 8443 }, true},
+		"on a network of one's own":      {func(n *node) { n.IPv4 = "10.1.2.3" }, true},
+		"without a check":                {func(n *node) { n.InsecureForTests = true }, false},
+		"checked by another name":        {func(n *node) { n.CertName = "other.example" }, false},
+		"checked by a certificate alone": {func(n *node) { n.CertName = "sha256-raw:" + strings.Repeat("ab", 32) }, false},
+		"called this computer":           {func(n *node) { n.HostName = "localhost" }, false},
+		"called one of this computer's":  {func(n *node) { n.HostName = "relay.localhost" }, false},
+		"called by no name":              {func(n *node) { n.HostName = "re lay.example" }, false},
+		"at this computer":               {func(n *node) { n.IPv4 = "127.0.0.1" }, false},
+		"at this computer by IPv6":       {func(n *node) { n.IPv6 = "::1" }, false},
+		"at this computer, mapped":       {func(n *node) { n.IPv6 = "::ffff:127.0.0.1" }, false},
+		"where clouds keep their keys":   {func(n *node) { n.IPv4 = "169.254.169.254" }, false},
+		"on the cable":                   {func(n *node) { n.IPv6 = "fe80::1" }, false},
+		"at everybody":                   {func(n *node) { n.IPv4 = "255.255.255.255" }, false},
+		"at nobody":                      {func(n *node) { n.IPv4 = "0.0.0.0" }, false},
+		"at no address":                  {func(n *node) { n.IPv4 = "relay" }, false},
+	} {
+		l, err := link.ParseLink(linkBy(row.change))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		d, err := Open(l, key.NewNode())
+		if err == nil {
+			d.Close()
+		}
+		if (err == nil) != row.goes || err != nil && !errors.Is(err, ErrRelay) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Clients that were replaced leave nothing behind.
+func TestAReplacedClientLeavesNothing(t *testing.T) {
+	s := newServer(t)
+	d := dialer(t, s)
+	says(t, opens(t, d), "one")
+	most := runtime.NumGoroutine() + 20
+	for range 3 {
+		d.renew(d.current())
+		says(t, opens(t, d), "again")
+	}
+	until := time.Now().Add(20 * time.Second)
+	for runtime.NumGoroutine() > most {
+		if time.Now().After(until) {
+			t.Fatalf("%d goroutines, of at most %d", runtime.NumGoroutine(), most)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
