@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use arca::testkit::seated;
 use prima::flow::Widening;
 use prima::{Revision, ScopeId, ScopeSet, SharedThreadId};
+use sanctum::testing::orders::after;
 use sanctum::testing::{RefuseGate, athanor_of, closes, known, people, person, sits};
 use sanctum::{Clearance, Said};
 
@@ -34,6 +35,7 @@ fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
         code: Code::whole(Digest::of(b"her Aqua's soul")),
         read_scopes: ScopeSet::from_iter(read.iter().copied()),
         digest: Digest::of(words.as_bytes()),
+        asked: None,
     }
 }
 
@@ -74,6 +76,7 @@ async fn clears(
                 assert_eq!((cleared.thread(), cleared.digest()), (place, said.digest));
                 None
             }
+            Clearance::Refused(why) => return Err(why),
         })
     });
     decided.await
@@ -82,7 +85,10 @@ async fn clears(
 /// A home with Alice in it, and three others it knows, and Alice's own
 /// athanor.
 async fn studio() -> (Home, Caller, ScopeId, [PersonId; 3]) {
-    let home = home();
+    studio_in(home()).await
+}
+
+async fn studio_in(home: Home) -> (Home, Caller, ScopeId, [PersonId; 3]) {
     let me = home.alice().await;
     let others = people().seated;
     let callers = others.map(person);
@@ -213,7 +219,8 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
         "it waits"
     );
     answer(home.says(&caller, card, "deny").await);
-    assert_eq!(clears(sanctum, at, &said).await, Ok(Some(wider.clone())));
+    let no = clears(sanctum, at, &said).await.unwrap_err();
+    assert_eq!(no.reason.as_str(), "line_denied");
 
     let card = asked_card(home.checks(asks(&said, 2, wider.clone())).await);
     answer(home.says(&caller, card, "allow_once").await);
@@ -403,6 +410,38 @@ async fn whoever_was_seated_since_is_on_the_next_card() {
     assert_eq!(clears(sanctum, place, &said).await, Ok(None));
 }
 
+/// Somebody joined while she was asked, and the same is asked about anew: the first
+/// card waits no more, and nobody said no to it. Whatever waits there is told to ask
+/// again, and has the card there is.
+#[tokio::test]
+async fn a_card_for_those_who_read_there_before_is_gone_once_it_is_asked_anew() {
+    let (home, caller, own, [bea, cy, _]) = studio_in(home_in_a_file()).await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let said = says(me, &[own], WORDS);
+    let at = (thread(1), me);
+    let asked = async |number| {
+        let wider = clears(sanctum, at, &said).await.unwrap().unwrap();
+        asked_card(home.checks(asks(&said, number, wider)).await)
+    };
+    sits(sanctum, at.0, &[me, bea]).await;
+    let first = asked(1).await;
+    sits(sanctum, at.0, &[me, bea, cy]).await;
+    let second = asked(2).await;
+    assert!(after(sanctum, None, &[first, second]).await.waits);
+
+    let told = home.records(sanctum::CARD_SETTLED, 0);
+    let told: Vec<_> = told.iter().map(|it| &it.said).collect();
+    assert_eq!(
+        told,
+        [&json!({ "card": first, "allowed": false, "gone": true })]
+    );
+    let (cards, store) = (home.sanctum.clone(), home.sanctum.store());
+    let became = store.write(Lane::Normal, move |tx| cards.cards().settled(tx, first));
+    let became = became.await.unwrap().unwrap();
+    assert_eq!(became.answer(), sanctum::CardAnswer::AsksAgain);
+    assert_eq!(asked(2).await, second);
+}
+
 /// A chat is told who reads there as a page is, on a card of what was begun from
 /// it, and by no id or account of anybody.
 #[tokio::test]
@@ -477,6 +516,97 @@ async fn an_answer_for_good_is_said_whole_whatever_it_draws_on() {
     assert_eq!(clears(sanctum, at, &said).await, Ok(None));
 }
 
+/// What she said on the card of a step that says something there comes before what
+/// she always allows there, as it does for any step: her no, and that she said
+/// nothing in time, also where somebody joined them since. A run says the same again
+/// as another step, which is held to no answer of the first.
+#[tokio::test]
+async fn a_no_to_what_is_said_aloud_stays_a_no_though_she_always_allows_it_since() {
+    for (verdict, comes_to) in [(Some("deny"), "line_denied"), (None, "line_unanswered")] {
+        for (is_run, joins) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (home, caller, own, [bea, cy, _]) = studio().await;
+            let (sanctum, me) = (&home.sanctum, person_of(&caller));
+            sits(sanctum, thread(1), &[me, bea]).await;
+            let at = (thread(1), me);
+            let by = if is_run {
+                Actor::Run {
+                    id: RunId::mint(1, [3; 10]),
+                    principal: me,
+                }
+            } else {
+                says(me, &[own], WORDS).by
+            };
+            let says = |words, asked| Said {
+                by,
+                asked,
+                ..says(me, &[own], words)
+            };
+            let first = says(WORDS, None);
+            let wider = clears(sanctum, at, &first).await.unwrap().unwrap();
+            let card = asked_card(home.checks(asks(&first, 1, wider)).await);
+            if let Some(verdict) = verdict {
+                answer(home.says(&caller, card, verdict).await);
+            }
+            if joins {
+                sits(sanctum, thread(1), &[me, bea, cy]).await;
+            }
+            let other = says("Something else.", None);
+            let wider = clears(sanctum, at, &other).await.unwrap().unwrap();
+            let another = asked_card(home.checks(asks(&other, 2, wider)).await);
+            if verdict.is_none() {
+                home.clock.advance_ms(sanctum::WAITS_MS - 1);
+            }
+            // The card of the first is over by the time that it is asked for again.
+            if verdict.is_some() {
+                answer(home.says(&caller, another, "allow_always").await);
+            } else {
+                home.clock.advance_ms(1);
+                let wider = clears(sanctum, at, &says("A third.", None)).await;
+                let line = asks(&says("A third.", None), 3, wider.unwrap().unwrap());
+                let third = asked_card(home.checks(line).await);
+                answer(home.says(&caller, third, "allow_always").await);
+            }
+            let asked = is_run.then_some(1);
+            let again = clears(sanctum, at, &says(WORDS, asked)).await;
+            assert_eq!(again.unwrap_err().reason.as_str(), comes_to, "{is_run}");
+            if is_run {
+                assert_eq!(clears(sanctum, at, &says(WORDS, None)).await, Ok(None));
+            }
+            assert_eq!(
+                clears(sanctum, at, &says("A fourth.", None)).await,
+                Ok(None)
+            );
+        }
+    }
+}
+
+/// Words that she allowed once were not said in their time, and were asked about
+/// anew: she said no. That is what she said last, also once the older yes is taken
+/// back with what she always allowed there, and she always allows it again.
+#[tokio::test]
+async fn what_was_said_last_is_on_the_card_that_was_made_last() {
+    let (home, caller, own, [bea, ..]) = studio().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    sits(sanctum, thread(1), &[me, bea]).await;
+    let at = (thread(1), me);
+    let answers = async |words: &str, number, verdict| {
+        let said = says(me, &[own], words);
+        let wider = clears(sanctum, at, &said).await.unwrap().unwrap();
+        let card = asked_card(home.checks(asks(&said, number, wider)).await);
+        answer(home.says(&caller, card, verdict).await);
+    };
+    answers(WORDS, 1, "allow_once").await;
+    home.clock.advance_ms(sanctum::TURN_USE_MS);
+    answers(WORDS, 2, "deny").await;
+    answers("Something else.", 3, "allow_always").await;
+    let stands = home.stands(&caller).await;
+    let id = stands[0]["answer"].as_str().unwrap();
+    answer(home.forget(&caller, id).await);
+    answers("A third.", 4, "allow_always").await;
+    let again = clears(sanctum, at, &says(me, &[own], WORDS)).await;
+    assert_eq!(again.unwrap_err().reason.as_str(), "line_denied");
+}
+
 #[tokio::test]
 async fn an_answer_for_good_is_to_its_caller_its_sources_and_that_audience() {
     let (home, caller, own, [bea, cy, _]) = studio().await;
@@ -537,11 +667,13 @@ async fn what_is_allowed_once_is_its_askers_and_its_codes_and_lapses() {
         fence,
         ..says(me, &[own], WORDS)
     };
-    let by_run = |n, fence| Said {
+    // A run says which of its questions it is about.
+    let by_run = |n, fence, asked| Said {
         by: Actor::Run {
             id: RunId::mint(1, [n; 10]),
             principal: me,
         },
+        asked: Some(asked),
         ..by_turn(1, fence)
     };
     let first = Generation::FIRST;
@@ -557,13 +689,13 @@ async fn what_is_allowed_once_is_its_askers_and_its_codes_and_lapses() {
         (
             by_turn(1, first),
             by_turn(1, next),
-            [by_turn(2, first), by_run(1, first)],
+            [by_turn(2, first), by_run(1, first, 1)],
             60 * MINUTE_MS,
         ),
         (
-            by_run(1, first),
-            by_run(1, first),
-            [by_run(1, next), by_run(2, first)],
+            by_run(1, first, 1),
+            by_run(1, first, 1),
+            [by_run(1, next, 1), by_run(2, first, 1)],
             2 * MINUTE_MS,
         ),
     ] {
@@ -581,12 +713,16 @@ async fn what_is_allowed_once_is_its_askers_and_its_codes_and_lapses() {
         assert_eq!(clears(sanctum, at, &says).await, Ok(wider.clone()));
 
         allows(&asked, 2).await;
+        let says = Said {
+            asked: says.asked.map(|_| 2),
+            ..says
+        };
         home.clock.advance_ms(good_for);
         assert_eq!(clears(sanctum, at, &says).await, Ok(wider.clone()));
     }
     // Nor is it said long after, when whoever allowed it has forgotten.
     home.clock.advance_ms(400 * 24 * 60 * MINUTE_MS);
-    for says in [by_turn(1, next), by_run(1, first)] {
+    for says in [by_turn(1, next), by_run(1, first, 2)] {
         assert_eq!(clears(sanctum, at, &says).await, Ok(wider.clone()));
     }
 }

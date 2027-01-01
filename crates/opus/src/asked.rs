@@ -182,8 +182,14 @@ async fn each_operation_asks_a_turn_s_person_as_its_catalog_file_says() {
         // What is allowed once at a time is allowed no other way.
         let for_good = home.says(card, Verdict::AllowAlways).await;
         let refused = for_good.err().map(|why| why.reason.as_str().to_owned());
-        let each_time = (turn_card == TurnCard::OnceOnly).then(|| "asked_each_time".to_owned());
-        assert_eq!(refused, each_time, "{named}");
+        // What lets a file be moved lets it be written where it was: that is
+        // the answer to the card for writing it too.
+        let otherwise = match (turn_card, named.as_str()) {
+            (TurnCard::OnceOnly, _) => Some("asked_each_time".to_owned()),
+            (_, "file.write") => Some("card_settled".to_owned()),
+            _ => None,
+        };
+        assert_eq!(refused, otherwise, "{named}");
         if KINDS.iter().any(|(_, ends)| *ends == named) {
             let ended = home.does(&by_device(home.sender), &named, args).await;
             assert!(ended.unwrap().get("deleted").is_some(), "{named}");

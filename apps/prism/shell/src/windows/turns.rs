@@ -7,7 +7,9 @@
 //!
 //! They come in the order in which they happened, from whichever thread, and one is
 //! over before the next begins. Each finds first who has the keyboard now
-//! (`whose::settles`), then asks what is to be seen (`sees`), and does that. Nothing
+//! (`whose::settles`), then asks what is to be seen (`sees`), and does that. As a
+//! window loses it nobody knows yet whether another of CYFR's takes it: all else waits
+//! the moment until the windows have said so. Nothing
 //! else makes, hides or brings a window, or writes down who has the keyboard:
 //! whatever does takes a `Turn`, and there is none but here.
 
@@ -36,7 +38,8 @@ pub(crate) type Does = Box<dyn FnOnce(&Turn<'_>) + Send>;
 
 /// What waits for its turn, in its order.
 pub(super) struct Line<T> {
-    waits: VecDeque<T>,
+    /// Each with whether it is a word of who has the keyboard.
+    waits: VecDeque<(bool, T)>,
     is_on: bool,
 }
 
@@ -48,19 +51,28 @@ impl<T> Line<T> {
         }
     }
 
-    pub(super) fn comes(&mut self, next: T) {
-        self.waits.push_back(next);
+    pub(super) fn comes(&mut self, is_word: bool, next: T) {
+        self.waits.push_back((is_word, next));
     }
 
-    /// The next, which is on from now. There is none in the midst of another.
-    pub(super) fn begins(&mut self) -> Option<T> {
-        let next = (!self.is_on).then(|| self.waits.pop_front()).flatten();
-        self.is_on |= next.is_some();
-        next
+    /// The next, which is on from now. There is none in the midst of another. While
+    /// it `is_open` who has the keyboard, all else waits for the word of that.
+    pub(super) fn begins(&mut self, is_open: bool) -> Option<T> {
+        if self.is_on {
+            return None;
+        }
+        let nth = self.waits.iter().position(|(is, _)| *is || !is_open)?;
+        self.is_on = true;
+        self.waits.remove(nth).map(|(_, next)| next)
     }
 
     pub(super) fn ends(&mut self) {
         self.is_on = false;
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_done(&self) -> bool {
+        self.waits.is_empty() && !self.is_on
     }
 }
 
@@ -72,8 +84,7 @@ pub(crate) fn led<T>(pressed: T, acts: Vec<T>, leads: bool, brings: T) -> impl I
     std::iter::once(pressed).chain(acts).chain(brings)
 }
 
-/// One that waits, and whether it is a window's own word of the keyboard.
-static LINE: Mutex<Line<(bool, Does)>> = Mutex::new(Line::new());
+static LINE: Mutex<Line<Does>> = Mutex::new(Line::new());
 
 /// It is over, however it ends.
 struct On;
@@ -95,55 +106,77 @@ pub(super) fn is_told(app: &AppHandle, does: impl FnOnce(&Turn<'_>) + Send + 'st
     comes(app, true, Box::new(does));
 }
 
-fn comes(app: &AppHandle, is_told: bool, does: Does) {
-    held(&LINE).comes((is_told, does));
+fn comes(app: &AppHandle, is_word: bool, does: Does) {
+    held(&LINE).comes(is_word, does);
     let its = app.clone();
     let _ = app.run_on_main_thread(move || goes_on(&its));
 }
 
 /// The same at `at`.
 pub(super) fn later(app: &AppHandle, at: Instant, does: impl FnOnce(&Turn<'_>) + Send + 'static) {
+    comes_later(app, at, false, Box::new(does));
+}
+
+fn comes_later(app: &AppHandle, at: Instant, is_word: bool, does: Does) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep_until(at.into()).await;
-        then(&app, does);
+        comes(&app, is_word, does);
     });
 }
 
+/// A window lost the keyboard: where it went is decided after whatever the windows
+/// have to say now, as that is asked from another thread.
+pub(super) fn decides(app: &AppHandle) {
+    comes_later(app, Instant::now(), true, Box::new(whose::decides));
+}
+
 /// The same for what the system waits for, on the thread of the windows: it is done
-/// by the time that this returns. In the midst of a turn it is a part of that.
+/// by the time that this returns, and waits for no word. In the midst of a turn it is
+/// a part of that.
 pub fn at_once<T>(app: &AppHandle, does: impl FnOnce(&Turn<'_>) -> T) -> T {
-    goes_on(app);
-    let mut is_within = true;
-    {
-        let mut line = held(&LINE);
-        std::mem::swap(&mut line.is_on, &mut is_within);
-    }
     let turn = Turn { app };
-    if is_within {
+    goes_on(app);
+    if !begins() {
         return does(&turn);
     }
+    {
+        let _on = On;
+        whose::decides(&turn);
+    }
+    goes_on(app);
+    begins();
     let on = On;
-    let came = takes(&turn, false, does);
+    let came = takes(&turn, does);
     drop(on);
     goes_on(app);
     came
 }
 
+/// Whether one is begun by that: there is none on.
+fn begins() -> bool {
+    !std::mem::replace(&mut held(&LINE).is_on, true)
+}
+
 fn goes_on(app: &AppHandle) {
-    loop {
-        let next = held(&LINE).begins();
-        let Some((is_told, does)) = next else {
+    let turn = Turn { app };
+    while begins() {
+        let on = On;
+        whose::settles(&turn);
+        let is_open = whose::is_open(app);
+        drop(on);
+        let next = held(&LINE).begins(is_open);
+        let Some(does) = next else {
             return;
         };
         let _on = On;
-        takes(&Turn { app }, is_told, does);
+        takes(&turn, does);
     }
 }
 
-fn takes<T>(turn: &Turn<'_>, is_told: bool, does: impl FnOnce(&Turn<'_>) -> T) -> T {
-    whose::settles(turn, !is_told);
+fn takes<T>(turn: &Turn<'_>, does: impl FnOnce(&Turn<'_>) -> T) -> T {
+    whose::settles(turn);
     let came = does(turn);
-    whose::settles(turn, false);
+    whose::settles(turn);
     came
 }

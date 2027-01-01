@@ -1422,7 +1422,6 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 let should = expected(rules, &decl, of, reads, who);
                 texts(&asked_of, &mut texted);
                 let text = serde_json::value::to_raw_value(&asked_of).unwrap();
-                let (bytes, read) = (text.get().len(), prima::json::read(text.get().as_bytes()));
                 let caller = who.caller.clone();
                 // No cell is about how often: each call is the hour's first.
                 testing::unhurried(sanctum);
@@ -1465,8 +1464,8 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                         named: decl.name.clone(),
                         stream: decl.stream,
                         scope: on.filter(|_| met).map(|thread| thread.to_string()),
-                        digest: Digest::of_json(&read.unwrap()).unwrap(),
-                        bytes: bytes as u64,
+                        // None of them came with a key.
+                        digest: None,
                         idem: None,
                         admitted: refusal.is_none(),
                         // A call that was let in is its owner's to end, and

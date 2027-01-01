@@ -1700,6 +1700,8 @@ fn makes(app: &AppHandle, label: &'static str, comes: bool, most: Duration) {
 
 /// The page of `label` is there, and notes from now what it hears.
 fn hears_presses(app: &AppHandle, label: &'static str) {
+    // Windows has one on the screen a moment before the app knows of it.
+    until("its window", || app.get_webview_window(label).is_some());
     until("its page", || is_loaded(app, label));
     // An engine drops a press on a page that it has not painted yet, and may be
     // later with that than with the document. CYFR's own is empty here, and has

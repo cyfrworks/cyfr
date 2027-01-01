@@ -279,10 +279,9 @@ fn decides(folder: &Path, from: u64, many: usize, at: u64) {
     by_hand(
         folder,
         &format!(
-            "INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, digest, bytes,
-                 keyed, admitted, at, answer_bytes)
+            "INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, admitted, at)
              WITH RECURSIVE n (i) AS (SELECT {from} UNION ALL SELECT i + 1 FROM n WHERE i < {last})
-             SELECT i, '', '', 0, '', 0, 0, 1, {at}, 0 FROM n;
+             SELECT i, '', '', 0, 1, {at} FROM n;
              UPDATE sanctum_decision_places SET last = {last} WHERE person_id = '';"
         ),
     );

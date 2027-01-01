@@ -57,10 +57,17 @@ fn instead(app: &AppHandle) -> Option<Choice> {
     (windows::is_at(app, MAIN) && !presses::was_one_lately()).then_some(Choice::All)
 }
 
-/// The person chose a line of the menu at the name, or it is gone.
+/// The person chose a line of the menu at the name, which is a press of theirs at the
+/// application, or it is gone.
 fn chose(app: &AppHandle, choice: Option<Choice>) {
-    if let Some(shell) = app.try_state::<Shell>() {
-        shell.with(|homes, now| homes.chose(choice, now));
+    let Some(shell) = app.try_state::<Shell>() else {
+        return;
+    };
+    match choice {
+        None => shell.with(|homes, now| homes.chose(None, now)),
+        Some(_) => {
+            shell.pressed(By::Window, |homes, now| (false, homes.chose(choice, now)));
+        }
     }
 }
 

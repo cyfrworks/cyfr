@@ -65,6 +65,9 @@ for size in 16 32 48 64 128 256 512; do
   mkdir -p "$(dirname "$icon")"
   gdk-pixbuf-thumbnailer --size "$size" "$prism/shell/icons/icon.png" "$icon"
 done
+# Which of the two it is, for the app, which shows its person how it is renewed:
+# a system may have the tools of both.
+says() { echo "$1" | install -D -m 644 /dev/stdin "$tree/usr/share/cyfr/package"; }
 names "$prism/platform/src/linux/sign.policy" "$tree/usr/share/polkit-1/actions/$app.policy"
 
 # What a software centre says of the app once it is installed. These lines alone
@@ -104,6 +107,7 @@ desktop-file-validate "$entry" >&2
 appstreamcli validate --no-net "$told" >&2
 for script in "$here/postinst" "$here/prerm"; do sh -n "$script"; done
 
+says rpm
 cat >"$work/cyfr.spec" <<SPEC
 Name: cyfr
 Version: $ordered
@@ -127,6 +131,7 @@ SPEC
 rpmbuild -bb --quiet --define "_topdir $work/rpm" --define "_rpmdir $work/made" --define '_rpmfilename made.rpm' \
   --define '__os_install_post %{nil}' --define 'debug_package %{nil}' --define '_build_id_links none' "$work/cyfr.spec" >&2
 
+says deb
 # Ubuntu keeps from a program without a profile what the sandbox needs.
 names "$here/apparmor" "$tree/etc/apparmor.d/$app"
 mkdir -p "$work/source/debian" "$tree/DEBIAN"
