@@ -4,6 +4,7 @@
 """What passkeys.py takes for Apple's word, on any machine."""
 
 import datetime
+import json
 import pathlib
 import plistlib
 import re
@@ -13,7 +14,8 @@ import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
-NAME = "ABCDE12345.run.cyfr.app"
+APP = json.loads((HERE.parents[1] / "shell" / "tauri.conf.json").read_text())["identifier"]
+NAME = f"ABCDE12345.{APP}"
 DOMAINS = "com.apple.developer.associated-domains"
 WANT = {
     "com.apple.application-identifier": NAME,
@@ -56,7 +58,7 @@ class Passkeys(unittest.TestCase):
         for why, held in {
             "handed out": profile(ProvisionsAllDevices=False),
             "for the app ABCDE12345.com.cyfrworks.cyfr": profile({"com.apple.application-identifier": "ABCDE12345.com.cyfrworks.cyfr"}),
-            "for the app OTHER12345.run.cyfr.app": profile({"com.apple.application-identifier": "OTHER12345.run.cyfr.app"}),
+            f"for the app OTHER12345.{APP}": profile({"com.apple.application-identifier": f"OTHER12345.{APP}"}),
             "does not allow": profile({DOMAINS: ["webcredentials:elsewhere.example"]}),
             "ran out on 2020-01-01": profile(ExpirationDate=datetime.datetime(2020, 1, 1)),
             "does not read": b"no list",

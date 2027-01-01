@@ -29,13 +29,13 @@ const BANNER = `// SPDX-License-Identifier: Apache-2.0
 /** What stands in the source for the build's mark. */
 const MARK = "@build";
 
-/** Of a wire's vectors, which are far more than a page needs, the build takes the limits. */
-const LIMITS = {
-  name: "limits",
+/** Of a wire's vectors, which are far more than a page needs, the build takes the limits, and by which scheme the app is come back to. */
+const CONTRACTS = {
+  name: "contracts",
   setup({ onLoad }) {
     onLoad({ filter: /contracts\/vectors\/[a-z_]+\.json$/ }, async ({ path }) => {
-      const { limits } = JSON.parse(await readFile(path, "utf8"));
-      return { contents: JSON.stringify({ limits }), loader: "json" };
+      const { limits, scheme } = JSON.parse(await readFile(path, "utf8"));
+      return { contents: JSON.stringify({ limits, scheme }), loader: "json" };
     });
   },
 };
@@ -59,7 +59,7 @@ const built = async () => {
     banner: { js: BANNER, css: `/* ${BANNER.replaceAll("// ", "")} */` },
     outdir: DIST,
     write: false,
-    plugins: [LIMITS],
+    plugins: [CONTRACTS],
   });
   const files = outputFiles.map(({ path, text }) => [basename(path), text]).sort(([one], [other]) => (one < other ? -1 : 1));
   const unmarked = files.filter(([, text]) => !text.includes(MARK));

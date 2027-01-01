@@ -135,30 +135,56 @@ await proof(async (keep) => {
   step("whoever goes further up stays at the line they read, as they go and as more is said");
 
   // ── what gets its height later ──────────────────────────────
-  // A picture above what they read: the browser holds their line, where this page does nothing that ends that. WebKit may miss by a part of a line.
-  await sleep(300);
+  // Each goes by the wheel, as a person does.
+  const rect = (selector) => {
+    const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
+    return [x, y, width, height];
+  };
+  const [[frameX, frameY], [x, y, width, height]] = [await page.call(KERNEL, rect, "iframe"), await page.call(APP, rect, ".said")];
+  /** Turns the wheel over the middle of the messages, or `high` up in them, and waits until that was drawn: a busy machine draws seldom. */
+  const turns = async (by, high = height / 2) => {
+    await page.turns(frameX + x + width / 2, frameY + y + high, by);
+    await draws();
+  };
+  const draws = () => page.call(APP, async () => {
+    for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+  });
+  /** Has the line at `nth` get higher by 220 pixels, or by 8 again and again until it is told to end. */
+  const grows = (nth, isSteady) => {
+    const made = document.querySelector(".said").children[nth].appendChild(document.createElement("div"));
+    let high = isSteady ? 0 : 220;
+    made.style.height = `${high}px`;
+    if (isSteady) globalThis.growing = setInterval(() => (made.style.height = `${(high += 8)}px`), 100);
+  };
+  // A picture above what they read: the browser holds their line, where the page never told it to hold none. WebKit ends that for good where the
+  // thread is measured while a scroll is told of and something in it waits to be laid out. So something does with each: an empty piece of the last line.
+  const holds = () => getComputedStyle(document.querySelector(".said")).overflowAnchor;
+  const waits = () => document.addEventListener("scroll", ({ target }) => target.lastElementChild?.append(document.createElement("i")), true);
+  await page.call(APP, waits);
+  for (let turn = 0; turn < 4; turn++) await turns(-110);
+  await sleep(500);
+  await draws();
   const quiet = await page.call(APP, reads);
-  await page.call(APP, (nth) => document.querySelector(".said").children[nth].append(Object.assign(document.createElement("div"), { style: "height: 220px" })), quiet.nth - 6);
-  await sleep(150);
+  const told = [await page.call(APP, holds)];
+  // One that is out of sight: where a line that is in view gets higher, what is under it moves.
+  const first = await page.call(APP, () => {
+    const log = document.querySelector(".said");
+    return [...log.children].findIndex((line) => line.getBoundingClientRect().bottom > log.getBoundingClientRect().top);
+  });
+  await page.call(APP, grows, first - 2);
+  await draws();
   const shift = (await page.call(APP, stands, quiet.nth)) - quiet.top;
-  assert.ok(Math.abs(shift) < 48, `a picture above what they read moves it by ${shift}`);
+  assert.ok(Math.abs(shift) <= 1, `a picture above what they read moves it by ${shift}`);
   // And at the end, where they go up by a few pixels at a time as something there grows.
   await page.call(APP, () => document.querySelector(".said-below").click());
   await sleep(200);
-  const away = await page.call(APP, async () => {
-    const log = document.querySelector(".said");
-    const grows = log.lastElementChild.appendChild(document.createElement("div"));
-    for (let frame = 0; frame < 40; frame++) {
-      log.dispatchEvent(new WheelEvent("wheel", { deltaY: -4 }));
-      log.scrollTop -= 4;
-      if (frame % 8 === 4) grows.style.height = `${frame * 4}px`;
-      await new Promise(requestAnimationFrame);
-    }
-    const has = Math.round(log.scrollHeight - log.scrollTop - log.clientHeight);
-    grows.remove();
-    return has;
-  });
-  assert.ok(away >= 160, `they are ${away} from the end`);
+  assert.deepEqual([...told, await page.call(APP, holds)], ["auto", "auto"]);
+  await page.call(APP, grows, (await page.call(APP, () => document.querySelectorAll(".said > li").length)) - 1, true);
+  for (let turn = 0; turn < 60; turn++) await turns(-4);
+  await sleep(300);
+  await page.call(APP, () => clearInterval(globalThis.growing));
+  const away = await page.call(APP, () => Math.round(document.querySelector(".said").scrollHeight - document.querySelector(".said").scrollTop - document.querySelector(".said").clientHeight));
+  assert.ok(away > 200, `they are ${away} from the end`);
   step("whoever reads further up stays at their line as a picture above it comes, and whoever goes up slowly gets away, whatever grows");
 
   // ── found ───────────────────────────────────────────────────
@@ -225,11 +251,10 @@ await proof(async (keep) => {
     const text = document.querySelector("figure pre");
     return [Math.round(text.scrollTop), Math.round(text.getBoundingClientRect().top)];
   };
-  await page.call(APP, () => {
-    document.querySelector("figure pre").scrollTop = 1500;
-    document.querySelector(".said").scrollTop -= 150;
-  });
-  await sleep(100);
+  await page.call(APP, () => void (document.querySelector("figure pre").scrollTop = 1500));
+  // Over the line before the file: over its text the wheel would move that.
+  await turns(-150, 20);
+  await sleep(300);
   const open = await page.call(APP, filed);
   assert.equal(open[0], 1500);
   await anew();
