@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+import AppKit
+import AuthenticationServices
+import Security
+
+// A passkey of the site this program was signed for, in the Mac's own window.
+// What it signs is whatever is asked: whoever asks draws that up.
+
+/// As `macos/passkey.rs` reads it.
+private enum Answer: Int32 {
+  case signed, closed, nothing
+}
+
+/// The Mac looks up whether the site names this program as it is first asked,
+/// and says meanwhile that it could not verify that: it is asked again so often,
+/// after so long.
+private let lookups = 4
+private let between = 1.0
+/// Nobody closes a window within this. The Mac has one number for that and for
+/// having no passkey to give, and opens no window then.
+private let atOnce = 1.0
+
+private func text(_ start: UnsafeRawPointer, _ length: Int) -> String {
+  String(decoding: UnsafeRawBufferPointer(start: start, count: length), as: UTF8.self)
+}
+
+private func data(_ start: UnsafeRawPointer, _ length: Int) -> Data {
+  Data(UnsafeRawBufferPointer(start: start, count: length))
+}
+
+/// Whether this program was signed to have the passkeys of `site`.
+@_cdecl("prism_passkey_is_given")
+func passkeyIsGiven(_ site: UnsafeRawPointer, _ length: Int) -> Bool {
+  guard let own = SecTaskCreateFromSelf(nil) else { return false }
+  let name = "com.apple.developer.associated-domains" as CFString
+  let given = SecTaskCopyValueForEntitlement(own, name, nil) as? [String]
+  return given?.contains("webcredentials:\(text(site, length))") ?? false
+}
+
+/// One question, until it is answered or taken away.
+@MainActor
+private final class Question: NSObject, ASAuthorizationControllerDelegate,
+  ASAuthorizationControllerPresentationContextProviding
+{
+  static var open: [UInt64: Question] = [:]
+
+  let number: UInt64
+  let request: ASAuthorizationPlatformPublicKeyCredentialAssertionRequest
+  let answered: Answered
+  var controller: ASAuthorizationController?
+  var began = ContinuousClock.now
+  var tries = 0
+
+  init(
+    _ number: UInt64, _ request: ASAuthorizationPlatformPublicKeyCredentialAssertionRequest,
+    _ answered: @escaping Answered
+  ) {
+    (self.number, self.request, self.answered) = (number, request, answered)
+  }
+
+  func asks() {
+    guard isUp(number) else { return }
+    let controller = ASAuthorizationController(authorizationRequests: [request])
+    controller.delegate = self
+    controller.presentationContextProvider = self
+    (self.controller, began, tries) = (controller, .now, tries + 1)
+    // What the Mac has not at hand it says at once, and asks for no telephone:
+    // the browser does that.
+    controller.performRequests(options: .preferImmediatelyAvailableCredentials)
+  }
+
+  func ends(_ answer: Answer, _ with: Data = Data()) {
+    Question.open[number] = nil
+    guard isAnswered(number) else { return }
+    with.withUnsafeBytes { answered(number, answer.rawValue, $0.baseAddress, $0.count) }
+  }
+
+  func presentationAnchor(for _: ASAuthorizationController) -> ASPresentationAnchor {
+    frontWindow()
+  }
+
+  func authorizationController(
+    controller: ASAuthorizationController,
+    didCompleteWithAuthorization authorization: ASAuthorization
+  ) {
+    guard controller === self.controller else { return }
+    guard
+      let given = authorization.credential
+        as? ASAuthorizationPlatformPublicKeyCredentialAssertion
+    else { return ends(.nothing) }
+    let parts: [Data?] = [
+      given.credentialID, given.userID, given.rawAuthenticatorData, given.rawClientDataJSON,
+      given.signature,
+    ]
+    var all = Data()
+    for part in parts.map({ $0 ?? Data() }) {
+      withUnsafeBytes(of: UInt32(part.count).bigEndian) { all.append(contentsOf: $0) }
+      all.append(part)
+    }
+    ends(.signed, all)
+  }
+
+  func authorizationController(
+    controller: ASAuthorizationController, didCompleteWithError error: any Error
+  ) {
+    guard controller === self.controller else { return }
+    let why = (error as? ASAuthorizationError)?.code
+    if why == .failed, tries < lookups {
+      DispatchQueue.main.asyncAfter(deadline: .now() + between) { self.asks() }
+      return
+    }
+    let isClosed = why == .canceled && began.duration(to: .now) > .seconds(atOnce)
+    if !isClosed {
+      let why = error as NSError
+      log.info("The Mac gave no passkey: \(why.domain, privacy: .public) \(why.code)")
+    }
+    ends(isClosed ? .closed : .nothing)
+  }
+}
+
+/// Asks for a passkey of `site` over `challenge` as the prompt `number`: the one
+/// whose name is `by`, or whichever the person picks where that has no bytes.
+/// `answered` is told what came of it, and with a signature its parts.
+@_cdecl("prism_passkey_ask")
+func passkeyAsk(
+  _ number: UInt64, _ site: UnsafeRawPointer, _ siteLength: Int,
+  _ challenge: UnsafeRawPointer, _ challengeLength: Int,
+  _ by: UnsafeRawPointer, _ byLength: Int, _ answered: @escaping Answered
+) {
+  let (site, challenge) = (text(site, siteLength), data(challenge, challengeLength))
+  let by = data(by, byLength)
+  puttingUp(number) {
+    DispatchQueue.main.async { Question.open.removeValue(forKey: number)?.controller?.cancel() }
+  }
+  DispatchQueue.main.async {
+    let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(
+      relyingPartyIdentifier: site)
+    let request = provider.createCredentialAssertionRequest(challenge: challenge)
+    request.userVerificationPreference = .required
+    if !by.isEmpty {
+      request.allowedCredentials = [
+        ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: by)
+      ]
+    }
+    let question = Question(number, request, answered)
+    Question.open[number] = question
+    question.asks()
+  }
+}

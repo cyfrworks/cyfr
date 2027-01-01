@@ -389,9 +389,9 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const moves = () => form().querySelectorAll("div").filter((made) => made.getAttribute("class") === "moving").length;
   const back = { step: "signing_in", accounts: "cyfr.run" };
   for (const [page, says] of [
-    [back, /^Signing you in…You are done in your browser\.Cancel$/],
-    [{ ...back, waits: "unread" }, /^Signing you in…You are done in your browser\.Your account’s record cannot be read yet\.Trying again…DetailsIt is kept at cyfr\.run\..*Cancel$/],
-    [{ ...back, waits: "untaken" }, /^Signing you in…You are done in your browser\.Your account does not list this computer yet\.Trying again…Detailscyfr\.run has not taken it in.*Cancel$/],
+    [back, /^Signing you in…Your part is done\.Cancel$/],
+    [{ ...back, waits: "unread" }, /^Signing you in…Your part is done\.Your account’s record cannot be read yet\.Trying again…DetailsIt is kept at cyfr\.run\..*Cancel$/],
+    [{ ...back, waits: "untaken" }, /^Signing you in…Your part is done\.Your account does not list this computer yet\.Trying again…Detailscyfr\.run has not taken it in.*Cancel$/],
   ] as [Json, RegExp][]) {
     shows({ t: "page", page: { page: "sign_in", ...page } }, null);
     assert.equal(moves(), page.waits ? 0 : 1);
@@ -413,6 +413,32 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.match((await step({ step: "failed", why: "lock_unwatched" }, "Close"))[0], /signs nothing here\. Use CYFR in your browser\./);
 });
 
+test("where the system asks for the passkey itself, each page says what it is for and has the browser beside it", async () => {
+  const { shows, button, form, answered, labels } = surfaced();
+  const other = "Use your browser instead";
+  const pages = vectors.pages.map((it: Json) => it.page).filter((it: Json) => it.page === "sign_in" && (it.passkey || it.step === "passkey"));
+  for (const [nth, says, keys] of [
+    [0, /^Sign in to CYFRThis computer asks for your cyfr\.run passkey\. If it is new to your account, it asks twice\.New to CYFR\? Use your browser: you get your account there first, an @name of your own and a passkey\./, [other, "Close", "Sign in"]],
+    [1, /^First: who you areThis computer asks for your cyfr\.run passkey\./, [other, "Cancel"]],
+    [2, /^Use your passkeyThis computer asks for your cyfr\.run passkey\./, [other, "Cancel"]],
+    [3, /^Once more: this lets this computer into your accountUse the same passkey again\./, [other, "Cancel"]],
+    [4, /^You are not signed inYour account does not list that passkey.*Try again with another, or use your browser\./, [other, "Close", "Try again"]],
+  ] as [number, RegExp, string[]][]) {
+    const token = shows({ t: "page", page: pages[nth] }, null);
+    assert.match(form().textContent, says);
+    assert.doesNotMatch(form().textContent, /Your browser opens/);
+    assert.deepEqual(labels(), keys);
+    button(other).click();
+    await settle();
+    assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { browse: {} } }, token }]);
+  }
+  assert.equal(pages.length, 5);
+  // And where it had none to give, it says why there is a browser.
+  shows({ t: "page", page: { page: "sign_in", step: "waiting", accounts: "cyfr.run", instead: true } }, null);
+  assert.match(form().textContent, /This computer gave this app no passkey, so the page is in your browser, at cyfr\.run, perhaps in front of this window\./);
+  assert.deepEqual(labels(), ["Cancel"]);
+});
+
 test("the way on has the focus where it gives nothing away, a field where there is one, and nothing that calls off what is under way", () => {
   const facts = [{ label: "Address", value: "example.com", untrusted: true }];
   const page = (is: Json) => ({ t: "page", page: is });
@@ -423,6 +449,8 @@ test("the way on has the focus where it gives nothing away, a field where there 
     [signIn({ step: "start", accounts: "cyfr.run", account: alice.account }), `Sign in as @${alice.account.name}`],
     // Return does not call the sign-in off.
     [signIn({ step: "waiting", accounts: "cyfr.run" }), "the dialog"],
+    [signIn({ step: "passkey", accounts: "cyfr.run", touch: "first" }), "the dialog"],
+    [signIn({ step: "start", accounts: "cyfr.run", passkey: true }), "Sign in"],
     [signIn({ step: "signing_in", accounts: "cyfr.run" }), "the dialog"],
     [page({ page: "homes", homes: [] }), "a field"],
     // What is only read.

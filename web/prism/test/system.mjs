@@ -512,7 +512,7 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.touch ? `-${signIn.touch}` : ""}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
     // Return begins a sign-in, and does not call one off that is under way.
     const before = (await asked()).length;
     await page.type("\n");

@@ -139,7 +139,10 @@ fn directory(vectors: &Vectors, log: &Json, name: Option<&Json>) -> Directory {
 fn step_json(step: &Step) -> Json {
     match step {
         Step::Start => json!("start"),
-        Step::Waiting => json!("waiting"),
+        Step::Waiting { instead: false } => json!("waiting"),
+        Step::Waiting { instead: true } | Step::Passkey(_) => {
+            panic!("these sign in by the pages alone")
+        }
         Step::SigningIn(None) => json!("signing_in"),
         Step::SigningIn(Some(why)) => json!({"signing_in": match why {
             Holdup::Unread => "unread",
@@ -150,6 +153,7 @@ fn step_json(step: &Step) -> Json {
             Failure::Expired => "expired",
             Failure::HeldUp => "held_up",
             Failure::NotListed => "not_listed",
+            Failure::UnknownPasskey => "unknown_passkey",
             Failure::NotTrusted => "not_trusted",
             Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
@@ -170,6 +174,7 @@ fn act_json(act: &Act) -> Json {
         Act::Forget => json!({"forget": true}),
         Act::Remember(account) => json!({"remember": written(&account.to_json())}),
         Act::Open(_) => json!({"open": true}),
+        Act::Ask(_) | Act::Unask => panic!("these sign in by the pages alone"),
         Act::Read(account) => json!({"read": account.to_string()}),
         Act::Append(account, entry) => {
             json!({"append": {"account": account.to_string(), "entry": entry.hash().to_string()}})
@@ -257,7 +262,7 @@ fn the_account_pages_are_opened_with_one_request() {
         };
         let [
             Act::Keep(kept),
-            Act::Show(Step::Waiting),
+            Act::Show(Step::Waiting { instead: false }),
             Act::Open(address),
         ] = &acts[..]
         else {

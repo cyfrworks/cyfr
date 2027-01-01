@@ -165,11 +165,20 @@ fn page_of(json: &Json) -> Page {
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start {
                 accounts: string(&json["accounts"]),
+                passkey: json.get("passkey").is_some(),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },
+            "passkey" => SignInPage::Passkey {
+                accounts: string(&json["accounts"]),
+                touch: ["first", "only", "second"]
+                    .into_iter()
+                    .find(|it| json["touch"] == *it)
+                    .expect("it is for one of these"),
+            },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
+                instead: json.get("instead").is_some(),
             },
             "signing_in" => SignInPage::SigningIn {
                 accounts: string(&json["accounts"]),
@@ -177,6 +186,7 @@ fn page_of(json: &Json) -> Page {
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
+                passkey: json.get("passkey").is_some(),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },
@@ -296,6 +306,7 @@ fn submit_json(submit: &Submit) -> Json {
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Another => json!({"another": {}}),
+            SignInAct::Browse => json!({"browse": {}}),
             SignInAct::Forget => json!({"forget": {}}),
             SignInAct::ForgetOthers => json!({"forget_others": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),

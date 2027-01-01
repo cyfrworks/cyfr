@@ -47,6 +47,7 @@ use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
+use crate::passkeys::Ask;
 use crate::refusals::{Fault, refused};
 use crate::saving::Saving;
 use crate::signin::{SignIn, Step};
@@ -129,6 +130,11 @@ pub enum Act {
     /// Opens the account pages, in the window the system has for a sign-in or
     /// else in its browser.
     Open(Text),
+    /// Has the system ask for a passkey, in the place of whatever a sign-in has
+    /// open. `Homes::given` is told what came.
+    Ask(Ask),
+    /// Takes that away, where it is there still.
+    Unask,
     /// Opens the home itself in the system's browser.
     Visit(Home),
     /// Opens `links::GUIDE` there, and nothing a page said.
