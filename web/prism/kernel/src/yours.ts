@@ -50,33 +50,34 @@ interface Said {
   away?: true;
   /** The home said no: its row is marked as what is not well, and no other as that. */
   no?: true;
+  /** What this computer is listed by there, which its person finds it by. */
+  code?: string;
 }
 
-/** The way back for a computer that a CYFR lets in no more, which it says of no device: so it is asked, and not told. */
-const LET_BACK_IN = "Removed this computer there? In a browser or on another device, open that CYFR’s Security and press Let back in.";
 const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or this computer cannot reach it.";
 const NOT_IN = "It answered, but this computer did not get in this time.";
 const OTHER_ACCOUNTS = "Its accounts are at another service than this app’s.";
 const own = (says: string | undefined) => (says ? `It says: ${quoted(says, says.length)}` : "");
-const both = (...said: string[]) => said.filter(Boolean).join(" ");
 
-/** The note `note` has, by its name, and the CYFR's own words where it has any. */
-function noted(note: Note): [is: string, says: string | undefined] {
+/** The note `note` has, by its name, the CYFR's own words where it has any, and the code of this computer's key where it waits. */
+function noted(note: Note): [is: string, says: string | undefined, code: string | undefined] {
   const [is = "", of] = Object.entries(note)[0] ?? [];
-  return [is, (of as { says?: string } | undefined)?.says];
+  const { says, code } = (of ?? {}) as { says?: string; code?: string };
+  return [is, says, code];
 }
 
 /** What a row says of its CYFR beside how it is connected. */
 function ofRow(note: Note): Said | undefined {
-  const [is, says] = noted(note);
+  const [is, says, code] = noted(note);
   const rows: Record<string, Said> = {
-    waits: { says: "Waiting for you to let this computer in.", more: own(says), does: ["browser"] },
+    waits: { says: "Waiting for you to let this computer in.", ...(code ? { code } : {}), more: own(says), does: ["browser"] },
     later: { says: "Can’t let you in right now.", tries: true, more: own(says) },
     unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING, away: true },
     not_this_time: { says: "Couldn’t get in.", tries: true, more: NOT_IN, away: true },
     untrusted: { says: "Certificate not trusted. Nothing is sent there.", tries: true },
     elsewhere: { says: "Says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer does not sign in there. Whoever runs it can put that right.` },
-    refused: { says: "Didn’t let this computer in.", more: both(own(says), LET_BACK_IN), does: ["again"], no: true },
+    // One that was removed there is told so by its CYFR, and how it comes back.
+    refused: { says: "Didn’t let this computer in.", more: own(says), does: ["again"], no: true },
     ended: { says: "No longer lets this computer in. To come back: in a browser, open its Security and press Let back in.", does: ["browser", "again"], no: true },
     no_home: { says: "No CYFR at this address.", does: ["again"] },
     other_directory: { says: "This app can’t sign in there.", more: OTHER_ACCOUNTS, does: ["browser"] },
@@ -97,7 +98,7 @@ function ofAdding(note: Note, host: string, home: string): Said | undefined {
     not_this_time: { says: `Couldn’t get in at ${host}.`, tries: true, more: NOT_IN },
     untrusted: { says: `${host}’s certificate isn’t trusted. Nothing was sent.`, tries: true, more: "It may have expired, or be for another address." },
     elsewhere: { says: `${host} says it is at another address.`, tries: true, more: `It says that it is at ${says}, and not at ${home}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
-    refused: { says: `${host} didn’t let this computer in.`, more: both(own(says), LET_BACK_IN) },
+    refused: { says: `${host} didn’t let this computer in.`, more: own(says) },
     no_home: { says: `No CYFR at ${host}. Check the link.` },
     other_directory: { says: `This app can’t sign in at ${host}. Open it in your browser.`, more: OTHER_ACCOUNTS },
   };
@@ -212,11 +213,10 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
 
   // It has this computer wait for its person: the page waits with it, and the host opens that CYFR once it is let in.
   if (going && waits === "waits") {
-    const [, says] = noted(going.note as Note);
-    // The code this computer is listed with there, where its CYFR says one: its person compares it before they let it in.
-    const code = (Object.values(going.note as Note)[0] as { code?: string } | undefined)?.code;
+    // The code is of this computer's own key, and what it is listed by there: its person compares it before they let it in.
+    const [, says, code] = noted(going.note as Note);
     const chip = el("div", { class: "chip", role: "status" }, ...named(going.name, going.home), spin("Waiting"));
-    const where = el("p", { class: "lead" }, "In a browser or on another device, open this CYFR’s ", el("strong", {}, "Security"), " and press ", el("strong", {}, "Let in"), ". It opens here by itself.");
+    const where = el("p", { class: "lead" }, "In a browser or on another device, open this CYFR’s ", el("strong", {}, "Security"), " and press ", el("strong", {}, "Let in"), " beside the same code. It opens here by itself.");
     void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), where, ...(says ? [more(own(says))] : []), key("Open in browser", { browse: { home: going.home } }, "approve wide"), key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
     return kept;
   }
@@ -261,7 +261,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     });
     // What waits for its person is marked as that, and what the home refused as not well. What the app goes on trying turns, and says so in words.
     const stands = said
-      ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el("span", {}, said.says), ...(said.tries ? [el("span", { class: "tries" }, "Trying again…")] : [])]
+      ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el("span", {}, said.says), ...(said.code ? [el("span", { class: "code" }, `Code ${said.code}`)] : []), ...(said.tries ? [el("span", { class: "tries" }, "Trying again…")] : [])]
       : state === undefined
         ? []
         : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el("span", {}, STANDS[state]), ...(waiting > 0 ? [el("span", { class: "badge" }, `${waiting} waiting for you`)] : [])];

@@ -4,6 +4,7 @@
 //! What a person meets who adds a home, is let in or is not, and comes back.
 
 use prima::device::login::Unnamed;
+use prima::device::shown_code;
 use prima::identity::Identifier;
 use prima::identity::grammar::Address;
 
@@ -236,7 +237,9 @@ fn a_home_whose_person_has_to_let_the_device_in_is_waited_for_and_opens_by_itsel
         let mut app = App::asks_to_add(Lets::Wait);
         app.adds(CAROL);
         assert!(app.homes.surface.is_open());
-        let waits = json!({"waits": {"says": "Let it in under Security."}});
+        // Its person finds this computer there by the code of its key.
+        let code = shown_code(&app.holder.key().kid());
+        let waits = json!({"waits": {"says": "Let it in under Security.", "code": code}});
         assert_eq!(app.row(CAROL)["note"], waits);
         let going = json!({"home": CAROL, "name": "carol.example", "note": waits});
         assert_eq!(app.shown["page"]["adding"], going);
@@ -541,7 +544,7 @@ fn a_homes_own_words_stay_on_one_line_beside_the_hosts() {
             app.done(acts);
             let name = if refuses { "refused" } else { "waits" };
             let note = &app.row(bob.as_str())["note"];
-            assert_eq!(*note, json!({name: {"says": shown}}));
+            assert_eq!(note[name]["says"], json!(shown));
         }
     }
 }
@@ -596,17 +599,19 @@ fn a_list_that_ends_by_itself_goes_on_adding() {
 #[test]
 fn a_home_that_lets_the_device_go_is_told_of_and_may_be_asked_again() {
     let mut app = App::live();
-    app.hangs_up("alice", Close::StandingEnded);
+    app.is_put_out_by("alice");
     assert_eq!(
         app.shown["page"]["page"], "homes",
         "it was before its person"
     );
     assert_eq!(
         app.row(origin("alice").as_str())["note"],
-        json!({"ended": {}})
+        json!({"refused": {"says": "This CYFR lets nobody in."}}),
+        "it is told why at once"
     );
     assert_eq!(app.row(origin("alice").as_str())["state"], "signed_out");
     assert_eq!(app.keeps(), [("alice".to_owned(), false)]);
+    app.doors.get_mut(origin("alice").as_str()).unwrap().lets = Lets::In;
     app.adds("alice.example");
     assert_eq!(
         app.keeps(),
@@ -615,7 +620,7 @@ fn a_home_that_lets_the_device_go_is_told_of_and_may_be_asked_again() {
     );
     // One that is not shown says so in the list alone.
     let mut app = App::live();
-    app.hangs_up("bob", Close::StandingEnded);
+    app.is_put_out_by("bob");
     assert!(!app.homes.surface.is_open());
 }
 

@@ -91,7 +91,8 @@ impl DecisionHandlers for Sanctum {
             let of = (args.operation.as_deref(), admitted);
             let limit = args.limit.unwrap_or(PAGE);
             let rows = core.rows(tx);
-            let listed = rows.decisions_before(call.person(), before, of, limit)?;
+            let whose = (call.person(), call.found().through, tx.now().0);
+            let listed = rows.decisions_before(whose, before, of, limit)?;
             let decisions = listed.into_iter();
             let decisions = decisions.map(|row| decision(&core.catalog, row)).collect();
             Ok(DecisionListAnswer::Decisions { decisions })
@@ -128,6 +129,7 @@ mod tests {
             came_to,
             read_scopes: None,
             more: 0,
+            card: None,
         };
         use DecisionCameTo::{Asked, Begun, Done, Failed, Nothing, Refused, Unknown, Unsigned};
         for (admitted, answered, refused, expected) in [
