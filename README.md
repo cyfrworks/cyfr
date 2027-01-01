@@ -519,6 +519,8 @@ It stops CYFR, copies it into `backups/<UTC time>/` in CYFR's folder, and starts
 
 A database without its keys opens no credential, so the two always go together. Whoever has a snapshot has your CYFR, its keys, and its local settings: keep snapshots private, as you keep CYFR, and keep a copy on another machine. No command removes a snapshot: delete the old ones yourself.
 
+**Is a snapshot lost or stolen?** Run `cyfr access link rotate`, or whoever has it can stand at your [private link](#reaching-it-from-other-devices) in CYFR's place. That takes back nothing else in it: end its credentials where you got them.
+
 ```bash
 cyfr restore                       # lists the snapshots
 cyfr restore 20261016T120000Z      # puts one back
@@ -533,7 +535,7 @@ A restore replaces everything CYFR holds now, on the release the snapshot was ta
 
 **A damaged database.** Restore a snapshot over it in the same way. The damaged files are not deleted: they are moved to `data/home.damaged-<UTC time>`. A damaged database cannot say whether another server still uses it, so `cyfr restore` asks you whether to go on. Without a terminal, `--force` says so. A restore is refused where another process on this machine has the database.
 
-**On a new machine.** Install `cyfr`, run `cyfr up`, copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` with its name. A folder that holds no CYFR takes one too: give the snapshot's full path. Where this computer already has a CYFR in another folder, that is refused. What is put back is always this folder's own stack, never the one the snapshot was taken of. For a tailnet address, run `cyfr access browser tailnet` afterwards.
+**On a new machine.** Install `cyfr`, run `cyfr up`, copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` with its name. A folder that holds no CYFR takes one too: give the snapshot's full path. Where this computer already has a CYFR in another folder, that is refused. What is put back is always this folder's own stack, never the one the snapshot was taken of. Keep CYFR off on the old machine: with both running, the two take the [private link](#reaching-it-from-other-devices) from each other. For a tailnet address, run `cyfr access browser tailnet` afterwards.
 
 ### Updating
 
