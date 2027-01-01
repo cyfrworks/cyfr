@@ -82,7 +82,7 @@ const UNUSED: Refusal = Refusal::new(
 pub(crate) const OVER: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_over"),
-    "Its time has passed. Give it another first.",
+    "Its time has passed. Change its time first.",
 );
 const NO_FUNCTION: Refusal = Refusal::new(
     Class::InvalidArgument,
