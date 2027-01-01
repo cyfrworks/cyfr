@@ -222,7 +222,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         };
         return { page, passkeys };
       },
-      /** A Mac has what it starts in front, whoever had it started. The others say it themselves. */
+      /** What the system starts is in front, whoever had it started. */
       starts: () => desk.opens(),
       /** The page that the app had the system's browser open. */
       async signsIn(where, credentials) {

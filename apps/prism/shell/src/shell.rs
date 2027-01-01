@@ -445,7 +445,7 @@ impl Shell {
 
     /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
-        // The host is not asked about every end, and nothing is signed after any.
+        // Whatever the system says from now on meets no decision.
         self.with(Homes::signs_no_more);
         notice::ends();
         #[cfg(target_os = "linux")]
@@ -662,15 +662,16 @@ impl Shell {
     }
 
     /// The person is about to close the window of `label`. Answers whether it
-    /// stays, and says first what goes with it.
+    /// stays, and says first what goes with it. What has it stay is before them by
+    /// that press, which may have come from a desktop's list of windows.
     pub(crate) fn leaves(&self, label: &str) -> bool {
         let made = held(&self.made).get(label).copied();
         let mut stays = false;
         if let Some(generation) = made {
-            self.with(|homes, now| {
+            self.pressed(By::Desktop(None), |homes, now| {
                 let told = homes.system_leaves(generation, now);
                 stays = told.is_some();
-                told.unwrap_or_default()
+                (stays, told.unwrap_or_default())
             });
         }
         stays

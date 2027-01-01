@@ -12,8 +12,9 @@
 //! was told, whatever that showed them.
 //!
 //! **Whoever signs out and walks away means it.** So that goes by itself after
-//! a while that the page counts, and nobody who finds it there later can call
-//! it off.
+//! a while that the page counts from when it was before them, and nobody who finds
+//! it there later can call it off. Until then it waits: nothing is lost that nobody
+//! was told of.
 
 use super::{Act, Homes};
 use crate::outside::{Millis, Now, Steady, Wall};
@@ -43,15 +44,22 @@ pub(super) struct Held {
     /// The page that says so. None where it was said beside a form, or its
     /// window was closed.
     page: Option<u64>,
+    /// Since when it is said, and once it was before them since then.
     at: Steady,
     /// When they pressed last for it. A key that is held down goes on pressing.
     pressed: Steady,
-    /// When it goes by itself, where nobody answers.
-    deadline: Option<Wall>,
-    /// Whether its window had the keyboard since.
+    /// Whether it was before them: on its window while that had the keyboard.
     is_seen: bool,
-    /// They went, and it stands there unseen.
-    is_unseen: bool,
+    goes: Goes,
+}
+
+/// When it goes by itself, where nobody answers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goes {
+    Never,
+    /// A while after it was before them.
+    OnceSeen,
+    At(Wall),
 }
 
 impl Held {
@@ -114,9 +122,8 @@ impl Homes {
         self.asks_to_leave(Leaving::Newer, now)
     }
 
-    /// The program ends, whoever ends it. Nothing is signed from then on: what
-    /// the system was asking its person for is decided no more, whatever it says
-    /// of them yet.
+    /// The program ends. Nothing is signed from then on: what the system was
+    /// asking its person for is decided no more, whatever it says of them yet.
     pub fn signs_no_more(&mut self, now: Now) -> Vec<Act> {
         self.on_surface(now, |surface| surface.undecided(now.steady))
     }
@@ -133,36 +140,56 @@ impl Homes {
             return true;
         };
         let is_same = held.is_same_press(now.steady);
-        if std::mem::take(&mut held.is_unseen) {
-            held.at = now.steady;
-            return false;
-        }
         let passed = now.steady.saturating_sub(held.at);
-        let has_come = match held.page {
-            Some(page) => passed >= COMES_MS || self.surface.stood(page, READS_MS, now.steady),
-            None => true,
+        let is_up = held.page.is_none_or(|page| self.surface.has_up(page));
+        let is_read = match held.is_seen {
+            true => passed >= READS_MS,
+            // It stands there, and this press has it before them. One that did not
+            // come keeps nobody.
+            false => !is_up && passed >= COMES_MS,
         };
-        has_come && passed >= READS_MS && !is_same
+        is_read && !is_same
     }
 
-    /// Whoever pressed to leave went, or did not come. Where what says so was not
-    /// before them it is to be first, if it can say that at all.
-    pub(super) fn went_untold(&mut self) {
-        if let Some(held) = &mut self.leaving {
-            let stands = |page| self.surface.has_up(page);
-            held.is_unseen = !held.is_seen && held.page.is_none_or(stands);
+    /// What says so is before its person once its document has it and its window the
+    /// keyboard. They read it from then, and a sign-out counts its while.
+    pub(super) fn is_told(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let is_at_surface = self.is_at_surface;
+        let Some(held) = self.leaving.as_mut().filter(|it| !it.is_seen) else {
+            return;
+        };
+        if !is_at_surface || !held.page.is_none_or(|page| self.surface.has_up(page)) {
+            return;
+        }
+        (held.is_seen, held.at) = (true, now.steady);
+        if held.goes == Goes::OnceSeen {
+            held.goes = Goes::At(now.wall + ANSWERS_MS);
+            let shown = self.says_when(now);
+            self.surfaced(shown, now, acts);
         }
     }
 
-    /// The window of the surface has the keyboard. Whoever comes to it by themselves
-    /// reads it from now.
-    pub(super) fn is_told(&mut self, now: Now) {
-        if let Some(held) = &mut self.leaving {
-            held.is_seen = true;
-            if std::mem::take(&mut held.is_unseen) {
-                held.at = now.steady;
-            }
+    /// The document of the surface is about to have what waits for it. What a page
+    /// says of the time is so from the first then, where its person is there.
+    pub(super) fn is_about_to_tell(&mut self, now: Now) {
+        let waits = |it: &Held| it.goes == Goes::OnceSeen && !it.is_seen;
+        if self.is_at_surface && self.leaving.as_ref().is_some_and(waits) {
+            let shown = self.says_when(now);
+            debug_assert!(shown.is_empty(), "no document has it yet");
         }
+    }
+
+    /// Has the page of a sign-out say that it goes a while from now.
+    fn says_when(&mut self, now: Now) -> Vec<system::Act> {
+        let Some(page) = self.leaving.and_then(|it| it.page) else {
+            return Vec::new();
+        };
+        let says = Page::Unsent {
+            leaving: Leaving::SignOut,
+            homes: self.unsent(),
+            deadline: Some(now.wall + ANSWERS_MS),
+        };
+        self.surface.replace_page(page, says, now.steady)
     }
 
     /// Whether they close the window of the surface by a press now.
@@ -183,7 +210,7 @@ impl Homes {
         if let Some(held) = &mut self.leaving
             && held.page.is_some_and(closes)
         {
-            (held.page, held.deadline, held.is_seen) = (None, None, true);
+            (held.page, held.goes, held.is_seen) = (None, Goes::Never, true);
             (held.at, held.pressed) = (now.steady, now.steady);
         }
     }
@@ -191,7 +218,7 @@ impl Homes {
     /// Their document says what comes to `acts`. Whoever goes on with the form
     /// beside which a sign-out was said is there, and stays.
     pub(super) fn goes_on_beside(&mut self, acts: &[system::Act]) {
-        let is_beside = |it: &Held| it.page.is_none() && it.deadline.is_some();
+        let is_beside = |it: &Held| it.page.is_none() && it.goes != Goes::Never;
         if self.leaving.as_ref().is_some_and(is_beside) && acts.iter().any(is_theirs) {
             self.leaving = None;
         }
@@ -204,7 +231,10 @@ impl Homes {
 
     /// When a sign-out that nobody answers goes by itself.
     pub(super) fn leaves_at(&self) -> Option<Wall> {
-        self.leaving.as_ref()?.deadline
+        match self.leaving.as_ref()?.goes {
+            Goes::At(at) => Some(at),
+            Goes::Never | Goes::OnceSeen => None,
+        }
     }
 
     /// It goes by itself once it is time.
@@ -229,15 +259,9 @@ impl Homes {
             self.close_page(page, crate::bridge::FormEnd::Done, now, acts);
         }
         match leaving {
-            Leaving::Quit => {
-                acts.extend(self.signs_no_more(now));
-                acts.push(Act::Quit { failed: false });
-            }
+            Leaving::Quit => acts.push(Act::Quit { failed: false }),
             Leaving::SignOut => acts.extend(self.sign_out(now)),
-            Leaving::Newer => {
-                acts.extend(self.signs_no_more(now));
-                acts.push(Act::GiveWay);
-            }
+            Leaving::Newer => acts.push(Act::GiveWay),
         }
     }
 
@@ -253,16 +277,17 @@ impl Homes {
         if before.is_some_and(|it| it.leaving == leaving && stands(&it)) {
             return !self.is_their_word(now);
         }
-        let deadline = match leaving {
-            Leaving::Quit | Leaving::Newer => None,
-            Leaving::SignOut => Some(now.wall + ANSWERS_MS),
+        let goes = match leaving {
+            Leaving::Quit | Leaving::Newer => Goes::Never,
+            Leaving::SignOut => Goes::OnceSeen,
         };
         // It is said where they see it.
         acts.extend(self.reopens(now));
+        let is_counted = self.is_at_surface && goes == Goes::OnceSeen;
         let says = Page::Unsent {
             leaving,
             homes,
-            deadline,
+            deadline: is_counted.then_some(now.wall + ANSWERS_MS),
         };
         let page = if let Some(page) = before.and_then(|it| it.page) {
             let shown = self.surface.replace_page(page, says, now.steady);
@@ -282,10 +307,10 @@ impl Homes {
             page,
             at: now.steady,
             pressed: now.steady,
-            deadline,
-            is_seen: self.is_at_surface,
-            is_unseen: false,
+            is_seen: false,
+            goes,
         });
+        self.is_told(now, acts);
         true
     }
 }

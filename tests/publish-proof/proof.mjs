@@ -243,7 +243,7 @@ async function main(browser) {
     await row.waitFor({ timeout: 30_000 });
     await presses(row, "Details");
     const copy = await formOf(app(page), "Make your own copy");
-    await fills(copy, { Yours: `r:proof.${name}` });
+    await fills(copy, { "Your copy": `r:proof.${name}` });
     await presses(copy, "Make your own copy");
     await keyOf(app(page), "Publish this").waitFor({ timeout: 30_000 });
     return (await app(page).locator("h1").first().innerText()).trim();
