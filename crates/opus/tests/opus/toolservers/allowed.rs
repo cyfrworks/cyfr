@@ -369,6 +369,37 @@ async fn what_was_refused_is_not_done_and_not_asked_again() {
     assert_ne!(home.is_asked(&another, call()).await, card);
 }
 
+/// Each use of a tool in a run is a step of its own. One that was refused is told
+/// so once. The same later is asked about anew, and is done where its person has
+/// allowed it always since.
+#[tokio::test]
+async fn what_a_run_was_refused_holds_back_no_later_use_of_it() {
+    let mut worker = Worker::serve();
+    let (home, who, _) = Home::with_get(&worker.runtime).await;
+    home.has_shipped().await;
+    let of = (home.me, home.athanor().await);
+    let run = starts(&home.opus, of, Origin::Interactive, (HTTP, "api#fetch"));
+    let run = run.await.unwrap();
+    drop(worker.started.recv().await.unwrap());
+    let by = Caller::Run(RunClaim::new(run, Generation::FIRST, home.me, None));
+    let call = |with: i64| get(json!({ "a": with }), None);
+    let no = (Class::Forbidden, "line_denied".to_owned());
+
+    let first = home.is_asked(&by, call(1)).await;
+    assert_eq!(home.is_asked(&by, call(1)).await, first, "it waits");
+    settles(&home.sanctum, &who, first, "deny").await;
+    assert_eq!(home.is_refused(&by, call(1)).await, no);
+    let second = home.is_asked(&by, call(1)).await;
+    assert_ne!(second, first);
+    settles(&home.sanctum, &who, second, "deny").await;
+    // She always allows it since, on the card of another use.
+    let other = home.is_asked(&by, call(2)).await;
+    settles(&home.sanctum, &who, other, "allow_always").await;
+    assert_eq!(home.is_refused(&by, call(1)).await, no);
+    home.is_done(&by, call(1)).await;
+    home.is_done(&by, call(1)).await;
+}
+
 /// A turn says which declaration it read. One that does not, and one that
 /// read another, is refused, and nobody is asked about it.
 #[tokio::test]

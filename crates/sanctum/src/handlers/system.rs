@@ -279,7 +279,13 @@ impl SystemHandlers for Sanctum {
         Box::pin(self.core.store.write(Lane::Normal, move |tx| {
             let athanor = call.enter(tx)?.athanor();
             let answer = call.args().answer.clone();
-            deck::broaden(&core.rows_mut(tx), athanor, &answer, tx.now().0)?;
+            deck::broaden(
+                &core.catalog,
+                &core.rows_mut(tx),
+                athanor,
+                &answer,
+                tx.now().0,
+            )?;
             // Everything that could refuse the change has. The signature is
             // used up in the commit that makes it.
             drop(call.consume_confirmation(tx)?);

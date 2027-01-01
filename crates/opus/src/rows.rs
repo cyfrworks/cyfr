@@ -39,9 +39,9 @@ use crate::tables::{
     ASKED_BY, ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS,
     FIRST_END, GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_ANSWER, LAST_ASKED,
     LAST_EVENT, LAST_GIVEN, LAST_LINE, LET_GO, LINE, LIVE, NOT_ALLOWED, OPEN_BEFORE, OPEN_UNDER,
-    ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS,
-    SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF,
-    TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, REFUSALS, RENEW, RUN,
+    RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD,
+    TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -1565,6 +1565,37 @@ pub(crate) fn own_line(rows: &impl ScopedRead, run: RunId) -> Result<u64, StoreE
     let last = [("run_id", Value::Text(&run)), ("first", stored(OWN_LINES))];
     let last: Option<Count> = rows.one(LAST_LINE, last)?;
     Ok(last.map_or(0, |last| last.0).max(OWN_LINES - 1) + 1)
+}
+
+/// Writes down that `run` was told that what it asked for, `digest`, is not done:
+/// its person said no, or nothing in time.
+pub(crate) fn refused(
+    rows: &impl ScopedTx,
+    run: RunId,
+    digest: Digest,
+    is_unanswered: bool,
+) -> Result<(), StoreError> {
+    let state = if is_unanswered {
+        Asked::Unanswered
+    } else {
+        Asked::Denied
+    };
+    decide(rows, run, own_line(rows, run)?, &Line { digest, state })
+}
+
+/// How often `run` was told that of `digest`.
+pub(crate) fn refusals(
+    rows: &impl ScopedRead,
+    run: RunId,
+    digest: Digest,
+) -> Result<u64, StoreError> {
+    let (run, digest) = (run.to_string(), digest.to_string());
+    let of = [
+        ("run_id", Value::Text(&run)),
+        ("digest", Value::Text(&digest)),
+    ];
+    let refused: Option<Count> = rows.one(REFUSALS, of)?;
+    Ok(refused.map_or(0, |refused| refused.0))
 }
 
 /// Every call of this athanor that waits at `card` is answered so. Says whose

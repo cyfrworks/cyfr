@@ -34,6 +34,7 @@ fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
         code: Code::whole(Digest::of(b"her Aqua's soul")),
         read_scopes: ScopeSet::from_iter(read.iter().copied()),
         digest: Digest::of(words.as_bytes()),
+        asked: None,
     }
 }
 
@@ -74,6 +75,7 @@ async fn clears(
                 assert_eq!((cleared.thread(), cleared.digest()), (place, said.digest));
                 None
             }
+            Clearance::Refused(why) => return Err(why),
         })
     });
     decided.await
@@ -214,7 +216,8 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
         "it waits"
     );
     answer(home.says(&caller, card, "deny").await);
-    assert_eq!(clears(sanctum, at, &said).await, Ok(Some(wider.clone())));
+    let no = clears(sanctum, at, &said).await.unwrap_err();
+    assert_eq!(no.reason.as_str(), "line_denied");
 
     let card = asked_card(home.checks(asks(&said, 2, wider.clone())).await);
     answer(home.says(&caller, card, "allow_once").await);
@@ -475,6 +478,66 @@ async fn an_answer_for_good_is_said_whole_whatever_it_draws_on() {
     assert!(named[1..].iter().all(|it| it.contains(&long)), "{always}");
     assert_eq!(*more, format!("{} more", 18 - named.len()));
     assert_eq!(clears(sanctum, at, &said).await, Ok(None));
+}
+
+/// What she said on the card of a step that says something there comes before what
+/// she always allows there, as it does for any step: her no, and that she said
+/// nothing in time. A run says the same again as another step, which is held to
+/// no answer of the first.
+#[tokio::test]
+async fn a_no_to_what_is_said_aloud_stays_a_no_though_she_always_allows_it_since() {
+    for (verdict, comes_to) in [(Some("deny"), "line_denied"), (None, "line_unanswered")] {
+        for is_run in [false, true] {
+            let (home, caller, own, [bea, ..]) = studio().await;
+            let (sanctum, me) = (&home.sanctum, person_of(&caller));
+            sits(sanctum, thread(1), &[me, bea]).await;
+            let at = (thread(1), me);
+            let by = if is_run {
+                Actor::Run {
+                    id: RunId::mint(1, [3; 10]),
+                    principal: me,
+                }
+            } else {
+                says(me, &[own], WORDS).by
+            };
+            let says = |words, asked| Said {
+                by,
+                asked,
+                ..says(me, &[own], words)
+            };
+            let first = says(WORDS, None);
+            let wider = clears(sanctum, at, &first).await.unwrap().unwrap();
+            let card = asked_card(home.checks(asks(&first, 1, wider.clone())).await);
+            if let Some(verdict) = verdict {
+                answer(home.says(&caller, card, verdict).await);
+            }
+            let other = says("Something else.", None);
+            let another = asked_card(home.checks(asks(&other, 2, wider)).await);
+            if verdict.is_none() {
+                home.clock.advance_ms(sanctum::WAITS_MS - 1);
+            }
+            // The card of the first is over by the time that it is asked for again.
+            if verdict.is_some() {
+                answer(home.says(&caller, another, "allow_always").await);
+            } else {
+                home.clock.advance_ms(1);
+                let wider = clears(sanctum, at, &says("A third.", None)).await;
+                let line = asks(&says("A third.", None), 3, wider.unwrap().unwrap());
+                let third = asked_card(home.checks(line).await);
+                answer(home.says(&caller, third, "allow_always").await);
+            }
+            let asked = is_run.then_some(1);
+            let again = clears(sanctum, at, &says(WORDS, asked)).await;
+            assert_eq!(again.unwrap_err().reason.as_str(), comes_to, "{is_run}");
+            if is_run {
+                assert_eq!(clears(sanctum, at, &says(WORDS, None)).await, Ok(None));
+            }
+            assert_eq!(
+                clears(sanctum, at, &says("A fourth.", None)).await,
+                Ok(None)
+            );
+        }
+    }
 }
 
 #[tokio::test]

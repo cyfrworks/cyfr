@@ -170,10 +170,15 @@ impl Opus {
             code: runnable.code,
             read_scopes: run.read_scopes.clone(),
             digest: aloud.digest,
+            asked,
         };
         let widening = match sanctum.flow().clear(&shared, &said)? {
             Clearance::Cleared(cleared) => return Ok(Stands::Said(write(&shared, cleared)?)),
             Clearance::Wider(widening) => widening,
+            Clearance::Refused(why) if why.reason == sanctum::UNANSWERED => {
+                return Err(UNANSWERED.into());
+            }
+            Clearance::Refused(_) => return Err(DENIED.into()),
         };
         // Asked already, and to be waited for; or answered, for an audience
         // that is not this one any more.

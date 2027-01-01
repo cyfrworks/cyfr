@@ -825,6 +825,105 @@ async fn a_card_waits_five_minutes_whoever_asks() {
     assert_eq!(waiting, [left]);
 }
 
+/// Two calls ask for the same, each on its own card, and she says *Always allow*
+/// on the other. What she said of this one is the answer to it all the same: her
+/// no, and that she said nothing in its time. A yes is a yes, and while this card
+/// waits still, what she always allows is done with it.
+#[tokio::test]
+async fn what_she_said_on_the_card_of_a_call_comes_before_what_she_always_allows() {
+    type AsIs = fn(Line) -> Line;
+    for asker in [std::convert::identity as AsIs, step] {
+        for (own, comes_to) in [
+            (Some("deny"), Err("line_denied")),
+            (None, Err("line_unanswered")),
+            (Some("allow_once"), Ok(())),
+        ] {
+            let (home, me) = home_that_asks().await;
+            let line = |number| asker(asks(&me, number, "code", tool("Mail", "send")));
+            let this = asked_card(home.checks(line(1)).await);
+            match own {
+                Some(verdict) => drop(answer(home.says(&me, this, verdict).await)),
+                None => home.clock.advance_ms(5 * MINUTE_MS),
+            }
+            let other = asked_card(home.checks(line(2)).await);
+            answer(home.says(&me, other, "allow_always").await);
+            let again = home.checks(line(1)).await;
+            match comes_to {
+                Ok(()) => assert!(is_allowed(&again), "{own:?}"),
+                Err(why) => assert_eq!(refused(again), why, "{own:?}"),
+            }
+            // Of any other call the standing yes is the answer.
+            assert!(is_allowed(&home.checks(line(3)).await), "{own:?}");
+        }
+    }
+}
+
+/// What she always allows is the answer to each card that waits for the same: it
+/// waits no more, whoever asked is told a yes, and nobody can say no by then to
+/// what is done. A card for anything else waits on.
+#[tokio::test]
+async fn what_she_always_allows_answers_every_card_that_it_covers() {
+    type AsIs = fn(Line) -> Line;
+    for asker in [std::convert::identity as AsIs, step] {
+        let (home, me) = home_that_asks().await;
+        home.served.declares("Mail", "read", "reads a message");
+        let same = |number| asker(asks(&me, number, "code", tool("Mail", "send")));
+        let other = || asker(asks(&me, 9, "code", tool("Mail", "read")));
+        let mut cards = Vec::new();
+        for line in [same(1), same(2), same(3), other()] {
+            cards.push(asked_card(home.checks(line).await));
+        }
+        let waiting = async || {
+            let waiting = home.waiting(&me).await.into_iter();
+            waiting.map(|it| it.card).collect::<Vec<_>>()
+        };
+        assert_eq!(waiting().await.len(), 4);
+        answer(home.says(&me, cards[1], "allow_always").await);
+        assert_eq!(waiting().await, [cards[3]]);
+        for card in [cards[0], cards[2]] {
+            let no = json!({ "card": card, "revision": 1, "verdict": "deny" });
+            let late = home.settle(&me, raw(no)).await.unwrap_err();
+            assert_eq!(late.refusal().reason.as_str(), "card_settled");
+            let (sanctum, store) = (home.sanctum.clone(), home.sanctum.store());
+            let became = store.write(Lane::Normal, move |tx| sanctum.cards().settled(tx, card));
+            assert!(became.await.unwrap().unwrap().allowed);
+        }
+        for number in 1..=4 {
+            assert!(is_allowed(&home.checks(same(number)).await), "{number}");
+        }
+        // It was the answer to each: taken back, none of them lets on any more.
+        let stands = home.stands(&me).await;
+        answer(
+            home.forget(&me, stands[0]["answer"].as_str().unwrap())
+                .await,
+        );
+        for number in 1..=3 {
+            assert_eq!(refused(home.checks(same(number)).await), "line_denied");
+        }
+    }
+}
+
+/// She allows a step once and the same always on another card. The step goes on by
+/// the one or the other, and what she allowed once is used by it: no later step is
+/// let on by that.
+#[tokio::test]
+async fn what_is_done_by_a_standing_yes_leaves_no_yes_behind() {
+    let (home, me) = home_that_asks().await;
+    let line = |number| step(asks(&me, number, "code", tool("Mail", "send")));
+    let [this, other] = [
+        asked_card(home.checks(line(1)).await),
+        asked_card(home.checks(line(2)).await),
+    ];
+    answer(home.says(&me, this, "allow_once").await);
+    answer(home.says(&me, other, "allow_always").await);
+    assert!(is_allowed(&home.checks(line(1)).await));
+    let (sanctum, turn, now) = (home.sanctum.clone(), line(1), 1);
+    let used = home.sanctum.store().write(Lane::Normal, move |tx| {
+        sanctum.cards().is_used_up(tx, turn.by, turn.fence, now)
+    });
+    assert!(used.await.unwrap());
+}
+
 /// What nobody answered is neither allowed nor denied, and the same is not asked
 /// a second time by the turn or the run that asked it: no card comes of it. It
 /// is asked by another anew.
@@ -843,7 +942,8 @@ async fn what_nobody_answered_is_not_asked_again_by_whoever_asked() {
     // Another number is another question, and what is always allowed needs none.
     let anew = asked_card(home.checks(of_run(3)).await);
     answer(home.says(&me, anew, "allow_always").await);
-    assert!(is_allowed(&home.checks(of_run(1)).await));
+    assert!(is_allowed(&home.checks(of_run(4)).await));
+    assert_eq!(refused(home.checks(of_run(1)).await), "line_unanswered");
 }
 
 /// Nobody is asked by a run that would be over before they had their time to
@@ -1024,12 +1124,11 @@ impl Home {
     }
 }
 
-/// An answer for good is to every card like it that a run left: they are
-/// withdrawn as it is given. What is still waited for stays, and so does all
-/// that it does not answer. A no, and a yes to one use, answer their own card
-/// alone.
+/// An answer for good is to every card like it: those that a run left are
+/// withdrawn as it is given, and whoever waits at one goes on by it. All that it
+/// does not answer stays. A no, and a yes to one use, answer their own card alone.
 #[tokio::test]
-async fn an_answer_for_good_withdraws_the_cards_of_runs_that_it_answers() {
+async fn an_answer_for_good_is_to_every_card_like_it() {
     let (home, me) = home_that_asks().await;
     let line = |number, by: &str| asks(&me, number, by, drops());
     let other = ask("drop_index", "drop the table users", "DROP TABLE users;");
@@ -1044,7 +1143,7 @@ async fn an_answer_for_good_withdraws_the_cards_of_runs_that_it_answers() {
             ask("drop_table", "drop more", "DROP b;"),
         ))
         .await,
-        // Its run may be told apart: it waits.
+        // Its run goes on, and waits there.
         asked_card(home.checks(line(4, "code")).await),
         home.leaves(line(5, "other code")).await,
         // It reads the same, and is another action.
@@ -1054,7 +1153,7 @@ async fn an_answer_for_good_withdraws_the_cards_of_runs_that_it_answers() {
     answer(home.says(&me, cards[6], "deny").await);
     assert_eq!(home.still(&me, &cards).await, [0, 1, 2, 3, 4, 5]);
     answer(home.says(&me, cards[0], "allow_always").await);
-    assert_eq!(home.still(&me, &cards).await, [3, 4, 5]);
+    assert_eq!(home.still(&me, &cards).await, [4, 5]);
     assert_eq!(home.stands(&me).await.len(), 1);
     let args = json!({ "card": cards[1], "revision": 1, "verdict": "allow_always" });
     assert_eq!(why(home.settle(&me, raw(args)).await).1, "card_settled");
@@ -1077,7 +1176,7 @@ async fn an_answer_for_good_withdraws_the_cards_of_runs_that_it_answers() {
     answer(home.says(&me, versions[0], "allow_always").await);
     assert_eq!(home.still(&me, &versions).await, [2]);
 
-    // A turn goes on by what is said of its own card, though it was left.
+    // A turn whose card was left goes on by it, as one does that waits.
     let step = |number| step(asks(&me, number, "aqua", fetches("r:local.http")));
     let of_another = |number, id: u8| {
         let (id, person) = (TurnId::mint(1, [id; 10]), person_of(&me));
@@ -1089,7 +1188,7 @@ async fn an_answer_for_good_withdraws_the_cards_of_runs_that_it_answers() {
         home.leaves(of_another(1, 9)).await,
     ];
     answer(home.says(&me, turns[0], "allow_always").await);
-    assert_eq!(home.still(&me, &turns).await, [1]);
+    assert!(home.still(&me, &turns).await.is_empty());
 }
 
 /// What is allowed below a folder answers what was asked of less there, and
@@ -2656,7 +2755,9 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
     assert_eq!(answer(home.broaden(&me, signed).await), broad);
     assert!(home.broaden(&me, with(card, args.clone())).await.is_err());
 
-    // Any code, and the one that waited; one answer still.
+    // Any code, and the one that waited, which waits no more; one answer still.
+    let waiting = home.waiting(&me).await;
+    assert!(waiting.iter().all(|it| it.card != waits), "{waiting:?}");
     for (number, by) in [(2, "other code"), (5, "code"), (6, "new code")] {
         assert!(is_allowed(
             &home.checks(asks(&me, number, by, drops())).await
@@ -2672,17 +2773,13 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
     // Another action is not what was signed for.
     let other = asks(&me, 7, "code", ask("drop_all", "drop all", "ALL"));
     asked_card(home.checks(other).await);
-    // The card that waited is answered all the same, for its own code.
-    answer(home.says(&me, waits, "allow_always").await);
 
     // It is taken back whole.
     answer(home.forget(&me, &answered).await);
     asked_card(home.checks(asks(&me, 8, "code", drops())).await);
     asked_card(home.checks(asks(&me, 9, "new code", drops())).await);
+    asked_card(home.checks(asks(&me, 10, "other code", drops())).await);
     assert_eq!(refused(home.checks(once).await), "line_denied");
-    assert!(is_allowed(
-        &home.checks(asks(&me, 10, "other code", drops())).await
-    ));
 }
 
 /// Nothing but an ask is ever allowed for any caller, and nobody is asked to

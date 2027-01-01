@@ -730,10 +730,13 @@ async fn a_clearance_lets_in_what_it_was_given_for_and_nothing_else() {
             code: Code::whole(Digest::of(b"an Aqua")),
             read_scopes: ScopeSet::from_iter([ScopeId::Shared(thread)]),
             digest: one.digest().unwrap(),
+            asked: None,
         };
         let given = || match sanctum.flow().clear(&rows, &said)? {
             Clearance::Cleared(clear) => Ok::<_, Refusal>(Passage::Cleared(clear)),
-            Clearance::Wider(_) => panic!("everyone there could have read it"),
+            Clearance::Wider(_) | Clearance::Refused(_) => {
+                panic!("everyone there could have read it")
+            }
         };
         let refused = commit_shared(&rows, given()?, other).unwrap_err();
         assert_eq!(refused.reason.as_str(), "clearance_of_another_batch");

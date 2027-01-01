@@ -1385,6 +1385,7 @@ impl Engine {
             code: asking::aqua(turns.rows.scope()),
             read_scopes: step.read.clone(),
             digest,
+            asked: None,
         }
     }
 
@@ -1411,6 +1412,7 @@ impl Engine {
                 call: call.clone(),
                 widening,
             }),
+            Clearance::Refused(why) => Ok(refused(call, why)),
         }
     }
 }
