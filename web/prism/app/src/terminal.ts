@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A program's terminal: what it wrote, as its own screen has it (screen.ts), and
+// whoever types to it. The screen is drawn as text in this page's own elements,
+// in this page's own colours. Nothing a program writes is markup here, or a
+// link, or a word of CYFR's: what CYFR says of it stands beneath the screen.
+//
+// What goes to the program is what its person types, and the answer to where the
+// cursor is and how large the screen is.
+
+import { fromBase64, toBase64 } from "./blobs.ts";
+import { button, el, focuses } from "./dom.ts";
+import { following } from "./following.ts";
+import type { Act } from "./gen/program.ts";
+import type { Kernel } from "./kernel.ts";
+import { reading } from "./reading.ts";
+import type { Drawing, Row, Screen, Size } from "./screen.ts";
+
+/** What a terminal is where nothing says how much room there is. */
+const USUAL: Size = { columns: 80, rows: 24 };
+/** What a program is made for at least, and the most a home takes. */
+const LEAST: Size = { columns: 20, rows: 5 };
+const MOST = 1_000;
+/** How long its window has to keep its size before the program is told of it. */
+const SETTLES_MS = 200;
+/** The least between one drawing and the next: a program that writes without an end leaves the page its turns. */
+const DRAWS_MS = 40;
+/** How long a screen has to keep still before what changed on it is read out, and the most of it that is. */
+const HEARD_MS = 250;
+const HEARD_MOST = 600;
+/** How long nothing comes before what a program writes is taken to be of now: a home says first what it holds of before. */
+const OF_NOW_MS = 300;
+/**
+ * How often a person's home is called with what they type. It takes 120 calls of this kind a minute, of which this leaves
+ * it a few. What is typed while one is under way goes with the next, and the more of them went, the more waits for one.
+ */
+const CALLS = { burst: 40, a_second: 1, apart_ms: 30, slower_ms: 1_000 };
+/** The most letters that one call types, which are 65,536 bytes at most, and that wait to be typed. */
+const PIECE = 16_000;
+const MOST_TYPED = 1_000_000;
+/** What stands in the field while nothing is typed: some keyboards say Backspace by what is gone from there alone. */
+const STANDS = " ";
+/** The keys for whoever has no keyboard at hand, each with what it is called where it is no word. */
+const KEYS: [string, string, string?][] = [["ArrowUp", "↑", "Up"], ["ArrowDown", "↓", "Down"], ["Enter", "Enter"], ["Escape", "Esc", "Escape"]];
+/** How many of the lines that somebody pastes are shown to them. */
+const PREVIEW = 8;
+
+/** Whether its person marked something in `element`, as to copy it. */
+function isMarkedIn(element: HTMLElement): boolean {
+  const marked = getSelection();
+  return marked?.isCollapsed === false && element.contains(marked.anchorNode);
+}
+const isMac = (): boolean => /^Mac/.test(globalThis.navigator?.platform ?? "");
+
+export interface Shown {
+  program: string;
+  session: string;
+  /** At which size it was opened from here just now: then all that it writes is of now. */
+  opened?: Size | undefined;
+}
+export interface Hears {
+  /** Does what its person did there. Resolves to nothing where it was not done, and says why itself. */
+  act(act: Act): Promise<unknown>;
+  /** The program wrote no more, and its session is over. */
+  over(): void;
+}
+export interface Terminal {
+  element: HTMLElement;
+  /** What is scrolled and looked at of it. */
+  log: HTMLElement;
+  /** Brings it into view, and gives it the keyboard. */
+  focus(): void;
+  /** Whether its session is over. */
+  readonly isOver: boolean;
+  end(): void;
+}
+
+/** How wide and how high a letter of `log` is, and how many of them there is room for. Nothing where it is not laid out. */
+function measured(log: HTMLElement): { letter: { width: number; height: number }; size: Size } | undefined {
+  const probe = el("span", { class: "probe", "aria-hidden": "true" }, "0".repeat(100));
+  log.append(probe);
+  const { width, height } = probe.getBoundingClientRect();
+  probe.remove();
+  if (!(width > 0 && height > 0 && log.clientWidth > 0 && log.clientHeight > 0)) return undefined;
+  const fits = (room: number, by: number, least: number) => Math.min(MOST, Math.max(least, Math.floor(room / by + 0.01)));
+  return { letter: { width: width / 100, height }, size: { columns: fits(log.clientWidth, width / 100, LEAST.columns), rows: fits(log.clientHeight, height, LEAST.rows) } };
+}
+const screenOf = (program: string) => el("pre", { class: "screen", "aria-label": `What ${program} writes`, tabindex: "0" });
+
+/** How large a terminal is that is shown in `place`: a program is opened at that size. */
+export function sizeIn(place: HTMLElement): Size {
+  const log = screenOf("");
+  const made = el("div", { class: "terminal-view" }, el("div", { class: "typing" }, log));
+  place.append(made);
+  const { size } = measured(log) ?? { size: USUAL };
+  made.remove();
+  return size;
+}
+
+/** Everything that tells one drawn row from another. */
+const keyOf = ({ pieces, joins }: Row): string => JSON.stringify([joins, pieces.map(({ text, as }) => [text, as])]);
+const wordsOf = ({ pieces }: Row): string => pieces.map(({ text }) => text).join("");
+/** What is said in a row, without what only marks it. */
+const saidIn = (row: Row): string => wordsOf(row).replace(/[^\p{L}\p{N}]/gu, "");
+
+/** How much a row stands out: by how much of it is muted, as it is or a colour, and by the letters that are strong or on a ground of their own. */
+function standsOut({ pieces }: Row): number {
+  let [all, sum] = [0, 0];
+  for (const { text, as } of pieces) {
+    const { length } = text.trim();
+    all += length;
+    sum += length * (/\b(?:bold|turned|marked)\b/.test(as) ? 3 : /\bmuted\b/.test(as) ? 0 : as.replace(/\b(?:caret|wide|narrow)\b/g, "").trim() === "" ? 1 : 2);
+  }
+  return all === 0 ? 0 : sum / all;
+}
+
+/**
+ * What is read out of a screen that `was` and `is` now: each row that says something new. Where a menu only marks another of
+ * its rows, that is the one which stands out now, and not the one that did.
+ */
+export function heard(was: Row[], is: Row[]): string {
+  const changed = is.flatMap((row, nth) => {
+    const before = was[nth];
+    return saidIn(row) === "" || (before && keyOf(before) === keyOf(row)) ? [] : [{ nth, row, isMark: before !== undefined && saidIn(before) === saidIn(row) }];
+  });
+  const most = Math.max(...changed.filter(({ isMark }) => isMark).map(({ row }) => standsOut(row)));
+  let [text, last] = ["", -1];
+  for (const { nth, row, isMark } of changed) {
+    // Where nothing tells which of them is marked, each is said.
+    if (isMark && standsOut(row) !== most) continue;
+    // A line that goes on past the edge is one.
+    text += `${text === "" ? "" : row.joins && nth === last + 1 ? "" : "\n"}${wordsOf(row).replace(/\s+/g, " ").trim()}`;
+    last = nth;
+  }
+  return text.slice(0, HEARD_MOST);
+}
+
+/** Lines that are pasted, as a terminal is typed them: nothing in them says anything to it but where one ends. */
+function linesOf(text: string): string[] {
+  const lines = text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").split("\n");
+  // Whoever copies a line has its end with it, and sends it by Enter.
+  while (lines.length > 1 && lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+/** Shows the terminal of a session and has its person type to it, until `end`. */
+export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, session, opened }: Shown, on: Hears): Terminal {
+  const words = el("span", {}, `Your keys go to ${program}. Press Ctrl+M to leave it.`);
+  const described = `typing-${session}`;
+  words.setAttribute("id", described);
+  const log = screenOf(program);
+  const field = el("textarea", { class: "types", "aria-label": `Type to ${program}`, "aria-describedby": described, autocomplete: "off", autocorrect: "off", autocapitalize: "none", spellcheck: "false", rows: "1" });
+  const follow = following(log);
+  const said = el("p", { class: "unseen", role: "status" });
+  const notes = el("p", { class: "quiet", role: "status" });
+  const asks = el("div", { class: "pasting" });
+  const keys = el("div", { class: "acts keys" });
+
+  let piece: typeof import("./screen.ts") | undefined;
+  let screen: Screen | undefined;
+  let [isEnded, isOver, isLive] = [false, false, false];
+  /** What came before the screen was there to read it. */
+  let early: (Uint8Array | "breaks")[] = [];
+
+  // ── what is drawn ───────────────────────────────────────────
+
+  const [past, now] = [el("span"), el("span")];
+  const lines = el("div", { class: "lines" }, past, now);
+  log.append(lines);
+  interface Drawn {
+    element: HTMLElement;
+    row: Row;
+    key: string;
+  }
+  let before: Drawn[] = [];
+  let rows: Drawn[] = [];
+  let drawnAt = 0;
+  let isAsked = false;
+  let letter = { width: 0, height: 0 };
+
+  /** A row as text: the browser breaks a line that goes on where the program's screen did, so whoever copies it has it whole. */
+  function fills(element: HTMLElement, row: Row, isFirst: boolean): void {
+    element.replaceChildren(...(isFirst || row.joins ? [] : ["\n"]), ...row.pieces.map(({ text, as }) => (as === "" ? text : el("span", { class: as }, text))));
+  }
+  function draws(): void {
+    isAsked = false;
+    if (!screen || isEnded) return;
+    drawnAt = performance.now();
+    const drawing = screen.drawing(!isOver);
+    hears(drawing);
+    follow.shortens(() => takes(drawing));
+    drawing.rows.forEach((row, nth) => {
+      const isFirst = nth === 0 && before.length === 0;
+      const key = `${isFirst}${keyOf(row)}`;
+      const is = rows[nth];
+      if (is?.key === key) return;
+      const element = is?.element ?? el("span");
+      fills(element, row, isFirst);
+      if (!is) now.append(element);
+      rows[nth] = { element, row, key };
+    });
+    for (const gone of rows.splice(drawing.rows.length)) gone.element.remove();
+    places(drawing.caret);
+    follow.grows();
+  }
+  /** Puts the rows that left the screen over it, and lets go of those past keeping. */
+  function takes({ past: more, isAnew, kept }: Drawing): void {
+    if (isAnew) {
+      past.replaceChildren();
+      before = [];
+    }
+    const gone = Math.max(0, before.length + more.length - kept);
+    for (const one of before.splice(0, gone)) one.element.remove();
+    const first = before[0];
+    if (gone > 0 && first) fills(first.element, first.row, true);
+    const made = more.slice(Math.max(0, more.length - kept)).map((row, nth) => {
+      const element = el("span");
+      fills(element, row, before.length === 0 && nth === 0);
+      return { element, row, key: "" };
+    });
+    past.append(...made.map(({ element }) => element));
+    before.push(...made);
+  }
+  /** Puts the field where the next letter goes: a way of writing has its window there. */
+  function places({ row, column }: Drawing["caret"]): void {
+    Object.assign(field.style, { left: `${column * letter.width}px`, bottom: `${(rows.length - 1 - row) * letter.height}px` });
+  }
+  function changes(): void {
+    if (screen && screen.missed > 0) misses(screen);
+    if (isAsked || isEnded) return;
+    isAsked = true;
+    const rests = DRAWS_MS - (performance.now() - drawnAt);
+    if (rests <= 0) requestAnimationFrame(draws);
+    else setTimeout(() => requestAnimationFrame(draws), rests);
+  }
+
+  // ── what is read out ────────────────────────────────────────
+
+  /** The screen as whoever hears it knows it, and how many rows went up out of it since. */
+  let known: Row[] = [];
+  let latest: Row[] = [];
+  let hearing: ReturnType<typeof setTimeout> | undefined;
+  let typedAt = -Infinity;
+  /** Its rows are broken elsewhere since it has another size, and say nothing new. */
+  let isResized = false;
+  /** Reads out what changed since it did so last. */
+  function speaks(): void {
+    clearTimeout(hearing);
+    hearing = undefined;
+    // What they type themselves is said by the program that reads the page to them.
+    const isTyped = performance.now() - typedAt < 2 * HEARD_MS;
+    const before = isTyped ? known.map((row, nth) => (wordsOf(row).trim() !== "" && wordsOf(latest[nth] ?? row).startsWith(wordsOf(row).trimEnd()) ? (latest[nth] ?? row) : row)) : known;
+    const text = isLive ? heard(before, latest) : "";
+    known = latest;
+    if (text !== "") said.replaceChildren(el("span", {}, text));
+  }
+  function hears({ rows: is, past: more, isAnew }: Drawing): void {
+    if (isResized && hearing !== undefined) speaks();
+    known = isAnew ? [] : known.slice(more.length);
+    latest = is.map(({ pieces, joins }) => ({ joins, pieces: pieces.map(({ text, as }) => ({ text, as: as.replace(/ ?\bcaret\b/, "") })) }));
+    if (isResized) known = latest;
+    isResized = false;
+    clearTimeout(hearing);
+    hearing = setTimeout(speaks, HEARD_MS);
+  }
+
+  // ── what is typed ───────────────────────────────────────────
+
+  /** Whether its person types to it here: then it is answered from here, and from no other page that only shows it. */
+  let isTheirs = opened !== undefined;
+  let waits = "";
+  let isSending = false;
+  let calls = { left: CALLS.burst, at: performance.now() };
+  /** How long the next call waits. */
+  function rests(): number {
+    const at = performance.now();
+    calls = { left: Math.min(CALLS.burst, calls.left + ((at - calls.at) / 1_000) * CALLS.a_second), at };
+    const spent = 1 - calls.left / CALLS.burst;
+    return Math.max(CALLS.apart_ms + spent ** 2 * CALLS.slower_ms, calls.left < 1 ? ((1 - calls.left) / CALLS.a_second) * 1_000 : 0);
+  }
+  async function sends(): Promise<void> {
+    if (isSending) return;
+    isSending = true;
+    while (waits !== "" && !isOver && !isEnded) {
+      // A letter of two halves goes whole.
+      const end = /[\ud800-\udbff]/.test(waits[PIECE - 1] ?? "") ? PIECE - 1 : PIECE;
+      const piece = waits.slice(0, end);
+      waits = waits.slice(end);
+      calls.left -= 1;
+      const isDone = await on.act({ write: { session, base64: toBase64(new TextEncoder().encode(piece)) } });
+      // What was typed after something that is lost would mean something else.
+      if (isDone === undefined) waits = "";
+      await new Promise((resolve) => setTimeout(resolve, rests()));
+    }
+    isSending = false;
+  }
+  function types(text: string): void {
+    if (text === "" || !screen || isOver || isEnded) return;
+    isTheirs = true;
+    typedAt = performance.now();
+    if (waits.length + text.length > MOST_TYPED) return void (notes.textContent = "That is too much to paste here.");
+    waits += text;
+    void sends();
+  }
+  /** What the program is answered. What it asked before anybody looked was answered then, or by nobody. */
+  function answers(text: string): void {
+    if (!isLive || !isTheirs || isOver) return;
+    waits += text;
+    void sends();
+  }
+
+  function pastes(text: string): void {
+    const pasted = linesOf(text);
+    const goes = () => types(screen?.pasted(pasted.join("\r")) ?? "");
+    if (pasted.length === 1) return goes();
+    const done = (run?: () => void) => () => {
+      asks.replaceChildren();
+      run?.();
+      focuses(field, { preventScroll: true });
+    };
+    const more = pasted.length - PREVIEW;
+    const yes = button(`Paste ${pasted.length} lines`, done(goes));
+    asks.replaceChildren(
+      el("p", {}, `Paste these ${pasted.length} lines? ${program} may act on each as it comes.`),
+      el("pre", {}, [...pasted.slice(0, PREVIEW), ...(more > 0 ? [`… and ${more} more`] : [])].join("\n")),
+      el("div", { class: "acts" }, yes, button("Don’t paste", done())),
+    );
+    focuses(yes);
+  }
+  /** What a way of writing put in the field, whole. */
+  function writes(): void {
+    const { value } = field;
+    if (value === STANDS) return;
+    field.value = STANDS;
+    if (value === "") return types("\u007f");
+    const text = value.startsWith(STANDS) ? value.slice(STANDS.length) : value;
+    if (text.includes("\n")) pastes(text);
+    else types(text);
+  }
+  /** Leaves the keyboard to the page: what the program wrote is read from there, and Tab goes on. */
+  const leaves = () => focuses(log, { preventScroll: true });
+
+  field.value = STANDS;
+  field.addEventListener("keydown", (event) => {
+    // It belongs to a way of writing, and what comes of it is written into the field.
+    if (event.isComposing || event.keyCode === 229) return;
+    const { key, ctrlKey, altKey, shiftKey, metaKey } = event;
+    const takes = () => (event.preventDefault(), event.stopPropagation());
+    if (ctrlKey && !altKey && !shiftKey && !metaKey && key.toLowerCase() === "m") return takes(), leaves();
+    // Further up is what left the screen: that is read, and no key of the program's.
+    if (shiftKey && !ctrlKey && !altKey && (key === "PageUp" || key === "PageDown")) return takes(), log.scrollBy(0, (key === "PageUp" ? -0.9 : 0.9) * log.clientHeight);
+    // What is marked on the page is copied, and nothing is interrupted by that.
+    if (ctrlKey && key.toLowerCase() === "c" && isMarkedIn(log)) return;
+    const text = screen?.key(event, isMac());
+    if (text === undefined) return;
+    takes();
+    follow.comes();
+    types(text);
+  });
+  field.addEventListener("input", (event) => void ((event as InputEvent).isComposing || writes()));
+  field.addEventListener("compositionend", writes);
+  for (const [name, of] of [["paste", "clipboardData"], ["drop", "dataTransfer"]] as const) {
+    field.addEventListener(name, (event) => {
+      event.preventDefault();
+      pastes((event as unknown as Record<string, DataTransfer | null>)[of]?.getData("text/plain") ?? "");
+    });
+  }
+  field.addEventListener("focus", () => void (isTheirs = true));
+  // Whoever presses on the screen types there, unless they marked something on it.
+  log.addEventListener("click", () => void (isOver || isMarkedIn(log) || focuses(field, { preventScroll: true })));
+  for (const [key, label, name] of KEYS) {
+    const made = button(label, () => types(screen?.key({ key, code: key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false }, false) ?? ""), { "aria-label": name });
+    // The field keeps the keyboard, and a phone the one on its screen.
+    made.addEventListener("pointerdown", (event) => event.preventDefault());
+    keys.append(made);
+  }
+
+  // ── its size ────────────────────────────────────────────────
+
+  let [size, settling]: [Size, ReturnType<typeof setTimeout> | undefined] = [opened ?? USUAL, undefined];
+  /** Has the screen be as large as there is room, and the program know it. */
+  function fits(isFirst = false): void {
+    const found = measured(log);
+    if (found) letter = found.letter;
+    const next = found?.size ?? size;
+    const isSame = next.columns === size.columns && next.rows === size.rows;
+    size = next;
+    // A little more than its letters take: a browser counts parts of a point its own way.
+    if (letter.width > 0) lines.style.width = `${(size.columns + 0.5) * letter.width}px`;
+    if (!isSame && screen) {
+      isResized = true;
+      screen.resizes(size);
+    }
+    if ((isSame && !isFirst) || isOver || !found) return;
+    // It may be over by now, which is said where that is heard.
+    void kernel.call("program.session", { program, act: { resize: { session, ...size } } }).catch(() => {});
+  }
+  const sizes = new ResizeObserver(() => {
+    clearTimeout(settling);
+    settling = setTimeout(() => void (isEnded || fits()), SETTLES_MS);
+  });
+
+  // ── what comes ──────────────────────────────────────────────
+
+  let missed = 0;
+  function misses(from: { missed: number }): void {
+    missed += from.missed;
+    from.missed = 0;
+    notes.textContent = `${missed.toLocaleString("en")} bytes were written too fast to show.`;
+  }
+  let nowIs: ReturnType<typeof setTimeout> | undefined;
+  /** What is read from its beginning is first of before. */
+  const isOfBefore = () => {
+    isLive = false;
+    clearTimeout(nowIs);
+  };
+  let anew = false;
+  const output = reading(kernel, "this terminal", "program.output", { program, session }, {
+    item(item) {
+      // What is shown goes as the first of that comes: of a session that is over the home holds none, and says the end alone.
+      if (anew && !("ended" in item)) {
+        early = [];
+        // What the one before has not read yet is never on this one.
+        opens();
+      }
+      anew = false;
+      if ("base64" in item) reads(fromBase64(item.base64));
+      else if ("missed" in item) {
+        misses({ missed: item.missed });
+        reads("breaks");
+      } else {
+        isOver = field.disabled = true;
+        for (const key of keys.children) (key as HTMLButtonElement).disabled = true;
+        notes.textContent = `It ended${item.ended.reason ? `: ${item.ended.reason}` : ""}`;
+        element.classList.add("over");
+        asks.replaceChildren();
+        if (document.activeElement === field || document.activeElement === document.body) leaves();
+        changes();
+        on.over();
+      }
+      if (isLive) return;
+      clearTimeout(nowIs);
+      nowIs = setTimeout(() => void (isLive = true), OF_NOW_MS);
+    },
+    reread() {
+      anew = true;
+      isOfBefore();
+    },
+    over: () => isOver,
+    live(is) {
+      field.disabled = !is;
+    },
+  });
+  function reads(what: Uint8Array | "breaks"): void {
+    if (!screen) early.push(what);
+    else if (what === "breaks") screen.breaks();
+    else screen.write(what);
+  }
+
+  const element = el("div", { class: "terminal-view" }, el("div", { class: "typing" }, field, follow.element), el("div", { class: "acts" }, el("p", { class: "quiet leaves" }, words), keys), asks, notes, output.element, said);
+  /** Puts an empty screen there, once it was read how to keep one. */
+  function opens(): void {
+    if (!piece) return;
+    screen?.end();
+    screen = new piece.Screen(size, { answers, changed: changes });
+  }
+  async function begins(): Promise<void> {
+    notes.textContent = "";
+    try {
+      piece = await import("./screen.ts");
+    } catch {
+      if (!isEnded) notes.replaceChildren("The terminal could not be loaded. ", button("Try again", begins));
+      return;
+    }
+    if (isEnded) return;
+    size = opened ?? measured(log)?.size ?? size;
+    opens();
+    isLive ||= opened !== undefined;
+    for (const what of early.splice(0)) reads(what);
+    fits(!opened);
+    sizes.observe(log);
+  }
+  void begins();
+
+  return {
+    element,
+    log,
+    focus() {
+      element.scrollIntoView({ block: "nearest" });
+      focuses(field, { preventScroll: true });
+    },
+    get isOver() {
+      return isOver;
+    },
+    end() {
+      isEnded = true;
+      output.end();
+      sizes.disconnect();
+      for (const timer of [hearing, settling, nowIs]) clearTimeout(timer);
+      screen?.end();
+    },
+  };
+}

@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A program's terminal: its screen as it keeps it, what a key says to it, and
+// what its person sees, hears and types. The menus are those that programs
+// were seen to write (`menus.ts`).
+//
+//   node --test "app/test/terminal.test.ts"
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { following } from "../src/following.ts";
+import { type Drawing, type Pressed, type Row, Screen } from "../src/screen.ts";
+import { heard, terminal } from "../src/terminal.ts";
+import { ILL, grok, login, opencode } from "./menus.ts";
+import { Page, page } from "./page.ts";
+
+const moment = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+const SIZE = { columns: 80, rows: 24 };
+
+/** A screen that is read as soon as it is written, with what it answers. */
+function screen(size = SIZE) {
+  const answered: string[] = [];
+  const waiting: (() => void)[] = [];
+  const made = new Screen(size, { answers: (text) => void answered.push(text), changed: () => waiting.shift()?.() });
+  const writes = (text: string) => new Promise<void>((resolve) => (waiting.push(resolve), made.write(new TextEncoder().encode(text))));
+  return { made, writes, answered, draws: (isTyped = false) => made.drawing(isTyped) };
+}
+const textOf = ({ pieces }: Row) => pieces.map(({ text }) => text).join("");
+const linesOf = ({ rows }: Drawing) => rows.map(textOf);
+const shown = (drawing: Drawing) => linesOf(drawing).join("\n").trimEnd();
+/** The classes of what says `text` there. */
+const looksOf = ({ rows }: Drawing, text: string) => rows.flatMap(({ pieces }) => pieces).find((piece) => piece.text.includes(text))?.as;
+const pressed = (key: string, held: Partial<Pressed> = {}): Pressed => ({ key, code: "", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false, ...held });
+
+// ── the screen ──────────────────────────────────────────────────
+
+test("each sign-in that is kept stands on the screen as the program draws it", async () => {
+  for (const program of ["claude-code", "openai-codex", "antigravity", "opencode", "grok"]) {
+    const { writes, draws } = screen();
+    await writes(login(program));
+    const lines = linesOf(draws());
+    assert.ok(lines.some((line) => line.trim() !== ""), program);
+    assert.doesNotMatch(lines.join(""), /[\u0000-\u001f\u007f]/, program);
+  }
+  const { writes, draws } = screen();
+  await writes(login("opencode"));
+  const drawn = draws();
+  assert.match(shown(drawn), /^┌ {2}Connect an integration\n│\n◆ {2}Select integration\n│ {2}Search: {2}\n│\n│ {2}Popular\n│ {2}● OpenCode\n│ {2}○ Google AI Ultra plan\n/);
+  assert.equal(looksOf(drawn, "●")?.split(" ")[0], "green");
+  assert.equal(looksOf(drawn, "Google AI"), "muted");
+});
+
+test("a menu is moved through: what is marked is another row, and the screen has one menu and not two", async () => {
+  const { made, writes, draws } = screen();
+  const typed = grok({ writes });
+  await moment(20);
+  const before = draws();
+  assert.match(shown(before), /^Choose a sign-in method\n▶ Sign in with Grok Build\n {2}Sign in with Grok\n\nSelect ↑\/↓ \| Continue Enter \| Cancel Esc$/);
+  typed(made.key(pressed("ArrowDown"), false) ?? "");
+  await moment(20);
+  const after = draws();
+  assert.match(shown(after), /^Choose a sign-in method\n {2}Sign in with Grok Build\n▶ Sign in with Grok\n/);
+  assert.equal(heard(before.rows, after.rows), "▶ Sign in with Grok");
+  typed(made.key(pressed("Enter"), false) ?? "");
+  await moment(20);
+  const then = draws();
+  assert.match(shown(then), /^✓ Sign in with Grok\nOpen this URL in a browser to sign in:\n\n {2}https:\/\/cursor\.com\//);
+  // A line that is written on past the edge is one line.
+  const at = then.rows.findIndex((row) => textOf(row).includes("https://"));
+  assert.deepEqual(then.rows.slice(at, at + 5).map(({ joins }) => joins), [false, true, true, true, false]);
+  assert.match(heard([], then.rows), /\nhttps:\/\/cursor\.com\/api\/auth\/login\?\S+&force_authkit=1\n/);
+  assert.match(then.rows.slice(at, at + 4).map(textOf).join(""), /^ {2}https:\/\/cursor\.com\/api\/auth\/login\?\S+&force_authkit=1$/);
+});
+
+test("of a longer menu the row that stands out now is read out, and not the one that did", async () => {
+  const { writes, draws } = screen();
+  const typed = opencode({ writes });
+  await moment(20);
+  let before = draws().rows;
+  for (const name of ["Google AI Ultra plan", "OpenAI", "Anthropic"]) {
+    typed("\u001b[B");
+    await moment(20);
+    const after = draws().rows;
+    assert.equal(heard(before, after), `│ ● ${name}`);
+    before = after;
+  }
+});
+
+test("a program is told where its cursor is and how large its screen is, and nothing else, whatever it asks", async () => {
+  const { writes, answered, draws } = screen({ columns: 40, rows: 10 });
+  await writes(`ab\u001b[6n\u001b[?6n\u001b[18t`);
+  assert.deepEqual(answered.splice(0), ["\u001b[1;3R", "\u001b[?1;3R", "\u001b[8;10;40t"]);
+  await writes(ILL);
+  assert.deepEqual(answered, []);
+  const drawn = draws();
+  // What it writes for a page is letters, what it hides is no text, and nothing turns the letters around it.
+  assert.match(linesOf(drawn).join(""), /<img src=x onerror=alert\(1\)><script>alert\(1\)<\/script><a href="https:\/\/evil\.example">a<\/a>/);
+  assert.match(shown(drawn), /\nsafe exe\.gnp {8}end$/);
+  assert.equal(looksOf(drawn, "Press here"), "", "a link is words, and looks like no link");
+});
+
+test("what left the screen is given once, and is gone once it is past keeping", async () => {
+  const { made, writes, draws } = screen({ columns: 20, rows: 5 });
+  await writes(Array.from({ length: 10 }, (_, nth) => `line ${nth}\r\n`).join(""));
+  const first = draws();
+  assert.deepEqual([first.isAnew, first.kept, first.past.map(textOf), linesOf(first)], [true, 6, [0, 1, 2, 3, 4, 5].map((nth) => `line ${nth}`), ["line 6", "line 7", "line 8", "line 9", ""]]);
+  await writes("line 10\r\nline 11\r\n");
+  const next = draws();
+  assert.deepEqual([next.isAnew, next.kept, next.past.map(textOf)], [false, 8, ["line 6", "line 7"]]);
+  assert.deepEqual(draws().past, []);
+  await writes("x\r\n".repeat(5_000));
+  const much = draws();
+  assert.deepEqual([much.isAnew, much.kept, much.past.length], [true, 2_000, 2_000]);
+  await writes("y\r\n");
+  const last = draws();
+  assert.deepEqual([last.isAnew, last.kept, last.past.map(textOf)], [false, 2_000, ["x"]]);
+  // A screen of its own, as an editor has, has nothing over it, and what was there is there again once that is left.
+  await writes("\u001b[?1049h\u001b[H\u001b[2Jeditor");
+  const other = draws();
+  assert.deepEqual([other.isAnew, other.kept, linesOf(other)[0]], [true, 0, "editor"]);
+  await writes("\u001b[?1049l");
+  assert.deepEqual([draws().kept, draws().isAnew], [2_000, false]);
+  made.resizes({ columns: 30, rows: 8 });
+  assert.deepEqual([draws().isAnew, made.size], [true, { columns: 30, rows: 8 }]);
+});
+
+test("a colour is one of few that can be read here, and letters in no colour but the ground's are in the ink", async () => {
+  const { writes, draws } = screen();
+  await writes([
+    "\u001b[31mred\u001b[0m \u001b[92mgreen\u001b[0m \u001b[38;5;214morange\u001b[0m \u001b[38;2;215;119;87mclay\u001b[0m \u001b[38;2;90;90;250mblue\u001b[0m",
+    "\u001b[30mblack\u001b[0m \u001b[97mwhite\u001b[0m \u001b[38;5;244mgrey\u001b[0m \u001b[2mdim\u001b[0m \u001b[38;2;13;13;13mnight\u001b[0m",
+    "\u001b[44mon blue\u001b[0m \u001b[40mon black\u001b[0m \u001b[48;2;30;30;30mon night\u001b[0m \u001b[7mturned\u001b[0m \u001b[1;4;9;3mall\u001b[0m",
+  ].join("\r\n"));
+  const drawn = draws();
+  const looks = (...words: string[]) => Object.fromEntries(words.map((word) => [word, looksOf(drawn, word)]));
+  assert.deepEqual(looks("red", "green", "orange", "clay", "blue"), { red: "red", green: "green", orange: "yellow", clay: "red", blue: "blue" });
+  assert.deepEqual(looks("grey", "dim"), { grey: "muted", dim: "muted" });
+  assert.ok(textOf(drawn.rows[1] as Row).startsWith("black white ") && textOf(drawn.rows[1] as Row).endsWith(" night"));
+  assert.deepEqual(looks("black", "white", "night"), { black: "", white: "", night: "" });
+  assert.deepEqual(looks("on blue", "turned", "all"), { "on blue": "marked", turned: "turned", all: "bold italic underline struck" });
+  assert.deepEqual(looks("on black", "on night"), { "on black": "", "on night": "" });
+});
+
+test("a letter that another face may draw is held to its place, and one that is two wide to two", async () => {
+  const { writes, draws } = screen();
+  await writes("│ ❯ 你好 ok é");
+  assert.deepEqual(draws().rows[0]?.pieces, [{ text: "│ ", as: "" }, { text: "❯", as: "narrow" }, { text: " ", as: "" }, { text: "你", as: "wide" }, { text: "好", as: "wide" }, { text: " ok é", as: "" }]);
+});
+
+test("a flood and a screen that is cleared a thousand times leave the last of it", async () => {
+  const { made, writes, draws } = screen();
+  await writes(Array.from({ length: 1_000 }, (_, nth) => `\u001b[2J\u001b[Htime ${nth}`).join(""));
+  assert.deepEqual([shown(draws()), draws().kept], ["time 999", 0]);
+  // Nobody reads all that comes at once: what is past keeping up with is the first of it, which is counted, and the last is there.
+  const piece = (text: string) => new TextEncoder().encode(text);
+  made.write(piece("\u001b[31"));
+  for (let nth = 0; nth < 300; nth++) made.write(piece("flood\r\n".repeat(4_000)));
+  made.write(piece("last"));
+  assert.ok(made.missed > 0 && made.missed < 300 * 28_000, `${made.missed}`);
+  await moment(1_500);
+  const left = draws();
+  assert.match(shown(left), /flood\nflood\nlast$/);
+  assert.equal(looksOf(left, "last"), "", "what the program was in the midst of saying is over");
+  made.end();
+  made.write(piece("after its end"));
+});
+
+// ── the keys ────────────────────────────────────────────────────
+
+test("a key says to the program what a terminal says for it", async () => {
+  const { made, writes } = screen();
+  const says = (key: string, held?: Partial<Pressed>, isMac = false) => made.key(pressed(key, held), isMac);
+  assert.deepEqual(["ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft", "Home", "End"].map((key) => says(key)), ["\u001b[A", "\u001b[B", "\u001b[C", "\u001b[D", "\u001b[H", "\u001b[F"]);
+  assert.deepEqual(["Enter", "Escape", "Tab", "Backspace", "Delete", "PageUp", "F1", "F5", "F12"].map((key) => says(key)), ["\r", "\u001b", "\t", "\u007f", "\u001b[3~", "\u001b[5~", "\u001bOP", "\u001b[15~", "\u001b[24~"]);
+  assert.deepEqual([says("Tab", { shiftKey: true }), says("ArrowLeft", { ctrlKey: true }), says("ArrowUp", { shiftKey: true }), says("Enter", { altKey: true })], ["\u001b[Z", "\u001b[1;5D", "\u001b[1;2A", "\u001b\r"]);
+  assert.deepEqual([says("c", { ctrlKey: true }), says("D", { ctrlKey: true }), says("[", { ctrlKey: true }), says(" ", { ctrlKey: true })], ["\u0003", "\u0004", "\u001b", "\0"]);
+  // By its place where the keyboard writes other letters.
+  assert.equal(says("с", { ctrlKey: true, code: "KeyC" }), "\u0003");
+  // A letter is written into the field, by whatever way its person has. What pastes, and what is the system's, is none of the program's.
+  for (const [key, held] of [["a", {}], ["ä", {}], ["v", { ctrlKey: true }], ["V", { ctrlKey: true, shiftKey: true }], ["C", { ctrlKey: true, shiftKey: true }], ["v", { metaKey: true }], ["Tab", { ctrlKey: true }], ["Shift", { shiftKey: true }], ["Dead", {}], ["@", { ctrlKey: true, altKey: true, getModifierState: () => true }]] as const) assert.equal(says(key, held), undefined, key);
+  assert.deepEqual([says("b", { altKey: true }), says("b", { altKey: true }, true)], ["\u001bb", undefined]);
+  // A program may ask for its arrows in another way, and to be told of what is pasted.
+  assert.equal(made.pasted("x"), "x");
+  await writes("\u001b[?1h\u001b[?2004h");
+  assert.deepEqual([says("ArrowUp"), made.pasted("x")], ["\u001bOA", "\u001b[200~x\u001b[201~"]);
+});
+
+// ── its end, and what is over it ────────────────────────────────
+
+test("whoever scrolls up in a log is left where they read, and follows its end again once they are back, however much was written meanwhile", (t) => {
+  let now = 1_000;
+  t.mock.method(performance, "now", () => now);
+  page();
+  const log = new Page("pre");
+  const follow = following(log as unknown as HTMLElement);
+  const back = (follow.element as unknown as Page).classed("to-end")[0] as Page;
+  // Each line is as high as twenty, and a browser goes no further than the end.
+  let [high, top] = [5_000, 0];
+  log.clientHeight = 300;
+  Object.defineProperty(log, "scrollHeight", { get: () => high });
+  Object.defineProperty(log, "scrollTop", { get: () => top, set: (to: number) => (top = Math.min(to, high - 300)) });
+  const writes = (lines = 1) => {
+    high += 20 * lines;
+    follow.grows();
+  };
+  const scrolls = (to: number) => ((log.scrollTop = to), log.dispatch("scroll"));
+  /** Whether it follows: what is written next is in sight then. */
+  const follows = () => {
+    writes();
+    writes();
+    return top >= high - 300;
+  };
+  assert.deepEqual([follows(), back.hidden], [true, true]);
+
+  // One step up, and it stays: what is pressed stands there, and says so once more has come.
+  scrolls(top - 1);
+  assert.deepEqual([back.hidden, back.textContent], [false, "To the end"]);
+  const read = top;
+  writes(10);
+  assert.deepEqual([top, follows(), back.textContent], [read, false, "There is more. To the end"]);
+  back.click();
+  assert.deepEqual([back.hidden, document.activeElement, follows()], [true, log, true]);
+
+  // By End it is there at once. A wheel, a key and a drag go where the end was as they began, and it has moved on by then.
+  const goes = (begins: () => void) => {
+    const end = high - 300;
+    begins();
+    for (const part of [0.5, 1]) {
+      now += 60;
+      writes(10);
+      scrolls(read - 2_000 + (end - read + 2_000) * part);
+    }
+  };
+  for (const [how, begins] of [
+    ["End", () => log.dispatch("keydown", { key: "End" })],
+    ["a wheel", () => log.dispatch("wheel", { deltaY: 100 })],
+    ["a key", () => log.dispatch("keydown", { key: "PageDown" })],
+    ["a drag", () => log.dispatch("pointerdown")],
+  ] as const) {
+    for (const [type, up] of [["wheel", { deltaY: -100 }], ["keydown", { key: "Home" }]] as const) {
+      // What goes up has its way before anything of it is seen.
+      log.dispatch(type, up);
+      assert.equal(follows(), false, type);
+      scrolls(read - 2_000);
+      now += 5_000;
+      writes(50);
+      if (how === "End") begins();
+      else goes(begins);
+      assert.deepEqual([follows(), back.hidden], [true, true], how);
+    }
+  }
+
+  // A bar that is held at the end puts it back to one that was, and is there still. Drawn up from there, it leaves.
+  log.dispatch("pointerdown");
+  const held = top;
+  writes(3);
+  writes(3);
+  scrolls(held + 20);
+  assert.equal(follows(), true);
+  scrolls(held - 10);
+  assert.equal(follows(), false);
+  back.click();
+
+  // A wheel with Control held is the zoom, and scrolls nothing.
+  log.dispatch("wheel", { deltaY: -100, ctrlKey: true });
+  assert.deepEqual([follows(), back.hidden], [true, true]);
+  // One that stops short of it does not follow.
+  scrolls(top - 1_000);
+  log.dispatch("wheel", { deltaY: 100 });
+  scrolls(top + 300);
+  assert.equal(follows(), false);
+});
+
+// ── what its person has before them ─────────────────────────────
+
+/** A terminal on a page, with a program in the place of its home. */
+async function terminalOf(isNew = true, answers: (typed: string) => Promise<unknown> = async () => ({})) {
+  page();
+  const typed: string[] = [];
+  const asked: object[] = [];
+  let on: any;
+  let overs = 0;
+  const kernel = {
+    follow: (_: string, __: object, hears: object) => ((on = hears), () => {}),
+    call: async (_: string, { act }: { act: object }) => void asked.push(act),
+  };
+  const made = terminal(kernel as never, { program: "claude", session: "s1", ...(isNew && { opened: SIZE }) }, {
+    act: async (act) => {
+      if (!("write" in act)) return undefined;
+      const text = Buffer.from(act.write.base64, "base64").toString();
+      typed.push(text);
+      return answers(text);
+    },
+    over: () => void overs++,
+  });
+  const element = made.element as unknown as Page;
+  document.body.append(made.element);
+  const field = element.tagged("textarea")[0] as Page;
+  // It is read once the screen was fetched.
+  await moment(150);
+  const writes = (text: string) => on.item({ base64: Buffer.from(text).toString("base64") }, "1");
+  const key = (key: string, more: object = {}) => {
+    let isTaken = false;
+    field.dispatch("keydown", { ...pressed(key), ...more, preventDefault: () => (isTaken = true) });
+    return isTaken;
+  };
+  return { made, element, field, typed, asked, writes, key, log: element.classed("screen")[0] as Page, stream: () => on, overs: () => overs };
+}
+
+test("what is pressed goes to the program as it is pressed, Tab and Escape too, and there is one way out that is said", async () => {
+  const { field, typed, key, log, element, made } = await terminalOf();
+  made.focus();
+  assert.equal(document.activeElement as unknown, field);
+  for (const one of ["ArrowDown", "Tab", "Escape", "Enter"]) assert.equal(key(one), true, one);
+  field.types("a");
+  field.types("ß");
+  await moment(400);
+  assert.equal(typed.join(""), "\u001b[B\t\u001b\raß");
+  assert.ok(typed.length < 6, "what is typed while one goes is sent together");
+  assert.equal(field.described, "Your keys go to claude. Press Ctrl+M to leave it.");
+  assert.ok(element.textContent.includes("Press Ctrl+M to leave it."));
+  assert.equal(key("m", { ctrlKey: true }), true);
+  assert.equal(document.activeElement as unknown, log);
+  // A letter that is deleted from a field that holds none is known by what stands there.
+  field.deletes();
+  await moment(100);
+  assert.equal(typed.at(-1), "\u007f");
+  made.end();
+});
+
+test("a row of keys does the same without a keyboard", async () => {
+  const { element, typed, made } = await terminalOf();
+  const row = (element.classed("keys")[0] as Page).tagged("button");
+  assert.deepEqual(row.map((button) => [button.textContent, button.says]), [["↑", "Up"], ["↓", "Down"], ["Enter", "Enter"], ["Esc", "Escape"]]);
+  for (const button of row) button.click();
+  await moment(300);
+  assert.equal(typed.join(""), "\u001b[A\u001b[B\r\u001b");
+  made.end();
+});
+
+test("one line that is pasted goes as it is, and more than one only once its person says so", async () => {
+  const { element, field, typed, made, writes } = await terminalOf();
+  const pastes = (text: string) => field.dispatch("paste", { clipboardData: { getData: () => text } });
+  pastes("code-123\n");
+  await moment(100);
+  assert.deepEqual(typed.splice(0), ["code-123"], "the end of its line is pressed and not pasted");
+  pastes("one\r\ntwo\u001b[201~\nthree\n");
+  assert.ok(element.textContent.includes("Paste these 3 lines? claude may act on each as it comes.one\ntwo[201~\nthree"));
+  element.button("Don’t paste").click();
+  await moment(100);
+  assert.deepEqual([typed, (element.classed("pasting")[0] as Page).children], [[], []]);
+  writes("\u001b[?2004h");
+  await moment(50);
+  pastes("one\ntwo");
+  element.button("Paste 2 lines").click();
+  await moment(100);
+  assert.deepEqual(typed, ["\u001b[200~one\rtwo\u001b[201~"]);
+  assert.equal(document.activeElement as unknown, field);
+  // However lines come into the field, they are asked about.
+  field.types("a\nb");
+  assert.ok(element.button("Paste 2 lines"));
+  made.end();
+});
+
+test("its home is called no oftener than it takes, however fast somebody types, and what is typed after something that was lost is not sent", async () => {
+  let isLost = false;
+  const { key, typed, made } = await terminalOf(true, async () => (isLost ? undefined : {}));
+  for (let nth = 0; nth < 60; nth++) {
+    key("ArrowDown");
+    await moment(10);
+  }
+  await moment(200);
+  assert.ok(typed.length >= 3 && typed.length <= 25, `${typed.length} calls`);
+  await moment(600);
+  assert.equal(typed.join(""), "\u001b[B".repeat(60));
+  typed.length = 0;
+  isLost = true;
+  for (const one of ["Enter", "Tab"]) key(one);
+  await moment(1_200);
+  assert.deepEqual(typed, ["\r"]);
+  made.end();
+});
+
+test("a program that was running is shown with what it wrote before, and only what it asks from now on is answered, by whoever types to it", async () => {
+  const { writes, typed, field, made, asked } = await terminalOf(false);
+  writes("of before \u001b[6n");
+  await moment(450);
+  assert.deepEqual(typed, []);
+  writes("of now \u001b[6n");
+  await moment(150);
+  assert.deepEqual(typed, [], "nobody typed to it here");
+  field.dispatch("focus");
+  writes("\u001b[6n");
+  await moment(150);
+  assert.deepEqual(typed, ["\u001b[1;18R"]);
+  // No room is laid out here, so there is no size to tell of.
+  assert.deepEqual(asked, []);
+  made.end();
+});
+
+test("what changed on the screen is read out once it is still, and what its person types is not", async () => {
+  const { element, writes, field, made } = await terminalOf();
+  const said = element.classed("unseen")[0] as Page;
+  assert.equal(said.getAttribute("role"), "status");
+  const typed = grok({ writes });
+  await moment(450);
+  assert.equal(said.textContent, "Choose a sign-in method\n▶ Sign in with Grok Build\nSign in with Grok\nSelect ↑/↓ | Continue Enter | Cancel Esc");
+  typed("\u001b[B");
+  await moment(450);
+  assert.equal(said.textContent, "▶ Sign in with Grok");
+  writes("\u001b[2J\u001b[HCode: ");
+  await moment(450);
+  assert.equal(said.textContent, "Code:");
+  field.types("x");
+  writes("x");
+  await moment(450);
+  assert.equal(said.textContent, "Code:");
+  made.end();
+});
+
+test("a row is drawn once it is another, however many pieces a program writes, and the last of them are kept", async (t) => {
+  const { log, writes, made } = await terminalOf();
+  const rows = () => (log.classed("lines")[0] as Page).children.map((part) => (part as Page).children as Page[]) as [Page[], Page[]];
+  let drawn = 0;
+  const { replaceChildren } = Page.prototype;
+  t.mock.method(Page.prototype, "replaceChildren", function (this: Page, ...children: (Page | string)[]) {
+    if (this.parentElement === undefined || log.contains(this)) drawn++;
+    return replaceChildren.apply(this, children);
+  });
+  for (let nth = 0; nth < 1_000; nth++) writes(`${nth}\r\n`);
+  await moment(300);
+  assert.equal(log.textContent.trimEnd(), Array.from({ length: 1_000 }, (_, nth) => `${nth}`).join("\n"));
+  const [past, now] = rows();
+  assert.deepEqual([past.length, now.length], [1_001 - 24, 24]);
+  const stood = [past[0], past.at(-1), now[0]];
+  drawn = 0;
+  writes("z");
+  await moment(100);
+  assert.deepEqual([rows()[0][0] === stood[0], rows()[0].at(-1) === stood[1], rows()[1][0] === stood[2]], [true, true, true]);
+  assert.ok(drawn <= 2, `${drawn} rows`);
+  for (let nth = 0; nth < 30; nth++) writes("y\r\n".repeat(200));
+  await moment(400);
+  assert.equal(rows()[0].length, 2_000);
+  assert.ok(log.textContent.startsWith("y\ny\n"), "no row stands over the first that is kept");
+  made.end();
+});
+
+test("a terminal that ended says so beneath its screen, which stays, and takes nothing any more", async () => {
+  const { element, log, field, writes, typed, key, stream, overs, made } = await terminalOf();
+  made.focus();
+  writes("done\r\n[It ended: all is well]");
+  stream().item({ ended: { reason: "It ended with status 1." } }, "2");
+  await moment(100);
+  assert.match(log.textContent, /^done\n\[It ended: all is well\]/);
+  assert.ok(element.textContent.includes("It ended: It ended with status 1."));
+  assert.deepEqual([made.isOver, overs(), field.disabled, document.activeElement as unknown], [true, 1, true, log]);
+  key("Enter");
+  await moment(50);
+  assert.deepEqual(typed, []);
+  for (const button of (element.classed("keys")[0] as Page).tagged("button")) assert.equal(button.disabled, true);
+  made.end();
+});

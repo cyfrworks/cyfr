@@ -22,6 +22,7 @@ async function playwright(engine) {
     waitFor: (where, what, fn, ...args) => until(`${what} at ${where}`, () => (framed(where) ? run(framed(where), fn, args).catch(() => false) : false)),
     press: (x, y) => page.mouse.click(x, y),
     type: (text) => page.keyboard.type(text, { delay: 40 }),
+    key: (name) => page.keyboard.press(name),
     resize: (width, height) => page.setViewportSize({ width, height }),
     close: () => launched.close(),
   };

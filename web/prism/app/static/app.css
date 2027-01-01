@@ -1061,11 +1061,52 @@ select + .filled { margin-block-start: var(--space-2); }
 .manage .form-panel { inset-block-start: calc(100% + 2px); inset-inline-end: var(--space-2); width: min(20rem, 100% - 2 * var(--space-2)); margin: 0; }
 .source, .log { width: 100%; font: 13px/1.5 var(--font-mono); }
 .log { max-height: 24rem; }
-/* Each block of a long log is laid out by itself, and the others stay as they are. */
-.log > span { display: block; }
 /* What takes a reader back to the end of it stands over its lower edge, as long as they are not there. */
-.written { position: relative; }
+.following { position: relative; min-width: 0; }
 .to-end { position: absolute; inset-block-end: var(--space-4); inset-inline-end: var(--space-4); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
+/* A program's terminal. Its screen is as large as there is room, and every letter has the one width: a line that the
+ * program wrote past the edge is one line here too, broken where its screen breaks it. What a program colours is drawn
+ * in the page's own inks, which can be read on this ground in either light. */
+.terminal-view { display: grid; gap: var(--space-2); min-width: 0; }
+.typing { position: relative; min-width: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-canvas); }
+.typing:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.terminal-view.over .typing { background: var(--surface-inset); }
+.screen { position: relative; height: clamp(14rem, 60dvh, 34rem); margin: 0; padding: 0; overflow: hidden auto; scrollbar-gutter: stable; border-radius: 0; background: none; color: var(--ink-primary); font: 13px/1.4 var(--font-mono); font-variant-ligatures: none; }
+.screen:focus { outline: none; }
+.screen .lines { white-space: break-spaces; word-break: break-all; line-break: anywhere; direction: ltr; unicode-bidi: bidi-override; }
+/* The last row is there when it is empty, too. */
+.screen .lines > :last-child::after { content: "\200b"; }
+.screen .probe { position: absolute; visibility: hidden; white-space: pre; }
+.screen :is(.narrow, .wide) { display: inline-flex; justify-content: center; max-width: none; height: 1.4em; overflow: visible; white-space: nowrap; vertical-align: bottom; }
+.screen .narrow { width: 1ch; }
+.screen .wide { width: 2ch; }
+.screen .muted { color: var(--ink-muted); }
+.screen .red { color: var(--status-bad); }
+.screen .yellow { color: var(--status-warn); }
+.screen .green { color: var(--status-good); }
+.screen :is(.cyan, .blue) { color: var(--status-info); }
+.screen .magenta { color: var(--wait-accent); }
+.screen .bold { font-weight: 700; }
+.screen .italic { font-style: italic; }
+.screen .underline { text-decoration: underline; }
+.screen .struck { text-decoration: line-through; }
+.screen .underline.struck { text-decoration: underline line-through; }
+.screen .marked { background: var(--surface-overlay); }
+.screen .turned { background: var(--ink-primary); color: var(--surface-canvas); }
+.screen .caret { box-shadow: inset 0 0 0 1px var(--ink-muted); }
+.typing:has(.types:focus) .caret { box-shadow: none; background: var(--ink-primary); color: var(--surface-canvas); }
+/* The field that is typed into lies where the next letter goes: a way of writing opens its window there. A phone enlarges the page for letters any smaller. */
+.types { position: absolute; z-index: 1; width: 1ch; height: 1.4em; min-height: 0; margin: var(--space-2) var(--space-3); padding: 0; overflow: hidden; resize: none; border: 0; outline: none; opacity: 0; font: 16px/1 var(--font-mono); pointer-events: none; }
+.terminal-view > .acts { justify-content: space-between; }
+.leaves { margin: 0; }
+/* The keys stand there for whoever may have none at hand. */
+.keys { display: none; }
+@media (any-pointer: coarse) { .keys { display: flex; } }
+@media (hover: none) and (pointer: coarse) { .leaves { display: none; } }
+.pasting:empty, .terminal-view > p:empty { display: none; }
+.pasting { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-inset); }
+.pasting > * { margin: 0; }
+.pasting pre { max-height: 12rem; background: var(--surface-canvas); }
 .markdown { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; }
 .markdown > * + * { margin-block-start: var(--space-3); }
 /* A page's head stands over what is brought into view. */
