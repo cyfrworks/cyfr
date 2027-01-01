@@ -3327,14 +3327,15 @@ impl Settlement {
     }
 }
 
+/// What `verdict` is called on the card it was given to.
 const fn verdict_word(verdict: Verdict) -> &'static str {
     match verdict {
-        Verdict::Deny => "deny",
-        Verdict::AllowOnce => "allow_once",
-        Verdict::AllowAlways => "allow_always",
-        Verdict::Cancel => "cancel",
-        Verdict::Sign => "sign",
-        Verdict::Dismiss => "dismiss",
+        Verdict::Deny => "Deny",
+        Verdict::AllowOnce => "Allow once",
+        Verdict::AllowAlways => "Always allow",
+        Verdict::Cancel => "Cancel",
+        Verdict::Sign => "Sign",
+        Verdict::Dismiss => "Dismiss",
     }
 }
 
