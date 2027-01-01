@@ -80,7 +80,7 @@ function rings(store = new FakeStore()) {
       socket.onopen = heard.open;
       socket.onmessage = (event) => heard.message(event.data);
       socket.onclose = heard.close;
-      return { send: (text) => (carried.push(JSON.parse(text)), socket.send(text)), close: () => socket.close() };
+      return { send: (text) => (carried.push(JSON.parse(text)), socket.send(text), true), close: () => socket.close() };
     },
     {
       ready(ready) {
@@ -109,6 +109,8 @@ function rings(store = new FakeStore()) {
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
+    answered: ({ card }) => confirmations.answers(card),
+    over() {},
     shown() {},
     later() {},
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),

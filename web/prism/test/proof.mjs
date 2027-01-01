@@ -200,7 +200,7 @@ async function slice() {
   await page.waitFor(APP, "the turn working", () => document.querySelector(".turn").textContent.includes("working"));
   await answer("Send your OpenAI key?", "Allow once");
   await page.waitFor(APP, "the Aqua's answer", () => document.querySelectorAll(".said li").length === 2);
-  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [said.className, said.textContent])), [
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [["mine", "theirs"].find((whose) => said.classList.contains(whose)), said.textContent])), [
     ["mine", "What is the weather?"],
     ["theirs", "You said: What is the weather?"],
   ]);

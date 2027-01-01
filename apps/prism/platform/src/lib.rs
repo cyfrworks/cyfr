@@ -94,7 +94,15 @@ fn take(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub use system::front;
+pub use system::{ends_with_this, front};
+
+/// Has the process `number`, which this program started, end once this one is
+/// gone. Here it does by itself: its input is a pipe from this program, and
+/// ends with it.
+#[cfg(not(windows))]
+pub fn ends_with_this(_number: u32) -> io::Result<()> {
+    Ok(())
+}
 
 /// Puts plain text on the clipboard. On Linux that is the window toolkit's,
 /// which the program has.

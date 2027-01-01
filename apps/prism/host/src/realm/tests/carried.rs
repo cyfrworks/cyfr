@@ -1096,14 +1096,7 @@ fn nothing_is_kept_for_whoever_signs_in_next() {
             app.signs_it();
         }
         // The home puts this device out, and has it back.
-        let socket = app.homes.homes[0].socket(Line::Device);
-        let why = Closed {
-            code: Close::StandingEnded.code(),
-            reason: String::new(),
-        };
-        let now = app.now();
-        let acts = app.homes.closed(&origin("alice"), socket, Some(&why), now);
-        app.done(acts);
+        app.is_put_out_by("alice");
         let alices = &app.homes.homes[0];
         assert_eq!(alices.home, origin("alice"));
         assert!(alices.owed.is_empty() && alices.errands.is_empty() && alices.due.is_none());

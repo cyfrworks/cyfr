@@ -5,11 +5,12 @@
 // what it shows as its home changes.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { checkedCall } from "../../test/checked-calls.ts";
 import { type TestContext, test } from "node:test";
 import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
-import { type Home, portTransport } from "../src/bridge.ts";
+import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { threadView } from "../src/thread-view.ts";
@@ -19,7 +20,7 @@ import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, given, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { type Page, comesToFront, happens, page, settle } from "./page.ts";
+import { type Page, comesToFront, happens, page, settle, painted } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -45,7 +46,11 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     },
   };
   const tells = (data: Json) => port.onmessage?.({ data } as MessageEvent);
-  const says = (msg: Json) => tells({ epoch, msg });
+  /** The screen is drawn with what the home says. */
+  const says = (msg: Json) => {
+    tells({ epoch, msg });
+    painted();
+  };
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
     tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
@@ -470,7 +475,7 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
   // That the lists changed is heard of first. The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["tiles.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["thread.events", { thread: THREAD }], ["tiles.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
@@ -3289,4 +3294,12 @@ test("an unread thread makes no claim about history, and a newly created thread 
   await turns();
   assert.equal(empty()?.hidden, true);
   assert.match(body.classed("said")[0]?.textContent ?? "", /Hello/);
+});
+
+test("a browser is offered for every home but one that only its private link leads to", () => {
+  const { names } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/link.json", import.meta.url), "utf8")) as { names: { address: string }[] };
+  assert.ok(names.length > 0);
+  for (const { address } of names) assert.equal(isBrowsed(address), false, address);
+  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-xeypbemm44chehc5.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
+  assert.equal(isBrowsed(""), false, "before the host has said it");
 });
