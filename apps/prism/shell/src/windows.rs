@@ -99,6 +99,13 @@ pub(crate) fn starts_unasked() {
     *held(&KEYBOARD) = Keyboard::Elsewhere;
 }
 
+/// The host is told first of all whether its person is here as the program
+/// starts. No window of its own has said so yet.
+pub(crate) fn starts(app: &AppHandle) {
+    let is_here = *held(&KEYBOARD) != Keyboard::Elsewhere;
+    attends(app, is_here);
+}
+
 /// Its person presses their way here from another program: on a notice, or back
 /// from a page that the app sent them to. They count as being here before a
 /// window says that it has the keyboard, so that what the host shows them next
@@ -169,6 +176,7 @@ fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
             *keyboard = Keyboard::Ours;
         }
     }
+    attends(app, true);
     let is_kept = !shell.quits();
     if is_kept && let Some(asking) = app.get_webview_window(SYSTEM) {
         #[cfg(target_os = "linux")]
@@ -254,7 +262,9 @@ fn stays(app: &AppHandle, label: &'static str) {
 }
 
 /// The host is told whether its person is at a window of CYFR's: of what they
-/// have before them it gives no notice. The wall's tries have windows and no host.
+/// have before them it gives no notice, and it counts for how often it called
+/// them. So it is told wherever the keyboard comes to be CYFR's, or is so no
+/// more. The wall's tries have windows and no host.
 fn attends(app: &AppHandle, is: bool) {
     if let Some(shell) = app.try_state::<Shell>() {
         shell.with(|homes, _| {

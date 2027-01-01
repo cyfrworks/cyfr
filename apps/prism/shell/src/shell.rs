@@ -244,6 +244,7 @@ impl Shell {
 
     pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
         windows::clear(&self.app);
+        windows::starts(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
