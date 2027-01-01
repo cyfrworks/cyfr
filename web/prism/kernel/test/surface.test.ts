@@ -509,8 +509,12 @@ test("what is typed of a CYFR stays while the page becomes another one, until th
     return (before = shows({ t: "page", page: { page: "homes", homes, ...(adding ? { adding } : {}) } }, null));
   };
   const address = () => form().querySelectorAll("input")[0] as unknown as FakeElement & { value: string };
+  const types = (words: string) => {
+    address().value = words;
+    address().dispatch("input");
+  };
   lists([first, second]);
-  address().value = "carol.example/invite#K7";
+  types("carol.example/invite#K7");
   const token = lists([first, { ...second, state: "lost" }]);
   says({ t: "say", token, refusal });
   assert.equal(address().value, "carol.example/invite#K7");
@@ -531,7 +535,7 @@ test("what is typed of a CYFR stays while the page becomes another one, until th
   lists([first, second, third]);
   assert.equal(address().value, "");
   // And nothing of it is there for the next who opens the list.
-  address().value = "dave.example";
+  types("dave.example");
   says({ t: "close", token: before, why: "answered" });
   lists([first, second, third]);
   assert.equal(address().value, "");
@@ -1279,5 +1283,82 @@ test("whatever a host says in any exchange of the vectors is shown, and nothing 
         assert.equal(form().open || card.open, stands, `${why}: ${JSON.stringify(tell).slice(0, 80)}`);
       }
     }
+  }
+});
+
+/** The list of a person's CYFRs, which the host tells anew (`refreshes`) as the cards that wait at the first are more. */
+function listing() {
+  const made = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
+  let token = made.shows({ t: "page", page }, null);
+  let waiting = 2;
+  const refreshes = () => {
+    made.says({ t: "close", token, why: "replaced" });
+    waiting++;
+    token = made.shows({ t: "page", page: { ...page, homes: page.homes.map((row, nth) => (nth === 0 ? { ...row, waiting } : row)) } }, null);
+  };
+  const link = () => made.form().querySelectorAll("input")[0] as FakeElement;
+  const types = (words: string) => {
+    link().focus();
+    link().value = words;
+    link().dispatch("input");
+    made.looks();
+  };
+  const presses = async (label: string) => {
+    made.button(label).click();
+    await settle();
+  };
+  return { ...made, link, types, refreshes, presses, now: () => token };
+}
+
+test("the list that is told anew goes on with the link its person is at: what stands in the field, the keyboard, and that it goes unsaid", () => {
+  const { document, link, types, refreshes, looks, says, form, answered, now } = listing();
+  types("https://mine.example");
+  link().setSelectionRange(8, 12);
+  const before = link();
+  refreshes();
+  assert.ok(link() !== before);
+  assert.deepEqual([link().value, document.activeElement === link(), link().selectionStart, link().selectionEnd], ["https://mine.example", true, 8, 12]);
+  // The host is told for this page too that something is typed in it, and whoever closes the window is asked once more.
+  looks();
+  assert.deepEqual(answered.at(-1), { t: "typed", token: now(), is: true });
+  says({ t: "leaves", token: now() });
+  assert.match(form().textContent, /Close this window again to throw away what you typed\./);
+  // What they took out of it stays out, however often it is told.
+  types("");
+  refreshes();
+  refreshes();
+  assert.equal(link().value, "");
+  // Who is not at the field is not put there.
+  link().blur();
+  refreshes();
+  assert.ok(document.activeElement !== link());
+  // Nor is whoever comes from a page whose field has the keyboard by itself.
+  const other = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
+  const token = other.shows({ t: "page", page: { ...page, adds: true } }, null);
+  assert.equal(other.document.activeElement?.tagName, "input");
+  other.says({ t: "close", token, why: "replaced" });
+  other.shows({ t: "page", page }, null);
+  assert.equal(other.document.activeElement?.tagName, "dialog");
+});
+
+test("whoever calls off a new name for a CYFR, or keeps it, has the link they were at, and what they type from then on stays too", async () => {
+  for (const [asks, keeps] of [["Rename", "Cancel"], ["Remove", "Keep"]] as const) {
+    const { link, types, refreshes, presses, looks, answered } = listing();
+    types("https://mine.example");
+    await presses(asks);
+    await presses(keeps);
+    assert.deepEqual([link().getAttribute("aria-label"), link().value], ["Add a CYFR", "https://mine.example"]);
+    looks();
+    assert.equal(answered.at(-1)?.is, true);
+    types("https://new.example");
+    refreshes();
+    assert.equal(link().value, "https://new.example");
+    // The list came anew while they were asked.
+    await presses(asks);
+    refreshes();
+    await presses(keeps);
+    assert.equal(link().value, "https://new.example");
   }
 });

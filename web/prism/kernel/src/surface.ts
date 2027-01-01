@@ -217,6 +217,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** Asks its person for more before the page `mine` sends something, in that page's place. Where they keep it, `again` shows the page as it was: neither is the end of it. */
   function aside(mine: Presented, form: FormDialog, again: () => void, title: string, sentence: string, fields: HTMLElement[], submit: () => Submission, yes: string, no: string): void {
+    marks();
     // What the host tells again is shown again, though it is as it was.
     mine.under = mine.page ?? "";
     delete mine.page;
@@ -233,6 +234,20 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** What a page of the surface's own is drawn with. */
   const draws: Draws<Presented> = { guard, sends, goes, aside };
+
+  /** Takes note of where its person is in the list of their CYFRs, and in its field for a link, before another page takes its place. The field of any other page has the keyboard by itself, and says nothing of them. */
+  function marks(): void {
+    if (!pasted) return;
+    const { address, list } = pasted;
+    pasted.scrolled = list?.scrollTop ?? 0;
+    delete pasted.at;
+    if (list && address && document.activeElement === address) pasted.at = [address.selectionStart ?? 0, address.selectionEnd ?? 0];
+  }
+
+  /** Draws the page of a person's CYFRs as `page` tells it, with what they had typed for a link. Whoever comes back from a page of one CYFR has it as the host told it last. */
+  function homes(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "homes" }>): void {
+    pasted = yours(draws, mine, form, page, pasted, shut, () => void (shut() || homes(mine, form, page)));
+  }
 
   /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
   function works(mine: Presented, form: FormDialog, later: boolean): void {
@@ -370,14 +385,14 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       // What is done with one CYFR stands open over the list: nothing is drawn under it, so that no press meant for it falls on another row. The page is the new one all the same, and answers by its token.
       const [mine, form] = [holds(showing, now), now.form];
       mine.page = told;
-      held = () => void (pasted = yours(draws, mine, form, page, pasted, shut));
+      held = () => homes(mine, form, page);
       return guard.arm();
     }
     if (page.page === "homes" && now?.form?.open && listed(now.under) && !now.taken) {
       // Its person is asked for more about one CYFR, and may be typing its name: that stands while any CYFR comes to stand otherwise. What they send goes by the page the host has now, and whoever goes back has the list as it was told last.
       const [mine, form] = [holds(showing, now), now.form];
       mine.under = told;
-      held = () => void (pasted = yours(draws, mine, form, page, pasted, shut));
+      held = () => homes(mine, form, page);
       return guard.arm();
     }
     if (page.page === "form" && showing.home) {
@@ -387,7 +402,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     }
     const [mine, form] = begins(showing, plain, told);
     if (page.page === "sign_in") signIn(draws, mine, form, page);
-    else if (page.page === "homes") pasted = yours(draws, mine, form, page, pasted, shut);
+    else if (page.page === "homes") homes(mine, form, page);
     else if (page.page === "works") works(mine, form, page.later === true);
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
@@ -461,7 +476,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
           return message.lost ? now.hears?.lost() : now.hears?.heard();
         case "close":
           // One that is replaced stands until what takes its place is here.
-          if (message.why === "replaced") return void (pasted && ([pasted.typed, pasted.scrolled] = [pasted.address?.value || pasted.typed, pasted.list?.scrollTop ?? 0]));
+          if (message.why === "replaced") return marks();
           pasted = undefined;
           ends();
       }

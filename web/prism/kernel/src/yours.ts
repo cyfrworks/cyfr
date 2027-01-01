@@ -23,7 +23,12 @@ type Act = Extract<Submission, { page: "homes" }>["act"];
 export interface Pasted {
   address?: HTMLInputElement;
   homes: number;
+  /** What stands in the field, as its person left it: the field itself is emptied as its page goes. */
   typed: string;
+  /** Its person typed in it, in this page or one before. */
+  isTheirs?: true;
+  /** Where in it the keyboard was as the list was told anew, which goes on there. */
+  at?: [from: number, to: number];
   /** The link that was pressed elsewhere and put there, which is put there once. */
   offered?: string;
   /** The list, and how far down it its person was: it is there again as the host tells the page anew, so that no other row comes under a press. */
@@ -223,11 +228,9 @@ const named = (name: string, origin: string, byLink?: true) => [tiled(name, orig
  * Draws the page of a person's CYFRs in `form`, for the presentation `mine`, and answers what is typed where a link
  * goes, to stand there again in the page the host tells next.
  */
-export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Homes, before: Pasted | undefined, shut: () => boolean = () => false): Pasted {
+export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Homes, before: Pasted | undefined, shut: () => boolean, again: () => void): Pasted {
   const { guard, sends, goes, aside } = by;
   const does = (act: Act): Submission => ({ page: "homes", act });
-  // Whoever comes back from a page of one CYFR has the list as the host told it last.
-  const again = () => void (shut() || yours(by, mine, form, page, undefined, shut));
   const key = (label: string, act: Act, look = "") => {
     const made = goes(mine, form, label, does(act));
     if (look) made.setAttribute("class", look);
@@ -240,8 +243,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   const first = page.homes.some(({ state }) => state === undefined);
   /** What was typed stays while the page becomes another one, but for a CYFR that came of it. */
   const isNew = page.offered !== undefined && page.offered !== before?.offered;
-  const typed = isNew ? (page.offered ?? "") : before && (going || page.homes.length <= before.homes) && waits !== "waits" ? before.address?.value || before.typed : "";
-  const kept: Pasted = { homes: page.homes.length, typed, ...(page.offered === undefined ? {} : { offered: page.offered }) };
+  const typed = isNew ? (page.offered ?? "") : before && (going || page.homes.length <= before.homes) && waits !== "waits" ? before.typed : "";
+  const kept: Pasted = { homes: page.homes.length, typed, ...(!isNew && typed && before?.isTheirs ? { isTheirs: true } : {}), ...(page.offered === undefined ? {} : { offered: page.offered }) };
   /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. It is the last of the page, so that nothing stands between a link and the key that sends it. That line is there where nobody is signed in too: what closes the page stands at its end. */
   const last = (...parts: HTMLElement[]) => [el("p", { class: "foot" }, ...parts)];
   const foot = signedIn ? last(el("span", {}, signedIn), key("Sign out", { sign_out: {} }, "plain")) : last();
@@ -253,6 +256,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   const address = (attributes: Record<string, string>, label: string) => {
     const field = line({ autocapitalize: "none", spellcheck: "false", "aria-label": label, ...attributes });
     field.value = typed;
+    field.addEventListener("input", () => void Object.assign(kept, { typed: field.value, isTheirs: true }));
     return field;
   };
 
@@ -345,6 +349,12 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   void form.ask("Your CYFRs", "", [list, link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, above: first ? whom : [], below: first ? out : foot });
   // Its person is as far down the list as they were.
   if (before?.scrolled) list.scrollTop = before.scrolled;
+  // And goes on with the link they were at, but for what is typed for the system's own window.
+  if (kept.isTheirs) form.typed(link);
+  if (before?.at && !guard.lent) {
+    link.focus({ preventScroll: true });
+    link.setSelectionRange(...before.at);
+  }
   back?.focus();
   /** Puts away whatever menu stands open, and answers which did. */
   const putAway = () => {
