@@ -8,7 +8,8 @@
 //! The line, who has the keyboard and what is to be seen are the shell's own. The
 //! desktop and the host are stand-ins: of a desktop that gives the front to the last
 //! press alone, as Windows, a Mac and X11 do, and of one that gives it to every new
-//! window, as GNOME and KDE do on Wayland; and of a host with a card or something not
+//! window, as GNOME and KDE do on Wayland; of one whose windows say nothing of the
+//! keyboard, and that is asked, as Windows; and of a host with a card or something not
 //! sent, by its own rules (`realm/sight.rs`, `realm/leaving.rs`).
 
 use std::time::{Duration, Instant};
@@ -94,9 +95,19 @@ struct Window {
     is_away: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Desktop {
+    /// It gives the front to the last press alone.
+    ToTheLastPress,
+    /// The same, and says itself which window has it, and no window does.
+    IsAsked,
+    /// It gives it to every new window.
+    ToTheNew,
+}
+
 /// What the system has, the host knows, and the shell wrote down.
 struct World {
-    has_front: bool,
+    desktop: Desktop,
     // ── the desktop
     main: Option<Window>,
     asking: Option<Window>,
@@ -146,9 +157,9 @@ struct World {
 }
 
 impl World {
-    fn new(has_front: bool, is_unsent: bool, start: Start, has_card: bool) -> Self {
+    fn new(desktop: Desktop, is_unsent: bool, start: Start, has_card: bool) -> Self {
         let mut world = Self {
-            has_front,
+            desktop,
             main: Some(Window {
                 nth: 0,
                 is_seen: true,
@@ -197,6 +208,10 @@ impl World {
         world
     }
 
+    fn has_front(&self) -> bool {
+        self.desktop == Desktop::ToTheNew
+    }
+
     fn comes(&mut self, does: Does) {
         let is_here = self.front.is_some() || self.is_awaited;
         self.line.comes((is_here, does));
@@ -220,6 +235,9 @@ impl World {
 
     /// A window says so, for as long as it is there.
     fn tells(&mut self, label: &'static str, has: bool) {
+        if self.desktop == Desktop::IsAsked {
+            return self.comes(Does::Looks);
+        }
         if let Some(Window { nth, .. }) = self.of(label) {
             self.comes(Does::Told((label, nth), has));
         }
@@ -254,7 +272,7 @@ impl World {
     /// also where they went a moment after what it is for.
     fn asks_for_the_front(&mut self, label: &'static str, press: usize, is_new: bool) {
         let is_theirs = self.front.is_some() || press > self.went;
-        if is_theirs || (is_new && self.has_front) {
+        if is_theirs || (is_new && self.has_front()) {
             if !is_theirs && !self.were_here {
                 self.wrongs.push("it stands over another program");
             }
@@ -419,6 +437,12 @@ impl World {
     }
 
     fn finds(&mut self, is_left: bool) {
+        if self.desktop == Desktop::IsAsked {
+            for (label, has) in self.keyboard.missed(self.front) {
+                let nth = self.of(label).map_or(0, |it| it.nth);
+                self.does(Does::Told((label, nth), has));
+            }
+        }
         let was = self.keyboard;
         self.keyboard = was.found(|label| self.place(label), is_left, self.now);
         if self.keyboard == Keyboard::Elsewhere && was != Keyboard::Elsewhere {
@@ -473,7 +497,8 @@ impl World {
             self.main = Some(window);
         } else {
             if window.is_seen && matches!(self.stands(), App::PutAway | App::Closed) {
-                self.wrongs.push("what asks stands there without its application");
+                self.wrongs
+                    .push("what asks stands there without its application");
             }
             self.asking = Some(window);
         }
@@ -543,13 +568,14 @@ impl World {
             }
             Does::Makes(label, press) => {
                 if press > 0 && self.brought >= press {
-                    self.wrongs.push("what a press leads to is brought before it is there");
+                    self.wrongs
+                        .push("what a press leads to is brought before it is there");
                 }
                 let (app, asks, came) = match label {
                     MAIN => (App::Gone, self.asked(), Came::Back),
                     _ => (self.stands(), Asks::New, Came::Asked),
                 };
-                let sees = self.asks_the_table(app, asks, came, self.has_front);
+                let sees = self.asks_the_table(app, asks, came, self.has_front());
                 let stands = if label == MAIN { sees.app } else { sees.asks };
                 self.has_ended &= label != MAIN;
                 self.waits = match label {
@@ -564,15 +590,19 @@ impl World {
             Does::Goes(label) => self.is_gone(label),
             Does::Calls => {
                 let sees =
-                    self.asks_the_table(self.stands(), self.asked(), Came::Asked, self.has_front);
+                    self.asks_the_table(self.stands(), self.asked(), Came::Asked, self.has_front());
                 if sees.calls.is_some() || matches!(self.keyboard, Keyboard::In(_)) {
                     self.unheard = false;
                 }
             }
             Does::Brings { press } => {
                 self.brought = press;
-                let sees =
-                    self.asks_the_table(self.stands(), self.asked(), Came::Pressed, self.has_front);
+                let sees = self.asks_the_table(
+                    self.stands(),
+                    self.asked(),
+                    Came::Pressed,
+                    self.has_front(),
+                );
                 let Some(front) = sees.front else {
                     return;
                 };
@@ -663,8 +693,8 @@ fn nothing_is_lost_or_unheard_in_any_order() {
                 Start::AppClosed,
             ] {
                 for (is_unsent, has_card) in [(false, false), (true, false), (false, true)] {
-                    for has_front in [false, true] {
-                        let mut world = World::new(has_front, is_unsent, start, has_card);
+                    for desktop in [Desktop::ToTheLastPress, Desktop::IsAsked, Desktop::ToTheNew] {
+                        let mut world = World::new(desktop, is_unsent, start, has_card);
                         for (nth, event) in order.iter().enumerate() {
                             world.happens(*event);
                             if pauses >> nth & 1 == 1 {
@@ -675,7 +705,7 @@ fn nothing_is_lost_or_unheard_in_any_order() {
                         if let Err(why) = world.holds() {
                             wrongs.push(format!(
                                 "{why}: {order:?}, pauses {pauses:b}, {start:?}, not sent: \
-                                 {is_unsent}, a card: {has_card}, in front: {has_front}"
+                                 {is_unsent}, a card: {has_card}, {desktop:?}"
                             ));
                         }
                         tried += 1;
@@ -690,5 +720,5 @@ fn nothing_is_lost_or_unheard_in_any_order() {
         wrongs.len(),
         wrongs.join("\n")
     );
-    assert_eq!(tried, (64 * 4 + 512 * 8) * 4 * 3 * 2);
+    assert_eq!(tried, (64 * 4 + 512 * 8) * 4 * 3 * 3);
 }

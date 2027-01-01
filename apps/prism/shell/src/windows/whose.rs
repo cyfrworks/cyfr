@@ -4,7 +4,8 @@
 //! Who has the keyboard, and so whether the windows' person is here.
 //!
 //! Each of CYFR's windows says when it has it and when it has it no more, and none
-//! says where it went then. So each turn finds first what that comes to by now.
+//! says where it went then. So each turn finds first what that comes to by now. On
+//! Windows no window says so, and the system is asked there.
 
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
@@ -68,6 +69,22 @@ impl Keyboard {
         }
     }
 
+    /// What its windows did not say, where a system that is asked says that the one
+    /// of `front` has it, or none of them.
+    #[cfg(any(windows, test))]
+    pub(super) fn missed(
+        self,
+        front: Option<&'static str>,
+    ) -> impl Iterator<Item = (&'static str, bool)> {
+        let known = match self {
+            Self::In(label) => Some(label),
+            _ => None,
+        };
+        let missed = (known != front).then_some([(known, false), (front, true)]);
+        let missed = missed.into_iter().flatten();
+        missed.filter_map(|(label, has)| Some((label?, has)))
+    }
+
     /// Who has it `now`, with the windows as `place` has them. One that lost it
     /// `is_left` where nothing says more of that.
     pub(super) fn found(
@@ -129,12 +146,14 @@ pub(super) fn is_now(_: &Turn<'_>, is: impl FnOnce(Keyboard) -> Keyboard) -> Key
     was
 }
 
-/// Finds who has it as a turn begins or ends, which is where a system is asked that
+/// Finds who has it as a turn begins or ends, which is where Windows is asked, that
 /// says more of it than the windows do. Whoever was at a window `is_left` where that
 /// lost it and nothing says more. The host is told where its person is here no more,
 /// and calls them for what waits where they did not come.
 pub(super) fn settles(turn: &Turn<'_>, is_left: bool) {
     let app = turn.app();
+    #[cfg(windows)]
+    super::asks_windows(turn);
     let is_left = is_left && !super::is_in_menu();
     let now = Instant::now();
     // No window is asked while it is held.
