@@ -99,7 +99,7 @@ test("a reading starts over with nothing kept on reread, on a gap and on another
   }
   // Any other end is the end: it says so, and reads nothing by itself.
   home.ends("canvas.changes", "revoked");
-  assert.deepEqual([store.standing, store.trouble], ["over", "You may read this canvas no more. Ask someone who can to let you in again."]);
+  assert.deepEqual([store.standing, store.trouble], ["over", "You can no longer read this canvas. Ask someone who can to give you access again."]);
 });
 
 test("a page that brings no node and no end is a fault that is shown, and is not asked for again in a loop", async () => {
@@ -469,7 +469,7 @@ test("a reading that is over stays over, whatever of it comes late, until it is 
   home.ends("canvas.changes", "revoked");
   second.resolve(page(3, [note("b", "b", 3)]));
   await settle();
-  assert.deepEqual([store.standing, store.trouble, store.view("b")], ["over", "You may read this canvas no more. Ask someone who can to let you in again.", undefined]);
+  assert.deepEqual([store.standing, store.trouble, store.view("b")], ["over", "You can no longer read this canvas. Ask someone who can to give you access again.", undefined]);
   store.open();
   await settle();
   assert.deepEqual([store.standing, store.size, textOf(store, "z")], ["live", 1, "z"]);
@@ -585,7 +585,7 @@ test("a reading that ends while its last page is on its way back is over, and st
   // The seat is lost in the very moment the last page is merged.
   store.watch((told) => told.nodes.has("b") && home.ends("canvas.changes", "revoked"));
   await settle();
-  assert.deepEqual([store.standing, store.trouble], ["over", "You may read this canvas no more. Ask someone who can to let you in again."]);
+  assert.deepEqual([store.standing, store.trouble], ["over", "You can no longer read this canvas. Ask someone who can to give you access again."]);
 });
 
 test("an answer to something said in a reading that is over says nothing of the reading there is", async () => {

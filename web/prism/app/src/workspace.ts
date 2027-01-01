@@ -58,15 +58,15 @@ const STANDING: Record<Home["state"], string> = {
   locked: "Locked",
   key_locked: "Keyring locked",
   mismatch: "Not compatible",
-  signed_out: "Not let in",
+  signed_out: "Signed out",
 };
 
 /** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
-  lost: "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.",
-  locked: "This computer is locked. Unlock it to go on.",
+  lost: "Your CYFR is out of reach. You see what was here last, and what you send waits until it is back.",
+  locked: "This computer is locked. Unlock it to continue.",
   key_locked: KEYRING_LOCKED,
-  signed_out: "This CYFR does not let this computer in. Press its name at the top, then “Your CYFRs”, to see why.",
+  signed_out: "This computer is signed out of this CYFR. Press its name at the top, then “Your CYFRs”, to see why.",
 };
 
 export function workspace(transport: Transport): void {
@@ -185,7 +185,7 @@ export function workspace(transport: Transport): void {
       cardsWait = waiting;
       ways();
       if (isDone) returns();
-      const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
+      const notice = waiting === 0 ? "CYFR has something open. Close it to continue here." : "A card from your CYFR is open.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
@@ -324,7 +324,7 @@ export function workspace(transport: Transport): void {
     if (at.page === "thread") return void shown.anew?.();
     const [focused, top, tall] = [document.activeElement, main.scrollTop, shown.element.offsetHeight];
     if (isUsed || (focused !== main && main.contains(focused))) {
-      if (!shown.anew?.()) trouble.textContent = "This page may still show what was there before. Open it again to see what is there now.";
+      if (!shown.anew?.()) trouble.textContent = "This page may be out of date. Open it again to see it as it is now.";
       return;
     }
     go(at);
