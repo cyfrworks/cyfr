@@ -28,8 +28,7 @@ pub fn opens(app: &AppHandle, offers: Vec<Offer>) {
         prism_platform::later(move || {
             if pressed_for(&its).is_some() {
                 let _ = shows(&its, offers);
-                // What closed it was pressed for no other.
-                presses::takes();
+                presses::closed_a_menu();
             }
             chose(&its, None);
         });

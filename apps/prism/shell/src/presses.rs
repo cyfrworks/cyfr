@@ -30,7 +30,29 @@ thread_local! {
 
 /// The person pressed. A key that is held down says so again and again.
 fn is_one(press: Press) {
+    #[cfg(not(target_os = "linux"))]
+    if CLOSED.get().is_some_and(|at| at.elapsed() < CLOSING) {
+        return;
+    }
     LAST.set(Some((Instant::now(), press)));
+}
+
+/// How long after a menu is over the press that closed it may be seen: Windows
+/// hands it on to what is under the menu. Nobody presses twice that fast.
+#[cfg(not(target_os = "linux"))]
+const CLOSING: Duration = Duration::from_millis(200);
+
+#[cfg(not(target_os = "linux"))]
+thread_local! {
+    static CLOSED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// A menu of CYFR's own is over. What was pressed in it, and what closed it,
+/// counts for nothing else.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn closed_a_menu() {
+    LAST.take();
+    CLOSED.set(Some(Instant::now()));
 }
 
 /// What the person pressed a moment ago, where nothing came for it yet. What

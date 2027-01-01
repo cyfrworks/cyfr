@@ -11,14 +11,15 @@ use std::cell::Cell;
 use std::io;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
     RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, WA_INACTIVE, WM_ACTIVATE, WM_INPUT, WM_LBUTTONDOWN, WM_NCDESTROY,
-    WM_PARENTNOTIFY, WM_POINTERDOWN,
+    RIM_INPUT, WA_INACTIVE, WM_ACTIVATE, WM_INPUT, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PARENTNOTIFY,
+    WM_POINTERDOWN,
 };
 
 /// What tells this from whatever else hears the window's messages.
@@ -44,8 +45,9 @@ pub fn presses(window: HWND, tells: extern "C" fn()) -> io::Result<()> {
     if !is_heard.as_bool() {
         return Err(io::Error::last_os_error());
     }
+    // It may have been made so, and come to the front only after this.
     // SAFETY: it only looks.
-    if unsafe { GetForegroundWindow() } == window {
+    if unsafe { GetActiveWindow() } == window {
         asks_for_keys(Some(window));
     }
     Ok(())
@@ -68,7 +70,8 @@ unsafe extern "system" fn hears(
             false
         }
         WM_PARENTNOTIFY => [WM_LBUTTONDOWN, WM_POINTERDOWN].contains(&what),
-        WM_INPUT => is_pressing(HRAWINPUT(of.0 as _)),
+        // It says too whether the key was this program's.
+        WM_INPUT => what == RIM_INPUT && is_pressing(HRAWINPUT(of.0 as _)),
         WM_NCDESTROY => {
             // SAFETY: it is this thread's window, and is there until it returns.
             let _ = unsafe { RemoveWindowSubclass(window, Some(hears), this) };
@@ -84,8 +87,8 @@ unsafe extern "system" fn hears(
 }
 
 /// Has the keyboard tell `window` of each key, or no window any more. It is
-/// asked for while that window is the one in front, where every key is this
-/// program's.
+/// asked for while that window is the program's active one: then it is in front,
+/// or about to be.
 #[expect(unsafe_code, reason = "Win32 is C")]
 fn asks_for_keys(window: Option<HWND>) {
     let keyboard = RAWINPUTDEVICE {
