@@ -135,9 +135,13 @@ static class Hand
 
     static void Press(int x, int y)
     {
-        SetCursorPos(x, y);
+        GetCursorPos(out var was);
+        var did = SetCursorPos(x, y);
+        GetCursorPos(out var now);
         mouse_event(1, 0, 0, 0, 0);
         Thread.Sleep(100);
+        GetCursorPos(out var then);
+        Console.Error.WriteLine($"TRIAL press at {x},{y}: was {was.X},{was.Y}, set {did} {now.X},{now.Y}, then {then.X},{then.Y}");
         mouse_event(2, 0, 0, 0, 0);
         Thread.Sleep(60);
         mouse_event(4, 0, 0, 0, 0);
