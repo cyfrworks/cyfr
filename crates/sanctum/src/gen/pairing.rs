@@ -321,11 +321,63 @@ pub mod pairing {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum PairingWaitingWaitingExpectedBy {
+        #[serde(rename = "you")]
+        You,
+        #[serde(rename = "administrator")]
+        Administrator,
+        #[serde(rename = "server")]
+        Server,
+    }
+    ::prima::name_only!(PairingWaitingWaitingExpectedBy);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct PairingWaitingWaitingExpected {
+        pub at: u64,
+        pub by: PairingWaitingWaitingExpectedBy,
+        pub until: u64,
+    }
+    ::prima::object_only!(PairingWaitingWaitingExpected);
+    impl ::std::fmt::Debug for PairingWaitingWaitingExpected {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("PairingWaitingWaitingExpected")
+        }
+    }
+    impl ::prima::op::Bounded for PairingWaitingWaitingExpected {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            ::prima::op::check_integer(
+                "until",
+                i128::from(self.until),
+                0,
+                9007199254740991,
+            )?;
+            Ok(())
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum PairingWaitingAnswer {
         #[serde(rename = "waiting")]
-        Waiting { devices: Vec<Waiting> },
+        Waiting {
+            devices: Vec<Waiting>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            expected: Option<PairingWaitingWaitingExpected>,
+        },
     }
     ::prima::object_only!(PairingWaitingAnswer);
     impl ::std::fmt::Debug for PairingWaitingAnswer {

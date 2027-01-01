@@ -22,13 +22,6 @@ export interface DoorDenyArgs {
 }
 export type DoorDenyAnswer = { denied: { account: Account; person?: PersonId } };
 
-/** Let a computer of someone's knock, or call that off. */
-export interface DoorExpectArgs {
-  account: Account;
-  open: boolean;
-}
-export type DoorExpectAnswer = { called_off: { account: Account } } | { expected: { account: Account; expires_at: number; links: Links } };
-
 /** Who may come into this CYFR, and who is in it. */
 export interface DoorListArgs {
   after?: string;
@@ -48,12 +41,6 @@ export interface Invitation {
   expires_at: number;
   invitation: string;
   label: string;
-}
-
-export interface Links {
-  app?: string;
-  browser?: string;
-  network?: string;
 }
 
 export interface Member {
@@ -83,7 +70,6 @@ export interface Operations {
   "door.allow": { args: DoorAllowArgs; answer: DoorAllowAnswer };
   "door.demote": { args: DoorDemoteArgs; answer: DoorDemoteAnswer };
   "door.deny": { args: DoorDenyArgs; answer: DoorDenyAnswer };
-  "door.expect": { args: DoorExpectArgs; answer: DoorExpectAnswer };
   "door.list": { args: DoorListArgs; answer: DoorListAnswer };
   "door.promote": { args: DoorPromoteArgs; answer: DoorPromoteAnswer };
 }
@@ -121,17 +107,6 @@ export const operations = {
       },
       "sentence": "They are signed out everywhere. What they share and schedule stops, and what others shared with them by name ends for good. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.",
       "title": "Remove from this CYFR"
-    }
-  },
-  "door.expect": {
-    "replay": "safe",
-    "words": {
-      "labels": {
-        "account": "Account",
-        "open": "Expect one"
-      },
-      "sentence": "For ten minutes it can ask to be let in as them. They alone let it in, with their passkey.",
-      "title": "Let a computer of theirs knock"
     }
   },
   "door.list": {

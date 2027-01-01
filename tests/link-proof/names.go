@@ -82,7 +82,7 @@ func (h *holder) namesStep(q url.Values, say sayer) error {
 	return nil
 }
 
-// address is the tunnel's, as the link has it after its port
+// address is the tunnel's, as the link has it between its port and the home's key
 // (apps/codex/internal/link's grammar, contracts/vectors/link.json).
 func (h *holder) address() (tailcat.Addr, error) {
 	text, err := h.link()
@@ -90,9 +90,9 @@ func (h *holder) address() (tailcat.Addr, error) {
 		return "", err
 	}
 	rest, ok := strings.CutPrefix(text, "cyfr://link/1/")
-	_, address, isWhole := strings.Cut(rest, "/")
-	if !ok || !isWhole {
-		return "", errors.New("the link is not a port and an address after cyfr://link/1/")
+	parts := strings.Split(rest, "/")
+	if !ok || len(parts) != 3 {
+		return "", errors.New("the link is not a port, an address and the home's key after cyfr://link/1/")
 	}
-	return tailcat.Addr(address), nil
+	return tailcat.Addr(parts[1]), nil
 }
