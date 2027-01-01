@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [now, once, never] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [now, mend] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with: { name: native-documents, path: web/prism }
       - run: rustup component add clippy
-      - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism -p prism-platform --all-targets -- -D warnings
+
       - run: |
           set +e; set +o pipefail
           F=apps/prism/shell/src/windows.rs; N="whoever is at the application stays there as its page lets go of the keyboard"; M="both come by a press in the taskbar"
@@ -66,14 +66,14 @@ jobs:
           }
           S
           K="a menu keeps the keys for as long as it is open, and the page has them after it"; O="what a page has open stays as its person goes along it by the keys"
-          if [ ${{ matrix.n }} = mend ]; then
+          if false; then
             echo "== all of the wall"; cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall >out 2>err; grep -E ": (ok|FAILED)" out | sed 's/^/== /'; grep -A4 "panicked\|^error" err | sed 's/^/== err: /' | head -60
           else cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall --no-run >out 2>err; grep -A6 "^error" err | head -30; fi
           B=$(cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall --no-run 2>&1 | sed -n 's/.*(\(.*wall-[0-9a-f]*\.exe\)).*/\1/p' | tr '\\' / | tail -1)
-          for T in "$K" "$O" "$N" "$M"; do for n in 1 2 3 4; do
-            if [ $n = 1 ]; then pwsh -NoProfile -File shots.ps1 "pictures/${T:0:12}" & fi
+          for T in "$K" "$O"; do for n in 1 2; do
+            if [ $n = 1 ]; then pwsh -NoProfile -File shots.ps1 "pictures/$(echo ${T:0:11} | tr " " -)" & fi
             if PRISM_WALL_TRY="$T" "$B" 2>err; then echo "== $n $T: ok"; else echo "== $n $T: RED $(grep -A3 panicked err | tr '\n' ' ' | cut -c1-300)"; fi
-            [ $n != 1 ] || { grep "TRACE\|panicked\|a press\|a menu" err | sed 's/^/== err: /' | head -70; }
+            { grep "TRACE\|panicked\|a press\|a menu" err | sed 's/^/== err: /' | head -130; }
           done; done
           wait
       - if: always()

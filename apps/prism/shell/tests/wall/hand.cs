@@ -106,6 +106,18 @@ static class Hand {
     return all;
   }
 
+  static int Expands(int of) {
+    foreach (AutomationElement top in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, of)))
+      foreach (AutomationElement it in top.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem))) {
+        object its;
+        Console.Error.WriteLine("{0} ({1})", it.Current.Name, it.Current.AutomationId);
+        if (!it.Current.Name.StartsWith("CYFR")) continue;
+        if (it.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out its)) { ((ExpandCollapsePattern)its).Expand(); return 0; }
+        if (it.TryGetCurrentPattern(InvokePattern.Pattern, out its)) { ((InvokePattern)its).Invoke(); return 0; }
+      }
+    return 2;
+  }
+
   static int Main(string[] said) {
     SetProcessDPIAware();
     switch (said[0]) {
@@ -136,6 +148,9 @@ static class Hand {
           AttachThreadInput(here, there, false);
         }
         return 0;
+      case "expands":
+        // As a screen reader has the menu of a window's bar open.
+        return Expands(int.Parse(said[1]));
       case "taskbar":
         // The button that the taskbar has for the program's windows.
         var named = Process.GetProcessById(int.Parse(said[1])).ProcessName;
