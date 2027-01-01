@@ -275,7 +275,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   globalThis.addEventListener?.("resize", () => fits());
   const { guard } = browser;
   const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => copied(browser.copy(text)), changed: () => void ((changed = true), renews()) });
-  const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => gives());
+  // Firefox gives a frame no focus while a key is being handled, as the one that answered: it is given once that is over, where nothing has it yet.
+  const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => (gives(), browser.clock.after(0, gives)));
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     removes: ({ device }) => confirmations.call("pairing.remove", { device: device?.key }),

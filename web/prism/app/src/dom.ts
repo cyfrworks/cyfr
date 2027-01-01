@@ -69,13 +69,13 @@ export function focuses(element: HTMLElement | null | undefined, options?: Focus
   else waits(element);
 }
 
-/** What lost the focus last, as long as nothing was done on the page since, and whether Tab is pressed that may lead off the page. */
+/** What lost the focus last, as long as nothing was done on the page since, and whether its person is letting go of what has it: by a press, or by Tab. */
 let left: HTMLElement | undefined;
 let goes = false;
 
-/** The page has the focus no more. What had it until now has it again with the page, where the browser does not keep that itself. */
+/** The page has the focus no more. What had it until now has it again with the page: a browser may keep that as another window takes the focus, and forget it as a card comes meanwhile. */
 function loses(): void {
-  if (left && document.activeElement === document.body) waits(left);
+  if (left) waits(left);
   left = undefined;
 }
 
@@ -92,9 +92,12 @@ export function keepsFocus(): void {
     if (!document.hasFocus()) loses();
   });
   addEventListener("blur", loses);
-  document.addEventListener("keydown", (event) => void (goes = isTab(event)), true);
-  for (const done of ["focusin", "mouseup", "keyup"]) document.addEventListener(done, () => void ([left, goes] = [undefined, false]), true);
-  document.addEventListener("pointerdown", () => void ([left, next] = [undefined, undefined]), true);
+  // With another key held, Tab is the browser's own or the system's, and leads to nothing on the page.
+  document.addEventListener("keydown", (event) => void (goes = isTab(event) && !event.ctrlKey && !event.altKey && !event.metaKey), true);
+  // What a press takes the focus from loses it right after this. Where the press ends may be off the page, and is not told here then.
+  document.addEventListener("mousedown", () => void (goes = true), true);
+  for (const done of ["focusin", "pointermove", "mouseup", "keyup"]) document.addEventListener(done, () => void ([left, goes] = [undefined, false]), true);
+  document.addEventListener("pointerdown", () => void (next = undefined), true);
 }
 
 /** Tells `hears` each time this page is before its person again: from another window, or another tab. Returns what ends the telling. */

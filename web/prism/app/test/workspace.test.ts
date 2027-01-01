@@ -3193,15 +3193,30 @@ test("what had the keyboard as a card came has it again once that is gone, and n
     }
 
     // They left the page by Tab, and come in again at its other end. A Tab that led to something on the page is another.
-    for (const [key, isKept] of [["Tab", false], ["a", true]] as const) {
+    for (const [{ key, ...held }, isKept] of [[{ key: "Tab" }, false], [{ key: "Tab", ctrlKey: true }, true], [{ key: "a" }, true]] as [{ key: string; ctrlKey?: true }, boolean][]) {
       send.focus();
-      happensOn("keydown", { key });
+      happensOn("keydown", { key, ...held });
       isTaken(after);
       comesToFront(true);
       assert.equal(has(), isKept ? send : document.body, key);
     }
     happensOn("keydown", { key: "Tab" });
     words().focus();
+    isTaken(after);
+    comesToFront(true);
+    assert.equal(has(), words());
+
+    // They pressed beside the box, and let go of it off the page, where nothing tells of that.
+    words().focus();
+    happensOn("mousedown");
+    Object.assign(document, { activeElement: document.body });
+    words().dispatch("focusout");
+    isTaken(after);
+    comesToFront(true);
+    assert.equal(has(), document.body);
+    // In the box itself a press takes nothing from it, as of whoever marks a word and goes off the page with that.
+    words().focus();
+    for (const does of ["mousedown", "pointermove"]) happensOn(does);
     isTaken(after);
     comesToFront(true);
     assert.equal(has(), words());
@@ -3213,8 +3228,16 @@ test("what had the keyboard as a card came has it again once that is gone, and n
     assert.equal(has(), document.body);
   }
 
-  // Another window had the keyboard, and a browser keeps what has it here.
-  words().focus();
+  // Another window has the keyboard, and a browser keeps what has it here, until a card comes meanwhile: of that nothing is told.
+  for (const comes of [false, true]) {
+    words().focus();
+    words().dispatch("focusout");
+    comesToFront(false);
+    if (comes) Object.assign(document, { activeElement: document.body });
+    comesToFront(true);
+    assert.equal(has(), words());
+  }
+  // What got it here meanwhile keeps it.
   words().dispatch("focusout");
   comesToFront(false);
   send.focus();

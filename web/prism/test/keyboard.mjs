@@ -87,6 +87,8 @@ await proof(async (keep) => {
   const presses = async (...on) => page.press(...(await spot(...on)));
   /** What has the keyboard in the application, by what it is called. */
   const has = () => page.call(APP, () => (document.hasFocus() ? (({ tagName, title, textContent }) => (/^(BODY|MAIN|TEXTAREA)$/.test(tagName) ? tagName : title || textContent))(document.activeElement) : "nothing"));
+  /** Waits until `what` of the application has the keyboard, without a press: a browser takes a moment to hand it to the frame. */
+  const gets = (what, when) => until(`${what} at the keyboard, ${when}`, async () => (await has()) === what);
   /** Somebody writes "hello" in the message box, and goes back to behind "hel". */
   const writes = async () => {
     await page.call(APP, (box) => void (document.querySelector(box).value = ""), BOX);
@@ -96,9 +98,12 @@ await proof(async (keep) => {
     assert.deepEqual(await wrote(), ["hello", 3]);
   };
   const wrote = () => page.call(APP, (box) => (({ value, selectionStart }) => [value, selectionStart])(document.querySelector(box)), BOX);
-  const comes = async () => {
+  const shows = async () => {
     void home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
     await page.waitFor(KERNEL, "the card", (selector) => document.querySelector(selector)?.textContent === "Send a request?", CARD);
+  };
+  const comes = async () => {
+    await shows();
     await page.waitFor(KERNEL, "the card's keys", () => document.body.getAttribute("data-held") === "");
   };
   const isOver = () => page.waitFor(KERNEL, "the card closed", () => !document.querySelector("dialog.system").open);
@@ -115,11 +120,56 @@ await proof(async (keep) => {
     assert.deepEqual([await typed(), await has()], [{ application: 0, kernel: 2 }, "nothing"], `${name}: under the card`);
     await ends();
     await isOver();
+    await gets("TEXTAREA", name);
     await page.type("XY");
     assert.deepEqual([await wrote(), await has()], [["helXYlo", 5], "TEXTAREA"], name);
     if (name.startsWith("Later")) home.answers("Send a request?", "deny");
   }
-  step(`what is typed right after a card goes on where its person wrote, at the caret, and none of it reaches the application before: ${Object.keys(ways).join(", ")}`);
+  step(`what is typed once a card is over goes on where its person wrote, at the caret, and none of it reaches the application before: ${Object.keys(ways).join(", ")}`);
+
+  /** Closes the page of the kernel's that is open by what `shuts` it, which is done until it is taken: what it reads comes while it stands, and has it wait anew. */
+  const closes = (shuts) => until("the page closed", async () => {
+    await sleep(GUARD_MS);
+    if (await page.call(KERNEL, () => document.querySelector("dialog.form").open)) await shuts();
+    return page.call(KERNEL, () => !document.querySelector("dialog.form").open);
+  });
+  const opened = () => page.waitFor(KERNEL, "Security", (selector) => document.querySelector(selector)?.textContent === "Security", FORM);
+  const shutting = { "by the pointer": () => presses(KERNEL, "dialog.form button", "Close"), "by Escape": () => page.key("Escape") };
+  for (const [name, shuts] of Object.entries(shutting)) {
+    await writes();
+    await presses(KERNEL, "header button", "Security");
+    await opened();
+    assert.deepEqual([await typed(), await has()], [{ application: 0, kernel: 2 }, "nothing"], "under Security");
+    await closes(shuts);
+    await gets("TEXTAREA", `Security, closed ${name}`);
+    await page.type("XY");
+    assert.deepEqual([await wrote(), await has()], [["helXYlo", 5], "TEXTAREA"], `Security, closed ${name}`);
+  }
+  // Whoever went to its key by the keyboard is back at that.
+  const security = () => page.call(KERNEL, () => [...document.querySelectorAll("header button")].find((made) => made.textContent === "Security").focus());
+  await writes();
+  await security();
+  await page.type("\n");
+  await opened();
+  await closes(shutting["by Escape"]);
+  assert.deepEqual([await page.call(KERNEL, () => document.activeElement.textContent), await wrote()], ["Security", ["hello", 3]]);
+  step(`so it does after a page of the kernel's own, closed ${Object.keys(shutting).join(" and ")}, and whoever came to that by the keyboard is at its key again`);
+
+  // The kernel's line asks, and is answered by a key. In Firefox no frame is given the focus while a key is being handled.
+  home.say({ message: { id: "k1", at: Date.now(), author: { aqua: "usr_01a09fee-045b-770b-b745-a62792bb8701" }, body: `[the docs](${home.accounts}/probe/docs)` } });
+  await page.waitFor(APP, "the link", () => [...document.querySelectorAll("button.link")].some((made) => made.textContent === "the docs"));
+  for (const key of ["Escape", "\n"]) {
+    // The page moves as the question comes and goes: what was pressed beside the link is pressed again.
+    await until("the line's question", async () => {
+      await presses(APP, "button.link", "the docs");
+      await sleep(100);
+      return page.call(KERNEL, () => !document.querySelector("header aside").hidden);
+    });
+    await (key === "Escape" ? page.key(key) : page.type(key));
+    await page.waitFor(KERNEL, "the question answered", () => document.querySelector("header aside").hidden);
+    await until("the keyboard at what was pressed", () => page.call(APP, () => document.hasFocus() && document.activeElement.matches("button.link")));
+  }
+  step("what the kernel's line asked and was answered by a key gives the keyboard back to what was pressed");
 
   // They pressed beside the box, on the page, and beside the page, where nothing has the keyboard by that.
   for (const [beside, left] of [[".page h1", "MAIN"], [".home-name", "BODY"]]) {
@@ -128,11 +178,11 @@ await proof(async (keep) => {
     await comes();
     await presses(KERNEL, "dialog.system button", "Deny");
     await isOver();
+    await gets(left, `as they had pressed ${beside}`);
     await page.type("XY");
     assert.deepEqual([await wrote(), await has()], [["hello", 3], left]);
   }
   // They went to the kernel's line, and a card came there.
-  const security = () => page.call(KERNEL, () => [...document.querySelectorAll("header button")].find((made) => made.textContent === "Security").focus());
   await writes();
   await security();
   await comes();
@@ -166,8 +216,7 @@ await proof(async (keep) => {
   const at = async () => ((await has()) === "nothing" ? page.call(KERNEL, () => document.activeElement.textContent) : has());
   /** By Tab backwards from the message box to the last key of the kernel's line and the one before, and forwards again to the application's first. */
   const goesRound = async (when) => {
-    // The frame is told that it has the focus a moment after it is given it.
-    await until(`the message box at the keyboard, ${when}`, async () => (await has()) === "TEXTAREA");
+    await gets("TEXTAREA", when);
     for (let nth = 0; nth < 20 && (await has()) !== "nothing"; nth++) await page.key("Shift+Tab");
     const went = [await at()];
     for (const key of ["Shift+Tab", "Tab", "Tab"]) {
@@ -184,23 +233,33 @@ await proof(async (keep) => {
   await isOver();
   await goesRound("after a card");
   if (ENGINE === "chromium") {
-    /** Another window has the focus for a while. */
-    const away = async () => {
+    /** Another window has the focus for a while, and `meanwhile` something happens here. */
+    const away = async (meanwhile = async () => {}) => {
       const { targetId } = await page.devtools("Target.createTarget", { url: "about:blank", newWindow: true, width: 300, height: 200 });
       await page.devtools("Target.activateTarget", { targetId });
       await page.waitFor(KERNEL, "the focus gone to another window", () => !document.hasFocus());
+      await meanwhile();
       await page.devtools("Target.closeTarget", { targetId });
       await page.devtools("Page.bringToFront");
       await page.waitFor(KERNEL, "the focus back in the window", () => document.hasFocus());
     };
     await writes();
     await away();
+    await gets("TEXTAREA", "after the window was away");
     await page.type("XY");
     assert.deepEqual(await wrote(), ["helXYlo", 5]);
     await goesRound("after the window was away");
     await security();
     await away();
     assert.equal(await at(), "Security");
+    // A card that came while they were away is the first they see.
+    await writes();
+    await away(() => shows());
+    await page.waitFor(KERNEL, "the card's keys", () => document.body.getAttribute("data-held") === "");
+    await presses(KERNEL, "dialog.system button", "Deny");
+    await gets("TEXTAREA", "after a card that came meanwhile");
+    await page.type("XY");
+    assert.deepEqual(await wrote(), ["helXYlo", 5]);
   }
   step(`Tab leads from the application to each key of the kernel's line and back, also after a card${ENGINE === "chromium" ? " and after another window" : ""}`);
 
