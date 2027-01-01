@@ -1725,6 +1725,7 @@ describe("/account/devices adds a passkey", () => {
 describe("a passkey removed elsewhere while a page holds it", () => {
   const shown = (doc) => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
   const REMOVED = "That passkey was removed. Use another one, or your recovery code."
+  let broken = false
 
   // Alice's page, opened with her passkey, and what removes that passkey and
   // has the browser answer with Bob's from then on.
@@ -1759,6 +1760,51 @@ describe("a passkey removed elsewhere while a page holds it", () => {
       assert.deepEqual([shown(doc), at("keys").children.length, asked], [["list"], 1, ["any", "any"]])
       await until(() => at("whose").textContent === "@bob")
     }
+  })
+
+  test("Publishing keys asks for another, whatever was pressed, and lists that one's keys", async () => {
+    const make = (at) => ((at("label").value = "laptop"), at("make-key").click())
+    for (const press of [make, (at) => (at("keys").children[0].children[1].click(), at("keys").children[0].children[2].click())]) {
+      const {doc, at, asked, removes, net} = await opened("publishing", publishingRun)
+      await make(at)
+      at("saved").click()
+      await removes()
+      await press(at)
+      assert.deepEqual([shown(doc), at("ask-error").textContent, net.tokens.length], [["ask"], REMOVED, 1])
+      asked.length = 0
+      await at("open").click()
+      assert.deepEqual([shown(doc), at("keys").children.length, at("namespace").value, asked], [["list"], 0, "bob", ["any", "that one"]])
+    }
+  })
+
+  test("Publishing keys asks for another where the one picked is removed before it lists anything", async () => {
+    const net = world({policy: null})
+    const {env, passkey, code} = await accountWithPasskey(net)
+    const recovery = await Recovery.open(env, await here(env), code)
+    const doc = documentFor("publishing")
+    const at = (id) => doc.getElementById(id)
+    const asked = []
+    const assert_ = async (options) => {
+      asked.push(options.allow ? "that one" : "any")
+      if (asked.length === 2) await recovery.removeKey(identity.keys.passkey_1.kid)
+      return passkey.assert(options)
+    }
+    await publishingRun(doc, {...env, passkeys: {assert: assert_}, leaving: () => {}})
+    await at("open").click()
+    assert.deepEqual([shown(doc), at("ask-error").textContent], [["ask"], REMOVED])
+    await at("open").click()
+    assert.deepEqual(asked, ["any", "that one", "any"])
+  })
+
+  test("a signature the registry refuses while the passkey is listed keeps it", async () => {
+    const {doc, at, asked} = await opened("publishing", (doc, env) => publishingRun(doc, {...env, fetch: (url, init) => (broken && url.includes("/v1/tokens/") ? {status: 401, headers: new Headers(), text: async () => JSON.stringify({errors: [{code: "BAD_SIGNATURE", message: "refused"}]})} : env.fetch(url, init))}))
+    broken = true
+    at("label").value = "laptop"
+    await at("make-key").click()
+    broken = false
+    assert.deepEqual([shown(doc), at("list-error").textContent], [["list"], "Something went wrong. Try again."])
+    await at("make-key").click()
+    assert.deepEqual([shown(doc), asked], [["made"], ["any", "that one", "that one", "that one"]])
   })
 })
 

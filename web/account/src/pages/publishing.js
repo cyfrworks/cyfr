@@ -14,11 +14,15 @@
 // A request with no answer may have been carried out. A key made so has a text
 // that nobody saw, so no other is made until the list was read again, where the
 // first can be ended.
+//
+// A passkey that something else removed meanwhile signs nothing more: the
+// registry refuses what it signed, the account's log says why, and the page
+// asks for a passkey again.
 
 import {isLabel} from "../registry.js"
 import {Refusal, refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
-import {here, namedByPasskey, requestByPasskey, toldApart} from "./common.js"
+import {here, namedByPasskey, requestByPasskey, stillListed, toldApart} from "./common.js"
 import {shownTime} from "../local_time.js"
 import {$, attempt, copyCode, keyRow, only, say, tell} from "../view.js"
 
@@ -82,6 +86,10 @@ export class Keys {
     } catch (error) {
       // The clocks differ, or the answer to the prompt was slow.
       if (error instanceof Refusal && error.reason === "expired") refuse("timed_out")
+      if (error instanceof Refusal && error.reason === "bad_signature") {
+        const removed = await stillListed(this.place, this.session).then(() => false, ({reason}) => reason === "unknown_passkey")
+        if (removed) refuse("unknown_passkey")
+      }
       throw error
     }
   }
@@ -136,7 +144,7 @@ export async function run(doc, env) {
   // `action` of `button` on the list. While the list is not known, that stays
   // said beside "Look again", and no key is made.
   const act = async (button, action) => {
-    await attempt(doc, button, "list-error", action)
+    await attempt(doc, button, "list-error", () => action().catch(anew))
     look.hidden = !keys.unsure
     makeKey.disabled = Boolean(keys.unsure)
     if (!keys.unsure) return
@@ -144,8 +152,15 @@ export async function run(doc, env) {
     if (button === makeKey) look.focus()
   }
 
+  // The passkey in use was removed: another is asked for.
+  const anew = (error) => {
+    if (error.reason !== "unknown_passkey") throw error
+    keys = new Keys(env, keys.place)
+    only(doc, "ask")
+    tell(doc, "ask-error", error)
+  }
   const open = $(doc, "open")
-  open.addEventListener("click", () => attempt(doc, open, "ask-error", () => keys.open().then(draw)))
+  open.addEventListener("click", () => attempt(doc, open, "ask-error", () => keys.open().then(draw).catch(anew)))
   look.addEventListener("click", () => act(look, () => keys.open().then(draw)))
 
   // The key's text is on the page from here until it is saved or the page left.
