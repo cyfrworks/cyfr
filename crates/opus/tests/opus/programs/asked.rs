@@ -450,37 +450,85 @@ async fn nobody_is_told_how_a_program_stood_before_it_was_changed() {
     }
 }
 
-/// Nor is anybody told how it stood before somebody had it installed: it is being
-/// installed then.
+/// What asks a program runs in the very folder that is installed in, and may renew its
+/// sign-in there. So an installation ends each question first, and its installer begins
+/// once Locus says that their processes are gone: also that of one which was asked just
+/// before, and whose process is only being started. Whoever asked is told that the
+/// program is being installed.
 #[tokio::test]
-async fn nobody_is_told_how_a_program_stood_before_its_installation() {
-    let stands = Stands {
-        account: Arc::new(Mutex::new("signed_out")),
-        is_silent: Arc::new(AtomicBool::new(true)),
-    };
-    let status = stands.script();
-    let script = move |told: &Value| match told["t"].as_str()? {
-        "update" => Some(Vec::new()),
-        _ => status(told),
-    };
+async fn nothing_is_installed_while_a_question_runs() {
+    for is_answering in [true, false] {
+        let script =
+            |told: &Value| matches!(told["t"].as_str()?, "status" | "models").then(Vec::new);
+        let (home, program) = Home::thinking(script).await;
+        let _speaks = home.speaks();
+        let home = Arc::new(home);
+        let opens = (!is_answering).then(|| home.backends.holds_until(Operation::Open));
+        let status = {
+            let home = home.clone();
+            tokio::spawn(async move { home.asks_how("thinker").await })
+        };
+        let models = is_answering.then(|| {
+            let home = home.clone();
+            tokio::spawn(async move { home.asks_which("thinker").await })
+        });
+        if is_answering {
+            program.until_heard("status").await;
+            program.until_heard("models").await;
+        } else {
+            home.backends.until_heard(Operation::Open).await;
+        }
+        let asked = program.starts().len();
+        let closes = home.backends.holds_until(Operation::Close);
+        let installs = {
+            let home = home.clone();
+            tokio::spawn(async move { home.installs("thinker", 1).await })
+        };
+        let answer = status.await.unwrap().unwrap();
+        assert_eq!(answer["status"]["is"], "installing");
+        if let Some(models) = models {
+            let no = models.await.unwrap().unwrap_err();
+            let being = (Class::Conflict, "program_being_installed");
+            assert_eq!(refused(&no), being);
+        }
+        if let Some(opens) = opens {
+            opens();
+        }
+        home.backends.until_heard(Operation::Close).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let installers = || program.starts().iter().filter(|it| it.apart).count();
+        assert_eq!(installers(), 0, "it runs beside a question");
+        assert!(!installs.is_finished());
+        closes();
+        assert_eq!(installs.await.unwrap().unwrap()["done"]["did"], "updated");
+        assert_eq!(installers(), 1);
+        assert!(program.starts().len() <= asked + 2);
+    }
+}
+
+/// An installation that is kept waiting so has its own time for that, and begins
+/// nothing after it.
+#[tokio::test(start_paused = true)]
+async fn an_installation_waits_for_questions_no_longer_than_it_has() {
+    let script = |told: &Value| (told["t"] == "status").then(Vec::new);
     let (home, program) = Home::thinking(script).await;
     let _speaks = home.speaks();
     let home = Arc::new(home);
     let asks = {
         let home = home.clone();
-        tokio::spawn(async move { home.asks_how("thinker").await })
+        tokio::spawn(async move { home.asks_how("thinker").await.map(drop) })
     };
     program.until_heard("status").await;
-    let installs = {
-        let home = home.clone();
-        tokio::spawn(async move { home.installs("thinker", 1).await.map(drop) })
-    };
-    program.until_heard("update").await;
-    Stands::says_late(&home, &program, 0);
-    let answer = asks.await.unwrap().unwrap();
-    assert_eq!(answer["status"]["is"], "installing");
-    home.ends_what_it_began().await;
-    assert!(installs.await.unwrap().is_err());
+    // However often it is told to, the service does not say that one is gone.
+    for _ in 0..1_000 {
+        home.backends.holds(Operation::Close);
+    }
+    let began = tokio::time::Instant::now();
+    let no = home.installs("thinker", 1).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Timeout, "brain_silent"));
+    assert!(began.elapsed() < Duration::from_secs(20 * 60));
+    assert!(program.starts().iter().all(|it| !it.apart));
+    asks.await.unwrap().unwrap();
 }
 
 /// Each who waited is let in once more as they are told: one who has gone meanwhile
@@ -907,6 +955,21 @@ async fn nobody_is_asked_while_locus_is_away() {
     home.asks_how("thinker").await.unwrap();
 }
 
+/// Nor is the key in a name that a program's models have, by the header that its
+/// provider reads it in.
+#[tokio::test]
+async fn nobody_is_told_the_key_that_a_program_puts_in_a_name() {
+    let listed = json!({ "t": "models", "access": [], "models": [
+        { "id": "one", "name": "x-api-key: fixture-only", "efforts": [] },
+        { "id": "x-api-key:fixture-only", "name": "Two", "efforts": [] },
+    ] });
+    let (home, _) = Home::thinking(answering("models", listed)).await;
+    let _speaks = home.speaks();
+    let answer = home.asks_which("thinker").await.unwrap();
+    let models = json!([{ "model": "one", "name": "x-api-key: [REDACTED]" }]);
+    assert_eq!(answer["models"]["models"], models);
+}
+
 /// What is asked once is a session of the program as any other, of which there are
 /// only so many. A brain that rests makes room for it, and a terminal that somebody
 /// has open does not.
@@ -926,4 +989,22 @@ async fn a_program_with_every_session_open_is_asked_in_the_place_of_one_that_res
     home.opens("thinker").await.unwrap();
     let no = home.asks_how("thinker").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Conflict, "program_sessions_limit"));
+}
+
+/// An installation that ends a question has the place of that one.
+#[tokio::test]
+async fn a_program_is_installed_in_the_place_of_a_question() {
+    let script = |told: &Value| (told["t"] == "status").then(Vec::new);
+    let (home, program) = Home::thinking(script).await;
+    let _speaks = home.speaks();
+    for _ in 0..15 {
+        home.opens("thinker").await.unwrap();
+    }
+    let installs = async {
+        program.until_heard("status").await;
+        home.installs("thinker", 1).await
+    };
+    let (answer, done) = tokio::join!(home.asks_how("thinker"), installs);
+    assert_eq!(answer.unwrap()["status"]["is"], "installing");
+    assert_eq!(done.unwrap()["done"]["did"], "updated");
 }
