@@ -241,6 +241,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const comes = el("p", { class: "canvas-comes quiet", role: "status", hidden: "" }, "New on the canvas. ", button("Show canvas", () => unfolds("hand")));
   /** Whether the canvas has its place in the thread. */
   let isOpen = false;
+  /** Whether its person gave it that place: what they opened stays, whatever the home then says. */
+  let byHand = false;
+  /** Whether a pointer is held down in the messages: a selection may be being drawn. */
+  let isHeld = false;
   /** Whether anything lies on it, once the home has said. */
   let holds: boolean | undefined;
   /** The panel's own controls. They have no use until there is a canvas beside it. */
@@ -559,7 +563,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
    */
   function unfolds(by: "hand" | "home"): void {
     comes.hidden = true;
+    byHand ||= by === "hand";
     if (!isOpen) {
+      // Whoever followed the thread is at its end after it: every line is laid out anew as the canvas takes its room.
+      const followed = follows;
       isOpen = true;
       board.hidden = tabs.hidden = panel.hidden = false;
       element.classList.add("drawn");
@@ -567,10 +574,25 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       ways();
       tellStopped();
       canvas?.resize();
+      if (followed) toEnd();
     }
     if (by === "home") return;
     shows("board");
     focuses(canvas?.element.querySelector<HTMLElement>(holds ? ".cv-bar button:not([hidden])" : ".cv-add summary"));
+  }
+
+  /**
+   * Whether its person has their hands in the messages: something typed in
+   * the box, an answer half written in a question's own field, or words
+   * that are selected or being selected. None of that is moved under them.
+   */
+  function isBusy(): boolean {
+    const at = document.activeElement as (Element & { value?: unknown; type?: unknown }) | null;
+    const isField = at !== null && (at.tagName.toLowerCase() === "textarea" || (at.tagName.toLowerCase() === "input" && !["checkbox", "radio", "button", "submit", "file"].includes(String(at.type))));
+    const writes = isField && at !== body && talk.contains(at) && typeof at.value === "string" && at.value !== "";
+    const picked = getSelection();
+    const selects = picked !== null && !picked.isCollapsed && picked.anchorNode !== null && talk.contains(picked.anchorNode);
+    return hasMessage(body.value, desk.draft.files) || writes || selects || isHeld;
   }
 
   /** Marks the way to the canvas in a hand's row as a thread with something new is marked, until its person has looked there. */
@@ -581,6 +603,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     else boardTab.removeAttribute("aria-description");
   }
 
+  const released = () => void (isHeld = false);
+
   /** The way in stands until the canvas is there with something on it. Where it had the keyboard as it goes, the message box has it. */
   function ways(): void {
     const had = document.activeElement === wayIn;
@@ -590,7 +614,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Takes an empty canvas away again: the messages have the whole width. */
   function folds(): void {
-    isOpen = false;
+    isOpen = byHand = false;
     board.hidden = tabs.hidden = panel.hidden = true;
     element.classList.remove("drawn");
     wayIn.setAttribute("aria-pressed", "false");
@@ -600,10 +624,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /**
    * The home said whether anything lies on the canvas. What lies there
-   * brings it: at once as the thread is opened, and after that where its
-   * person is at the thread's end with nothing typed. Anywhere else it
-   * waits for their word, so that nothing they read or type moves. It does
-   * not go again as the last thing goes.
+   * brings it where its person is at the thread's end with their hands out
+   * of the messages, the first time the home says so as every later time.
+   * Anywhere else it waits for their word, so that nothing they read, type
+   * or select moves. It does not go again as the last thing goes.
    */
   function lies(some: boolean, of: string): void {
     const isFirst = holds === undefined;
@@ -611,15 +635,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (some) lain.add(of);
     else lain.delete(of);
     comes.hidden = true;
-    // It stood open as this page last knew it, and the home says that nothing lies there now.
-    if (!some && isFirst && isOpen) folds();
+    // It stood open as this page last knew it, and the home says that nothing lies there now. What its person opened, or is in, stays.
+    if (!some && isFirst && isOpen && !byHand && !board.contains(document.activeElement)) folds();
     ways();
     // In a hand, what came to lie there since the thread was opened is new to whoever looks at the messages, until they have looked.
     if (some && !isFirst && ground.posture() === "hand" && panes.getAttribute("data-shows") !== "board") news(true);
     if (!some || isOpen) return;
     // Where they are is looked at now: a place they have just gone to may not have been told yet.
     looksWhere();
-    if (isFirst || (follows && !hasMessage(body.value, desk.draft.files))) unfolds("home");
+    if (follows && !isBusy()) unfolds("home");
     else comes.hidden = false;
   }
 
@@ -1035,6 +1059,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   addEventListener("focus", sees);
   document.addEventListener("visibilitychange", sees);
   said.addEventListener("scroll", scrolled);
+  said.addEventListener("pointerdown", () => void (isHeld = true));
+  addEventListener("pointerup", released);
+  addEventListener("pointercancel", released);
   for (const seen of SEEN) addEventListener(seen, moved);
   // What the canvas says of who drew, used or spoke is said anew with their names.
   people.says(element, () => canvas?.named());
@@ -1077,6 +1104,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       desk.closes();
       removeEventListener("resize", looked);
       removeEventListener("focus", sees);
+      removeEventListener("pointerup", released);
+      removeEventListener("pointercancel", released);
       still();
       document.removeEventListener("visibilitychange", sees);
       for (const seen of SEEN) removeEventListener(seen, moved);

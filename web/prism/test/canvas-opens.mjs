@@ -120,7 +120,11 @@ await proof(async (keep) => {
   // Opened again, it is there from the first.
   home.canvas = { revision: ++revision, nodes: [{ node: "shelf", is: { markdown: { text: "**Shelf:** 80 by 30." } }, order: 0, by: { person: ME, through: "aqua" }, rect: { x: 0, y: 0, w: 240, h: 120 }, made: 2, changed: 2 }], assets: [] };
   await page.goto(`${home.origin}/`);
-  await page.waitFor(APP, "the thread with its canvas", () => document.querySelector('[data-node="shelf"]')?.checkVisibility() === true);
+  await page.waitFor(APP, "the thread with its canvas", (lines) => document.querySelectorAll(".said > li").length >= lines && document.querySelector('[data-node="shelf"]')?.checkVisibility() === true, LINES);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  // It stands at its end, as a thread without one does, and nothing is said to be new further down.
+  const anew = await page.call(APP, stands);
+  assert.deepEqual([anew.atEnd, await page.call(APP, () => document.querySelector(".said-below").checkVisibility())], [true, false]);
   step("at the thread's end with nothing typed the canvas comes at once and takes no keyboard, and a thread with something on it opens with it");
 
   // In a hand: no row to choose from until something lies there, and the window stays on the messages.
@@ -131,6 +135,17 @@ await proof(async (keep) => {
   await puts("shelf");
   const row = await settled("the row of the two", ({ row }) => row);
   assert.deepEqual([row.canvas, row.atEnd, await page.call(APP, () => document.querySelector(".talk").checkVisibility())], [false, true, true]);
+  // In the narrowest window its way in is whole, keeps its name, and nothing is pushed sideways.
+  await opens(320);
+  const slim = await page.call(APP, () => {
+    const way = document.querySelector(".canvas-way");
+    return { within: way.getBoundingClientRect().right <= innerWidth && way.getBoundingClientRect().left >= 0, name: way.textContent, still: document.documentElement.scrollWidth <= innerWidth && document.querySelector(".thread").scrollWidth <= document.querySelector(".thread").clientWidth };
+  });
+  assert.deepEqual(slim, { within: true, name: "Canvas", still: true });
+  await shoot("5b-hand-320");
+  await opens(400);
+  await puts("shelf");
+  await settled("the row of the two again", ({ row }) => row);
   // The way to it is marked as a thread with something new is, until they have looked there.
   const marked = () => page.call(APP, () => [...document.querySelectorAll(".tabs button")].find((one) => one.textContent === "On the canvas").getAttribute("data-news"));
   assert.equal(await marked(), "new");

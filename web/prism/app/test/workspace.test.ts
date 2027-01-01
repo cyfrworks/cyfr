@@ -13,6 +13,7 @@ import { fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
+import { el } from "../src/dom.ts";
 import { forgetsCanvases, threadView } from "../src/thread-view.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
@@ -3310,9 +3311,34 @@ test("a thread has the whole width until something lies on its canvas, and the c
   await sends.press("Send");
   assert.deepEqual(stands(sends.body), { open: true, way: false, waits: false });
 
-  // A thread that is opened with something on its canvas has it from the first, whatever was typed there before.
-  const full = await opened(1200, { "canvas.read": { canvas: { revision: 3, nodes: [view("note", { scene: {} })], assets: [] } } }, held([THREAD, "of before"]));
-  assert.deepEqual([stands(full.body), composer(full.body).value], [{ open: true, way: false, waits: false }, "of before"]);
+  // A thread that is opened with something on its canvas has it as its home says so. Where words stand in the box by then, it waits as at any other time.
+  forgetsCanvases();
+  const lying = { "canvas.read": { canvas: { revision: 3, nodes: [view("note", { scene: {} })], assets: [] } } };
+  const drafted = await opened(1200, lying, held([THREAD, "of before"]));
+  assert.deepEqual([stands(drafted.body), composer(drafted.body).value], [{ open: false, way: true, waits: true }, "of before"]);
+  forgetsCanvases();
+  const full = await opened(1200, lying);
+  assert.deepEqual(stands(full.body), { open: true, way: false, waits: false });
+
+  // What its person opened before the home has answered stays theirs, though the home then says that nothing lies there.
+  forgetsCanvases();
+  const answer = later<unknown>();
+  const early = await opened(1200, { "canvas.read": () => answer.promise });
+  await early.press("Canvas");
+  answer.resolve({ canvas: { revision: 0, nodes: [], assets: [] } });
+  await early.turns();
+  assert.deepEqual([stands(early.body), early.body.classed("canvas-way")[0]?.getAttribute("aria-pressed")], [{ open: true, way: true, waits: false }, "true"]);
+
+  // An answer half written in a field of the messages counts as typed.
+  forgetsCanvases();
+  revision = 0;
+  const answering = await opened(1200);
+  const field = el("input", { type: "text" }) as unknown as Page;
+  (answering.body.classed("talk")[0] as Page).append(field as never);
+  field.value = "half an answer";
+  (document as unknown as { activeElement: unknown }).activeElement = field;
+  await puts(answering);
+  assert.deepEqual(stands(answering.body), { open: false, way: true, waits: true });
 
   // Opened again on this page it stands as it last stood, before its home has said, and is put away where the home says that nothing lies there now.
   const emptied = await opened(1200);

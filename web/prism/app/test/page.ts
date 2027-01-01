@@ -312,6 +312,8 @@ export function page(): Page {
   Object.assign(globalThis, {
     innerWidth: 1280,
     innerHeight: 800,
+    // Nothing is laid out here, so nothing is selected.
+    getSelection: () => null,
     requestAnimationFrame: (run: (at: number) => void) => {
       if (frames.push(run) === 1) setImmediate(painted);
     },
