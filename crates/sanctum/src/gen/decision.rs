@@ -107,10 +107,11 @@ pub mod decision {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What was asked of this CYFR as you, and what came of it.",
             args_schema: None,
-            title: "Decisions",
+            title: "Activity",
             sentence: None,
         };
         type Args = DecisionListArgs;

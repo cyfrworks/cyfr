@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use arca::{BlobRef, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
 use prima::digest::Digest;
+use prima::words::counted;
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, Revision, ScopeId, ScopeSet, b64};
 use sanctum::Admitted;
 use sanctum::asking::{About, Leave};
@@ -34,17 +35,17 @@ pub(crate) const TREE_BOUNDS: Bounds = Bounds {
 const VERSIONED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("source_versioned"),
-    "A source has no version of its own: name the entry without one.",
+    "A source has no version. Name the entry without one.",
 );
 const PATH_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("path_invalid"),
-    "A path stays below the source's own folder.",
+    "The path has to stay inside the source's own folder.",
 );
 const CONTENT_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("content_invalid"),
-    "The file's content is not base64.",
+    "The file's content isn't valid base64.",
 );
 pub(crate) const NO_FILE: Refusal = Refusal::new(
     Class::NotFound,
@@ -54,7 +55,7 @@ pub(crate) const NO_FILE: Refusal = Refusal::new(
 const CONTENT_MISSING: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("content_missing"),
-    "Say what the file is to hold, or that it is to be removed.",
+    "Give the file's content, or say that it is to be removed.",
 );
 
 /// A source tree, as its row has it.
@@ -407,10 +408,10 @@ fn writing(
     let facts = match content {
         Some((_, bytes)) => {
             let mut facts = Fact::whole("File", path);
-            facts.push(Fact::said("Size", format!("{bytes} bytes")));
+            facts.push(Fact::said("Size", counted(bytes as u64, "byte")));
             facts
         }
-        None => Fact::whole("Removes", path),
+        None => Fact::whole("Removes the file", path),
     };
     about(entry, None, said, facts)
 }

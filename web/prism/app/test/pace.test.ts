@@ -25,7 +25,7 @@ test("what is slow is drawn with fewer pixels, and stands still only where it is
     const { pace, frames, span } = paced(dpr);
     assert.deepEqual([pace.ratio, span(17), pace.ratio], [full, false, full], "a quick one is left as it is");
     assert.deepEqual([span(50), pace.ratio], [false, 1], `${dpr}`);
-    assert.deepEqual([span(17), pace.ratio], [false, 1], "it is not drawn denser again, only to be slow again");
+    assert.deepEqual([span(17), pace.ratio], [false, 1], "it isn’t drawn denser again, only to be slow again");
     assert.deepEqual([span(50), pace.ratio], [false, 1], "twenty a second can be turned");
     assert.deepEqual([span(STILL_MS), pace.ratio], [false, 1]);
     assert.deepEqual([span(STILL_MS + 1), pace.ratio], [true, 1]);

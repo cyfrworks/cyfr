@@ -294,12 +294,12 @@ async fn what_the_service_refuses_to_start_has_ended_and_says_why() {
         (
             Code::Capacity,
             "program_no_room",
-            "There was no room to run it.",
+            "There wasn't enough room to run it.",
         ),
         (
             Code::BadRequest,
             "program_not_run",
-            "It could not be started.",
+            "It couldn't be started.",
         ),
     ] {
         let home = with_shell().await;

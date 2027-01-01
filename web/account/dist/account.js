@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: c36b042a6182a24b
+// Built from web/account/src by web/account/build.mjs: 620f1b34eb3227d5
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "c36b042a6182a24b";
+  var BUILD = "620f1b34eb3227d5";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -677,7 +677,7 @@
   }
 
   // ../../../contracts/vectors/native_sign_in.json
-  var native_sign_in_default = { limits: { attempt_ms: 6e5, clock_ms: 3e5, kept_ms: 864e5, attempt_bytes: 32 } };
+  var native_sign_in_default = { limits: { attempt_ms: 6e5, clock_ms: 3e5, kept_ms: 864e5, attempt_bytes: 32 }, scheme: "works.cyfr.prism" };
 
   // native_sign_in.js
   var PROTOCOL3 = "cyfr-native-sign-in/v2";
@@ -702,12 +702,20 @@
     return { attempt: map.attempt, device, expiresAt: map.expires_at, account: map.account, known: map.known };
   }
   var asked = ({ attempt: attempt2, device: { kid: kid2 } }) => sha256(utf8(jcs({ protocol: PROTOCOL3, attempt: attempt2, kid: kid2 })));
-  var doneLink = ({ attempt: attempt2 }, signed3) => `run.cyfr.app:/account/done?attempt=${attempt2}&signed=${fragment(signed3)}`;
-  var noneLink = ({ attempt: attempt2 }) => `run.cyfr.app:/account/none?attempt=${attempt2}`;
+  var back = (place) => `${native_sign_in_default.scheme}:/account/${place}`;
+  var doneLink = ({ attempt: attempt2 }, signed3) => back(`done?attempt=${attempt2}&signed=${fragment(signed3)}`);
+  var noneLink = ({ attempt: attempt2 }) => back(`none?attempt=${attempt2}`);
 
   // remembered.js
   var KEY = "cyfr-account";
   function remembered(storage2) {
+    const read2 = () => {
+      try {
+        return JSON.parse(storage2.getItem(KEY)) ?? {};
+      } catch (_error) {
+        return {};
+      }
+    };
     const writes = ({ identifier: identifier2, key: { credential_id } }, more = {}) => {
       try {
         storage2.setItem(KEY, JSON.stringify({ identifier: identifier2, key: { credential_id }, ...more }));
@@ -716,7 +724,17 @@
     };
     return {
       /** The account `identifier` was signed in to with its passkey `key`. */
-      keep: (account) => writes(account),
+      keep(account) {
+        const { identifier: identifier2, asked: asked2 } = read2();
+        writes(account, identifier2 === account.identifier && asked2 !== void 0 ? { asked: asked2 } : {});
+      },
+      /** Whoever is of `account`, signed in with its passkey, answered for the recovery code that was made at `at`. */
+      answers: (account, at) => writes(account, { asked: at }),
+      /** Whether who is of the account `identifier` answered here for the recovery code that was made at `at`. */
+      answered(identifier2, at) {
+        const held = read2();
+        return held.identifier === identifier2 && held.asked === at;
+      },
       /** The next page to ask is to ask for `key` of the account `identifier`, in place of whoever was here. */
       expects: (account) => writes(account, { expected: true }),
       /** `{identifier, key: {credential_id}}`, or null. One that is only expected is answered once. */
@@ -1427,18 +1445,18 @@
     return isOver2;
   }
   function endsForApp(doc, env2, own, { expiresAt, none }) {
-    const back = $(doc, "return");
+    const back2 = $(doc, "return");
     let link2;
     const ends = (section, leads) => {
       link2 = leads;
       env2.readdress(own);
       say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "");
-      back.hidden = false;
-      back.disabled = false;
+      back2.hidden = false;
+      back2.disabled = false;
       only(doc, section);
     };
     const isOver2 = untilOver(doc, env2, expiresAt, () => ends(link2 === void 0 ? "over" : "handed", none));
-    back.addEventListener("click", () => {
+    back2.addEventListener("click", () => {
       isOver2();
       env2.navigate(link2);
     });
@@ -1662,9 +1680,12 @@
   // pages/devices.js
   var devices_exports = {};
   __export(devices_exports, {
+    CODE_ASKED_MS: () => CODE_ASKED_MS,
     addition: () => addition,
     run: () => run2
   });
+  var CODE_ASKED_MS = 7 * 24 * 60 * 60 * 1e3;
+  var codeMade = (entries) => entries.findLast(({ kind }) => ["genesis", "recover", "add_recovery"].includes(kind)).at;
   async function addition(env2, session, name, made = () => {
   }) {
     const own = await newPasskey(env2, session.identifier, name, listedPasskeys(session.state));
@@ -1698,6 +1719,7 @@
         session = null;
         kept = null;
         removals.clear();
+        for (const id of ["code-kept", "code-lost"]) $(doc, id).hidden = true;
         only(doc, "ask");
         tell(doc, "ask-error", error);
       }
@@ -1712,10 +1734,21 @@
     const draw = () => {
       const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)));
       showRows(doc, rows);
+      const at = codeMade(session.entries);
+      $(doc, "code-question").hidden = env2.now() - at < CODE_ASKED_MS || memory.answered(session.identifier, at);
       say(doc, "removed-note", "");
       $(doc, "removed-way").hidden = true;
       only(doc, "list");
     };
+    const memory = remembered(env2.storage);
+    for (const [id, says] of [["code-yes", "code-kept"], ["code-no", "code-lost"]]) {
+      $(doc, id).addEventListener("click", () => {
+        memory.answers({ identifier: session.identifier, key: session.passkey }, codeMade(session.entries));
+        $(doc, "code-question").hidden = true;
+        $(doc, says).hidden = false;
+        focusOn($(doc, says));
+      });
+    }
     const add = $(doc, "add-passkey");
     add.addEventListener(
       "click",
@@ -1869,7 +1902,7 @@
 
   // pages/let_in.js
   var BY_LINK = /^http:\/\/h-[a-z2-7]{22}([a-z2-7]{4})\.localhost(?::\d+)?$/;
-  var letInLink = (signed3) => `run.cyfr.app:/account/let-in?answer=${fragment(signed3)}`;
+  var letInLink = (signed3) => back(`let-in?answer=${fragment(signed3)}`);
   var calledHome = (audience) => {
     const [, end] = BY_LINK.exec(audience) ?? [];
     return end ? `Private link \u2026${end}` : audience;

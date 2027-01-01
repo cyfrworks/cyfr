@@ -164,7 +164,7 @@ const dockerStoppedAtSudo = "Interrupted; Docker was not installed, so nothing w
 // goOn is an interrupted step's sentence ending on the command that goes
 // on, again, the one the person gave (interruptedStep).
 func goOn(sentence, again string) string {
-	return sentence + " Run `" + again + "` again to go on."
+	return sentence + " Run `" + again + "` again to continue."
 }
 
 // interruptAtSudo makes sudo's own prompt on the machine authenticate

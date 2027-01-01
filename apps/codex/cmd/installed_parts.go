@@ -26,12 +26,13 @@ func (i installedPart) ending() string {
 	return "  " + i.what + how + "\n"
 }
 
-// Where the CYFR app is installed and keeps what is its own.
+// Where the CYFR app is installed and keeps what is its own: appData is the
+// app's name to every system (apps/prism/shell/tauri.conf.json).
 const (
 	appPackage    = "cyfr"
 	appBundle     = "/Applications/CYFR.app"
 	appExecutable = "CYFR/prism.exe"
-	appData       = "run.cyfr.app"
+	appData       = "works.cyfr.prism"
 	keyringItem   = "CYFR: the key of this device"
 )
 
@@ -72,7 +73,7 @@ func installedParts(system string, there func(path string) bool) []installedPart
 	var data string
 	if local, err := machine.localData(); err == nil {
 		if data = filepath.Join(local, appData); there(data) {
-			const lost = "this computer is a new device to the account signed in to the app, and to each CYFR that let it in by that key, where somebody has to let it in again"
+			const lost = "this computer is a new device for your account, and must be let in again at each CYFR (for one reached only by a private link, you need a link from another device or an administrator first)"
 			if system == "linux" {
 				own := installedPart{what: "the CYFR app's own data, in " + data, command: removal(data, false)}
 				// The key is in the desktop's keyring, and this file of the

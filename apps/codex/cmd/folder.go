@@ -27,7 +27,7 @@ const folderVar = "CYFR_FOLDER"
 func cyfrFolder() (string, error) {
 	if dir := os.Getenv(folderVar); dir != "" {
 		if !filepath.IsAbs(dir) {
-			return "", fmt.Errorf("%s is %q, which is not a full path, so nothing was changed: name CYFR's folder from the root of the disk, or unset %s for the folder cyfr in your account's own folder", folderVar, dir, folderVar)
+			return "", fmt.Errorf("%s is %q, which is not a full path, so nothing was changed. Give the full path of CYFR's folder, or unset %s to use the folder cyfr in your home folder", folderVar, dir, folderVar)
 		}
 		return filepath.Clean(dir), nil
 	}
@@ -39,7 +39,7 @@ func cyfrFolder() (string, error) {
 func ownCYFRFolder() (string, error) {
 	own, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("cyfr cannot tell your account's own folder (%v), so nothing was changed. Set %s to CYFR's folder", err, folderVar)
+		return "", fmt.Errorf("cyfr cannot find your home folder (%v), so nothing was changed. Set %s to CYFR's folder", err, folderVar)
 	}
 	return filepath.Join(own, "cyfr"), nil
 }
@@ -107,6 +107,20 @@ func folderHoldsCYFR() bool {
 	return err == nil && state == folderSetUp
 }
 
+// enterCYFR is folderHoldsCYFR for a command that goes on where there is none
+// (folderMay, cyfr update), and the folder is the working directory from then on where
+// there is one: it may have been set up since the command began.
+func enterCYFR() (bool, error) {
+	if !folderHoldsCYFR() {
+		return false, nil
+	}
+	dir, err := cyfrFolder()
+	if err == nil {
+		err = enter(dir)
+	}
+	return err == nil, err
+}
+
 // folderUnusable is the refusal of a CYFR's folder dir that cannot be
 // looked at or entered, for why.
 func folderUnusable(dir string, why error) error {
@@ -128,13 +142,13 @@ func folderRefusal(dir string, state folderHolding) error {
 // CYFR_FOLDER may run on this computer, and cyfr up is where it is named
 // (oneCYFR).
 func noCYFR(dir string) error {
-	return fmt.Errorf("No CYFR is set up in the folder %s: run 'cyfr up' to set one up", dir)
+	return fmt.Errorf("No CYFR is set up in the folder %s. Run 'cyfr up' to set one up", dir)
 }
 
 // setupNotFinished is the one name of a first run not finished in CYFR's
 // folder dir, and what finishes it.
 func setupNotFinished(dir string) string {
-	return "CYFR's setup in " + dir + " is not finished: run 'cyfr up' to finish it"
+	return "CYFR's setup in " + dir + " is not finished. Run 'cyfr up' to finish it"
 }
 
 // folderAnnotation marks a command that acts on CYFR's folder, and each
@@ -262,7 +276,7 @@ func absolutePaths(c *cobra.Command, args []string) error {
 		}
 		var full string
 		if full, err = filepath.Abs(p); err != nil {
-			err = fmt.Errorf("cyfr cannot tell the directory it was started in (%v), so nothing was changed", err)
+			err = fmt.Errorf("cyfr cannot tell which folder it was started in (%v), so nothing was changed", err)
 			return p
 		}
 		return full

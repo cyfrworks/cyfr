@@ -15,10 +15,12 @@ const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? 
 /** What kind of credential somebody else shares. */
 const KINDS: Record<Offered["kind"], string> = { api_key: "API key" };
 
+/** How a share stands, in words. */
+const STATES: Record<Share["state"], string> = { live: "Shared", revoked: "Stopped" };
 /** How often a share may be used in a day, by each person and by all of them. */
 function limits({ each_person: each, everyone: all }: Share["caps"]): string {
   if (each === undefined && all === undefined) return "No daily limit";
-  return `Each day ${each === undefined ? "no limit" : each.toLocaleString()} for each person, ${all === undefined ? "no limit" : all.toLocaleString()} in all`;
+  return `Each day ${each === undefined ? "no limit" : each.toLocaleString()} for each person, ${all === undefined ? "no limit" : all.toLocaleString()} in total`;
 }
 
 export function shares(ground: Ground, page: Page): void {
@@ -50,7 +52,7 @@ export function shares(ground: Ground, page: Page): void {
     }
     return { yours, others };
   };
-  const unread = el("div", { class: "acts", hidden: "" }, el("p", { class: "quiet", role: "status" }, "Not all of what these shares name could be read. Each can be ended all the same."), button("Read again", () => void list.again()));
+  const unread = el("div", { class: "acts", hidden: "" }, el("p", { class: "quiet", role: "status" }, "Some names couldn’t be read. You can still stop each share."), button("Try again", () => void list.again()));
   const read = async () => {
     // A share is listed and can be ended whether or not what it names could be read. What an earlier reading had is not said for this one.
     [names, threads] = await Promise.all([credentials().catch(() => undefined), sharedChoices(ground, true).catch(() => undefined)]);
@@ -59,7 +61,7 @@ export function shares(ground: Ground, page: Page): void {
   /** Those who sit in `thread`, by who they are and what it is called now. */
   const sitters = (thread: string) => {
     const shown = el("span", {});
-    people.says(shown, () => void (shown.textContent = threads === undefined ? "a thread that could not be read" : (threads().find(([of]) => of === thread)?.[1] ?? "a thread you are not in")));
+    people.says(shown, () => void (shown.textContent = threads === undefined ? "a thread that couldn’t be read" : (threads().find(([of]) => of === thread)?.[1] ?? "a thread you aren’t in")));
     return shown;
   };
   const whom = (audience: Audience) => ("person" in audience ? people.shows(audience.person) : "thread" in audience ? sitters(audience.thread) : "everyone here");
@@ -71,19 +73,19 @@ export function shares(ground: Ground, page: Page): void {
     uses.replaceChildren(part("Used today by", rows.length > 0 ? el("div", { class: "rows" }, ...rows) : empty("No one has used this share today.")));
   };
   const offered = el("div", { class: "rows" });
-  const noOffers = empty("Nothing is shared with you now.");
+  const noOffers = empty("Nothing is shared with you.");
   const list: Listing = page.list(
     async () => {
       await read();
       const { yours, others } = await all();
       const theirs = new Map(apart(others.map(({ share, name }) => [share, name])));
-      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("div", { class: "setting-meta" }, el("div", {}, people.shows(owner, (called) => `of ${called}`), ` · ${KINDS[kind]} · sent to ${hosts.join(", ")}`)))));
+      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("div", { class: "setting-meta" }, el("div", {}, people.shows(owner, (called) => `from ${called}`), ` · ${KINDS[kind]} · sent to ${hosts.join(", ")}`)))));
       return { items: yours };
     },
     ({ share, subject, audience, caps, state, used_today }, again, made) =>
       row(
-        names === undefined ? "A credential that could not be read" : (names.get(subject) ?? "A credential you do not have any more"),
-        el("div", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), el("div", {}, whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`)),
+        names === undefined ? "A credential that couldn’t be read" : (names.get(subject) ?? "A credential you no longer have"),
+        el("div", { class: "setting-meta" }, pill(STATES[state]), el("div", {}, whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`)),
         button("Who used it", () => look(share)),
         state === "live" && page.act("share.revoke", { share }, again),
       ),

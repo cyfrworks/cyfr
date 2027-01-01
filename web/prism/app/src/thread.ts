@@ -211,14 +211,14 @@ export class Thread {
       this.#follow();
       return { message: sent.message };
     } catch (error) {
-      return { why: why(error, "That could not be sent."), ...became(error) };
+      return { why: why(error, "That couldn’t be sent."), ...became(error) };
     }
   }
 
   /** Stops what the Aqua is doing here. */
   async stop(): Promise<void> {
     const { thread } = this.state;
-    if (thread) await this.#ask(() => this.#kernel.call("thread.stop", { thread }), "That could not be stopped.");
+    if (thread) await this.#ask(() => this.#kernel.call("thread.stop", { thread }), "That couldn’t be stopped.");
   }
 
   /** Nobody looks at it any more. What it had read is kept for the page that opens it next, unless its person may read it no more. */

@@ -12,7 +12,7 @@ use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewInspect, CrewInspectAnswer, CrewSet, CrewSetAnswer};
 use aqua::ports::Capture;
 use compendium::testkit::{self, Shelf};
-use opus::ops::{ProgramCreate, ProgramHandlers};
+use opus::ops::{ProgramCreate, ProgramHandlers, ProgramInstall};
 use opus::testkit::locus::backends::{Code, Does, FakeBackends, Operation};
 use opus::testkit::programs::brain::FakeBrain;
 use prima::digest::Digest;
@@ -23,7 +23,9 @@ use sanctum::testing::{self, athanor_of, person};
 use serde_json::{Value, json};
 
 use super::assistant::hears;
-use super::turns::{Home, home_with_programs, lines, me, raw, turn, turns_of, unanswered};
+use super::turns::{
+    Home, home_with_programs, last_change, lines, me, raw, turn, turns_of, unanswered,
+};
 
 const COMMAND: &str = "cyfr-claude-code";
 
@@ -181,8 +183,9 @@ async fn program_permission_is_denied_once_and_the_turn_can_finish() {
         }
         let read = home.read(me(), thread).await;
         assert!(
-            read.iter().any(|(_, text)| text
-                == "aqua: CYFR turned down the program’s request to run a command.")
+            read.iter().any(
+                |(_, text)| text == "aqua: CYFR denied the program’s request to run a command."
+            )
         );
         assert!(!read.iter().any(|(_, text)| text.contains("Private")));
         let replies = program.heard("reply");
@@ -290,15 +293,15 @@ async fn program_permission_notices_are_once_per_kind_across_a_turns_steps() {
     let notices: Vec<_> = read
         .iter()
         .filter_map(|(_, text)| {
-            text.starts_with("aqua: CYFR turned down")
+            text.starts_with("aqua: CYFR denied")
                 .then_some(text.as_str())
         })
         .collect();
     assert_eq!(
         notices,
         [
-            "aqua: CYFR turned down the program’s request to run a command.",
-            "aqua: CYFR turned down the program’s request to edit a file.",
+            "aqua: CYFR denied the program’s request to run a command.",
+            "aqua: CYFR denied the program’s request to edit a file.",
         ]
     );
     assert_eq!(read.last().unwrap().1, "Answered");
@@ -576,6 +579,44 @@ async fn a_program_that_does_not_start_says_what_would_have_it_start() {
     assert_eq!(why, Some(Unanswered::FolderFull));
 }
 
+/// Who writes while their program is being installed is told that, and which it is:
+/// it did not fail. What they write once it is there it answers.
+#[tokio::test]
+async fn a_program_that_is_being_installed_is_said_to_be_by_its_name() {
+    let (home, program, service) = thinking(|told| (told["t"] == "update").then(Vec::new)).await;
+    home.opus.start();
+    let installs = {
+        let (gate, opus) = (home.sanctum.clone(), home.opus.clone());
+        tokio::spawn(async move {
+            let (caller, install) = (person(me()), json!({ "program": "thinker", "seen": 1 }));
+            let answered = gate.gate().answer::<ProgramInstall>(
+                &caller,
+                raw(&install, "i1"),
+                |call| Box::pin(async move { ProgramHandlers::install(&*opus, call).await }),
+                sanctum::unrepeatable,
+            );
+            answered.await.map(drop)
+        })
+    };
+    program.until_heard("update").await;
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let turn = last_change(&home, thread).await;
+    assert_eq!(turn.why, Some(Unanswered::ProgramInstalling));
+    assert_eq!(turn.program.as_deref(), Some("thinker"));
+
+    let asked = program.heard("update")[0]["id"].clone();
+    let done = json!({ "t": "updated", "id": asked, "change": "installed", "after": "1.3.0" });
+    let (session, _) = service.running().remove(0);
+    service.has(&session, vec![Does::line(&done.to_string())]);
+    installs.await.unwrap().unwrap();
+    home.say("k2", "Again.").await;
+    home.carry().await;
+    let turn = last_change(&home, thread).await;
+    assert_eq!((turn.why, turn.program), (None, None));
+    assert_eq!(last(&home, thread).await, "Answered");
+}
+
 /// One that is taken away leaves an Aqua that has nothing to think with.
 #[tokio::test]
 async fn a_program_that_is_not_there_is_said_to_be_missing() {
@@ -660,7 +701,7 @@ async fn a_program_is_told_what_waits_and_goes_on_with_its_session_for_what_is_a
     let [waits] = &before[..] else {
         panic!("{before:?}")
     };
-    assert!(waits.starts_with("The home said:"), "{waits}");
+    assert!(waits.starts_with("CYFR said:"), "{waits}");
     assert!(
         waits.ends_with(r#"{"asked":["What do I know?"],"waits":["Notes"]}"#),
         "{waits}"
@@ -2034,7 +2075,7 @@ async fn a_program_is_told_the_newest_of_a_thread_it_is_asked_beside() {
     };
     assert!(beside.ends_with(r#""said":"Tuesday at three."}"#));
     assert!(beside.contains("Part 9.") && !beside.contains("Part 0."));
-    assert!(beside.contains("Not all that was said there last is told here"));
+    assert!(beside.contains("Not all of its latest messages are here"));
 }
 
 /// A turn of hers waits at a card as she says something and stops it before her

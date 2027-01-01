@@ -106,7 +106,7 @@ operations:
           next: { $ref: "#/$defs/PlaceIn" }
     words:
       title: Canvas
-      labels: { thread: Thread, of: Of it, after: After }
+      labels: { thread: Thread, of: Part, after: After }
 
   # All of it is done, or none is.
   canvas.apply:
@@ -176,8 +176,8 @@ operations:
           card: { $ref: "#/$defs/CardId" }
     comes_to: { applied: done, changed: nothing, asked: asked }
     words:
-      title: Draw this
-      labels: { thread: Thread, base: As seen, ops: What to do }
+      title: Draw on the canvas
+      labels: { thread: Thread, base: Seen at revision, ops: Changes }
 
   # Named by what its bytes hash to, so its pieces are of one asset however
   # long after each other they are read, and whoever has it whole can tell.
@@ -216,13 +216,13 @@ operations:
           base64: { type: string, maxLength: 174764 }
           next: { $ref: "#/$defs/Bytes" }
     words:
-      title: On the canvas
-      labels: { thread: Thread, blob: Asset, from: From }
+      title: A file on the canvas
+      labels: { thread: Thread, blob: File, from: From }
 
   # It is said, and does nothing else. In a thread of the person's own their
   # Aqua is told; in a shared one it stands on the canvas for whoever reads.
   canvas.act:
-    summary: Press, move or send something that is on a canvas.
+    summary: Press, move or send something on a canvas.
     effect: write
     planes: [external]
     caller: person
@@ -260,8 +260,8 @@ operations:
           revision: { $ref: "#/$defs/Revision" }
     comes_to: { acted: done, changed: nothing }
     words:
-      title: Use this
-      labels: { thread: Thread, node: On, seen: As seen, did: What you did }
+      title: Use an item on the canvas
+      labels: { thread: Thread, node: Item, seen: Seen at revision, did: What you did }
 
   # Where this screen is, whole each time. Nothing of it is kept: it stores
   # nothing and changes nothing, so it is a read.
@@ -287,7 +287,7 @@ operations:
     answers:
       told: { type: object, additionalProperties: false, properties: {} }
     words:
-      title: Where you are
+      title: Show where you are
       labels: { thread: Thread, screen: Screen, now: Where }
 
 streams:

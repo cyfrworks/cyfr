@@ -312,7 +312,7 @@ export class Kernel {
   #ask(message: Request, called?: AbortSignal): Promise<unknown> {
     const id = this.#next++;
     return new Promise((resolve, reject) => {
-      const cancelled = () => new Refused({ class: "cancelled", reason: "cancelled", message: "That was called off.", stage: "application" });
+      const cancelled = () => new Refused({ class: "cancelled", reason: "cancelled", message: "That was cancelled.", stage: "application" });
       if (called?.aborted) return reject(cancelled());
       const off = () => {
         if (!this.#asked.delete(id)) return;

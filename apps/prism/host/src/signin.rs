@@ -30,9 +30,11 @@
 use std::sync::Arc;
 
 use prima::digest::Digest;
-use prima::identity::grammar::Address;
+use prima::identity::grammar::{Address, Invalid};
 use prima::identity::sign_in::{PasskeyAnswer, fragment, parse_fragment};
-use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer, State};
+use prima::identity::{
+    Broken, Change, Entry, Identifier, Key, Signature, Signer, State, Unfollowed,
+};
 use prima::jcs;
 use prima::json::{Members, Value, object};
 
@@ -277,6 +279,8 @@ pub enum Reconciled {
     /// An entry does not follow, or the log is not the one that was seen
     /// before with more after it.
     NotTrusted,
+    /// The log has a kind of entry that this release knows none of.
+    Newer,
     Unreachable,
 }
 
@@ -294,8 +298,13 @@ pub fn reconcile(
         Directory::Closed => return Reconciled::Closed,
         Directory::Unreachable => return Reconciled::Unreachable,
     };
-    let Ok(state) = State::walk(log, &Curves) else {
-        return Reconciled::NotTrusted;
+    let state = match State::walk(log, &Curves) {
+        Ok(state) => state,
+        Err(Broken {
+            why: Unfollowed::Invalid(Invalid::UnknownKind(_)),
+            ..
+        }) => return Reconciled::Newer,
+        Err(_) => return Reconciled::NotTrusted,
     };
     let goes_on = seen.is_none_or(|(seq, head)| {
         // An entry's place is its number: the walk holds each to it.
@@ -331,6 +340,8 @@ pub enum Failure {
     HeldUp,
     /// The account's record could not be trusted.
     NotTrusted,
+    /// The account's record is of a later release than this app.
+    AccountNewer,
     /// The directory does not answer. It is asked again.
     Unreachable,
     /// The device could not make a key, or keep one.
@@ -1144,7 +1155,7 @@ impl SignIn {
             }
             // An unsigned word ends access, and is no reason to destroy a key.
             Reconciled::Closed => self.sign_out(),
-            Reconciled::NotTrusted => Vec::new(),
+            Reconciled::NotTrusted | Reconciled::Newer => Vec::new(),
             Reconciled::Unreachable => {
                 self.phase = Phase::Checking {
                     forgets,
@@ -1281,6 +1292,7 @@ impl SignIn {
                 return self.is_nobodys(signed.map(|_| Failure::NotListed).or(late));
             }
             Reconciled::NotTrusted => return self.is_nobodys(Some(Failure::NotTrusted)),
+            Reconciled::Newer => return self.is_nobodys(Some(Failure::AccountNewer)),
             Reconciled::Listed(state) => {
                 // That it is listed says that a passkey signed for it. That one
                 // was used for this attempt, its proof has to say by itself.

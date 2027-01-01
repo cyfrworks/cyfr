@@ -64,15 +64,18 @@ pub mod feed {
                 arg: "name",
                 kind: "feed",
             }),
-            labels: &[("name", "Feed"), ("seen", "The revision it is at")],
+            labels: &[("name", "Feed"), ("seen", "At revision")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "End a feed for good.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"At revision\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
             ),
             title: "End this feed",
-            sentence: Some("It runs no more, and its pages have nothing of it to read."),
+            sentence: Some(
+                "It stops running, and its result is no longer there for pages to read.",
+            ),
         };
         type Args = FeedDeleteArgs;
         type Answer = FeedDeleteAnswer;
@@ -89,7 +92,7 @@ pub mod feed {
             None
         }
     }
-    /// What a feed of yours runs, what that is given, and what its result has to be.
+    /// What a feed of yours runs, its input, and what its result has to be.
     pub struct FeedInspect;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -154,8 +157,9 @@ pub mod feed {
             }),
             labels: &[("name", "Feed")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "What a feed of yours runs, what that is given, and what its result has to be.",
+            summary: "What a feed of yours runs, its input, and what its result has to be.",
             args_schema: None,
             title: "How this feed is set up",
             sentence: None,
@@ -166,7 +170,7 @@ pub mod feed {
             None
         }
     }
-    /// What is kept fresh for your pages.
+    /// Your feeds, which keep results up to date for your pages.
     pub struct FeedList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -231,8 +235,9 @@ pub mod feed {
             resource: None,
             labels: &[("after", "After")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "What is kept fresh for your pages.",
+            summary: "Your feeds, which keep results up to date for your pages.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
             ),
@@ -245,7 +250,7 @@ pub mod feed {
             None
         }
     }
-    /// Have a feed run no more until it is resumed.
+    /// Pause a feed until it is resumed.
     pub struct FeedPause;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -305,16 +310,17 @@ pub mod feed {
                 arg: "name",
                 kind: "feed",
             }),
-            labels: &[("name", "Feed"), ("seen", "The revision it is at")],
+            labels: &[("name", "Feed"), ("seen", "At revision")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "Have a feed run no more until it is resumed.",
+            summary: "Pause a feed until it is resumed.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"At revision\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
             ),
             title: "Pause this feed",
             sentence: Some(
-                "It runs no more until you resume it. What it last returned stays.",
+                "It stops running until you resume it. Its last result stays.",
             ),
         };
         type Args = FeedPauseArgs;
@@ -332,7 +338,7 @@ pub mod feed {
             None
         }
     }
-    /// Have a feed that is paused go on.
+    /// Resume a paused feed.
     pub struct FeedResume;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -392,16 +398,17 @@ pub mod feed {
                 arg: "name",
                 kind: "feed",
             }),
-            labels: &[("name", "Feed"), ("seen", "The revision it is at")],
+            labels: &[("name", "Feed"), ("seen", "At revision")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "Have a feed that is paused go on.",
+            summary: "Resume a paused feed.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"At revision\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
             ),
             title: "Resume this feed",
             sentence: Some(
-                "It runs now, and goes on under your name until you pause or end it, whether you are here or not.",
+                "It runs now, and keeps running in your name until you pause or end it, also while you are away.",
             ),
         };
         type Args = FeedResumeArgs;
@@ -419,7 +426,7 @@ pub mod feed {
             None
         }
     }
-    /// Keep what a reagent's function returns fresh, for a page to read by name.
+    /// Run a function of a reagent at an interval, and keep its last result for a page to read by name.
     pub struct FeedSet;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -511,24 +518,25 @@ pub mod feed {
             }),
             labels: &[
                 ("entry", "Reagent"),
-                ("every_minutes", "Every so many minutes"),
+                ("every_minutes", "Every (minutes)"),
                 ("function", "Function"),
-                ("input", "With"),
-                ("label", "Shown as"),
-                ("name", "Called"),
-                ("seen", "The revision it is changed from"),
-                ("seen_paused", "Seen paused"),
-                ("shape", "Holds to"),
+                ("input", "Input"),
+                ("label", "Title"),
+                ("name", "Name"),
+                ("seen", "Changed from revision"),
+                ("seen_paused", "Was paused"),
+                ("shape", "Expected result"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &["input", "shape"],
-            summary: "Keep what a reagent's function returns fresh, for a page to read by name.",
+            summary: "Run a function of a reagent at an interval, and keep its last result for a page to read by name.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":80,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Seen paused\",\"type\":\"boolean\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every (minutes)\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"Input\",\"type\":\"object\"},\"label\":{\"description\":\"Title\",\"maxLength\":80,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Name\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from revision\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Was paused\",\"type\":\"boolean\"},\"shape\":{\"description\":\"Expected result\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
             ),
-            title: "Keep this fresh",
+            title: "Set up this feed",
             sentence: Some(
-                "It runs under your name until you end it, whether you are here or not.",
+                "While active, it runs in your name until you end it, also while you are away.",
             ),
         };
         type Args = FeedSetArgs;
@@ -782,27 +790,27 @@ pub mod feed {
             &self,
             call: ::sanctum::Admitted<FeedDelete>,
         ) -> ::prima::task::BoxFuture<'_, Result<FeedDeleteAnswer, ::prima::Refusal>>;
-        /// What a feed of yours runs, what that is given, and what its result has to be.
+        /// What a feed of yours runs, its input, and what its result has to be.
         fn inspect(
             &self,
             call: ::sanctum::Admitted<FeedInspect>,
         ) -> ::prima::task::BoxFuture<'_, Result<FeedInspectAnswer, ::prima::Refusal>>;
-        /// What is kept fresh for your pages.
+        /// Your feeds, which keep results up to date for your pages.
         fn list(
             &self,
             call: ::sanctum::Admitted<FeedList>,
         ) -> ::prima::task::BoxFuture<'_, Result<FeedListAnswer, ::prima::Refusal>>;
-        /// Have a feed run no more until it is resumed.
+        /// Pause a feed until it is resumed.
         fn pause(
             &self,
             call: ::sanctum::Admitted<FeedPause>,
         ) -> ::prima::task::BoxFuture<'_, Result<FeedPauseAnswer, ::prima::Refusal>>;
-        /// Have a feed that is paused go on.
+        /// Resume a paused feed.
         fn resume(
             &self,
             call: ::sanctum::Admitted<FeedResume>,
         ) -> ::prima::task::BoxFuture<'_, Result<FeedResumeAnswer, ::prima::Refusal>>;
-        /// Keep what a reagent's function returns fresh, for a page to read by name.
+        /// Run a function of a reagent at an interval, and keep its last result for a page to read by name.
         fn set(
             &self,
             call: ::sanctum::Admitted<FeedSet>,

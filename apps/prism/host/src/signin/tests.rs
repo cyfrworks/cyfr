@@ -2,6 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 use super::*;
+use crate::links::SCHEME;
 use crate::testkit::{FakeDraw, FakeHolder, FakeLockWatch, FakeLog, Holds, directory};
 
 /// A device, its account's log, and what the app has kept of them.
@@ -159,7 +160,7 @@ fn link(back: &Return) -> String {
         Signed::Proof(proof) => object([("proof", proof.to_json())]),
     };
     let (attempt, signed) = (attempt.encoded(), fragment(&signed));
-    format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}")
+    format!("{SCHEME}:/account/done?attempt={attempt}&signed={signed}")
 }
 
 #[test]
@@ -476,6 +477,29 @@ fn a_log_that_cannot_be_trusted_adopts_nothing() {
     }
 }
 
+/// A kind of entry that this release does not know says that the app is what
+/// has to change, and breaks nothing: no key is adopted, and the one that is
+/// here stays.
+#[test]
+fn an_account_of_a_later_release_is_told_to_update_the_app() {
+    let mut device = Device::signed_out();
+    let known = device.sign_in.known();
+    let pending = device.start(0);
+    device.sign_in.returned(&device.done(&pending), 1);
+    let mut log = device.log.values();
+    let Some(Value::Object(last)) = log.last_mut() else {
+        panic!("an entry is an object")
+    };
+    last.insert("kind".to_owned(), "reclaim".into());
+    let handle = Called::Held("alice".to_owned());
+    let answered = Directory::Answered { log, handle };
+    let acts = device.sign_in.read(&device.log.account(), &answered, 2);
+    let shown = Act::Show(Step::Failed(Failure::AccountNewer));
+    assert_eq!(acts, [Act::Forget, shown]);
+    assert_eq!(device.sign_in.known(), known);
+    assert!(!device.sign_in.is_signed_in());
+}
+
 /// The registry says what an account is called, and nothing else goes by it: a
 /// name that is not to be read holds up no sign-in, and takes none away.
 #[test]
@@ -769,7 +793,7 @@ fn a_return_that_starts_the_app_comes_before_anything_is_decided() {
             5,
         ),
         (back.clone(), ATTEMPT_MS),
-        ("run.cyfr.app:/oauth?state=n.x&code=y".to_owned(), 5),
+        (format!("{SCHEME}:/oauth?state=n.x&code=y"), 5),
     ] {
         let mut device = Device::new();
         let pending = device.start(0);

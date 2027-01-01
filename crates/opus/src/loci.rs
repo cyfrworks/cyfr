@@ -62,7 +62,7 @@ const LEAVES_WITHIN: Duration = Duration::from_secs(2);
 const FULL: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("no_place"),
-    "There is no room to run it just now. Try again later.",
+    "There isn't enough room to run it right now. Try again later.",
 );
 
 /// Whom a place is for.

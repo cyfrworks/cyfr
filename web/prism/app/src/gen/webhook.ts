@@ -87,20 +87,20 @@ export const operations = {
     "words": {
       "labels": {
         "digest": "Fingerprint of what you looked at",
-        "sent": "Sent",
-        "sent.delivery": "Header that tells deliveries apart",
-        "sent.header": "Header with the signature",
-        "sent.prefix": "What stands before the signature",
+        "sent": "Delivery",
+        "sent.delivery": "Delivery ID header",
+        "sent.header": "Signature header",
+        "sent.prefix": "Text before the signature",
         "signed_with": "Signed with",
         "starts": "Starts",
         "starts.reagent.entry": "Starts the reagent",
-        "starts.reagent.function": "By its function",
-        "starts.reagent.input": "With",
-        "starts.thread.note": "What it writes there",
+        "starts.reagent.function": "Function",
+        "starts.reagent.input": "Input",
+        "starts.thread.note": "What it writes",
         "starts.thread.thread": "Writes in the thread",
-        "title": "Called"
+        "title": "Name"
       },
-      "sentence": "Whoever can sign with this credential can start this under your name, until you end it.",
+      "sentence": "Anyone who can sign with this credential can start this in your name, until you end it.",
       "title": "Make a webhook"
     }
   },
@@ -110,7 +110,7 @@ export const operations = {
       "labels": {
         "webhook": "Webhook"
       },
-      "sentence": "Its address takes nothing more, and what it started that still runs is stopped.",
+      "sentence": "Its address stops working, and anything it started that is still running is stopped.",
       "title": "End this webhook"
     }
   },

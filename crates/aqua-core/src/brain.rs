@@ -130,7 +130,7 @@ fn call(call: &ToolCall) -> Block {
 const NO_ANSWER: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("model_answer_unreadable"),
-    "The model's answer could not be read.",
+    "The model's answer couldn't be read.",
 );
 const SAID_NOTHING: Refusal = Refusal::new(
     Class::Unavailable,
@@ -186,32 +186,32 @@ fn declined_as(kind: DeclineKind) -> Refusal {
         DeclineKind::SecretDenied => (
             Class::SetupRequired,
             NO_KEY,
-            "Connect a key for the model first.",
+            "Add a credential for the model first.",
         ),
         DeclineKind::Authentication => (
             Class::SetupRequired,
             "model_key_refused",
-            "The model's provider did not take the key.",
+            "The model's provider rejected the credential.",
         ),
         DeclineKind::RateLimited => (
             Class::RateLimited,
             "model_rate_limited",
-            "The model's provider asks to wait a moment.",
+            "The model's provider has reached a limit. Try again in a moment.",
         ),
         DeclineKind::Overloaded | DeclineKind::ProviderError | DeclineKind::IncompleteStream => (
             Class::Unavailable,
             "model_unavailable",
-            "The model's provider did not answer.",
+            "The model's provider didn't respond.",
         ),
         DeclineKind::UnknownModel => (
             Class::SetupRequired,
             "model_unknown",
-            "The provider does not have this model.",
+            "The provider doesn't have this model.",
         ),
         DeclineKind::InvalidRequest => (
             Class::InvalidArgument,
             "model_refused_request",
-            "The model's provider did not take the request.",
+            "The model's provider rejected the request.",
         ),
     };
     Refusal::new(class, Reason::new(reason), message)

@@ -23,17 +23,17 @@ use crate::{Opus, Runs, rows};
 const OVER: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("attempt_over"),
-    "What was to be said was said by a run that has ended.",
+    "The run that wanted to say this has ended.",
 );
 const DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("line_denied"),
-    "Its person did not allow this to be said there.",
+    "You didn't allow this to be shared in that thread.",
 );
 const UNANSWERED: Refusal = Refusal::new(
     Class::Timeout,
     sanctum::UNANSWERED,
-    "Nobody answered the card for this in time, so it was not said there.",
+    "Nobody answered the card for this in time, so it wasn't shared in that thread.",
 );
 
 /// A run that was shown a credential does not say it where others read, and
@@ -41,7 +41,7 @@ const UNANSWERED: Refusal = Refusal::new(
 const TELLS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("aloud_tells"),
-    "This cannot be said there.",
+    "This can't be shared in that thread.",
 );
 
 const UNDECIDED: Refusal = Refusal::new(

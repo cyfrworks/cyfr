@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=CYFR
-Comment=A workspace for working with AI
+Comment=A secure alchemy lab for your circle — human and agent
 Exec=/usr/bin/prism %u
-Icon=run.cyfr.app
+Icon=@APP@
 StartupNotify=true
-StartupWMClass=run.cyfr.app
+StartupWMClass=@APP@
 Categories=Office;

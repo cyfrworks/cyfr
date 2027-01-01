@@ -42,7 +42,8 @@ asked=${FOR_RELEASE:-false}
 trap 'restores; rm -rf "$work"' EXIT
 
 if [ -z "${DIAL:-}" ]; then
-  case "$(uname -s)" in Linux) system=linux ;; Darwin) system=macos ;; *) system=windows ;; esac
+  case "$(uname -m)" in arm64 | aarch64) processor=arm64 ;; *) processor=amd64 ;; esac
+  case "$(uname -s)" in Linux) system=linux-$processor ;; Darwin) system=macos-arm64 ;; *) system=windows-${processor/amd64/x64} ;; esac
   DIAL=$work/dial
   python3 -I "$package/dial.py" "$DIAL" "$system"
 fi
@@ -72,7 +73,7 @@ for which in "$@"; do
       "$package/linux/package.sh" "$work/prism" "$DIAL" "$LICENCES" "$folder/$which.deb" "$folder/$which.rpm"
       ;;
     Darwin)
-      "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --bundles app --no-sign --config ../package/mac/links.json -- --locked
+      "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --bundles app --no-sign --config ../package/links.json -- --locked
       mkdir "$work/$which"
       ditto "$made/bundle/macos/CYFR.app" "$work/$which/CYFR.app"
       hdiutil create -quiet -volname CYFR -srcfolder "$work/$which" -format UDZO "$folder/$which.dmg"
@@ -81,7 +82,7 @@ for which in "$@"; do
     *)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --no-bundle -- --locked
       rm -rf "$made/bundle/nsis"
-      "$package/tauri.sh" bundle ${debug[@]+"${debug[@]}"} --bundles nsis --config ../package/links.json --no-sign
+      "$package/tauri.sh" bundle ${debug[@]+"${debug[@]}"} --bundles nsis --config "$("$package/links.sh")" --no-sign
       mv "$made"/bundle/nsis/*.exe "$folder/$which.exe"
       ;;
   esac

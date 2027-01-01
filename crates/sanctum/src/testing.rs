@@ -38,8 +38,8 @@ use prima::{
 };
 
 use crate::cards::{
-    Allowed, Arguments, Attachable, Checked, Confirmed, Content, Defining, Definition, Disclosure,
-    Line, LineKind, preview, unshowable,
+    Allowed, Arguments, Attachable, Checked, Confirmed, Content, Defining, Disclosure, Line,
+    LineKind, preview, unshowable,
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
@@ -55,8 +55,8 @@ use crate::gate::{
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers,
-    Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    Chats, Credentials, Definitions, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences,
+    Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -97,9 +97,9 @@ pub use threads::{
 };
 
 pub use cards::{
-    Shown, allows_once, answers_kept, attached, chat_of, chats_of, disclosed, ends_at, enters_anew,
-    gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renames, renews,
-    revokes, stood,
+    Shown, allows_once, answers_kept, attached, chat_of, chats_of, defined, disclosed, ends_at,
+    enters_anew, gives_more, gives_to, holds_back, lasts_until, lets, lets_in, makes, may_do,
+    places, renames, renews, revokes, stood, suspends,
 };
 pub use conformance::{
     CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
@@ -883,6 +883,7 @@ fn attachable(
             oauth: None,
         },
         envelope: Envelope("test".to_owned()),
+        ends_by: None,
     }
 }
 
@@ -1678,8 +1679,7 @@ impl Definitions for Nothing {
         _rows: &arca::AthanorRead<'_, '_>,
         _operation: &OpName,
         _args: &str,
-        _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        _fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
+        _credentials: &Credentials<'_>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
     }
@@ -2043,6 +2043,7 @@ pub mod custody {
                 bound: Digest::of(b"as it stands"),
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
+                ends_by: None,
             })),
             lent: None,
             disclosure: None,
@@ -2077,6 +2078,7 @@ pub mod custody {
             bound: Digest::of(b"as it stands"),
             binding: (*held.binding).clone(),
             envelope: held.envelope.clone(),
+            ends_by: None,
         };
         let leave = Disclosure::unrecorded(shown, field.to_owned(), reader.clone());
         Allowed {
@@ -2150,7 +2152,7 @@ pub mod custody {
 const UNSCRIPTED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("credentials_unavailable"),
-    "Credentials cannot be used just now.",
+    "Credentials can't be used right now. Try again in a moment.",
 );
 
 impl FakeCustody {

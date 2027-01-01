@@ -19,6 +19,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import APP from "../../../apps/prism/shell/tauri.conf.json" with { type: "json" };
 import { ANSWERS, HELD } from "../kernel/test/held.ts";
 import { reads } from "../kernel/test/stub-roster.ts";
 import { browser, proof, until } from "./browser.mjs";
@@ -31,7 +32,7 @@ const card = exchanges[0].steps[0].card;
 const steps = exchanges.flatMap(({ steps }) => steps);
 /** One that is signed, and what the host says of it once nobody answered the system. */
 const signed = { ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] };
-const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer to whether it is you. Nothing was signed. Press Sign to be asked again.", stage: "surface" };
+const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer from you, so nothing was signed. Press Sign to be asked again.", stage: "surface" };
 /** For how long the keys rest after the system's prompt before one counts (`kernel/src/guard.ts`). */
 const REST_MS = 1_000;
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
@@ -254,6 +255,61 @@ async function run(keep, pictures) {
     }
     await says({ t: "close", token, why: "replaced" });
   }
+
+  // ── whose computer it is ────────────────────────────────────
+  // Whoever comes in by an invitation is told that right under its link, whatever else the page says, and in the app's smallest window and with large letters too.
+  const INVITATION = `https://cyfr.run/open#1/4030/tc${"A".repeat(60)}/${"k".repeat(43)}/invite/${"c".repeat(43)}`;
+  const RUNS = "Whoever runs the computer this CYFR is on could read what you keep here.";
+  const gone = { home: "http://h-abc.localhost:4030", name: "CYFR", origin: "http://h-abc.localhost:4030", by_link: true, invited: true };
+  const { adding: unreached } = lists["homes-invited"];
+  const states = {
+    "none-yet": first.page,
+    "one-more": { ...list, adds: true },
+    offered: { ...list, offered: INVITATION },
+    connecting: { ...first.page, adding: gone },
+    "connecting-one-more": { ...list, adding: gone },
+    trouble: { ...first.page, adding: unreached },
+    "trouble-one-more": { ...list, adding: unreached },
+    list,
+  };
+  for (const [width, height] of [[WINDOW.width, WINDOW.height], [400, WINDOW.height], [WINDOW.width / 2, WINDOW.height / 2]]) {
+    await page.devtools("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+    for (const [state, page_] of Object.entries(states)) {
+      const token = `runs-${state}-${width}`;
+      await says({ t: "page", showing: { token, seq: 3, home: null }, page: page_ });
+      await arms(token);
+      const stands = await call((link, runs) => {
+        const dialog = document.querySelector("dialog[open]");
+        const field = dialog.querySelector("form > input, .pasted input");
+        if (!field.disabled) {
+          field.value = link;
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        const said = [...dialog.querySelectorAll(".runs")].filter((made) => made.checkVisibility());
+        const [its, at] = [said[0]?.getBoundingClientRect(), field.getBoundingClientRect()];
+        // What else the form shows is beside the field, over it, or under the sentence.
+        const others = [...dialog.querySelectorAll("form p, form button, form summary, form .moving")].filter((made) => made !== said[0] && made.checkVisibility() && made.textContent.trim() !== "");
+        const between = others.filter((made) => {
+          const box = made.getBoundingClientRect();
+          return its && box.bottom > at.bottom + 1 && box.top < its.bottom - 1;
+        });
+        said[0]?.scrollIntoView({ block: "nearest" });
+        return { says: said.map((made) => made.textContent).join() === runs, gap: Math.round(its?.top - at.bottom), between: between.map((made) => made.textContent), wide: dialog.scrollWidth <= dialog.clientWidth && its?.left >= at.left - 1 };
+      }, INVITATION, RUNS);
+      if (pictures) await writeFile(join(pictures, `${token}.png`), await page.screenshot());
+      assert.deepEqual([stands.says, stands.gap >= 0 && stands.gap <= 12, stands.between, stands.wide], [true, true, [], true], `${token}: ${stands.gap} under the link`);
+      // What was typed stays as the page is shown again: the next one begins with nothing.
+      await call(() => {
+        const field = document.querySelector("dialog[open] form > input");
+        if (field) field.value = "";
+        field?.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await says({ t: "close", token, why: "replaced" });
+    }
+  }
+  await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
+  step("whose computer a CYFR is on stands right under an invitation's link, in every state of both pages that take one and in the smallest window");
+
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");
   await picture("homes");
@@ -295,13 +351,13 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "three", why: "replaced" });
   await says({ t: "page", showing: { token: "three-b", seq: 3, home: null }, page: { ...list, homes: list.homes.map((row, at) => (at === 1 ? { ...row, state: "lost" } : row)) } });
   await arms("three-b");
-  assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting"))], [[true, false], false]);
+  assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach"))], [[true, false], false]);
   await press("Remove");
   assert.match(await call(() => document.querySelector("dialog[open] h2").textContent), /^Remove “Alice” from this app\?$/);
   await press("Keep");
   // Back from there, the list is as the host told it last.
   await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
-  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting")), true);
+  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach")), true);
   assert.equal((await asked()).length, asksBefore);
   // A name that is being typed stays while another CYFR comes to stand otherwise, and whoever goes back has the list as it was told last.
   await sleep(450);
@@ -321,7 +377,7 @@ async function run(keep, pictures) {
   await sleep(450);
   await press("Cancel");
   await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
-  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting")), false);
+  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach")), false);
   // The host heard that something was typed, under each page's token, and nothing else.
   assert.deepEqual([...new Set((await asked()).slice(asksBefore).map(([, said]) => `${said.t} ${said.token}`))], ["typed three-b", "typed three-e"]);
   await says({ t: "close", token: "three-e", why: "replaced" });
@@ -462,7 +518,7 @@ async function run(keep, pictures) {
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
   assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
-  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed since you signed.*for \d+ more seconds/);
+  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed after you signed.*for \d+ more seconds/);
   await picture("card-again");
   await says({ t: "close", token: "lost", why: "expired" });
   await says({ t: "page", showing: { token: "over", seq: 5, home: alice }, page: { page: "notice", notice: "card", title: card.title, why: "expired" } });
@@ -524,7 +580,7 @@ async function run(keep, pictures) {
     ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], unsent: ["Alice"], why: null, notes: "github.com/cyfrworks/cyfr/releases" }],
     ["fetching", { newer: "2.2.0" }],
     ["installing", { newer: "2.2.0" }],
-    ["fetched", { newer: "2.2.0", command: "sudo apt install /home/alice/.cache/run.cyfr.app/cyfr_2.2.0_amd64.deb" }],
+    ["fetched", { newer: "2.2.0", command: `sudo apt install /home/alice/.cache/${APP.identifier}/cyfr_2.2.0_amd64.deb` }],
   ];
   for (const [step, with_] of updates) {
     const token = `update-${step}`;
@@ -648,14 +704,14 @@ async function run(keep, pictures) {
   // The host is told that something is typed there, and that it was said: the window's own close goes by that.
   const said = (await asked()).slice(typed).map(([, { t, is }]) => [t, is]);
   assert.deepEqual([said.every(([t]) => t === "typed"), said.at(-1)], [true, ["typed", false]]);
-  assert.equal(await call(() => document.querySelector("dialog[open] .status").textContent), "Press Cancel again to throw away what you typed.");
+  assert.equal(await call(() => document.querySelector("dialog[open] .status").textContent), "Press Cancel again to discard what you typed.");
   await picture("form-cancel-said-once");
   await sleep(400);
   await escape();
   assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "form-secret" }]);
   step("a form that holds what was typed is closed by a second press, which it says");
 
-  await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
+  await opens("pair", "needs a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
   await opens("share", "One person", { "vault.list": { entries: { more: false, entries: [credential] } } });
   await opens("security", "Sign out of this app");
   const numbers = (await asked()).filter(([, { t, token }]) => t === "call" && token === "form-security").map(([, { id }]) => id);

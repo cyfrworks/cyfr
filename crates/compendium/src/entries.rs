@@ -12,6 +12,7 @@ use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::json::{self, Document, Members};
 use prima::locus::authority::{Egress, Limits};
+use prima::words::{counted, in_words};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision, ScopeSet};
 use sanctum::Admitted;
 use sanctum::asking::{About, Doing, Leave};
@@ -38,44 +39,44 @@ use crate::{builds, registry};
 pub(crate) const NO_VERSION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("version_missing"),
-    "This needs the version, as in r:local.weather:1.0.0.",
+    "This needs a version, as in r:local.weather:1.0.0.",
 );
 const NOT_ALL: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("version_not_wanted"),
-    "An entry is removed whole: name it without a version.",
+    "An entry is removed with all its versions. Name it without a version.",
 );
 const NOT_ANOTHER: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("fork_name_wrong"),
-    "Yours needs a name of its own, of the same kind and without a version.",
+    "Your copy needs its own name, of the same kind and without a version.",
 );
 const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_exists"),
-    "You already have an entry of that name.",
+    "You already have an entry with that name.",
 );
 
 const NOT_ONE_VERSION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("version_not_wanted"),
-    "An entry is switched off whole: name it without a version.",
+    "An entry is switched off with all its versions. Name it without a version.",
 );
 /// A scroll that was read for its person to be asked about is another by now.
 const CHANGED_MEANWHILE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_changed"),
-    "The entry changed meanwhile. Try again.",
+    "The entry changed in the meantime. Try again.",
 );
 
 /// What a run began with is there no more, though something of its name is.
 const MADE_ANEW: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_made_anew"),
-    "This version was removed and made again since it began to run.",
+    "This version was removed and created again since this run started.",
 );
 
-const NONE_FOUND: &str = "None found, and some settings could not be read";
+const NONE_FOUND: &str = "None found, but some settings couldn't be read";
 
 /// An entry's one version, as it was stored.
 #[derive(Debug, Clone, PartialEq)]
@@ -674,11 +675,14 @@ fn activating(
         Fact::said("From", held.provenance.maker()),
     ];
     if let Some(before) = before {
-        facts.push(Fact::written("Runs now", &before.active.version));
+        facts.push(Fact::written("Until now: version", &before.active.version));
     }
     if changes_said {
         match &changed(next) {
-            Some(changes) => facts.extend(Fact::whole("Changed defaults", changes)),
+            Some(changes) => {
+                let changes = json::read(changes.as_bytes()).map_err(|_| CORRUPT)?;
+                facts.extend(Fact::whole("Changed defaults", &in_words(&changes)));
+            }
             None => facts.push(Fact::said("Changed defaults", "None")),
         }
     }
@@ -703,12 +707,12 @@ fn allowed_by(held: &Held, before: Option<&Activated>, versions: &[Listed]) -> O
     let tool = held.provenance.tool(entry);
     let is_known = |it: &Listed| it.stands.is_chosen && it.stands.tool == tool;
     let said = if ran == tool {
-        "Goes on: the version you use now is from the same maker."
+        "Still counts: the version you use now is from the same maker."
     } else if versions.iter().any(is_known) {
-        "What you allowed the version you use now does not go on: it is from another maker. What \
-         you allowed those from this one before holds again."
+        "No longer counts: the version you use now is from another maker. What you always \
+         allowed this maker's versions before counts again."
     } else {
-        "Does not go on: the version you use now is from another maker. This one asks you for \
+        "No longer counts: the version you use now is from another maker. This one asks you for \
          everything."
     };
     Some(Fact::said("What you always allowed", said))
@@ -721,11 +725,14 @@ fn of_scroll(held: &Held, runs: &Runs) -> Vec<Fact> {
     let bytes: u64 = files.iter().map(|file| file.size).sum();
     let mut facts = vec![
         Fact::said("Digest", held.artifact),
-        Fact::said("Files", format!("{}, {bytes} bytes in all", files.len())),
+        Fact::said(
+            "Files",
+            format!("{}, {} in total", files.len(), counted(bytes, "byte")),
+        ),
     ];
     for (label, paths) in [
         ("Hooks", &runs.hooks),
-        ("Files that may bring a server", &runs.servers),
+        ("Files that may start a tool server", &runs.servers),
         ("Scripts", &runs.scripts),
     ] {
         // There is none only where all of them were read whole.
@@ -736,7 +743,7 @@ fn of_scroll(held: &Held, runs: &Runs) -> Vec<Fact> {
         }
     }
     if !runs.unread.is_empty() {
-        facts.extend(Fact::names("Settings CYFR cannot read", &runs.unread));
+        facts.extend(Fact::names("Settings CYFR can't read", &runs.unread));
     }
     facts
 }
@@ -756,7 +763,7 @@ fn deactivating(entry: &EntryRef, before: &Activated) -> Result<About, Refusal> 
     let Active {
         version, revision, ..
     } = &before.active;
-    let facts = vec![Fact::written("Runs now", version)];
+    let facts = vec![Fact::written("Version in use", version)];
     about(entry, None, (version, revision.0), facts)
 }
 
@@ -797,7 +804,7 @@ impl Whole {
         let runs = self.active.as_ref().map(|it| &it.active);
         let mut facts = vec![Fact::said("Versions", versions.len())];
         if let Some(runs) = runs {
-            facts.push(Fact::written("Runs now", &runs.version));
+            facts.push(Fact::written("Version in use", &runs.version));
         }
         if let Some((revision, _)) = source {
             facts.push(Fact::said("Source", format!("At revision {revision}")));
@@ -925,7 +932,7 @@ impl Fork {
         let made = &self.version.manifest;
         let bytes = self.version.digest;
         let said = (&self.from, self.manifest, made.digest, bytes, built);
-        let mut facts = vec![Fact::written("Made from", &self.from)];
+        let mut facts = vec![Fact::written("Copied from", &self.from)];
         if made.entry.kind == EntryKind::Tincture {
             let copies = match (has_source, built) {
                 (false, Some(_)) => {
@@ -934,7 +941,7 @@ impl Fork {
                 }
                 (false, None) => "Its pages. They are too large to be changed here",
                 (true, Some(_)) => "The source it was built from",
-                (true, None) => "Its pages, which nothing builds",
+                (true, None) => "Its pages, which are not built from a source",
             };
             facts.push(Fact::said("Copies", copies));
         }

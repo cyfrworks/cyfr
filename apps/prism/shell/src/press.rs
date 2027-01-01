@@ -136,6 +136,8 @@ mod tests {
     use std::fs;
     use std::time::{Duration, Instant};
 
+    use prism_host::links::SCHEME;
+
     use super::*;
 
     #[test]
@@ -148,7 +150,7 @@ mod tests {
             "--press=",
             "--press=a b",
             "--press=\n",
-            "run.cyfr.app:/oauth?state=--press=a",
+            &format!("{SCHEME}:/oauth?state=--press=a"),
             &format!("--press={}", "a".repeat(MAX_BYTES + 1)),
         ] {
             assert_eq!(of(none), None, "{none:?}");

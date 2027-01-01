@@ -16,7 +16,7 @@ use prima::testkit::{Vectors, integer, own_vectors, text};
 use prism_host::keys::{
     Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Signature, Unattended,
 };
-use prism_host::links::{AttemptId, Return};
+use prism_host::links::{AttemptId, Return, SCHEME};
 use prism_host::outside::Draw;
 use prism_host::signin::{
     ATTEMPT_MS, Account, Act, Attempt, CLOCK_MS, Called, Directory, Failure, Holdup, KEPT_MS,
@@ -155,6 +155,7 @@ fn step_json(step: &Step) -> Json {
             Failure::NotListed => "not_listed",
             Failure::UnknownPasskey => "unknown_passkey",
             Failure::NotTrusted => "not_trusted",
+            Failure::AccountNewer => "account_newer",
             Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
             Failure::OtherAccount => "other_account",
@@ -197,6 +198,7 @@ fn a_code_is_the_first_of_its_keys_name() {
         "ends",
         "asked",
         "returns",
+        "scheme",
         "refused",
         "logs",
         "reconciliations",
@@ -204,6 +206,7 @@ fn a_code_is_the_first_of_its_keys_name() {
     ];
     vectors.assert_sections(&read, &[]);
     assert_eq!(vectors.section("protocol"), "cyfr-native-sign-in/v2");
+    assert_eq!(vectors.section("scheme"), SCHEME);
     let limits = vectors.section("limits");
     assert_eq!(limits["attempt_ms"], ATTEMPT_MS);
     assert_eq!(limits["clock_ms"], CLOCK_MS);
@@ -337,6 +340,7 @@ fn a_log_settles_which_key_the_device_holds() {
             Reconciled::Absent(_) => "absent",
             Reconciled::Closed => "closed",
             Reconciled::NotTrusted => "not_trusted",
+            Reconciled::Newer => "newer",
             Reconciled::Unreachable => "unreachable",
         };
         assert_eq!(outcome, case["outcome"], "{}", case["why"]);

@@ -142,7 +142,11 @@ fn card_body(
     let mut lines = vec![plain(title)];
     lines.extend(sentence.map(plain));
     lines.extend(facts.iter().map(|fact| {
-        let whose = if fact.untrusted { " (not checked)" } else { "" };
+        let whose = if fact.untrusted {
+            " (not checked by CYFR)"
+        } else {
+            ""
+        };
         format!("{}{whose}: {}", plain(fact.label), plain(fact.value))
     }));
     lines.extend(below.map(str::to_owned));

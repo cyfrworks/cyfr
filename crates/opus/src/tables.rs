@@ -470,17 +470,17 @@ arca::statements! { OpusTables;
     ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
     DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
 
-    FEED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun,
+    FEED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun, f.result_run = f.last_run AS is_kept,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.standing_id = :standing_id";
-    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun,
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun, f.result_run = f.last_run AS is_kept,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name > :after ORDER BY f.name LIMIT :most";
-    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun,
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun, f.result_run = f.last_run AS is_kept,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
@@ -491,11 +491,11 @@ arca::statements! { OpusTables;
         ORDER BY f.revision LIMIT :most";
     ADD_FEED = insert opus_feeds (standing_id, name, binding, entry, version, result, revision, result_at, last_at, last_run,
         source_scopes);
-    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, source_scopes = :source_scopes, result = NULL, revision = NULL, result_at = NULL, last_at = NULL, last_run = NULL"
+    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, source_scopes = :source_scopes, result = NULL, revision = NULL, result_at = NULL, result_run = NULL, last_at = NULL, last_run = NULL"
         where "standing_id = :standing_id";
     FEED_DEFINED = update opus_feeds set "defined = :defined" where "standing_id = :standing_id";
     FEED_TURNED = update opus_feeds set "source_scopes = :source_scopes" where "standing_id = :standing_id";
-    KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at"
+    KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at, result_run = :result_run"
         where "standing_id = :standing_id";
     FEED_STARTED = update opus_feeds set "last_at = :last_at, last_run = :last_run"
         where "standing_id = :standing_id";
@@ -766,23 +766,23 @@ arca::statements! { OpusTables;
 
     // A session as its athanor's rows have it, or as the home's own list
     // does where they do not say yet how it ended.
-    SESSION = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no,
+    SESSION = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no, s.once,
         CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
         FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
         WHERE s.session_id = :session_id";
-    SESSION_BY_KEY = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no,
+    SESSION_BY_KEY = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no, s.once,
         CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
         FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
         WHERE s.call_key = :call_key";
     // Those of one program: the ones that go on, the last one opened first,
     // and then the others, the last one that ended first.
-    SESSIONS_OF = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no,
+    SESSIONS_OF = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no, s.once,
         CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
         FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
         WHERE s.server_id = :server_id
         ORDER BY s.ended_no IS NOT NULL, s.ended_no DESC, s.session_id DESC";
     ADD_SESSION = insert opus_sessions (session_id, server_id, way, generation, epoch, folder_id, state,
-        reason, call_key, opened_at, fault_no, ended_no);
+        reason, call_key, opened_at, fault_no, ended_no, once);
     RUNS_SESSION = update opus_sessions set "state = 'open'" where "session_id = :session_id AND state = 'opening'";
     TAKE_SESSION = update opus_sessions set "generation = :generation" where "session_id = :session_id";
     // The first end stands.

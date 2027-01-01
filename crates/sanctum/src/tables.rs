@@ -256,6 +256,8 @@ arca::statements! { SanctumTables;
     RAISE_THREADS = update sanctum_shared_threads set "security_rev = security_rev + 1" where "1";
     RAISE_STANDINGS = update sanctum_standings set "security_rev = security_rev + 1" where "1";
     SUSPEND_STANDINGS = update sanctum_standings set "state = 'suspended', reason = 'restore'" where "state <> 'revoked'";
+    // A first sign-in that nobody finished is no credential, and its name is free.
+    DROP_ENTRIES_UNFINISHED = delete sanctum_vault_entries where "state = 'authorizing'";
     SUSPEND_ENTRIES = update sanctum_vault_entries set "state = 'suspended', grant_hash = NULL, grant_attempt = NULL, grant_asked = NULL, grant_expires_at = NULL" where "state <> 'revoked'";
     REVOKE_SHARES = update sanctum_shares set "state = 'revoked', revision = revision + 1" where "state = 'live'";
     DROP_ANSWERS = delete sanctum_answers where "1";
@@ -2859,6 +2861,7 @@ impl RowsMut<'_, '_> {
             RAISE_THREADS,
             RAISE_STANDINGS,
             SUSPEND_STANDINGS,
+            DROP_ENTRIES_UNFINISHED,
             SUSPEND_ENTRIES,
             REVOKE_SHARES,
             DROP_ANSWERS,

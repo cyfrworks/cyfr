@@ -9,6 +9,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { APP as NAME } from "./app.mjs";
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 import * as beside from "./beside.mjs";
@@ -46,7 +47,7 @@ const MAC = {
   pictured: (_, file) => run("screencapture", ["-x", file], { check: false }),
   /** The system asks whether the app may have a page opened to sign in at, and they say yes. */
   lets: (desk) => desk.presses("button", "Continue", "*"),
-  said: async (scratch) => `the app says: ${await readFile(join(scratch, "said"), "utf8").catch(String)}\n${await text(run("log", ["show", "--last", "4m", "--style", "compact", "--predicate", 'process == "prism" AND subsystem == "run.cyfr.app"'], { check: false }))}`,
+  said: async (scratch) => `the app says: ${await readFile(join(scratch, "said"), "utf8").catch(String)}\n${await text(run("log", ["show", "--last", "4m", "--style", "compact", "--predicate", `process == "prism" AND subsystem == "${NAME}"`], { check: false }))}`,
 
   async desk({ desk, hand, scratch, packages }) {
     const own = join(scratch, "own");

@@ -54,12 +54,13 @@ pub mod channel {
             resource: None,
             labels: &[("label", "Name")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Let a script or an app of your own reach your Aqua.",
             args_schema: None,
-            title: "Connect a script or app of your own",
+            title: "Connect your own script or app",
             sentence: Some(
-                "Whoever holds the token writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. They can stop your Aqua, and refuse whatever waits for your answer.",
+                "Anyone with the token can write as you, to your Aqua and in every thread you are in, and read the answers. They can also stop your Aqua and turn down any card waiting for you.",
             ),
         };
         type Args = ChannelCreateArgs;
@@ -72,7 +73,7 @@ pub mod channel {
             None
         }
     }
-    /// The chats that reach your Aqua.
+    /// The chats connected to your Aqua.
     pub struct ChannelList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -129,8 +130,9 @@ pub mod channel {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "The chats that reach your Aqua.",
+            summary: "The chats connected to your Aqua.",
             args_schema: None,
             title: "Chats",
             sentence: None,
@@ -141,7 +143,7 @@ pub mod channel {
             None
         }
     }
-    /// Let a chat reach your Aqua.
+    /// Connect a chat to your Aqua.
     pub struct ChannelPair;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -228,12 +230,23 @@ pub mod channel {
                 ("signed_with", "Signed with"),
             ],
             whether: &[],
+            worded: &[
+                (
+                    "platform",
+                    &[
+                        ("discord", "Discord"),
+                        ("slack", "Slack"),
+                        ("telegram", "Telegram"),
+                        ("whatsapp", "WhatsApp"),
+                    ],
+                ),
+            ],
             as_written: &[],
-            summary: "Let a chat reach your Aqua.",
+            summary: "Connect a chat to your Aqua.",
             args_schema: None,
-            title: "Pair a chat",
+            title: "Connect a chat",
             sentence: Some(
-                "Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there, and the names of people in this CYFR on what your Aqua asks you there.",
+                "Anyone who sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there, and the names of people on this CYFR that your Aqua's cards show there.",
             ),
         };
         type Args = ChannelPairArgs;
@@ -246,7 +259,7 @@ pub mod channel {
             None
         }
     }
-    /// End a chat for good.
+    /// Disconnect a chat for good.
     pub struct ChannelRevoke;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -299,12 +312,13 @@ pub mod channel {
             }),
             labels: &[("channel", "Chat")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "End a chat for good.",
+            summary: "Disconnect a chat for good.",
             args_schema: None,
-            title: "End this chat",
+            title: "Disconnect this chat",
             sentence: Some(
-                "It reaches your Aqua no more, and what it asked for that still runs is stopped. To use it again, pair it anew.",
+                "It no longer reaches your Aqua, and anything it started that is still running is stopped. To use it again, connect it again.",
             ),
         };
         type Args = ChannelRevokeArgs;
@@ -317,7 +331,7 @@ pub mod channel {
             None
         }
     }
-    /// Set whether a chat may allow something once, and pause it or have it go on.
+    /// Set whether a chat can allow a card once, and pause or resume it.
     pub struct ChannelUpdate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -381,13 +395,14 @@ pub mod channel {
                 kind: "channel",
             }),
             labels: &[
-                ("allow_once", "May allow something once"),
+                ("allow_once", "Can allow a card once"),
                 ("channel", "Chat"),
                 ("paused", "Paused"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "Set whether a chat may allow something once, and pause it or have it go on.",
+            summary: "Set whether a chat can allow a card once, and pause or resume it.",
             args_schema: None,
             title: "Change this chat",
             sentence: None,
@@ -550,6 +565,17 @@ pub mod channel {
         Whatsapp,
     }
     ::prima::name_only!(Platform);
+    impl Platform {
+        /// What a person is shown for it.
+        pub const fn said(self) -> &'static str {
+            match self {
+                Self::Discord => "Discord",
+                Self::Slack => "Slack",
+                Self::Telegram => "Telegram",
+                Self::Whatsapp => "WhatsApp",
+            }
+        }
+    }
     /// What answers for `channel`. `cyfrd` binds each method to its name.
     pub trait ChannelHandlers: Send + Sync + 'static {
         /// Let a script or an app of your own reach your Aqua.
@@ -557,22 +583,22 @@ pub mod channel {
             &self,
             call: ::sanctum::Admitted<ChannelCreate>,
         ) -> ::prima::task::BoxFuture<'_, Result<ChannelCreateAnswer, ::prima::Refusal>>;
-        /// The chats that reach your Aqua.
+        /// The chats connected to your Aqua.
         fn list(
             &self,
             call: ::sanctum::Admitted<ChannelList>,
         ) -> ::prima::task::BoxFuture<'_, Result<ChannelListAnswer, ::prima::Refusal>>;
-        /// Let a chat reach your Aqua.
+        /// Connect a chat to your Aqua.
         fn pair(
             &self,
             call: ::sanctum::Admitted<ChannelPair>,
         ) -> ::prima::task::BoxFuture<'_, Result<ChannelPairAnswer, ::prima::Refusal>>;
-        /// End a chat for good.
+        /// Disconnect a chat for good.
         fn revoke(
             &self,
             call: ::sanctum::Admitted<ChannelRevoke>,
         ) -> ::prima::task::BoxFuture<'_, Result<ChannelRevokeAnswer, ::prima::Refusal>>;
-        /// Set whether a chat may allow something once, and pause it or have it go on.
+        /// Set whether a chat can allow a card once, and pause or resume it.
         fn update(
             &self,
             call: ::sanctum::Admitted<ChannelUpdate>,

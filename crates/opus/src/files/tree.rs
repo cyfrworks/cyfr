@@ -38,37 +38,37 @@ pub(crate) const NO_FILE: Refusal = Refusal::new(
 pub(super) const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("file_path_taken"),
-    "Something else is there already.",
+    "Something else is already there.",
 );
 const INTO_ITSELF: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("folder_into_itself"),
-    "A folder cannot be moved into itself.",
+    "A folder can't be moved into itself.",
 );
 const TOO_DEEP: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("file_path_too_long"),
-    "Something in this folder would have too long a path there.",
+    "The path of something in this folder would be too long there.",
 );
 const TOO_MANY_AT_ONCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("folder_too_full"),
-    "This folder has too many files to be moved at once. Move what is in it.",
+    "This folder has too many files to move at once. Move what is in it bit by bit.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("files_at_cap"),
-    "You have as many files as this CYFR keeps for one person.",
+    "You have as many files as this CYFR allows for one person. Delete some first.",
 );
 pub(super) const CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_changed"),
-    "This file changed since. Look at it again.",
+    "This file has changed since. Look at it again.",
 );
 const TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("file_too_large"),
-    "A file has at most 20 MB.",
+    "A file can have at most 20 MB.",
 );
 
 /// A file that is there.

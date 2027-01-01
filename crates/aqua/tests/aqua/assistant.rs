@@ -1283,7 +1283,7 @@ async fn a_run_a_home_was_closed_on_is_waited_for_however_long_that_was_ago() {
 async fn a_call_is_not_made_again_once_nobody_knows_whether_it_was() {
     const KEPT: u64 = sanctum::IDEMPOTENCY_RETENTION_MS;
     const UNSURE: &str =
-        "aqua: It is not known whether “Run” was done. Look before you ask for it again.";
+        "aqua: It isn't known whether “Run” was done. Check before you ask for it again.";
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Runs {
         BeforeItOpens,
@@ -1463,9 +1463,7 @@ async fn a_call_that_may_have_been_made_is_not_said_to_be_refused() {
         let is_unsure = told.contains("not known whether this happened");
         assert_eq!(is_unsure, !is_first, "{on}: {told}");
         let said = home.read(me(), thread).await;
-        let notices = said
-            .iter()
-            .filter(|(_, it)| it.contains("not known whether"));
+        let notices = said.iter().filter(|(_, it)| it.contains("known whether"));
         assert_eq!(notices.count(), usize::from(!is_first), "{on}: {said:?}");
     }
 }
@@ -1592,7 +1590,7 @@ async fn that_a_call_is_unsure_is_written_from_what_it_comes_from() {
         let thread = home.say("k1", "Do it").await;
         home.carry().await;
         let said = home.read(me(), thread).await;
-        let is_note = said[1].1.starts_with("aqua: It is not known whether");
+        let is_note = said[1].1.starts_with("aqua: It isn't known whether");
         assert!(is_note && said[2].1 == "aqua: Done.", "{said:?}");
         let written = written_from(&home, thread).await;
         let told: Vec<_> = written.iter().map(|it| it.contains(&studio)).collect();

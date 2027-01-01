@@ -516,6 +516,11 @@
             "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
             "not": { "pattern": "^[Ss][Ee][Ll][Ff]$" }
           }
+        },
+        "x-words": {
+          "description": "What a person is shown for each value, and for no other. A type that a confirmation shows has them: a value is never shown by its code.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/Text" }
         }
       }
     },

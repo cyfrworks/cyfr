@@ -91,16 +91,17 @@ pub mod vault {
             labels: &[
                 ("destination", "Where it may be sent"),
                 ("destination.hosts", "CYFR sends it only to"),
-                ("destination.methods", "With these kinds of request"),
-                ("destination.paths", "At these paths, and all below them"),
-                ("destination.port", "At port"),
-                ("destination.scheme", "Sent over"),
+                ("destination.methods", "Request methods"),
+                ("destination.paths", "Paths, and everything below them"),
+                ("destination.port", "Port"),
+                ("destination.scheme", "Protocol"),
                 ("name", "Name"),
                 ("placement", "Sent as, with {} for the secret"),
                 ("provider", "Provider"),
-                ("scopes", "What it asks the provider for"),
+                ("scopes", "Access it asks for"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Connect an account that you sign in to at its provider.",
             args_schema: None,
@@ -119,7 +120,7 @@ pub mod vault {
             None
         }
     }
-    /// The key a new secret is sealed to, and whose vault it goes in.
+    /// The key that a new secret is encrypted to, and whose it will be.
     pub struct VaultIntake;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -171,8 +172,9 @@ pub mod vault {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "The key a new secret is sealed to, and whose vault it goes in.",
+            summary: "The key that a new secret is encrypted to, and whose it will be.",
             args_schema: None,
             title: "Add a credential",
             sentence: None,
@@ -251,6 +253,7 @@ pub mod vault {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Your credentials, and where each may be sent.",
             args_schema: None,
@@ -320,6 +323,7 @@ pub mod vault {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "The providers you can connect an account at.",
             args_schema: None,
@@ -332,7 +336,7 @@ pub mod vault {
             None
         }
     }
-    /// Store a credential, or replace what one holds.
+    /// Store a credential, or replace its secret.
     pub struct VaultPut;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -434,24 +438,37 @@ pub mod vault {
             }),
             labels: &[
                 ("client", "Client"),
-                ("client.exchange_url", "Its tokens come from"),
-                ("client.id", "This CYFR is known there as"),
-                ("client.sign_in_url", "People sign in at"),
+                ("client.exchange_url", "Token address"),
+                ("client.id", "Client ID"),
+                ("client.sign_in_url", "Sign-in address"),
                 ("destination", "Where it may be sent"),
                 ("destination.hosts", "CYFR sends it only to"),
-                ("destination.methods", "With these kinds of request"),
-                ("destination.paths", "At these paths, and all below them"),
-                ("destination.port", "At port"),
-                ("destination.scheme", "Sent over"),
-                ("disclosable", "Whether code may see it"),
+                ("destination.methods", "Request methods"),
+                ("destination.paths", "Paths, and everything below them"),
+                ("destination.port", "Port"),
+                ("destination.scheme", "Protocol"),
+                ("disclosable", "Reagents and programs can read it"),
                 ("kind", "Kind"),
                 ("name", "Name"),
                 ("placement", "Sent as, with {} for the secret"),
                 ("provider", "Provider"),
             ],
             whether: &[],
+            worded: &[
+                (
+                    "kind",
+                    &[
+                        ("api_key", "API key"),
+                        ("bundle", "Bundle of secrets"),
+                        ("chat", "Chat bot token"),
+                        ("oauth_client", "Client at a provider, for everyone here"),
+                        ("registry", "Registry login"),
+                        ("signing", "Signing secret"),
+                    ],
+                ),
+            ],
             as_written: &[],
-            summary: "Store a credential, or replace what one holds.",
+            summary: "Store a credential, or replace its secret.",
             args_schema: None,
             title: "Store this credential",
             sentence: Some("Below is where CYFR sends it, and who can read it."),
@@ -467,7 +484,7 @@ pub mod vault {
         }
     }
     impl ::prima::op::Keyed for VaultPut {}
-    /// End a credential for good.
+    /// Delete a credential for good.
     pub struct VaultRevoke;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -520,12 +537,13 @@ pub mod vault {
             }),
             labels: &[("entry", "Credential")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "End a credential for good.",
+            summary: "Delete a credential for good.",
             args_schema: None,
-            title: "End this credential",
+            title: "Delete this credential",
             sentence: Some(
-                "What it holds is deleted here for good, and its shares end. What used it goes on only with another that fits. Where it is from it stays good, until you end it there.",
+                "CYFR no longer uses it, and its shares end. Whatever used it works only if another credential fits. It still works where you got it, until you revoke it there.",
             ),
         };
         type Args = VaultRevokeArgs;
@@ -538,7 +556,7 @@ pub mod vault {
             None
         }
     }
-    /// Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.
+    /// Rename a credential, make it the default, or narrow where it may be sent and whether reagents and programs can read it.
     pub struct VaultUpdate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -620,15 +638,16 @@ pub mod vault {
                 kind: "vault_entry",
             }),
             labels: &[
-                ("default", "Used first"),
+                ("default", "Default"),
                 ("destination", "Where it may be sent"),
-                ("disclosable", "Whether code may see it"),
+                ("disclosable", "Reagents and programs can read it"),
                 ("entry", "Credential"),
                 ("name", "Name"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.",
+            summary: "Rename a credential, make it the default, or narrow where it may be sent and whether reagents and programs can read it.",
             args_schema: None,
             title: "Change this credential",
             sentence: None,
@@ -689,6 +708,19 @@ pub mod vault {
         Signing,
     }
     ::prima::name_only!(CredentialKind);
+    impl CredentialKind {
+        /// What a person is shown for it.
+        pub const fn said(self) -> &'static str {
+            match self {
+                Self::ApiKey => "API key",
+                Self::Bundle => "Bundle of secrets",
+                Self::Chat => "Chat bot token",
+                Self::OauthClient => "Client at a provider, for everyone here",
+                Self::Registry => "Registry login",
+                Self::Signing => "Signing secret",
+            }
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Entry {
@@ -964,7 +996,7 @@ pub mod vault {
             '_,
             Result<VaultAuthorizeAnswer, ::prima::Refusal>,
         >;
-        /// The key a new secret is sealed to, and whose vault it goes in.
+        /// The key that a new secret is encrypted to, and whose it will be.
         fn intake(
             &self,
             call: ::sanctum::Admitted<VaultIntake>,
@@ -982,7 +1014,7 @@ pub mod vault {
             '_,
             Result<VaultProvidersAnswer, ::prima::Refusal>,
         >;
-        /// Store a credential, or replace what one holds.
+        /// Store a credential, or replace its secret.
         fn put(
             &self,
             call: ::sanctum::Admitted<VaultPut>,
@@ -992,12 +1024,12 @@ pub mod vault {
             &self,
             call: ::sanctum::Repeat<VaultPut>,
         ) -> ::prima::task::BoxFuture<'_, Result<VaultPutAnswer, ::prima::Refusal>>;
-        /// End a credential for good.
+        /// Delete a credential for good.
         fn revoke(
             &self,
             call: ::sanctum::Admitted<VaultRevoke>,
         ) -> ::prima::task::BoxFuture<'_, Result<VaultRevokeAnswer, ::prima::Refusal>>;
-        /// Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.
+        /// Rename a credential, make it the default, or narrow where it may be sent and whether reagents and programs can read it.
         fn update(
             &self,
             call: ::sanctum::Admitted<VaultUpdate>,

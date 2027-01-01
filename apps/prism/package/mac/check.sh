@@ -10,12 +10,13 @@
 # held to the hardened runtime, is given no entitlement, and runs on the oldest
 # macOS that tauri.conf.json names; and none names a path of the machine it was
 # compiled on. They are the app's own and cyfr-dial beside it, which starts and
-# refuses what is no link. The list of everything of others in it is there.
-# Where CYFR.provisionprofile lies beside this, the app holds that file, which is
-# of TEAM too, and its own program alone is given what goes with it (passkeys.py)
-# and no more. The app has this tree's version, trusts the key that
-# scripts/release/app.py says for its updates, and opens. IMAGE.app.tar.gz
-# beside the image, which is what an update is, holds that very app.
+# refuses what is no link. The list of everything of others in it is there. The
+# app holds Apple's profile, which is of TEAM too and for the certificate that
+# signed it, and its own program alone is given what goes with that (passkeys.py)
+# and no more. The app has this tree's
+# version, trusts the key that scripts/release/app.py says for its updates, and
+# opens. IMAGE.app.tar.gz beside the image, which is what an update is, holds that
+# very app.
 #
 # It runs the app, so it belongs on a machine that holds no signing key.
 #
@@ -27,13 +28,23 @@ image=$1 team=$2
 [[ $team =~ ^[A-Z0-9]{10}$ ]] || { echo "$0: TEAM is no team's ID" >&2; exit 64; }
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
-profile=$here/CYFR.provisionprofile
 refuse() { echo "refused: $*" >&2; exit 1; }
 
 # A Developer ID Application certificate of the team's, by the mark Apple puts
 # in each, and in the one it is issued by.
 signer="=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
 signer+=" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\""
+
+work=$(mktemp -d)
+clean() {
+  [ -z "$(ls -A "$work/image")" ] || hdiutil detach -quiet "$work/image" || hdiutil detach -quiet -force "$work/image" || true
+  rm -rf "$work/installed"
+  rmdir "$work/image" "$work" || true
+}
+mkdir "$work/image" "$work/installed"
+trap clean EXIT
+# Whose it is stands in no log.
+"$here/names.sh" "$image"
 
 # Where it is off, it accepts whatever it is asked about.
 [ "$(spctl --status)" = "assessments enabled" ] || refuse "Gatekeeper is off here, so nothing it says counts"
@@ -42,19 +53,10 @@ codesign --verify --strict -R "$signer" "$image" || refuse "the image is not sig
 xcrun stapler validate -q "$image" || refuse "the image has no ticket"
 spctl --assess --type open --context context:primary-signature "$image" || refuse "Gatekeeper refuses the image"
 
-work=$(mktemp -d)
-clean() {
-  hdiutil detach -quiet "$work/image" || hdiutil detach -quiet -force "$work/image" || true
-  rm -rf "$work/installed"
-  rmdir "$work/image" "$work" || true
-}
-mkdir "$work/image"
-trap clean EXIT
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/image" "$image"
 [ "$(readlink "$work/image/Applications")" = /Applications ] || refuse "there is nowhere to drag the app to"
 
 # Dragged out, as a person installs it.
-mkdir "$work/installed"
 app=$work/installed/CYFR.app
 ditto "$work/image/CYFR.app" "$app"
 # To somebody who may not read its signature, it was changed by another.
@@ -68,6 +70,7 @@ spctl --assess --type execute "$app" || refuse "Gatekeeper refuses the app"
 update=$work/installed/update
 mkdir "$update"
 tar -xzf "${image%.dmg}.app.tar.gz" -C "$update"
+"$here/names.sh" "$update/CYFR.app"
 [ "$(ls -A "$update")" = CYFR.app ] && diff -r "$app" "$update/CYFR.app" || refuse "an update is not the image's app"
 codesign --verify --deep --strict -R "$signer" "$update/CYFR.app" || refuse "an update is not signed by the team"
 
@@ -76,13 +79,9 @@ oldest=$(jq -r .bundle.macOS.minimumSystemVersion "$root/apps/prism/shell/tauri.
 [ "$(told LSMinimumSystemVersion)" = "$oldest" ] || refuse "the app asks for macOS $(told LSMinimumSystemVersion), and not $oldest"
 
 own=Contents/MacOS/$(told CFBundleExecutable)
-embedded=$app/Contents/embedded.provisionprofile
-if [ -e "$profile" ]; then
-  cmp -s "$profile" "$embedded" || refuse "the app does not hold the profile that is here"
-  security cms -D -i "$profile" -o "$work/installed/profile.plist"
-else
-  [ ! -e "$embedded" ] || refuse "the app holds a profile, and none is here"
-fi
+profile=$app/Contents/embedded.provisionprofile
+[ -s "$profile" ] || refuse "the app holds no profile, so macOS gives it no passkey"
+codesign -d --extract-certificates="$work/installed/by" "$app" 2>/dev/null || refuse "the app is signed by nobody"
 
 programs=()
 while IFS= read -r -d '' file; do
@@ -99,8 +98,8 @@ while IFS= read -r -d '' file; do
   grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$signature" || refuse "$name has no hardened runtime"
   grep -q '^Timestamp=' <<<"$signature" || refuse "$name has no timestamp"
   codesign -d --entitlements - --xml "$file" 2>/dev/null >"$work/installed/given.plist"
-  if [ "$name" = "$own" ] && [ -e "$profile" ]; then
-    python3 -I "$here/passkeys.py" has "$work/installed/given.plist" "$work/installed/profile.plist" "$team"
+  if [ "$name" = "$own" ]; then
+    python3 -I "$here/passkeys.py" has "$work/installed/given.plist" "$profile" "$team" "$work/installed/by0"
   else
     [ ! -s "$work/installed/given.plist" ] || refuse "$name is given entitlements: $(cat "$work/installed/given.plist")"
   fi
@@ -117,7 +116,11 @@ says=$(echo '{}' | "$app/Contents/MacOS/cyfr-dial" 2>"$work/installed/said") || 
 
 version=$("$root/scripts/release/version.sh")
 [ "$(told CFBundleShortVersionString)" = "$version" ] || refuse "the app is of $(told CFBundleShortVersionString), and the tree of $version"
-[ "$(told CFBundleIdentifier)" = run.cyfr.app ] || refuse "the app is $(told CFBundleIdentifier)"
+called=$(jq -er .identifier "$root/apps/prism/shell/tauri.conf.json")
+[ "$(told CFBundleIdentifier)" = "$called" ] || refuse "the app is $(told CFBundleIdentifier), and not $called"
+[ "$(codesign -d --verbose=2 "$app/Contents/MacOS/cyfr-dial" 2>&1 | sed -n 's/^Identifier=//p')" = "$called.dial" ] ||
+  refuse "cyfr-dial is not signed as the app's"
+python3 -I "$root/scripts/ci/app-name.py" "$app" >&2 || refuse "the app is called by another name too"
 [ "$(plutil -extract CFBundleURLTypes json -o - "$app/Contents/Info.plist" | jq -c '[.[].CFBundleURLSchemes[]]')" = '["cyfr"]' ] ||
   refuse "the app opens other links than a CYFR's own"
 
@@ -129,6 +132,4 @@ for _ in {1..10}; do
   pgrep -qf "$program" || refuse "the app ended as it opened"
 done
 pkill -f "$program"
-with="asks for the passkey in the browser alone"
-[ ! -e "$profile" ] || with="asks for the passkey itself"
-echo "checked ${image##*/}: $version, $held, $with"
+echo "checked ${image##*/}: $version, $held"

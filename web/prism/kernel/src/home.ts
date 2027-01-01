@@ -34,8 +34,12 @@ export interface Ways {
   readonly network?: string;
 }
 
-/** How others reach the home, or nothing where it did not say. */
-export async function readWays(home: Home): Promise<Ways | undefined> {
+/** Whether what the home said of its person (`athanor.get`) has them administer it. */
+export const administers = (me: Outcome): boolean => "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
+
+/** How others reach the home, or nothing where it did not say. That is an administrator's to know, and nobody else's page asks for it: it would stand among their decisions as refused. */
+export async function readWays(home: Home, isAdministrator: boolean | Promise<boolean> = home.call("athanor.get", {}).then(administers)): Promise<Ways | undefined> {
+  if (isAdministrator !== true && !(await isAdministrator)) return undefined;
   const outcome = await home.call("settings.ways", {});
   const ways = "ok" in outcome && isObject(outcome.ok) ? outcome.ok.ways : undefined;
   return isObject(ways) && typeof ways.app === "boolean" ? (ways as unknown as Ways) : undefined;

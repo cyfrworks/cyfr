@@ -15,10 +15,10 @@ use prima::identity::grammar::Address;
 use prima::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Request, fragment, parse_fragment};
 use prima::identity::web_authn::Assertion;
 use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
-use prima::json;
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::testkit::{text, vectors};
 use prima::{Class, Ingress, Reason, Refusal};
+use prima::{jcs, json};
 
 use crate::{
     ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Naming, NewSession, Sanctum, SignInAnswer,
@@ -101,10 +101,11 @@ fn entry(name: &str) -> String {
     text(&wire().entries[name]).to_owned()
 }
 
+/// As a directory has it, which a later release may have made: of an entry of
+/// any kind.
 pub(super) fn hash_of(entry: &str) -> Digest {
-    Entry::read(&json::read(entry.as_bytes()).unwrap())
-        .unwrap()
-        .hash()
+    let entry = json::read(entry.as_bytes()).unwrap();
+    Digest::of(jcs::canonical(&entry).unwrap().as_bytes())
 }
 
 /// The vectors' Alice: her passkey, and the device it added.

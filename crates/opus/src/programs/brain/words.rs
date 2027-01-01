@@ -5,17 +5,16 @@
 //! wire's own messages without the wire.
 //!
 //! All a brain says is its program's word. It is shown as what the program
-//! said, and grants nothing. Why it could not do something is in the words
-//! of a stranger, which are masked by how a credential is spelled and held
-//! to their bound here, before anybody has them.
+//! said, and grants nothing. What a page may show of it, why it could not do
+//! something and what its models and its plan are called, is in the words of
+//! a stranger: each goes through `core::told` here, before anybody has it.
 
 use std::fmt;
 
 use prima::ThreadId;
 use prima::json::Members;
 
-use crate::core::credential::masked;
-use crate::locus::brain::MAX_DETAIL_BYTES;
+use crate::core::told::{told, told_whole};
 use crate::locus::brain::command::{Block, Config, Media, Tool, ToolName};
 use crate::locus::brain::event::{
     self, Account, Counted, FailureKind, Measure, Native, Offer, Phase, Standing, Stop, Updated,
@@ -23,11 +22,16 @@ use crate::locus::brain::event::{
 use crate::locus::brain::question::{
     About, Asks, Choice, Field, Format, Offered, Outcome, Pick, Question, Takes, ToolKind,
 };
-use crate::locus::brain::reason::held;
 use crate::locus::brain::relay::Providers;
 use crate::locus::brain::session::Left;
 use crate::locus::brain::value::{Id, Version};
 use crate::ops::program::Key;
+
+/// The most a person is told of a version, of why a program did not do something,
+/// and of a model's id and its name: as much as one of their crew is set to.
+const MAX_VERSION_CHARS: usize = 128;
+const MAX_SAID_CHARS: usize = 1_024;
+const MAX_MODEL_CHARS: usize = 120;
 
 /// Types that hold what people and programs said: each prints as its name
 /// alone.
@@ -438,8 +442,8 @@ pub enum BrainReplied {
     Refused,
 }
 
-/// What a program can be started with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a program can be started with, of what can be told as it is.
+#[derive(Clone, PartialEq, Eq)]
 pub struct BrainModels {
     pub models: Vec<BrainModel>,
     /// The access choices by their ids and names. The first is taken by a
@@ -449,7 +453,7 @@ pub struct BrainModels {
     pub default: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BrainModel {
     pub id: String,
     pub name: String,
@@ -457,7 +461,7 @@ pub struct BrainModel {
 }
 
 /// How a program stands, as it answered.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BrainStatus {
     pub program: BrainProgram,
     /// None where the program did not say, and may if it is asked again.
@@ -479,7 +483,7 @@ pub enum BrainProgram {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BrainAccount {
     SignedIn {
         plan: Option<String>,
@@ -536,6 +540,10 @@ unsaid!(
     BrainField,
     BrainTakes,
     BrainReply,
+    BrainModels,
+    BrainModel,
+    BrainStatus,
+    BrainAccount,
 );
 
 impl<T: fmt::Debug> fmt::Debug for BrainAnswer<T> {
@@ -627,11 +635,25 @@ fn texts(ids: &[Id]) -> Vec<String> {
 
 /// A stranger's words for why something failed, as they may be shown.
 fn says(words: &str) -> String {
-    held(&masked(words), MAX_DETAIL_BYTES)
+    told(words, MAX_SAID_CHARS)
+}
+
+/// What is called `named` by a program, and used by that: none where a person could
+/// not be told it as it is.
+fn used(named: &Id) -> Option<String> {
+    told_whole(named.as_str(), MAX_MODEL_CHARS).map(str::to_owned)
+}
+
+/// How a program calls what is used as `id`, which stands for a name that says
+/// nothing.
+fn called(id: &str, name: &str) -> String {
+    let name = told(name, MAX_MODEL_CHARS);
+    if name.is_empty() { id.to_owned() } else { name }
 }
 
 fn version(version: &Version) -> Option<String> {
-    version.number().map(str::to_owned)
+    let number = version.number();
+    number.and_then(|it| told_whole(it, MAX_VERSION_CHARS).map(str::to_owned))
 }
 
 impl From<&Standing> for BrainProgram {
@@ -871,16 +893,27 @@ impl From<Takes> for BrainTakes {
 
 impl From<event::Listing> for BrainModels {
     fn from(listing: event::Listing) -> Self {
-        let models = listing.models.into_iter().map(|it| BrainModel {
-            id: text(&it.id),
-            name: it.name,
-            efforts: it.efforts,
+        let models = listing.models.into_iter().filter_map(|it| {
+            let id = used(&it.id)?;
+            Some(BrainModel {
+                name: called(&id, &it.name),
+                id,
+                efforts: it
+                    .efforts
+                    .into_iter()
+                    .filter(|it| told_whole(it, MAX_MODEL_CHARS).is_some())
+                    .collect(),
+            })
         });
-        let access = listing.access.into_iter();
+        let access = listing.access.into_iter().filter_map(|it| {
+            let id = used(&it.id)?;
+            let name = called(&id, &it.name);
+            Some((id, name))
+        });
         Self {
             models: models.collect(),
-            access: access.map(|it| (text(&it.id), it.name)).collect(),
-            default: listing.default.as_ref().map(text),
+            access: access.collect(),
+            default: listing.default.as_ref().and_then(used),
         }
     }
 }
@@ -890,11 +923,13 @@ impl From<event::Status> for BrainStatus {
         Self {
             program: (&status.program).into(),
             account: status.account.map(|account| match account {
+                // One that is no plan's name as it stands is none.
                 Account::SignedIn { plan } => BrainAccount::SignedIn {
-                    plan: plan.map(|it| it.as_str().to_owned()),
+                    plan: plan
+                        .and_then(|it| told_whole(it.as_str(), MAX_MODEL_CHARS).map(str::to_owned)),
                 },
                 Account::Key { connections } => BrainAccount::Key {
-                    connections: texts(&connections.unwrap_or_default()),
+                    connections: connections.iter().flatten().filter_map(used).collect(),
                 },
                 Account::SignedOut => BrainAccount::SignedOut,
                 Account::NotNeeded => BrainAccount::NotNeeded,

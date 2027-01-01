@@ -240,7 +240,7 @@ func (e *Engine) serveImage(ctx context.Context) (string, error) {
 	}
 	svc, ok := c.Services[serveService]
 	if !ok || svc.Image == "" {
-		return "", fmt.Errorf("the stack's configuration has no %s service image", serveService)
+		return "", fmt.Errorf("docker-compose.yml has no %s service image", serveService)
 	}
 	return svc.Image, nil
 }
@@ -379,7 +379,7 @@ func (e *Engine) containerProfile() (string, error) {
 		}
 	}
 	if err != nil {
-		return "", fmt.Errorf("access: the tailnet join's container runs under the seccomp profile %s, which is not a file this account can read (%v); nothing was changed. 'cyfr update' lays it down beside docker-compose.yml, and so does 'cyfr up --force', which then starts CYFR; then run the command again", path, err)
+		return "", fmt.Errorf("access: joining the tailnet needs the seccomp profile %s, which this account cannot read (%v). Nothing was changed. 'cyfr update' puts it beside docker-compose.yml, and so does 'cyfr up --force', which then starts CYFR. Then run the command again", path, err)
 	}
 	return path, nil
 }

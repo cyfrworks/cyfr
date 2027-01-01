@@ -121,8 +121,9 @@ pub use people::{
     SignInAnswer, is_paused,
 };
 pub use ports::{
-    ACCOUNT_UNKNOWN, BegunBy, Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts,
-    ExecutionFences, Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ACCOUNT_UNKNOWN, BegunBy, Chats, Credentials, Definitions, DirectoryTransport, Dispatch,
+    EntryFacts, ExecutionFences, Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts,
+    ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;

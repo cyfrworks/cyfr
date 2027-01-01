@@ -1445,7 +1445,7 @@ fn a_turn_says_what_it_did_and_how_it_ended() {
     let (state, _) = after(calling(call("c1")), events);
     assert_eq!(state.summary(), "Called run.start. Answered.");
     let (stopped, _) = after(calling(call("c1")), [STOP]);
-    assert_eq!(stopped.summary(), "Called run.start. Was stopped.");
+    assert_eq!(stopped.summary(), "Called run.start. Stopped.");
     let (late, _) = after(calling(call("c1")), [TurnEvent::Timeout(TimerId::Turn)]);
     assert_eq!(late.summary(), "Called run.start. Ran out of time.");
 }
