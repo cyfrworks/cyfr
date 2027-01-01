@@ -1804,13 +1804,14 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   await settle();
   assert.deepEqual([key("Pause").disabled, page.activeElement === key("Pause")], [false, true]);
 
-  // Its row is drawn anew once it is done, with another of its keys having the focus by then.
+  // Its row is drawn anew once it is done and read, and another of its keys, which had the focus by then, goes with that.
   kernel.clock.advance(GUARD_MS);
   key("Pause").click();
   const [again] = await reads();
   focuses(key("Let it allow once"));
+  Object.assign(channel, { state: "suspended", reason: "paused", allow_once: true });
   kernel.home.say({ t: "ret", id: again?.id, ok: { done: {} } });
-  await settle();
+  await reads();
   assert.deepEqual([key("Pause"), ...flickers()], [undefined, ...STAYS]);
 
   // Continue is disabled while an invitation is asked for, with the field beside it.

@@ -66,8 +66,8 @@ interface All {
   webhooks: Listed;
   credentials: Listed;
   isAdministrator: boolean | undefined;
-  /** How others reach the home, as it tells an administrator alone. */
-  ways: Ways | undefined;
+  /** How others reach the home, as it tells an administrator alone: none to anybody else. */
+  ways: Ways | "none" | undefined;
 }
 
 /** Reads all of it: nothing that the page shows of the home is read anywhere else. */
@@ -91,11 +91,13 @@ async function readAll(home: Home): Promise<All> {
     administrator,
     readWays(home, administrator.then((is) => is === true)),
   ]);
-  return { asking: asking && { devices: asking.items, expected: asking.whole.expected }, known, sessions: signedIn?.items, answers, chats, schedules, feeds, webhooks, credentials, isAdministrator, ways };
+  return { asking: asking && { devices: asking.items, expected: asking.whole.expected }, known, sessions: signedIn?.items, answers, chats, schedules, feeds, webhooks, credentials, isAdministrator, ways: isAdministrator === false ? "none" : ways };
 }
 
-/** Whether something of it could not be read. Whoever administers nothing is told no ways. */
-const isMissing = ({ ways: _, ...all }: All): boolean => Object.values(all).includes(undefined);
+/** Whether something of it could not be read. */
+const isMissing = (all: All): boolean => Object.values(all).includes(undefined);
+/** The ways that were told of. */
+const told = ({ ways }: All): Ways | undefined => (ways === "none" ? undefined : ways);
 
 /** What was read `now`, and of what was not what was read `before`. A device that waited and is listed since, or the other way round, is what the newer list says, and never both. */
 function joined(now: All, before: All): All {
@@ -175,12 +177,11 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
         const outcome = await forms.does(op, args, live);
         // Its page was closed meanwhile, and what stands there now is another.
         if (!live()) return;
-        key.disabled = false;
-        // What it says now moves the rows beneath it under the pointer.
-        forms.guard.arm();
-        if (!("refusal" in outcome)) made.replaceChildren(line(": done."));
+        // What was done is read, as all else that the page shows: no row says it by itself.
+        if (!("refusal" in outcome)) await readsAgain();
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
+        key.disabled = false;
       }, takes);
       does.set(key, JSON.stringify([op, args]));
       keys.append(key);
@@ -263,20 +264,28 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     if (is === old.children.length > 0) return;
     moves(() => old.replaceChildren(...(is ? [el("p", {}, "This page may be out of date."), gives("Try again", () => following.again())] : [])));
   };
+  /** Whether nothing is heard of what changes, for now. */
+  let isLost = false;
+  /** Reads all of it again, and shows it where no later reading was begun by then: what one before it still brings is of before. */
+  const readsAgain = async () => {
+    const mine = ++reads;
+    const now = await readAll(home);
+    if (mine !== reads) return;
+    const isPart = isMissing(now);
+    isOld(isPart || isLost);
+    if (!isPart && forms.status.textContent === NOT_ALL) forms.status.textContent = "";
+    all = joined(now, all);
+    for (const { shows } of areas) shows();
+  };
   const following = home.follows("session.changes", {
     /** Any of it may be another since this was last heard of: a device that waited may have come in, and a window that heard nothing for a while missed whatever was done in another. */
-    async heard() {
-      const mine = ++reads;
-      const now = await readAll(home);
-      if (mine !== reads) return;
-      const isPart = isMissing(now);
-      isOld(isPart);
-      if (!isPart && forms.status.textContent === NOT_ALL) forms.status.textContent = "";
-      all = joined(now, all);
-      for (const { shows } of areas) shows();
+    heard() {
+      isLost = false;
+      void readsAgain();
     },
     lost() {
       reads++;
+      isLost = true;
       isOld(true);
     },
   });
@@ -286,7 +295,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const rests = (kind: string, listed: ReturnType<typeof paused>) => (listed ?? []).map(({ of, name }) => row(of, quoted(name), ` ${kind}, paused`, [["Use again", "system.reenable", { item: of }]]));
   const filled = forms.ask("Security", "What may act for you here.", [
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
-    area((all) => ({ waiting: all.asking?.devices.map(({ device, name }) => ({ device, name })), expected: all.asking?.expected, known: all.known, own: ownOf(all), ways: all.ways }), ({ waiting, expected, known, own, ways }) => [
+    area((all) => ({ waiting: all.asking?.devices.map(({ device, name }) => ({ device, name })), expected: all.asking?.expected, known: all.known, own: ownOf(all), ways: told(all) }), ({ waiting, expected, known, own, ways }) => [
       ...part("Devices", devices(waiting, known, own), "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
       ...opened(expected, gives("Call it off", () => forms.callsOff(), "takes")),
       ...another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives),
@@ -312,7 +321,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     }), "None reaches your Aqua.", [!chats && "Your chats"])),
     area(({ schedules, feeds, webhooks }) => ({ schedules: paused(schedules, "schedule"), feeds: paused(feeds, "feed"), webhooks: paused(webhooks, "webhook") }), ({ schedules, feeds, webhooks }) => part("Schedules, feeds and webhooks that are paused", [...rests("schedule", schedules), ...rests("feed", feeds), ...rests("webhook", webhooks)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"])),
     area(({ credentials }) => credentials?.filter(({ state }) => state === "suspended").map(({ entry, name }) => ({ entry, name })), (credentials) => part("Credentials a restore suspended", (credentials ?? []).map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]])), "None.", [!credentials && "Your credentials"])),
-    area(({ isAdministrator, ways }) => ({ isAdministrator, isLinked: ways?.app }), ({ isAdministrator, isLinked }) => (isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(isLinked ? [gives("Let someone add a new computer", () => forms.expects())] : [])] : [])),
+    area((all) => ({ isAdministrator: all.isAdministrator, isLinked: told(all)?.app }), ({ isAdministrator, isLinked }) => (isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(isLinked ? [gives("Let someone add a new computer", () => forms.expects())] : [])] : [])),
   ], undefined, { called });
   if (isMissing(all)) forms.status.textContent = NOT_ALL;
   return filled.finally(() => {

@@ -1940,11 +1940,11 @@ test("in every order of what two devices answer, what the home says to that and 
               if (isOver) assert.deepEqual([layer.waiting, dialog.open && dialog.querySelectorAll("button").some((made) => !made.disabled)], [0, false], `${local}, ${how}, ${reply}, ${order}: ${step}`);
               if (step === "end" && reply !== "lost" && order.indexOf("reply") < order.indexOf("end")) assert.equal(dialog.open, false, `${local}, ${how}, ${reply}, ${order}`);
             }
-            // Where the stream began again after the home called it over, and tells how only then, that was said by the home's own words already.
+            // Where the stream began again after the home called it over, that was said by the home's own words, and is said again, whole, where the stream tells how all the same.
             const isHomes = reply === "over" && (!isTold || (order.indexOf("reply") < order.indexOf("restart") && order.indexOf("restart") < order.indexOf("end")));
             const where = how === "ours" ? " in a browser at home.example." : ["expired", "withdrawn"].includes(how) ? "." : " on “Kitchen”.";
             if (isHomes) lines.push(`${ask.title}: This card is over.`);
-            else if (isTold && reply !== "taken") lines.push(`${ask.title}: ${LABELS[how === "ours" ? local : how]}${where}`);
+            if (isTold && reply !== "taken") lines.push(`${ask.title}: ${LABELS[how === "ours" ? local : how]}${where}`);
             assert.equal(over.length, lines.length, `${local}, ${how}, ${reply}, ${order}: ${over}`);
             for (const [nth, line] of lines.entries()) assert.ok(over[nth]?.startsWith(line), `${local}, ${how}, ${reply}, ${order}: ${over}, and not ${lines}`);
             count++;
@@ -2053,4 +2053,50 @@ test("a last word keeps the card closed at that revision, over a break too", asy
     assert.deepEqual([dialog.open, layer.waiting], [false, 0]);
     assert.equal(home.sent.filter(({ op }) => op === "system.settle").length, 1);
   }
+});
+
+test("whoever answered twice over a break is told what came of it where that is not what they pressed last, and nothing where it is", async () => {
+  const orders = ["one two end", "one end two", "end one two", "end two one", "two end one", "two one end", "one two restart", "two one restart", "one restart two", "restart two one"];
+  for (const last of ["Deny", "Always allow"]) {
+    for (const reply of [{ ...OVER, message: "This card was already answered: Always allow." }, BUSY, LOST]) {
+      for (const order of orders) {
+        const { layer, dialog, button, wait, home, over } = layered();
+        layer.take(ask);
+        wait(GUARD_MS);
+        button("Always allow").click();
+        layer.clear();
+        layer.take({ ...ask });
+        wait(GUARD_MS);
+        button(last).click();
+        const [one, two] = home.sent.filter(({ op }) => op === "system.settle") as [Json, Json];
+        assert.notEqual(one.idem, two.idem);
+        for (const step of order.split(" ")) {
+          if (step === "one") home.say({ t: "ret", id: one.id, ok: { settled: { card: ask.card, revision: 2, verdict: "allow_always" } } });
+          if (step === "two") home.say({ t: "ret", id: two.id, refusal: reply });
+          if (step === "end") layer.take({ ...ends("allow_always"), answered_on: { kind: "browser", name: "home.example" } });
+          if (step === "restart") layer.clear();
+          await settle();
+        }
+        const says = `${last}, ${reply.reason}, ${order}: ${over}`;
+        assert.deepEqual([layer.waiting, dialog.open], [0, false], says);
+        const told = over.filter((line) => line.includes("Always allow"));
+        assert.equal(told.length, last === "Deny" ? 1 : 0, says);
+        if (last === "Deny" && order.includes("end")) assert.match(over.at(-1) ?? "", /“Always allow” in a browser at home\.example/, says);
+      }
+    }
+  }
+});
+
+test("what the home said without the place is made whole as its record comes, once", async () => {
+  const { layer, button, home, wait, over, dialog } = layered();
+  layer.take(ask);
+  wait(GUARD_MS);
+  button("Deny").click();
+  const id = home.sent.at(-1)?.id;
+  layer.clear();
+  home.say({ t: "ret", id, refusal: { ...OVER, message: "This card was already answered: Always allow." } });
+  await settle();
+  assert.deepEqual([over, dialog.open], [[`${ask.title}: This card was already answered: Always allow.`], false]);
+  for (let turn = 0; turn < 2; turn++) layer.take(ends("allow_always"));
+  assert.deepEqual(over.slice(1), [`${ask.title}: Answered “Always allow” on “Kitchen”. Nothing more to do here.`]);
 });

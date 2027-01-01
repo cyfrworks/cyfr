@@ -149,16 +149,16 @@ export function automation(ground: Ground): View {
   let shown: readonly Value[] = [];
   /** How many feeds the list is to have: read anew, it goes as far as it was shown or asked for. */
   let far = 0;
-  /** How often the list is being read: as that ends it is known whether it is behind. */
-  let going = 0;
-  const draws = (isRead = false) => {
+  /** Which reading of the list is the newest, and whether that is on its way: as it ends it is known whether the list is behind. What an older one brings counts for nothing. */
+  let [newest, isGoing] = [0, false];
+  const draws = () => {
     const { shown: now, isBehind } = both.now;
     if (now.length !== shown.length || now.some((one, nth) => one !== shown[nth])) {
       shown = now;
       drawn.set(now);
       values.hidden = now.length === 0;
     }
-    if (isBehind && (isRead || going === 0)) void feeds?.again();
+    if (isBehind && !isGoing) void feeds?.again();
   };
   feeds = page.list(
     async (after) => {
@@ -166,7 +166,8 @@ export function automation(ground: Ground): View {
       let next = after;
       both.asks(after === undefined);
       if (after !== undefined) far++;
-      going++;
+      const mine = ++newest;
+      isGoing = true;
       try {
         do {
           const { feeds } = await kernel.call("feed.list", next ? { after: next } : {});
@@ -174,7 +175,7 @@ export function automation(ground: Ground): View {
           next = feeds.next;
         } while (next !== undefined && after === undefined && items.length < far);
       } finally {
-        going--;
+        if (mine === newest) isGoing = false;
       }
       return { items, next };
     },
@@ -204,7 +205,7 @@ export function automation(ground: Ground): View {
     (items) => {
       far = items.length;
       both.lists(items);
-      draws(true);
+      draws();
     },
   );
   const results = reading(kernel, "your feeds", "feed.values", {}, {

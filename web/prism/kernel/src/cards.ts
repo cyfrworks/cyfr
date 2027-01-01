@@ -97,12 +97,12 @@ export class SystemLayer {
   #goes(card: string, step: Step, title = ""): void {
     const was = this.#courses.get(card) ?? begun(title);
     const is = after(was, step);
-    const line = lineOf(is);
-    const now = line === undefined ? is : { ...is, isSaid: true };
+    const says = lineOf(is);
+    const now = says ? { ...is, said: says.said } : is;
     // One that waits again, as after the stream began anew, has its place by when it is told.
     if (isThrough(now) || (!was.card && now.card)) this.#courses.delete(card);
     if (!isThrough(now)) this.#courses.set(card, now);
-    if (line !== undefined) this.#answers.over(line);
+    if (says) this.#answers.over(says.line);
   }
 
   /** Takes up again every card that was set aside, the first of them first. */
@@ -190,7 +190,7 @@ export class SystemLayer {
       return this.#asked.says(this.#answers.sign(card) ?? "");
     }
     const sent = ++this.#sent;
-    this.#goes(card.card, { sent, revision: card.revision });
+    this.#goes(card.card, { sent, revision: card.revision, verdict });
     const outcome = await this.#answers.settle(card, verdict);
     const as = cameOf(outcome);
     // A session that is over since has nothing of it.
@@ -202,7 +202,7 @@ export class SystemLayer {
     if (what === undefined) return;
     // The question that was answered says so where it stands, drawn anew since or not, and waits on for an answer that is on its way still. Anywhere else it is said by its name.
     if (!course?.card || !this.#isShown(card)) this.#answers.over(`${card.title}: ${what}`);
-    else if ([...course.sent.values()].includes(card.revision)) this.#asked.waits(what);
+    else if ([...course.sent.values()].some(({ revision }) => revision === card.revision)) this.#asked.waits(what);
     else this.#asked.says(what);
   }
 }

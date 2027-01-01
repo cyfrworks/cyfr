@@ -9593,3 +9593,30 @@ test("Try again reads the list with the results: what a feed returned that was d
     view.end?.();
   }
 });
+
+test("a list of feeds that is overtaken by a newer one holds nothing back: a result that the newer one does not speak of has it read again", async () => {
+  let at = 1_000;
+  const list = () => ({ feeds: { feeds: [{ ...feedAt(7, "Oslo"), kept_at: at }] } });
+  const { ground: on, kernel } = await ground({ "feed.list": list });
+  const view = automation(on);
+  const made = await shown(view);
+  let answers: (list: Json) => void = () => {};
+  const late = new Promise<Json>((resolve) => void (answers = resolve));
+  const old = list();
+  kernel.answers["feed.list"] = () => late;
+  made.button("Refresh").click();
+  await passes();
+  kernel.answers["feed.list"] = list;
+  made.button("Refresh").click();
+  await passes();
+  kernel.says("feed.values", snow, 1);
+  assert.match(returned(made), /Snow/);
+  at = 2_000;
+  kernel.says("feed.values", { ...snow, at, revision: 2, result: { value: "Rain" } }, 2);
+  await passes();
+  assert.match(returned(made), /Rain/);
+  answers(old);
+  await passes();
+  assert.match(returned(made), /Rain/);
+  view.end?.();
+});
