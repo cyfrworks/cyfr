@@ -75,6 +75,9 @@ fn written(description: &Description, told: &Value) -> Value {
         description.ways.app.is_some(),
         description.link_secret.is_some()
     );
+    // What a listener answers to is an address of the home's.
+    let named = description.listeners.iter().flat_map(|it| &it.hosts);
+    assert!(description.ways.names.iter().eq(named));
     for (name, way) in [
         ("browser", &description.ways.browser),
         ("network", &description.ways.network),

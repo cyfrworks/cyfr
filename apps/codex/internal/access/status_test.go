@@ -191,7 +191,7 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 	if p.OldWords.Who != "only this computer" || p.NewWords.Ports != "80 and 443" || p.NewWords.Browser != "https://home.example.com" || p.OldWords.Private != testPrivate {
 		t.Errorf("words %+v → %+v", p.OldWords, p.NewWords)
 	}
-	if len(p.AddressChanges) != 3 || p.AddressChanges[0] != "Everyone who uses a browser at the old address signs in again at the new one, with the same passkey. Nothing changes at an address that CYFR keeps." {
+	if len(p.AddressChanges) != 3 || p.AddressChanges[0] != "Everyone who uses a browser at the old address signs in again, with the same passkey. Their sign-ins there end for good once CYFR starts without that domain or Tailscale name. Nothing changes at an address that CYFR keeps." {
 		t.Errorf("address changes %v", p.AddressChanges)
 	}
 	for _, change := range p.AddressChanges {
