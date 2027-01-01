@@ -117,11 +117,14 @@ pub(crate) fn comes_here(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep_until(until.into()).await;
-        if came_not(until)
-            && let Some(shell) = app.try_state::<Shell>()
-        {
-            shell.with(Homes::came_not);
-        }
+        // In the order in which the windows say that they have the keyboard.
+        let _ = app.clone().run_on_main_thread(move || {
+            if came_not(until)
+                && let Some(shell) = app.try_state::<Shell>()
+            {
+                shell.with(Homes::came_not);
+            }
+        });
     });
 }
 
@@ -851,4 +854,27 @@ pub fn arrange(app: &AppHandle) {
         (None, Keyboard::Ours) => main.set_focus(),
         _ => Ok(()),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A window that has the keyboard by then, or another press, is what counts.
+    #[test]
+    fn whoever_was_to_be_here_is_not_only_where_nothing_came_of_it() {
+        let until = Instant::now();
+        let later = until + COMES;
+        for (is, ends) in [
+            (Keyboard::Coming(until), Keyboard::Elsewhere),
+            (Keyboard::Coming(later), Keyboard::Coming(later)),
+            (Keyboard::In(MAIN), Keyboard::In(MAIN)),
+            (Keyboard::Left(SYSTEM), Keyboard::Left(SYSTEM)),
+            (Keyboard::Ours, Keyboard::Ours),
+        ] {
+            *held(&KEYBOARD) = is;
+            assert_eq!(came_not(until), is == Keyboard::Coming(until));
+            assert!(*held(&KEYBOARD) == ends);
+        }
+    }
 }
