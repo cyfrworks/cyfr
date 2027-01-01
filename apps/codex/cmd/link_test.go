@@ -744,7 +744,7 @@ func TestAccessLinkExpect(t *testing.T) {
 	}
 	for _, c := range []struct{ here, named, says string }{
 		{`["alice","bob"]`, "", "Say whose computer it is: `cyfr access link expect <name>`. Here are: alice, bob. Nobody is expected."},
-		{`["alice","bob"]`, "carol", "Nobody here is called \"carol\". Say whose computer it is: `cyfr access link expect <name>`. Here are: alice, bob. Nobody is expected."},
+		{`["alice","bob"]`, "carol", "No one person here is called \"carol\". Say whose computer it is: `cyfr access link expect <name>`. Here are: alice, bob. Nobody is expected."},
 		{`[]`, "", "Nobody is in this CYFR yet, so there is nobody whose computer it could be. `cyfr setup-link` makes the link that sets up its first person."},
 	} {
 		s.answer("rpc.out", expectMarker+`{"here":`+c.here+"}\n")

@@ -136,7 +136,7 @@ impl Devices {
     pub async fn confirmed(&self, waits: &Waits, answer: PasskeyAnswer) -> Result<(), Refusal> {
         self.counts(waits.kid)?;
         let core = &self.core;
-        let (kid, of, name) = (waits.kid, waits.person, waits.name.clone());
+        let (kid, of, nth, name) = (waits.kid, waits.person, waits.nth, waits.name.clone());
         let request = core.letting.asked(&kid).ok_or(ASKED_ANEW)?;
         if core.store.now().0 >= request.expires_at || answer.challenge != request.challenge {
             return Err(ASKED_ANEW);
@@ -163,7 +163,9 @@ impl Devices {
             if rows.athanor_of(of)?.is_none() {
                 make_athanor(&rows, of, now, drawn)?;
             }
-            calls_itself(&mut device, &name);
+            if held.link.is_newest(nth, &kid) {
+                calls_itself(&mut device, &name);
+            }
             admit(&held, &rows, &person, &mut device, (signer, &home), now)?;
             rows.set_device_here(&kid, now)?;
             let athanor = rows.athanor_of(of)?.ok_or(NOT_LET_IN)?;
