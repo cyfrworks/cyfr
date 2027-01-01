@@ -712,12 +712,13 @@ pub(crate) fn is(
 
 /// The code of the device that a call of `decl` is on, first on its card: its
 /// person has just compared it, wherever that device is listed. The whole key
-/// stands under it.
+/// stands under it. Its detail is not named `code`: what is named so may open
+/// something, and no card shows it (`prima::confirm`).
 pub(crate) fn code(decl: &OpDecl, asked: Arguments<'_>) -> Option<Also> {
     let on = decl.resource.filter(|of| of.kind == "device")?;
     let kid = asked.get(on.arg).and_then(json::Value::as_text)?;
     let kid = Digest::parse(kid).ok()?;
-    Some(Also::says("code", "Code", shown_code(&kid)))
+    Some(Also::says("compared_as", "Code", shown_code(&kid)))
 }
 
 /// What a confirmation shows of the device it is for, beside the id of its
