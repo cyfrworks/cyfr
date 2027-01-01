@@ -134,7 +134,7 @@ const WINDOWS = {
         await hand("closes", "prism");
       },
       async ticks(entry) {
-        await desk.presses("menu item", "CYFR");
+        await desk.presses("menu", "CYFR");
         await desk.presses("menu item", entry);
       },
       /** By its window's own button. An app that was opened under the lock takes their first press as what brings it to them, and they press again. */
