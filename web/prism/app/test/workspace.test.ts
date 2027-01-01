@@ -3625,3 +3625,21 @@ test("a notice that leads to a thread its person sits in no more brings them to 
   await leads();
   assert.deepEqual([on.heading(), composer(on).words().disabled], ["Garden", false]);
 });
+
+test("a notice of the thread that is open uncovers it where the list lies over it, and leaves it as it is", async () => {
+  const on = await opened(400);
+  const main = on.body.classed("page")[0] as Page;
+  const [shown] = main.children;
+  const leads = async () => {
+    on.home("live", { page: "thread", thread: THREAD });
+    await on.turns();
+  };
+  await on.press("All threads");
+  assert.equal(main.inert, true);
+  await leads();
+  assert.deepEqual([main.children[0] === shown, main.inert, (document.activeElement as unknown) === main], [true, false, true]);
+  // With nothing over it the keyboard stays where it is.
+  composer(on).words().focus();
+  await leads();
+  assert.equal((document.activeElement as unknown) === composer(on).words(), true);
+});

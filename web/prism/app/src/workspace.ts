@@ -149,6 +149,11 @@ export function workspace(transport: Transport): void {
         // Led to a thread later, as by a press on a notice of the host's, they are there at once.
         if (!people.me || isOut) [first, at] = [place, undefined];
         else if (threadHere !== thread) brings(place, true);
+        // What they are brought to is there already, behind the list that is open over it.
+        else if (main.inert) {
+          drawer(false);
+          focuses(main, { preventScroll: true });
+        }
       }
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
