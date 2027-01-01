@@ -34,7 +34,7 @@ const SIGNER_INVALID: Refusal = Refusal::new(
 pub(super) const NOT_SIGNED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("signature_refused"),
-    "This isn't signed with the key you set for its namespace.",
+    "This isn't signed with the key set for its namespace.",
 );
 
 /// What of these the person of a pull can do something about.

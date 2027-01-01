@@ -30,7 +30,7 @@ export interface ThreadStopArgs {
 }
 export type ThreadStopAnswer = { idle: Record<string, never> } | { stopped: { turn: TurnId } };
 
-/** Which of your threads have something you have not seen. */
+/** Which of your threads have something you haven't seen. */
 export interface ThreadUnreadArgs {
   after?: string;
 }

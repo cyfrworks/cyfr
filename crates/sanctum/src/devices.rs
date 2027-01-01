@@ -812,7 +812,7 @@ pub(crate) fn confirming(
     let stay = browsers(rows, person, at)?;
     let names = [
         ("name", "Name", Some(found.name)),
-        ("calls_itself", "Now named", found.calls_itself),
+        ("calls_itself", "Calls itself now", found.calls_itself),
     ];
     let shown = names.into_iter().filter_map(|(name, label, value)| {
         let value = value.filter(|value| is_name(value))?;

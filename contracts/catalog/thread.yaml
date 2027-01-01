@@ -139,7 +139,7 @@ operations:
   # Aqua is still at work on is not there before that is done. A page is in
   # the order of the threads' ids, and `more` says whether another follows.
   thread.unread:
-    summary: Which of your threads have something you have not seen.
+    summary: Which of your threads have something you haven't seen.
     effect: read
     planes: [external]
     caller: person

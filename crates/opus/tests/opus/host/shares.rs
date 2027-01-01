@@ -111,7 +111,7 @@ fn unsent((kind, message): (&str, &str)) -> Reply {
 /// goes out with nothing.
 #[tokio::test]
 async fn a_request_goes_out_with_its_persons_key_as_it_was_allowed_or_not_at_all() {
-    const GONE: &str = "None of your credentials fits this request.";
+    const GONE: &str = "No credential you can use fits this request.";
     const CHANGED: &str = "This credential changed. Look at it again.";
     for (does, told) in [
         ("ends it", Some(("setup_required", GONE))),
@@ -303,7 +303,7 @@ async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
         } else {
             let told = (
                 "setup_required",
-                "None of your credentials fits this request.",
+                "No credential you can use fits this request.",
             );
             assert_eq!(answered, unsent(told), "{meanwhile:?}");
             // The teller was asked nothing: the key went nowhere.

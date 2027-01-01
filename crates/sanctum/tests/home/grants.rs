@@ -1118,7 +1118,7 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
             "Until now: CYFR sent it only to",
             hosts[0].as_str().unwrap(),
         ),
-        of("Until now: access it asked for", "mail.read, mail.send"),
+        of("Until now: access granted", "mail.read, mail.send"),
     ];
     assert_eq!(says(other).await, expected);
 }
@@ -1143,7 +1143,7 @@ async fn an_account_connected_again_shows_what_it_was_allowed_and_not_what_was_a
     };
     let asks = "Access it asks for";
     assert_eq!(said(asks), Some("mail.read, mail.send"));
-    assert_eq!(said("Until now: access it asked for"), Some("mail.read"));
+    assert_eq!(said("Until now: access granted"), Some("mail.read"));
 }
 
 /// When an account is called otherwise, of its person's way to the provider's
@@ -1391,7 +1391,7 @@ async fn an_account_may_be_asked_for_with_any_other_scopes() {
         };
         let all = |scopes: Vec<String>| scopes.into_iter().collect::<BTreeSet<_>>();
         assert_eq!(said("Access it asks for"), all(asks), "{nth}");
-        assert_eq!(said("Until now: access it asked for"), all(had), "{nth}");
+        assert_eq!(said("Until now: access granted"), all(had), "{nth}");
     }
 }
 

@@ -91,7 +91,7 @@ impl Opus {
             }
             let holder = at.run.to_string();
             if !rows::hold(&live.rows, live.run.root, Kind::ToolCalls, &holder)? {
-                let message = "The run has used as many tools as it is allowed to.";
+                let message = "The run uses as many tools as it is allowed to at once.";
                 return answered(Answer::guest("resource_limit", message));
             }
             // From here on it may be done, whatever becomes of whoever asked.

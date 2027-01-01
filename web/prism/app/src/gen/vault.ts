@@ -124,7 +124,7 @@ export const operations = {
       "labels": {
         "entry": "Credential"
       },
-      "sentence": "CYFR no longer uses it, and its shares end. Whatever used it works only if another credential of yours fits. It still works where you got it, until you revoke it there.",
+      "sentence": "CYFR no longer uses it, and its shares end. Whatever used it works only if another credential fits. It still works where you got it, until you revoke it there.",
       "title": "Delete this credential"
     }
   },

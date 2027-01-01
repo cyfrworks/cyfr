@@ -268,7 +268,7 @@ fn kinds() -> Vec<Kind> {
             ],
             line: "storage",
             caller: TOOL,
-            about: "Write anything in data/",
+            about: "Write anything in data/ and its subfolders",
         },
         Kind {
             made: secret("OpenAI", "api_key"),
@@ -1990,7 +1990,10 @@ async fn a_card_offers_the_credential_that_fits_best() {
         let line = asks(&me, number, "code", credential("openai"));
         let card = home.card(&me, asked_card(home.checks(line).await)).await;
         let of = |label| said(&card, label).unwrap().to_owned();
-        (of("Credential"), of("Other credentials that fit"))
+        (
+            of("Credential"),
+            of("Other credentials that fit (not used)"),
+        )
     };
     let shown = |best: &str, others: &str| (best.to_owned(), others.to_owned());
     // By name, whatever its case. A name with a comma in it is one name.
@@ -2008,7 +2011,7 @@ async fn a_card_offers_the_credential_that_fits_best() {
     let line = asks(&me, 4, "code", credential("openai"));
     let card = home.card(&me, asked_card(home.checks(line).await)).await;
     assert_eq!(said(&card, "Credential"), Some("Banana"));
-    assert_eq!(said(&card, "Other credentials that fit"), None);
+    assert_eq!(said(&card, "Other credentials that fit (not used)"), None);
 }
 
 /// What a card named is what a yes to it lets out, or nothing is: one that comes
@@ -2102,7 +2105,10 @@ async fn one_that_is_used_first_is_asked_about_before_one_that_is_always_allowed
     let shown = home.card(&me, card).await;
     assert_eq!(said(&shown, "Credential"), Some("First"));
     let others = Some("“Named”, “Allowed”");
-    assert_eq!(said(&shown, "Other credentials that fit"), others);
+    assert_eq!(
+        said(&shown, "Other credentials that fit (not used)"),
+        others
+    );
     // No is no to the call, and not a yes to the other one.
     answer(home.says(&me, card, "deny").await);
     assert_eq!(refused(home.checks(asked).await), "line_denied");
@@ -2434,7 +2440,10 @@ async fn whatever_a_file_or_a_tool_may_be_called_is_shown_whole() {
         assert_eq!(whole(&shows, "Path"), format!("{folder}{shown}"));
         assert_eq!(prima::op::Bounded::check(&shows), Ok(()));
         let allows = whole(&shows, "Always allow covers");
-        assert_eq!(allows, format!("Write anything in {folder}"));
+        assert_eq!(
+            allows,
+            format!("Write anything in {folder} and its subfolders")
+        );
         always.push(allows);
         answer(home.says(&me, card, "allow_always").await);
     }

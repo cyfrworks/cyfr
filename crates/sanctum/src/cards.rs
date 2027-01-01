@@ -48,7 +48,7 @@ use crate::{Admitted, Core};
 const UNSIGNED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("signature_missing"),
-    "This needs your passkey, and it wasn't used.",
+    "This has to be confirmed, and it wasn't.",
 );
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,

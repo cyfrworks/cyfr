@@ -321,7 +321,7 @@ pub mod thread {
             Some(::prima::ThreadRef::Own(args.thread))
         }
     }
-    /// Which of your threads have something you have not seen.
+    /// Which of your threads have something you haven't seen.
     pub struct ThreadUnread;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -380,7 +380,7 @@ pub mod thread {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Which of your threads have something you have not seen.",
+            summary: "Which of your threads have something you haven't seen.",
             args_schema: None,
             title: "Unread threads",
             sentence: None,
@@ -977,7 +977,7 @@ pub mod thread {
             &self,
             call: ::sanctum::Admitted<ThreadStop>,
         ) -> ::prima::task::BoxFuture<'_, Result<ThreadStopAnswer, ::prima::Refusal>>;
-        /// Which of your threads have something you have not seen.
+        /// Which of your threads have something you haven't seen.
         fn unread(
             &self,
             call: ::sanctum::Admitted<ThreadUnread>,

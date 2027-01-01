@@ -201,7 +201,7 @@ impl Opus {
         let id = RunId::mint(now_ms(), random()?);
         let (run, root) = (&live.run, live.run.root);
         if !rows::hold(&live.rows, root, Kind::Children, &id.to_string())? {
-            let message = "The run has started as many others as it is allowed to.";
+            let message = "The run has started as many others as it is allowed to at once.";
             return answered(Answer::guest("resource_limit", message));
         }
         // It may be told whatever the one that asked was, in what it is

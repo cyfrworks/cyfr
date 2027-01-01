@@ -331,7 +331,7 @@ pub mod channel {
             None
         }
     }
-    /// Set whether a chat can allow things once, and pause or resume it.
+    /// Set whether a chat can allow a card once, and pause or resume it.
     pub struct ChannelUpdate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -402,7 +402,7 @@ pub mod channel {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Set whether a chat can allow things once, and pause or resume it.",
+            summary: "Set whether a chat can allow a card once, and pause or resume it.",
             args_schema: None,
             title: "Change this chat",
             sentence: None,
@@ -598,7 +598,7 @@ pub mod channel {
             &self,
             call: ::sanctum::Admitted<ChannelRevoke>,
         ) -> ::prima::task::BoxFuture<'_, Result<ChannelRevokeAnswer, ::prima::Refusal>>;
-        /// Set whether a chat can allow things once, and pause or resume it.
+        /// Set whether a chat can allow a card once, and pause or resume it.
         fn update(
             &self,
             call: ::sanctum::Admitted<ChannelUpdate>,

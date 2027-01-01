@@ -125,7 +125,7 @@ operations:
   # away; one that has it go on or lets it allow once gives some, and one
   # that says neither, or would leave the chat as it is, takes nothing away.
   channel.update:
-    summary: Set whether a chat can allow things once, and pause or resume it.
+    summary: Set whether a chat can allow a card once, and pause or resume it.
     effect: write
     planes: [external]
     caller: person

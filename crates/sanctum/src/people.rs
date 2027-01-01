@@ -205,7 +205,7 @@ const REMOVED_AND_ERASED: Refusal = Refusal::new(
 );
 /// Said after that to one of them who brings an invitation.
 const NO_WAY_BACK: &str = "An invitation can't change that, and yours wasn't used. An \
-    administrator can allow you again, at your name under Settings → People.";
+    administrator can allow you again under Settings → People.";
 /// Said to whoever signs in at a home that nobody set up yet.
 const NOT_SET_UP: Refusal = Refusal::new(
     Class::SetupRequired,

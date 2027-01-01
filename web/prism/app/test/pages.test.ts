@@ -7243,7 +7243,7 @@ test("whatever is asked for twice says at the first press what it comes to", asy
     pressed.remove();
   }
   assert.deepEqual([...says].filter(([, comes]) => comes === ""), []);
-  assert.equal(says.get("vault.revoke"), "CYFR no longer uses it, and its shares end. Whatever used it works only if another credential of yours fits. It still works where you got it, until you revoke it there.");
+  assert.equal(says.get("vault.revoke"), "CYFR no longer uses it, and its shares end. Whatever used it works only if another credential fits. It still works where you got it, until you revoke it there.");
   assert.match(says.get("door.demote") ?? "", /^They can no longer invite, allow or remove members/);
 });
 

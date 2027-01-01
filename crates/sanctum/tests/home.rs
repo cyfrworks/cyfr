@@ -2386,7 +2386,7 @@ async fn a_credential_bound_to_less_than_a_manifest_asks_for_fits_what_it_covers
             panic!("a key that only writes was used to read")
         };
         let said = format!(
-            "None of your credentials fits this request. It needs one for GET at {at}, sent as authorization: Bearer {{}}. Add one under Settings → Credentials, or replace yours there."
+            "No credential you can use fits this request. It needs one for GET at {at}, sent as authorization: Bearer {{}}. Add one under Settings → Credentials, or replace yours there."
         );
         assert_eq!(why.message, said);
     }

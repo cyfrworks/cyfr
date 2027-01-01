@@ -502,7 +502,10 @@ async fn a_turn_pauses_and_resumes_as_its_person_allows() {
     args["seen_paused"] = json!(true);
     (args["when"], args["starts"]) = (every_minute(), noting());
     home.is_asked(&turn, "schedule.set", args).await;
-    let says_so = ("State".to_owned(), "Paused, and stays paused".to_owned());
+    let says_so = (
+        "Until now: state".to_owned(),
+        "Paused, and stays paused".to_owned(),
+    );
     assert!(shown(&home).await.contains(&says_so));
 }
 

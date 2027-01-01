@@ -309,7 +309,7 @@ async function talks(app, { code }, writes = WRITES[app]) {
   await writes(HELLO[app]);
   await answeredIn(app, HELLO[app]);
   const [paired, ...rest] = await spoken(app);
-  assert.match(paired, new RegExp(`^This chat is connected to your CYFR\\. .* ${app} can read every message`));
+  assert.match(paired, new RegExp(`^This chat is connected to this CYFR\\. .* ${app} can read every message`));
   assert.deepEqual(rest, [`You said: ${HELLO[app]}`]);
 }
 /** Each socket to Discord's Gateway: where, by which token, and the session it began or went on with, and from where on. */

@@ -156,7 +156,7 @@ const CHANGED: Refusal = Refusal::new(
 const NOT_HERE: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("verdict_not_allowed_here"),
-    "You can't answer this from here. Open CYFR to answer it.",
+    "You can't answer this that way from here. Open CYFR to answer it.",
 );
 const EACH_TIME: Refusal = Refusal::new(
     Class::Forbidden,
@@ -180,7 +180,7 @@ const NOT_SIGNED: Refusal = Refusal::new(
 const OUTDATED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("confirmation_outdated"),
-    "This changed after you confirmed it, so nothing was done. Look at it again.",
+    "This changed since the card was shown, so nothing was done. Look at it again.",
 );
 const USED: Refusal = Refusal::new(
     Class::Conflict,
@@ -229,7 +229,7 @@ pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
 const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
-    "None of your credentials fits this request.",
+    "No credential you can use fits this request.",
 );
 const PLACED_ELSEWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -244,7 +244,7 @@ const FIELD_UNSAID: Refusal = Refusal::new(
 const NOT_FOR_SERVER: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_credential_elsewhere"),
-    "You have no such credential that may be sent to this address.",
+    "There is no such credential that you can use and that may be sent to this address.",
 );
 const REGISTRY_CREDENTIAL_GONE: Refusal = Refusal::new(
     Class::SetupRequired,
@@ -2082,7 +2082,7 @@ fn storing(action: StorageAction, path: &str, declared: &str) -> Result<(String,
     let act = acts(action).1;
     let named = spelled(declared);
     let about = if declared.ends_with('/') {
-        format!("{act} anything in {named}")
+        format!("{act} anything in {named} and its subfolders")
     } else {
         format!("{act} {named}")
     };
@@ -3066,7 +3066,11 @@ fn shown(
     let others: Vec<_> = others.map(|offer| quoted(&offer.entry.name)).collect();
     if !others.is_empty() {
         let others = shortened(&others.join(", "), MAX_VALUE_CHARS);
-        facts.push(fact("Other credentials that fit", &others, false));
+        facts.push(fact(
+            "Other credentials that fit (not used)",
+            &others,
+            false,
+        ));
     }
     let bounded = |fact: &ShownFact| {
         let label = fact.label.chars().count();

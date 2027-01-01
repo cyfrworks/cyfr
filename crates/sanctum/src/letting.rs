@@ -229,7 +229,7 @@ fn tells(
     let facts = vec![
         fact("Code", shown_code(&device.kid), false),
         fact(
-            "Now named",
+            "Calls itself",
             device.calls_itself.as_ref().unwrap_or(&device.name).clone(),
             true,
         ),

@@ -27,7 +27,7 @@ use tokio::task::JoinHandle;
 use crate::support::{House, WITHIN};
 
 pub const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
-const PAIRED: &str = "This chat is connected to your CYFR. What you write here goes to your Aqua, and it answers here. You also hear here when a card is waiting for you. Telegram can read every message you and your Aqua send here.";
+const PAIRED: &str = "This chat is connected to this CYFR. What you write here goes to your Aqua, and it answers here. You also hear here when a card is waiting for you. Telegram can read every message you and your Aqua send here.";
 pub const NOT_PAIRED: &str = "This chat isn't connected to a CYFR. To connect it, start in CYFR and send the code it shows you to this chat.";
 
 /// What a chat is told that it is paired, on `app`.

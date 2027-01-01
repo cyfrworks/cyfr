@@ -673,10 +673,7 @@ impl Opus {
         };
         let act = stored.act;
         if let Some(unnamed) = unnamed(&runnable.storage, act) {
-            return undeclared(&format!(
-                "The manifest doesn't allow {} files.",
-                unnamed.name()
-            ));
+            return undeclared(&format!("The manifest doesn't allow {}.", unnamed.said()));
         }
         let path = path_of(act, &stored.path);
         let declared = path.and_then(|path| Some((covering(&runnable.storage, &path)?, path)));

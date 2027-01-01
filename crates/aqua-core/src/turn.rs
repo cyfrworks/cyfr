@@ -661,7 +661,7 @@ const DROPPED: Refusal = Refusal::new(
 const SAID_NOTHING: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("brain_said_nothing"),
-    "The brain gave no answer.",
+    "The model or program gave no answer.",
 );
 
 /// Where the turn is after `event`, and what to do about it.

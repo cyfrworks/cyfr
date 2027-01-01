@@ -363,7 +363,7 @@ async fn a_notice_that_comes_twice_or_late_says_nothing_twice() {
 }
 
 /// The one line a chat is told in the place of what it did not take.
-const NOT_TAKEN: &str = "Your CYFR couldn't deliver a message to this chat. Open CYFR to read it.";
+const NOT_TAKEN: &str = "This CYFR couldn't deliver a message to this chat. Open CYFR to read it.";
 
 /// What may have arrived is not said again, whatever is found out of what was
 /// said before it: neither at once nor by the next opening.

@@ -286,8 +286,12 @@ fn setting(
         facts.push(Fact::written("Until now: when", said(&before.when)));
         match state {
             ScheduleState::Active => {}
-            ScheduleState::Paused => facts.push(Fact::said("State", "Paused, and stays paused")),
-            ScheduleState::Over => facts.push(Fact::said("State", "Over: its time has passed")),
+            ScheduleState::Paused => {
+                facts.push(Fact::said("Until now: state", "Paused, and stays paused"))
+            }
+            ScheduleState::Over => {
+                facts.push(Fact::said("Until now: state", "Over: its time had passed"))
+            }
         }
     }
     facts.extend(does(

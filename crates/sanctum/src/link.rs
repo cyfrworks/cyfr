@@ -104,8 +104,8 @@ const CAME_AGAIN: Refusal = Refusal::new(
 const OPENED_OFTEN: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("opened_often"),
-    "You already let them add a computer six times today. Try again tomorrow, or run `cyfr \
-     access link expect` on the server.",
+    "In the last 24 hours, administrators already let them add a computer six times. Try again \
+     later, or run `cyfr access link expect` on the computer this CYFR is on.",
 );
 
 /// Who had a computer of somebody's be expected.
@@ -597,8 +597,7 @@ pub(crate) fn waits_at(
 pub(crate) const ANOTHERS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("installation_anothers"),
-    "The CYFR app on this computer is waiting for someone else. Use another computer: your \
-     invitation is still good.",
+    "The CYFR app on this computer is waiting for another device. Use another computer.",
 );
 
 /// The row of the installation `peer`, where it is kept for the one device it is

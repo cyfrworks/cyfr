@@ -147,7 +147,7 @@ fn known(row: &EntryRow) -> [Was; 13] {
                 &row.placement,
             )
         },
-        Was::of("was_scopes", "Until now: access it asked for", scopes),
+        Was::of("was_scopes", "Until now: access granted", scopes),
         Was::of(
             "was_seen",
             "Until now: reagents and programs could read it",

@@ -967,7 +967,10 @@ async fn a_file_saved_as_it_is_about_to_be_replaced_stays_as_it_was_saved() {
 /// run that may only write there is refused, and nobody is asked.
 #[tokio::test]
 async fn a_replace_takes_leave_to_read_as_well_as_to_write() {
-    for actions in [&["write", "append", "delete"][..], &["read", "append"]] {
+    for (actions, lacks) in [
+        (&["write", "append", "delete"][..], "reading files"),
+        (&["read", "append"], "writing files"),
+    ] {
         let (home, mut worker) = keeper(vec![], actions).await;
         let bytes = b"it was".to_vec();
         home.papers
@@ -976,7 +979,12 @@ async fn a_replace_takes_leave_to_read_as_well_as_to_write() {
         for was in [&b"it was"[..], b"another"] {
             let its = replaces(1, "data/one.txt", was, b"its own");
             let refused = runner.call(Callback::Storage, &its).await;
-            assert_eq!(guest(refused), "storage_denied", "{actions:?}");
+            let (_, told) = refused.refused();
+            let says = format!("The manifest doesn't allow {lacks}.");
+            assert!(
+                told.contains("storage_denied") && told.contains(&says),
+                "{told}"
+            );
         }
         let there = home.papers.at(home.athanor, "data/one.txt").unwrap().0;
         assert_eq!(there, bytes);

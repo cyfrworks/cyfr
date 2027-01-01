@@ -847,14 +847,23 @@ async fn a_move_is_allowed_where_both_its_places_are() {
         ("Asked by", "Your Aqua"),
         ("From", "data/notes/a"),
         ("To", "data/b/a"),
-        ("Always allow covers", "Write anything in data/notes/"),
-        ("Always allow covers", "Write anything in data/b/"),
+        (
+            "Always allow covers",
+            "Write anything in data/notes/ and its subfolders",
+        ),
+        (
+            "Always allow covers",
+            "Write anything in data/b/ and its subfolders",
+        ),
     ];
     assert_eq!(facts(&shown), expected);
     answer(home.says(&me, card, "allow_always").await);
     assert_eq!(
         home.abouts(&me).await,
-        ["Write anything in data/b/", "Write anything in data/notes/"]
+        [
+            "Write anything in data/b/ and its subfolders",
+            "Write anything in data/notes/ and its subfolders"
+        ]
     );
     assert_eq!(out().await, Came::Done);
     let new = home.done_by::<Fetch>(&aqua, write("data/b/new", "data/b/"));
@@ -871,7 +880,7 @@ async fn a_move_is_allowed_where_both_its_places_are() {
     let stands = home.stands(&me).await;
     let of_b = stands
         .iter()
-        .find(|it| it["about"] == "Write anything in data/b/")
+        .find(|it| it["about"] == "Write anything in data/b/ and its subfolders")
         .unwrap();
     answer(home.forget(&me, of_b["answer"].as_str().unwrap()).await);
     assert_eq!(within_notes(&home, &aqua).await, Came::Done);

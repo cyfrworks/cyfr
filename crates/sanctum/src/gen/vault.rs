@@ -543,7 +543,7 @@ pub mod vault {
             args_schema: None,
             title: "Delete this credential",
             sentence: Some(
-                "CYFR no longer uses it, and its shares end. Whatever used it works only if another credential of yours fits. It still works where you got it, until you revoke it there.",
+                "CYFR no longer uses it, and its shares end. Whatever used it works only if another credential fits. It still works where you got it, until you revoke it there.",
             ),
         };
         type Args = VaultRevokeArgs;

@@ -135,7 +135,7 @@ fn no_credential() -> Refusal {
     Refusal::new(
         Class::NotFound,
         Reason::new("no_credential_fits"),
-        "None of your credentials fits this request.",
+        "No credential you can use fits this request.",
     )
 }
 
@@ -143,7 +143,7 @@ fn not_for_server() -> Refusal {
     Refusal::new(
         Class::InvalidArgument,
         Reason::new("server_credential_elsewhere"),
-        "You have no such credential that may be sent to this address.",
+        "There is no such credential that you can use and that may be sent to this address.",
     )
 }
 

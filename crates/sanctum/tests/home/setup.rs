@@ -2357,7 +2357,7 @@ async fn a_device_that_comes_back_keeps_the_name_its_person_was_told() {
     let facts = home.card(&me, card).await.facts.into_iter();
     let facts = facts.filter(|it| it.label != "Device");
     let named: Vec<_> = facts.map(|it| (it.label, it.value)).collect();
-    for told in [("Name", "Laptop"), ("Now named", "Phone")] {
+    for told in [("Name", "Laptop"), ("Calls itself now", "Phone")] {
         assert!(named.contains(&(told.0.to_owned(), told.1.to_owned())));
     }
 }

@@ -30,7 +30,7 @@ const NOT_PAIRED: &str = "This chat isn't connected to a CYFR. To connect it, st
     send the code it shows you to this chat.";
 const NOTHING_TO_STOP: &str = "Your Aqua isn't doing anything in this chat.";
 const NOT_KNOWN: &str =
-    "CYFR can't tell whether that reached your Aqua. Wait for its answer before you send it again.";
+    "CYFR can't tell whether that reached your Aqua. Look in CYFR before you send it again.";
 /// Said of a button that was shown in another chat, or in this one before it
 /// was paired anew.
 const NOT_SHOWN_HERE: &str =
@@ -239,7 +239,7 @@ impl Bot {
     fn greets(&self, paired: &Paired) {
         let app = self.voice.bridge.platform().name();
         let said = format!(
-            "This chat is connected to your CYFR. What you write here goes to your Aqua, and it \
+            "This chat is connected to this CYFR. What you write here goes to your Aqua, and it \
              answers here. You also hear here when a card is waiting for you. {app} can read \
              every message you and your Aqua send here."
         );

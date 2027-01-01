@@ -227,7 +227,7 @@ impl Over {
             "unshown" => "Its output can't be shown safely right now.",
             "renewed" => "A credential it uses was renewed.",
             "unready" => "The program didn't respond.",
-            "unattested" => "CYFR couldn't verify that its folder is as it was left.",
+            "unattested" => "CYFR couldn't verify what it runs in.",
             "busy" => "Too many programs that use a credential are open. Close one first.",
             "refused:capacity" => "There wasn't enough room to run it.",
             "refused:home_over_cap" => "Its folder is full.",

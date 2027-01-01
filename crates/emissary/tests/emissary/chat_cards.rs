@@ -429,7 +429,7 @@ async fn what_a_platform_takes_later_is_said_once_its_person_writes() {
 }
 
 /// What a chat is told in the place of what its platform refuses.
-const NOT_TAKEN: &str = "Your CYFR couldn't deliver a message to this chat. Open CYFR to read it.";
+const NOT_TAKEN: &str = "This CYFR couldn't deliver a message to this chat. Open CYFR to read it.";
 
 /// A platform may find something wrong with one answer, or with one card, and
 /// goes on taking others. Its person is told that there is something, once,

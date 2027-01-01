@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 
 use crate::files::home::{Home, live_home};
 
-const NOTES: (&str, &str) = ("Always allow covers", "Write anything in data/notes/");
+const NOTES: (&str, &str) = (
+    "Always allow covers",
+    "Write anything in data/notes/ and its subfolders",
+);
 
 /// A home, and a turn of whoever's files these are.
 async fn turn() -> (Home, Caller) {
@@ -329,8 +332,14 @@ async fn a_move_is_allowed_where_both_of_its_places_are() {
         ("From", "data/in/a.txt"),
         ("To", "data/out/a.txt"),
         ("Size", "4 bytes"),
-        ("Always allow covers", "Write anything in data/in/"),
-        ("Always allow covers", "Write anything in data/out/"),
+        (
+            "Always allow covers",
+            "Write anything in data/in/ and its subfolders",
+        ),
+        (
+            "Always allow covers",
+            "Write anything in data/out/ and its subfolders",
+        ),
     ]);
     assert_eq!(home.last_card().await, (1, "Move a file".to_owned(), shown));
     assert_eq!(home.is_asked(&turn, "file.move", out.clone()).await, card);
@@ -377,8 +386,14 @@ async fn a_move_is_allowed_where_both_of_its_places_are() {
         ("To", "data/deep/"),
         ("Files", "2"),
         ("Size", "8 bytes"),
-        ("Always allow covers", "Write anything in data/out/deep/"),
-        ("Always allow covers", "Write anything in data/deep/"),
+        (
+            "Always allow covers",
+            "Write anything in data/out/deep/ and its subfolders",
+        ),
+        (
+            "Always allow covers",
+            "Write anything in data/deep/ and its subfolders",
+        ),
     ]);
     let (count, title, last) = home.last_card().await;
     assert_eq!((count, title.as_str()), (before + 1, "Move a folder"));
