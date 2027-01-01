@@ -979,19 +979,23 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const element = el("figure", {});
     const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved."));
     const label = el("figcaption", { class: "file" }, `${name}, ${bytes(size)} `, save);
+    let isReading = false;
+    const isShown = () => element.children.length > 1;
+    /** Shows it, and puts it away again. It is one button, which stays where it is and can be pressed as its name says: whoever has the keyboard there keeps it. */
     const show = button("Show", async () => {
-      show.disabled = true;
+      if (isReading) return;
+      if (isShown()) return puts();
+      reads(true);
       const read = await asked(() => attachment(kernel, { thread: known as string, message, index }, () => over), "That file could not be read.");
-      show.disabled = false;
-      if (!read) return;
-      shows(read);
-      show.replaceWith(hide);
+      reads(false);
+      if (read) shows(read);
     });
-    // What was asked to be seen is put away again as it was.
-    const hide = button("Hide", () => {
-      hide.replaceWith(show);
-      element.replaceChildren(label);
-    });
+    /** A button that is disabled lets go of the keyboard: it is said to be, and does nothing meanwhile. */
+    const reads = (is: boolean) => {
+      isReading = is;
+      if (is) show.setAttribute("aria-disabled", "true");
+      else show.removeAttribute("aria-disabled");
+    };
     // A picture is shown as one, and all else, what is only called a picture too, as the text it is: nothing in a file is run, followed or drawn as a page.
     const picture = picturedAs(media_type, name);
     const asText = (whole: Uint8Array<ArrayBuffer>) => {
@@ -1003,14 +1007,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const text = () => element.querySelector("pre");
     const shows = (whole: Uint8Array<ArrayBuffer>) => {
       down = 0;
-      element.replaceChildren(picture ? pictures.show(whole, picture, name, () => [asText(whole)]) : asText(whole), label);
+      puts(picture ? pictures.show(whole, picture, name, () => [asText(whole)]) : asText(whole));
+    };
+    /** Has `what` stand over the file's name, or nothing. */
+    const puts = (what?: HTMLElement) => {
+      for (const made of [...element.children]) if (made !== label) made.remove();
+      if (what) element.prepend(what);
+      show.textContent = what ? "Hide" : "Show";
     };
     label.append(show);
     element.append(label);
     // Whoever sent a picture from here sees it at once. What its person asked to be shown before that was known is shown, or on its way.
     const sent = () => {
       const here = sentHere.get(message)?.[index]?.base64;
-      if (here === undefined || !picture || show.disabled) return;
+      if (here === undefined || !picture || isReading || isShown()) return;
       show.remove();
       shows(fromBase64(here));
     };

@@ -186,8 +186,13 @@ await proof(async (keep) => {
   const file = Array.from({ length: 200 }, (_, nth) => `line ${nth}`).join("\n");
   home.say({ message: { id: "msg_01a09fee-045b-770b-b745-a62792bb87b1", at: Date.now(), author: { person: ME }, body: "The list." } }, undefined, [{ name: "list.txt", media_type: "text/plain", base64: Buffer.from(file).toString("base64") }]);
   await page.call(APP, () => document.querySelector(".said-below").click());
-  await page.call(APP, click, "figure button", "Show");
-  await page.waitFor(APP, "the file", () => document.querySelector("figure pre") !== null);
+  await page.waitFor(APP, "the keyboard at Show", () => {
+    const show = [...document.querySelectorAll("figure button")].find((made) => made.textContent === "Show");
+    show?.focus();
+    return show !== undefined && document.activeElement === show;
+  });
+  await page.type("\n");
+  await page.waitFor(APP, "the file, and the keyboard where it was", () => document.querySelector("figure pre") !== null && document.activeElement.textContent === "Hide");
   const filed = () => {
     const text = document.querySelector("figure pre");
     return [Math.round(text.scrollTop), Math.round(text.getBoundingClientRect().top)];

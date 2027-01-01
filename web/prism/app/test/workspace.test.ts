@@ -2297,6 +2297,26 @@ test("a file that its person has open in a thread, or asked to see and waits for
   assert.equal(at.asked("message.attachment").length, 2, "and none is read twice");
 });
 
+test("a file is shown and put away again by one button, which keeps the keyboard, also while the file is read", async () => {
+  const file = { name: "a.txt", media_type: "text/plain", size: 5 };
+  const piece = later<unknown>();
+  const at = await opened(1200, { "message.attachment": piece.promise });
+  at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: "1", data: { message: { id: fixtureId("msg", 1), at: 1, author: { person: ME }, body: "Read.", attachments: [file] } } });
+  await at.turns();
+  const figure = at.body.tagged("figure")[0] as Page;
+  const show = figure.button("Show");
+  const stands = () => [show.textContent, show.disabled, show.getAttribute("aria-disabled"), figure.tagged("button").includes(show), figure.tagged("pre")[0]?.textContent];
+  await at.press("Show", figure);
+  assert.deepEqual(stands(), ["Show", false, "true", true, undefined]);
+  await at.press("Show", figure);
+  assert.equal(at.asked("message.attachment").length, 1, "and it is read once, however often it is pressed meanwhile");
+  piece.resolve({ piece: { ...file, base64: Buffer.from("hello").toString("base64") } });
+  await at.turns();
+  assert.deepEqual(stands(), ["Hide", false, null, true, "hello"]);
+  await at.press("Hide", figure);
+  assert.deepEqual(stands(), ["Show", false, null, true, undefined]);
+});
+
 /** The thread's Aqua asks when, and its person has begun to answer. `asks` has the home ask something else, or nothing any more. */
 async function begunToAnswer() {
   forgetsCanvases();
