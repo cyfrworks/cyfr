@@ -471,6 +471,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     composes();
   };
 
+  /** What each part of the desk was drawn of. */
+  const drawnOf = new Map<HTMLElement, readonly unknown[]>();
+  /** Draws a part anew where it is of something else than before, and leaves it alone otherwise: the thread is drawn with whatever comes, and its person may have the keyboard at a button there. */
+  function redraws(part: HTMLElement, of: readonly unknown[], makes: () => Node[]): void {
+    const was = drawnOf.get(part);
+    if (was?.length === of.length && was.every((one, nth) => one === of[nth])) return;
+    drawnOf.set(part, of);
+    part.replaceChildren(...makes());
+  }
+
   /** Shows what lies on the thread's desk: what is being written, and what did not go. */
   function composes(): void {
     const { draft: { text, aside: alone, files: carried, pointing: to }, going, last, picking, isOver } = desk;
@@ -484,24 +494,29 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       readers.replaceChildren(alone ? aquaFace() : symbol("shared"), alone ? "Only you and your Aqua read this" : "Everyone in this thread reads this");
     }
     chosen.hidden = carried.length === 0 && !picking;
-    // Two files may have one name: each is known by where it lies.
-    const names = apart(carried.map(({ name }, nth) => [String(nth).padStart(6, "0"), name]));
-    chosen.replaceChildren(...carried.map((file, nth) => button(`${names[nth]?.[1]} ×`, () => write({ files: desk.draft.files.filter((held) => held !== file) }), { "aria-label": `Take ${names[nth]?.[1]} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "It waits for the files you choose."), button("Without them", () => desk.without())] : []));
+    redraws(chosen, [picking !== undefined, ...carried], () => {
+      // Two files may have one name: each is known by where it lies.
+      const names = apart(carried.map(({ name }, nth) => [String(nth).padStart(6, "0"), name]));
+      return [...carried.map((file, nth) => button(`${names[nth]?.[1]} ×`, () => write({ files: desk.draft.files.filter((held) => held !== file) }), { "aria-label": `Take ${names[nth]?.[1]} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "It waits for the files you choose."), button("Without them", () => desk.without())] : [])];
+    });
     // What goes with the words is said above them, with the way to leave it out.
     const many = to?.nodes.length ?? 0;
     points.hidden = many === 0;
-    points.replaceChildren(...(many === 0 ? [] : [
+    redraws(points, [many], () => (many === 0 ? [] : [
       symbol("canvas"), el("div", {}, el("strong", {}, "Pointing"), ` · ${many === 1 ? "1 Canvas item" : `${many} Canvas items`}`),
       // It stays picked out.
       button("Leave it out", () => write({ pointing: undefined }), { "aria-label": "Leave it out of the next message" }),
     ]));
     if (attached !== many > 0) canvas?.attached((attached = many > 0));
-    const waiting = drawGoing(going);
+    const late = lateOf(going);
     const { holds } = desk;
-    const others = desk.unsent.filter((one) => one !== holds).map(drawUnsent);
-    unsent.hidden = waiting.length === 0 && desk.unsent.length === 0;
-    // Those that wait for one that was given back stand right below it.
-    unsent.replaceChildren(...(holds ? [...others, drawUnsent(holds), ...waiting] : [...waiting, ...others]));
+    unsent.hidden = late.length === 0 && desk.unsent.length === 0;
+    redraws(unsent, [desk.live, isKnown(), holds, ...late.flatMap((one) => [one, one.left, one.why]), ...desk.unsent.flatMap((one) => [one, one.why, one.lost])], () => {
+      const waiting = drawGoing(late);
+      const others = desk.unsent.filter((one) => one !== holds).map(drawUnsent);
+      // Those that wait for one that was given back stand right below it.
+      return holds ? [...others, drawUnsent(holds), ...waiting] : [...waiting, ...others];
+    });
     trouble.textContent = (isOut && thread.state.isUnopened ? UNSEATED : thread.state.trouble) ?? last?.why ?? "";
     puts(last?.tooLarge);
     send.disabled = picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
@@ -513,7 +528,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
    * one that the home is asked again for. In reach one is in the thread within a moment, and is said to be on its way only
    * where that takes longer.
    */
-  function drawGoing(going: readonly Going[]): HTMLElement[] {
+  function lateOf(going: readonly Going[]): Going[] {
     clearTimeout(looksAgain);
     looksAgain = undefined;
     const now = Date.now();
@@ -525,6 +540,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       looksAgain = setTimeout(composes, next.since + ON_ITS_WAY_MS - now);
       (looksAgain as { unref?(): void }).unref?.();
     }
+    return late;
+  }
+
+  /** The `late` ones, as they stand there. */
+  function drawGoing(late: readonly Going[]): HTMLElement[] {
     if (late.length === 0) return [];
     const [it, they] = desk.holds
       ? ["Waiting for the one above. It goes once that is sent again or discarded.", "Waiting for the one above. They go, in this order, once that is sent again or discarded."]

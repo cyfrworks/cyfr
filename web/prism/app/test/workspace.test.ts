@@ -2366,6 +2366,41 @@ test("the field of an answer has the keyboard again once its thread is read anew
   assert.equal(document.activeElement as unknown, document.body, "and it is brought back to nothing that they left");
 });
 
+test("whoever has the keyboard at a file that goes with their words, or at one that did not go, keeps it there as somebody says something", async () => {
+  const pick = { picked: [{ name: "note.txt", media: "text/plain", size: 2, bytes: new Uint8Array([104, 105]).buffer }] };
+  const answer = later<unknown>();
+  const at = await opened(1200, { pick, "message.send": answer.promise });
+  let said = 0;
+  const says = () => {
+    said++;
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: String(said), data: { message: { id: fixtureId("msg", said), at: said, author: { aqua: ME }, body: `Thought ${said}.` } } });
+    return at.turns();
+  };
+  const { type, unsent } = composer(at);
+  await at.press("Attach files");
+  const off = at.body.button("Take note.txt off");
+  await says();
+  assert.ok(at.body.textContent.includes("Thought 1."));
+  assert.equal(at.body.button("Take note.txt off"), off);
+  // It is gone as it is taken off, and another is drawn with the next.
+  await at.press("Take note.txt off");
+  assert.ok(!at.body.textContent.includes("note.txt"));
+  await at.press("Attach files");
+  assert.ok(at.body.textContent.includes("note.txt"));
+
+  type("The hedge is cut.");
+  await at.press("Send");
+  type("and the gate?");
+  answer.resolve(undefined);
+  await at.turns();
+  const again = at.body.button("Send again");
+  await says();
+  assert.ok(at.body.textContent.includes("Thought 2."));
+  assert.equal(at.body.button("Send again"), again);
+  await at.press("Discard");
+  assert.deepEqual(unsent(), []);
+});
+
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
   const { body, press, heading, asked } = await opened();
   const list = body.classed("threads")[0] as Page;
