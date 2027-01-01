@@ -242,17 +242,17 @@ It sends no usage data and no crash reports, and it does not start with your com
 
 | System | It installs | It keeps for you |
 |---|---|---|
-| macOS | `CYFR.app`, where you drag it | `~/Library/Application Support/run.cyfr.app`, with its key, which only this Mac can open |
-| Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator | `%LOCALAPPDATA%\run.cyfr.app`, with its key, sealed by the computer's TPM chip if it has one |
-| Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/run.cyfr.app.policy`. On Ubuntu and Debian also `/etc/apparmor.d/run.cyfr.app` | `~/.local/share/run.cyfr.app`, and its key in your keyring, as "CYFR: the key of this device" |
+| macOS | `CYFR.app`, where you drag it | `~/Library/Application Support/works.cyfr.prism`, with its key, which only this Mac can open |
+| Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator | `%LOCALAPPDATA%\works.cyfr.prism`, with its key, sealed by the computer's TPM chip if it has one |
+| Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/works.cyfr.prism.policy`. On Ubuntu and Debian also `/etc/apparmor.d/works.cyfr.prism` | `~/.local/share/works.cyfr.prism`, and its key in your keyring, as "CYFR: the key of this device" |
 
-- **Links that begin with `run.cyfr.app:`** open the app. Your browser uses them to bring you back to it, for example after a sign-in.
+- **Links that begin with `works.cyfr.prism:`** open the app. Your browser uses them to bring you back to it, for example after a sign-in.
 - **The rule for polkit** lets the app have the system ask for your password before a change is approved. It gives the app no rights over the computer.
 - **The AppArmor profile** lets the app put its pages in a sandbox, which Ubuntu does not allow without one.
 
 ### What only some need
 
-- **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/run.cyfr.app` and on Linux in `~/.cache/run.cyfr.app`. To delete all of it, delete these folders too, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/works.cyfr.prism` and on Linux in `~/.cache/works.cyfr.prism`. To delete all of it, delete these folders too, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **Giving the computer away?** First press **Sign out of this app** under **Settings → Security**, or **Sign out** under **Your CYFRs**, then **Forget this account**. That deletes the app's key and the list of your CYFRs from it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is only on this computer. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **A lost or stolen computer:** [remove it](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.

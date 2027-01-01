@@ -38,6 +38,7 @@ export function shows(doc, env) {
   $(doc, "phone").hidden = !env.isPhone
   for (const id of ["go", "computer", "get"]) $(doc, id).hidden = env.isPhone
   const text = env.location.hash.slice(1)
+  const shown = () => env.location.hash.slice(1) === text
   const kind = kindOf(text)
   for (const id of ["copied", "copy-error"]) say(doc, id, "")
   if (!TITLES[kind]) return only(doc, kind)
@@ -49,9 +50,10 @@ export function shows(doc, env) {
     try {
       // As it came, so that a browser it is pasted into opens this page again.
       await env.copy(`${env.location.origin}/open#${text}`)
-      say(doc, "copied", "Copied.")
+      // It may be written once another link is shown, of which nothing is copied then.
+      say(doc, "copied", shown() ? "Copied." : "")
     } catch (_error) {
-      say(doc, "copy-error", "The link could not be copied. Copy this page's whole address instead.")
+      if (shown()) say(doc, "copy-error", "The link could not be copied. Copy this page's whole address instead.")
     }
   }
   only(doc, "link")

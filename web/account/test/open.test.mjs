@@ -21,7 +21,12 @@ function opened(text, {directory = "https://cyfr.run", isPhone = false, copy = a
   const made = (id, hidden) => ({id, hidden, textContent: ""})
   const elements = new Map([...html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"[^>]*>/g)].map(([tag, name, id]) => [id, {...made(id, /\shidden[\s>]/.test(tag)), name}]))
   const sections = [...elements.values()].filter(({name}) => name === "section")
-  const doc = {getElementById: (id) => elements.get(id), querySelectorAll: () => sections}
+  for (const section of sections) {
+    const [, id, text] = html.split(`<section id="${section.id}"`)[1].match(/^[\s\S]*?(?:<h1(?: id="([^"]+)")?>([^<]*)<\/h1>|<\/section>)/)
+    const heading = Object.assign(elements.get(id) ?? made(undefined, false), {textContent: text, focus: () => (doc.activeElement = heading)})
+    section.querySelector = () => heading
+  }
+  const doc = {activeElement: null, title: html.match(/<title>([^<]*)</)[1], getElementById: (id) => elements.get(id), querySelectorAll: () => sections}
   const [went, copied] = [[], []]
   const env = {
     isPhone,
@@ -109,6 +114,25 @@ test("another link in the same tab takes the place of the first, and what was sa
   page.env.location.hash = `#${SETUP}`
   shows(page.doc, page.env)
   assert.deepEqual(page.section(), ["setup"])
+  const title = "This link opens in the CYFR app alone"
+  assert.deepEqual([page.doc.title, page.doc.activeElement?.textContent], [title, title], "and who does not see it hears so")
+})
+
+test("a copy that ends once another link is shown says nothing of that one, which is on no clipboard then", async () => {
+  for (const ends of ["resolve", "reject"]) {
+    const writes = []
+    const page = opened(behind(INVITES.page), {copy: () => new Promise((resolve, reject) => writes.push({resolve, reject}))})
+    const first = page.at("copy").onclick()
+    page.env.location.hash = `#${behind(REACHES.page)}`
+    shows(page.doc, page.env)
+    const second = page.at("copy").onclick()
+    writes[1].resolve()
+    await second
+    assert.equal(page.at("copied").textContent, "Copied.")
+    writes[0][ends]()
+    await first
+    assert.deepEqual([page.at("copied").textContent, page.at("copy-error").textContent, page.copied.at(-1)], ends === "resolve" ? ["", "", INVITES.page] : ["Copied.", "", REACHES.page], ends)
+  }
 })
 
 test("the page loads its own script and the pages' stylesheet, and its script asks nothing of a network or a storage", () => {
