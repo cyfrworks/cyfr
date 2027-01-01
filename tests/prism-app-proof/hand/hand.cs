@@ -133,15 +133,23 @@ static class Hand
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char letter);
 
+    [StructLayout(LayoutKind.Sequential)] struct Gui { public int Size, Flags; public nint Active, Focus, Capture, Menu, Move, Caret; public int L, T, R, B; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Gui into);
     static void Press(int x, int y)
     {
-        GetCursorPos(out var was);
-        var did = SetCursorPos(x, y);
+        // The pointer travels there, as a mouse has it do.
+        GetCursorPos(out var from);
+        var screen = System.Windows.Forms.SystemInformation.PrimaryMonitorSize;
+        const int Steps = 12;
+        for (var step = 1; step <= Steps; step++)
+        {
+            var (atX, atY) = (from.X + (x - from.X) * step / Steps, from.Y + (y - from.Y) * step / Steps);
+            mouse_event(0x8001, (atX * 65536 + screen.Width - 1) / screen.Width, (atY * 65536 + screen.Height - 1) / screen.Height, 0, 0);
+            Thread.Sleep(10);
+        }
+        Thread.Sleep(60);
         GetCursorPos(out var now);
-        mouse_event(1, 0, 0, 0, 0);
-        Thread.Sleep(100);
-        GetCursorPos(out var then);
-        Console.Error.WriteLine($"TRIAL press at {x},{y}: was {was.X},{was.Y}, set {did} {now.X},{now.Y}, then {then.X},{then.Y}");
+        Console.Error.WriteLine($"TRIAL press at {x},{y}: from {from.X},{from.Y}, now {now.X},{now.Y}");
         mouse_event(2, 0, 0, 0, 0);
         Thread.Sleep(60);
         mouse_event(4, 0, 0, 0, 0);
