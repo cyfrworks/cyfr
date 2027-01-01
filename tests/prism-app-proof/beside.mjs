@@ -24,10 +24,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { theirs, until } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
 import { GITHUB } from "../slice-proof/stack.mjs";
 import { machine } from "./machine.mjs";
 import { SAYS } from "./pages.mjs";
+import { HAND_MS, byHand, noted, until } from "./waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
@@ -48,6 +49,7 @@ async function served({ accounts, scratch, tls, begins, relay, isSystems, python
   await until("the account pages", () => readFile(join(scratch, "ready")).then(() => true, () => false)).catch(async () => {
     throw new Error(`the account pages did not begin: ${(await said()).slice(-1000)}`);
   });
+  const ca = await readFile(join(tls, "root.crt"));
   const server = createServer({ cert: await readFile(join(tls, "tls.crt")), key: await readFile(join(tls, "tls.key")) }, async (request, response) => {
     const agent = request.headers["user-agent"] ?? "";
     if (isSystems(agent) && request.url.startsWith("/account/device")) return response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(HANDS_ON);
@@ -58,7 +60,7 @@ async function served({ accounts, scratch, tls, begins, relay, isSystems, python
       if (body !== "") relay.asks(body);
       return response.writeHead(200, { "content-type": "text/plain" }).end(await relay.link);
     }
-    const on = ask({ host: "127.0.0.1", port: behind, servername: accounts, method: request.method, path: request.url, headers: request.headers, rejectUnauthorized: false }, (answer) => {
+    const on = ask({ host: "127.0.0.1", port: behind, servername: accounts, method: request.method, path: request.url, headers: request.headers, ca }, (answer) => {
       response.writeHead(answer.statusCode, answer.rawHeaders);
       answer.pipe(response);
     });
@@ -84,7 +86,7 @@ function hands([command, ...args]) {
       return did;
     });
     done = comes.catch(() => {});
-    return comes;
+    return noted(byHand(does), HAND_MS, comes);
   }
   return { hand, rests: () => child.stdin.end() };
 }
@@ -141,9 +143,8 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
     const { hand } = person;
     browser = spawn(system.chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS.split(":")[1]}`, `--user-data-dir=${join(scratch, "browser")}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
     let pictured = 0;
-    /** What was pressed last, and what was typed. */
+    /** What was pressed last. */
     let pressed;
-    let typed;
     const desk = {
       releases,
       /** Its homes run on processors that are emulated. */
@@ -151,18 +152,15 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       /**
        * They look for `what`. A home whose processors are emulated may be too
        * slow for what they asked for last. Then it says so, and they ask for it
-       * again: a message by writing it anew.
+       * again.
        */
       async sees(what, of = "prism") {
         for (let tries = 1; ; tries++) {
           try {
             return await hand("sees", of, what);
           } catch (why) {
-            const shown = await hand("shows", of);
-            const isUnanswered = shown.includes(SAYS.nothingRuns);
-            if (tries === 3 || !(isUnanswered || shown.includes(SAYS.tooSlow))) throw why;
+            if (tries === 3 || !(await hand("shows", of)).includes(SAYS.tooSlow)) throw why;
             console.log(`          the emulated home was too slow to show "${what}", and its person asks again`);
-            if (isUnanswered) await hand("types", ...typed);
             await hand("presses", ...pressed);
           }
         }
@@ -171,17 +169,14 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         pressed = [of, role, called];
         return hand("presses", ...pressed);
       },
-      types(role, called, words) {
-        typed = ["prism", role, called, words];
-        return hand("types", ...typed);
-      },
+      types: (role, called, words) => hand("types", "prism", role, called, words),
       /** Answers the card that stands with `label`, once its end has been read. */
       async answers(label) {
         await hand("scrolls", "prism");
         await desk.presses("button", label);
       },
       shows: () => hand("shows", "prism"),
-      /** How wide and how high what is called so is drawn. */
+      /** Where what is called so begins, and how wide and how high it is drawn. */
       measures: (role, called) => hand("measures", "prism", role, called),
       /** Puts a file into their own folder, and says where it is. */
       async saves(called, bytes) {
@@ -192,17 +187,19 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       /** Keys pressed, wherever they go. */
       keys: (...names) => hand("keys", ...names),
       /** Has a browser of theirs go to `address`. */
-      browses: (address) => until("the browser", () => fetch(`http://${DEVTOOLS}/json/new?${encodeURIComponent(address)}`, { method: "PUT" }).then(({ ok }) => ok, () => false)),
+      browses: (address) => until("the browser", () => fetch(`http://${DEVTOOLS}/json/new?${encodeURIComponent(address)}`, { method: "PUT" }).then(({ ok }) => ok, () => false), OPEN_MS),
       /** How many connections stand between this computer and `host`. */
       sockets: async (host) => homes.count(host),
       /** The windows that have come to be on the screen so far, by whose each is and what it is called. */
       windows: () => hand("windows"),
+      /** Whose window is in front, and whose lies where they pressed last. */
+      before: () => hand("before"),
       /** Of each page's process of the app's, what does not hold it. */
       walls: () => hand("unheld"),
       picture: (called) => system.pictured(hand, join(pictures, `${String(++pictured).padStart(2, "0")}-${called}.png`)),
       /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
       async tab(where, credentials = []) {
-        const page = await until("the browser's page", () => theirs(DEVTOOLS, where).catch(() => undefined));
+        const page = await until("the browser's page", () => theirs(DEVTOOLS, where).catch(() => undefined), OPEN_MS);
         pagesOpen.set(page, where);
         await page.devtools("WebAuthn.enable");
         const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };

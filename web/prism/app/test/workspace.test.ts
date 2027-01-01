@@ -13,13 +13,14 @@ import { fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
-import { threadView } from "../src/thread-view.ts";
+import { el } from "../src/dom.ts";
+import { forgetsCanvases, threadView } from "../src/thread-view.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
 import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, given, refusal } from "./home.ts";
-import { later } from "./canvas.ts";
+import { batch, later, view } from "./canvas.ts";
 import { type Page, comesToFront, happens, page, settle, painted } from "./page.ts";
 
 type Json = Record<string, any>;
@@ -133,7 +134,10 @@ test("where the host has no bar of its own the name of the CYFR brings up its pe
 
   const app = await opened(1200, {}, undefined, undefined, { bar: null });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
-  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live"], "Home, your CYFRs"]);
+  // What tells an assistive program of another way is for its name alone.
+  const too = app.body.classed("brand")[0]?.children[2] as Page;
+  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live", "The app’s own menu leads to your CYFRs too."], "Home, your CYFRs"]);
+  assert.deepEqual([ways(app)[0]?.getAttribute("aria-describedby"), too.hidden], [too.id, true]);
   await app.press("HHome");
   assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });
@@ -3253,7 +3257,145 @@ test("the drawer and canvas pane are local and send no frame or layout messages"
   await press("Move the blog");
   assert.ok(body.classed("cv").length);
   assert.deepEqual(posted.filter(({ t, op, stream }) => /(?:^|_)frame(?:_|$)/.test(t) || /^(frame|layout)\./.test(op ?? stream ?? "")), []);
-  assert.equal(body.tagged("button").some(({ textContent }) => textContent === "Canvas" || textContent === "Open Weather Lookup"), false);
+  // No page of the strip is a canvas, and nothing opens a frame. A thread's own canvas has its way in the thread's head.
+  assert.equal(rail.tagged("button").some(({ textContent }) => textContent === "Canvas"), false);
+  assert.equal(body.tagged("button").some(({ textContent }) => textContent === "Open Weather Lookup"), false);
+});
+
+test("a thread has the whole width until something lies on its canvas, and the canvas comes where nothing its person reads or types moves", async () => {
+  /** What stands of a thread's canvas: whether it has its place, and whether its way in and the word that it waits are shown. */
+  const stands = (body: Page) => {
+    const thread = body.classed("thread")[0] as Page;
+    return { open: thread.classList.contains("drawn") && !(thread.classed("board")[0] as Page).hidden, way: !(thread.classed("canvas-way")[0] as Page).hidden, waits: !(thread.classed("canvas-comes")[0] as Page).hidden };
+  };
+  const composer = (body: Page) => body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  let revision = 0;
+  const puts = (at: Awaited<ReturnType<typeof opened>>, nodes = [view(`note${revision + 1}`, { scene: {} })], gone: { node: string; at: number }[] = []) => {
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "canvas.changes")?.id, seq: String(++revision), data: batch(revision, nodes, gone) });
+    return at.turns();
+  };
+
+  // Nothing lies there: the messages have the thread, and its head has the way to an empty canvas, which opens and closes it.
+  const at = await opened(1200);
+  assert.deepEqual(stands(at.body), { open: false, way: true, waits: false });
+  const way = at.body.classed("canvas-way")[0] as Page;
+  await at.press("Canvas");
+  assert.deepEqual([stands(at.body), way.getAttribute("aria-pressed"), (document.activeElement as unknown as Page)?.textContent], [{ open: true, way: true, waits: false }, "true", "Add a note"]);
+  await at.press("Canvas");
+  assert.deepEqual([stands(at.body), way.getAttribute("aria-pressed"), document.activeElement === (way as unknown)], [{ open: false, way: true, waits: false }, "false", true]);
+
+  // Something is put there while its person has words typed: nothing moves, a line says so, and the canvas comes at their press.
+  composer(at.body).value = "half a line";
+  composer(at.body).dispatch("input");
+  await puts(at);
+  assert.deepEqual(stands(at.body), { open: false, way: true, waits: true });
+  await at.press("Show canvas");
+  assert.deepEqual([stands(at.body), composer(at.body).value], [{ open: true, way: false, waits: false }, "half a line"]);
+  // It does not go again as the last thing goes, and can be put away by hand while it is empty.
+  await puts(at, [], [{ node: "note1", at: revision + 1 }]);
+  assert.deepEqual(stands(at.body), { open: true, way: true, waits: false });
+
+  // With nothing typed it comes at once, and takes the keyboard from nowhere.
+  forgetsCanvases();
+  revision = 0;
+  const idle = await opened(1200);
+  const had = document.activeElement;
+  await puts(idle);
+  assert.deepEqual([stands(idle.body), document.activeElement === had], [{ open: true, way: false, waits: false }, true]);
+
+  // What waits for words that are typed comes as they are sent.
+  forgetsCanvases();
+  revision = 0;
+  const sends = await opened(1200);
+  composer(sends.body).value = "a whole line";
+  composer(sends.body).dispatch("input");
+  await puts(sends);
+  assert.deepEqual(stands(sends.body), { open: false, way: true, waits: true });
+  await sends.press("Send");
+  assert.deepEqual(stands(sends.body), { open: true, way: false, waits: false });
+
+  // A thread that is opened with something on its canvas has it as its home says so. Where words stand in the box by then, it waits as at any other time.
+  forgetsCanvases();
+  const lying = { "canvas.read": { canvas: { revision: 3, nodes: [view("note", { scene: {} })], assets: [] } } };
+  const drafted = await opened(1200, lying, held([THREAD, "of before"]));
+  assert.deepEqual([stands(drafted.body), composer(drafted.body).value], [{ open: false, way: true, waits: true }, "of before"]);
+  forgetsCanvases();
+  const full = await opened(1200, lying);
+  assert.deepEqual(stands(full.body), { open: true, way: false, waits: false });
+
+  // What its person opened before the home has answered stays theirs, though the home then says that nothing lies there.
+  forgetsCanvases();
+  const answer = later<unknown>();
+  const early = await opened(1200, { "canvas.read": () => answer.promise });
+  await early.press("Canvas");
+  answer.resolve({ canvas: { revision: 0, nodes: [], assets: [] } });
+  await early.turns();
+  assert.deepEqual([stands(early.body), early.body.classed("canvas-way")[0]?.getAttribute("aria-pressed")], [{ open: true, way: true, waits: false }, "true"]);
+
+  // An answer half written in a field of the messages counts as typed.
+  forgetsCanvases();
+  revision = 0;
+  const answering = await opened(1200);
+  const field = el("input", { type: "text" }) as unknown as Page;
+  (answering.body.classed("talk")[0] as Page).append(field as never);
+  field.value = "half an answer";
+  (document as unknown as { activeElement: unknown }).activeElement = field;
+  await puts(answering);
+  assert.deepEqual(stands(answering.body), { open: false, way: true, waits: true });
+
+  // Opened again on this page it stands as it last stood, before its home has said, and is put away where the home says that nothing lies there now.
+  const emptied = await opened(1200);
+  assert.deepEqual(stands(emptied.body), { open: false, way: true, waits: false });
+  const slow = later<unknown>();
+  const unread = await opened(1200, { "canvas.read": () => slow.promise });
+  assert.deepEqual(stands(unread.body), { open: false, way: true, waits: false });
+  slow.resolve({ canvas: { revision: 3, nodes: [view("note", { scene: {} })], assets: [] } });
+  await unread.turns();
+  const known = await opened(1200, { "canvas.read": () => later<unknown>().promise });
+  assert.deepEqual(stands(known.body), { open: true, way: true, waits: false });
+
+  // While a pointer is held down in the messages neither the canvas nor the word of it comes: both take room. It is let go where no release is heard, and the next move without a button says so.
+  forgetsCanvases();
+  revision = 0;
+  const holding = await opened(1200);
+  (holding.body.classed("said")[0] as Page).dispatch("pointerdown");
+  await puts(holding);
+  assert.deepEqual(stands(holding.body), { open: false, way: true, waits: false });
+  happens("pointermove", { buttons: 1 });
+  assert.deepEqual(stands(holding.body), { open: false, way: true, waits: false });
+  happens("pointermove", { buttons: 0 });
+  assert.deepEqual(stands(holding.body), { open: true, way: false, waits: false });
+  // With words typed by then, it is the word that comes as the pointer is let go.
+  forgetsCanvases();
+  revision = 0;
+  const both = await opened(1200);
+  composer(both.body).value = "half a line";
+  composer(both.body).dispatch("input");
+  (both.body.classed("said")[0] as Page).dispatch("pointerdown");
+  await puts(both);
+  assert.deepEqual(stands(both.body), { open: false, way: true, waits: false });
+  happens("pointerup");
+  assert.deepEqual(stands(both.body), { open: false, way: true, waits: true });
+
+  // In a hand the messages have the window and no row to choose from, until something lies there; the window stays on the messages.
+  forgetsCanvases();
+  revision = 0;
+  const hand = await opened(400);
+  const tabs = () => (hand.body.classed("tabs")[0] as Page).hidden;
+  assert.deepEqual([stands(hand.body), tabs()], [{ open: false, way: true, waits: false }, true]);
+  await puts(hand);
+  assert.deepEqual([stands(hand.body), tabs(), (hand.body.classed("panes")[0] as Page).getAttribute("data-shows")], [{ open: true, way: false, waits: false }, false, "talk"]);
+  // The way to it is marked as a thread with something new is, until they have looked there.
+  const onCanvas = hand.body.button("On the canvas");
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], ["new", "Something new is on the canvas"]);
+  await hand.press("On the canvas");
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], [null, null]);
+  await hand.press("Messages");
+
+  // A computer that is let in no more forgets how each thread stood.
+  hand.home("signed_out");
+  const after = await opened(1200, { "canvas.read": () => later<unknown>().promise });
+  assert.deepEqual(stands(after.body), { open: false, way: true, waits: false });
 });
 
 test("the shared threads of a list that was read again since say nothing over the later one, nor does its own refusal", async () => {

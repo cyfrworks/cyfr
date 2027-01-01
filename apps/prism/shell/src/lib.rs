@@ -100,6 +100,8 @@ pub fn run() {
                 store,
                 account,
             ));
+            #[cfg(target_os = "macos")]
+            windows::hears_the_dock(app.handle());
             app.state::<Shell>().begin(kept);
             if let Some(by) = installs {
                 update::watch(app.handle().clone(), by);
@@ -114,7 +116,6 @@ pub fn run() {
         RunEvent::ExitRequested { api, .. } if !app.state::<Shell>().is_quit() => {
             api.prevent_exit();
         }
-        RunEvent::Exit if app.state::<Shell>().gives_way() => update::begins(),
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for url in urls {

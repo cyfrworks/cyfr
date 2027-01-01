@@ -20,10 +20,11 @@ import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { theirs, until } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
 import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import * as screens from "./screens.mjs";
+import { HAND_MS, byHand, noted, until } from "./waits.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = join(HERE, "../..");
@@ -141,9 +142,9 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       return did;
     });
     done = comes.catch(() => {});
-    return comes;
+    return noted(byHand(does), HAND_MS, comes);
   }
-  const app = async () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
+  const isRunning = async () => (await text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }))) !== "";
   const tabs = new Set();
   let pictured = 0;
 
@@ -191,7 +192,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.presses("button", label);
     },
     shows: () => hand("shows", "prism"),
-    /** How wide and how high what is called so is drawn. */
+    /** Where what is called so begins, and how wide and how high it is drawn. */
     measures: (role, called) => hand("measures", "prism", role, called),
     /** Puts a file into their own folder, and says where it is. */
     async saves(called, bytes) {
@@ -217,7 +218,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       // They go to its window, which has not the keyboard where it opened under the locker.
       await screen.activates();
       await desk.keys("alt+F4");
-      await until("the app's end", async () => (await app()) === "");
+      await until("the app's end", async () => !(await isRunning()));
     },
     /** Has their browser go to `address`. */
     browses: (address) => ada("xdg-open", address),
@@ -266,7 +267,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
     async tab(where, credentials = []) {
       const [at] = (await text(run("docker", ["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name]))).split(" ");
-      const page = await until("the browser's DevTools", () => theirs(`${at}:9223`, where).catch((why) => (String(why).includes("fetch failed") ? undefined : Promise.reject(why))));
+      const page = await until("the browser's DevTools", () => theirs(`${at}:9223`, where).catch((why) => (String(why).includes("fetch failed") ? undefined : Promise.reject(why))), OPEN_MS);
       tabs.add(page);
       await page.devtools("WebAuthn.enable");
       const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
@@ -287,8 +288,14 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.presses("button", "Open CYFR", "Google Chrome");
       await screen.comesBack?.();
     },
+    isRunning,
+    /** Whose window is in front, and whose lies where they pressed last. */
+    before: () => hand("before"),
     /** What the app itself said, for whoever looks into a failure. */
-    log: () => text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })),
+    async log() {
+      const unit = text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "short-precise", "_SYSTEMD_USER_UNIT=prism.service", "+", "USER_UNIT=prism.service"], { check: false }));
+      return [await screen.said?.(), await unit].filter(Boolean).join("\n");
+    },
     async leaves() {
       hands.stdin.end();
       for (const page of tabs) await page.close();

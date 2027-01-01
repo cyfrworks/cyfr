@@ -13,7 +13,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 import { pages, SAYS } from "./pages.mjs";
 

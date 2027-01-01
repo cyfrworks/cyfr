@@ -8,7 +8,7 @@
 // a script of the system's, and `hand` is `hand.py`. What an entry `has` is the
 // desk's own.
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 
 /**
@@ -112,6 +112,8 @@ export async function wayland({ root, ada, text }) {
   return {
     unasked,
     pictures: ["grim", "-"],
+    /** What the app itself said, without what its library says for `windows`. */
+    said: () => text(root(`grep -v '^\\[' ${said} | tail -40 || true`)),
     /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
     async activates() {
       const [window] = await until("the app's window", async () => ((all) => all.length > 0 && all)(await its()));

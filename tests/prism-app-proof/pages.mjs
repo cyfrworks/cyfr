@@ -8,7 +8,7 @@
 
 import { basename } from "node:path";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 
 /** What a page or a card says by which it is known. */
 export const SAYS = {
@@ -23,6 +23,8 @@ export const SAYS = {
   first: "Add a CYFR",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
+  /** What is at the head of the strip, by which its person goes to another. */
+  named: (host) => `${host}, your CYFRs`,
   live: (host) => `Live · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Add a model key so your Aqua can reply",
@@ -35,10 +37,8 @@ export const SAYS = {
   store: "Store this credential",
   stored: "Stored",
   notDone: "That was not done",
-  // What a home says that did not do in time what was asked of it, and what one
-  // says in the thread that did not begin to answer in time.
+  // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
-  nothingRuns: "This CYFR cannot run anything just now.",
   // An update.
   update: "Update to CYFR ",
   notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
@@ -90,6 +90,7 @@ export function pages(desk) {
     async goes(host) {
       await app.opens(host);
       await desk.sees(SAYS.live(host));
+      await desk.sees(SAYS.named(host));
     },
 
     writes: (words) => desk.types("entry", "Message", words),

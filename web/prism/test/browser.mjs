@@ -15,13 +15,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CallArgumentsError } from "./call-arguments.ts";
+import { UntoldError, untold } from "./untold.mjs";
 
 const CHROME = process.env.CHROME ?? "google-chrome";
 /** What starts each browser, and ends it once whoever asked for it lets go of it or is gone. */
 const KEEPER = fileURLToPath(new URL("./keeper.mjs", import.meta.url));
 const WAIT_MS = 15_000;
 /** The most a browser takes to open, whatever of that it takes it for: the first on a cold machine reads all of its program from the disk. */
-const OPEN_MS = 60_000;
+export const OPEN_MS = 60_000;
 /** The most that is kept of what a browser writes: its last letters. */
 const WRITTEN = 2_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -57,7 +58,7 @@ export async function proof(run, deadline = 180_000) {
     (ending ??= (async () => {
       for (const held of kept.reverse()) {
         await within(held.close(), "its end", 10_000).catch((why) => {
-          if (why instanceof CallArgumentsError) {
+          if (why instanceof CallArgumentsError || why instanceof UntoldError) {
             console.error(why);
             status ||= 1;
           }
@@ -107,7 +108,7 @@ export async function browser({ flags = [], windows = false } = {}) {
     await exited;
   }
   try {
-    const page = await Promise.race([opened(profile, () => over).then((address) => driven(address, anew, ends)), fails]);
+    const page = await Promise.race([opened(profile, () => over).then((address) => driven(address, true, anew, ends)), fails]);
     return Object.assign(page, { folder });
   } catch (why) {
     await ends();
@@ -130,12 +131,12 @@ async function opened(profile, isOver) {
 /** A page of its own in the browser that `send` asks. */
 const anew = async (send) => (await send("Target.createTarget", { url: "about:blank" })).targetId;
 
-/** The page at an address matching `where` that somebody else has opened, or opens yet, in the browser whose DevTools are at `address`. Closed, it is let go of and stays. */
+/** The page at an address matching `where` that somebody else has opened, or opens yet, in the browser whose DevTools are at `address`. Closed, it is let go of and stays. It may be none of Prism's, as the account's pages are, so nobody looks for what it leaves untold. */
 export const theirs = (address, where) =>
-  driven(address, (send) => until(`a page at ${where}`, async () => (await send("Target.getTargets")).targetInfos.find(({ type, url }) => type === "page" && where.test(url))?.targetId), async () => {});
+  driven(address, false, (send) => until(`a page at ${where}`, async () => (await send("Target.getTargets")).targetInfos.find(({ type, url }) => type === "page" && where.test(url))?.targetId), async () => {});
 
-/** The page that `finds` answers in the browser whose DevTools are at `address`, driven until it is closed, which `ends` ends. */
-async function driven(address, finds, ends) {
+/** The page that `finds` answers in the browser whose DevTools are at `address`, driven until it is closed, which `ends` ends. What one of Prism's own (`isOurs`) leaves untold is looked for. */
+async function driven(address, isOurs, finds, ends) {
   const { webSocketDebuggerUrl } = await (await fetch(`http://${address}/json/version`)).json();
   const socket = new WebSocket(webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -244,6 +245,13 @@ async function driven(address, finds, ends) {
     return result.value;
   }
 
+  /** What was on a page as a proof called into it and is not told to a screen reader on Linux: the words, by where they stand. */
+  const unsaid = new Map();
+  /** Looks at the page that was just called into. One that is gone by then had nothing more to show. */
+  async function looks(sessionId, contextId) {
+    for (const [where, words] of await run(sessionId, contextId, untold).catch(() => [])) unsaid.set(where, words);
+  }
+
   /** The frame whose page's address matches `where`, or nothing yet. */
   async function frame(where) {
     for (const [sessionId, held] of contexts) {
@@ -280,7 +288,9 @@ async function driven(address, finds, ends) {
     /** Calls `fn(...args)` in the page at an address matching `where`, once there is one. */
     async call(where, fn, ...args) {
       const { sessionId, contextId } = await until(`a page at ${where}`, () => frame(where));
-      return run(sessionId, contextId, fn, args);
+      const result = await run(sessionId, contextId, fn, args);
+      if (isOurs) await looks(sessionId, contextId);
+      return result;
     },
     /** Waits until `fn(...args)` is truthy in the page at an address matching `where`. */
     waitFor(where, what, fn, ...args) {
@@ -309,9 +319,13 @@ async function driven(address, finds, ends) {
       const { data } = await send("Page.captureScreenshot", { format: "png" }, page);
       return Buffer.from(data, "base64");
     },
+    /** Closes it. Words that a screen reader on Linux is not told fail the proof that showed them, and are said once. */
     async close() {
       socket.close();
       await ends();
+      const said = [...unsaid].map(([where, words]) => `  ${where}: ${words}`);
+      unsaid.clear();
+      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these, each in a span that is laid out as a block (test/untold.mjs):\n${said.join("\n")}`);
     },
   };
 }

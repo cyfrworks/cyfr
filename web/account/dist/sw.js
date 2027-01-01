@@ -1,16 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs.
+// Built from web/account/src by web/account/build.mjs: 79bd86e9a99fd2ac
 (() => {
+  // build_mark.js
+  var BUILD = "79bd86e9a99fd2ac";
+
   // sw.js
-  var CACHE = "cyfr-account-v1";
+  var CACHE = `cyfr-account-${BUILD}`;
   var FILES = ["new", "sign", "device", "recover", "devices", "publishing", "account.js", "account.css"];
   var NETWORK_MS = 3e3;
   var kept = (url) => url.origin === self.location.origin && FILES.some((file) => new URL(file, self.registration.scope).pathname === url.pathname);
+  async function keep(cache, address, response) {
+    if (!response.ok || response.redirected || !(await response.clone().text()).includes(BUILD)) return false;
+    await cache.put(address, response);
+    return true;
+  }
   self.addEventListener("install", (event) => {
+    const fetched = async (cache, file) => {
+      const { href } = new URL(file, self.registration.scope);
+      if (!await keep(cache, href, await fetch(href))) throw new Error(`not of this build: ${file}`);
+    };
     event.waitUntil(
-      caches.open(CACHE).then((cache) => Promise.all(FILES.map((file) => cache.add(new URL(file, self.registration.scope)).catch(() => {
-      })))).then(() => self.skipWaiting())
+      caches.open(CACHE).then((cache) => Promise.all(FILES.map((file) => fetched(cache, file)))).then(() => self.skipWaiting())
     );
   });
   self.addEventListener("activate", (event) => {
@@ -32,7 +43,7 @@
         fetch(request),
         new Promise((_resolve, reject) => setTimeout(() => reject(new Error("slow")), NETWORK_MS))
       ]);
-      if (response.ok && !response.redirected) await cache.put(page.href, response.clone());
+      await keep(cache, page.href, response.clone());
       return response;
     } catch (error) {
       const cached = await cache.match(page.href);

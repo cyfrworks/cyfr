@@ -474,6 +474,108 @@ func TestTerminalMaskingHoldsWhatCouldStillOverlap(t *testing.T) {
 	}
 }
 
+// Where values run into each other up to the output's last byte, the mask
+// that is out covers what is held: the end adds no second one, which would
+// say that something more was there.
+func TestTerminalMaskingEndsInNoSecondMaskUnderOne(t *testing.T) {
+	m := NewMasker([]string{"aaaaaaaa", "aaaaaaaab"})
+	if got := string(m.Chunk([]byte("aaaaaaaaa"))); got != maskMarker {
+		t.Fatalf("the write released %q, want %q", got, maskMarker)
+	}
+	if got := m.End(); len(got) != 0 {
+		t.Fatalf("under the mask the end released %q", got)
+	}
+	// A byte behind what the mask covers begins a value anew, and is masked.
+	if got := m.Chunk([]byte("ba")); len(got) != 0 {
+		t.Fatalf("the second write released %q", got)
+	}
+	if got := string(m.End()); got != maskMarker {
+		t.Fatalf("the end released %q, want %q", got, maskMarker)
+	}
+}
+
+// maskedByTheRule is what the rule says is released of text, worked out from
+// its first byte: every byte is masked that a value covers, values that
+// overlap are one mask, and while the output goes on nothing is released from
+// where a value could still begin.
+func maskedByTheRule(values []string, text string, over bool) string {
+	open := len(text)
+	for at := 0; at < len(text) && !over && open == len(text); at++ {
+		for _, value := range values {
+			if len(value) > len(text)-at && strings.HasPrefix(value, text[at:]) {
+				open = at
+			}
+		}
+	}
+	var out strings.Builder
+	until := 0
+	for at := 0; at < open; at++ {
+		longest := 0
+		for _, value := range values {
+			if strings.HasPrefix(text[at:], value) {
+				longest = max(longest, len(value))
+			}
+		}
+		if longest > 0 {
+			if at >= until {
+				out.WriteString(maskMarker)
+			}
+			until = max(until, at+longest)
+		}
+		if at >= until {
+			out.WriteByte(text[at])
+		}
+	}
+	return out.String()
+}
+
+// Every two values of one to three runs of eight of one letter, in every
+// output of up to four such runs, ended after each of its bytes: one that
+// holds the other, that begins where the other ends, that runs into itself
+// or is there twice. What is released is what the rule says so far, and the
+// end is one mask where the rule would release more of an output that is
+// over, and nothing where the mask that is out covers all that came.
+func TestTerminalMaskingReleasesWhatTheRuleSaysOfEverySmallOutput(t *testing.T) {
+	runs := func(longest int) []string {
+		all, last := []string{""}, []string{""}
+		for range longest {
+			var longer []string
+			for _, text := range last {
+				for _, letter := range "ab" {
+					longer = append(longer, text+strings.Repeat(string(letter), minMaskedBytes))
+				}
+			}
+			all, last = append(all, longer...), longer
+		}
+		return all
+	}
+	values, texts := runs(3)[1:], runs(4)
+	for _, first := range values {
+		for _, second := range values {
+			secrets := []string{first, second}
+			rule := Masked(secrets)
+			for _, text := range texts {
+				m := NewMasker(secrets)
+				released := ""
+				for at := range len(text) {
+					released += string(m.Chunk([]byte{text[at]}))
+					soFar, over := maskedByTheRule(rule, text[:at+1], false), maskedByTheRule(rule, text[:at+1], true)
+					if released != soFar {
+						t.Fatalf("%q and %q: of %q were released %q, the rule says %q", first, second, text[:at+1], released, soFar)
+					}
+					want := ""
+					if len(over) > len(soFar) {
+						want = maskMarker
+					}
+					if end := string(m.End()); end != want {
+						t.Fatalf("%q and %q: %q ended in %q, the rule says %q", first, second, text[:at+1], end, want)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestTerminalMaskingWaitsForALongerMatchAtTheSameStart(t *testing.T) {
 	m := NewMasker([]string{"abcdefgh", "abcdefghijk"})
 	if got := m.Chunk([]byte("abcdefghij")); len(got) != 0 {

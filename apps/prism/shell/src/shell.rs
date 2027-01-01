@@ -133,8 +133,6 @@ pub struct Shell {
     channels: Mutex<BTreeMap<&'static str, (u64, Channel)>>,
     changed: Notify,
     quit: AtomicBool,
-    /// It ends for the one that is in its place now.
-    gives_way: AtomicBool,
 }
 
 /// The program `name` of this app's own, which lies beside this one and nowhere
@@ -206,7 +204,6 @@ impl Shell {
             channels: Mutex::default(),
             changed: Notify::new(),
             quit: AtomicBool::new(false),
-            gives_way: AtomicBool::new(false),
         }
     }
 
@@ -325,14 +322,10 @@ impl Shell {
         self.app.exit(code);
     }
 
-    /// Ends the program, for the one that is in its place now to begin.
-    pub(crate) fn give_way(&self) {
-        self.gives_way.store(true, Ordering::Release);
-        self.quit(0);
-    }
-
-    pub(crate) fn gives_way(&self) -> bool {
-        self.gives_way.load(Ordering::Acquire)
+    /// Ends the program and starts the one that is in its place now.
+    pub(crate) fn restart(&self) {
+        self.quit.store(true, Ordering::Release);
+        self.app.request_restart();
     }
 
     pub(crate) fn is_quit(&self) -> bool {

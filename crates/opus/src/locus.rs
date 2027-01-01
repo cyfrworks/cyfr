@@ -69,6 +69,8 @@ pub struct LocusEndpoint {
 /// Whether the home is on its Locus.
 #[derive(Clone)]
 pub(crate) enum At {
+    /// It is not, and nobody dials: it has nothing to do there, or no more.
+    Over,
     /// It is not, and nobody knows when it will be.
     Nowhere,
     /// It is about to be told.
@@ -165,6 +167,9 @@ pub(crate) enum NoAnswer {
 
 /// How long whoever needs the runtime waits for a dial that is under way.
 const DIALED_WITHIN: Duration = Duration::from_millis(GREETED_WITHIN_MS);
+/// How long a run waits for a Locus that is not there: one that comes up with
+/// the home, or that is started again, is back by then.
+const COMES_WITHIN: Duration = Duration::from_secs(10);
 
 pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Class::Unavailable,
@@ -282,7 +287,7 @@ impl LocusClient {
             Some(Backends::new(home, address, key, way(its)))
         });
         // Whoever needs it before the first dial is answered waits for that.
-        let at = if has_runs { At::Dialing } else { At::Nowhere };
+        let at = if has_runs { At::Dialing } else { At::Over };
         Self {
             home,
             node,
@@ -366,15 +371,31 @@ impl LocusClient {
     /// The runtime the home is on, or the refusal of a home that is on none.
     /// It waits for a dial that is under way.
     pub(crate) async fn runtime(&self) -> Result<Runtime, Refusal> {
+        let is_told = |at: &At| !matches!(at, At::Dialing);
+        self.on(is_told, DIALED_WITHIN).await
+    }
+
+    /// The same for a run that is to begin, which waits for the home to be on
+    /// one, whatever the last dial came to, and for none that nobody dials.
+    pub(crate) async fn runtime_to_begin(&self) -> Result<Runtime, Refusal> {
+        let is_told = |at: &At| matches!(at, At::On { .. } | At::Over);
+        self.on(is_told, COMES_WITHIN).await
+    }
+
+    /// The runtime it is on once `is_so` of where it is, if that is `within`.
+    async fn on(
+        &self,
+        is_so: impl FnMut(&At) -> bool,
+        within: Duration,
+    ) -> Result<Runtime, Refusal> {
         let mut at = self.at.subscribe();
-        let told = at.wait_for(|at| !matches!(at, At::Dialing));
-        let told = timeout(DIALED_WITHIN, told).await;
+        let told = timeout(within, at.wait_for(is_so)).await;
         match told.ok().and_then(Result::ok).as_deref() {
             Some(At::On { line, boot }) => Ok(Runtime {
                 line: line.clone(),
                 boot: boot.clone(),
             }),
-            Some(At::Nowhere | At::Dialing) | None => Err(UNAVAILABLE),
+            Some(At::Over | At::Nowhere | At::Dialing) | None => Err(UNAVAILABLE),
         }
     }
 
