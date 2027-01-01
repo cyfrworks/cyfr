@@ -712,6 +712,8 @@ pub fn arrange(app: &AppHandle) {
         asking.set_modal(true);
     }
     let Some(main) = main else {
+        #[cfg(target_os = "linux")]
+        crate::menu::at::goes();
         return;
     };
     #[cfg(windows)]

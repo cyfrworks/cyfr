@@ -47,22 +47,26 @@ impl Homes {
         lines
     }
 
-    /// What `it` is called, with its host where another has that name too. That
-    /// of one by its private link says nothing to anybody but by its end, which
-    /// tells it from the next.
+    /// What `it` is called, with its address where another has that name too: one
+    /// that nobody named is called by its host, and one computer may have several.
+    /// That of one by its private link says nothing to anybody but by its end,
+    /// which tells it from the next.
     fn told_apart(&self, it: &Enrolled) -> String {
         let is_alone = self.listed().filter(|(_, of)| of.name == it.name).count() == 1;
         if is_alone {
-            it.name.clone()
-        } else {
-            let host = it.home.host();
-            let key = host.strip_suffix(PRIVATE).filter(|_| it.by.is_some());
-            let end = key.and_then(|key| key.get(key.len().checked_sub(4)?..));
-            match end {
-                Some(end) => format!("{} (private link …{end})", it.name),
-                None => format!("{} ({host})", it.name),
-            }
+            return it.name.clone();
         }
+        let key = it.home.host().strip_suffix(PRIVATE);
+        let key = key.filter(|_| it.by.is_some());
+        let end = key.and_then(|key| key.get(key.len().checked_sub(4)?..));
+        let apart = match end {
+            Some(end) => format!("private link …{end}"),
+            None => {
+                let (_, address) = it.home.as_str().split_once("://").unwrap_or_default();
+                address.to_owned()
+            }
+        };
+        format!("{} ({apart})", it.name)
     }
 
     /// What waits, for the program's own menu.

@@ -108,6 +108,16 @@ fn shows(app: &AppHandle, offers: Vec<Offer>, press: &Press) -> Option<()> {
     Some(())
 }
 
+/// The window goes that the menu was opened from, and the menu with it. GTK lets
+/// go of it without a word.
+pub(crate) fn goes() {
+    if let Some((menu, is_over)) = OPEN.take() {
+        is_over.set(true);
+        menu.popdown();
+        windows::has_menu(false);
+    }
+}
+
 /// Has the program's menu be called `name`. The framework gives the new name to
 /// an item that has no label itself, but a box with one in it, and nothing comes
 /// of that.

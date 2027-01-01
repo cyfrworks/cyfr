@@ -65,6 +65,11 @@ const TRIES: &[Try] = &[
         no_list_that_waited,
     ),
     ("a list of CYFR's own opens as it asks", its_own_list),
+    #[cfg(target_os = "linux")]
+    (
+        "a window that goes under its menu leaves the keyboard where it is",
+        nothing_taken_after_a_menu,
+    ),
     #[cfg(target_os = "macos")]
     ("no day of a page's lies over what CYFR asks", no_day),
     #[cfg(windows)]
@@ -355,6 +360,13 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
         until("the menu is gone", || since(&before).is_empty());
         none_comes("it had come for that press");
     }
+    types_elsewhere(app, |_| ());
+    none_comes("its person is at another program");
+}
+
+/// The person goes to another program and types there, once this one `does`
+/// something. What they type comes to that one.
+fn types_elsewhere(app: &AppHandle, does: fn(&AppHandle)) {
     let mut another = Command::new(std::env::current_exe().expect("this program"))
         .env(TRY, ANOTHER)
         .stdout(Stdio::piped())
@@ -364,16 +376,64 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
     let said = BufReader::new(says).lines().next();
     assert_eq!(said.expect("it says so").expect("it can be read"), ANOTHER);
     press(app, MAIN);
+    does(app);
     hand(&["key", "a"]);
     assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
-    none_comes("its person is at another program");
 }
 
-/// Another program stands over the one that is tried, until its person types.
+/// The other program, which stands over this one until its person types.
 fn typed_into(app: &AppHandle) {
     open(app, MAIN);
     println!("{ANOTHER}");
     hears(app, r#"["pointerdown","keydown"]"#);
+}
+
+/// A home is switched from elsewhere, or its page ends, while its person has
+/// the menu open. Or the menu never came, since another program has one open.
+#[cfg(target_os = "linux")]
+fn nothing_taken_after_a_menu(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    let before = on_screen(id());
+    asks_for_the_menu(app);
+    press(app, MAIN);
+    until("the menu", || !since(&before).is_empty());
+    close(app, MAIN);
+    until("the menu is gone", || since(&nothing).is_empty());
+    open(app, MAIN);
+    types_elsewhere(app, |app| open(app, SYSTEM));
+    close(app, SYSTEM);
+    press(app, MAIN);
+    there(app, |_| has_all(true));
+    let before = on_screen(id());
+    asks_for_the_menu(app);
+    sleep(NEVER);
+    assert_eq!(since(&before), [""; 0]);
+    there(app, |_| has_all(false));
+    types_elsewhere(app, |app| open(app, SYSTEM));
+}
+
+/// Has the pointer and the keyboard as another program's menu does, or gives
+/// them back. To the X server whoever has a connection of their own is one.
+#[cfg(target_os = "linux")]
+fn has_all(is: bool) {
+    use gtk::gdk::prelude::SeatExt as _;
+    use gtk::gdk::{Display, GrabStatus, SeatCapabilities, Window, WindowAttr, WindowType};
+    thread_local!(static ITS: Display = Display::open("").expect("the same screen"));
+    let seat = ITS.with(|its| its.default_seat().expect("whoever sits there"));
+    if !is {
+        return seat.ungrab();
+    }
+    let root = ITS.with(|its| its.default_screen().root_window());
+    let attributes = WindowAttr {
+        window_type: WindowType::Temp,
+        ..WindowAttr::default()
+    };
+    let window = Window::new(root.as_ref(), &attributes);
+    window.show();
+    ITS.with(Display::sync);
+    let status = seat.grab(&window, SeatCapabilities::ALL, true, None, None, None);
+    assert_eq!(status, GrabStatus::Success);
 }
 
 /// A system may run a loop of its own while a menu is open, and hold back all
@@ -676,7 +736,6 @@ fn nothing_lies_over(app: &AppHandle, opens: impl Fn(&AppHandle)) -> BTreeSet<St
 }
 
 /// Looks for as `long` whether anything stands beside the window CYFR asks in.
-#[cfg(not(target_os = "linux"))]
 fn only_cyfr(before: &BTreeSet<String>, long: Duration) {
     let until = Instant::now() + long;
     while Instant::now() < until {

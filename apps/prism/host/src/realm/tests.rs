@@ -1947,6 +1947,31 @@ fn two_homes_of_one_name_are_told_apart_in_the_menu() {
     );
 }
 
+/// One computer may have several, and one that nobody named is called by it.
+#[test]
+fn two_homes_at_one_host_are_told_apart_by_the_port() {
+    let mut app = App::live();
+    for (home, name) in [
+        ("https://p1.example:10443", "p1.example"),
+        ("https://p1.example:10444", "p1.example"),
+        ("http://localhost:4000", "This computer"),
+        ("http://localhost:4001", "This computer"),
+    ] {
+        let home = Home::parse(home).unwrap();
+        app.homes.enroll(home, None, name, None).unwrap();
+    }
+    app.app(&host(1, "homes"));
+    assert_eq!(
+        app.offers()[2..6],
+        [
+            "p1.example (p1.example:10443)",
+            "p1.example (p1.example:10444)",
+            "This computer (localhost:4000)",
+            "This computer (localhost:4001)",
+        ]
+    );
+}
+
 #[test]
 fn a_link_is_opened_once_its_person_said_yes() {
     let open = |app: &mut App| {

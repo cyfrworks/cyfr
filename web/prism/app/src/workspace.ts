@@ -256,10 +256,12 @@ export function workspace(transport: Transport): void {
 
   /** The day today's page was opened on, while it is not known which thread that is. */
   let openedOn: number | undefined;
+  /** The thread its person was brought back to and did not choose, until the home said that it is theirs. */
+  let broughtTo: string | undefined;
 
   function go(place: Place, focus = false): void {
     shown?.end?.();
-    threadShown = threadHere = openedOn = undefined;
+    threadShown = threadHere = openedOn = broughtTo = undefined;
     trouble.textContent = "";
     drawer(false);
     listed.hidden = place.page !== "thread";
@@ -414,6 +416,10 @@ export function workspace(transport: Transport): void {
       drafts.binds(dayOf(of), "thread" in is ? is.thread : dayOf(is.day));
     }
     drafts.keeps((thread) => threads.sits(thread));
+    // Whoever is brought back to where they sit no more is at today's: they chose nothing that could be told them as gone.
+    const isTheirs = broughtTo === undefined || threads.has(broughtTo);
+    if (isTheirs === false) return go({ page: "thread" });
+    if (isTheirs) broughtTo = undefined;
     if (openedOn !== undefined) {
       const is = whose(openedOn);
       if ("thread" in is) {
@@ -484,6 +490,7 @@ export function workspace(transport: Transport): void {
     document.body.removeAttribute("data-out");
     for (const part of pressable) part.inert = false;
     go(place);
+    if (place.page === "thread") broughtTo = place.thread;
   }
 
   let beginning = false;

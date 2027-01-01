@@ -25,6 +25,7 @@ export const dayIn = (thread: string): number => Math.floor(givenAt(thread) / DA
 export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
+const NONE_OF_THEIRS: Answers = { unknown: "This thread is not among yours." };
 /** How a thread stands, as its home last said. What was not said of it is left out. */
 export interface Stands {
   /** One of the person's own, as the home lists it. */
@@ -302,6 +303,12 @@ export class Threads {
     return !this.#over.has(thread) && (!isShared(thread) || !this.#sits || this.#sits.includes(thread));
   }
 
+  /** Whether `thread` is the person's, once the home said so. */
+  has(thread: string): boolean | undefined {
+    if (!this.sits(thread) || (thread === this.#here && this.#answers === NONE_OF_THEIRS)) return false;
+    return this.#said.has(thread) || undefined;
+  }
+
   #listed(): Thread[] {
     return this.#own.flatMap((id) => this.#said.get(id)?.listed ?? []);
   }
@@ -330,7 +337,7 @@ export class Threads {
     try {
       const now = await this.#row(thread, before?.archived);
       if (looking !== this.#looking) return;
-      if (!isKnown) this.#answers = now ? "known" : { unknown: "This thread is not among yours." };
+      if (!isKnown) this.#answers = now ? "known" : NONE_OF_THEIRS;
       if (now) this.#says(thread, own(now), asked);
     } catch (error) {
       if (looking !== this.#looking || isKnown) return;

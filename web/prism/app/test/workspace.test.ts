@@ -2216,6 +2216,21 @@ test("Threads leads back to the thread that was open last, for as long as its pe
   assert.equal(at.heading(), "Today");
 });
 
+test("whoever is brought back to a thread is in it, and at today's where they sit there no more or it is none of theirs", async () => {
+  const [garden, own] = [{ page: "thread", thread: SHARED }, { page: "thread", thread: THREAD.replace("8798", "8799") }];
+  const back = async (to: Json, answers: Json) => await opened(1200, answers, undefined, undefined, to);
+  const sits = await back(garden, inGarden());
+  assert.equal(sits.heading(), "Garden");
+  // Removed from it while they are there, they are told so where they are.
+  sits.says({ t: "end", id: sits.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === SHARED)?.id, reason: "revoked" });
+  await sits.turns();
+  assert.equal(sits.heading(), "Garden");
+  assert.equal((await back(garden, {})).heading(), "Today");
+  assert.equal((await back(own, {})).heading(), "Move the blog");
+  const gone = await back({ page: "thread", thread: THREAD.replace("8798", "8796") }, {});
+  assert.deepEqual([gone.heading(), gone.body.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)], ["Today", []]);
+});
+
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
   const { body, press, heading, asked } = await opened();
   const list = body.classed("threads")[0] as Page;
