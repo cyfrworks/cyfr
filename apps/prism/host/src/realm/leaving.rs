@@ -24,6 +24,10 @@ use prima::{Class, GateRejection};
 /// holds nobody.
 const COMES_MS: Millis = 3_000;
 
+/// How long it stands before a press counts, so that it can be read. A key that
+/// is held down begins to repeat within that, on every system.
+pub(super) const READS_MS: Millis = 1_000;
+
 /// For how long what was said and stands on no page counts as said.
 const STANDS_MS: Millis = 10_000;
 
@@ -89,11 +93,25 @@ impl Homes {
         self.asks_to_leave(Leaving::SignOut, now)
     }
 
-    /// Its person may close the surface's window now: not by a key that is held
-    /// down since it had them leave.
+    /// Whether a press now is a word of theirs: what was said has had the time to
+    /// be read, and it is no key that is held down since.
+    fn is_their_word(&mut self, now: Now) -> bool {
+        let Some(held) = &mut self.leaving else {
+            return true;
+        };
+        let is_same = held.is_same_press(now.steady);
+        let passed = now.steady.saturating_sub(held.at);
+        let is_read = match held.page {
+            Some(page) => passed >= COMES_MS || self.surface.stood(page, READS_MS, now.steady),
+            None => passed >= READS_MS,
+        };
+        is_read && !is_same
+    }
+
+    /// Whether they close the window of the surface by a press now.
     pub(super) fn may_close(&mut self, now: Now) -> bool {
-        let said = self.leaving.as_mut().filter(|it| it.page.is_some());
-        !said.is_some_and(|it| it.is_same_press(now.steady))
+        let is_on_a_page = self.leaving.is_some_and(|it| it.page.is_some());
+        !is_on_a_page || self.is_their_word(now)
     }
 
     /// They closed the window of the page that says so, by `acts`. That is no
@@ -165,18 +183,11 @@ impl Homes {
         if homes.is_empty() || self.surface.is_unmade() {
             return false;
         }
-        if let Some(held) = self.leaving.as_mut().filter(|it| it.leaving == leaving) {
-            if held.is_same_press(now.steady) {
-                return true;
-            }
-            let passed = now.steady.saturating_sub(held.at);
-            match held.page {
-                Some(page) => return !self.surface.stood(page, now.steady) && passed < COMES_MS,
-                None if passed < STANDS_MS => return false,
-                None => {}
-            }
-        }
+        let stands = |it: &Held| it.page.is_some() || now.steady < it.at + STANDS_MS;
         let before = self.leaving;
+        if before.is_some_and(|it| it.leaving == leaving && stands(&it)) {
+            return !self.is_their_word(now);
+        }
         let deadline = match leaving {
             Leaving::Quit => None,
             Leaving::SignOut => Some(now.wall + ANSWERS_MS),

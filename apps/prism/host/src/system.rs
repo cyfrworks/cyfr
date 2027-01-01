@@ -628,11 +628,10 @@ impl Surface {
         }
     }
 
-    /// Whether the page `number` has been before its person for as long as a
-    /// press waits.
-    pub fn stood(&self, number: u64, now: Steady) -> bool {
+    /// Whether the page `number` has been before its person for `ms`.
+    pub fn stood(&self, number: u64, ms: Millis, now: Steady) -> bool {
         let shown = self.shown.as_ref();
-        shown.is_some_and(|it| it.item.number() == Some(number) && now >= it.since + GUARD_MS)
+        shown.is_some_and(|it| it.item.number() == Some(number) && now >= it.since + ms)
     }
 
     /// Whether it was given up.

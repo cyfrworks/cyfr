@@ -4,7 +4,7 @@
 //! What its person wrote that is not sent, as they quit or sign out.
 
 use super::*;
-use crate::realm::leaving::ANSWERS_MS;
+use crate::realm::leaving::{ANSWERS_MS, READS_MS};
 
 impl App {
     /// The person writes `words` in a thread of the home that is shown.
@@ -71,13 +71,12 @@ fn whoever_quits_with_something_not_sent_is_told_first_and_leaves_at_the_next_pr
     assert!(app.quits().is_empty());
     assert_eq!(app.unsent(), says("quit", &["alice"]));
     // Presses that are meant as one leave them the time to read it, and so does
-    // a key that is held down, for as long as it is.
-    for _ in 0..30 {
+    // a key that is held down: it repeats after a while, and then goes on.
+    for ms in std::iter::once(READS_MS - 1).chain([33; 90]) {
+        app.pass(ms);
         assert!(app.quits().is_empty());
-        app.pass(GUARD_MS - 1);
     }
-    assert!(app.quits().is_empty());
-    app.pass(GUARD_MS);
+    app.pass(READS_MS);
     assert_eq!(app.quits(), ["quit"]);
 
     // Or they say so there.
@@ -126,7 +125,7 @@ fn whoever_signs_out_is_told_the_same() {
     app.writes("half a");
     assert!(app.signs_out().is_empty());
     assert_eq!(app.unsent(), says("sign_out", &["alice"]));
-    app.pass(GUARD_MS);
+    app.pass(READS_MS);
     let did = app.signs_out();
     signed_out(&mut app, &did);
 
@@ -155,10 +154,10 @@ fn whoever_signs_out_is_told_the_same() {
     let mut app = App::live();
     app.writes("half a");
     app.quits();
-    app.pass(GUARD_MS);
+    app.pass(READS_MS);
     assert!(app.signs_out().is_empty());
     assert_eq!(app.unsent(), says("sign_out", &["alice"]));
-    app.pass(GUARD_MS);
+    app.pass(READS_MS);
     assert!(app.quits().is_empty());
     assert_eq!(app.unsent(), says("quit", &["alice"]));
 }
@@ -183,12 +182,14 @@ fn it_is_said_before_whatever_stands_there() {
     let form = app.shown.clone();
     assert_eq!(app.quits(), ["say \"unsent\""]);
     assert_eq!(app.shown, form, "with all that is typed in it");
-    app.pass(GUARD_MS - 1);
-    assert!(app.quits().is_empty());
+    for ms in std::iter::once(READS_MS - 1).chain([33; 90]) {
+        app.pass(ms);
+        assert!(app.quits().is_empty());
+    }
     // Whoever goes on with the form is told once more, later.
     app.pass(10_001);
     assert_eq!(app.quits(), ["say \"unsent\""]);
-    app.pass(GUARD_MS);
+    app.pass(READS_MS);
     assert_eq!(app.quits(), ["quit"]);
 }
 
@@ -204,7 +205,7 @@ fn it_is_said_beside_a_card_that_is_being_signed() {
     app.did();
     assert_eq!(app.quits(), ["say \"unsent\""]);
     assert_eq!(app.shown["card"]["title"], "Store this credential");
-    app.pass(GUARD_MS);
+    app.pass(READS_MS);
     assert_eq!(app.quits(), ["quit"]);
 }
 
@@ -223,7 +224,7 @@ fn whoever_closes_the_window_that_says_it_leaves_at_the_next_press() {
         assert!(app.did().is_empty() && !app.homes.surface.is_open());
         // That is no press of its own yet.
         assert!(leaves(&mut app).is_empty());
-        app.pass(GUARD_MS);
+        app.pass(READS_MS);
         assert!(!leaves(&mut app).is_empty());
     }
     // Later it is said again, and by then nothing had gone by itself.
@@ -248,12 +249,12 @@ fn whoever_closes_the_window_that_says_it_leaves_at_the_next_press() {
     let mut app = App::live();
     app.writes("half a");
     app.quits();
-    for _ in 0..30 {
-        app.pass(33);
+    for ms in std::iter::once(READS_MS - 1).chain([33; 90]) {
+        app.pass(ms);
         assert!(!app.closes_the_window());
     }
     assert_eq!(app.unsent(), says("quit", &["alice"]));
-    app.pass(GUARD_MS);
+    app.pass(READS_MS);
     assert!(app.closes_the_window());
 
     // A window that stays blank.
@@ -271,7 +272,7 @@ fn whoever_closes_the_window_that_says_it_leaves_at_the_next_press() {
     assert!(app.homes.system_leaves(instance, now).is_none());
     app.homes.system_dismissed(instance, now);
     app.homes.system_gone(instance, now);
-    app.clock.pass(500);
+    app.clock.pass(READS_MS);
     assert!(matches!(quits(&mut app)[..], [Act::Quit { failed: false }]));
 }
 
