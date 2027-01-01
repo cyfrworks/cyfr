@@ -33,7 +33,7 @@ RUN apt-get update \
 
 COPY prism.desktop browser.desktop /usr/share/applications/
 COPY mimeapps.list /etc/xdg/mimeapps.list
-COPY browser.sh hand.py /
+COPY browser.sh hand.py wall.sh /
 
 # As in the machine it is made of: whoever starts it says that systemd is root.
 USER ada

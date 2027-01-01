@@ -105,6 +105,9 @@ const PAGES: [&str; 15] = [
 pub struct PageName(&'static str);
 
 impl PageName {
+    /// The one page on which a thread is open.
+    const THREAD: Self = Self("thread");
+
     pub const fn name(self) -> &'static str {
         self.0
     }
@@ -112,6 +115,15 @@ impl PageName {
     fn parse(name: &str) -> Option<Self> {
         PAGES.into_iter().find(|it| *it == name).map(Self)
     }
+}
+
+/// Where in the application its person is: on which of its pages, and in which
+/// thread, where that is one's page and not today's. Nothing of what stands
+/// there is said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Whereabouts {
+    pub page: PageName,
+    pub thread: Option<ThreadRef>,
 }
 
 /// What the application asks of the host itself.
@@ -161,8 +173,8 @@ pub enum FromApp {
         id: u64,
     },
     Draft(Text),
-    /// Which of its pages its person is on.
-    Page(PageName),
+    /// Where its person is.
+    Page(Whereabouts),
     /// Whether something is there that its person has not seen.
     Unread(bool),
     Host {
@@ -345,7 +357,7 @@ pub struct HomeSays<'a> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Beside<'a> {
     pub draft: Option<&'a str>,
-    pub page: Option<PageName>,
+    pub place: Option<&'a Whereabouts>,
     pub signed: bool,
 }
 
@@ -467,8 +479,11 @@ impl Bridge {
         if let Some(draft) = beside.draft {
             said["draft"] = draft.into();
         }
-        if let Some(page) = beside.page {
+        if let Some(Whereabouts { page, thread }) = beside.place {
             said["page"] = page.name().into();
+            if let Some(thread) = thread {
+                said["thread"] = thread.to_string().into();
+            }
         }
         if beside.signed {
             said["signed"] = true.into();
@@ -593,7 +608,7 @@ impl Bridge {
                 return Err(Refused::Message(Fault::TooLarge));
             }
             Message::Draft { draft } => return Ok(Some(FromApp::Draft(Text(draft.clone())))),
-            Message::Page { page } => return Ok(Some(FromApp::Page(*page))),
+            Message::Page { place } => return Ok(Some(FromApp::Page(place.clone()))),
             Message::Unread { unread } => return Ok(Some(FromApp::Unread(*unread))),
             Message::Op { id, call } => (*id, Request::Call, call.args.as_str().len()),
             Message::Sub { id, reading } => (*id, Request::Stream, reading.args.as_str().len()),
@@ -733,7 +748,7 @@ enum Message {
         draft: String,
     },
     Page {
-        page: PageName,
+        place: Whereabouts,
     },
     Unread {
         unread: bool,
@@ -830,9 +845,14 @@ impl Message {
                 }
             }
             "page" => {
-                only(&["t", "page"], &[])?;
+                only(&["t", "page"], &["thread"])?;
+                let page = fields.need("page", |it| PageName::parse(it.as_text()?))?;
+                let thread = fields.may("thread", thread)?;
+                if thread.is_some() && page != PageName::THREAD {
+                    return Err(Unfit("thread"));
+                }
                 Self::Page {
-                    page: fields.need("page", |it| PageName::parse(it.as_text()?))?,
+                    place: Whereabouts { page, thread },
                 }
             }
             "unread" => {
