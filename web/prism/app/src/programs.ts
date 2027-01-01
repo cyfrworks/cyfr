@@ -10,7 +10,7 @@ import type { Environment, Keys, Made, Program, ProgramCreateArgs, ProgramInspec
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
 import { KNOWN, driverOf, knownOf, need } from "./known.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, inRow, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import type { Size } from "./screen.ts";
 import { type Watched, watched } from "./session.ts";
@@ -298,7 +298,7 @@ export function programs(ground: Ground, page: Page): () => void {
   /** The window that sets a program up, as long as it is open. */
   let window: ReturnType<typeof setsUp> | undefined;
   ends.push(() => window?.closes());
-  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => list.again(), keys: () => ground.go({ page: "settings", section: "aqua", keys: true }) }));
+  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => list.again(), keys: () => ground.go({ page: "settings", section: "aqua", keys: true }), at: (title) => inRow(page.element, title) }));
   page.added = async (name) => {
     await list.again();
     const program = all.find(({ program }) => program === name);
@@ -404,7 +404,7 @@ export function programs(ground: Ground, page: Page): () => void {
     offering = now.map(({ name }) => name).join();
     const was = offered.contains(document.activeElement) ? document.activeElement?.closest(".row")?.querySelector("strong")?.textContent : undefined;
     offered.replaceChildren(...now.map((known) => row(known.title, need(known), button("Set up", () => sets({ known, beside: all }), { "aria-label": `Set up ${known.title}` }))));
-    if (was) focuses([...yours.querySelectorAll(".row"), ...offered.children].find((row) => row.querySelector("strong")?.textContent === was)?.querySelector("button"));
+    if (was) focuses(inRow(page.element, was));
   };
   ends.push(comesBack(() => void list.again()));
   const stored = new Stored(ground, page);

@@ -875,6 +875,9 @@ export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
   );
 }
 
+/** The first button in the row of what is called `title`, in `within`. */
+export const inRow = (within: HTMLElement, title: string): HTMLElement | undefined => [...within.querySelectorAll(".row")].find((row) => row.querySelector("strong")?.textContent === title)?.querySelector("button") ?? undefined;
+
 /**
  * The rows of a list that grows, in `into`. Each is made by `make` with what its
  * thing is called among all of them (`apart`), of the key and the name that

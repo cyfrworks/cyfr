@@ -3329,6 +3329,8 @@ test("the window may be closed at any time: a sign-in ends with it, a terminal a
   await press("Install");
   await press("Close, finish later");
   assert.deepEqual([windowOn(made), standsIn(made, "Claude Code")[0]], [undefined, "Installing…"]);
+  // What opened it went as the program was added. Its person is at the program's row.
+  assert.equal(document.activeElement, rowOf(made, "Claude Code").tagged("button")[0] as unknown);
   set?.();
   await turnsOf();
   assert.deepEqual(standsIn(made, "Claude Code"), ["Needs sign-in", "Sign in", ""]);

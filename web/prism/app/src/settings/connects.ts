@@ -11,7 +11,7 @@ import type { Brain } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
 import { type Keyed, goesThere, keyed, keysOf } from "../keyed.ts";
 import { KNOWN, type Service, SERVICES, knownOf, need } from "../known.ts";
-import { type Ground, type Page, fills, isAt, metadata, onceFree, pill, row, turns } from "../parts.ts";
+import { type Ground, type Page, fills, inRow, isAt, metadata, onceFree, pill, row, turns } from "../parts.ts";
 import { type Opener, type Sets, setsUp } from "../setup.ts";
 import { type Models, type Step, addable, away, isAquas, isReady, says, stand, standingsOf, titleOf } from "../standing.ts";
 import { uses } from "./aqua.ts";
@@ -67,7 +67,9 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
     services.scrollIntoView?.({ block: "nearest" });
     focuses(services.querySelector("button"));
   };
-  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => (changed(), reads()), keys: toKeys }));
+  /** In its row, or where that is folded at what there is to do by now. */
+  const at = (title: string) => (isLeading || folded.open ? inRow(rowsOf, title) : asks.disabled ? folded.querySelector("summary") : asks) ?? undefined;
+  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => (changed(), reads()), keys: toKeys, at }));
   page.added = async (name) => {
     await reads();
     const program = programs.find(({ program }) => program === name);
@@ -118,7 +120,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
       const isThere = has.own.has(service) || has.lent.has(service);
       return row(`${title} key`, metadata(isThere && pill(has.own.has(service) ? "Key added" : "Shared with you", "good"), `An API key for the host ${host}`), !isThere && adds);
     }));
-    if (was) focuses([...rowsOf.querySelectorAll(".row")].find((row) => row.querySelector("strong")?.textContent === was)?.querySelector("button"));
+    if (was) focuses(inRow(rowsOf, was));
   }
 
   // ── the second step ────────────────────────────────────────

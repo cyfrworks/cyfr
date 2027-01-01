@@ -167,6 +167,8 @@ await proof(async (keep) => {
   await page.key("Escape");
   await sees("the page", (now) => now === undefined);
   await until("the Aqua, ready", async () => (await ready()) === "Ready");
+  // What opened the window is folded away by now: the keyboard is at what there is to do.
+  await page.waitFor(APP, "the keyboard at the Aqua", () => document.activeElement.textContent === "Ask Aqua");
   await page.waitFor(APP, "the crew as it is now", () => document.querySelector(".row .setting-meta")?.textContent === "Claude Code");
   assert.deepEqual(await page.call(APP, () => [document.querySelector(".steps").hidden, document.getElementById("aqua-connect").tagName, document.getElementById("aqua-crew").querySelector("h2").textContent]), [true, "DETAILS", "Crew"]);
   await shoot("aqua-3-ready");

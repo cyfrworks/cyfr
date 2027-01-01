@@ -26,6 +26,8 @@ export interface Opener {
   changed(): unknown;
   /** Brings its person to where a key is added. */
   keys(): unknown;
+  /** Where the page goes on with what is called `title`, for whoever closed the window and finds what opened it gone. */
+  at(title: string): HTMLElement | undefined;
 }
 
 /** One step: its number, which becomes a mark once it is done, what it is, how it stands, and what there is to do. */
@@ -61,7 +63,7 @@ export interface Open {
 }
 
 /** Opens the window over `page`. It is gone with the page, or once it was closed. */
-export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, keys }: Opener): Open {
+export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, keys, at: goesTo }: Opener): Open {
   const { kernel } = ground;
   const standings = standingsOf(kernel);
   /** It as it is there, once it is. */
@@ -249,12 +251,14 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     if (!isOpen) return;
     element.close();
   };
-  element.addEventListener("close", () => {
+  element.addEventListener("close", async () => {
     isOpen = false;
     unwatched();
     void leaves(at?.isToSignIn === true);
     element.remove();
-    void changed();
+    await changed();
+    // The browser gives the keyboard back to what opened the window. What added the program is gone once that is there.
+    if (page.element.isConnected && [null, document.body].includes(document.activeElement as HTMLElement | null)) focuses(goesTo(title));
   });
   draws();
   page.element.append(element);
