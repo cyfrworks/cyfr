@@ -8,7 +8,7 @@
 
 import { basename } from "node:path";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 
 /** What a page or a card says by which it is known. */
 export const SAYS = {
@@ -23,6 +23,8 @@ export const SAYS = {
   first: "Add a CYFR",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
+  /** What is at the head of the strip, by which its person goes to another. */
+  named: (host) => `${host}, your CYFRs`,
   live: (host) => `Live · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Add a model key so your Aqua can reply",
@@ -37,6 +39,9 @@ export const SAYS = {
   notDone: "That was not done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
+  // Notices, which say no more than this.
+  ready: "CYFR has something to tell you.",
+  answered: "New message.",
   // An update.
   update: "Update to CYFR ",
   notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
@@ -88,6 +93,7 @@ export function pages(desk) {
     async goes(host) {
       await app.opens(host);
       await desk.sees(SAYS.live(host));
+      await desk.sees(SAYS.named(host));
     },
 
     writes: (words) => desk.types("entry", "Message", words),
@@ -120,9 +126,9 @@ export function pages(desk) {
     },
 
     looksAtSettings: () => presses("Settings"),
-    /** Fills in the form for the credential `name`, and sends it. */
-    async asksToStore(name, secret) {
-      await presses("Add a credential");
+    /** Fills in the form for the credential `name`, and sends it. What leads there is called `by`. */
+    async asksToStore(name, secret, by = "Add a credential") {
+      await presses(by);
       await desk.types("entry", "Name", name);
       await desk.types("password text", "Secret", secret);
       await desk.types("entry", "Hosts it may be sent to", "api.openai.com");

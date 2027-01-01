@@ -151,8 +151,37 @@ async fn an_answer_lets_in_that_device_once_and_while_it_lasts() {
     }
 }
 
+/// What was signed before its person sent a device away lets it in no more: they
+/// refused it, or whoever administers the home kept them out and let them in
+/// again. What they sign after that does.
+#[tokio::test]
+async fn what_was_signed_before_a_device_was_sent_away_is_good_no_more() {
+    let home = home_of_both();
+    let me = home.alice().await;
+    let bob = bob_and_device();
+    let him = home.bob_comes(&me).await;
+    let over = Some("let_in_over".to_owned());
+    let mut waits = home.waits(&bob).await;
+    let signed = bob.passkey_answers(&home.asked(&waits).await);
+    answer(home.refuses_device(&him, &bob).await);
+    for _ in 0..2 {
+        assert_eq!(home.refused(&waits, signed.clone()).await, over);
+    }
+    let told = home.sanctum.devices().settled(&mut waits).await;
+    assert!(matches!(told, Ok(Settled::Refused)));
+
+    // Asked anew it is another question: he lets it back in.
+    let signed = bob.passkey_answers(&home.asked(&waits).await);
+    super::door::keeps_out(&home, &me, &bob).await;
+    super::door::lets_back(&home, &me, &bob).await;
+    assert_eq!(home.refused(&waits, signed).await, over);
+    home.confirms(&waits, &bob).await.unwrap();
+    home.came_in(&mut waits).await;
+}
+
 /// What was signed is good where the device asked it, and its key has to be on the
-/// account still as the answer comes.
+/// account still as the answer comes. One whose key is not asks nothing any more,
+/// so it waits on no longer than it may.
 #[tokio::test]
 async fn an_answer_is_good_at_the_address_it_names_and_for_a_key_that_is_listed() {
     let home = home();
@@ -171,6 +200,10 @@ async fn an_answer_is_good_at_the_address_it_names_and_for_a_key_that_is_listed(
     home.directory.serve(&alice.identifier, without);
     let refused = home.refused(&here, answer).await;
     assert_eq!(refused.as_deref(), Some("signature_refused"));
+    testing::follow_all(&home.sanctum).await;
+    let asks = home.sanctum.devices().asked(&here).await;
+    let why = asks.map(drop).unwrap_err();
+    assert_eq!(why.reason.as_str(), "device_not_let_in");
 }
 
 /// Whoever is signed in elsewhere is told that a device was let in, which it was

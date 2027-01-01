@@ -26,13 +26,15 @@ import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { lock } from "./lock.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { readsPicture, sendsPicture } from "./picture.mjs";
 import { stores } from "./stores.mjs";
 import { update } from "./update.mjs";
+import { nearest, until } from "./waits.mjs";
 import { wall } from "./wall.mjs";
+import { watched } from "./whose.mjs";
 
 /** The name of the account pages, which the app is built with. */
 const ACCOUNTS = "cyfr.run";
@@ -49,7 +51,11 @@ const began = performance.now();
 const said = (what) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${what}`);
 
 const { begin } = await import({ linux: "./linux.mjs", darwin: "./mac.mjs", win32: "./windows.mjs" }[process.platform]);
-const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken, older], pictures, keeps: process.argv.includes("--keep"), screen: process.argv.includes("--wayland") ? "wayland" : "x11" });
+const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken, older], pictures, keeps: process.argv.includes("--keep"), screen: process.argv.includes("--wayland") ? "wayland" : "x11" }).catch((why) => {
+  console.error(why);
+  console.error("==> look first at the proof or its machine: it had not come as far as the app");
+  process.exit(1);
+});
 said("the desktop is there, with its homes and the account pages");
 
 /** The account page at `path`, and no other whose path begins so. */
@@ -61,6 +67,8 @@ async function pressed(page, where, id) {
 }
 
 const app = pages(desk);
+/** Says whose it is where the proof stops. */
+const whose = watched(desk, ["home.test", "work.test", ACCOUNTS]);
 /** Whether the app has a window before its person that is called `title`. */
 const isCalled = async (title) => (await desk.shows()).split("\n").includes(`frame: ${title}`);
 
@@ -99,6 +107,8 @@ async function slice() {
 
   // ── signing in to the app ───────────────────────────────────
   await desk.starts();
+  // Just installed, all of it and of the engine that it has from the system is read from the disk, which takes a slow Windows 12 s.
+  await until("the app's first window", async () => (await desk.shows()).includes(SAYS.signIn), OPEN_MS);
   await desk.sees(SAYS.signIn);
   await desk.picture("asks-to-sign-in");
   said("the app opens and asks its person to sign in");
@@ -195,7 +205,19 @@ async function slice() {
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
   said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
-  await app.goes("home.test");
+  if (desk.notices) {
+    // What its Aqua answered there is told by the desktop, and of no home but that.
+    const its = async () => (await desk.notices.told()).gives.filter(({ title }) => title === "home.test");
+    const [notice] = await until("a notice of the answer", async () => ((all) => all.length > 0 && all)(await its()));
+    assert.deepEqual([notice.text, (await desk.notices.told()).icon], [SAYS.answered, 1]);
+    await desk.notices.presses(notice);
+    await desk.sees(SAYS.live("home.test"));
+    await until("nothing new any more", async () => (await desk.notices.told()).icon === 0);
+    const { takes } = await desk.notices.told();
+    assert.deepEqual([(await its()).length, takes.filter((it) => it === notice.number).length], [1, 1]);
+    await desk.picture("come-by-a-notice");
+    said("the desktop tells of a new message at that home, and not what it says; a press on that leads to it, and once it is seen nothing is new");
+  } else await app.goes("home.test");
   await desk.sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();
@@ -245,13 +267,17 @@ try {
   await desk.closes();
   await update(desk, { packaged, older }, HOMES, said);
   said("done");
+  console.log(`          nearest to what was given for it: ${nearest()}`);
 } catch (why) {
   process.exitCode = 1;
+  // Before anything else is asked of the computer, which may have windows of its own come.
+  const first = await whose();
   console.error(why);
   await desk.picture("failed").catch(() => {});
   console.error(await desk.shows().catch(String));
   console.error(await desk.log());
   for (const each of [home, work]) console.error(await each.report("teller", {}).catch(String));
+  console.error(first);
 } finally {
   await ends(process.exitCode);
 }

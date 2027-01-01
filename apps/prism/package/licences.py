@@ -160,6 +160,13 @@ def held(parts, *, is_read=True):
     return [once[key] for key in sorted(once)]
 
 
+def once(*lists):
+    """The parts of these lists as one, each once: a crate may be the app's own
+    and Rust's library's, in the same version."""
+    of = {(one["who"].lower(), one["from"]): one for parts in lists for one in parts}
+    return [of[key] for key in sorted(of)]
+
+
 def written(groups):
     """The list, and then each text once, with a number that the list names."""
     texts, lines = {}, []
@@ -190,7 +197,7 @@ def main(argv):
     target = argv[3] if argv[3:] else subprocess.run(["rustc", "--print", "host-tuple"], cwd=ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout.strip()
     groups = [
         ("What the app shows itself by", held(json.loads(web.read_text(encoding="utf-8")))),
-        ("What its program is made of", sorted([*held(linked(target), is_read=False), *held([*library(target), *beside(target)])], key=lambda one: one["who"].lower())),
+        ("What its program is made of", once(held(linked(target), is_read=False), held([*library(target), *beside(target)]))),
         ("What reaches a CYFR by its link, cyfr-dial", held(json.loads((dial / f"cyfr-dial-{target}.licences.json").read_text(encoding="utf-8")))),
     ]
     file.parent.mkdir(parents=True, exist_ok=True)

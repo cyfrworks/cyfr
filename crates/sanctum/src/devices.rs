@@ -40,7 +40,7 @@ use crate::cards::{Also, Arguments};
 use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
 use crate::handlers::elsewhere;
-use crate::letting::tells_no_more;
+use crate::letting::{asks_no_more, tells_no_more};
 use crate::link;
 use crate::live::whose;
 use crate::ops::PairingRemove;
@@ -77,8 +77,9 @@ pub(crate) const NOT_LET_IN: Refusal = Refusal::new(
     Reason::new("device_not_let_in"),
     "This CYFR does not let this device in.",
 );
-/// Said to a device that a restore put out until the home has read its person's
-/// account since: its key may have been taken away meanwhile.
+/// Said after a restore to any device of a person's until the home has read their
+/// account since: its key, or the passkey they would let it in by, may have been
+/// taken away meanwhile.
 pub(crate) const UNREAD_SINCE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("account_unread_since"),
@@ -392,8 +393,8 @@ pub(crate) fn stands(rows: &Rows<'_, '_>, kid: Digest, person: PersonId) -> Kept
 }
 
 /// Lets `device` in no more, in `tx`, which ended `by` that: its certificate is
-/// gone, and so are its sessions with what was opened in them, its connections
-/// and whatever it had begun to unlock.
+/// gone, and so are its sessions with what was opened in them, its connections,
+/// whatever it had begun to unlock and what it asked to be let in by.
 fn end(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -408,6 +409,7 @@ fn end(
     end_sessions_where(core, tx, device.person, |it| it.device == Some(kid))?;
     core.connections.end(tx, kid);
     core.unlocking.end(tx, kid, None);
+    asks_no_more(core, tx, kid);
     if let Some(athanor) = rows.athanor_of(device.person)? {
         tells_no_more(&rows, &athanor, kid, tx.now().0)?;
     }
@@ -427,8 +429,10 @@ pub(crate) fn end_where(
 ) -> Result<(), Refusal> {
     let rows = core.rows(tx);
     for device in rows.devices_of(person)? {
-        if !device.is_out() && ends(&device) {
-            end(core, tx, device, by.cloned())?;
+        match ends(&device) {
+            true if device.is_out() => asks_no_more(core, tx, device.kid),
+            true => end(core, tx, device, by.cloned())?,
+            false => {}
         }
     }
     Ok(())
@@ -458,7 +462,7 @@ pub(crate) fn admit(
 ) -> Result<Certificate, Refusal> {
     device.signer = Some(signer);
     (device.state, device.at) = (DeviceState::Admitted, now);
-    (device.put_out, device.suspended, device.ended_by) = (false, false, None);
+    (device.suspended, device.ended_by) = (false, None);
     rows.signal(DEVICES);
     certify(core, rows, person, device, home, now)
 }
@@ -827,7 +831,7 @@ pub struct Waits {
     pub message: String,
     /// Whether it waits as one that is out, and not among those that ask to be
     /// let in.
-    is_out: bool,
+    pub(crate) is_out: bool,
     pub(crate) kid: Digest,
     pub(crate) person: PersonId,
     peer: Option<PeerKey>,
@@ -1044,11 +1048,11 @@ impl Devices {
     ///
     /// A device a declared restore suspended waits for its person, whichever way
     /// it comes and whatever it brings. Until the account was read since the
-    /// restore it does not even wait. The installation it said hello through
-    /// before is kept for it, and is theirs as it was once they let it back in.
-    /// Nobody else, and no other device of theirs, is let in through that key by
-    /// anything: what somebody new brought, as an invitation, is good at
-    /// another.
+    /// restore no device of that person's even waits. The installation a suspended
+    /// one said hello through before is kept for it, and is theirs as it was once
+    /// they let it back in. Nobody else, and no other device of theirs, is let in
+    /// through that key by anything: what somebody new brought, as an invitation,
+    /// is good at another.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {
@@ -1102,11 +1106,7 @@ impl Devices {
             }
             let known = rows.device(&asking.kid)?;
             let its = known.as_ref().filter(|row| row.person == id);
-            let returning = its.filter(|row| row.suspended);
-            if returning.is_some_and(|row| row.unread) {
-                return Err(UNREAD_SINCE);
-            }
-            let returns = returning.is_some();
+            let returns = its.is_some_and(|row| row.suspended);
             let is_new = known.is_none();
             let waited = its.is_some_and(|row| row.state == DeviceState::Waiting);
             let mut device = known.unwrap_or(DeviceRow {
@@ -1117,9 +1117,7 @@ impl Devices {
                 certificate: None,
                 signer: None,
                 state: DeviceState::Waiting,
-                put_out: false,
                 suspended: false,
-                unread: false,
                 at: now.0,
                 ended_by: None,
             });
@@ -1133,6 +1131,9 @@ impl Devices {
                 && !link::hears(&held, &rows, peer, (&person.account, id), now.0)?
             {
                 return Err(NOT_LET_IN);
+            }
+            if person.unread {
+                return Err(UNREAD_SINCE);
             }
             // Its person knows it by the name they let it in by, and whatever it
             // calls itself later is told beside that.
