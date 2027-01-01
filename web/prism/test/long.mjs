@@ -21,7 +21,7 @@ import { stubHome } from "../kernel/test/stub-home.ts";
 import { ME } from "../kernel/test/stub-roster.ts";
 import { click, proof } from "./browser.mjs";
 import { ENGINE, engine } from "./engines.mjs";
-import { APP, GUARD_MS, person } from "./person.mjs";
+import { APP, person } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const LINES = 400;
@@ -43,7 +43,8 @@ await proof(async (keep) => {
   await page.goto(`${home.origin}/login`);
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.call(KERNEL, click, "button", "Sign in");
-  await person(page, KERNEL).sign();
+  const { sign, pressOnceFree } = person(page, KERNEL);
+  await sign();
   await page.waitFor(APP, "today's thread", () => document.querySelector(".composer textarea") !== null);
 
   // ── it opens ────────────────────────────────────────────────
@@ -365,8 +366,7 @@ await proof(async (keep) => {
   await page.call(APP, () => document.querySelector(".said-below").click());
   await page.call(APP, () => document.querySelector('.composer [title="Attach files"]').click());
   await page.waitFor(KERNEL, "the host asking for files", () => document.querySelector("header aside").textContent.includes("Choose files from this device?"));
-  await sleep(GUARD_MS + 50);
-  await page.call(KERNEL, click, "header aside button", "Choose");
+  await pressOnceFree("header aside button", "Choose");
   await page.waitFor(APP, "the picture beside the words", () => document.querySelector(".composer .chosen").textContent.includes("cat.png"));
   home.late = 1_500;
   await page.call(APP, () => document.querySelector(".composer .send").click());

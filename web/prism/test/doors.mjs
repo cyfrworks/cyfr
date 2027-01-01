@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { PLAIN_LINK } from "../kernel/test/stub-roster.ts";
 import { browser, click, proof } from "./browser.mjs";
-import { APP, GUARD_MS, person } from "./person.mjs";
+import { APP, person } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const folder = process.argv[2];
@@ -55,15 +55,13 @@ await proof(async (keep) => {
     }
     await page.devtools("Emulation.setEmulatedMedia", { features: [] });
   };
+  const { sign, free, pressOnceFree } = person(page, KERNEL);
   /** Presses a key of the kernel's page once its guard lets a press count. */
-  const press = async (label) => {
-    await sleep(GUARD_MS + 100);
-    assert.equal(await page.call(KERNEL, click, "dialog.form[open] button", label), true, label);
-  };
+  const press = (label) => pressOnceFree("dialog.form[open] button", label);
   const shown = (title) => page.waitFor(KERNEL, title, (title) => document.querySelector("dialog.form[open] h2")?.textContent === title, title);
   const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
   const key = async (of) => {
-    await sleep(GUARD_MS + 100);
+    await free();
     await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", ...of });
     await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", ...of });
   };
@@ -80,7 +78,7 @@ await proof(async (keep) => {
   await page.goto(`${home.origin}/login`);
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.call(KERNEL, click, "button", "Sign in");
-  await person(page, KERNEL).sign();
+  await sign();
   await page.waitFor(APP, "today's thread", () => document.querySelector(".page h1")?.textContent === "Today");
 
   // ── one's own ───────────────────────────────────────────────
