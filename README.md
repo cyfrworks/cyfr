@@ -406,10 +406,10 @@ The newcomer signs in with their own `@name` and has an athanor of their own. A 
 
 ## If a computer is lost or stolen
 
-From another computer or phone, in this order. Steps 1 and 2 count at once, 3 and 4 usually within five minutes.
+From another computer or phone, in this order. Steps 1 and 2 count at once, 3 and 4 usually within five minutes. To **Sign** takes a passkey where you are, or the CYFR app. Without either, go to *Not sure what it had* below.
 
 1. **If it ran the CYFR app:** in each of your CYFRs, press **Security**. Under **Devices**, press **Remove** beside it. Note the first four characters after `sha256:`, and press **Sign**.
-2. In **Security**, under **Where you are signed in**, press **Sign out** wherever it is offered, but not beside *this browser*. A computer that is still paired has no **Sign out**: step 1 is what shuts it out.
+2. In **Security**, under **Where you are signed in**, press **Sign out everywhere else**, and **Sign**. If it is not there, no other browser is signed in. It does not shut out a computer that is still paired: step 1 does.
 3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** that begins with those four. If you missed them, go by the date it was added, or remove each **Device** you are unsure of.
 4. **If it had a passkey of yours:**
    - Cut it off from your Google or Apple account, or whatever password manager keeps your passkeys. Otherwise your next one reaches it too. Leave the old passkey there until the end, or you may lock yourself out.
