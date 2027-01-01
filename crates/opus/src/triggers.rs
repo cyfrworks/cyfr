@@ -72,17 +72,17 @@ const MOST: u64 = 128;
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("trigger_limit"),
-    "You have as many schedules, webhooks and feeds as you may. End one first.",
+    "You have 128 schedules, webhooks and feeds, which is the most, finished and paused ones included. Delete one first.",
 );
 const UNUSED: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("entry_not_active"),
     "No version of this reagent is in use. Choose one first.",
 );
-const OVER: Refusal = Refusal::new(
+pub(crate) const OVER: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_over"),
-    "Its time has passed. Give it another first.",
+    "Its time has passed. Change its time first.",
 );
 const NO_FUNCTION: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -405,6 +405,26 @@ pub(crate) fn due_at(
     Ok(())
 }
 
+/// Has the feed `id` be due at once, from `from` on: at the first moment that
+/// it was not fired for, as it may have been by what it was set to before, or
+/// by a clock that was ahead.
+pub(crate) fn at_once(
+    rows: &AthanorTx<'_, '_>,
+    (id, by): (StandingId, Revision),
+    from: u64,
+) -> Read<()> {
+    let mut at = from;
+    while fired(rows, id, at)? {
+        at += 1;
+    }
+    due_at(rows, (id, by), Kind::Feed, Some(at))
+}
+
+/// So many minutes, in words.
+pub(crate) fn minutes(count: u64) -> String {
+    format!("{count} minute{}", if count == 1 { "" } else { "s" })
+}
+
 /// Has whoever sends to `slug` find the webhook `id`.
 pub(crate) fn reached_at(rows: &AthanorTx<'_, '_>, id: StandingId, slug: &str) -> Read<()> {
     let (named, athanor) = (id.to_string(), rows.scope().to_string());
@@ -545,7 +565,7 @@ pub(crate) fn wake<'x>(
             if is_decided {
                 return Ok(());
             }
-            return Ok(due_at(rows, (id, by), Kind::Feed, Some(after))?);
+            return Ok(at_once(rows, (id, by), after)?);
         }
     } else {
         return Ok(());
@@ -707,7 +727,7 @@ pub(crate) fn goes_on(
         let when = format!("Whenever something signed is sent to {path}");
         (when, doing(readers, rows, &it.starts)?, None)
     } else if let Some(it) = feeds::find(rows, id)? {
-        let when = format!("At once, and then every {} minutes", it.binding.minutes);
+        let when = format!("At once, and then every {}", minutes(it.binding.minutes));
         function(rows, &it.version, &it.binding.function)?;
         let what = it.binding.starts(&it.version.unversioned());
         let mut given = Vec::from_iter(Long::with(&it.binding.args));

@@ -753,7 +753,7 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
         ("Its last result", "Cleared"),
         ("Shown as", "How many"),
         ("Starts", of),
-        ("Every", "1 minutes"),
+        ("Every", "1 minute"),
         ("With", "{}"),
         ("Holds to", SHAPE),
         ("Runs", "At once"),
@@ -1356,4 +1356,58 @@ async fn what_a_turn_would_have_start_by_itself_is_told_from_what_its_entry_is_f
         let asked = home.outcome(&turn, named, of_one).await.unwrap();
         assert!(asked.read.contains(&from), "{named} asks");
     }
+}
+
+#[tokio::test]
+async fn a_change_of_what_is_paused_promises_no_run() {
+    for family in ["schedule", "feed"] {
+        let home = shipped_home().await;
+        let turn = home.turn(home.sender);
+        let paused = stands(&home, family, true).await;
+        let mut args = if family == "schedule" {
+            json!({"schedule":paused["schedule"],"title":"Evenings","when":every_minute(),"starts":noting()})
+        } else {
+            counts(paused["name"].as_str().unwrap(), 10)
+        };
+        args["seen"] = paused["seen"].clone();
+        args["seen_paused"] = json!(true);
+        home.is_asked(&turn, &format!("{family}.set"), args).await;
+        let card = home.cards().await.pop().unwrap();
+        assert!(card.facts.iter().any(|it| it.value.contains("stays so")));
+        let says = card.sentence.unwrap_or_default();
+        assert!(says.starts_with("While active, it runs"), "{says}");
+    }
+}
+
+#[tokio::test]
+async fn one_minute_is_one_minute_on_the_card() {
+    let home = shipped_home().await;
+    home.is_asked(&home.turn(home.sender), "feed.set", counts("many", 1))
+        .await;
+    let facts = shown(&home).await;
+    let every = facts.iter().find(|(label, _)| label == "Every").unwrap();
+    assert_eq!(every.1, "1 minute");
+}
+
+#[tokio::test]
+async fn a_schedule_with_no_time_left_is_not_resumed_and_nobody_is_asked() {
+    let home = shipped_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    let once = json!({"title":"Once","when":{"at":home.clock.now().0+60000},"starts":noting()});
+    let set = home.does(&me, "schedule.set", once).await.unwrap();
+    let args = json!({"schedule":set["set"]["schedule"],"seen":set["set"]["revision"]});
+    home.does(&me, "schedule.pause", args.clone())
+        .await
+        .unwrap();
+    // Asked about in time, and answered too late.
+    home.is_asked(&turn, "schedule.resume", args.clone()).await;
+    let card = home.cards().await.pop().unwrap();
+    home.clock.advance_ms(61000);
+    home.says(card.card, Verdict::AllowOnce).await.unwrap();
+    for by in [&turn, &me] {
+        let refused = home.does(by, "schedule.resume", args.clone()).await;
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), "schedule_over");
+    }
+    assert_eq!(home.cards().await.len(), 1, "the one asked in time");
 }

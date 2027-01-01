@@ -34,7 +34,7 @@ const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
 function brings({ state, last, kept_at }: Feed): [stands: HTMLElement, why?: string] {
   if (state !== "active" || !last || last.came_to === "running" || last.came_to === "kept") return [statePill(state)];
   const why = BROUGHT_NOTHING[last.came_to];
-  return [last.came_to === "lapsed" ? pill("Waits for you", "wait") : pill("Not working", "bad"), kept_at === undefined ? `Nothing from it yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
+  return [last.came_to === "lapsed" ? pill("Asked you last time", "wait") : pill("Not working", "bad"), kept_at === undefined ? `Nothing from it yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
 }
 
 /** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
@@ -142,9 +142,15 @@ export function automation(ground: Ground): View {
   /** What was filled in of a feed, as the home takes it: a control's choice is a text. */
   const fed = ({ every_minutes, reagent, ...filled }: Record<string, any>) => ({ ...filled, ...reagent, every_minutes: Number(every_minutes) }) as never;
   const refreshing = page.detail();
+  /** The feeds of each page of the list as it was read last, each by its name and its revision. */
+  const stood = new Map<string, string>();
   feeds = page.list(
     async (after) => {
       const { feeds } = await kernel.call("feed.list", after ? { after } : {});
+      // One that was changed or is gone has nothing of before to show, whoever did that and wherever: what is kept is read anew.
+      const [from, stands] = [after ?? "", JSON.stringify(feeds.feeds.map(({ name, revision }) => [name, revision]))];
+      if (stood.has(from) && stood.get(from) !== stands) results.again();
+      stood.set(from, stands);
       return { items: feeds.feeds, next: feeds.next };
     },
     (is, again, called) => {

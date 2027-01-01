@@ -526,7 +526,7 @@ pub mod schedule {
             ),
             title: "Schedule this",
             sentence: Some(
-                "It goes on under your name until you end it, whether you are here or not.",
+                "While active, it runs under your name until you end it, whether you are here or not.",
             ),
         };
         type Args = ScheduleSetArgs;
