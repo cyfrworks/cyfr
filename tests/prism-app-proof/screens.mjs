@@ -53,9 +53,9 @@ export async function x11({ name, root, ada, text, hand, unit, locker: kind }) {
     pictures: ["import", "-window", "root", "png:-"],
     /** Chrome hands on no press where the desktop is X11's, so the app is not in front as its link comes. */
     isHandedOn: false,
-    /** They go to the app's window, or that of `program`, as by a desktop's list of windows, once it is there to go to. The program may hand the keyboard on to another of its own, as the app does where it asks something. */
+    /** They go to the app's window, or that of `program`, as by a desktop's list of windows, once it is there to go to. The program may hand the keyboard on to another of its own, as the app does where it asks something. What it says beside the mouse is a window to the screen too, which takes no keyboard. */
     activates: (program = APP) => until(`the window of ${program}`, async () => {
-      const goes = 'all=$(xdotool search --onlyvisible --class "$1") && xdotool windowactivate $(echo "$all" | head -1) && sleep 0.2 && echo "$all" | grep -qx "$(xdotool getactivewindow)"';
+      const goes = 'all=$(xdotool search --onlyvisible --class "$1") && for it in $all; do xdotool windowactivate "$it" && sleep 0.2 && echo "$all" | grep -qx "$(xdotool getactivewindow)" && exit 0; done; exit 1';
       const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 2, "sh", "-c", goes, "sh", `^${program.replaceAll(".", "\\.")}$`], { check: false });
       return went.code === 0;
     }),
