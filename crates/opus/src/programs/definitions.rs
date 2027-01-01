@@ -246,7 +246,10 @@ impl Programs<'_> {
                 .ends_all(tx, &rows, &was.server, &Over::CHANGED)?;
             // It may be let reach others now. This is after its sessions ended.
             let (held, server) = (opus.held.clone(), was.server.clone());
-            tx.after_commit(move || held.forgets(&server));
+            tx.after_commit(move || {
+                held.forgets(&server);
+                held.marks(&server);
+            });
             if program.folder != was.folder {
                 let home = tx.home::<OpusTables>();
                 if let Some(folder) = &program.folder {
@@ -320,6 +323,8 @@ impl Programs<'_> {
             rows::add_folder(&home, &another, owner.athanor())?;
             opus.programs().leaves(tx, Some(had))?;
             rows.signal(PROGRAMS_CHANGED);
+            let (held, server) = (opus.held.clone(), program.server);
+            tx.after_commit(move || held.marks(&server));
             Ok(program.name)
         });
         emptied.await

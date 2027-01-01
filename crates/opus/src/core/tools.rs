@@ -259,7 +259,8 @@ pub(crate) fn cut(mut text: String, most: usize) -> (String, bool) {
 
 /// As far as `text` is one line of a list of at most `most` characters.
 pub(crate) fn line(text: &str, most: usize) -> String {
-    let line = text.trim_start().lines().next().unwrap_or_default();
+    let ends = ['\n', '\r', '\u{2028}', '\u{2029}'];
+    let line = text.trim_start().split(ends).next().unwrap_or_default();
     line.chars().filter(|c| !is_unseen(*c)).take(most).collect()
 }
 

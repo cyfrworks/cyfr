@@ -215,6 +215,7 @@ export type Time = number;
 export interface Unanswered {
   program: Name;
   says: string;
+  why: "signed_out" | "missing" | "outdated" | "blocked" | "failed";
 }
 
 export interface Variable {

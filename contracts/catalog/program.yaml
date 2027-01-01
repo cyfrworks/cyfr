@@ -337,9 +337,9 @@ operations:
       labels: { program: Program }
 
   # Each asks the program itself, in a process of its own that is there for
-  # some seconds, and changes nothing of it. Whoever asks the same meanwhile
-  # has the same answer. What it says is the program's word. Nothing of it
-  # names the account.
+  # some seconds. No model is asked anything by it, and the program may write in
+  # its own folder as ever. Whoever asks the same meanwhile has the same answer.
+  # What it says is the program's word. Nothing of it names the account.
   program.status:
     summary: Ask a program your Aqua thinks with whether it is installed and signed in.
     effect: execute
@@ -368,7 +368,8 @@ operations:
           # some other way.
           revision: { $ref: "#/$defs/Revision" }
           # Installing is what the home itself knows, also as it is brought up to
-          # date, and the program is asked nothing then. Blocked is one that is
+          # date, until its installer is gone, and the program is asked nothing
+          # then. Blocked is one that is
           # there and cannot be run. Unknown is one that runs and names no version.
           is: { type: string, enum: [missing, installing, blocked, outdated, available, unknown] }
           version: { type: string, minLength: 1, maxLength: 128 }
@@ -606,13 +607,16 @@ $defs:
     properties:
       model: { $ref: "#/$defs/ModelId" }
       name: { type: string, minLength: 1, maxLength: 120 }
-  # The program did not do it, and says why in its own words.
+  # The program did not do it, and says why in its own words, which `why` is
+  # not read out of: its driver says by itself that the program needs a sign-in,
+  # is not installed, is too old or cannot be run. Failed is any other.
   Unanswered:
     type: object
     additionalProperties: false
-    required: [program, says]
+    required: [program, why, says]
     properties:
       program: { $ref: "#/$defs/Name" }
+      why: { type: string, enum: [signed_out, missing, outdated, blocked, failed] }
       says: { type: string, maxLength: 1024 }
   # Which folder a program keeps. One that is emptied is another.
   FolderId:

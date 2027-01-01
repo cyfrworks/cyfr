@@ -13,6 +13,8 @@
 
 use prima::mask::MASK;
 
+use crate::locus::brain::reason::CUT;
+
 /// The credentials a value alone tells: what each begins with, and how many
 /// characters of base64url follow, no more and no fewer.
 const SHAPES: [(&str, usize); 3] = [("cyfr_sk_", 32), ("whsec_", 32), ("cnf_", 43)];
@@ -40,7 +42,8 @@ pub(crate) fn masked(text: &str) -> String {
 
 /// `text` with every mail address in it masked: a program that says why it did not
 /// do something may say who is signed in to it. What only looks like one goes with
-/// them. A name is a word like any other, and is not known for one.
+/// them, and so does one whose end was cut off. A name is a word like any other, and
+/// is not known for one.
 pub(crate) fn nameless(text: &str) -> String {
     let in_name = |c: char| c.is_alphanumeric() || "._%+-'".contains(c);
     let in_host = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-');
@@ -54,9 +57,13 @@ pub(crate) fn nameless(text: &str) -> String {
         let name = before.len() - before.trim_end_matches(in_name).len();
         let after = &text[at + 1..];
         let host = after.len() - after.trim_start_matches(in_host).len();
+        let is_cut = after[host..].starts_with(CUT);
         let host = after[..host].trim_end_matches(['.', '-']);
         let ends = host.rsplit_once('.').map(|(_, last)| last);
-        if name > 0 && ends.is_some_and(|last| last.chars().all(char::is_alphabetic)) {
+        let is_end = |last: &str| {
+            last.chars().all(char::is_alphabetic) || last.to_ascii_lowercase().starts_with("xn--")
+        };
+        if name > 0 && (is_cut || ends.is_some_and(is_end)) {
             out.push_str(&before[..before.len() - name]);
             out.push_str(MASK);
             kept = at + 1 + host.len();
@@ -323,6 +330,9 @@ mod tests {
             ("<o'b.x+y@a-b.example.co.uk>, c", "<[REDACTED]>, c"),
             ("a@b.com,c@d.org", "[REDACTED],[REDACTED]"),
             ("é@bücher.example's", "[REDACTED]'s"),
+            ("bob@example.XN--P1AI.", "[REDACTED]."),
+            ("It is bob@exam…", "It is [REDACTED]…"),
+            ("It is bob@…", "It is [REDACTED]…"),
             // None of these is one: a version, a handle and a place.
             ("sonnet@20250101", "sonnet@20250101"),
             ("x@1.2", "x@1.2"),
