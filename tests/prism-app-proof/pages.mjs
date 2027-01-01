@@ -27,6 +27,8 @@ export const SAYS = {
   another: "Add a CYFR…",
   /** What is at the head of the strip, by which its person goes to another. */
   named: (host) => `${host}, your CYFRs`,
+  /** Its line in that menu, while something there is new to them. */
+  hasNews: (host) => `${host} · New`,
   live: (host) => `Live · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Add a model key so your Aqua can reply",
@@ -95,20 +97,14 @@ export function pages(desk) {
       await desk.presses("menu item", SAYS.another);
       await adds(host, link);
     },
-    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu. */
-    async opens(host) {
+    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu, which is called `line`. */
+    async opens(host, line = host) {
       await app.looksAtHomes();
-      await desk.picture(`TRIAL-menu-for-${host}`);
-      const menu = async () => (await desk.shows()).split("\n").filter((it) => /^menu/.test(it)).join("; ");
-      console.log(`TRIAL to ${host}: ${await menu()}`);
-      await desk.presses("menu item", host);
-      await new Promise((done) => setTimeout(done, 400));
-      await desk.picture(`TRIAL-pressed-${host}`);
-      console.log(`TRIAL after it: ${await menu()} ${(await desk.shows()).split("\n")[0]}`);
+      await desk.presses("menu item", line);
     },
     /** The same, until it is there. */
-    async goes(host) {
-      await app.opens(host);
+    async goes(host, line) {
+      await app.opens(host, line);
       await desk.sees(SAYS.live(host));
       await desk.sees(SAYS.named(host));
     },
