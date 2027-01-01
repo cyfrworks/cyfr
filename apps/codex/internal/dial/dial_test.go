@@ -821,6 +821,139 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 	}
 }
 
+// Several who ask at once after a CYFR that says nothing hear of it at once, and
+// one of them who gives up sends nobody back to the beginning.
+func TestSeveralHearTogetherThatNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	d, err := onLoopback(s.link, key.NewNode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	first, began := d.current(), time.Now()
+	soon, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if d.Dial(soon); d.current() == first {
+		t.Error("a client goes on that nobody waits for")
+	}
+	first, began = d.current(), time.Now()
+	soon, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var all sync.WaitGroup
+	for i := range 4 {
+		all.Go(func() {
+			time.Sleep(time.Duration(i) * 100 * time.Millisecond)
+			if i == 1 {
+				d.Dial(soon)
+				if d.current() != first {
+					t.Error("who gave up took the client from those who wait")
+				}
+				return
+			}
+			if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnanswered) {
+				t.Errorf("one heard %v", err)
+			}
+			if took := time.Since(began); took > heardWithin*3/2 {
+				t.Errorf("one heard of it after %v", took)
+			}
+		})
+	}
+	all.Wait()
+	if d.current() == first {
+		t.Error("the client goes on though the last who waited is gone")
+	}
+}
+
+// Many come through a client that nothing came through yet, and some of them
+// give up as others get through: whoever was given a connection has one.
+func TestWhoGivesUpTakesNobodysConnection(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	var failed, through atomic.Int64
+	for round := range 40 {
+		_, k := s.lets()
+		d, err := onLoopback(s.link, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all sync.WaitGroup
+		for i := range 8 {
+			all.Go(func() {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if i%2 == 0 {
+					time.AfterFunc(time.Duration(2+(round+i*5)%40)*time.Millisecond, cancel)
+				}
+				conn, err := d.Dial(ctx)
+				if err != nil {
+					if i%2 != 0 {
+						t.Errorf("one who waited heard %v", err)
+					}
+					failed.Add(1)
+					return
+				}
+				defer conn.Close()
+				through.Add(1)
+				time.Sleep(20 * time.Millisecond)
+				conn.SetDeadline(time.Now().Add(4 * time.Second))
+				io.WriteString(conn, "one\n")
+				if back, err := bufio.NewReader(conn).ReadString('\n'); back != "one\n" {
+					t.Errorf("who was given a connection heard %q, %v", back, err)
+				}
+			})
+		}
+		all.Wait()
+		d.Close()
+	}
+	if failed.Load() == 0 || through.Load() == 0 {
+		t.Errorf("%d gave up and %d came through: the test sees nothing", failed.Load(), through.Load())
+	}
+}
+
+// How a client is left by whoever waited for it in vain.
+func TestHowAClientIsLeft(t *testing.T) {
+	t.Parallel()
+	d, err := open(link.Link{}, key.NewNode(), nil, logger.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	began, wasHeard := d.current().enters()
+	if wasHeard {
+		t.Error("something came through a client nobody used")
+	}
+	c := d.current()
+	c.enters()
+	if is := c.leaves(began, false); is != awaited || c.over.Err() != nil {
+		t.Errorf("one that another waits for is left as %d", is)
+	}
+	c.enters()
+	if !c.hears() {
+		t.Error("nothing comes through it")
+	}
+	if is := c.leaves(began, false); is != answered || c.over.Err() != nil {
+		t.Errorf("one that something came through is left as %d", is)
+	}
+	began, wasHeard = c.enters()
+	if !wasHeard {
+		t.Error("nothing came through it")
+	}
+	c.enters()
+	if is := c.leaves(began, true); is != answered || c.over.Err() != nil {
+		t.Errorf("one that somebody gave up is left as %d", is)
+	}
+	if is := c.leaves(began, false); is != silent || c.over.Err() == nil {
+		t.Errorf("one that nothing came through since is left as %d", is)
+	}
+	if c.hears() {
+		t.Error("something comes through a client that is over")
+	}
+	if is := c.leaves(began, false); is != over {
+		t.Errorf("one that is over is left as %d", is)
+	}
+}
+
 // Clients that were replaced leave nothing behind.
 func TestAReplacedClientLeavesNothing(t *testing.T) {
 	s := newServer(t)

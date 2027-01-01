@@ -36,7 +36,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	_ "unsafe" // for netmonNew
 
@@ -107,10 +106,13 @@ type client struct {
 	tailcat.Client
 	// readies gives Server, once: the addresses of the link's relays.
 	readies sync.Mutex
-	heard   atomic.Pointer[time.Time]
-	// over is done once another is in its place.
+	// over is done once another is in its place, or is to be.
 	over context.Context
 	ends context.CancelFunc
+
+	mu    sync.Mutex
+	heard time.Time // zero while nothing came through
+	wait  int       // how many wait for a connection through it
 }
 
 // relay is one of the hosts the link's address names.
@@ -203,7 +205,9 @@ func (d *Dialer) renew(c *client) {
 
 // end ends c, whoever waits for a connection through it, and every one there is.
 func (c *client) end() {
+	c.mu.Lock()
 	c.ends()
+	c.mu.Unlock()
 	c.Close()
 }
 
@@ -224,41 +228,39 @@ func (d *Dialer) Close() {
 // client that something came through before, and nothing came through it for
 // anybody else meanwhile, another takes its place and says anew who this is,
 // once. One that is replaced while it is waited for, as by a change of the
-// network, was no try. A client that nobody answers is over, so that nothing
-// goes on once nobody asks.
+// network, was no try. A client that nobody ever answered is over once the last
+// who waits for it is gone, so that nothing goes on once nobody asks.
 func (d *Dialer) Dial(ctx context.Context) (net.Conn, error) {
 	for {
 		c := d.current()
 		if c == nil {
 			return nil, net.ErrClosed
 		}
-		began, wasHeard := time.Now(), c.heard.Load() != nil
-		conn, err := d.through(ctx, c)
+		began, wasHeard := c.enters()
+		conn, err := d.through(ctx, c, wasHeard)
+		left := c.leaves(began, ctx.Err() != nil)
 		if err == nil {
 			return conn, nil
 		}
-		if ctx.Err() == nil && c.over.Err() != nil {
+		if left == silent {
+			d.renew(c)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		// Another client is in its place, or this one is known to lead there now.
+		case left == over, wasHeard && left == silent, !wasHeard && left == answered:
 			continue
 		}
-		if !wasHeard {
-			d.renew(c)
-			return nil, cmp.Or(ctx.Err(), err)
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if at := c.heard.Load(); at.After(began) {
-			return nil, err
-		}
-		d.renew(c)
+		return nil, err
 	}
 }
 
 // through opens a connection through c. A client that nothing came through yet
 // says first who it is, and the relay is looked for beside it: where that says
 // at once that nobody is there, nothing else is waited for.
-func (d *Dialer) through(ctx context.Context, c *client) (net.Conn, error) {
-	within, isKnown := announcedWithin, c.heard.Load() != nil
+func (d *Dialer) through(ctx context.Context, c *client, isKnown bool) (net.Conn, error) {
+	within := announcedWithin
 	if isKnown {
 		within = standingWithin
 	}
@@ -282,8 +284,12 @@ func (d *Dialer) through(ctx context.Context, c *client) (net.Conn, error) {
 	}
 	conn, err := d.opens(ctx, c, isKnown)
 	if err == nil {
-		c.hears()
-		return &hearing{Conn: conn, through: c}, nil
+		if c.hears() {
+			return &hearing{Conn: conn, through: c}, nil
+		}
+		// It came as the client was given up.
+		conn.Close()
+		err = net.ErrClosed
 	}
 	if ctx.Err() == nil && isKnown {
 		// It was not waited for in vain: somebody said no.
@@ -307,9 +313,58 @@ func (d *Dialer) opens(ctx context.Context, c *client, isKnown bool) (net.Conn, 
 	return c.DialTCPPort(ctx, uint16(d.link.Port))
 }
 
-func (c *client) hears() {
-	now := time.Now()
-	c.heard.Store(&now)
+// enters is when somebody began to wait for a connection through c, and whether
+// anything had come through it by then.
+func (c *client) enters() (began time.Time, wasHeard bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wait++
+	return time.Now(), !c.heard.IsZero()
+}
+
+// hears notes that something came through c, and is false where c is over.
+func (c *client) hears() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.over.Err() != nil {
+		return false
+	}
+	c.heard = time.Now()
+	return true
+}
+
+// left is how somebody who waited leaves a client.
+type left int
+
+const (
+	// answered is one that something came through since they began, or before,
+	// where they gave up by themselves, which says nothing of it.
+	answered left = iota
+	// awaited is one that nothing ever came through, and that others wait for.
+	awaited
+	// silent is one that nothing came through since they began. It is over.
+	silent
+	// over is one that was over already.
+	over
+)
+
+// leaves is how c is left by who began to wait then, and ends it where it is
+// silent. That is one step: whoever comes through meanwhile either keeps it or
+// is told that it is over.
+func (c *client) leaves(began time.Time, gaveUp bool) left {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wait--
+	switch {
+	case c.over.Err() != nil:
+		return over
+	case c.heard.After(began) || gaveUp && !c.heard.IsZero():
+		return answered
+	case c.heard.IsZero() && c.wait > 0:
+		return awaited
+	}
+	c.ends()
+	return silent
 }
 
 // hearing is a connection that says when something came through it.
