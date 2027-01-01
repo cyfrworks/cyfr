@@ -34,6 +34,7 @@ pub mod proof;
 pub mod realm;
 pub mod refusals;
 pub mod release;
+pub mod routes;
 pub mod saving;
 pub mod signin;
 pub mod sync;
@@ -43,6 +44,7 @@ pub mod testkit;
 pub mod transport;
 pub mod update;
 pub mod way;
+pub mod whose;
 mod wire;
 
 pub use prima;

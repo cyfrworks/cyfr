@@ -394,7 +394,7 @@ async fn the_numbers_of_decisions_go_on_from_the_last_there_was() {
         folder,
         &parts,
         2,
-        &["sanctum_decision_places", "sanctum_names"],
+        &["sanctum_decision_places", "sanctum_names", "sanctum_ways"],
     )
     .await;
     by_hand(
@@ -420,7 +420,7 @@ async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
     let folder = Folder::new();
     let folder = folder.0.as_path();
     let parts = Parts::default();
-    was(folder, &parts, 3, &["sanctum_names"]).await;
+    was(folder, &parts, 3, &["sanctum_names", "sanctum_ways"]).await;
     by_hand(
         folder,
         "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,

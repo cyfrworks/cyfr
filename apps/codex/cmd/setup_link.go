@@ -128,9 +128,9 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		return errors.Join(fmt.Errorf("No link was made: %w", minted), started)
 	}
 	setupMinted = token
-	if running && started == nil && head.Link() {
+	if running && head.Link() {
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		fmt.Fprintln(out, setupInApp(l, err, "administer this CYFR")+"\n\nOr, in a browser:")
+		fmt.Fprint(out, beforeBrowser(setupInApp(l, err, "administer this CYFR")))
 	}
 	link, _ := setupLink(address)
 	if address == words.Private && machine.remote() {

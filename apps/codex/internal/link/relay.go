@@ -17,8 +17,8 @@ import (
 // certificate is for, with a port after it where it serves on another than 443,
 // and @ and its address where that is in a network of their own. The CYFR app
 // goes to a relay that a link gives by its name alone at public addresses and
-// no others, since a link is anybody's text. With it set the service runs on that relay alone, and tailcat.dev and
-// Tailscale's relays are asked for nothing.
+// no others, since a link is anybody's text. With it set the service runs on that
+// relay alone, and tailcat.dev and Tailscale's relays are asked for nothing.
 const RelayVar = "CYFR_LINK_RELAY"
 
 // RelayRule is what RelayVar takes, as a refusal of anything else says it.
@@ -38,7 +38,7 @@ type OwnRelay struct {
 	At netip.Addr
 }
 
-// ParseRelay reads RelayVar's text, one the CYFR app goes to.
+// ParseRelay reads RelayVar's text, one the CYFR app goes to (MayLead).
 func ParseRelay(text string) (OwnRelay, bool) {
 	name, address, isAt := strings.Cut(text, "@")
 	r := OwnRelay{Host: name, Port: 443}
@@ -51,7 +51,7 @@ func ParseRelay(text string) (OwnRelay, bool) {
 	}
 	if isAt {
 		at, err := netip.ParseAddr(address)
-		if err != nil || at.String() != address || at.Is4In6() || at.Zone() != "" || !at.IsGlobalUnicast() {
+		if err != nil || at.String() != address || at.Is4In6() || !MayLead(at) {
 			return OwnRelay{}, false
 		}
 		r.At = at
@@ -82,10 +82,10 @@ func (r OwnRelay) Name() string {
 	return net.JoinHostPort(r.Host, strconv.Itoa(r.Port))
 }
 
-// region is the relay region that r is: one relay, which a link names whole, so
+// Region is the relay region that r is: one relay, which a link names whole, so
 // that whoever has the link asks nobody for it. Its certificate is checked
 // against its name as any other's.
-func (r OwnRelay) region() *tailcfg.DERPRegion {
+func (r OwnRelay) Region() *tailcfg.DERPRegion {
 	node := &tailcfg.DERPNode{Name: "900a", RegionID: ownRegion, HostName: r.Host}
 	if r.Port != 443 {
 		node.DERPPort = r.Port

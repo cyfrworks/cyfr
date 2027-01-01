@@ -95,6 +95,8 @@ pub enum AdmissionEntry {
     Setup,
     /// A one-use invitation's code, beside such a signature.
     Invite,
+    /// Nothing: whoever asks is shown which home this is.
+    HomeProof,
     /// A one-use ticket a device was issued over its channel.
     DeviceUnlock,
     /// A device's certificate and proof, or a first device's hello.
@@ -116,11 +118,12 @@ pub enum AdmissionEntry {
 }
 
 impl AdmissionEntry {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::ShellAssets,
         Self::SignIn,
         Self::Setup,
         Self::Invite,
+        Self::HomeProof,
         Self::DeviceUnlock,
         Self::DeviceChannel,
         Self::OAuthCallback,
@@ -138,6 +141,7 @@ impl AdmissionEntry {
             Self::SignIn => "SignIn",
             Self::Setup => "Setup",
             Self::Invite => "Invite",
+            Self::HomeProof => "HomeProof",
             Self::DeviceUnlock => "DeviceUnlock",
             Self::DeviceChannel => "DeviceChannel",
             Self::OAuthCallback => "OAuthCallback",
@@ -163,7 +167,11 @@ impl AdmissionEntry {
             | Self::WebhookSignature
             | Self::ChatSignature
             | Self::LinkAdmit => Some(OriginRule::Machine),
-            Self::ShellAssets | Self::ChannelPairing | Self::Health | Self::Telemetry => None,
+            Self::ShellAssets
+            | Self::HomeProof
+            | Self::ChannelPairing
+            | Self::Health
+            | Self::Telemetry => None,
         }
     }
 }

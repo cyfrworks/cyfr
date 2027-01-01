@@ -41,6 +41,16 @@ pub(super) mod door {
             });
         table
             .operation::<
+                ::sanctum::ops::DoorExpect,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.expect(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::sanctum::ops::DoorList,
             >({
                 let owner = owner.clone();
@@ -74,6 +84,7 @@ pub(super) mod door {
         held.operation::<::sanctum::ops::DoorAllow>().await;
         held.operation::<::sanctum::ops::DoorDemote>().await;
         held.operation::<::sanctum::ops::DoorDeny>().await;
+        held.operation::<::sanctum::ops::DoorExpect>().await;
         held.operation::<::sanctum::ops::DoorList>().await;
         held.operation::<::sanctum::ops::DoorPromote>().await;
     }

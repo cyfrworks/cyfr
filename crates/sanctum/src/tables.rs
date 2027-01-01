@@ -12,9 +12,11 @@ use arca::{
     Value,
 };
 use prima::chat::Platform;
+use prima::device::wire::Ways;
 use prima::digest::Digest;
 use prima::identity::directory::Name;
-use prima::link::PeerKey;
+use prima::identity::grammar::Home;
+use prima::link::{PeerKey, PlainLink};
 use prima::op::CameTo;
 use prima::placement::Placement;
 use prima::teller::{Envelope, Held};
@@ -67,6 +69,7 @@ arca::domain! {
         sanctum_decision_places: Security,
         sanctum_settings: Security,
         sanctum_setup: Security,
+        sanctum_ways: Security,
         sanctum_link_peers: Security,
         sanctum_names: Security,
         sanctum_cursors: Home,
@@ -206,21 +209,21 @@ arca::statements! { SanctumTables;
     ADD_SHARE_USE = insert sanctum_share_uses (share_id, person_id, day, athanor_id, uses);
     SET_SHARE_USE = update sanctum_share_uses set "uses = :uses" where "share_id = :share_id AND person_id = :person_id AND day = :day";
 
-    CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on FROM sanctum_cards WHERE card_id = :card_id";
-    CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
-    CARDS_LATE = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on FROM sanctum_cards WHERE state = 'open' AND deadline <= :now ORDER BY deadline LIMIT :most";
+    CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, answered_on FROM sanctum_cards WHERE card_id = :card_id";
+    CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
+    CARDS_LATE = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, answered_on FROM sanctum_cards WHERE state = 'open' AND deadline <= :now ORDER BY deadline LIMIT :most";
     FIRST_END = query "SELECT deadline FROM sanctum_cards WHERE state = 'open' AND deadline IS NOT NULL ORDER BY deadline LIMIT 1";
-    CARDS_WAITING_FOR = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on FROM sanctum_cards WHERE entry = :entry AND state IN ('open', 'left') ORDER BY seq";
-    CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
-    CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
-    CARD_EVENTS_AFTER = query "SELECT e.seq, e.athanor_id, e.card_id, e.revision, e.state, e.verdict, e.deadline FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.athanor_id = :athanor_id AND e.seq > :seq AND (c.asked_of IS NULL OR c.asked_of = :through) ORDER BY e.seq LIMIT 500";
+    CARDS_WAITING_FOR = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, answered_on FROM sanctum_cards WHERE entry = :entry AND state IN ('open', 'left') ORDER BY seq";
+    CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
+    CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
+    CARD_EVENTS_AFTER = query "SELECT e.seq, e.athanor_id, e.card_id, e.revision, e.state, e.verdict, e.deadline FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.athanor_id = :athanor_id AND e.seq > :seq AND (c.asked_of IS NULL OR c.asked_of = :through) AND (c.kept_from IS NULL OR c.kept_from IS NOT :through) ORDER BY e.seq LIMIT 500";
     LAST_CARD_SEQ = query "SELECT coalesce(max(last), 0) AS seq FROM sanctum_card_places";
     LAST_CARD_TOLD = query "SELECT coalesce(max(e.seq), :last) AS seq FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.seq > :last AND c.asked_of = :through";
     CARD_EVENTS_AT = query "SELECT count(*) AS count FROM sanctum_card_events WHERE seq = :seq";
     ADD_CARD_SEQ = insert sanctum_card_places (id, last);
     SET_CARD_SEQ = update sanctum_card_places set "last = :last" where "id = 1";
     ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
-    ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on);
+    ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, answered_on);
     SET_CARD = update sanctum_cards set "tool = :tool, entry = :entry, shown = :shown, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq, answered_on = :answered_on" where "card_id = :card_id";
 
     ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
@@ -260,13 +263,14 @@ arca::statements! { SanctumTables;
     // One that an earlier restore put out is of this one's snapshot, too.
     UNREAD_DEVICES = update sanctum_devices set "unread = 1" where "put_out = 1";
     READ_DEVICES = update sanctum_devices set "unread = 0" where "person_id = :person_id AND unread = 1";
-    SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "1";
-    // An installation that no device came through, one of somebody the home
-    // lets in no more, and one that stood by a device it does not let in.
+    // One whose device its person removed before is out with that, and stays so.
+    SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "device_kid IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted')";
+    // An installation that no device came through, and one of somebody the home
+    // lets in no more.
     DROP_STALE_LINK_PEERS = delete sanctum_link_peers
-        where "device_kid IS NULL OR person_id NOT IN (SELECT person_id FROM sanctum_people WHERE state = 'admitted') OR (state = 'standing' AND device_kid NOT IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted'))";
+        where "device_kid IS NULL OR person_id NOT IN (SELECT person_id FROM sanctum_people WHERE state = 'admitted')";
     DROP_LINK_PEERS_OF = delete sanctum_link_peers where "person_id = :person_id";
-    DROP_LINK_PEERS_BY = delete sanctum_link_peers where "device_kid = :device_kid";
+    DROP_LINK_PEERS_BY = delete sanctum_link_peers where "device_kid = :device_kid AND tunnel_key IS NOT :tunnel_key";
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
 
@@ -288,6 +292,10 @@ arca::statements! { SanctumTables;
     ADD_SETUP = insert sanctum_setup (id, token_hash, spent_at, at);
     SET_SETUP = update sanctum_setup set "token_hash = :token_hash, spent_at = :spent_at, at = :at" where "id = 1";
 
+    WAYS = query "SELECT addresses, link, at FROM sanctum_ways WHERE id = 1";
+    ADD_WAYS = insert sanctum_ways (id, addresses, link, at);
+    SET_WAYS = update sanctum_ways set "addresses = :addresses, link = :link, at = :at" where "id = 1";
+    DROP_WAYS = delete sanctum_ways where "id = 1";
     LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
     ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, at);
     SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
@@ -573,7 +581,7 @@ const fn card_kind_word(kind: CardKind) -> &'static str {
         CardKind::Line => "line",
         CardKind::Ask => "ask",
         CardKind::Fresh => "fresh_confirmation",
-        CardKind::RestoreChecklist => "restore_checklist",
+        CardKind::News => "news",
     }
 }
 
@@ -582,7 +590,7 @@ fn card_kind_of(text: &str) -> Result<CardKind, ()> {
         "line" => Ok(CardKind::Line),
         "ask" => Ok(CardKind::Ask),
         "fresh_confirmation" => Ok(CardKind::Fresh),
-        "restore_checklist" => Ok(CardKind::RestoreChecklist),
+        "news" => Ok(CardKind::News),
         _ => Err(()),
     }
 }
@@ -968,6 +976,7 @@ impl Record for CardRow {
             deadline: read.maybe_number("deadline")?,
             seq: read.number("seq")?,
             asked_of: read.maybe_parsed("asked_of", |it| Through::parse(it).ok_or(()))?,
+            kept_from: read.maybe_parsed("kept_from", |it| Through::parse(it).ok_or(()))?,
             answered_on: read.maybe_parsed("answered_on", |it| serde_json::from_str(it))?,
         })
     }
@@ -1000,6 +1009,7 @@ fn card(row: &CardRow) -> Binds {
         ("deadline", maybe(row.deadline, number)),
         ("seq", number(row.seq)),
         ("asked_of", maybe(row.asked_of, text)),
+        ("kept_from", maybe(row.kept_from, text)),
         (
             "answered_on",
             maybe(row.answered_on.as_ref().map(kept_as), text),
@@ -1324,6 +1334,28 @@ impl Record for SetupRow {
             spent_at: read.maybe_number("spent_at")?,
             at: read.number("at")?,
         })
+    }
+}
+
+/// What the one row of the ways says.
+struct WaysRow(Ways);
+
+impl Record for WaysRow {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        let read = Read {
+            row,
+            table: "sanctum_ways",
+        };
+        let addresses = |text: &str| {
+            let all: Vec<String> = serde_json::from_str(text).map_err(drop)?;
+            let all = all.iter().map(|it| Home::parse(it).ok_or(()));
+            all.collect::<Result<Vec<_>, ()>>()
+        };
+        Ok(Self(Ways {
+            at: read.number("at")?,
+            addresses: read.parsed("addresses", addresses)?,
+            link: read.maybe_parsed("link", PlainLink::parse)?,
+        }))
     }
 }
 
@@ -1939,6 +1971,12 @@ impl Rows<'_, '_> {
         Ok(open.map_or(0, |open| open.0))
     }
 
+    /// How the home is reached, as its devices were last told.
+    pub(crate) fn ways(&self) -> Kept<Option<Ways>> {
+        let row: Option<WaysRow> = self.one(WAYS, Binds(Vec::new()))?;
+        Ok(row.map(|row| row.0))
+    }
+
     /// How the home is set up. None until anyone set anything.
     pub(crate) fn settings(&self) -> Kept<Option<SettingsRow>> {
         self.one(SETTINGS, Binds(Vec::new()))
@@ -2332,9 +2370,13 @@ impl RowsMut<'_, '_> {
         self.run(READ_DEVICES, Binds(vec![("person_id", text(person))]))
     }
 
-    /// Lists no installation by the device `kid` any more.
-    pub(crate) fn drop_link_peers_by(&self, kid: &Digest) -> Kept<()> {
-        self.takes(DROP_LINK_PEERS_BY, Binds(vec![("device_kid", text(kid))]))
+    /// Lists no installation by the device `kid` any more, but for `but`.
+    pub(crate) fn drop_link_peers_by(&self, kid: &Digest, but: Option<&PeerKey>) -> Kept<()> {
+        let binds = Binds(vec![
+            ("device_kid", text(kid)),
+            ("tunnel_key", maybe(but, text)),
+        ]);
+        self.takes(DROP_LINK_PEERS_BY, binds)
     }
 
     /// Drops every invitation of `by`'s that nobody has used.
@@ -2491,6 +2533,31 @@ impl RowsMut<'_, '_> {
             return self.run(SET_LINK_PEER, link_peer(row));
         }
         self.run(ADD_LINK_PEER, link_peer(row))
+    }
+
+    /// Keeps `told` as what the home's devices are told of how it is reached.
+    pub(crate) fn put_ways(&self, told: &Ways) -> Kept<()> {
+        let addresses: Vec<_> = told.addresses.iter().map(Home::as_str).collect();
+        let addresses = serde_json::to_string(&addresses).map_err(|_| StoreError::Internal)?;
+        let mut binds = vec![
+            ("addresses", text(addresses)),
+            (
+                "link",
+                maybe(told.link.as_ref(), |link| text(link.as_str())),
+            ),
+            ("at", number(told.at)),
+        ];
+        if self.ways()?.is_some() {
+            return self.run(SET_WAYS, Binds(binds));
+        }
+        binds.push(("id", number(1)));
+        self.run(ADD_WAYS, Binds(binds))
+    }
+
+    /// Forgets what the home's devices were told: whatever they are told next is
+    /// news to them.
+    pub(crate) fn drop_ways(&self) -> Kept<()> {
+        self.takes(DROP_WAYS, Binds(Vec::new()))
     }
 
     /// Keeps `row` as how the home is set up.
@@ -2763,9 +2830,8 @@ impl RowsMut<'_, '_> {
             DROP_ANSWERS,
             DROP_CODES,
             DROP_INVITATIONS,
-            // While the devices are as they were: an installation is a way
-            // back only for a device that was let in until now.
             DROP_STALE_LINK_PEERS,
+            // While the devices are as they were.
             SUSPEND_LINK_PEERS,
             END_EVERY_SESSION,
         ] {

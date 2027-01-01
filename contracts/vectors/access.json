@@ -1,5 +1,5 @@
 {
-  "about": "The access head, its derivation, its canonical bytes and digest, the compose selections, the name grammars and the words a person reads, on a server whose private address is the row's `private` (the first name of the private name's vectors). apps/codex/internal/access is held to every row.",
+  "about": "The access head, its derivation, its canonical bytes and digest, the compose selections, the name grammars and the words a person reads, on a server whose address on its own computer is the row's `private`. apps/codex/internal/access is held to every row.",
   "derive": [
     {
       "name": "none, default port",
@@ -1461,12 +1461,12 @@
         "port": 4000,
         "profiles": []
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://cyfr.localhost:4000",
       "who": "only this computer",
       "sentences": [
         "The CYFR app, by a private link: off.",
         "A browser on other devices: off.",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: none"
       ]
     },
@@ -1477,12 +1477,12 @@
         "port": 8080,
         "profiles": []
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:8080",
+      "private": "http://cyfr.localhost:8080",
       "who": "only this computer",
       "sentences": [
         "The CYFR app, by a private link: off.",
         "A browser on other devices: off.",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:8080",
+        "Address on this computer: http://cyfr.localhost:8080",
         "Ports opened on this machine: none"
       ]
     },
@@ -1497,12 +1497,12 @@
           "tailnet"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://cyfr.localhost:4000",
       "who": "your devices on Tailscale, and people you share this machine with",
       "sentences": [
         "The CYFR app, by a private link: off.",
         "A browser, at https://cyfr.tail1a2b3c.ts.net: on. Your devices on Tailscale, and people you share this machine with there, can open the page. Only people who are let in can sign in.",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: none"
       ]
     },
@@ -1517,12 +1517,12 @@
           "domain"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://cyfr.localhost:4000",
       "who": "anyone on the internet, who still has to sign in",
       "sentences": [
         "The CYFR app, by a private link: off.",
         "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only people who are let in can sign in.",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://cyfr.localhost:4000",
         "Certificate email: ops@example.com",
         "Ports opened on this machine: 80 and 443"
       ]
@@ -1537,12 +1537,12 @@
           "domain"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://cyfr.localhost:4000",
       "who": "anyone on the internet, who still has to sign in",
       "sentences": [
         "The CYFR app, by a private link: off.",
         "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only people who are let in can sign in.",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: 80 and 443"
       ]
     },
@@ -1555,12 +1555,12 @@
         "publish": "127.0.0.1:4001",
         "profiles": []
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://cyfr.localhost:4000",
       "who": "whoever your own proxy lets through, who still has to sign in",
       "sentences": [
         "The CYFR app, by a private link: off.",
         "A browser, at https://cyfr.example.com: on. Whoever your own proxy lets through can open the page. Only people who are let in can sign in.",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: none",
         "Your proxy sends CYFR's requests to: http://127.0.0.1:4001"
       ]
@@ -1574,12 +1574,12 @@
           "link"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://cyfr.localhost:4000",
       "who": "this computer, and the CYFR app of people who are let in",
       "sentences": [
         "The CYFR app, by a private link: on. Only people who are let in get through.",
         "A browser on other devices: off.",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: none"
       ]
     },
@@ -1594,12 +1594,12 @@
           "link"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://cyfr.localhost:4000",
       "who": "anyone on the internet, who still has to sign in",
       "sentences": [
         "The CYFR app, by a private link: on. Only people who are let in get through.",
         "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only people who are let in can sign in.",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: 80 and 443"
       ]
     }
@@ -1610,8 +1610,7 @@
       "env": {
         "CYFR_BROWSER": "none",
         "CYFR_HOST": "localhost",
-        "CYFR_PORT": "4000",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PORT": "4000"
       },
       "head": {
         "browser": "none",
@@ -1623,8 +1622,7 @@
     {
       "name": "none, defaults",
       "env": {
-        "CYFR_BROWSER": "none",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_BROWSER": "none"
       },
       "head": {
         "browser": "none",
@@ -1635,9 +1633,7 @@
     },
     {
       "name": "the kind unset",
-      "env": {
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
-      },
+      "env": {},
       "refusal": {
         "class": "setup_required",
         "code": "access_missing",
@@ -1648,8 +1644,7 @@
     {
       "name": "the kind blank",
       "env": {
-        "CYFR_BROWSER": "  ",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_BROWSER": "  "
       },
       "refusal": {
         "class": "setup_required",
@@ -1661,8 +1656,7 @@
     {
       "name": "an unknown kind",
       "env": {
-        "CYFR_BROWSER": "lan",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_BROWSER": "lan"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1676,8 +1670,7 @@
     {
       "name": "the kind is read as written",
       "env": {
-        "CYFR_BROWSER": "Local",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_BROWSER": "Local"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1692,8 +1685,7 @@
       "name": "none with a host",
       "env": {
         "CYFR_BROWSER": "none",
-        "CYFR_HOST": "cyfr.example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_HOST": "cyfr.example.com"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1709,8 +1701,7 @@
       "name": "none with a public URL",
       "env": {
         "CYFR_BROWSER": "none",
-        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1726,8 +1717,7 @@
       "name": "none with an email",
       "env": {
         "CYFR_BROWSER": "none",
-        "CADDY_ACME_EMAIL": "ops@example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CADDY_ACME_EMAIL": "ops@example.com"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1744,8 +1734,7 @@
       "name": "none with a node id",
       "env": {
         "CYFR_BROWSER": "none",
-        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1764,8 +1753,7 @@
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
       },
       "head": {
         "browser": "tailnet",
@@ -1785,8 +1773,7 @@
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
         "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "head": {
         "browser": "tailnet",
@@ -1804,8 +1791,7 @@
       "env": {
         "CYFR_BROWSER": "tailnet",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1820,8 +1806,7 @@
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1837,8 +1822,7 @@
       "env": {
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1853,8 +1837,7 @@
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "n/bad",
-        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1870,8 +1853,7 @@
       "env": {
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1889,8 +1871,7 @@
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_PUBLIC_URL": "http://cyfr.tail1a2b3c.ts.net",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "http://cyfr.tail1a2b3c.ts.net"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1909,8 +1890,7 @@
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net/",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net/"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1930,8 +1910,7 @@
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
         "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CADDY_ACME_EMAIL": "ops@example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CADDY_ACME_EMAIL": "ops@example.com"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1950,8 +1929,7 @@
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CADDY_ACME_EMAIL": "ops@example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CADDY_ACME_EMAIL": "ops@example.com"
       },
       "head": {
         "acme_email": "ops@example.com",
@@ -1967,8 +1945,7 @@
     {
       "name": "domain without a host",
       "env": {
-        "CYFR_BROWSER": "domain",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_BROWSER": "domain"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -1984,8 +1961,7 @@
       "env": {
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "localhost",
-        "CYFR_PUBLIC_URL": "https://localhost",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://localhost"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2002,8 +1978,7 @@
       "env": {
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "192.0.2.10",
-        "CYFR_PUBLIC_URL": "https://192.0.2.10",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://192.0.2.10"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2020,8 +1995,7 @@
       "env": {
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2038,8 +2012,7 @@
       "env": {
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "cyfr.example.com",
-        "CYFR_PUBLIC_URL": "https://other.example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://other.example.com"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2058,8 +2031,7 @@
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2076,8 +2048,7 @@
       "name": "a port with a sign",
       "env": {
         "CYFR_BROWSER": "none",
-        "CYFR_PORT": "+4000",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PORT": "+4000"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2093,8 +2064,7 @@
       "name": "port 0",
       "env": {
         "CYFR_BROWSER": "none",
-        "CYFR_PORT": "0",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PORT": "0"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2113,8 +2083,7 @@
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
         "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.234.3/33",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.234.3/33"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2133,8 +2102,7 @@
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
         "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_TRUSTED_PROXY_HOPS": "2",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "2"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2150,8 +2118,7 @@
       "name": "precedence: the host before the node id and the URL",
       "env": {
         "CYFR_BROWSER": "tailnet",
-        "CYFR_HOST": "bad",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_HOST": "bad"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2168,8 +2135,7 @@
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "n/bad",
-        "CYFR_PUBLIC_URL": "http://x",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "http://x"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2186,8 +2152,7 @@
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "http://x",
-        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2205,8 +2170,7 @@
       "env": {
         "CYFR_BROWSER": "none",
         "CYFR_HOST": "x.example.com",
-        "CYFR_PUBLIC_URL": "https://x.example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://x.example.com"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2223,8 +2187,7 @@
       "env": {
         "CYFR_BROWSER": "none",
         "CADDY_ACME_EMAIL": "ops@example.com",
-        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2245,8 +2208,7 @@
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
         "CYFR_PORT": "4000",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "head": {
         "browser": "proxy",
@@ -2265,8 +2227,7 @@
         "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443",
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
         "CYFR_PORT": "4000",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "head": {
         "browser": "proxy",
@@ -2284,8 +2245,7 @@
         "CYFR_HOST": "cyfr.example.com:443",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com:443",
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2303,8 +2263,7 @@
       "env": {
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "cyfr.example.com:8443",
-        "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2323,8 +2282,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.230.1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.230.1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2343,8 +2301,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "[::1]:4002",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2362,8 +2319,7 @@
         "CYFR_BROWSER": "proxy",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "head": {
         "browser": "proxy",
@@ -2381,8 +2337,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "127.0.0.2:4000",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "head": {
         "browser": "proxy",
@@ -2399,8 +2354,7 @@
         "CYFR_BROWSER": "proxy",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
       },
       "refusal": {
         "class": "setup_required",
@@ -2416,8 +2370,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "0.0.0.0:4002",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2436,8 +2389,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "127.0.0.1",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2456,8 +2408,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "localhost:4002",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2476,8 +2427,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "[127.0.0.1]:4002",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2496,8 +2446,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4000",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2518,8 +2467,7 @@
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
         "CYFR_PORT": "4000",
         "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_PUBLIC_URL": "https://localhost",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://localhost"
       },
       "refusal": {
         "code": "access_domain_host_invalid",
@@ -2535,8 +2483,7 @@
       "name": "proxy without a host",
       "env": {
         "CYFR_BROWSER": "proxy",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2554,8 +2501,7 @@
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2575,8 +2521,7 @@
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
         "CADDY_ACME_EMAIL": "ops@example.com",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2595,8 +2540,7 @@
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2613,8 +2557,7 @@
       "name": "none with a publication",
       "env": {
         "CYFR_BROWSER": "none",
-        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2634,8 +2577,7 @@
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
         "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2655,8 +2597,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_TRUSTED_PROXY_HOPS": "17",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "17"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2674,8 +2615,7 @@
         "CYFR_BROWSER": "proxy",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_PROXY_PUBLISH": "0.0.0.0:4002",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PROXY_PUBLISH": "0.0.0.0:4002"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2692,8 +2632,7 @@
       "env": {
         "CYFR_BROWSER": "none",
         "CADDY_ACME_EMAIL": "ops@example.com",
-        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2712,8 +2651,7 @@
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PORT": "4000",
-        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com"
       },
       "head": {
         "browser": "domain",
@@ -2731,8 +2669,7 @@
         "CYFR_BROWSER": "domain",
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PORT": "4001",
-        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com"
       },
       "head": {
         "browser": "domain",
@@ -2751,8 +2688,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CADDY_ACME_EMAIL": "ops@example.com",
-        "CYFR_LINK": "on",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_LINK": "on"
       },
       "head": {
         "acme_email": "ops@example.com",
@@ -2772,8 +2708,7 @@
         "CYFR_BROWSER": "none",
         "CYFR_HOST": "localhost",
         "CYFR_PORT": "4000",
-        "CYFR_LINK": "yes",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_LINK": "yes"
       },
       "refusal": {
         "class": "invalid_argument",
@@ -2791,8 +2726,7 @@
         "CYFR_BROWSER": "none",
         "CYFR_HOST": "localhost",
         "CYFR_PORT": "4000",
-        "CYFR_LINK": "on",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_LINK": "on"
       },
       "head": {
         "browser": "none",
@@ -2804,29 +2738,13 @@
       }
     },
     {
-      "name": "an ordinary machine's .env without the link key",
-      "env": {
-        "CYFR_BROWSER": "none",
-        "CYFR_HOST": "localhost",
-        "CYFR_PORT": "4000",
-        "CYFR_LINK": "on"
-      },
-      "refusal": {
-        "code": "access_link_missing",
-        "class": "setup_required",
-        "payload": {},
-        "sentence": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr up` writes it with the tunnel key it mints when it sets a new CYFR up; a CYFR installed by an earlier build is not carried across."
-      }
-    },
-    {
       "name": "an ordinary machine's .env, proxy with no browser address",
       "env": {
         "CYFR_BROWSER": "proxy",
         "CYFR_HOST": "localhost",
         "CYFR_PORT": "4000",
         "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_TRUSTED_PROXY_HOPS": "1",
-        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
       },
       "refusal": {
         "code": "access_domain_host_invalid",
@@ -2959,36 +2877,6 @@
               "address": "x-address"
             },
             "sentence": "CYFR is already reached that way, at x-address. Nothing was changed."
-          }
-        }
-      ]
-    },
-    {
-      "code": "access_link_missing",
-      "class": "setup_required",
-      "variants": [
-        {
-          "fixed": {},
-          "slots": [],
-          "template": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr up` writes it with the tunnel key it mints when it sets a new CYFR up; a CYFR installed by an earlier build is not carried across.",
-          "example": {
-            "payload": {},
-            "sentence": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr up` writes it with the tunnel key it mints when it sets a new CYFR up; a CYFR installed by an earlier build is not carried across."
-          }
-        }
-      ]
-    },
-    {
-      "code": "access_link_invalid",
-      "class": "invalid_argument",
-      "variants": [
-        {
-          "fixed": {},
-          "slots": [],
-          "template": "CYFR_LINK_PUBLIC in .env is not a tunnel public key: it is 64 lowercase hexadecimal digits, as `cyfr up` writes it. Nothing started.",
-          "example": {
-            "payload": {},
-            "sentence": "CYFR_LINK_PUBLIC in .env is not a tunnel public key: it is 64 lowercase hexadecimal digits, as `cyfr up` writes it. Nothing started."
           }
         }
       ]

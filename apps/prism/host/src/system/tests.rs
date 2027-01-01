@@ -22,6 +22,7 @@ fn home(name: &str) -> Home {
 fn place(name: &str) -> Place {
     Place {
         home: home(name),
+        at: home(name),
         epoch: 1,
         face: HomeFace {
             name: name.to_owned(),
@@ -163,6 +164,7 @@ impl Desk {
                 Act::Copy { .. } => "copy".to_owned(),
                 Act::Visit { .. } => "visit".to_owned(),
                 Act::SignOut { .. } => "sign out".to_owned(),
+                Act::Remove { device, .. } => format!("remove {device}"),
                 Act::Answered { yes, .. } => format!("answered {yes}"),
                 Act::Closed { .. } => "unanswered".to_owned(),
                 Act::Anew { .. } => continue,
@@ -530,14 +532,13 @@ fn a_prompt_that_fails_shows_the_card_anew_and_says_why() {
 #[test]
 fn where_to_sign_instead_is_where_the_home_is_reached() {
     let says = |home: &str| {
-        let home = Home::parse(home).unwrap();
-        unattended(PresenceError::Unavailable, &home)
+        unattended(PresenceError::Unavailable, home)
             .refusal()
             .message
             .clone()
     };
     assert!(says("https://alice.example").contains("in your browser"));
-    let linked = says("http://h-abcdefghijkl2345.localhost:4000");
+    let linked = says("http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000");
     assert!(linked.contains("another device") && !linked.contains("browser"));
 }
 
@@ -716,7 +717,7 @@ fn a_card_is_signed_for_the_home_that_asks_alone() {
 #[test]
 fn a_card_that_offers_no_answer_here_is_not_asked() {
     let mut desk = Desk::new();
-    let unanswerable = |nth| card_of(nth, json!({"kind": "restore_checklist", "verdicts": []}));
+    let unanswerable = |nth| card_of(nth, json!({"kind": "news", "verdicts": []}));
     assert!(desk.card("alice", unanswerable(1)).is_empty());
     assert_eq!(desk.surface.waiting(&home("alice")), 0);
     // Nor any longer, once it offers none.
@@ -928,6 +929,7 @@ fn a_document_registers_once_and_without_a_token() {
             account: None,
             adds: false,
             adding: None,
+            offered: None,
         },
         0,
     );
@@ -1016,6 +1018,7 @@ fn a_surface_that_cannot_be_made_is_given_up() {
             account: None,
             adds: false,
             adding: None,
+            offered: None,
         };
         let (form, _) = surface.queue_page(None, form, 0);
         let (mut now, mut made) = (0, 0);
@@ -1515,6 +1518,7 @@ fn nothing_opens_over_what_is_presented() {
         account: None,
         adds: false,
         adding: None,
+        offered: None,
     };
     let fact = || {
         vec![Fact {
@@ -1582,6 +1586,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         account: None,
         adds: false,
         adding: None,
+        offered: None,
     });
     let show = |home: &str| json!({"page": "homes", "act": {"show": {"home": home}}});
     assert!(
@@ -1789,6 +1794,7 @@ fn a_request_that_is_given_up_takes_its_page_away() {
             account: None,
             adds: false,
             adding: None,
+            offered: None,
         },
         now,
     );

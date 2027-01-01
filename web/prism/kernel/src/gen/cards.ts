@@ -8,5 +8,5 @@ export const kinds = {
   line: ["allow_always", "allow_once", "deny"],
   ask: ["allow_always", "allow_once", "deny"],
   fresh_confirmation: ["cancel", "sign"],
-  restore_checklist: ["dismiss"],
+  news: ["dismiss"],
 } as const;

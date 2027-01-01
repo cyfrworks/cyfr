@@ -191,7 +191,7 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		if !ok {
 			return Config{}, errors.New(RelayVar + " is not " + RelayRule)
 		}
-		c.Own = relay.region()
+		c.Own = relay.Region()
 	}
 	return c, nil
 }
@@ -200,20 +200,20 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 // keys the endpoint answers yes for and proxies its one tunnel port to the
 // endpoint's tunnel listener, naming each request's peer.
 type Service struct {
-	cfg    Config
-	logf   logger.Logf
-	clock  clock
-	srv    *tailcat.Server
-	ln     net.Listener
-	http   *http.Server
-	region tailcfg.DERPRegionID
-	link   string
-	gate   gate
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	failed chan error
-	nudge  chan struct{}
+	cfg     Config
+	logf    logger.Logf
+	clock   clock
+	srv     *tailcat.Server
+	ln      net.Listener
+	http    *http.Server
+	region  tailcfg.DERPRegionID
+	address tailcat.Addr
+	gate    gate
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	failed  chan error
+	nudge   chan struct{}
 
 	mu      sync.Mutex
 	ctl     *control // nil while the channel is down
@@ -323,14 +323,10 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 			return nil, failed(fmt.Errorf("choose the relay region: %w", err))
 		}
 	}
-	if err := ci.Expand(ctx, tailcat.ExpandForServer, relays); err != nil {
+	reg, err := regionOf(ctx, ci, relays)
+	if err != nil {
 		s.cancel()
-		return nil, failed(fmt.Errorf("choose the relay region: %w", err))
-	}
-	reg := ci.Region[0]
-	if !carries(reg) {
-		s.cancel()
-		return nil, failed(errors.New("choose the relay region: it has no relay"))
+		return nil, failed(err)
 	}
 	s.region = reg.RegionID
 	if cfg.RegionFile != "" && kept == 0 {
@@ -353,7 +349,7 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 		return nil, failed(fmt.Errorf("serve the tunnel port: %w", err))
 	}
 	s.ln = &peerListener{Listener: ln, s: s}
-	s.link = Link{Port: int(cfg.Port), Tailcat: s.srv.TailcatAddr()}.String()
+	s.address = s.srv.TailcatAddr()
 	s.http = &http.Server{
 		Handler:           s.proxy(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -388,9 +384,10 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 // one this start chose and kept.
 func (s *Service) Region() tailcfg.DERPRegionID { return s.region }
 
-// Link is the server's link, with no role. It carries the pre-shared key,
-// so it goes to the endpoint alone and never to a log.
-func (s *Service) Link() string { return s.link }
+// Address is where the tunnel is. It carries the pre-shared key, so it goes
+// to the endpoint alone, which writes the server's link of it, and never to a
+// log.
+func (s *Service) Address() tailcat.Addr { return s.address }
 
 // Failed answers once if the service stops serving its tunnel port by
 // itself.
@@ -599,13 +596,12 @@ func (s *Service) keepControl() {
 	}
 }
 
-// openControl opens the control channel to the endpoint and sends the
-// link first.
+// openControl opens the control channel to the endpoint and says first where
+// the tunnel is.
 func (s *Service) openControl() (*control, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, writeWithin)
 	defer cancel()
-	target := "ws" + strings.TrimPrefix(Public(s.cfg.Key.Public().Raw32()).Address(int(s.cfg.Port)), "http") + ControlPath
-	ws, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{
+	ws, resp, err := websocket.Dial(ctx, "ws://"+ControlHost+ControlPath, &websocket.DialOptions{
 		HTTPClient:   &http.Client{Transport: socketTransport(s.dialHome)},
 		HTTPHeader:   http.Header{SecretHeader: {s.cfg.Secret}},
 		Subprotocols: []string{ControlProtocol},
@@ -626,9 +622,9 @@ func (s *Service) openControl() (*control, error) {
 		return nil, errors.New("the endpoint does not say how many connections it takes")
 	}
 	c := &control{s: s, ws: ws, most: most, waiting: map[key.NodePublic]chan bool{}, done: make(chan struct{})}
-	if err := c.send(ctx, linkMessage{Type: "link", Text: s.link}); err != nil {
+	if err := c.send(ctx, linkMessage{Type: "link", Port: int(s.cfg.Port), Address: string(s.address)}); err != nil {
 		ws.CloseNow()
-		return nil, errors.New("the link could not be sent")
+		return nil, errors.New("the tunnel's address could not be sent")
 	}
 	return c, nil
 }
