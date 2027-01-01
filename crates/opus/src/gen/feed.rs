@@ -60,6 +60,7 @@ pub mod feed {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "name",
                 kind: "feed",
@@ -148,6 +149,7 @@ pub mod feed {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "name",
                 kind: "feed",
@@ -228,6 +230,7 @@ pub mod feed {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: None,
             labels: &[("after", "After")],
             whether: &[],
@@ -301,6 +304,7 @@ pub mod feed {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "name",
                 kind: "feed",
@@ -388,6 +392,7 @@ pub mod feed {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "name",
                 kind: "feed",
@@ -505,6 +510,7 @@ pub mod feed {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "name",
                 kind: "feed",

@@ -108,8 +108,8 @@ const CARD_TYPE: &str = "prima::CardId";
 const BY_ARGUMENTS: [&str; 2] = ["channel.update", "vault.update"];
 
 /// What a person types into a program's terminal, as their password at its
-/// maker's: it may be a secret, and is written down nowhere. It is this one, and
-/// no kind of operation (SECURITY.md §1.3).
+/// maker's: it may be a secret, and that they typed is written down nowhere. It
+/// is this one, and no kind of operation (SECURITY.md §1.3).
 const TYPED: &str = "program.input";
 
 /// Names of types that the generated Rust or TypeScript has of its own.
@@ -140,7 +140,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 42] = [
+const OF_OPERATIONS: [Rule<Operation>; 46] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -383,6 +383,38 @@ const OF_OPERATIONS: [Rule<Operation>; 42] = [
             })
         },
     ),
+    // Nothing is kept that says which call one was: no key is held to what was
+    // asked under it, and no signature to what was signed for.
+    (
+        "x-unsealed is of what its person alone sends: it needs caller: person, and the external \
+         plane alone",
+        |family, op| {
+            takes_unsealed(family, op) && (op.caller != "person" || op.planes != ["external"])
+        },
+    ),
+    (
+        "nothing tells one call with an x-unsealed argument from another: it is neither keyed nor \
+         signed for",
+        |family, op| takes_unsealed(family, op) && (op.is_keyed() || op.fresh.is_some()),
+    ),
+    (
+        "what may be a secret is labelled or the resource: either is shown to a person",
+        |family, op| {
+            let labels = op.words.labels.keys().map(String::as_str);
+            let mut shown = labels.chain(op.resource.iter().map(|(arg, _)| arg.as_str()));
+            shown.any(|name| {
+                let field = op.args.field(name);
+                field.is_some_and(|field| holds_unsealed(family, &field.kind))
+            })
+        },
+    ),
+    (
+        "x-unsealed is of an argument: an answer has none",
+        |family, op| {
+            let mut answers = op.answers.iter();
+            answers.any(|(_, kind)| holds_unsealed(family, kind))
+        },
+    ),
     (
         "its arguments are a type of Prima's: they are its own",
         |_, op| op.args.rust.is_some(),
@@ -400,7 +432,7 @@ const OF_OPERATIONS: [Rule<Operation>; 42] = [
     ),
 ];
 
-const OF_STREAMS: [Rule<Stream>; 10] = [
+const OF_STREAMS: [Rule<Stream>; 11] = [
     ("kernel_only needs the external plane", |_, stream| {
         stream.kernel_only && !is_external(&stream.planes)
     }),
@@ -430,6 +462,13 @@ const OF_STREAMS: [Rule<Stream>; 10] = [
     ("a stream holds a sealed secret", |family, stream| {
         holds_secret(family, &stream.sent()) || stream_takes_secret(family, stream)
     }),
+    (
+        "x-unsealed is of an operation's argument: a stream has none",
+        |family, stream| {
+            let subject = Type::Object(stream.subject.clone());
+            holds_unsealed(family, &stream.sent()) || holds_unsealed(family, &subject)
+        },
+    ),
     ("only a journal keeps items to replay", |_, stream| {
         stream.kind != "journal" && stream.replay_items > 0
     }),
@@ -569,6 +608,11 @@ fn names_resource(op: &Operation) -> bool {
 
 fn takes_secret(family: &Family, op: &Operation) -> bool {
     holds_secret(family, &Type::Object(op.args.clone()))
+}
+
+/// Whether a call of `op` may bring a secret that nobody sealed.
+pub fn takes_unsealed(family: &Family, op: &Operation) -> bool {
+    holds_unsealed(family, &Type::Object(op.args.clone()))
 }
 
 fn stream_takes_secret(family: &Family, stream: &Stream) -> bool {
@@ -932,6 +976,17 @@ fn holds_secret(family: &Family, kind: &Type) -> bool {
     )
 }
 
+/// Whether `kind`, or anything a value of it holds, may be a secret that
+/// nobody sealed.
+fn holds_unsealed(family: &Family, kind: &Type) -> bool {
+    holds(
+        family,
+        "",
+        kind,
+        &|_, kind| matches!(kind, Type::Text { unsealed, .. } | Type::Document { unsealed, .. } if *unsealed),
+    )
+}
+
 /// Whether `found` is so of `kind` or of anything a value of it can hold:
 /// through every reference, member, item and case. There is no other way for
 /// a type to hold one, since the schema has no `anyOf` and no `allOf`. Each is
@@ -979,6 +1034,7 @@ fn of_type(kind: &Type) -> Vec<&'static str> {
             max,
             rust,
             examples,
+            ..
         } => {
             let within = |text: &String| (*min..=*max).contains(&(text.chars().count() as u64));
             let is_one = |text: &String| {

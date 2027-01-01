@@ -104,6 +104,7 @@ pub mod decision {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: None,
             labels: &[],
             whether: &[],

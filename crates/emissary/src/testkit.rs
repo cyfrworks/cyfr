@@ -59,6 +59,7 @@ impl ScriptedRoster {
             replay: Replay::Keyed,
             reduces_authority: Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: None,
             labels: &[],
             as_written: &[],

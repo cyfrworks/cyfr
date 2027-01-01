@@ -352,6 +352,7 @@
         "minLength": { "$ref": "#/$defs/Least" },
         "maxLength": { "$ref": "#/$defs/Most" },
         "x-rust": { "$ref": "#/$defs/RustText" },
+        "x-unsealed": { "$ref": "#/$defs/Unsealed" },
         "examples": { "type": "array", "minItems": 1, "items": { "type": "string" } }
       },
       "dependentRequired": { "x-rust": ["examples"] }
@@ -552,11 +553,16 @@
         "maxItems": { "$ref": "#/$defs/Most" }
       }
     },
+    "Unsealed": {
+      "description": "What may be a secret and comes as it is, as what a person types at a sign-in: nobody sealed it. Of a call that has an argument with such a part nothing is written down that says what it brought: no digest, which a short secret can be guessed from, and no size.",
+      "const": true
+    },
     "Document": {
       "type": "object",
       "additionalProperties": false,
       "required": ["x-document"],
       "properties": {
+        "x-unsealed": { "$ref": "#/$defs/Unsealed" },
         "x-document": {
           "description": "Any one JSON object, whose members its reader knows.",
           "type": "object",

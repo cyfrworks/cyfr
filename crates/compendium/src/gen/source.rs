@@ -74,6 +74,7 @@ pub mod source {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
                 kind: "entry",

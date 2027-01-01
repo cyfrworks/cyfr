@@ -68,6 +68,7 @@ pub mod door {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "account",
                 kind: "account",
@@ -142,6 +143,7 @@ pub mod door {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "account",
                 kind: "account",
@@ -221,6 +223,7 @@ pub mod door {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "account",
                 kind: "account",
@@ -295,6 +298,7 @@ pub mod door {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "account",
                 kind: "account",
@@ -397,6 +401,7 @@ pub mod door {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: None,
             labels: &[],
             whether: &[],
@@ -463,6 +468,7 @@ pub mod door {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "account",
                 kind: "account",

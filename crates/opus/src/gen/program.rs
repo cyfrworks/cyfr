@@ -107,6 +107,7 @@ pub mod program {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -187,6 +188,7 @@ pub mod program {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -260,6 +262,7 @@ pub mod program {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -337,6 +340,7 @@ pub mod program {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -412,6 +416,7 @@ pub mod program {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -481,6 +486,7 @@ pub mod program {
             replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: true,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -560,6 +566,7 @@ pub mod program {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -693,6 +700,7 @@ pub mod program {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -764,6 +772,7 @@ pub mod program {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: None,
             labels: &[],
             whether: &[],
@@ -840,6 +849,7 @@ pub mod program {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -913,6 +923,7 @@ pub mod program {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -990,6 +1001,7 @@ pub mod program {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -1105,6 +1117,7 @@ pub mod program {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",
@@ -1240,6 +1253,7 @@ pub mod program {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
                 kind: "program",

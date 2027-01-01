@@ -53,6 +53,7 @@ pub mod shared_thread {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
                 kind: "shared_thread",
@@ -141,6 +142,7 @@ pub mod shared_thread {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: None,
             labels: &[("people", "People"), ("title", "Title")],
             whether: &[],
@@ -217,6 +219,7 @@ pub mod shared_thread {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: None,
             labels: &[],
             whether: &[],
@@ -286,6 +289,7 @@ pub mod shared_thread {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: None,
             labels: &[],
             whether: &[],
@@ -348,6 +352,7 @@ pub mod shared_thread {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "person",
                 kind: "person",
@@ -427,6 +432,7 @@ pub mod shared_thread {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
                 kind: "shared_thread",
@@ -498,6 +504,7 @@ pub mod shared_thread {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
                 kind: "shared_thread",
@@ -590,6 +597,7 @@ pub mod shared_thread {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
                 kind: "shared_thread",

@@ -59,6 +59,7 @@ pub mod canvas {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "node",
                 kind: "node",
@@ -160,6 +161,7 @@ pub mod canvas {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
                 kind: "thread",
@@ -264,6 +266,7 @@ pub mod canvas {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "blob",
                 kind: "asset",
@@ -430,6 +433,7 @@ pub mod canvas {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
                 kind: "thread",
@@ -506,6 +510,7 @@ pub mod canvas {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: None,
             labels: &[("now", "Where"), ("screen", "Screen"), ("thread", "Thread")],
             whether: &[],

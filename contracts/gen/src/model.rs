@@ -103,6 +103,8 @@ pub enum Type {
         max: u64,
         rust: Option<String>,
         examples: Vec<String>,
+        /// Whether it may be a secret that nobody sealed.
+        unsealed: bool,
     },
     Enum(Vec<String>),
     Integer {
@@ -119,6 +121,7 @@ pub enum Type {
     },
     Document {
         max_bytes: u64,
+        unsealed: bool,
     },
     /// One case of several, each a name and what it holds.
     OneOf(Vec<(String, Type)>),
@@ -459,6 +462,7 @@ impl Type {
         if let Some(document) = value.get("x-document") {
             return Self::Document {
                 max_bytes: document["maxBytes"].as_u64().unwrap_or(0),
+                unsealed: flag(value, "x-unsealed", false),
             };
         }
         if let Some(cases) = value["oneOf"].as_array() {
@@ -491,6 +495,7 @@ impl Type {
                 max: value["maxLength"].as_u64().unwrap_or(0),
                 rust: value["x-rust"].as_str().map(str::to_owned),
                 examples: texts(&value["examples"]),
+                unsealed: flag(value, "x-unsealed", false),
             },
             other => unreachable!("the schema has no type {other:?}"),
         }

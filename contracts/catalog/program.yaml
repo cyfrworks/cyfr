@@ -825,7 +825,7 @@ $defs:
       - type: object
         additionalProperties: false
         required: [base64]
-        properties: { base64: { type: string, minLength: 4, maxLength: 87384 } }
+        properties: { base64: { type: string, minLength: 4, maxLength: 87384, x-unsealed: true } }
       - type: object
         additionalProperties: false
         required: [size]

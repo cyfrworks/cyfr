@@ -51,6 +51,7 @@ pub mod note {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: None,
             labels: &[("body", "Note")],
             whether: &[],
@@ -135,6 +136,7 @@ pub mod note {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: None,
             labels: &[("before", "Before")],
             whether: &[],
@@ -201,6 +203,7 @@ pub mod note {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "note",
                 kind: "note",

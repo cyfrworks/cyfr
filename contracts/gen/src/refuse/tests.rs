@@ -197,6 +197,12 @@ const UNRECORDED: &str =
     "recorded: false is for a read, and for program.input alone of what does something";
 const TYPED_TWICE: &str =
     "program.input would be typed twice if it were asked again: it needs replay: never";
+const ITS_PERSONS: &str = "x-unsealed is of what its person alone sends: it needs caller: person, \
+     and the external plane alone";
+const NOT_TOLD_APART: &str = "nothing tells one call with an x-unsealed argument from another: it \
+     is neither keyed nor signed for";
+const SHOWN_AS_IT_IS: &str =
+    "what may be a secret is labelled or the resource: either is shown to a person";
 const SHOWN: &str = "a sealed secret is labelled or the resource: either is shown to a person";
 
 /// The one shape of a destination, as the schema has it.
@@ -206,6 +212,21 @@ fn destination() -> Value {
 
 fn sealed() -> Value {
     json!({ "type": "object", "additionalProperties": false, "x-sealed": true })
+}
+
+/// What may be a secret and comes as it is.
+fn unsealed() -> Value {
+    json!({ "type": "string", "maxLength": 80, "x-unsealed": true })
+}
+
+/// The operation with `title` so, which nobody is shown, and which is held to
+/// no key.
+fn typing(title_is: Value) -> Vec<Change> {
+    vec![
+        title(title_is),
+        op("words/labels", json!({})),
+        op("replay", json!("never")),
+    ]
 }
 
 fn athanor() -> Value {
@@ -540,6 +561,49 @@ fn of_operations() -> Vec<Planted> {
             "done_unless names a boolean that its answer always has",
         ),
         (
+            "what may be a secret, of a chat's",
+            [typing(unsealed()), vec![any()]].concat(),
+            ITS_PERSONS,
+        ),
+        (
+            "what may be a secret, of a turn's",
+            [typing(unsealed()), on_turns("scoped"), vec![asked()]].concat(),
+            ITS_PERSONS,
+        ),
+        (
+            "what may be a secret, in a member of a list, under a key",
+            [
+                typing(member(&list(&unsealed()))),
+                vec![op("replay", json!("keyed"))],
+            ]
+            .concat(),
+            NOT_TOLD_APART,
+        ),
+        (
+            "what may be a secret, in one case of a document, that is signed for",
+            [
+                typing(case(
+                    &json!({ "x-document": { "maxBytes": 64 }, "x-unsealed": true }),
+                )),
+                vec![op("fresh", fresh.clone())],
+            ]
+            .concat(),
+            NOT_TOLD_APART,
+        ),
+        (
+            "what may be a secret, on a card",
+            vec![title(unsealed()), op("replay", json!("never"))],
+            SHOWN_AS_IT_IS,
+        ),
+        (
+            "what may be a secret, in an answer",
+            vec![op(
+                "answers/renamed/properties",
+                json!({ "was": unsealed() }),
+            )],
+            "x-unsealed is of an argument: an answer has none",
+        ),
+        (
             "an unrecorded write",
             vec![op("recorded", json!(false)), op("replay", json!("never"))],
             UNRECORDED,
@@ -821,6 +885,11 @@ fn of_streams() -> Vec<Planted> {
                 stream("planes", json!(["turn"])),
             ],
             "kernel_only needs the external plane",
+        ),
+        (
+            "what may be a secret, in a subject",
+            vec![stream(place, unsealed())],
+            "x-unsealed is of an operation's argument: a stream has none",
         ),
         (
             "nobody's thread",

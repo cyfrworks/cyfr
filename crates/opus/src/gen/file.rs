@@ -55,6 +55,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "offer",
                 kind: "offer",
@@ -126,6 +127,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "offer",
                 kind: "offer",
@@ -222,6 +224,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "path",
                 kind: "file",
@@ -331,6 +334,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: None,
             labels: &[("after", "After"), ("folder", "Folder"), ("whole", "All of it")],
             whether: &[],
@@ -416,6 +420,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "path",
                 kind: "file",
@@ -487,6 +492,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "path",
                 kind: "file",
@@ -577,6 +583,7 @@ pub mod file {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: None,
             labels: &[("files", "Files"), ("thread", "In"), ("to", "To")],
             whether: &[],
@@ -670,6 +677,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: None,
             labels: &[("before", "Before"), ("thread", "In")],
             whether: &[],
@@ -758,6 +766,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "path",
                 kind: "file",
@@ -827,6 +836,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "offer",
                 kind: "offer",
@@ -943,6 +953,7 @@ pub mod file {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
+            unsealed: false,
             resource: Some(::prima::op::Resource {
                 arg: "path",
                 kind: "file",

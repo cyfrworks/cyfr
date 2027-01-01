@@ -205,7 +205,7 @@ fn past(family: &Family, name: &str, kind: &Type, value: &Value) -> Option<Strin
             let case = value.as_object()?.keys().next()?;
             past(family, case, kind, held)
         }
-        Type::Document { max_bytes } => {
+        Type::Document { max_bytes, .. } => {
             unless(value.is_object() && is_within(value.to_string().len(), 0, *max_bytes))
         }
         Type::Enum(_) | Type::Boolean => None,

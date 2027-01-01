@@ -40,6 +40,7 @@ const fn of_a_canvas(name: &'static str, effect: Effect, replay: Replay) -> OpDe
         replay,
         reduces_authority: Reduces::No,
         recorded: true,
+        unsealed: false,
         resource: None,
         labels: &[],
         as_written: &[],
