@@ -611,7 +611,7 @@ async function run(keep, pictures) {
   await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works" } });
   await arms("works");
   await picture("works");
-  await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
+  await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.now() + 7 * 86_400_000 } } } } });
   await arms("done");
   await picture("invited");
   const { page: removed } = pages.find(({ page }) => page.done?.op === "pairing.remove");

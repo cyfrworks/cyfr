@@ -540,7 +540,7 @@ test("a CYFR that waits for a computer's new key says so, and one that is silent
 });
 
 test("what is typed of a CYFR stays while the page becomes another one, until that CYFR is in the list", () => {
-  const { shows, says, form } = surfaced();
+  const { shows, says, form, button } = surfaced();
   const { page } = vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> };
   const [first, second, third] = page.homes;
   let before = "";
@@ -549,8 +549,12 @@ test("what is typed of a CYFR stays while the page becomes another one, until th
     return (before = shows({ t: "page", page: { page: "homes", homes, ...(adding ? { adding } : {}) } }, null));
   };
   const address = () => form().querySelectorAll("input")[0] as unknown as FakeElement & { value: string };
+  const types = (words: string) => {
+    address().value = words;
+    address().dispatch("input");
+  };
   lists([first, second]);
-  address().value = "carol.example/invite#K7";
+  types("carol.example/invite#K7");
   const token = lists([first, { ...second, state: "lost" }]);
   says({ t: "say", token, refusal });
   assert.equal(address().value, "carol.example/invite#K7");
@@ -565,13 +569,29 @@ test("what is typed of a CYFR stays while the page becomes another one, until th
   // What came of it is said, and the link is there to be mended.
   lists([first, second], { ...going, note: { unreached: {} } });
   assert.deepEqual([address().value, address().disabled], ["carol.example/invite#K7", false]);
-  // Its person lets go of it, and has the list again with what they typed.
-  lists([first, second]);
-  assert.equal(address().value, "carol.example/invite#K7");
+  // Its person mends it, and it is in the list: nothing of it is typed there any more.
+  types("carol.example/invite#K8");
+  lists([first, second], going);
   lists([first, second, third]);
   assert.equal(address().value, "");
+  // Who lets go of one that is gone to lets go of its link, while it is gone to and once it came to nothing.
+  for (const [note, key] of [[undefined, "Cancel"], [{ unreached: {} }, "Your CYFRs"]] as const) {
+    types("dora.example");
+    lists([first, second, third], { ...going, ...(note ? { note } : {}) });
+    assert.equal(address().value, "dora.example");
+    button(key).click();
+    lists([first, second, third]);
+    assert.equal(address().value, "", key);
+  }
+  // The host did not take that: the page stands, and so does the link.
+  types("dora.example");
+  const tried = lists([first, second, third], { ...going, note: { unreached: {} } });
+  button("Your CYFRs").click();
+  says({ t: "say", token: tried, refusal });
+  lists([first, second, third], { ...going, note: { unreached: {} } });
+  assert.equal(address().value, "dora.example");
   // And nothing of it is there for the next who opens the list.
-  address().value = "dave.example";
+  types("dave.example");
   says({ t: "close", token: before, why: "answered" });
   lists([first, second, third]);
   assert.equal(address().value, "");
@@ -1319,5 +1339,147 @@ test("whatever a host says in any exchange of the vectors is shown, and nothing 
         assert.equal(form().open || card.open, stands, `${why}: ${JSON.stringify(tell).slice(0, 80)}`);
       }
     }
+  }
+});
+
+/** The list of a person's CYFRs, which the host tells anew (`refreshes`) as the cards that wait at the first are more. */
+function listing() {
+  const made = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
+  let token = made.shows({ t: "page", page }, null);
+  let waiting = 2;
+  const refreshes = () => {
+    made.says({ t: "close", token, why: "replaced" });
+    waiting++;
+    token = made.shows({ t: "page", page: { ...page, homes: page.homes.map((row, nth) => (nth === 0 ? { ...row, waiting } : row)) } }, null);
+  };
+  const link = () => made.form().querySelectorAll("input")[0] as FakeElement;
+  const types = (words: string) => {
+    link().focus();
+    link().value = words;
+    link().dispatch("input");
+    made.looks();
+  };
+  const presses = async (label: string) => {
+    made.button(label).click();
+    await settle();
+  };
+  return { ...made, link, types, refreshes, presses, now: () => token };
+}
+
+test("the list that is told anew goes on with the link its person is at: what stands in the field, the keyboard, and that it goes unsaid", () => {
+  const { document, link, types, refreshes, looks, says, form, answered, now } = listing();
+  types("https://mine.example");
+  link().setSelectionRange(8, 12);
+  const before = link();
+  refreshes();
+  assert.ok(link() !== before);
+  assert.deepEqual([link().value, document.activeElement === link(), link().selectionStart, link().selectionEnd], ["https://mine.example", true, 8, 12]);
+  // The host is told for this page too that something is typed in it, and whoever closes the window is asked once more.
+  looks();
+  assert.deepEqual(answered.at(-1), { t: "typed", token: now(), is: true });
+  says({ t: "leaves", token: now() });
+  assert.match(form().textContent, /Close this window again to throw away what you typed\./);
+  // What they took out of it stays out, however often it is told.
+  types("");
+  refreshes();
+  refreshes();
+  assert.equal(link().value, "");
+  // Who is not at the field is not put there.
+  link().blur();
+  refreshes();
+  assert.ok(document.activeElement !== link());
+  // Nor is whoever comes from a page whose field has the keyboard by itself.
+  const other = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
+  const token = other.shows({ t: "page", page: { ...page, adds: true } }, null);
+  assert.equal(other.document.activeElement?.tagName, "input");
+  other.says({ t: "close", token, why: "replaced" });
+  other.shows({ t: "page", page }, null);
+  assert.equal(other.document.activeElement?.tagName, "dialog");
+});
+
+test("the page that adds a CYFR goes on with its link as the list does, whoever put it there, and who leaves it takes their own along", async () => {
+  const made = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
+  let [token, waiting] = ["", 2];
+  /** The host tells the page anew, as the cards that wait at the first CYFR are more. */
+  const tells = (more: Json) => {
+    if (token) made.says({ t: "close", token, why: "replaced" });
+    waiting++;
+    token = made.shows({ t: "page", page: { ...page, ...more, homes: page.homes.map((row, nth) => (nth === 0 ? { ...row, waiting } : row)) } }, null);
+    made.looks();
+  };
+  const link = () => made.form().querySelectorAll("input")[0] as FakeElement;
+  const types = (words: string) => {
+    link().value = words;
+    link().dispatch("input");
+    link().setSelectionRange(1, 3);
+    made.looks();
+  };
+  const stands = () => [link().value, made.document.activeElement === link(), link().selectionStart, link().selectionEnd, made.answered.at(-1)];
+  const typed = () => ({ t: "typed", token, is: true });
+  tells({ adds: true });
+  types("https://mine.example");
+  tells({ adds: true });
+  assert.deepEqual(stands(), ["https://mine.example", true, 1, 3, typed()]);
+  // It came to nothing, and is there to be mended, which goes unsaid with the page as before.
+  const failed = { adding: { home: "https://mine.example", name: "mine.example", note: { unreached: {} } } };
+  tells(failed);
+  types("https://mind.example");
+  tells(failed);
+  assert.deepEqual(stands(), ["https://mind.example", true, 1, 3, typed()]);
+  // Another puts a link there: it is that one, until its person takes it out.
+  const offered = "https://given.example/invite#K7";
+  tells({ offered });
+  assert.deepEqual([link().value, made.answered.some((it) => it.token === token)], [offered, false]);
+  tells({ offered });
+  assert.equal(link().value, offered);
+  types("");
+  tells({ offered });
+  assert.equal(link().value, "");
+  // Who goes back to their CYFRs takes along what they typed, and not what somebody else put there.
+  for (const [words, stays] of [[undefined, ""], ["https://mine.example", "https://mine.example"]] as const) {
+    made.says({ t: "close", token, why: "answered" });
+    token = "";
+    tells({ offered });
+    if (words) types(words);
+    made.button("Your CYFRs").click();
+    await settle();
+    tells({});
+    assert.equal(link().getAttribute("aria-label"), "Add a CYFR");
+    assert.equal(link().value, stays);
+  }
+});
+
+test("whoever calls off a new name for a CYFR, or keeps it, has the link they were at, and what they type from then on stays too", async () => {
+  for (const [asks, keeps] of [["Rename", "Cancel"], ["Remove", "Keep"]] as const) {
+    const { link, types, refreshes, presses, looks, answered } = listing();
+    types("https://mine.example");
+    await presses(asks);
+    await presses(keeps);
+    assert.deepEqual([link().getAttribute("aria-label"), link().value], ["Add a CYFR", "https://mine.example"]);
+    looks();
+    assert.equal(answered.at(-1)?.is, true);
+    types("https://new.example");
+    refreshes();
+    assert.equal(link().value, "https://new.example");
+    // The list came anew while they were asked.
+    await presses(asks);
+    refreshes();
+    await presses(keeps);
+    assert.equal(link().value, "https://new.example");
+  }
+});
+
+test("from a page that is looked at first, Tab goes to the first of what can be pressed, and backwards to the last", () => {
+  for (const [shiftKey, at] of [[false, 0], [true, -1]] as const) {
+    const { form, document, wait } = listing();
+    wait(GUARD_MS);
+    assert.ok(document.activeElement === form());
+    const keys = form().all.filter((made) => ["input", "button", "summary"].includes(made.tagName) && !made.disabled);
+    const inSight = keys.filter((made) => made.tagName === "summary" || !made.parent?.parent || made.parent.parent.tagName !== "details");
+    form().dispatch("keydown", { key: "Tab", shiftKey });
+    assert.ok(document.activeElement === inSight.at(at));
   }
 });
