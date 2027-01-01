@@ -28,10 +28,11 @@ use crate::engine::either;
 use crate::ops::ThreadEvents;
 use crate::ops::thread::{
     Attached, Author, PlacedTile, PostedMessage, ThreadEvent, TurnChange, TurnChangeState,
+    Unanswered,
 };
 use crate::tables::{
     ATTACHED_AFTER, AttachmentRow, CHANGES_AFTER, CHANGES_OF, ChangeRow, EVENTS, MESSAGES_AFTER,
-    MESSAGES_OF, MessageRow, TILES_BY, TURN, TileRow, TurnRow, integer,
+    MESSAGES_OF, MessageRow, PAUSED, TILES_BY, TURN, TileRow, TurnRow, integer,
 };
 use crate::threads::{self, Threads};
 use crate::tiles::Tiles;
@@ -43,7 +44,7 @@ const PAGE: u64 = 100;
 const GAP: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("replay_gap"),
-    "More has happened here since than is sent again.",
+    "Too much has happened here since. Read the thread again.",
 );
 
 struct Events {
@@ -249,24 +250,32 @@ fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEven
     let state = match row.shown.as_str() {
         "working" => TurnChangeState::Working,
         "waiting" => TurnChangeState::Waiting,
+        PAUSED => TurnChangeState::Paused,
         "answered" => TurnChangeState::Answered,
         "stopped" => TurnChangeState::Stopped,
         "failed" => TurnChangeState::Failed,
         _ => return Err(StoreError::Corrupt { statement: "shown" }),
     };
-    let why = match state {
+    let turn: Option<TurnRow> = match state {
         TurnChangeState::Failed => {
             let id = row.turn.to_string();
-            let turn: Option<TurnRow> = rows.one(TURN, [("turn", Value::Text(&id))])?;
-            turn.and_then(|turn| unanswered::why(&turn.state.phase))
+            rows.one(TURN, [("turn", Value::Text(&id))])?
         }
         _ => None,
     };
+    let why = turn
+        .as_ref()
+        .and_then(|turn| unanswered::why(&turn.state.phase));
+    let is_installed = why == Some(Unanswered::ProgramInstalling);
+    let program = turn
+        .filter(|_| is_installed)
+        .and_then(|it| it.brain_program);
     Ok(Event {
         seq: row.seq,
         data: ThreadEvent::Turn(TurnChange {
             id: row.turn,
             member: row.member.clone(),
+            program,
             state,
             why,
         }),

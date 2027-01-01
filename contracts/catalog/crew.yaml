@@ -6,7 +6,7 @@ owner: aqua
 
 operations:
   crew.list:
-    summary: Your crew, and what each is told and may use.
+    summary: Your crew, with the instructions of each and what each may use.
     effect: read
     planes: [external, turn]
     turn_card: none
@@ -42,7 +42,7 @@ operations:
   # What a change replaces, whole: what nobody chose is left out, and stands
   # beside it as this release has it. `revision` goes back as `seen`.
   crew.inspect:
-    summary: One of your crew, or the rules they are all told, whole.
+    summary: One of your crew, or the rules they all follow, in full.
     effect: read
     planes: [external]
     caller: person
@@ -73,7 +73,7 @@ operations:
   # It replaces the whole of one. What is left out is chosen by nobody: it is as
   # this release has it, and follows the next.
   crew.set:
-    summary: Add one to your crew, or change what one of them is told and may use.
+    summary: Add someone to your crew, or change the instructions of one of them and what they may use.
     effect: write
     planes: [external]
     caller: person
@@ -134,11 +134,12 @@ operations:
     comes_to: { set: done, changed: nothing }
     words:
       title: Change your crew
-      labels: { name: Who, seen: Changed from, text: Told, tools: May use, brain: Thinks with, in_use: While in use, release: In the words of, avatar: Face, retired: Retired }
+      labels: { name: Who, seen: Changed from version, text: Instructions, tools: May use, brain: Model or program, in_use: Version in use, release: CYFR's text of revision, avatar: Avatar, retired: Retired }
 
 $defs:
   Name: { type: string, minLength: 1, maxLength: 64 }
   Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Digest: { type: string, minLength: 71, maxLength: 71 }
   Text: { type: string, maxLength: 16384 }
   Tools:
@@ -225,6 +226,14 @@ $defs:
       offered: { type: boolean }
       # There where its person chose its face.
       avatar: { $ref: "#/$defs/Avatar" }
+      # When it last answered with the model or the program it uses now. A model
+      # is the same through the same reagent, in any version of that, and a
+      # program is the same with any of its models. It is gone once somebody else
+      # may be signed in to the program: it was changed, its folder was emptied,
+      # its terminal was open, or a turn ended because nobody was signed in. The
+      # next answer brings it back. While the terminal is open there is none. It
+      # says nothing of a key in the vault.
+      answered_at: { $ref: "#/$defs/Time" }
   # One of the crew or the rules, as its person has chosen it. A text, tools
   # or a brain that is not here was chosen by nobody.
   Whole:

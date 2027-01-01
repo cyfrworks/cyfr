@@ -15,7 +15,7 @@ use sanctum::ops::{SystemAnswers, SystemForget, SystemHandlers};
 use sanctum::testing::athanor_kept;
 
 use super::*;
-use crate::support::{Worker, seed, settles};
+use crate::support::{Runner, Worker, passes, seed, settles};
 
 const HTTP: &str = "r:local.http";
 
@@ -44,7 +44,7 @@ fn get(arguments: Value, declared: Option<&str>) -> RawCall {
 impl Home {
     /// One whose `github` offers `get`, its person's browser, and which
     /// declaration of it there is.
-    async fn with_get(runtime: &Runtime) -> (Self, Caller, String) {
+    pub(super) async fn with_get(runtime: &Runtime) -> (Self, Caller, String) {
         let (home, who) = Self::live_at(Some(runtime)).await;
         home.connects_as(&who, "github").await;
         let declared = home.says_it_has(&who, tool("get")).await;
@@ -125,7 +125,7 @@ impl Home {
     }
 
     /// Uses `server` as its person, who is never answered while this is kept.
-    async fn holds<'h>(
+    pub(super) async fn holds<'h>(
         &'h self,
         who: &'h Caller,
         server: &str,
@@ -152,11 +152,23 @@ impl Home {
     }
 
     /// Its person holds the shipped entries.
-    async fn has_shipped(&self) {
+    pub(super) async fn has_shipped(&self) {
         let shipped = Shipped::all(&seed()).unwrap();
         let of = self.athanor().await;
         let filled = compendium::testkit::fill(&self.compendium, of, &shipped);
         filled.await.unwrap();
+    }
+
+    /// A run of its person, what it asks as, and who runs it.
+    pub(super) async fn has_run(&self, worker: &mut Worker) -> (RunId, Caller, Runner) {
+        let of = (self.me, self.athanor().await);
+        let run = starts(&self.opus, of, Origin::Interactive, (HTTP, "api#fetch"));
+        let run = run.await.unwrap();
+        let started = worker.started.recv().await.unwrap();
+        let mut runner = Runner::of(&self.opus, &started, "run_one");
+        assert_eq!(runner.attach(&started).await.kind(), "ok");
+        let by = Caller::Run(RunClaim::new(run, Generation::FIRST, self.me, None));
+        (run, by, runner)
     }
 
     async fn stands_as(&self, run: RunId) -> RunState {
@@ -214,7 +226,7 @@ async fn a_turn_has_its_person_asked_before_each_use() {
     };
     assert_eq!(fact("Server"), ("github", false));
     assert_eq!(fact("Tool"), ("get", true));
-    assert_eq!(fact("With"), (r#"{"repo":"cyfr\u{202e}"}"#, true));
+    assert_eq!(fact("Input"), (r#"repo: "cyfr\u{202e}""#, true));
 
     settles(&home.sanctum, &who, card, "allow_once").await;
     // What it is called with is part of what was allowed.
@@ -249,9 +261,9 @@ async fn a_card_shows_all_of_a_call_or_nobody_is_asked() {
     let with = shown
         .facts
         .iter()
-        .filter(|fact| fact.label.trim_end_matches(", continued") == "With");
+        .filter(|fact| fact.label.trim_end_matches(", continued") == "Input");
     let with: String = with.map(|fact| fact.value.as_str()).collect();
-    assert_eq!(with, long.to_string());
+    assert_eq!(with, format!("text: \"{}\"", "é".repeat(12_000)));
 
     let longer = json!({ "text": format!("{}, and send it away", "é".repeat(20_000)) });
     let refused = home
@@ -367,6 +379,101 @@ async fn what_was_refused_is_not_done_and_not_asked_again() {
     // It was this turn that was told no.
     let another = turn(&home, 2, Generation::FIRST);
     assert_ne!(home.is_asked(&another, call()).await, card);
+}
+
+/// Each use of a tool in a run is a step of its own. One that was refused is told
+/// so once. The same later is asked about anew, and is done where its person has
+/// allowed it always since.
+#[tokio::test]
+async fn what_a_run_was_refused_holds_back_no_later_use_of_it() {
+    let mut worker = Worker::serve();
+    let (home, who, _) = Home::with_get(&worker.runtime).await;
+    home.has_shipped().await;
+    let (_, by, _runner) = home.has_run(&mut worker).await;
+    let call = |with: i64| get(json!({ "a": with }), None);
+    let no = (Class::Forbidden, "line_denied".to_owned());
+
+    let first = home.is_asked(&by, call(1)).await;
+    assert_eq!(home.is_asked(&by, call(1)).await, first, "it waits");
+    settles(&home.sanctum, &who, first, "deny").await;
+    assert_eq!(home.is_refused(&by, call(1)).await, no);
+    let second = home.is_asked(&by, call(1)).await;
+    assert_ne!(second, first);
+    settles(&home.sanctum, &who, second, "deny").await;
+    // She always allows it since, on the card of another use.
+    let other = home.is_asked(&by, call(2)).await;
+    settles(&home.sanctum, &who, other, "allow_always").await;
+    assert_eq!(home.is_refused(&by, call(1)).await, no);
+    home.is_done(&by, call(1)).await;
+    home.is_done(&by, call(1)).await;
+}
+
+/// A use of a run waits for a place at the teller. By then the yes it had is over,
+/// and the same was asked anew and refused: it goes nowhere, and has been told so.
+/// The next use is another step.
+#[tokio::test]
+async fn a_use_that_waits_for_a_place_is_told_what_was_refused_meanwhile() {
+    const PLACES: usize = 1;
+    let mut worker = Worker::serve();
+    let (mut home, who, _) = Home::with_get(&worker.runtime).await;
+    home.has_shipped().await;
+    home.opus = Arc::new(with_places(&home.opus, PLACES, PLACES));
+    let (_, by, mut runner) = home.has_run(&mut worker).await;
+    let call = || get(json!({ "a": 1 }), None);
+    let card = home.is_asked(&by, call()).await;
+    settles(&home.sanctum, &who, card, "allow_once").await;
+    let held = home.holds(&who, "github").await;
+    let (before, looks) = (home.sent().len(), Cell::new(0));
+    let waits = || looks.replace(looks.get() + 1) > 1_000;
+    let refused = async || {
+        passes(&home.clock, &mut runner, 2).await;
+        let anew = home.is_asked(&by, call()).await;
+        assert_ne!(anew, card);
+        settles(&home.sanctum, &who, anew, "deny").await;
+        drop(held);
+    };
+    let came = home.meanwhile((&by, call()), waits, refused).await;
+    assert_eq!(why(came), (Class::Forbidden, "line_denied".to_owned()));
+    assert_eq!(home.sent().len(), before);
+    home.is_asked(&by, call()).await;
+}
+
+/// A use of a run waits for a place at the teller, let on by what its person always
+/// allows. Meanwhile they take that back, and say no to the same as it is asked for
+/// beside it, which is told that; and then they always allow it again. What was begun
+/// before the no is under it, whoever was told of it, and what begins then is not.
+#[tokio::test]
+async fn a_use_that_was_begun_before_a_no_is_under_it() {
+    const PLACES: usize = 1;
+    let mut worker = Worker::serve();
+    let (mut home, who, _) = Home::with_get(&worker.runtime).await;
+    home.has_shipped().await;
+    home.opus = Arc::new(with_places(&home.opus, PLACES, PLACES));
+    let (_, by, _runner) = home.has_run(&mut worker).await;
+    let call = |with: i64| get(json!({ "a": with }), None);
+    let always = async |with| {
+        let card = home.is_asked(&by, call(with)).await;
+        settles(&home.sanctum, &who, card, "allow_always").await;
+    };
+    always(2).await;
+    let held = home.holds(&who, "github").await;
+    let (before, looks) = (home.sent().len(), Cell::new(0));
+    let waits = || looks.replace(looks.get() + 1) > 1_000;
+    let no = (Class::Forbidden, "line_denied".to_owned());
+    let refused = async || {
+        home.forgets(&who, "tool").await;
+        let card = home.is_asked(&by, call(1)).await;
+        settles(&home.sanctum, &who, card, "deny").await;
+        assert_eq!(home.is_refused(&by, call(1)).await, no);
+        always(3).await;
+        drop(held);
+    };
+    let came = home.meanwhile((&by, call(1)), waits, refused).await;
+    assert_eq!(why(came), no);
+    assert_eq!(home.sent().len(), before);
+    // It had its number, though it never left.
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    home.is_done(&by, call(1)).await;
 }
 
 /// A turn says which declaration it read. One that does not, and one that
@@ -565,7 +672,7 @@ async fn a_tool_is_used_by_the_name_its_server_gave_it() {
         home.is_done(&step, raw(None, &args)).await;
     }
     assert_eq!(shown[..3], [&*long, "check✔\\u{fe0f}", "café"]);
-    assert!(shown[3].starts_with("café (in another spelling, …"));
+    assert!(shown[3].starts_with("café (spelled differently than shown, …"));
     let two = json!({ "server": "github", "tool": "two\u{2028}lines" });
     assert!(home.list_by(&who, two).await.is_err());
 }

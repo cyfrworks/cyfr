@@ -40,10 +40,23 @@ export interface Options {
   crew?: string[];
   /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
   lent?: boolean;
+  /** Begins what its person's program `claude` does at each terminal that is opened, which `writes` there and may end. */
+  runs?: (at: AtTerminal) => void;
   port?: number;
   accountPort?: number;
   /** Where the account's pages are, when they are on a site of their own: whoever opens the home there answers for them, with `signPage`. */
   accounts?: string;
+}
+
+/** A terminal of a program, as the program has it. */
+export interface AtTerminal {
+  /** How large it was opened. */
+  size: { columns: number; rows: number };
+  writes(text: string | Uint8Array): void;
+  ends(reason: string): void;
+  /** Who is told of what is typed there, and of another size. */
+  typed?: (text: string) => void;
+  resized?: (size: { columns: number; rows: number }) => void;
 }
 
 /** A secret the stub's teller opened, and the binding it opened under. */
@@ -277,6 +290,32 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const threads: Json[] = options.unused ? [] : [today()];
   /** What was written among the person's files since the home began, by its path. */
   const written = new Map<string, { bytes: Buffer; revision: number }>();
+  /** The terminals that are open, or were, each with all that was written there. */
+  const terminals = new Map<string, { at: AtTerminal; wrote: Json[]; since: number; isOver: boolean }>();
+  const PROGRAM = { program: "claude", command: "cyfr-claude-code claude", way: "brain", environment: [], keys: [], folder: { kept: { megabytes: 2048 } }, revision: 1, ended: [] };
+  const NO_SESSION = { refusal: refusal("not_found", "session_not_found", "The program has no such session.", "handler") };
+  function opens(size: AtTerminal["size"]): string {
+    const session = id("run");
+    const writes = (item: Json) => {
+      const held = terminals.get(session);
+      if (!held || held.isOver) return;
+      held.isOver = "ended" in item;
+      held.wrote.push(item);
+      publish("program.output", held.wrote.length, item, session);
+    };
+    const at: AtTerminal = {
+      size,
+      // At most 32,000 bytes of it at a time.
+      writes(text) {
+        const bytes = typeof text === "string" ? Buffer.from(text) : Buffer.from(text);
+        for (let from = 0; from < bytes.length; from += 32_000) writes({ base64: bytes.subarray(from, from + 32_000).toString("base64") });
+      },
+      ends: (reason) => writes({ ended: { reason } }),
+    };
+    terminals.set(session, { at, wrote: [], since: Date.now(), isOver: false });
+    options.runs?.(at);
+    return session;
+  }
   let cardSeq = 0;
   let listsSeq = 0;
   let turn: { id: string; card?: string } | undefined;
@@ -476,7 +515,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if ((args.opened_with !== undefined) !== (args.platform === "slack") || (args.signed_with !== undefined) !== (args.platform === "whatsapp")) {
           return { refusal: refusal("invalid_argument", "channel_credentials_mismatch", "Slack is paired with a token to connect with, WhatsApp with a signing secret, and no other chat app with either.", "fresh") };
         }
-        const waits = fresh(frame, "Pair a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
+        const waits = fresh(frame, "Connect a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
           fact("Chat app", args.platform),
           fact("Bot", args.bot),
         ]);
@@ -488,7 +527,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (!lent || shareable(lent).shareable !== "now") return { refusal: refusal("invalid_argument", "credential_unbounded", "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.", "fresh") };
         const [[kind, who] = ["everyone", {}]] = Object.entries(args.audience);
         const whom = kind === "everyone" ? "this CYFR" : who;
-        const waits = fresh(frame, "Share this", "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
+        const waits = fresh(frame, "Share this", "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
         if (waits) return waits;
         return { ok: { shared: { share: id("shr") } } };
       }
@@ -686,15 +725,37 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (args.server === "taken") return { refusal: refusal("conflict", "server_exists", "You have a server called that already.", "handler") };
         return { ok: { created: { server: args.server, revision: 1 } } };
       }
+      case "program.list": {
+        if (!options.runs) break;
+        const sessions = [...terminals].filter(([, { isOver }]) => !isOver).map(([session, { since }]) => ({ session, opened_at: since, state: "open", way: "terminal" }));
+        return { ok: { programs: { programs: [{ ...PROGRAM, sessions }] } } };
+      }
+      case "program.session": {
+        const { open, close } = args.act as Record<string, Json | undefined>;
+        if (!options.runs) break;
+        if (open) return { ok: { opened: { session: opens({ columns: open.columns, rows: open.rows }), revision: 1 } } };
+        const { session } = close as { session: string };
+        const held = terminals.get(session);
+        if (!held) return NO_SESSION;
+        held.at.ends("It was closed.");
+        return { ok: { closed: { session } } };
+      }
+      case "program.input": {
+        const { base64, size } = args.input as { base64?: string; size?: { columns: number; rows: number } };
+        if (!options.runs) break;
+        const held = terminals.get(args.session);
+        if (!held || held.isOver) return NO_SESSION;
+        if (base64 !== undefined) held.at.typed?.(Buffer.from(base64, "base64").toString());
+        if (size) held.at.resized?.(size);
+        return { ok: { taken: {} } };
+      }
       case "athanor.get": {
         const { athanor } = reads(op, args) as Json;
         return { ok: { athanor: { ...athanor, administrator: !options.guest, ...(options.guest && { invited_by: OTHER_PERSON }) } } };
       }
-      default: {
-        const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
-        return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
-      }
     }
+    const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
+    return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
   }
 
   /** What is read where nothing of the person's is there yet. */
@@ -785,6 +846,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
             } else if (frame.stream === "canvas.presence") {
               deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
             }
+          } else if (frame.stream === "program.output" && terminals.has(frame.args.session)) {
+            reading.of = frame.args.session as string;
+            reading.credit = frame.credit ?? 0;
+            readings.add(reading);
+            for (const [nth, item] of (terminals.get(reading.of)?.wrote ?? []).entries()) if (frame.cursor === undefined || nth + 1 > Number(frame.cursor)) deliver(reading, nth + 1, item);
           } else if (frame.stream === "thread.changes") {
             reading.credit = frame.credit ?? 0;
             readings.add(reading);

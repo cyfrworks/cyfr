@@ -1178,7 +1178,7 @@ async fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_once_its_person_said_y
     let id = turn(&home, thread).await;
     home.carry().await;
     // Nobody is there to ask: it ends, and the card waits for its person.
-    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Waiting");
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Paused");
     assert_eq!(home.fence(me(), id).await, None);
     assert!(home.begun().is_none());
 
@@ -1283,7 +1283,7 @@ async fn a_run_a_home_was_closed_on_is_waited_for_however_long_that_was_ago() {
 async fn a_call_is_not_made_again_once_nobody_knows_whether_it_was() {
     const KEPT: u64 = sanctum::IDEMPOTENCY_RETENTION_MS;
     const UNSURE: &str =
-        "aqua: It is not known whether “Run” was done. Look before you ask for it again.";
+        "aqua: It isn't known whether “Run” was done. Check before you ask for it again.";
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Runs {
         BeforeItOpens,
@@ -1463,9 +1463,7 @@ async fn a_call_that_may_have_been_made_is_not_said_to_be_refused() {
         let is_unsure = told.contains("not known whether this happened");
         assert_eq!(is_unsure, !is_first, "{on}: {told}");
         let said = home.read(me(), thread).await;
-        let notices = said
-            .iter()
-            .filter(|(_, it)| it.contains("not known whether"));
+        let notices = said.iter().filter(|(_, it)| it.contains("known whether"));
         assert_eq!(notices.count(), usize::from(!is_first), "{on}: {said:?}");
     }
 }
@@ -1592,7 +1590,7 @@ async fn that_a_call_is_unsure_is_written_from_what_it_comes_from() {
         let thread = home.say("k1", "Do it").await;
         home.carry().await;
         let said = home.read(me(), thread).await;
-        let is_note = said[1].1.starts_with("aqua: It is not known whether");
+        let is_note = said[1].1.starts_with("aqua: It isn't known whether");
         assert!(is_note && said[2].1 == "aqua: Done.", "{said:?}");
         let written = written_from(&home, thread).await;
         let told: Vec<_> = written.iter().map(|it| it.contains(&studio)).collect();
@@ -1799,7 +1797,7 @@ async fn what_follows_a_build_nobody_watched_is_not_watched_either() {
     let turns = super::turns::turns_of(&home, thread).await;
     let follows = *turns.last().unwrap();
     assert_ne!(follows, id);
-    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Waiting");
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Paused");
     // It has ended there: one that is watched goes on, and waits.
     assert_eq!(home.fence(me(), follows).await, None);
 }

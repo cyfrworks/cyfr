@@ -8,7 +8,7 @@ operations:
   # entry.inspect reads what this writes. A write at another revision than
   # the source is at changes nothing.
   source.write:
-    summary: Write or remove a file an entry of yours is built from.
+    summary: Write or remove a source file of an entry of yours.
     effect: write
     planes: [external, turn]
     turn_card: scoped
@@ -63,7 +63,7 @@ operations:
     comes_to: { written: done, changed: nothing, asked: asked }
     words:
       title: Write this source
-      sentence: Nothing runs by this. Read the source under Entries before you let it be used.
+      sentence: This runs nothing. Read the source under Entries before you let it be used.
       labels: { entry: Entry, path: File, content: Content, remove: Remove }
 
 $defs:

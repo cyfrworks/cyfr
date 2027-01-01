@@ -12,6 +12,7 @@ mod canvas {
     mod conformance;
     mod destination;
     mod double;
+    mod orders;
     mod presence;
     mod purge;
     mod reading;

@@ -362,6 +362,11 @@ fn signs_in(
 }
 
 impl Channel {
+    /// Whether the home let this device in, by all that is known.
+    pub fn is_let_in(&self) -> bool {
+        self.client.is_some()
+    }
+
     /// `known` is what the host has of the home from before.
     pub fn new(known: Option<Known>, draw: Arc<dyn Draw>) -> Self {
         let (key, client) = known.map_or((None, None), |it| (Some(it.key), it.client));

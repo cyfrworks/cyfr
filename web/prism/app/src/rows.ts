@@ -213,7 +213,7 @@ export const named = (name: string, label: string, { all, only, one, like }: Nam
       read() {
         if (which.value !== "only") return which.value === "all" ? "all" : undefined;
         const written = (names.read() as Row[]).map(({ name }) => name);
-        if (written.length === 0) throw new Missing(`${label}: name one at least, or choose ${quoted(all)}.`);
+        if (written.length === 0) throw new Missing(`${label}: name at least one, or choose ${quoted(all)}.`);
         return written;
       },
       clear: () => (names.clear(), begins()),

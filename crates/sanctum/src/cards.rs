@@ -13,7 +13,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
+use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WallTime, WriteTx};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
@@ -26,7 +26,7 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
-use prima::words::{is_unseen, shortened};
+use prima::words::{self, is_unseen, shortened};
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
     Operation, PersonId, Reason, Refusal, ShareId, Stage, StandingId,
@@ -34,7 +34,7 @@ use prima::{
 use serde::{Deserialize, Serialize};
 
 use crate::custody::Reader;
-use crate::deck::{self, Settlement};
+use crate::deck::{self, CardSettled, Settlement};
 use crate::gate::Admission;
 use crate::live::Live;
 use crate::ops::system::Verdict;
@@ -43,17 +43,26 @@ use crate::people::{Signed, signed_by};
 use crate::rows::{CardKind, DisclosureRow, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VaultEntry;
+use crate::writes::Writes;
 use crate::{Admitted, Core};
 
 const UNSIGNED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("signature_missing"),
-    "This is confirmed with a signature, and none came.",
+    "This has to be confirmed, and it wasn't.",
+);
+/// Nobody is asked about a write that they cannot read. Whoever asks is told so as a
+/// card is to be raised, and asks again with what it would leave
+/// (`LineKind::Storage`). A write that is allowed already is made ready for no card.
+pub const WRITE_NOT_SHOWN: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("write_not_shown"),
+    "What would be written isn't shown on the card.",
 );
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
-    "Sign in to this home to confirm this.",
+    "Sign in to this CYFR to confirm this.",
 );
 
 /// What a guarded call is about to do: one for each kind of line.
@@ -86,6 +95,10 @@ pub enum LineKind {
         /// The path of the manifest's that covers it, which is what a
         /// standing answer is for.
         declared: String,
+        /// What a write would leave there, for its person to read. No card of one
+        /// is raised without it (`WRITE_NOT_SHOWN`). It is no part of what is asked: the
+        /// digest of the line is of the bytes themselves.
+        writes: Option<Writes>,
     },
     /// A file or a folder of a person's that a turn is about to have
     /// somewhere else. Each of the two places is written by it.
@@ -452,7 +465,7 @@ impl Fact {
 }
 
 /// What is said behind a text that is spelled otherwise than it is shown.
-const OTHERWISE: &str = " (in another spelling, …";
+const OTHERWISE: &str = " (spelled differently than shown, …";
 
 /// `text` as a card shows it, whoever wrote it: in the usual spelling of its
 /// letters (NFC), with what nobody would see in it spelled out, as `\u{a}` for
@@ -477,23 +490,23 @@ pub(crate) fn spelled_but(text: &str, kept: &[char]) -> String {
     format!("{shown}{OTHERWISE}{end})")
 }
 
+/// Whether somebody who reads `c` sees it. What Unicode gives no sign to is not
+/// seen, nor what it has as a space of another kind.
+pub(crate) fn has_a_sign(c: char) -> bool {
+    use GeneralCategory::{Control, Format, LineSeparator, ParagraphSeparator};
+    use GeneralCategory::{PrivateUse, SpaceSeparator, Surrogate, Unassigned};
+    match CodePointMapData::<GeneralCategory>::new().get(c) {
+        Control | Format | LineSeparator | ParagraphSeparator => false,
+        PrivateUse | Surrogate | Unassigned => false,
+        SpaceSeparator => c == ' ',
+        _ => !is_unseen(c),
+    }
+}
+
 /// `text` with what nobody would see in it spelled out, but for `kept`. Of two
 /// texts that differ, no two are spelled alike: each `\` that stands right before
 /// something that is spelled out, or that reads as if it were, is there twice.
-fn spelled_out(text: &str, kept: &[char]) -> String {
-    // What Unicode gives no sign to is not seen, nor what it has as a space of
-    // another kind.
-    let categories = CodePointMapData::<GeneralCategory>::new();
-    let has_a_sign = |c: char| {
-        use GeneralCategory::{Control, Format, LineSeparator, ParagraphSeparator};
-        use GeneralCategory::{PrivateUse, SpaceSeparator, Surrogate, Unassigned};
-        match categories.get(c) {
-            Control | Format | LineSeparator | ParagraphSeparator => false,
-            PrivateUse | Surrogate | Unassigned => false,
-            SpaceSeparator => c == ' ',
-            _ => !is_unseen(c),
-        }
-    };
+pub(crate) fn spelled_out(text: &str, kept: &[char]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut slashes = 0;
     for (at, c) in text.char_indices() {
@@ -571,7 +584,26 @@ impl Allowed {
             revision: binding.revision,
         })
     }
+
+    /// How long what it goes with may take from `now` on, in milliseconds, where
+    /// that may be `most`: no longer than its account's token lasts, if that could
+    /// not be renewed.
+    pub fn lasts(&self, most: u64, now: WallTime) -> Result<u64, Refusal> {
+        let ends_by = self.credential.as_ref().and_then(|held| held.ends_by);
+        let Some(ends_by) = ends_by else {
+            return Ok(most);
+        };
+        let left = ends_by.saturating_sub(now.0);
+        (left > 0).then_some(left.min(most)).ok_or(RAN_OUT)
+    }
 }
+
+/// An account's token that could not be renewed ended before it was sent.
+const RAN_OUT: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("account_ran_out"),
+    "The account's sign-in expired before this was sent. Try again.",
+);
 
 /// A credential as it was last entered or narrowed: one that was since is
 /// another.
@@ -589,6 +621,9 @@ pub(crate) struct Attachable {
     pub(crate) bound: Digest,
     pub(crate) binding: Binding,
     pub(crate) envelope: Envelope,
+    /// When whatever it goes with has to be over: its account's token ends then,
+    /// and was not renewed. None where nothing holds it to a time.
+    pub(crate) ends_by: Option<u64>,
 }
 
 /// One field of a credential that one recipient may be shown. Whoever holds
@@ -757,12 +792,39 @@ pub struct Program {
 /// A credential that is attached to a program's requests to one provider.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProgramKey {
+    /// What its card calls the provider.
+    pub provider: &'static str,
     pub entry: EntryId,
     /// The provider's base address, as its person was shown it. It is attached
     /// to nothing that is not there or below it.
     pub url: String,
     /// Where in a request the provider reads it.
     pub placement: Placement,
+    /// What the program asks there.
+    pub asks: &'static [ProviderAsk],
+}
+
+/// One kind of request that a program makes of a provider: by this method, at this
+/// path past the provider's base address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderAsk {
+    pub method: Method,
+    pub path: &'static str,
+    /// Whether it asks a model. Whatever else a program asks is beside that, and a key
+    /// for nothing but it is of no use.
+    pub is_of_model: bool,
+}
+
+impl ProviderAsk {
+    /// Whether a request by `method` to `path`, past that address, is one of this
+    /// kind. What is read is read by itself too, below its path. Read where it is
+    /// posted to, a path may list what was asked with the same account before.
+    pub fn is(&self, method: Method, path: &str) -> bool {
+        let past = path
+            .strip_prefix(self.path)
+            .filter(|_| method == self.method);
+        past.is_some_and(|past| past.is_empty() || method == Method::Get && past.starts_with('/'))
+    }
 }
 
 /// Which one, and never where it goes.
@@ -772,9 +834,11 @@ impl fmt::Debug for ProgramKey {
     }
 }
 
-/// One field of one credential.
+/// A variable of a program's environment that holds one field of one credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryField {
+    /// What the variable is called.
+    pub variable: String,
     pub entry: EntryId,
     /// The field as it was named. Of a credential that has one value it need
     /// not be.
@@ -782,10 +846,12 @@ pub struct EntryField {
 }
 
 impl EntryField {
-    /// The field that is shown: where none was named, the one that whatever is
-    /// no bundle is disclosed by.
+    /// What whatever is no bundle is disclosed by.
+    pub(crate) const UNNAMED: &str = "value";
+
+    /// The field that is shown: where none was named, that one.
     pub fn field(&self) -> &str {
-        self.named.as_deref().unwrap_or("value")
+        self.named.as_deref().unwrap_or(Self::UNNAMED)
     }
 }
 
@@ -808,6 +874,30 @@ impl fmt::Debug for Program {
 pub enum Definition {
     ToolServer(ToolServer),
     Program(Program),
+}
+
+impl Definition {
+    pub(crate) fn defined(&self) -> Defined<'_> {
+        match self {
+            Self::ToolServer(it) => Defined::ToolServer(&it.name),
+            Self::Program(it) => Defined::Program(&it.server),
+        }
+    }
+
+    /// Who asks by what was signed for with it.
+    pub(crate) fn caller(&self) -> Digest {
+        let (Self::ToolServer(ToolServer { definition, .. })
+        | Self::Program(Program { definition, .. })) = self;
+        self.defined().caller(definition)
+    }
+
+    /// What kind of thing it is, as its person reads that, and what they call it.
+    pub(crate) fn called(&self) -> (&'static str, &str) {
+        match self {
+            Self::ToolServer(it) => ("Tool server", &it.name),
+            Self::Program(it) => ("Program", &it.name),
+        }
+    }
 }
 
 /// The same by what its owner keeps it by, whatever its definition is.
@@ -834,6 +924,13 @@ impl Defined<'_> {
             Self::ToolServer(name) => format!("{}:{name}", self.family()),
             Self::Program(server) => format!("{}:{server}", self.family()),
         }
+    }
+
+    /// What an answer names by `word`, if that is one of these.
+    pub(crate) fn of(word: &str) -> Option<Defined<'_>> {
+        let (family, its) = word.split_once(':')?;
+        let each = [Defined::ToolServer(its), Defined::Program(its)];
+        each.into_iter().find(|it| it.family() == family)
     }
 
     /// Who asks by such an answer: this at the definition `digest`, and no
@@ -873,6 +970,30 @@ pub(crate) enum Says {
     NameAndId(String),
     /// Each by itself.
     Each(Vec<String>),
+}
+
+/// One thing of several that a card says under one label: what it is called there,
+/// and what it `says` of it.
+pub fn one_of_several(called: &str, says: &str) -> String {
+    format!("{called}: {says}")
+}
+
+/// What a card says of the credential that something is shown, which is `called`
+/// so there: which field of it, where one is named. A signature gives a program
+/// what its card said in these very words, and nothing else (`Cards::define`).
+pub fn credential_shown(called: &str, field: Option<&str>) -> String {
+    match field {
+        None => format!("credential {called}"),
+        Some(field) => {
+            let field = words::in_words(&field.into());
+            format!("field {field} of credential {called}")
+        }
+    }
+}
+
+/// The same of one that is attached to what goes to `url` and below it.
+pub fn credential_sent(called: &str, url: &str) -> String {
+    format!("credential {called}, sent to {url}")
 }
 
 /// Something a card shows of a change that no argument of the call spells:
@@ -966,6 +1087,7 @@ pub(crate) fn preview(
     let mut labels = Vec::new();
     let words = Words {
         labels: decl.labels,
+        worded: decl.worded,
         as_written: decl.as_written,
         called,
         said: first.iter().map(|it| it.name).collect(),
@@ -1024,12 +1146,23 @@ fn said(value: &Value) -> Option<String> {
     }
 }
 
+/// `value`, which is one of a few or a list of some, in the `words` for each.
+fn in_words(words: &[(&str, &str)], value: &Value) -> Value {
+    if let Some(items) = value.as_list() {
+        return Value::List(items.iter().map(|it| in_words(words, it)).collect());
+    }
+    let said = words.iter().find(|(of, _)| value.as_text() == Some(of));
+    said.map_or_else(|| value.clone(), |(_, said)| (*said).into())
+}
+
 /// What a card says the arguments of its call in.
 struct Words<'a> {
     /// The catalog's label of each argument, and of what one holds by its path:
     /// `destination.paths`.
     labels: &'a [(&'static str, &'static str)],
-    /// What is said as JSON writes it, by its path.
+    /// The words for each value of what is one of a few, by its path.
+    worded: &'a [(&'static str, &'static [(&'static str, &'static str)])],
+    /// What is its caller's own and said whole, by its path.
     as_written: &'a [&'static str],
     called: &'a Called,
     /// What the owner of the thing says itself, by what its detail is named.
@@ -1052,7 +1185,10 @@ impl Words<'_> {
             Some(Says::Each(each)) => {
                 Value::List(each.iter().map(|it| it.as_str().into()).collect())
             }
-            None => value.clone(),
+            None => match self.worded.iter().find(|(of, _)| *of == path) {
+                Some((_, words)) => in_words(words, value),
+                None => value.clone(),
+            },
         })
     }
 
@@ -1108,7 +1244,7 @@ impl Words<'_> {
             }
             // An item that is no line of its own is shown as it is written.
             Value::List(items) => {
-                let line = |item: &Value| said(item).unwrap_or_else(|| json::write(item));
+                let line = |item: &Value| said(item).unwrap_or_else(|| words::in_words(item));
                 Detail::List(items.iter().map(line).collect())
             }
             Value::Text(_) | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {
@@ -1121,7 +1257,7 @@ impl Words<'_> {
 }
 
 /// Shows `value`, which stands `at`, as it is written: every member under its name
-/// after what holds it, and whatever holds no other as JSON writes it, so that
+/// after what holds it, and whatever holds no other in words, so that
 /// nothing at all, an empty one, a yes and the text of one each read as what
 /// they are. Two that a card could not tell apart have one name in its preview,
 /// which does not read.
@@ -1134,19 +1270,13 @@ fn written(
     let members = value.as_object().map(|members| members.iter());
     let mut members = members.into_iter().flatten().peekable();
     if members.peek().is_none() {
-        details.insert(at.name(), Detail::Text(json::write(value)));
+        details.insert(at.name(), Detail::Text(words::in_words(value)));
         labels.push((at.name(), at.label.clone()));
     }
     for (member, value) in members {
-        let is_plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
-        let name = if !member.is_empty() && member.bytes().all(is_plain) {
-            member.to_owned()
-        } else {
-            json::write(&member.into())
-        };
         let held = At {
             path: format!("{}.{member}", at.path),
-            label: format!("{}: {name}", at.label),
+            label: format!("{}: {}", at.label, words::named(member)),
         };
         written(&held, value, details, labels);
     }
@@ -1163,12 +1293,16 @@ impl At {
 /// sign for what they cannot see.
 pub(crate) fn unshowable(why: &Unconfirmable) -> Refusal {
     let message = match why {
-        Unconfirmable::TooLong(_) => "This is too long to be shown before it is confirmed.",
-        Unconfirmable::NotShown(_) => "This holds characters that cannot be shown.",
+        Unconfirmable::TooLong(_) => {
+            "This is too long to show on a card, so it can't be confirmed."
+        }
+        Unconfirmable::NotShown(_) => "This contains characters that can't be shown.",
         Unconfirmable::Invalid(_)
         | Unconfirmable::InvalidRpId
         | Unconfirmable::PreviewMismatch
-        | Unconfirmable::SecretInPreview => "This cannot be shown before it is confirmed.",
+        | Unconfirmable::SecretInPreview => {
+            "This can't be shown on a card, so it can't be confirmed."
+        }
     };
     Refusal::new(
         Class::InvalidArgument,
@@ -1246,24 +1380,31 @@ impl Cards {
         deck::made(&self.core.rows_mut(tx), card)
     }
 
-    /// Whether `card` waits for its person still, in the time it has.
-    pub fn waits<'x>(&self, tx: &impl Tx<'x>, card: CardId) -> Result<bool, Refusal> {
-        let row = self.core.rows(tx).card(card)?;
-        Ok(row.is_some_and(|row| deck::waits(&row) && !deck::late(&row, tx.now().0)))
+    /// What became of `card`, as whoever asked on it is told (`CARD_SETTLED`).
+    /// None while it waits, or is still to be found over, and of one that is not
+    /// there.
+    pub fn settled<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        card: CardId,
+    ) -> Result<Option<CardSettled>, Refusal> {
+        deck::settled(&self.core.rows(tx), card)
     }
 
-    /// Fails where what `allowed` attaches may be attached no more. The
-    /// credential ended, or waits for its person: it is not found. Its person
-    /// entered, authorized or narrowed it since: that is another one, and this
-    /// is stale. Or it is somebody else's, and the share it was allowed by
-    /// ended, is with others by now, or lost either of its two seats: that is
-    /// not found either, and no other share is taken for it.
+    /// `allowed` as it is handed over now, or why what it attaches may be
+    /// attached no more. The credential ended, or waits for its person: it is
+    /// not found. Its person entered, authorized or narrowed it since, or its
+    /// provider lets it do something else: that is another one, and this is
+    /// stale. Or it is somebody else's, and the share it was allowed by ended,
+    /// is with others by now, or lost either of its two seats: that is not found
+    /// either, and no other share is taken for it. An account that another call
+    /// renewed meanwhile, as the same, goes out with what it was renewed to.
     ///
     /// Whoever sends a request asks this in the transaction that writes down
     /// that it is sent: what was allowed may be over since, and from there on
     /// nobody takes it back. A use of a share was counted as it was allowed,
     /// and is not counted here.
-    pub fn stands(&self, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
+    pub fn stands(&self, tx: &WriteTx<'_>, allowed: Allowed) -> Result<Allowed, Refusal> {
         let judge = &self.core.judge;
         judge.stands_still(&self.core, tx, allowed)
     }
@@ -1693,10 +1834,13 @@ pub(crate) trait Asking: Send + Sync {
         is_watched: bool,
     ) -> Result<Checked, Refusal>;
 
-    /// Whether what `allowed` attaches may be attached still
-    /// (`Cards::stands`).
-    fn stands_still(&self, core: &Core, tx: &WriteTx<'_>, allowed: &Allowed)
-    -> Result<(), Refusal>;
+    /// What `allowed` attaches, if it may be attached still (`Cards::stands`).
+    fn stands_still(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        allowed: Allowed,
+    ) -> Result<Allowed, Refusal>;
 
     /// Leaves a card nobody watches for its person (`Cards::leave`).
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
@@ -1744,13 +1888,14 @@ pub(crate) trait Asking: Send + Sync {
     ) -> Result<(), Refusal>;
 
     /// Fails unless a tool server or a program may be given every credential
-    /// that it names (`Cards::define`).
+    /// that it names (`Cards::define`). Answers what each of a program's keys is for
+    /// that is not for all that it asks with it.
     fn fits(
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         definition: &Definition,
-    ) -> Result<(), Refusal>;
+    ) -> Result<Vec<String>, Refusal>;
 
     /// The credentials a tool server or a program was signed for with and is
     /// not given any more.
@@ -1828,7 +1973,7 @@ fn registry_asker<'x, O: Operation>(
     const NOT_ITS_PERSON: Refusal = Refusal::new(
         Class::Forbidden,
         Reason::new("registry_not_its_person"),
-        "Only its person can do this.",
+        "Only the person it belongs to can do this.",
     );
     let owner = call.enter(tx)?;
     let leave = call.goes_with();
@@ -1870,8 +2015,8 @@ impl Asking for Live {
         &self,
         core: &Core,
         tx: &WriteTx<'_>,
-        allowed: &Allowed,
-    ) -> Result<(), Refusal> {
+        allowed: Allowed,
+    ) -> Result<Allowed, Refusal> {
         deck::stands(core, tx, allowed)
     }
 
@@ -1927,8 +2072,9 @@ impl Asking for Live {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         definition: &Definition,
-    ) -> Result<(), Refusal> {
-        deck::given_to(rows, athanor, definition).map(drop)
+    ) -> Result<Vec<String>, Refusal> {
+        let given = deck::given_to(rows, athanor, definition)?.into_iter();
+        Ok(given.filter_map(deck::Given::in_part).collect())
     }
 
     fn lost(
@@ -2058,7 +2204,10 @@ mod tests {
             assert_eq!(one, usual);
             let digest = Digest::of(other.as_bytes()).to_string();
             let end = &digest[digest.len() - 12..];
-            assert_eq!(two, format!("{usual} (in another spelling, …{end})"));
+            assert_eq!(
+                two,
+                format!("{usual} (spelled differently than shown, …{end})")
+            );
             // Whoever calls something as that reads is told from it.
             assert_ne!(spelled(&two), two);
         }

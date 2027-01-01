@@ -33,7 +33,7 @@ pub const SHARE_USED_UP: Reason = Reason::new("share_used_up");
 const USED_UP: Refusal = Refusal::new(
     Class::RateLimited,
     SHARE_USED_UP,
-    "This was used as often as its owner allows in a day.",
+    "This was already used as often as its owner allows per day.",
 );
 const NOTHING: Refusal = Refusal::new(
     Class::NotFound,
@@ -43,27 +43,28 @@ const NOTHING: Refusal = Refusal::new(
 const ATTACHES_NOWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_not_shareable"),
-    "Only a credential that runs send with their requests can be shared.",
+    "Only an API key that is sent with requests can be shared.",
 );
 const AN_ACCOUNT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_is_an_account"),
-    "An account you signed in to cannot be shared.",
+    "An account you signed in to can't be shared.",
 );
 const DISCLOSABLE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_disclosable"),
-    "A credential that code may see cannot be shared.",
+    "A credential that reagents and programs can read can't be shared.",
 );
 const UNBOUNDED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_unbounded"),
-    "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.",
+    "Anyone you share this with could reach everything at that host. First limit it to a path, \
+     such as /v1.",
 );
 const NOBODY_ELSE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("person_not_found"),
-    "There is nobody else here of that id.",
+    "Nobody else here has that ID.",
 );
 
 const DAY_MS: u64 = 86_400_000;

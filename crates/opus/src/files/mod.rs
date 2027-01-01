@@ -29,9 +29,10 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::{
-    AthanorId, Class, Generation, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
-    ScopeSet,
+    AthanorId, CardId, Class, Generation, Operation, PersonId, Reason, Refusal, Revision, RunId,
+    ScopeId, ScopeSet,
 };
+use sanctum::cards::WRITE_NOT_SHOWN;
 use sanctum::{Admitted, Execution, Sanctum};
 
 use crate::Opus;
@@ -40,7 +41,7 @@ use crate::core::pictures::{self, MAX_BYTES, MAX_EDGE, Picture};
 use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileLook, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
-use asks::{Came, Writing, asked};
+use asks::{Brings, Came, Was, Writing, asked};
 use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Over, Stands, Whole, Wrote};
 
 pub(crate) use offers::LostSeats;
@@ -52,44 +53,44 @@ pub const OFFER_CHANGED: Head = Head::new("opus.offer.changed");
 pub(crate) const PATH_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("file_path_invalid"),
-    "A file is named by its path under data/, and a folder by one that ends in a slash.",
+    "Name a file by its path under data/. A folder's path ends with a slash.",
 );
 pub(crate) const KEEPS_CHANGING: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_keeps_changing"),
-    "This file is being written over and over. Try again in a moment.",
+    "This file keeps changing. Try again in a moment.",
 );
 const NO_REVISION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("folder_has_no_revision"),
-    "Only a file is deleted by what was seen of it.",
+    "The revision that was seen only goes with a file.",
 );
 
 const NO_WHOLE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("file_is_no_folder"),
-    "Only a folder is deleted by what was seen of all of it.",
+    "The fingerprint of everything in it only goes with a folder.",
 );
 const WHOLE_IS_A_PERSONS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("whole_is_a_persons"),
-    "All of a folder at once is a person's own to look at and to delete by.",
+    "Only a person can look at or delete a whole folder at once.",
 );
 const FOLDER_CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("folder_changed"),
-    "What is in this folder changed since. Look at it again.",
+    "This folder has changed since. Look at it again.",
 );
 
 const PICTURE_TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("picture_too_large"),
-    "A picture that is looked at has at most 128 KB, and at most 2,048 pixels an edge.",
+    "A picture to look at can have at most 128 KB, and at most 2,048 pixels on each side.",
 );
 const NO_PICTURE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("not_a_picture"),
-    "Only a PNG, a JPEG or a WebP is looked at.",
+    "Only PNG, JPEG and WebP pictures can be looked at.",
 );
 
 /// How often something that changes while it is looked at is looked at.
@@ -433,9 +434,16 @@ impl Files<'_> {
             let asking = cards.asks(call, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
                 has_met(&at, &rows, &says.path)?;
-                says.about(&rows, over.seen(), to)
+                says.about(&rows, over.seen(), to, None)
             });
-            if let Some(card) = asking.await? {
+            let asked_of = match asking.await {
+                Err(why) if why == WRITE_NOT_SHOWN => {
+                    let what = (given.0, over.seen(), to);
+                    self.asks_showing(call, &asks, what).await?
+                }
+                asked_of => asked_of?,
+            };
+            if let Some(card) = asked_of {
                 return Ok(Came::Asked(card));
             }
             let staged = tree::stage(&self.opus.blobs, charge, whole).await?;
@@ -444,7 +452,7 @@ impl Files<'_> {
             let wrote = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
                 has_met(&at, &rows, &says.path)?;
-                let about = || says.about(&rows, over.seen(), to);
+                let about = || says.about(&rows, over.seen(), to, None);
                 if let Some(card) = asked((&sanctum, tx), &at, about)? {
                     return Ok(Came::Asked(card));
                 }
@@ -453,13 +461,59 @@ impl Files<'_> {
                 let wrote = tree::write(&rows, &says.path, over, staged, &drew_on)?;
                 Ok::<_, Refusal>(Came::Done(wrote))
             });
-            let came = wrote.await?;
+            let came = match wrote.await {
+                // Its person took back meanwhile what they had allowed.
+                Err(why) if why == WRITE_NOT_SHOWN => continue,
+                came => came?,
+            };
             // What someone faster left there may be this very write.
             if !matches!(came, Came::Done(Wrote::Changed(_))) || call.args().behind.is_none() {
                 return Ok(came);
             }
         }
         Err(KEEPS_CHANGING)
+    }
+
+    /// Asks the turn's person about a write that nobody allowed, with what it would
+    /// leave before them. What is there is read for that card and for nothing else:
+    /// the turn is told none of it.
+    async fn asks_showing(
+        &self,
+        call: &Arc<Admitted<FileWrite>>,
+        asks: &Writing,
+        (given, seen, to): (&[u8], Option<u64>, Digest),
+    ) -> Result<Option<CardId>, Refusal> {
+        let was = async || {
+            let finds = || {
+                let (at, path) = (call.clone(), asks.path.clone());
+                self.opus.sanctum.store().read(move |tx| {
+                    let rows = tx.athanor(&at.enter(tx)?);
+                    tree::find(&rows, &path)
+                })
+            };
+            Was::read(&self.opus.blobs, finds).await
+        };
+        let mut tries = 0..TRIES;
+        loop {
+            let is_last = tries.next().is_none();
+            let brings = match is_last {
+                _ if asks.is_behind => Brings::added(given),
+                true => Brings::over(given, &Was::CHANGING),
+                false => Brings::over(given, &was().await?),
+            };
+            let (at, says) = (call.clone(), asks.clone());
+            let cards = self.opus.sanctum.cards();
+            let asking = cards.asks(call, move |tx| {
+                let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &says.path)?;
+                says.about(&rows, seen, to, Some(&brings))
+            });
+            match asking.await {
+                // Another is there by now, which is to be read.
+                Err(why) if why == KEEPS_CHANGING && !is_last => {}
+                asked_of => return asked_of,
+            }
+        }
     }
 
     /// What the file is to have once `given` is written as `args` say, where

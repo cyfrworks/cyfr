@@ -79,8 +79,8 @@ export async function attachment(kernel: Pick<Kernel, "call">, file: FileOf, ove
   return joined(pieces);
 }
 
-/** A turn that is not over. */
-const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting"];
+/** A turn that is not over, or is taken up again once its person has answered. */
+const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting", "paused"];
 
 /** Whether it is something an Aqua said. */
 const isWord = (item: Item): boolean => "said" in item && item.said.author !== undefined && "aqua" in item.said.author;
@@ -153,8 +153,16 @@ export class Thread {
     this.#follow();
   }
 
+  /** Whether a turn goes on here, which can be stopped. */
   get working(): boolean {
     return this.state.turn?.state === "working" || this.state.turn?.state === "waiting";
+  }
+
+  /** The turn here that waits for its person’s answer, be it over but for that or not: the one that goes on, or else the last that was left so, whatever was answered after it. */
+  get waits(): TurnChange | undefined {
+    const { turn } = this.state;
+    if (this.working) return turn?.state === "waiting" ? turn : undefined;
+    return this.#changes.findLast(({ turn: { state } }) => state === "paused")?.turn;
   }
 
   /** What became of the turn that answers what was said at `said`: the first that was begun since. Another may be asked and answered while that one waits for its person. */
@@ -203,14 +211,14 @@ export class Thread {
       this.#follow();
       return { message: sent.message };
     } catch (error) {
-      return { why: why(error, "That could not be sent."), ...became(error) };
+      return { why: why(error, "That couldn’t be sent."), ...became(error) };
     }
   }
 
   /** Stops what the Aqua is doing here. */
   async stop(): Promise<void> {
     const { thread } = this.state;
-    if (thread) await this.#ask(() => this.#kernel.call("thread.stop", { thread }), "That could not be stopped.");
+    if (thread) await this.#ask(() => this.#kernel.call("thread.stop", { thread }), "That couldn’t be stopped.");
   }
 
   /** Nobody looks at it any more. What it had read is kept for the page that opens it next, unless its person may read it no more. */

@@ -405,7 +405,7 @@ async fn whoever_is_not_taken_is_told_nothing_of_why() {
     let away = Refusal::new(
         Class::Unavailable,
         prima::Reason::new("credentials_unavailable"),
-        "Credentials cannot be used just now.",
+        "Credentials can't be used right now. Try again in a moment.",
     );
     let _teller = custody.clone().verifies(Err(away));
     let (_, path) = creates(&home, None, noting()).await.unwrap();
@@ -548,23 +548,20 @@ async fn the_card_of_a_webhook_says_each_part_of_it_in_words() {
     )
     .await;
     let sent = [
-        "What stands before the signature",
-        "Header that tells deliveries apart",
-        "Header with the signature",
+        "Text before the signature",
+        "Delivery ID header",
+        "Signature header",
     ];
     for (args, starts) in [
         (
             pushing("local:hook/api#push", json!({ "branch": "main" })),
-            vec!["Starts the reagent", "By its function", "With: branch"],
+            vec!["Starts the reagent", "Function", "Input: branch"],
         ),
-        (
-            noting(),
-            vec!["Writes in the thread", "What it writes there"],
-        ),
+        (noting(), vec!["Writes in the thread", "What it writes"]),
     ] {
         let said = card_of(&home, &browser, &args).await.unwrap();
         let labels: BTreeSet<_> = said.iter().map(|(label, _)| label.as_str()).collect();
-        let whole = ["Called", "Signed with"].into_iter().chain(sent);
+        let whole = ["Name", "Signed with"].into_iter().chain(sent);
         assert_eq!(labels, whole.chain(starts).collect());
     }
 }
@@ -674,10 +671,7 @@ async fn the_card_of_a_webhook_says_today_where_it_names_no_thread() {
     let label = "Writes in the thread";
     assert_eq!(said.first(), facts(&[(label, "Today")]).first());
     assert_eq!(said.iter().filter(|(it, _)| it == label).count(), 1);
-    assert!(said.contains(&(
-        "What it writes there".to_owned(),
-        "Look at the push".to_owned()
-    )));
+    assert!(said.contains(&("What it writes".to_owned(), "Look at the push".to_owned())));
 }
 
 /// What stands before a signature may be nothing, and that takes other
@@ -711,7 +705,7 @@ async fn the_card_of_a_webhook_tells_an_empty_prefix_from_every_other() {
             let whole = card_of(&home, &browser, &args).await.unwrap();
             let mut of = whole
                 .iter()
-                .filter(|(label, _)| label == "What stands before the signature");
+                .filter(|(label, _)| label == "Text before the signature");
             assert_eq!(
                 of.next().map(|(_, value)| value.as_str()),
                 said,
@@ -740,36 +734,36 @@ async fn the_card_of_a_webhook_says_all_of_what_its_function_is_given() {
     let says = async |input: Value| {
         let args = pushing("local:hook/api#push", input);
         let mut said = card_of(&home, &browser, &args).await?;
-        said.retain(|(label, _)| label.starts_with("With"));
+        said.retain(|(label, _)| label.starts_with("Input"));
         Some(said)
     };
     for (input, said) in [
-        (json!({}), &[("With", "{}")][..]),
+        (json!({}), &[("Input", "no fields")][..]),
         (
             json!({ "branch": "main" }),
-            &[("With: branch", r#""main""#)],
+            &[("Input: branch", r#""main""#)],
         ),
         (
             json!({ "branch": "main", "note": null }),
-            &[("With: branch", r#""main""#), ("With: note", "null")],
+            &[("Input: branch", r#""main""#), ("Input: note", "nothing")],
         ),
-        (json!({ "publish": true }), &[("With: publish", "true")]),
+        (json!({ "publish": true }), &[("Input: publish", "yes")]),
         (
             json!({ "publish": "yes" }),
-            &[("With: publish", r#""yes""#)],
+            &[("Input: publish", r#""yes""#)],
         ),
         (
             json!({ "publish": "true" }),
-            &[("With: publish", r#""true""#)],
+            &[("Input: publish", r#""true""#)],
         ),
-        (json!({ "options": {} }), &[("With: options", "{}")]),
-        (json!({ "options": "{}" }), &[("With: options", r#""{}""#)]),
+        (json!({ "options": {} }), &[("Input: options", "no fields")]),
+        (json!({ "options": "{}" }), &[("Input: options", r#""{}""#)]),
         (
             json!({ "options": { "deep": { "is": [1, null, "2"] } } }),
-            &[("With: options: deep: is", r#"[1,null,"2"]"#)],
+            &[("Input: options: deep: is", r#"(1, nothing, "2")"#)],
         ),
-        (json!({ "": 1 }), &[(r#"With: """#, "1")]),
-        (json!({ "user-id": "" }), &[("With: user-id", r#""""#)]),
+        (json!({ "": 1 }), &[(r#"Input: """#, "1")]),
+        (json!({ "user-id": "" }), &[("Input: user-id", r#""""#)]),
     ] {
         assert_eq!(says(input.clone()).await, Some(facts(said)), "{input}");
     }

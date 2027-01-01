@@ -177,12 +177,12 @@ async fn an_argument_that_is_refused_is_named_with_what_it_may_be() {
         (
             with("kind", json!("canary")),
             "arguments_malformed",
-            "“Kind” is not written as it has to be.",
+            "“Kind” isn't in the right form.",
         ),
         (
             with("canary", json!(1)),
             "arguments_malformed",
-            "The call's arguments do not read.",
+            "That request couldn't be read.",
         ),
     ] {
         let why = sanctum.gate().admit::<VaultPut>(&me, raw(args)).await;
@@ -219,7 +219,8 @@ impl Operation for Titled {
     const DECL: &'static OpDecl = &OpDecl {
         name: Self::NAME,
         planes: &[Plane::External, Plane::Turn],
-        labels: &[("title", "Called"), ("tags", "Tags")],
+        labels: &[("title", "Name"), ("tags", "Tags")],
+        worded: &[],
         as_written: &[],
         whether: &[],
         ..*Posing::DECL
@@ -267,7 +268,7 @@ async fn a_turn_is_told_of_an_argument_by_its_own_name() {
     let turn = TurnId::mint(1, [1; 10]);
     let turn = Caller::Turn(TurnClaim::new(turn, Generation::FIRST, me, None));
     for (caller, message) in [
-        (testing::person(me), "“Called” is missing."),
+        (testing::person(me), "“Name” is missing."),
         (turn, "“title” is missing."),
     ] {
         let why = sanctum
@@ -638,7 +639,7 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
     };
     assert_eq!(
         label("binding"),
-        Some("Fingerprint of the limits sealed with this secret")
+        Some("Fingerprint of what this secret is limited to")
     );
     assert_eq!(label("name"), Some("Name"));
     assert_eq!(label("destination_hosts"), Some("CYFR sends it only to"));
@@ -656,7 +657,8 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
     let card = asked(gate.admit::<ChannelPair>(&me, raw(pair())).await);
     let shown = signatures.preview(card).unwrap();
     assert_eq!(shown.resource.as_deref(), Some(BOT));
-    assert_eq!(shown.details["platform"], text("telegram"));
+    // What is one of a few is said in words, and never by its code.
+    assert_eq!(shown.details["platform"], text("Telegram"));
 
     // What is written down of either is that it was asked, and how it ended.
     let written = format!("{:?}", decisions.written());
@@ -971,6 +973,7 @@ fn every_kind() -> Vec<LineKind> {
             path: "data/a".to_owned(),
             action: StorageAction::Read,
             declared: "data/".to_owned(),
+            writes: None,
         },
         LineKind::Secret {
             need: "api_key".to_owned(),
@@ -1278,7 +1281,7 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
     let unavailable = Refusal::new(
         Class::Unavailable,
         prima::Reason::new("credentials_unavailable"),
-        "Credentials cannot be used just now.",
+        "Credentials can't be used right now. Try again in a moment.",
     );
     let teller = FakeCustody::default()
         .verifies(Ok(false))

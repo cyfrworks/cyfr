@@ -23,7 +23,8 @@ use crate::deck;
 use crate::devices::{self, Connection};
 use crate::gate::{
     Basis, Caller, ENDED, Ended, Footing, Found, GoOn, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN,
-    Met, NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    MISDECLARED, Met, NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
+    Session,
 };
 use crate::people;
 use crate::rates::Counted;
@@ -39,13 +40,13 @@ pub(crate) struct Live;
 const NOT_THIS_CALLER: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("caller_not_allowed"),
-    "This cannot be asked for this way.",
+    "This can't be asked for this way.",
 )
 .at(Stage::Who);
 const CEILING: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("above_ceiling"),
-    "This cannot be done from here. Open CYFR to do it.",
+    "This can't be done from here. Open CYFR to do it.",
 )
 .at(Stage::May);
 
@@ -327,15 +328,12 @@ fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
         named,
         stream,
         scope,
-        digest: met.digest,
-        bytes: met.bytes as u64,
+        digest: met.digest.filter(|_| met.once),
         idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
-        keyed: false,
         admitted: false,
         refusal: None,
         at: core.store.now().0,
         ended_at: None,
-        answer_bytes: 0,
         came_to: None,
         read_scopes: None,
         more: 0,
@@ -417,8 +415,7 @@ pub(crate) fn holder(
     })
 }
 
-/// Once, and `met` written down as let in if it is one that is, in the one
-/// write.
+/// Once, and `met` written down as let in, in the one write.
 /// What it answers within is decided, and what it fails with is that nothing
 /// was.
 fn once(
@@ -441,10 +438,6 @@ fn once(
             Holder::By(earlier) => return Ok(again(core, &earlier, &row)),
         }
     }
-    if !met.recorded {
-        return Ok(Ok(Recorded::First(None)));
-    }
-    row.keyed = met.once;
     rows.add_decision(&mut row)?;
     // At work before anyone else can read the row.
     let working = core.at_work.begin(RecordId(row.id));
@@ -504,9 +497,11 @@ impl Judge for Live {
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         let (held, members) = (core.clone(), asked.0.clone());
-        let change = deck::Drawn::new().map(|drawn| deck::Change {
+        let digest = met.digest.ok_or(MISDECLARED);
+        let drawn = digest.and_then(|digest| Ok((digest, deck::Drawn::new()?)));
+        let change = drawn.map(|(digest, drawn)| deck::Change {
             decl,
-            digest: met.digest,
+            digest,
             basis: basis.clone(),
             session: met.caller.session().map(|session| session.id()),
             device: met.caller.device().map(|device| device.home().clone()),
@@ -565,9 +560,8 @@ impl Judge for Live {
         footing: &'a Arc<Footing>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         Box::pin(async move {
-            // A read that is not recorded and holds no key writes nothing,
-            // and waits for no writer.
-            if !met.recorded && !met.once {
+            // What is not recorded writes nothing, and waits for no writer.
+            if !met.recorded {
                 return Ok(Recorded::First(None));
             }
             let unhanded = |why: Refusal| GateRejection::from(why).unhanded();
@@ -602,7 +596,7 @@ impl Judge for Live {
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
             let said = (self.unsaid(core, met).ok_or(NOBODY)?, met.if_changed);
-            let taking = Taking::new(row, met.once, whose, footing.clone(), said);
+            let taking = Taking::new(row, whose, footing.clone(), said);
             Ok(Recorded::Takes(Arc::new(taking)))
         })
     }
@@ -627,6 +621,7 @@ impl Judge for Live {
             // writes no text of their own choosing into the home.
             let row = DecisionRow {
                 idem: None,
+                digest: None,
                 admitted: refused.is_none(),
                 refusal: refused.and_then(written),
                 came_to,
@@ -641,6 +636,7 @@ impl Judge for Live {
     fn unsaid(&self, core: &Arc<Core>, met: &Met) -> Option<Unsaid> {
         let row = DecisionRow {
             idem: None,
+            digest: None,
             admitted: true,
             ..row(core, met).ok()?
         };
@@ -662,13 +658,12 @@ impl Judge for Live {
                 let Some(mut row) = rows.decision(record.0)? else {
                     return Ok(());
                 };
-                row.keyed = row.keyed && !ended.frees_key();
+                row.digest = row.digest.filter(|_| !ended.frees_key());
                 row.refusal = ended.refused.as_ref().and_then(written);
                 row.ended_at = Some(tx.now().0);
-                row.answer_bytes = ended.bytes as u64;
                 row.came_to = ended.came_to;
                 // Told to whoever makes the call again.
-                let read = row.keyed.then(|| serde_json::to_string(&ended.read).ok());
+                let read = row.digest.map(|_| serde_json::to_string(&ended.read).ok());
                 row.read_scopes = read.flatten();
                 rows.set_decision(&row).map_err(Refusal::from)
             })

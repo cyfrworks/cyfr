@@ -5,8 +5,8 @@ family: decision
 owner: sanctum
 
 operations:
-  # What the Gate wrote of each call: who, what, the outcome, sizes and
-  # digests. No argument, message or secret is in one.
+  # What the Gate wrote of each call: who, what and the outcome. No argument,
+  # message or secret is in one.
   decision.list:
     summary: What was asked of this CYFR as you, and what came of it.
     effect: read
@@ -37,7 +37,7 @@ operations:
             maxItems: 200
             items: { $ref: "#/$defs/Decision" }
     words:
-      title: Decisions
+      title: Activity
 
 $defs:
   Decision:

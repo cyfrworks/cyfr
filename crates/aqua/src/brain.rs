@@ -19,7 +19,7 @@ use prima::model::{CHAT, ChatArgs, DESCRIBE, DescribeArgs, Tool, read_descriptio
 use prima::{Catalog, Class, EntryRef, OpName, Plane, Reason, Refusal};
 
 use crate::crew::Crewed;
-use crate::ops::crew::Model;
+use crate::ops::crew::{Brain, Model};
 
 /// What one turn may spend.
 pub(crate) const BUDGET: TurnBudget = TurnBudget {
@@ -75,7 +75,7 @@ const MAX_INPUT_BYTES: usize = 262_144;
 const TOO_LONG: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("question_too_long"),
-    "This is more than the model can be asked at once.",
+    "This is too large for the model.",
 );
 const UNWRITABLE: Refusal = Refusal::new(
     Class::Internal,
@@ -96,33 +96,115 @@ fn model_input(
     serde_json::to_string(&input).map_err(|_| UNWRITABLE)
 }
 
-/// How many pending messages fit together without completed history.
-/// An individually oversized message still gets its own turn and refusal.
-pub(crate) fn pending_count(
-    messages: &[Message],
-    context: &[Message],
-    offered: &ToolList,
-    model: &Model,
-    who: &Crewed,
-    tools: &[Tool],
-) -> Result<usize, Refusal> {
-    let (mut first, mut last) = (1, messages.len());
-    while first < last {
-        let count = (first + last).div_ceil(2);
-        let mut transcript = messages[..count].to_vec();
-        transcript.splice(count - 1..count - 1, context.iter().cloned());
-        let request = BrainRequest {
-            transcript: Transcript(transcript),
-            tools: offered.clone(),
-            history: 0,
+/// What a turn takes along besides what it answers has half of what its brain
+/// is told at most, so that the other half is for what was asked with it.
+const MOST_TAKEN_ALONG: usize = MAX_INPUT_BYTES / 2;
+/// The home's own words around that, and around each message.
+const AROUND: usize = 4_096;
+
+/// The newest of `lines`, which come the newest first, that fit whole in what
+/// is left of `room`, the oldest first, and whether any was left out. A line
+/// counts as a model's input has it, as JSON in JSON.
+pub(crate) fn newest<T>(lines: Vec<(String, T)>, room: &mut usize) -> (Vec<(String, T)>, bool) {
+    let all = lines.len();
+    let mut kept = Vec::new();
+    for line in lines {
+        let Some(left) = room.checked_sub(as_written(&line.0)) else {
+            break;
         };
-        if model_input(&request, model, who, tools, Err(Sight::Older))?.len() <= MAX_INPUT_BYTES {
-            first = count;
-        } else {
-            last = count - 1;
+        *room = left;
+        kept.push(line);
+    }
+    kept.reverse();
+    let left_out = kept.len() < all;
+    (kept, left_out)
+}
+
+/// How many bytes `line` and the break before it are in a model's input.
+fn as_written(line: &str) -> usize {
+    json::write(&Value::from(line)).len()
+}
+
+/// What the brain of a turn can be told at once.
+pub(crate) enum Takes<'a> {
+    Model {
+        model: &'a Model,
+        who: &'a Crewed,
+        tools: &'a [Tool],
+    },
+    /// What it is asked itself is told a program besides.
+    Program,
+}
+
+impl<'a> Takes<'a> {
+    pub(crate) fn of(who: &'a Crewed, tools: &'a [Tool]) -> Self {
+        match &who.brain {
+            Brain::Model(model) => Self::Model { model, who, tools },
+            Brain::Program(_) => Self::Program,
         }
     }
-    Ok(first)
+
+    /// How much there is room for besides `first`, the one message a turn
+    /// answers whatever else it does.
+    pub(crate) fn room(&self, first: &Message) -> Result<usize, Refusal> {
+        let taken = match self {
+            Self::Model { .. } => self.asks(std::slice::from_ref(first), &[])?,
+            Self::Program => 0,
+        };
+        let left = self.most().saturating_sub(taken + AROUND);
+        Ok(left.min(MOST_TAKEN_ALONG))
+    }
+
+    /// How many of `messages`, the oldest first, it can be told whole with
+    /// `context` and nothing that was said before. One that is too long by
+    /// itself still gets its own turn and refusal.
+    pub(crate) fn count(
+        &self,
+        messages: &[Message],
+        context: &[Message],
+    ) -> Result<usize, Refusal> {
+        let (mut first, mut last) = (1, messages.len());
+        while first < last {
+            let count = (first + last).div_ceil(2);
+            if self.asks(&messages[..count], context)? <= self.most() {
+                first = count;
+            } else {
+                last = count - 1;
+            }
+        }
+        Ok(first)
+    }
+
+    fn most(&self) -> usize {
+        match self {
+            Self::Model { .. } => MAX_INPUT_BYTES,
+            Self::Program => MAX_TOLD_BYTES,
+        }
+    }
+
+    /// How many bytes it is told where `messages` are asked, the last of them
+    /// beside `context`.
+    fn asks(&self, messages: &[Message], context: &[Message]) -> Result<usize, Refusal> {
+        let mut transcript = messages.to_vec();
+        let question = transcript.len().saturating_sub(1);
+        transcript.splice(question..question, context.iter().cloned());
+        let transcript = Transcript(transcript);
+        match self {
+            Self::Model { model, who, tools } => {
+                let request = BrainRequest {
+                    transcript,
+                    tools: ToolList(tools.iter().map(|tool| tool.name.clone()).collect()),
+                    history: 0,
+                };
+                Ok(model_input(&request, model, who, tools, Err(Sight::Older))?.len())
+            }
+            Self::Program => {
+                let before = 0..transcript.0.len().saturating_sub(1);
+                let told = before.map(|at| read(&transcript, at, Sight::Older).len());
+                Ok(told.sum::<usize>() + LEFT_OUT.len())
+            }
+        }
+    }
 }
 
 /// The run that answers `request`, and whether its input omits a person's
@@ -207,9 +289,11 @@ pub(crate) fn for_program(tools: &[Tool]) -> Result<Vec<BrainTool>, Refusal> {
 }
 
 /// The most bytes a program is told at once of what was said before, and of
-/// what its calls came to: what is longest ago, and the end of what is too
-/// long, is left out.
+/// what its calls came to: what is longest ago is left out, which is said, and
+/// so is the end of what is too long.
 const MAX_TOLD_BYTES: usize = 262_144;
+const LEFT_OUT: &str = "CYFR said:\nWhat was said before this is left out here, as it is more \
+    than you can be told at once. If your person asks about that, say that you were not given it.";
 
 /// What a program is told next, and all that was said before it.
 pub(crate) struct Telling<'a> {
@@ -218,9 +302,8 @@ pub(crate) struct Telling<'a> {
     /// that.
     said: &'a Transcript,
     before: usize,
-    /// Which of those is the first a program that goes on with its session
-    /// was not told.
-    unheard: usize,
+    /// Which of those a program that goes on with its session was not told.
+    unheard: Vec<usize>,
     /// The picture that was looked at last, and the place of what the call
     /// that did came to.
     newest: Option<(usize, Look<'a>)>,
@@ -281,8 +364,13 @@ pub(crate) fn showing(idem: &str) -> String {
 
 /// What of `request` a program is to be told. `unheard` says which of what
 /// the turn began with is the first its session was not told, counted from
-/// the oldest: none once this turn has told it all of that.
-pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling<'_> {
+/// the oldest: none once this turn has told it that. `missed` are those from
+/// before that it was not told either.
+pub(crate) fn telling<'a>(
+    request: &'a BrainRequest,
+    unheard: Option<usize>,
+    missed: &[usize],
+) -> Telling<'a> {
     let said = &request.transcript.0;
     let newest = request.transcript.newest_picture();
     let newest = newest.map(|(at, call, picture)| {
@@ -301,7 +389,11 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
     let called = said
         .iter()
         .rposition(|message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()));
-    let unheard = |before: usize| unheard.map_or(before, |at| at.min(before));
+    let unheard = |before: usize| -> Vec<usize> {
+        let first = unheard.map_or(before, |at| at.min(before));
+        let missed = missed.iter().copied().filter(|at| *at < first);
+        missed.chain(first..before).collect()
+    };
     let Some(at) = called else {
         let asks = said.iter().rposition(Message::starts_exchange);
         let (before, question) = match asks {
@@ -338,6 +430,14 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
     }
 }
 
+/// Which of what was said before a post of a turn told its program, and which it
+/// left out, counted from the oldest.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub(crate) struct Given {
+    pub(crate) told: Vec<usize>,
+    pub(crate) left_out: Vec<usize>,
+}
+
 /// How much of what was said before a program is told with what is next.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Past {
@@ -351,12 +451,12 @@ pub(crate) enum Past {
 }
 
 impl<'a> Telling<'a> {
-    /// The first of what was said before that `past` tells it.
-    fn since(&self, past: Past) -> usize {
+    /// What of all that was said before `past` tells it, the oldest first.
+    fn places(&self, past: Past) -> Vec<usize> {
         match past {
-            Past::Whole => 0,
-            Past::Unheard => self.unheard,
-            Past::Heard => self.before,
+            Past::Whole => (0..self.before).collect(),
+            Past::Unheard => self.unheard.clone(),
+            Past::Heard => Vec::new(),
         }
     }
 
@@ -365,20 +465,30 @@ impl<'a> Telling<'a> {
     /// it was shown then.
     pub(crate) fn looks(&self, past: Past) -> Option<&Look<'a>> {
         let (at, look) = self.newest.as_ref()?;
-        (*at >= self.since(past)).then_some(look)
+        (*at >= self.before || self.places(past).contains(at)).then_some(look)
     }
 
     /// What goes before what it is told next, of what `past` tells it, for a
     /// program that did not hear it. `beside` is how many bytes it is shown
     /// besides, which count as if they were told, and `sight` how it sees the
-    /// newest picture.
-    pub(crate) fn context(&self, past: Past, beside: usize, sight: Sight) -> Vec<BrainBlock> {
-        let unheard = (self.since(past)..self.before).map(|at| {
+    /// newest picture. What is longest ago is left out where that is too much,
+    /// and it is told so.
+    ///
+    /// Which places that were, and which were left out, stands beside it.
+    pub(crate) fn context(
+        &self,
+        past: Past,
+        beside: usize,
+        sight: Sight,
+    ) -> (Vec<BrainBlock>, Given) {
+        let mut places = self.places(past);
+        let unheard = places.iter().map(|&at| {
             let newest = self.newest.as_ref().filter(|(newest, _)| *newest == at);
             read(self.said, at, newest.map_or(Sight::Older, |_| sight))
         });
         let unheard: Vec<_> = unheard.collect();
-        let mut bytes = beside;
+        let all = unheard.len();
+        let mut bytes = beside + LEFT_OUT.len();
         let mut told: Vec<_> = unheard
             .into_iter()
             .rev()
@@ -388,8 +498,17 @@ impl<'a> Telling<'a> {
             })
             .map(BrainBlock::Text)
             .collect();
+        let left_out = all - told.len();
+        if left_out > 0 {
+            told.push(BrainBlock::Text(LEFT_OUT.to_owned()));
+        }
         told.reverse();
-        told
+        let told_of = places.split_off(left_out);
+        let given = Given {
+            told: told_of,
+            left_out: places,
+        };
+        (told, given)
     }
 }
 
@@ -420,7 +539,7 @@ fn read(said: &Transcript, at: usize, sight: Sight) -> String {
     match &said.0[at] {
         it @ Message::Person { .. } => format!("Your person said:\n{}", it.said().join("\n\n")),
         it @ (Message::Note { .. } | Message::Context { .. }) => {
-            format!("The home said:\n{}", it.said().join("\n\n"))
+            format!("CYFR said:\n{}", it.said().join("\n\n"))
         }
         Message::Aqua { body, calls } => {
             let mut said = format!("You said:\n{body}");
@@ -446,7 +565,7 @@ fn read(said: &Transcript, at: usize, sight: Sight) -> String {
 const BRAIN_FAILED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_brain_failed"),
-    "The program could not answer.",
+    "The program couldn't answer.",
 );
 const BRAIN_OVER: Refusal = Refusal::new(
     Class::Unavailable,
@@ -456,7 +575,7 @@ const BRAIN_OVER: Refusal = Refusal::new(
 const SAID_TOO_MUCH: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_said_too_much"),
-    "The program said more than one answer holds.",
+    "The program's answer was too long.",
 );
 const SAID_NOTHING: Refusal = Refusal::new(
     Class::Unavailable,
@@ -468,12 +587,12 @@ const SAID_NOTHING: Refusal = Refusal::new(
 const PERHAPS_TOLD: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("program_uncertain"),
-    "It is not known whether the program was asked this.",
+    "It isn't known whether the program got this.",
 );
-const SIGNED_OUT: Refusal = Refusal::new(
+pub(crate) const SIGNED_OUT: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("program_signed_out"),
-    "Sign the program in first.",
+    "Sign in to the program first.",
 );
 const NOT_READY: Refusal = Refusal::new(
     Class::SetupRequired,
@@ -494,7 +613,7 @@ pub(crate) fn rejection(question: &BrainQuestion) -> Option<BrainReply> {
 }
 
 pub(crate) const UNANSWERABLE_PROMPT: &str =
-    "CYFR turned down a program prompt it cannot answer in a turn.";
+    "The program asked something that can't be answered while it works, so CYFR said no.";
 
 /// What the turn says it turned down, from the wire's kind alone.
 pub(crate) fn prompt_notice(question: &BrainQuestion) -> &'static str {
@@ -502,16 +621,12 @@ pub(crate) fn prompt_notice(question: &BrainQuestion) -> &'static str {
         return UNANSWERABLE_PROMPT;
     };
     match about.as_ref().map(|(_, kind, _)| kind) {
-        Some(BrainToolKind::Read) => "CYFR turned down the program’s request to read a file.",
-        Some(BrainToolKind::Edit) => "CYFR turned down the program’s request to edit a file.",
-        Some(BrainToolKind::Run) => "CYFR turned down the program’s request to run a command.",
-        Some(BrainToolKind::Search) => "CYFR turned down the program’s request to search.",
-        Some(BrainToolKind::Fetch) => {
-            "CYFR turned down the program’s request to read from the web."
-        }
-        Some(BrainToolKind::Other) | None => {
-            "CYFR turned down the program’s request to use a tool."
-        }
+        Some(BrainToolKind::Read) => "CYFR denied the program’s request to read a file.",
+        Some(BrainToolKind::Edit) => "CYFR denied the program’s request to edit a file.",
+        Some(BrainToolKind::Run) => "CYFR denied the program’s request to run a command.",
+        Some(BrainToolKind::Search) => "CYFR denied the program’s request to search.",
+        Some(BrainToolKind::Fetch) => "CYFR denied the program’s request to read from the web.",
+        Some(BrainToolKind::Other) | None => "CYFR denied the program’s request to use a tool.",
     }
 }
 
@@ -520,7 +635,7 @@ pub(crate) fn prompt_notice(question: &BrainQuestion) -> &'static str {
 pub(crate) const NOT_KNOWN_TOLD: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("program_post_uncertain"),
-    "It is not known whether the program was asked this. Ask again if you like.",
+    "It isn't known whether the program got this. Ask again if you like.",
 );
 
 /// Why a program that did not take what the turn asks gave no answer to it.
@@ -545,17 +660,17 @@ pub(crate) fn failed(kind: BrainFailure) -> Refusal {
         BrainFailure::RateLimited | BrainFailure::UsageLimited => (
             Class::RateLimited,
             "program_rate_limited",
-            "The program's provider asks to wait.",
+            "The program's provider has reached a limit. Try again later.",
         ),
         BrainFailure::UnknownModel => (
             Class::SetupRequired,
             "program_model_unknown",
-            "The program does not have this model.",
+            "The program doesn't have this model.",
         ),
         BrainFailure::InvalidRequest => (
             Class::InvalidArgument,
             "program_refused_request",
-            "The program did not take the request.",
+            "The program didn't accept the request.",
         ),
         BrainFailure::Overloaded | BrainFailure::TimedOut | BrainFailure::ProviderError => {
             return BRAIN_FAILED;
@@ -694,7 +809,6 @@ mod tests {
 
     use super::*;
     use crate::crew::Crew;
-    use crate::ops::crew::Brain;
 
     fn catalog() -> Catalog {
         opus::ops::declare(crate::ops::declare(Catalog::default()))
@@ -944,7 +1058,7 @@ mod tests {
     #[test]
     fn a_program_is_shown_a_picture_as_it_is_told_of_it_and_not_again() {
         let mut asked = looks(request(&["Hi".to_owned()], ToolList::default()));
-        let shows = |asked: &BrainRequest, past| telling(asked, None).looks(past).is_some();
+        let shows = |asked: &BrainRequest, past| telling(asked, None, &[]).looks(past).is_some();
         for past in [Past::Whole, Past::Unheard, Past::Heard] {
             assert!(shows(&asked, past));
         }
@@ -964,7 +1078,7 @@ mod tests {
         });
         assert!(shows(&asked, Past::Whole));
         assert!(!shows(&asked, Past::Unheard) && !shows(&asked, Past::Heard));
-        let told = telling(&asked, None);
+        let told = telling(&asked, None, &[]);
         let look = told.looks(Past::Whole).unwrap();
         let [
             BrainBlock::Text(words),
@@ -977,7 +1091,7 @@ mod tests {
         assert_eq!((media_type.as_str(), &bytes[..]), ("image/png", &b"a"[..]));
         // What it is told before says how it sees it.
         let before = told.context(Past::Whole, 0, Sight::Beside);
-        let Some(BrainBlock::Text(came)) = before.get(2) else {
+        let Some(BrainBlock::Text(came)) = before.0.get(2) else {
             panic!("what the call came to")
         };
         assert!(came.contains("shown the picture itself"), "{came}");
@@ -1003,7 +1117,7 @@ mod tests {
             outcome: ToolOutcome::of(Value::from("nothing")),
         });
         let asked = looks(asked);
-        let told = telling(&asked, None);
+        let told = telling(&asked, None, &[]);
         let Next::Results(results) = &told.next else {
             panic!("results")
         };
@@ -1035,22 +1149,23 @@ mod tests {
             outcome: ToolOutcome::of(Value::from("nothing")),
         });
         let asked = looks(asked);
-        let told = telling(&asked, None);
-        let kept = |beside| texts(told.context(Past::Whole, beside, Sight::Beside));
+        let told = telling(&asked, None, &[]);
+        let kept = |beside| texts(told.context(Past::Whole, beside, Sight::Beside).0);
         let whole = kept(0);
         let [.., came, called] = &whole[..] else {
             panic!("what the call came to, and the next")
         };
         assert_eq!(came, "Your call note-list (c1) came to:\n\"nothing\"");
         assert!(called.contains("You called file-look (c1)"), "{called}");
-        let room = MAX_TOLD_BYTES - came.len() - called.len();
-        assert_eq!(kept(room), whole[2..]);
-        assert_eq!(kept(room + 1), whole[3..]);
+        let room = MAX_TOLD_BYTES - LEFT_OUT.len() - came.len() - called.len();
+        let after = |from: usize| [&[LEFT_OUT.to_owned()][..], &whole[from..]].concat();
+        assert_eq!(kept(room), after(2));
+        assert_eq!(kept(room + 1), after(3));
     }
 
     /// What goes before what a program is told next, as it reads that.
     fn before(told: &Telling<'_>, past: Past) -> Vec<String> {
-        texts(told.context(past, 0, Sight::Older))
+        texts(told.context(past, 0, Sight::Older).0)
     }
 
     fn texts(blocks: Vec<BrainBlock>) -> Vec<String> {
@@ -1070,7 +1185,7 @@ mod tests {
             provider: None,
         };
         let asked = request(&["Hi".to_owned()], ToolList::default());
-        let told = telling(&asked, Some(0));
+        let told = telling(&asked, Some(0), &[]);
         assert!(matches!(&told.next, Next::Question(words) if words[..] == ["Hi"]));
         assert!(before(&told, Past::Whole).is_empty());
         let mut said = asked.transcript.0.clone();
@@ -1088,7 +1203,7 @@ mod tests {
             history: 0,
         };
         // Its turn has told it what it began with.
-        let told = telling(&asked, None);
+        let told = telling(&asked, None, &[]);
         let Next::Results(results) = &told.next else {
             panic!("results")
         };
@@ -1125,14 +1240,14 @@ mod tests {
             history: 0,
         };
         // It was told the first, and said the second itself.
-        let told = telling(&asked, Some(2));
+        let told = telling(&asked, Some(2), &[]);
         let Next::Question(words) = &told.next else {
             panic!("a question")
         };
         assert_eq!(words[..], ["What is she called?"]);
         let since = before(&told, Past::Unheard);
         let unheard = [
-            "The home said:\nGood morning",
+            "CYFR said:\nGood morning",
             "Your person said:\nMy sister is called Ada.",
         ];
         assert_eq!(since, unheard);
@@ -1150,13 +1265,15 @@ mod tests {
             tools: ToolList::default(),
             history: 0,
         };
-        let told = telling(&asked, Some(0));
+        let told = telling(&asked, Some(0), &[]);
         let whole = before(&told, Past::Whole);
-        assert_eq!(whole.len(), 2);
-        assert!(whole[0].ends_with('b'));
+        assert_eq!(whole.len(), 3);
+        assert_eq!(whole[0], LEFT_OUT);
+        assert!(whole[1].ends_with('b'));
         // What it is shown beside that counts as if it were told.
-        let shown = told.context(Past::Whole, 100_000, Sight::Older);
-        assert_eq!(shown.len(), 1);
+        let (shown, given) = told.context(Past::Whole, 100_000, Sight::Older);
+        assert_eq!(texts(shown), [LEFT_OUT, &whole[2]]);
+        assert_eq!((given.told, given.left_out), (vec![2], vec![0, 1]));
     }
 
     /// What was said and held back is told to the program that goes on
@@ -1178,11 +1295,11 @@ mod tests {
             tools: ToolList::default(),
             history: 0,
         };
-        let since = before(&telling(&asked, Some(1)), Past::Unheard);
+        let since = before(&telling(&asked, Some(1), &[]), Past::Unheard);
         let unheard = ["Your person said:\nAnd tidy up", "You said:\nWatered."];
         assert_eq!(since, unheard);
         // One whose turn has told it all of that is told none of it again.
-        assert!(before(&telling(&asked, None), Past::Unheard).is_empty());
+        assert!(before(&telling(&asked, None, &[]), Past::Unheard).is_empty());
     }
 
     /// However a program divides what it says, it says no more in one answer

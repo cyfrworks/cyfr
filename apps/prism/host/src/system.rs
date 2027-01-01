@@ -639,6 +639,9 @@ pub struct Surface {
     left: Vec<u64>,
     /// Whether the device is locked, so that nobody can be before it.
     locked: bool,
+    /// Whether its person closed the app's window, and nothing of the app is to
+    /// be seen until they open it again.
+    unseen: bool,
     /// The last number given to an instance, a presentation, a page, a
     /// question or a decision.
     last: u64,
@@ -665,6 +668,7 @@ impl Surface {
             over: Vec::new(),
             left: Vec::new(),
             locked: false,
+            unseen: false,
             last: 0,
         }
     }
@@ -697,6 +701,11 @@ impl Surface {
     pub fn stood(&self, number: u64, ms: Millis, now: Steady) -> bool {
         let shown = self.shown.as_ref();
         shown.is_some_and(|it| it.item.number() == Some(number) && now >= it.since + ms)
+    }
+
+    /// Whether its document has the page `number` now.
+    pub(crate) fn has_up(&self, number: u64) -> bool {
+        self.shown.as_ref().and_then(|it| it.item.number()) == Some(number)
     }
 
     /// Whether it was given up.
@@ -1389,11 +1398,11 @@ impl Surface {
         acts
     }
 
-    /// The window the surface is owned by and modal to is another now. A
-    /// platform takes an owner only as a window is made, so the surface is
-    /// made anew: what it presents is shown again there, guarded. Nothing
-    /// interrupts a decision, a settlement or a submission: the surface goes
-    /// once that has ended.
+    /// The window the surface is owned by and modal to is another now, or out of
+    /// its person's sight. A platform takes an owner only as a window is made, so
+    /// the surface is made anew, at once or as they open the app: what it presents
+    /// is shown again there, guarded. Nothing interrupts a decision, a settlement
+    /// or a submission: the surface goes once that has ended.
     pub fn owned_anew(&mut self, now: Steady) -> Vec<Act> {
         let Document::Up { number, .. } = self.document else {
             return Vec::new();
@@ -1520,7 +1529,7 @@ impl Surface {
                 self.document = Document::Going { number };
                 vec![Act::Destroy(number)]
             }
-            Document::None if self.next().is_some() => {
+            Document::None if self.next().is_some() && !self.unseen => {
                 let number = self.number();
                 self.document = Document::Up {
                     number,
@@ -1679,6 +1688,12 @@ impl Surface {
         let mut acts = self.again(token, item, now);
         acts.extend(self.say(None, refusal));
         acts
+    }
+
+    /// Whether its person typed something there that is not sent.
+    pub(crate) fn is_typed(&self) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|it| it.typed && !it.is_carried())
     }
 
     /// Has what is presented say something beside its answers.
@@ -2117,6 +2132,14 @@ impl Surface {
         acts
     }
 
+    /// The app `is` out of its person's sight, or not any more. While it is, no
+    /// window is made here: whatever asks of them waits, and they are called for
+    /// it all the same.
+    pub fn out_of_sight(&mut self, is: bool, now: Steady) -> Vec<Act> {
+        self.unseen = is;
+        self.advance(now)
+    }
+
     /// Nobody can sign any more, since the device or its key is locked or the
     /// program ends. A decision is over by that and nothing is signed: its card
     /// is shown again.
@@ -2324,7 +2347,7 @@ fn guarded() -> GateRejection {
     refused(
         Class::Conflict,
         "guarded",
-        "This page had only just come, or changed. Nothing was done. Press it again.",
+        "This page had just appeared or changed, so nothing was done. Press again.",
     )
 }
 
@@ -2333,7 +2356,7 @@ fn unanswered() -> GateRejection {
     refused(
         Class::Unavailable,
         "not_answered",
-        "Your computer got no answer to whether it is you. Nothing was signed. \
+        "Your computer got no answer from you, so nothing was signed. \
          Press Sign to be asked again.",
     )
 }
@@ -2345,23 +2368,23 @@ fn unattended(error: PresenceError, origin: &str) -> GateRejection {
         PresenceError::Cancelled => return unanswered(),
         PresenceError::Failed => (
             "not_recognized",
-            "Your computer could not tell that it is you. Nothing was signed. \
+            "Your computer couldn’t tell that it’s you. Nothing was signed. \
              Press Sign to be asked again.",
         ),
         PresenceError::LockedOut => (
             "locked_out",
-            "Your computer takes no more tries for now. Nothing was signed.",
+            "Too many tries. Your computer won’t take any more for now. Nothing was signed.",
         ),
         // No browser has the way of a private link.
         PresenceError::Unavailable if !is_browsed => (
             "no_presence",
-            "This computer has no way to ask whether it is you, so nothing can be signed here. \
-             Sign on another device of yours that this CYFR lets in.",
+            "This computer has no way to ask if it’s you, so nothing can be signed here. \
+             Sign on another device of yours that is let in to this CYFR.",
         ),
         PresenceError::Unavailable => (
             "no_presence",
-            "This computer has no way to ask whether it is you. Nothing was signed: \
-             open this CYFR in your browser and ask for it there.",
+            "This computer has no way to ask if it’s you. Nothing was signed. \
+             Open this CYFR in your browser and start it there.",
         ),
     };
     refused(Class::Unavailable, reason, message)
@@ -2378,13 +2401,13 @@ fn unopened(error: HolderError) -> Option<GateRejection> {
         HolderError::PresenceExpired => Some(refused(
             Class::Unavailable,
             "presence_expired",
-            "Too long passed since you answered your computer. Nothing was signed. \
+            "Too much time passed since you answered your computer. Nothing was signed. \
              Press Sign to be asked again.",
         )),
         HolderError::Absent | HolderError::Unavailable => Some(refused(
             Class::Unavailable,
             "key_not_opened",
-            "This computer could not open its key. Nothing was signed.",
+            "This computer couldn’t open its key. Nothing was signed.",
         )),
     }
 }
@@ -2393,7 +2416,7 @@ fn unsignable() -> GateRejection {
     refused(
         Class::Corrupt,
         "unreadable_record",
-        "What this asks you to sign could not be read. Nothing was signed.",
+        "What this asks you to sign couldn’t be read. Nothing was signed.",
     )
 }
 

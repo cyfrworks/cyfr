@@ -33,6 +33,10 @@ zeroize.workspace = true
 gtk.workspace = true
 tauri-runtime-wry.workspace = true
 
+# Its picture beside the clock (`src/tray/clock.rs`).
+[target.'cfg(windows)'.dependencies]
+tauri = { workspace = true, features = ["tray-icon"] }
+
 [build-dependencies]
 prism-host.workspace = true
 tauri-build.workspace = true

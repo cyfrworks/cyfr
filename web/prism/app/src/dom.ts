@@ -16,7 +16,7 @@ const NEVER = /^(?:on|href$|src|action$|formaction$|style$|data$|xlink:)/i;
 export function el<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, attributes: Record<string, string | undefined> = {}, ...children: Child[]): HTMLElementTagNameMap[Tag] {
   const made = document.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) {
-    if (NEVER.test(name)) throw new TypeError(`${name} is not set here`);
+    if (NEVER.test(name)) throw new TypeError(`${name} isn’t set here`);
     if (value !== undefined) made.setAttribute(name, value);
   }
   made.append(...children.filter((child) => child !== undefined && child !== false));

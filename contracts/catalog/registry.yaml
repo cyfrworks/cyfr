@@ -12,7 +12,7 @@ owner: compendium
 # signed for (`registry.add`, `registry.offer`), and nothing else names one.
 operations:
   registry.inspect:
-    summary: Which registries you use, and what holds where you chose none.
+    summary: Which registries you use, and which ones apply where you chose none.
     effect: read
     planes: [external]
     caller: person
@@ -55,7 +55,7 @@ operations:
     comes_to: { registries: done }
     words:
       title: Use a registry
-      sentence: What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.
+      sentence: What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and every namespace without a registry of its own comes from it. If you use this one already, its credential is replaced, or removed if you choose none.
       labels: { address: Address, entry: Credential }
 
   # The whole of it, as it is to stand, if it is as its person saw it. It
@@ -92,7 +92,7 @@ operations:
       labels: { registries: Registries, namespaces: Namespaces }
 
   registry.offer:
-    summary: Have everyone here who chooses no other use this registry.
+    summary: Make everyone here who chose no other registry use this one.
     effect: write
     planes: [external]
     caller: person
@@ -115,7 +115,7 @@ operations:
     comes_to: { defaults: done }
     words:
       title: Offer a registry to everyone
-      sentence: What people here get and search for goes to this address, unless they choose another. The first is asked whenever they open Entries.
+      sentence: What people here get and search for goes to this address, unless they choose another. The first one is asked whenever they open Entries.
       labels: { address: Address }
 
   # Until an administrator says otherwise it is CYFR's own registry. An

@@ -45,8 +45,8 @@ export type Link = { kind: "setup"; token: string } | { kind: "invite"; code: st
 /** The changes a form of the kernel's asks for by what its person filled in there, which is kept nowhere else. Any other is one press beside what it changes. */
 export const FILLED: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "share.create", "vault.authorize", "vault.put"]);
 
-/** The operations the home answers once only (`replay: never`): never sent twice. */
-export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "session.unlock", "vault.authorize"]);
+/** The operations the home does once for each time it is asked (`replay: never`): never sent twice. */
+export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "program.input", "session.unlock", "vault.authorize"]);
 
 /**
  * The origin of the account's pages a kernel document names as its directory,
@@ -74,7 +74,7 @@ const AGAIN_MS = [1_000, 5_000, 30_000];
 /** Why a card is not signed from a tab that did not ask for its change. */
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
 /** Why what was signed is not used: its call was made in another session, is no longer kept, and is never made. */
-const SESSION_CHANGED = () => refused("conflict", "session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again.");
+const SESSION_CHANGED = () => refused("conflict", "session_changed", "You signed in again after you asked for this, so it wasn’t done. Ask for it again.");
 /** What a window says whose call another window of its person's carried out. */
 export const ELSEWHERE_DONE = () => refused("conflict", DONE_ELSEWHERE, "This was done in another window.");
 
@@ -175,7 +175,7 @@ export class Confirmations implements Home {
       else if (signed !== undefined) this.#keep(rest);
     } catch {
       // The home has it and asks for a signature, which would be for nothing: this tab could not make the call again.
-      if (card !== undefined) return { refusal: refused("unavailable", NOT_KEPT, "Your CYFR asks you to sign for this, but this browser could not remember what for. Cancel what it asks, and try again.") };
+      if (card !== undefined) return { refusal: refused("unavailable", NOT_KEPT, "This browser couldn’t keep what this CYFR asks you to sign. Cancel the card, and try again.") };
     }
     if (card !== undefined) {
       // The card may have been told before the call was answered with it: what it says of itself is kept with the call all the same.
@@ -268,7 +268,7 @@ export class Confirmations implements Home {
       this.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
     } catch {
       // Back from the account's pages nobody would know what was signed. The card waits as it did.
-      return "This browser could not keep what you are about to sign for. Make room in its storage, and sign again.";
+      return "This browser couldn’t keep what you are about to sign. Free some of its storage, and sign again.";
     }
     return undefined;
   }

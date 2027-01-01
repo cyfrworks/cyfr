@@ -187,8 +187,8 @@ static class Hand
 
     static void Presses(string name, string role, string called)
     {
-        // What opens and closes a part of a page is a button to Windows.
-        if (role is "summary") role = "button";
+        // What unfolds by a press is a button to Windows.
+        if (role == "summary") role = "button";
         // A field's name goes on with what stands in it, and so does one that is told with … at its end.
         var goesOn = role == "entry" || called.EndsWith('…');
         var at = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && (it.Text == called || goesOn && it.Text.StartsWith(called.TrimEnd('…')))));
@@ -408,6 +408,12 @@ static class Hand
                 break;
             case "keys": Keys(rest); break;
             case "writes": Writes(rest[0]); break;
+            // As the taskbar does, whose own menu no hand finds by its name.
+            case "closes":
+                foreach (AutomationElement window in Windows())
+                    if (Programs(rest[0]).Contains(window.Current.ProcessId) && window.Current.Name != "" && window.TryGetCurrentPattern(WindowPattern.Pattern, out var its))
+                        ((WindowPattern)its).Close();
+                break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
             case "before": return Before();

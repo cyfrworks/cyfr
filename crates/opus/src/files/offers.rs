@@ -61,12 +61,12 @@ pub(super) const NO_OFFER: Refusal = Refusal::new(
 const NOT_THERE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("recipient_not_seated"),
-    "They do not sit in this thread.",
+    "They aren't in this thread.",
 );
 const TO_YOURSELF: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("offer_to_yourself"),
-    "These files are yours already.",
+    "These files are already yours.",
 );
 const NAMED_ALIKE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -77,9 +77,9 @@ const NAMED_ALIKE: Refusal = Refusal::new(
 /// Why an offer does not go where it was asked to: it ended before, so.
 pub(super) fn over(state: OfferState) -> Refusal {
     let (reason, message) = match state {
-        OfferState::Accepted => ("offer_accepted", "These files were taken already."),
-        OfferState::Declined => ("offer_declined", "These files were turned down."),
-        OfferState::Withdrawn => ("offer_withdrawn", "These files were taken back."),
+        OfferState::Accepted => ("offer_accepted", "These files were already accepted."),
+        OfferState::Declined => ("offer_declined", "These files were declined."),
+        OfferState::Withdrawn => ("offer_withdrawn", "This offer was withdrawn."),
         OfferState::Offered | OfferState::Ended => ("offer_ended", "This offer has ended."),
     };
     Refusal::new(Class::Conflict, Reason::new(reason), message)
@@ -302,6 +302,7 @@ fn cleared<'x>(
         code: asking::aqua(own),
         read_scopes: drew_on,
         digest: said(args, files)?,
+        asked: None,
     };
     let widening: Widening = match sanctum.flow().clear(rows, &said)? {
         Clearance::Cleared(clear)
@@ -310,6 +311,7 @@ fn cleared<'x>(
             return Ok(None);
         }
         Clearance::Cleared(_) => return Err(CORRUPT.into()),
+        Clearance::Refused(why) => return Err(why),
         Clearance::Wider(widening) => widening,
     };
     let (question, cards) = (

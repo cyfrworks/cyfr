@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"syscall"
+	"time"
 )
 
 // lockExclusive takes flock(LOCK_EX|LOCK_NB) on f, reporting busy while
@@ -37,6 +38,9 @@ func unlockExclusive(*os.File) {}
 // ReplaceFile renames from over to. A rename made durable on every
 // platform is ReplaceFile, then SyncDir of its directory.
 func ReplaceFile(from, to string) error { return os.Rename(from, to) }
+
+// ReplaceFileWithin is ReplaceFile: who reads a file here is in nobody's way.
+func ReplaceFileWithin(from, to string, _ time.Duration) error { return ReplaceFile(from, to) }
 
 // PlaceFile gives from the name to, where nothing is at it, and is
 // fs.ErrExist where something is.

@@ -6,6 +6,7 @@
 //! goes on with it.
 
 use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
+use opus::Programs;
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal};
 
@@ -13,9 +14,9 @@ use crate::ops::crew::{Avatar, Brain, Member, Model, Release, Whole};
 use crate::ops::{CrewSetAnswer, CrewSetArgs};
 use crate::seed::{Faces, Shipped};
 use crate::tables::{
-    ADD_CREW, ADD_FACED_REVISION, ADD_REVISION, CREW, CREW_AT, CREW_HEAD, CREW_ONE, CREW_SHIPPED,
-    CrewRow, FACE_AT, FaceRow, HeadRow, LAST_REVISION, LISTED, Pinned, RevisionRow, SET_CREW,
-    integer, json, maybe,
+    ADD_CREW, ADD_FACED_REVISION, ADD_REVISION, AnsweredRow, CREW, CREW_AT, CREW_HEAD, CREW_ONE,
+    CREW_SHIPPED, CrewRow, FACE_AT, FaceRow, HeadRow, LAST_ANSWERED, LAST_REVISION, LISTED, Pinned,
+    RevisionRow, SET_CREW, integer, json, maybe,
 };
 
 /// The name of a person's Aqua itself among their crew.
@@ -103,63 +104,88 @@ const PAGE: usize = 12;
 const NO_MEMBER: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("crew_member_not_found"),
-    "There is nobody of that name in your crew.",
+    "Nobody in your crew has that name.",
 );
 const BAD_NAME: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_name_malformed"),
-    "A name is lower-case letters, digits, - and _.",
+    "A name has lowercase letters, digits, - and _.",
 );
 const BAD_BRAIN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_brain_malformed"),
-    "That is no reagent to ask a model through.",
+    "That isn't a reagent that connects to a model.",
 );
 const NOT_FOLLOWED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_follows_nothing"),
-    "Only a reagent that is named without a version goes by the one in use.",
+    "The version in use only counts for a reagent named without a version.",
 );
 const NEEDS_TEXT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_member_needs_text"),
-    "Say what this one of your crew is told.",
+    "Write the instructions for this one of your crew.",
 );
 const NOT_RETIRED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("aqua_is_not_retired"),
-    "Your Aqua itself stays.",
+    "Your Aqua itself can't be retired.",
 );
 const TOLD_ONLY: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("rules_are_told"),
-    "The rules are a text, and nothing else.",
+    "The rules are text and nothing else.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("crew_full"),
-    "Your crew is as large as one may be.",
+    "Your crew is as large as it can be.",
 );
 const OWN_FACE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_face_not_chosen"),
-    "Your Aqua has its own face, and the rules have none.",
+    "Your Aqua has its own avatar, and the rules have none.",
 );
 const NO_SUCH_FACE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_face_unknown"),
-    "That face names a part or a colour this CYFR does not have.",
+    "That avatar uses a part or a colour this CYFR doesn't have.",
 );
 const UNREADABLE: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("crew_unreadable"),
-    "One of your crew could not be read.",
+    "One of your crew couldn't be read.",
 );
 fn default_brain() -> Brain {
     Brain::Model(Model {
         model: MODEL.to_owned(),
         reagent: REAGENT.to_owned(),
     })
+}
+
+/// What `brain` is now, to tell by whether what thought before was the same: the
+/// reagent and its model, or which of its accounts the program may be signed in to
+/// (`Programs::account`), whichever of its models it takes. None where there is no such
+/// program, or where nobody can say whose it is.
+pub(crate) fn thinks_with(
+    rows: &impl ScopedRead,
+    brain: &Brain,
+) -> Result<Option<String>, Refusal> {
+    match brain {
+        Brain::Model(it) => Ok(Some(json(&(&it.reagent, &it.model))?)),
+        Brain::Program(it) => Programs::account(rows, &it.name),
+    }
+}
+
+/// When `member` last answered with what it thinks with now.
+fn answered_at(rows: &impl ScopedRead, member: &Member) -> Result<Option<u64>, Refusal> {
+    let Some(with) = thinks_with(rows, &member.brain)? else {
+        return Ok(None);
+    };
+    let name = Some(member.name.as_str()).filter(|name| *name != SOUL);
+    let of = [("with", Value::Text(&with)), ("member", maybe(name))];
+    let last: Option<AnsweredRow> = rows.one(LAST_ANSWERED, of)?;
+    Ok(last.map(|last| last.0))
 }
 
 /// Who answers a turn: what it is told, what it may use and what it thinks
@@ -422,6 +448,7 @@ fn shown(rows: &impl ScopedRead, row: &CrewRow) -> Result<Member, Refusal> {
 /// One of the crew as they answer: what they are told, may use and think with.
 fn member(row: &CrewRow) -> Result<Member, Refusal> {
     Ok(Member {
+        answered_at: None,
         avatar: None,
         brain: said_brain(row)?.unwrap_or_else(default_brain),
         name: row.name.clone(),
@@ -451,6 +478,7 @@ impl Crew {
 /// A person's Aqua as it is before anything was written of it.
 fn unwritten() -> Member {
     Member {
+        answered_at: None,
         avatar: None,
         brain: default_brain(),
         name: SOUL.to_owned(),
@@ -685,6 +713,9 @@ impl Crew {
         members.truncate(room);
         for row in &members {
             listed.push(shown(rows, row)?);
+        }
+        for member in &mut listed {
+            member.answered_at = answered_at(rows, member)?;
         }
         let next = listed.last().filter(|_| more).map(|last| last.name.clone());
         Ok((listed, next))

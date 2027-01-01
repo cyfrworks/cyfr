@@ -59,12 +59,13 @@ pub mod share {
             }),
             labels: &[("audience", "Shared with"), ("share", "What")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Change who a credential of yours is shared with.",
             args_schema: None,
             title: "Change who this is shared with",
             sentence: Some(
-                "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. It stays yours, and you can stop sharing at any time.",
+                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.",
             ),
         };
         type Args = ShareAudienceArgs;
@@ -146,12 +147,13 @@ pub mod share {
                 ("subject", "What"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Let someone else use a credential of yours.",
             args_schema: None,
             title: "Share this",
             sentence: Some(
-                "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. It stays yours, and you can stop sharing at any time.",
+                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.",
             ),
         };
         type Args = ShareCreateArgs;
@@ -257,6 +259,7 @@ pub mod share {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What you share, and what is shared with you.",
             args_schema: None,
@@ -322,12 +325,13 @@ pub mod share {
             }),
             labels: &[("share", "Share")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Stop sharing a credential of yours.",
             args_schema: None,
             title: "Stop sharing",
             sentence: Some(
-                "They use it no more, and what they always allowed with it is gone. A request that was sent already may still be answered.",
+                "They can no longer use it, and what they always allowed with it is cleared. A request that was already sent may still be answered.",
             ),
         };
         type Args = ShareRevokeArgs;
