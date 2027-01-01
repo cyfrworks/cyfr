@@ -1370,6 +1370,37 @@ async fn the_last_channel_of_a_device_ends_what_it_unlocked_as_it_closes() {
     assert!(home.acts(&me).await);
 }
 
+/// A window that goes to another address of the home's begins there before the
+/// channel it had is closed. That ends nothing of what it began: neither the
+/// challenge it was given nor the ticket it has for that.
+#[tokio::test]
+async fn what_is_unlocked_at_one_address_goes_on_as_the_channel_at_another_closes() {
+    let (home, alice) = (home(), alice());
+    home.alice().await;
+    let first = home.lets_device_in(&alice).await;
+    let client = certificate_of(&first).terms().client_id.clone();
+    let devices = home.sanctum.devices();
+    let mut old = first.caller;
+    for has_its_ticket in [false, true] {
+        let new = home.renews(&alice, ELSEWHERE, &client).await.unwrap();
+        let there = device_of(&new);
+        let ticket = if has_its_ticket {
+            let (ticket, _) = home.ticket(&there, &alice).await;
+            devices.closed(&old).await.unwrap();
+            ticket
+        } else {
+            let challenge = home.begins(&there).await;
+            devices.closed(&old).await.unwrap();
+            let proof = proof_args(&alice.device_proves(&challenge));
+            let said = answer(home.unlock(&there, proof).await);
+            Secret::new(said["ticketed"]["ticket"].as_str().unwrap().to_owned())
+        };
+        assert!(home.redeems_ticket(&ticket, ELSEWHERE).await.is_ok());
+        devices.closed(&new.caller).await.unwrap();
+        old = home.renews(&alice, ORIGIN, &client).await.unwrap().caller;
+    }
+}
+
 /// By when each was last here a person tells two devices of one name apart. One
 /// that is connected is here now.
 #[tokio::test]

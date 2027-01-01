@@ -384,16 +384,24 @@ impl Unlocking {
         is_good.then_some(ticketed)
     }
 
-    /// Ends every step of the device `kid`, or that of the one session `of`,
-    /// by the commit of `tx`, and says whether there is any.
-    fn end(self: &Arc<Self>, tx: &WriteTx<'_>, kid: Digest, of: Option<Id>) -> bool {
-        let is = move |session: Option<&Id>| of.is_none() || session == of.as_ref();
+    /// Ends every step of the device `kid` that `ends` says, by the session it
+    /// is of and where that is to be, by the commit of `tx`, and says whether
+    /// there is any.
+    fn end(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        kid: Digest,
+        ends: impl Fn(Option<&Id>, &Home) -> bool + Clone + Send + 'static,
+    ) -> bool {
         let challenged = {
-            let is = is.clone();
-            move |(by, challenge): &(Digest, Challenge)| *by == kid && is(challenge.session())
+            let ends = ends.clone();
+            move |(by, challenge): &(Digest, Challenge)| {
+                *by == kid && ends(challenge.session(), &challenge.binding().home)
+            }
         };
         let ticketed = move |it: &Ticketed| {
-            it.connection.kid == kid && is(Id::parse(&it.session.to_string()).as_ref())
+            let session = Id::parse(&it.session.to_string());
+            it.connection.kid == kid && ends(session.as_ref(), &it.connection.home)
         };
         let steps = lock(&self.0);
         let any = steps.challenges.iter().any(&challenged) || steps.tickets.iter().any(&ticketed);
@@ -431,7 +439,7 @@ fn end(
     rows.set_device(&device)?;
     end_sessions_where(core, tx, device.person, |it| it.device == Some(kid))?;
     core.connections.end(tx, kid);
-    core.unlocking.end(tx, kid, None);
+    core.unlocking.end(tx, kid, |_, _| true);
     asks_no_more(core, tx, kid);
     if let Some(athanor) = rows.athanor_of(device.person)? {
         tells_no_more(&rows, &athanor, kid, tx.now().0)?;
@@ -807,7 +815,11 @@ pub(crate) fn locks<O: Operation>(
         .map_err(|_| UNPROVEN)?;
     // No row says what waits to be unlocked, and it is taken away all the
     // same.
-    if core.unlocking.end(tx, device.kid, Some(session.clone())) {
+    let of = session.clone();
+    if core
+        .unlocking
+        .end(tx, device.kid, move |session, _| session == Some(&of))
+    {
         core.rows_mut(tx).reduces()?;
     }
     let Ok(id) = SessionId::parse(session.as_str()) else {
@@ -1526,7 +1538,8 @@ impl Devices {
     }
 
     /// Says that the channel of `caller`'s device closed. With the last of
-    /// a device's channels at an address, the sessions it unlocked there end.
+    /// a device's channels at an address, the sessions it unlocked there end,
+    /// and so does what it had begun to unlock there.
     pub async fn closed(&self, caller: &PersonCaller) -> Result<(), Refusal> {
         let Some(device) = caller.device().cloned() else {
             return Ok(());
@@ -1535,7 +1548,9 @@ impl Devices {
         let closed = self.core.store.write(Lane::Control, move |tx| {
             if core.connections.close(&device) {
                 core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
-                core.unlocking.end(tx, device.kid, None);
+                let home = device.home.clone();
+                core.unlocking
+                    .end(tx, device.kid, move |_, at| *at == home);
                 end_sessions_where(&core, tx, person, |it| device.unlocked(it))?;
             }
             Ok(())
