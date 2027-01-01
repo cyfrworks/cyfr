@@ -150,15 +150,19 @@ operations:
   # for it from. It opens the door for ten minutes, to a hello of a device of
   # that account and of nobody else's, or calls that off, and lets nobody in:
   # the device waits as any other does, and its person alone lets it in, by a
-  # passkey of theirs. They are told who opened it and when, wherever they are
-  # signed in.
+  # passkey of theirs. Whoever is not let in here is not found, whether or not
+  # there is such an account, and no directory is asked for it. It hands out the
+  # private link, so the kernel alone asks for it. Asked again while the door is
+  # open it changes nothing, and it opens for one person six times a day at the
+  # most. That person reads in `pairing.waiting` that an administrator opened it
+  # and when, and not who: nobody but an administrator is told who is one.
   door.expect:
     summary: Let a computer of someone's knock, or call that off.
     effect: write
     planes: [external]
     caller: person
     scope: home
-    kernel_only: false
+    kernel_only: true
     replay: safe
     reduces_authority: false
     recorded: true

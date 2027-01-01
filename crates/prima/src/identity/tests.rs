@@ -265,6 +265,7 @@ fn sign_in_requests() {
         "confirm",
         "let_in",
         "let_in_by_link",
+        "let_in_unlisted",
         "sign_in",
     ];
     assert_eq!(names, all);

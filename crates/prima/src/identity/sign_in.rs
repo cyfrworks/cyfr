@@ -223,6 +223,8 @@ pub enum Unanswered {
     WrongAudience,
     /// The answer is another account's.
     WrongIdentifier,
+    /// A device signed what a passkey alone may.
+    PasskeyAlone,
     UnknownKey,
     BadSignature,
     Unasserted(Unasserted),
@@ -235,6 +237,7 @@ impl Unanswered {
             Self::Expired => "expired",
             Self::WrongAudience => "wrong_audience",
             Self::WrongIdentifier => "wrong_identifier",
+            Self::PasskeyAlone => "passkey_alone",
             Self::UnknownKey => "unknown_key",
             Self::BadSignature => "bad_signature",
             Self::Unasserted(why) => why.name(),
@@ -295,7 +298,9 @@ impl PasskeyAnswer {
     }
 
     /// The passkey of `account` that signed `request`, which this home
-    /// minted and holds.
+    /// minted and holds. Where that lets a device in, `account` is the one that
+    /// the device said hello as, and never one that the answer names: it lists
+    /// the device, and a passkey of anybody else's lets in none of theirs.
     pub fn verify<'a>(
         &self,
         request: &Request,
@@ -307,6 +312,11 @@ impl PasskeyAnswer {
         request.is_open(&self.challenge, home, now)?;
         if self.identifier != account.identifier {
             return Err(Unanswered::WrongIdentifier);
+        }
+        if let Purpose::LetIn { kid } = &request.purpose
+            && !matches!(account.key(kid), Some(Key::Device { .. }))
+        {
+            return Err(Unanswered::UnknownKey);
         }
         let (key, point) = account
             .passkey(&self.credential_id)
@@ -380,6 +390,10 @@ impl DeviceAnswer {
         verifier: &dyn Verifier,
     ) -> Result<&'a Key, Unanswered> {
         request.is_open(&self.challenge, home, now)?;
+        // No device lets itself in, nor another.
+        if matches!(request.purpose, Purpose::LetIn { .. }) {
+            return Err(Unanswered::PasskeyAlone);
+        }
         let Some(key @ Key::Device { public }) = account.key(&self.kid) else {
             return Err(Unanswered::UnknownKey);
         };

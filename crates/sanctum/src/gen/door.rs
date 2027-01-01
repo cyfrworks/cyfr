@@ -289,7 +289,7 @@ pub mod door {
             turn_card: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Home,
-            kernel_only: false,
+            kernel_only: true,
             door: ::prima::op::Door::Sync,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
