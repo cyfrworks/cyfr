@@ -885,8 +885,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function drawFile(file: Attached, message: string, index: number): DrawnFile {
     const { name, media_type, size } = file;
     const element = el("figure", {});
-    const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved."));
-    const label = el("figcaption", { class: "file" }, `${name}, ${bytes(size)} `, save);
+    // That it is saved is said beside what saved it: the host says where only in its own window.
+    const saved = el("span", { class: "quiet", role: "status" });
+    const save = button("Save", async () => {
+      saved.textContent = "";
+      if (await asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved.")) saved.textContent = " Saved.";
+    });
+    const label = el("figcaption", { class: "file" }, `${name}, ${bytes(size)} `, save, saved);
     const show = button("Show", async () => {
       show.disabled = true;
       const read = await asked(() => attachment(kernel, { thread: known as string, message, index }, () => over), "That file could not be read.");

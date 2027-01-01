@@ -18,28 +18,53 @@ use tauri_plugin_dialog::FilePath;
 use super::{dialog, undone};
 use crate::Shell;
 
-/// Where the person said that the one file being saved goes.
+/// Where the person said that the one file being saved goes, and the folder
+/// they saved in last, while this program runs: the system's window begins
+/// there the next time, and not at the folder it begins at by itself.
 #[derive(Default)]
-pub(super) struct Said(Mutex<Option<(Asker, Place)>>);
+pub(super) struct Said {
+    place: Mutex<Option<(Asker, Place)>>,
+    last: Mutex<Option<PathBuf>>,
+}
 
 impl Said {
     fn keep(&self, asker: Asker, place: Place) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((asker, place));
+        *self.place.lock().unwrap_or_else(PoisonError::into_inner) = Some((asker, place));
     }
 
     fn take(&self, asker: Asker) -> Option<Place> {
-        let mut said = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut said = self.place.lock().unwrap_or_else(PoisonError::into_inner);
         said.take_if(|(of, _)| *of == asker).map(|(_, place)| place)
+    }
+
+    /// A file was saved at `path`: the next is offered beside it.
+    fn saved_at(&self, path: &Path) {
+        let folder = path.parent().map(Path::to_path_buf);
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = folder;
+    }
+
+    /// The folder of the last file that was saved, where it is still one.
+    fn last(&self) -> Option<PathBuf> {
+        let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        last.clone().filter(|folder| folder.is_dir())
     }
 }
 
 /// Has the person say where a file of this name goes. Before it takes the
 /// place of another, the system's window asks them.
 pub(crate) fn ask(shell: &Shell, asker: Asker, name: String) {
+    let last = shell.app().state::<Said>().last();
     dialog::choose(
         shell,
         asker,
-        move |files, then| files.set_file_name(name).save_file(then),
+        move |files, then| {
+            let files = files.set_file_name(name);
+            let files = match last {
+                Some(folder) => files.set_directory(folder),
+                None => files,
+            };
+            files.save_file(then);
+        },
         move |shell, chosen: Option<FilePath>| {
             let Some(chosen) = chosen else {
                 shell.with(|homes, _| homes.replied(asker, Ok(Reply::Cancelled)));
@@ -58,9 +83,12 @@ pub(crate) fn ask(shell: &Shell, asker: Asker, name: String) {
 /// All of it is here.
 pub(crate) fn write(shell: &Shell, asker: Asker, bytes: Vec<u8>) {
     let place = shell.app().state::<Said>().take(asker);
+    let app = shell.app().clone();
     shell.answer(asker, move || {
-        let saved = place.is_some_and(|place| place.write(&bytes).is_ok());
-        saved.then_some(Reply::Saved).ok_or_else(unsaved)
+        let place = place.filter(|place| place.write(&bytes).is_ok());
+        let place = place.ok_or_else(unsaved)?;
+        app.state::<Said>().saved_at(&place.path);
+        Ok(Reply::Saved)
     });
 }
 
@@ -213,5 +241,17 @@ mod tests {
         assert!(said.take(asker(2)).is_none());
         assert!(said.take(asker(1)).is_some());
         assert!(said.take(asker(1)).is_none());
+    }
+
+    #[test]
+    fn the_next_file_is_offered_where_the_last_was_saved_while_that_folder_is_there() {
+        let folder = Folder::new("last");
+        let said = Said::default();
+        assert_eq!(said.last(), None);
+        said.saved_at(&folder.0.join("a.md"));
+        assert_eq!(said.last(), Some(folder.0.clone()));
+        // A folder that is gone is none to begin in.
+        said.saved_at(&folder.0.join("gone/a.md"));
+        assert_eq!(said.last(), None);
     }
 }

@@ -20,6 +20,11 @@ import { seated, sharedChoices } from "./threads.ts";
 import { type Choice, quoted } from "../../shared/src/names.ts";
 
 /** Where a person's files begin. */
+/** Saves the file at `path` on its person's computer, and says so once it is: the host says where only in its own window, and nothing else tells them that it is done. */
+async function saves(page: Page, kernel: Ground["kernel"], path: string): Promise<void> {
+  if (await page.does(() => kernel.download({ kind: "file", path }))) page.feedback(`Saved ${quoted(path.split("/").at(-1) ?? path)}.`);
+}
+
 export const ROOT = "data/";
 /** How many files that are in one place are each said by name. */
 const NAMED = 3;
@@ -92,7 +97,7 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
         called,
         el("div", { class: "metadata numeric" }, el("div", {}, bytes(size)), el("div", {}, when(written_at)), isLook && el("div", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
         button("Show", () => go({ page: "files", path })),
-        button("Download", () => page.does(() => kernel.download({ kind: "file", path }))),
+        button("Download", () => saves(page, kernel, path)),
         // Without it a person's Prism would look another way everywhere: that is chosen where they chose it.
         isLook ? button("Change in Settings", () => go({ page: "settings", section: "appearance" })) : page.act("file.delete", { path, seen: revision }, again),
       );
@@ -325,7 +330,7 @@ function file(ground: Ground, path: string): View {
   };
   page.actions(
     button("Its folder", () => go({ page: "files", path: parentOf(path) }), { class: "back-link" }),
-    button("Download", () => page.does(() => kernel.download({ kind: "file", path })), { class: "primary" }),
+    button("Download", () => saves(page, kernel, path), { class: "primary" }),
   );
   if (path === APPEARANCE_PATH) page.add(el("p", { class: "quiet" }, "This keeps your theme and thread view, as you chose them in Settings. Removed or renamed, it is not found the next time Prism looks, and Prism goes back to CYFR Classic and the Studio view."));
   page.add(shown);

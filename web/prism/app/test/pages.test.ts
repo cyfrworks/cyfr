@@ -3525,6 +3525,8 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Download").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["download", "data/notes.md"]]);
+  // That it is saved is said, in the page's quiet place for what was done: the host says where in its own window alone.
+  assert.equal(made.classed("feedback")[0]?.textContent, "Saved “notes.md”.");
   assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   kernel.picked = [{ name: "big.bin", media: "", size: 400_000, bytes: new Uint8Array(400_000).fill(7).buffer }];
   made.button("Put files here").click();
@@ -5480,6 +5482,8 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
   await press(1, "Save");
+  // Beside what saved it, it says that it is saved.
+  assert.equal(figure(1).tagged("span").some((said) => said.textContent === " Saved."), true);
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} ${first} 1`]]);
   // What was asked to be seen is put away again, and asked for once more.
   assert.deepEqual(figure(1).tagged("button").map(({ textContent }) => textContent), ["Save", "Hide"]);
