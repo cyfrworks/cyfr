@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use prism::{menu, windows};
 use prism_host::commands::{MAIN, SYSTEM};
-use tauri::{AppHandle, Manager as _, Resource, RunEvent};
+use tauri::{AppHandle, Manager as _, Resource, RunEvent, WindowEvent};
 
 /// What holds, and what tries it.
 type Try = (&'static str, fn(&AppHandle));
@@ -121,10 +121,13 @@ fn run(tries: fn(&AppHandle)) -> ! {
         let tried = catch_unwind(AssertUnwindSafe(|| tries(&its)));
         exit(i32::from(tried.is_err()));
     });
-    app.run(|_, event| {
-        if let RunEvent::ExitRequested { api, .. } = event {
-            api.prevent_exit();
-        }
+    app.run(|app, event| match event {
+        RunEvent::ExitRequested { api, .. } => api.prevent_exit(),
+        RunEvent::WindowEvent {
+            event: WindowEvent::Destroyed,
+            ..
+        } => windows::arrange(app),
+        _ => {}
     });
     unreachable!("a try ends the process")
 }
@@ -153,13 +156,18 @@ fn no_window_to_pick_files(app: &AppHandle) {
 }
 
 fn no_network(app: &AppHandle) {
-    let listens = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+    // A peer is asked for by its number, which finds it where no name is found.
+    // Something else may have one of the two that the number stands for.
+    let both = || {
+        let listens = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+        let hears = UdpSocket::bind(listens.local_addr().ok()?).ok()?;
+        Some((listens, hears))
+    };
+    let (listens, hears) = (0..50).find_map(|_| both()).expect("a port for both");
     listens.set_nonblocking(true).expect("it need not wait");
+    hears.set_nonblocking(true).expect("it need not wait");
     let port = listens.local_addr().expect("its address").port();
     open(app, MAIN);
-    // A peer is asked for by its number, which finds it where no name is found.
-    let hears = UdpSocket::bind(("127.0.0.1", port)).expect("the same port");
-    hears.set_nonblocking(true).expect("it need not wait");
     says(
         app,
         MAIN,
@@ -274,9 +282,7 @@ fn nothing_while_cyfr_asks(app: &AppHandle) {
     close(app, SYSTEM);
     press(app, MAIN);
     hand(&["key"]);
-    until("they are the page's again", || {
-        heard(app, MAIN) == r#"["pointerdown","keydown"]"#
-    });
+    hears(app, r#"["pointerdown","keydown"]"#);
 }
 
 /// Before macOS 26 WebKit has no switch that takes the name from a frame whose own
@@ -298,6 +304,7 @@ fn no_pointer_kept(app: &AppHandle) {
          }, true)",
     );
     press(app, MAIN);
+    hears(app, r#"["pointerdown"]"#);
     sleep(NEVER);
     assert_eq!(heard(app, MAIN), r#"["pointerdown"]"#);
 }
@@ -646,13 +653,15 @@ fn open(app: &AppHandle, label: &'static str) {
     );
 }
 
+/// Takes it away as the shell does, which arranges the windows as it is told
+/// that one is gone (`run`).
 fn close(app: &AppHandle, label: &'static str) {
     there(app, move |app| {
         let window = app.get_webview_window(label).expect("it is open");
+        windows::lets_go(app, label);
         window.destroy().expect("it goes");
     });
     until("it is gone", || app.get_webview_window(label).is_none());
-    there(app, windows::arrange);
 }
 
 /// What the expression `script` comes to in the page of `label`, if anything.
@@ -679,12 +688,32 @@ fn heard(app: &AppHandle, label: &str) -> String {
     asks(app, label, "globalThis.heard").expect("it answers")
 }
 
+/// The application's page comes to have heard just `what`. Where it does not, one
+/// press more says whether it hears its person at all.
+fn hears(app: &AppHandle, what: &str) {
+    if !comes(|| heard(app, MAIN) == what) {
+        let first = heard(app, MAIN);
+        press(app, MAIN);
+        sleep(NEVER);
+        let then = heard(app, MAIN);
+        panic!("the page heard {first}, and {then} after another press");
+    }
+}
+
 fn until(what: &str, is: impl Fn() -> bool) {
+    assert!(comes(is), "it did not come: {what}");
+}
+
+/// Whether it is so before long.
+fn comes(is: impl Fn() -> bool) -> bool {
     let most = Instant::now() + COMES;
     while !is() {
-        assert!(Instant::now() < most, "it did not come: {what}");
+        if Instant::now() > most {
+            return false;
+        }
         sleep(Duration::from_millis(100));
     }
+    true
 }
 
 // ── the person ──────────────────────────────────────────────
@@ -706,7 +735,11 @@ fn press_with(app: &AppHandle, label: &str, button: &str) {
     };
     let x = (f64::from(at.x) / by + 60.0).round();
     let y = ((f64::from(at.y) + f64::from(size.height) / 2.0) / by).round();
-    hand(&[button, &x.to_string(), &y.to_string()]);
+    let on = hand(&[button, &x.to_string(), &y.to_string()]);
+    // Another program's window may lie there: only Windows' hand says so.
+    if !on.is_empty() {
+        eprintln!("a {button} on {}", on.trim_end());
+    }
 }
 
 /// The windows on the screen that are the program's of process `of`, or its
