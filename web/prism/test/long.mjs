@@ -5,7 +5,8 @@
 // clock: each line is put in once, and the thread is drawn no more often than
 // the screen is. What it keeps: the end stays the end, and whoever reads
 // further up stays at the line they read, whatever comes and wherever they
-// go; what they selected stays selected; and every line is found.
+// go, also where the thread is read from its start because they fell behind;
+// what they selected stays selected; and every line is found.
 //
 //   node build.mjs && node test/long.mjs                   this machine's Chrome
 //   ENGINE=firefox node test/long.mjs                      Playwright's Firefox
@@ -153,6 +154,50 @@ await proof(async (keep) => {
   await sleep(200);
   assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
   step("and one press leads back to the end");
+
+  // ── read from its start ─────────────────────────────────────
+  const lines = () => page.call(APP, () => document.querySelectorAll(".said > li").length);
+  const anew = async () => {
+    const had = await lines();
+    await page.call(APP, () => document.querySelectorAll(".said > li").forEach((line) => line.setAttribute("data-before", "")));
+    home.fallBehind();
+    await page.waitFor(APP, "every line, drawn anew", (had) => document.querySelectorAll(".said > li:not([data-before])").length === had && document.querySelector("[data-before]") === null, had);
+    await sleep(200);
+  };
+  await anew();
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
+  await climbs(30);
+  const further = await page.call(APP, reads);
+  await anew();
+  assert.ok(Math.abs((await page.call(APP, stands, further.nth)) - further.top) <= 1, "the line that is read stands where it stood");
+  assert.equal(await page.call(APP, () => document.querySelector(".said-below").checkVisibility()), false, "nothing is new to them");
+  await climbs(3);
+  // So is what they read of a file, and a line that comes moves neither.
+  const file = Array.from({ length: 200 }, (_, nth) => `line ${nth}`).join("\n");
+  home.say({ message: { id: "msg_01a09fee-045b-770b-b745-a62792bb87b1", at: Date.now(), author: { person: ME }, body: "The list." } }, undefined, [{ name: "list.txt", media_type: "text/plain", base64: Buffer.from(file).toString("base64") }]);
+  await page.call(APP, () => document.querySelector(".said-below").click());
+  await page.call(APP, click, "figure button", "Show");
+  await page.waitFor(APP, "the file", () => document.querySelector("figure pre") !== null);
+  const filed = () => {
+    const text = document.querySelector("figure pre");
+    return [Math.round(text.scrollTop), Math.round(text.getBoundingClientRect().top)];
+  };
+  await page.call(APP, () => {
+    document.querySelector("figure pre").scrollTop = 1500;
+    document.querySelector(".said").scrollTop -= 150;
+  });
+  await sleep(100);
+  const open = await page.call(APP, filed);
+  assert.equal(open[0], 1500);
+  await anew();
+  assert.deepEqual(await page.call(APP, filed), open);
+  await page.call(APP, () => void (document.querySelector("figure pre").scrollTop = 300));
+  await more(LINES + 6, BODIES[1]);
+  assert.deepEqual(await page.call(APP, filed), [300, open[1]]);
+  await page.call(APP, () => document.querySelector(".said-below").click());
+  await sleep(100);
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
+  step("where the thread is read from its start, whoever was at its end is there, and whoever read further up, or in the middle of a file, is at the same line");
 
   // ── another width ───────────────────────────────────────────
   // Each line is as high as it is in this one: the end is the end, and the way up is as even.
