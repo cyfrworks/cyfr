@@ -86,7 +86,7 @@ const listing = { "vault.list": (args: Json) => ({ ok: LISTS(args) }) };
 /** The private link of a home, as its directory's page hands it out. */
 const PLAIN = "https://cyfr.run/open#1/4000/tcAA/key";
 /** How one's own link gets to one's other computer. */
-const TO_YOURSELF = "Send it to yourself, in a message or an e-mail, and open it on the other computer. It lets nobody in without your passkey.";
+const TO_YOURSELF = "Send it to yourself, in a message or an email, and open it on the other computer. It lets nobody in without your passkey.";
 const BOB = `per_${"b0".repeat(32)}`;
 const UNTIL = new Date(new Date().getFullYear() + 1, 0, 7, 14, 32).getTime();
 /** A home that is reached by its private link, where the door for a new computer opens and closes. */
