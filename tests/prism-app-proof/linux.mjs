@@ -192,7 +192,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.presses("button", label);
     },
     shows: () => hand("shows", "prism"),
-    /** How wide and how high what is called so is drawn. */
+    /** Where what is called so begins, and how wide and how high it is drawn. */
     measures: (role, called) => hand("measures", "prism", role, called),
     /** Puts a file into their own folder, and says where it is. */
     async saves(called, bytes) {

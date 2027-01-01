@@ -17,7 +17,7 @@
 #   ["presses", PROGRAM, ROLE, NAME]         presses what is called NAME, or with … at its
 #                                            end what is called so and goes on
 #   ["types", PROGRAM, ROLE, NAME, TEXT]     presses it and types TEXT
-#   ["measures", PROGRAM, ROLE, NAME]        how wide and how high what is called NAME is
+#   ["measures", PROGRAM, ROLE, NAME]        where what is called NAME begins, and how wide and how high it is
 #   ["scrolls", PROGRAM]                     turns the wheel over its dialog, to its end
 #   ["keys", KEY…]                           presses keys, wherever they go
 #   ["writes", TEXT]                         types TEXT, wherever it goes
@@ -383,7 +383,7 @@ def does(what, *rest):
         def look():
             of = next((it for it, is_, text in lines(name) if (is_, text) == (role, called)), None)
             box = of and of.get_extents(Atspi.CoordType.WINDOW)
-            return box and (box.width, box.height)
+            return box and (box.x, box.y, box.width, box.height)
 
         return until(f"the {role} {called!r} of {name}", look)
     elif what == "scrolls":

@@ -23,6 +23,8 @@ export const SAYS = {
   first: "Add a CYFR",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
+  /** What is at the head of the strip, by which its person goes to another. */
+  named: (host) => `${host}, your CYFRs`,
   live: (host) => `Live · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Add a model key so your Aqua can reply",
@@ -88,6 +90,7 @@ export function pages(desk) {
     async goes(host) {
       await app.opens(host);
       await desk.sees(SAYS.live(host));
+      await desk.sees(SAYS.named(host));
     },
 
     writes: (words) => desk.types("entry", "Message", words),
