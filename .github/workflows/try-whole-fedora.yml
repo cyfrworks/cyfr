@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+name: The whole app at Fedora's desktop, tried
+# A trial of this branch alone, and never merged.
+on:
+  push:
+    branches: [try/whole-fedora]
+permissions:
+  contents: read
+  actions: read
+env:
+  A_TEST: -test
+jobs:
+  linux-proof:
+    name: The .${{ matrix.package }}, proved at a desktop of ${{ matrix.screen }} (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64]
+        # The one is installed at a desktop of Ubuntu's, the other at one of Fedora's.
+        package: [deb, rpm]
+        screen: [x11, wayland]
+    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set out the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: 53116776458
+          github-token: ${{ github.token }}
+          name: cyfr-linux-${{ matrix.arch }}-test
+          path: package
+
+      - name: Set out the two that were made for the proof
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: 53116776458
+          github-token: ${{ github.token }}
+          name: beside-linux-${{ matrix.arch }}-test
+          path: beside
+
+      - name: Set out the homes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: 53116776458
+          github-token: ${{ github.token }}
+          name: homes-${{ matrix.arch }}
+          path: homes
+
+      - name: Set up what the proof is driven by
+        run: |
+          set -euo pipefail
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+          # GitHub's machine for arm64 comes without Chrome.
+          if [ ! -d /opt/google/chrome ]; then
+            scripts/ci/retry.sh curl -sSfL -o chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb
+            scripts/ci/retry.sh sudo apt-get update
+            scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends ./chrome.deb
+          fi
+          zstd -dc homes/image.tar.zst | docker load
+          tar -xf homes/locus-bins.tar
+          # Ubuntu keeps user namespaces from a program in a container, by which
+          # the engine shuts its pages in.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test it as its person uses it
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
+          PACKAGE: ${{ matrix.package }}
+          SCREEN: ${{ matrix.screen }}
+        run: node tests/prism-app-proof/proof.mjs package/*."$PACKAGE" beside pictures "--$SCREEN"
+
+      - name: Set the pictures aside
+            uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures-linux-${{ matrix.arch }}-${{ matrix.package }}-${{ matrix.screen }}
+          path: pictures
+          retention-days: 2
