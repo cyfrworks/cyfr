@@ -12,6 +12,7 @@ unsafe extern "C" {
     safe fn prism_window_hide_no_more();
     safe fn prism_window_in_dock(window: usize) -> u8;
     safe fn prism_program_comes_forward();
+    safe fn prism_another_in_front() -> bool;
 }
 
 /// Puts the program's own `window` out of sight, once it has left the whole
@@ -49,4 +50,10 @@ pub fn in_dock(window: *const c_void) -> InDock {
 /// on the main thread.
 pub fn comes_forward() {
     prism_program_comes_forward();
+}
+
+/// Whether the window in front is another program's. The window server is asked, which
+/// knows it before this program has heard of it.
+pub fn is_another_in_front() -> bool {
+    prism_another_in_front()
 }

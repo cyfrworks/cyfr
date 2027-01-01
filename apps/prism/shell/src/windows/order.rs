@@ -52,11 +52,13 @@ enum Event {
     Leaves,
     /// A card comes.
     Card,
+    /// The same, and they go to another program while the engine makes its window.
+    CardAsTheyGo,
     /// The page of the application ends, and another window is made for it.
     PageEnds,
 }
 
-const EVENTS: [Event; 9] = [
+const EVENTS: [Event; 10] = [
     Event::Quits,
     Event::SignsOut,
     Event::Chooses,
@@ -65,6 +67,7 @@ const EVENTS: [Event; 9] = [
     Event::PutsAway,
     Event::Leaves,
     Event::Card,
+    Event::CardAsTheyGo,
     Event::PageEnds,
 ];
 
@@ -137,6 +140,8 @@ struct World {
     has_ended: bool,
     /// Who has the keyboard in truth. None where that is another program.
     front: Option<&'static str>,
+    /// Whether they go while the next window for what is asked is made.
+    goes_within: bool,
     /// How often they pressed anywhere, and when they went to another program last.
     presses: usize,
     went: usize,
@@ -190,6 +195,7 @@ impl World {
             made: 0,
             has_ended: false,
             front: Some(MAIN),
+            goes_within: false,
             presses: 1,
             went: 0,
             is_awaited: false,
@@ -288,7 +294,22 @@ impl World {
     /// or by having it already. A desktop may give it to every window that is `new`,
     /// also where they went a moment after what it is for.
     fn asks_for_the_front(&mut self, label: &'static str, press: usize, is_new: bool) {
+        // All but Wayland say whose window is in front where they are asked.
+        if let Keyboard::In(was_at) = self.keyboard
+            && self.front.is_none()
+            && !self.has_front()
+        {
+            let nth = self.of(was_at).map_or(0, |it| it.nth);
+            self.does(Does::Told((was_at, nth), false));
+            self.keyboard = Keyboard::Coming(self.now);
+            return self.settles_who();
+        }
         let is_theirs = self.front.is_some() || press > self.went;
+        // A system gives it to a program that has not heard yet that they went.
+        let is_unheard = matches!(self.keyboard, Keyboard::In(_)) && self.front.is_none();
+        if is_unheard && !self.has_front() {
+            self.wrongs.push("it takes the front from where they went");
+        }
         if is_theirs || (is_new && self.has_front()) {
             if !is_theirs && !self.were_here {
                 self.wrongs.push("it stands over another program");
@@ -451,6 +472,15 @@ impl World {
                     self.asks(Page::Card, &mut acts);
                 }
                 acts.into_iter().for_each(|it| self.comes(it));
+            }
+            Event::CardAsTheyGo => {
+                // On Wayland a window has the front as it begins, before they go.
+                let is_made = self.page.is_none() && !self.is_out && !self.has_front();
+                self.happens(Event::Card);
+                match is_made {
+                    true => self.goes_within = true,
+                    false => self.happens(Event::Leaves),
+                }
             }
             // The next has no page to end before its window is made.
             Event::PageEnds if !std::mem::replace(&mut self.has_ended, true) => {
@@ -641,6 +671,9 @@ impl World {
                     MAIN => self.waits,
                     _ => stands == Stands::Unseen,
                 };
+                if label == SYSTEM && std::mem::take(&mut self.goes_within) {
+                    self.happens(Event::Leaves);
+                }
                 self.stand(label, stands, true);
                 if sees.calls.is_some() {
                     self.unheard = false;
@@ -802,5 +835,5 @@ fn nothing_is_lost_or_unheard_in_any_order() {
         wrongs.len(),
         wrongs.join("\n")
     );
-    assert_eq!(tried, (81 * 9 + 729 * 27) * 4 * 3 * 4);
+    assert_eq!(tried, (100 * 9 + 1_000 * 27) * 4 * 3 * 4);
 }
