@@ -205,6 +205,7 @@ async fn admitted(sanctum: &Sanctum, person: PersonId, account: String, log: Str
             read_at: now,
             paused: crate::rows::Paused::No,
             closed_after: None,
+            unread: false,
         })?;
         rows.add_athanor(&AthanorRow {
             id: athanor_of(person),
