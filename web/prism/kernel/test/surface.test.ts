@@ -500,7 +500,7 @@ test("an app that has an account says which, and begins with another where its p
 });
 
 test("what is typed of a CYFR stays while the page becomes another one, until that CYFR is in the list", () => {
-  const { shows, says, form } = surfaced();
+  const { shows, says, form, button } = surfaced();
   const { page } = vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> };
   const [first, second, third] = page.homes;
   let before = "";
@@ -529,11 +529,27 @@ test("what is typed of a CYFR stays while the page becomes another one, until th
   // What came of it is said, and the link is there to be mended.
   lists([first, second], { ...going, note: { unreached: {} } });
   assert.deepEqual([address().value, address().disabled], ["carol.example/invite#K7", false]);
-  // Its person lets go of it, and has the list again with what they typed.
-  lists([first, second]);
-  assert.equal(address().value, "carol.example/invite#K7");
+  // Its person mends it, and it is in the list: nothing of it is typed there any more.
+  types("carol.example/invite#K8");
+  lists([first, second], going);
   lists([first, second, third]);
   assert.equal(address().value, "");
+  // Who lets go of one that is gone to lets go of its link, while it is gone to and once it came to nothing.
+  for (const [note, key] of [[undefined, "Cancel"], [{ unreached: {} }, "Your CYFRs"]] as const) {
+    types("dora.example");
+    lists([first, second, third], { ...going, ...(note ? { note } : {}) });
+    assert.equal(address().value, "dora.example");
+    button(key).click();
+    lists([first, second, third]);
+    assert.equal(address().value, "", key);
+  }
+  // The host did not take that: the page stands, and so does the link.
+  types("dora.example");
+  const tried = lists([first, second, third], { ...going, note: { unreached: {} } });
+  button("Your CYFRs").click();
+  says({ t: "say", token: tried, refusal });
+  lists([first, second, third], { ...going, note: { unreached: {} } });
+  assert.equal(address().value, "dora.example");
   // And nothing of it is there for the next who opens the list.
   types("dave.example");
   says({ t: "close", token: before, why: "answered" });
@@ -1341,6 +1357,59 @@ test("the list that is told anew goes on with the link its person is at: what st
   other.says({ t: "close", token, why: "replaced" });
   other.shows({ t: "page", page }, null);
   assert.equal(other.document.activeElement?.tagName, "dialog");
+});
+
+test("the page that adds a CYFR goes on with its link as the list does, whoever put it there, and who leaves it takes their own along", async () => {
+  const made = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
+  let [token, waiting] = ["", 2];
+  /** The host tells the page anew, as the cards that wait at the first CYFR are more. */
+  const tells = (more: Json) => {
+    if (token) made.says({ t: "close", token, why: "replaced" });
+    waiting++;
+    token = made.shows({ t: "page", page: { ...page, ...more, homes: page.homes.map((row, nth) => (nth === 0 ? { ...row, waiting } : row)) } }, null);
+    made.looks();
+  };
+  const link = () => made.form().querySelectorAll("input")[0] as FakeElement;
+  const types = (words: string) => {
+    link().value = words;
+    link().dispatch("input");
+    link().setSelectionRange(1, 3);
+    made.looks();
+  };
+  const stands = () => [link().value, made.document.activeElement === link(), link().selectionStart, link().selectionEnd, made.answered.at(-1)];
+  const typed = () => ({ t: "typed", token, is: true });
+  tells({ adds: true });
+  types("https://mine.example");
+  tells({ adds: true });
+  assert.deepEqual(stands(), ["https://mine.example", true, 1, 3, typed()]);
+  // It came to nothing, and is there to be mended, which goes unsaid with the page as before.
+  const failed = { adding: { home: "https://mine.example", name: "mine.example", note: { unreached: {} } } };
+  tells(failed);
+  types("https://mind.example");
+  tells(failed);
+  assert.deepEqual(stands(), ["https://mind.example", true, 1, 3, typed()]);
+  // Another puts a link there: it is that one, until its person takes it out.
+  const offered = "https://given.example/invite#K7";
+  tells({ offered });
+  assert.deepEqual([link().value, made.answered.some((it) => it.token === token)], [offered, false]);
+  tells({ offered });
+  assert.equal(link().value, offered);
+  types("");
+  tells({ offered });
+  assert.equal(link().value, "");
+  // Who goes back to their CYFRs takes along what they typed, and not what somebody else put there.
+  for (const [words, stays] of [[undefined, ""], ["https://mine.example", "https://mine.example"]] as const) {
+    made.says({ t: "close", token, why: "answered" });
+    token = "";
+    tells({ offered });
+    if (words) types(words);
+    made.button("Your CYFRs").click();
+    await settle();
+    tells({});
+    assert.equal(link().getAttribute("aria-label"), "Add a CYFR");
+    assert.equal(link().value, stays);
+  }
 });
 
 test("whoever calls off a new name for a CYFR, or keeps it, has the link they were at, and what they type from then on stays too", async () => {
