@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::task::{Context, Poll, Waker};
 
 use prism_host::outside::Now;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
 use super::*;
 
@@ -32,6 +33,9 @@ struct Tried {
     does: Sender<Came>,
     closes_at: usize,
     on_close: Came,
+    /// How long the computer sleeps as the first is told to close.
+    sleeps: Duration,
+    over: isize,
     closed: AtomicUsize,
     refuses: Option<PresenceError>,
 }
@@ -45,6 +49,8 @@ impl Tried {
             does,
             closes_at,
             on_close: Came::Canceled,
+            sleeps: Duration::ZERO,
+            over: 0,
             closed: AtomicUsize::new(0),
             refuses: None,
         }
@@ -75,12 +81,16 @@ impl Desk for Tried {
         }
         let person = held(&self.person).take().expect("it is asked once");
         let prompt = IAsyncOperation::spawn(move || person.recv().map_err(|_| Error::empty()));
-        Ok((HWND::default(), prompt))
+        Ok((HWND(self.over as *mut _), prompt))
     }
 
     fn closes(&self, said: &str) {
         self.says(&format!("closes {said}"));
-        if self.closed.fetch_add(1, Ordering::SeqCst) + 1 == self.closes_at {
+        let before = self.closed.fetch_add(1, Ordering::SeqCst);
+        if before == 0 {
+            sleep(self.sleeps);
+        }
+        if before + 1 == self.closes_at {
             self.does.send(self.on_close).unwrap();
         }
     }
@@ -225,6 +235,43 @@ fn the_next_waits_for_the_end_of_one_that_was_taken_back() {
     };
     assert_eq!([first, next], ["asks a"; 2]);
     assert!(closes.iter().all(|it| it == "closes a"), "{closes:?}");
+}
+
+/// A computer that sleeps meanwhile takes none of the time that a question has
+/// to close.
+#[test]
+fn a_question_is_seen_to_its_end_after_a_sleep() {
+    let (line, told) = (line(), Told::default());
+    let mut desk = Tried::new(&told, 3);
+    desk.sleeps = 3 * Tried::GIVEN_UP;
+    lets_go(line, desk, "a", "asks a");
+    rests(line);
+    assert_eq!(*held(&told), ["asks a", "closes a", "closes a", "closes a"]);
+}
+
+/// The window that it was asked over takes presses again once it is given up,
+/// though Windows Hello still holds it, and not before.
+#[test]
+#[expect(unsafe_code, reason = "a window has no safe way in")]
+fn the_window_of_one_that_was_given_up_takes_presses() {
+    let (line, told) = (line(), Told::default());
+    let window = Window::new(None).unwrap();
+    // SAFETY: it is this thread's own window.
+    let takes = || unsafe { IsWindowEnabled(window.0) }.as_bool();
+    // SAFETY: as above.
+    let _ = unsafe { EnableWindow(window.0, false) };
+    let mut desk = Tried::new(&told, usize::MAX);
+    desk.over = window.0.0 as isize;
+    lets_go(line, desk, "a", "closes a");
+    assert!(!takes(), "it was given back while it was asked over");
+    // The window's own thread has to hear that it does.
+    let signal = Signal::new().unwrap();
+    let is_so = (0..100).any(|_| {
+        signal.rests(50).unwrap();
+        takes()
+    });
+    assert!(is_so, "nobody gave it back");
+    rests(line);
 }
 
 #[test]

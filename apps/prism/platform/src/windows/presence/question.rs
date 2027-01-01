@@ -16,6 +16,7 @@ use prism_host::outside::{Clock, Steady};
 use windows::Security::Credentials::UI::UserConsentVerificationResult as Came;
 use windows::Win32::Foundation::{HANDLE, HWND, WAIT_FAILED};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, MWMO_INPUTAVAILABLE,
     MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOMOVE,
@@ -29,9 +30,9 @@ type Answer = std::result::Result<Steady, PresenceError>;
 
 /// Where a question is put.
 pub trait Desk: Send + 'static {
-    /// How long a question that was taken back is seen after. Windows takes
-    /// half a second to close one, now and then some more, and asks again in
-    /// another window after a PIN that was wrong.
+    /// How long a question that was taken back is seen after while the computer
+    /// is awake. Windows takes half a second to close one, now and then some
+    /// more, and asks again in another window after a PIN that was wrong.
     const GIVEN_UP: Duration = Duration::from_secs(15);
 
     /// Puts it up, over the window that it hands back.
@@ -166,18 +167,35 @@ impl Question {
         }
         // Nobody waits for it, or nobody would hear of its answer. It is over
         // where Windows says so, and not as a window of it has closed.
-        let until = Instant::now() + D::GIVEN_UP;
-        while prompt.Status() == Ok(AsyncStatus::Started) && Instant::now() < until {
+        let is_up = || prompt.Status() == Ok(AsyncStatus::Started);
+        let mut left = D::GIVEN_UP;
+        while is_up() && !left.is_zero() {
+            let began = Instant::now();
             desk.closes(said);
             if self.signal.rests(AGAIN.as_millis() as u32).is_err() {
                 sleep(AGAIN);
             }
+            // No look takes more of it than that: as the computer sleeps the
+            // clock goes on, and nothing else does.
+            left = left.saturating_sub(began.elapsed().min(D::GIVEN_UP / 3));
+        }
+        if is_up() {
+            takes_presses(window);
         }
         drop(stands_by);
         if !is_heard {
             self.answers(Err(PresenceError::Failed));
         }
     }
+}
+
+/// Has `window` take presses again. Windows Hello gives them back only as its
+/// question is over, and with one that was given up its person would have
+/// nothing of CYFR's to press.
+#[expect(unsafe_code, reason = "a window has no safe way in")]
+fn takes_presses(window: HWND) {
+    // SAFETY: of a window that is gone it is refused.
+    let _ = unsafe { EnableWindow(window, true) };
 }
 
 /// What came of a prompt.
