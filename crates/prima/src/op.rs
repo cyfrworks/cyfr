@@ -341,6 +341,9 @@ pub struct OpDecl {
     /// What each argument a person is shown is called to them, by its name.
     /// One that is not here is shown to nobody.
     pub labels: &'static [(&'static str, &'static str)],
+    /// The path of each of those, or of what one holds, that is one of a few
+    /// values, with what a person is shown for each.
+    pub worded: &'static [(&'static str, &'static [(&'static str, &'static str)])],
     /// The path of each of those, or of what one holds, that is shown as JSON
     /// writes it: a document, which is whatever its caller made of it, and a
     /// text that may be empty, where that means something.
@@ -960,6 +963,7 @@ mod tests {
             recorded: false,
             resource: None,
             labels: &[],
+            worded: &[],
             as_written: &[],
             whether: &[],
             summary: "",

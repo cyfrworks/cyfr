@@ -87,13 +87,13 @@ await proof(async (keep) => {
   await page.call(KERNEL, click, "button", "Security");
   await shown("Security");
   const security = await looks();
-  assert.ok(security.keys.includes("Add another computer of yours") && security.keys.includes("Let someone add a new computer"), `${security.keys}`);
-  await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form[open] button")].find((made) => made.textContent === "Add another computer of yours").scrollIntoView({ block: "center" }));
+  assert.ok(security.keys.includes("Add another computer") && security.keys.includes("Let someone add a computer"), `${security.keys}`);
+  await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form[open] button")].find((made) => made.textContent === "Add another computer").scrollIntoView({ block: "center" }));
   await shoot("1-security-add-a-computer");
   // By the keys alone: the key, then what opens the door, and nothing is opened before that.
-  await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form[open] button")].find((made) => made.textContent === "Add another computer of yours").focus());
+  await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form[open] button")].find((made) => made.textContent === "Add another computer").focus());
   await key(enter);
-  await shown("Add another computer of yours");
+  await shown("Add another computer");
   const before = await looks();
   assert.deepEqual([before.keys, before.named, before.fits, asked("pairing.expect")], [["Cancel", "Get a link"], true, true, []]);
   await shoot("2-add-a-computer");
@@ -101,17 +101,17 @@ await proof(async (keep) => {
   await key(enter);
   await shown("Open this link on the new computer");
   const own = await looks();
-  assert.deepEqual([own.says[1], own.keys, own.named, own.fits, asked("pairing.expect")], [PLAIN_LINK, ["Call it off", "Close", "Copy"], true, true, [{ open: true }]]);
-  assert.equal(own.says[2], "Send it to yourself, in a message or an e-mail, and open it on the other computer. It lets nobody in without your passkey.");
-  assert.match(own.says[3], /^A new computer of yours can ask to come in by this link until \d.*, or until one has come\.$/);
+  assert.deepEqual([own.says[1], own.keys, own.named, own.fits, asked("pairing.expect")], [PLAIN_LINK, ["Cancel", "Close", "Copy"], true, true, [{ open: true }]]);
+  assert.equal(own.says[2], "Send it to yourself, in a message or an email, and open it on the other computer. It lets nobody in without your passkey.");
+  assert.match(own.says[3], /^One new computer of yours can ask to be let in with this link until \d.*\.$/);
   // The keyboard is at what there is to do with the link, and the link is copied by it.
   assert.equal(own.focus, "Copy");
   await shoot("3-the-link-for-a-computer-of-yours");
   await key(enter);
   await page.waitFor(KERNEL, "that it was copied", () => /Copied|Select it and copy it/.test(document.querySelector("dialog.form[open] .status")?.textContent ?? ""));
-  await press("Call it off");
-  await shown("Called off");
-  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["What was allowed for a new computer of yours is taken back. One that has asked already still waits."], [{ open: true }, { open: false }]]);
+  await press("Cancel");
+  await shown("Cancelled");
+  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["The link for adding a computer of yours was cancelled. One that already asked still waits."], [{ open: true }, { open: false }]]);
   await shoot("4-called-off");
   await press("Close");
   step("Security opens the door for another computer of one's own by the keys alone, shows the link and until when, copies it, and closes the door again");
@@ -119,8 +119,8 @@ await proof(async (keep) => {
   // ── somebody else's, by an administrator ────────────────────
   await page.call(KERNEL, click, "button", "Security");
   await shown("Security");
-  await press("Let someone add a new computer");
-  await shown("Let someone add a new computer");
+  await press("Let someone add a computer");
+  await shown("Let someone add a computer");
   const whose = await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form[open] option")].map((made) => made.textContent));
   assert.equal(whose[0], "Choose one");
   assert.ok(whose.some((one) => one.startsWith("@bob ")), `${whose}`);
@@ -137,8 +137,8 @@ await proof(async (keep) => {
   await press("Get a link");
   await shown("Send them this link");
   const theirs = await looks();
-  assert.deepEqual([theirs.says[1], theirs.says.at(-1), theirs.keys, theirs.named, theirs.fits], [PLAIN_LINK, "It lets nobody in by itself: they confirm with their own passkey on the new computer. While it works, their Security page says that an administrator made it.", ["Call it off", "Close", "Copy"], true, true]);
-  assert.match(theirs.says[2], /^A new computer of @bob \(…\w+\) can ask to come in by this link until \d.*, or until one has come\.$/);
+  assert.deepEqual([theirs.says[1], theirs.says.at(-1), theirs.keys, theirs.named, theirs.fits], [PLAIN_LINK, "The link alone lets nobody in: they confirm with their own passkey. While it works, their Security page shows that an administrator made it.", ["Cancel", "Close", "Copy"], true, true]);
+  assert.match(theirs.says[2], /^One new computer of @bob \(…\w+\) can ask to be let in with this link until \d.*\.$/);
   assert.deepEqual(asked("door.expect"), [{ account: "bob", open: true }]);
   await shoot("6-the-link-for-somebody");
 
@@ -153,9 +153,9 @@ await proof(async (keep) => {
   await shoot("8-the-link-large-letters");
   await page.devtools("Emulation.clearDeviceMetricsOverride", {});
   await page.resize(1280, 860);
-  await press("Call it off");
-  await shown("Called off");
-  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["What administrators allowed for a new computer of @bob (…bob) is taken back. One that has asked already still waits."], { account: "bob", open: false }]);
+  await press("Cancel");
+  await shown("Cancelled");
+  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["The link for adding a computer of @bob (…bob) was cancelled. One that already asked still waits."], { account: "bob", open: false }]);
   await press("Close");
   step("an administrator opens the door for somebody else's new computer, is told what that does not do, and the link is whole in a narrow window and with large letters");
 
@@ -168,7 +168,7 @@ await proof(async (keep) => {
     part.scrollIntoView({ block: "center" });
     return { rows: [...part.querySelectorAll(".row")].map((row) => row.innerText.replace(/\s+/g, " ").trim()), says: [...part.querySelectorAll(":scope > p")].map((made) => made.textContent), keys: part.querySelectorAll("button, input, select").length };
   });
-  assert.deepEqual(reached, { rows: ["The CYFR app, by a private link On Only people who are let in get through.", "A browser, at home.example On Anyone can open the page. Only people who are let in can sign in."], says: ["This is changed on the computer CYFR runs on, with cyfr access."], keys: 0 });
+  assert.deepEqual(reached, { rows: ["The CYFR app, by a private link On Only members and people who were invited get through.", "A browser, at home.example On Anyone can open the page. Only members can sign in."], says: ["To change this, run cyfr access on the computer CYFR runs on."], keys: 0 });
   await shoot("9-this-cyfr-how-it-is-reached");
   await page.resize(360, 720);
   await sleep(200);

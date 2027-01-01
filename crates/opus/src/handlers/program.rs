@@ -9,8 +9,9 @@ use crate::ops::{
     ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramEmpty,
     ProgramEmptyAnswer, ProgramErrors, ProgramErrorsAnswer, ProgramFolder, ProgramFolderAnswer,
     ProgramHandlers, ProgramInspect, ProgramInspectAnswer, ProgramInstall, ProgramInstallAnswer,
-    ProgramList, ProgramListAnswer, ProgramOutput, ProgramRefusals, ProgramRefusalsAnswer,
-    ProgramSession, ProgramSessionAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
+    ProgramList, ProgramListAnswer, ProgramModels, ProgramModelsAnswer, ProgramOutput,
+    ProgramRefusals, ProgramRefusalsAnswer, ProgramSession, ProgramSessionAnswer, ProgramStatus,
+    ProgramStatusAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
 };
 use crate::{Acted, Opus, Programs};
 
@@ -119,6 +120,13 @@ impl ProgramHandlers for Opus {
         }))
     }
 
+    fn models(
+        &self,
+        call: Admitted<ProgramModels>,
+    ) -> BoxFuture<'_, Result<ProgramModelsAnswer, Refusal>> {
+        Box::pin(async move { self.programs().told_models(call).await })
+    }
+
     fn refusals(
         &self,
         call: Admitted<ProgramRefusals>,
@@ -147,6 +155,13 @@ impl ProgramHandlers for Opus {
                 .store()
                 .read(move |tx| Ok(Programs::opened(&call.read(tx)?, &call)?.into())),
         )
+    }
+
+    fn status(
+        &self,
+        call: Admitted<ProgramStatus>,
+    ) -> BoxFuture<'_, Result<ProgramStatusAnswer, Refusal>> {
+        Box::pin(async move { self.programs().told_status(call).await })
     }
 
     fn update(

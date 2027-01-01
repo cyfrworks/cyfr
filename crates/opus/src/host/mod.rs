@@ -77,7 +77,7 @@ const ENDED: &str = "ended";
 const UNANSWERED_FOR: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("authority_ended"),
-    "Whoever started this may no longer run it.",
+    "The person who started this is no longer allowed to run it.",
 );
 
 /// Why a call's attempt is not its own.
@@ -517,8 +517,8 @@ fn decide<'x>(
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
             answered(match moved {
                 Some(Moved { default, host, .. }) => unconnected(&format!(
-                    "{} It goes to {host} because you changed {default}. You can also go back to \
-                     what the reagent ships with.",
+                    "{} It goes to {host} because you changed {default}. You can also go back \
+                     to the reagent's own default.",
                     why.message
                 )),
                 None => unconnected(&why.message),

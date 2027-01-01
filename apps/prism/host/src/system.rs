@@ -703,6 +703,11 @@ impl Surface {
         shown.is_some_and(|it| it.item.number() == Some(number) && now >= it.since + ms)
     }
 
+    /// Whether its document has the page `number` now.
+    pub(crate) fn has_up(&self, number: u64) -> bool {
+        self.shown.as_ref().and_then(|it| it.item.number()) == Some(number)
+    }
+
     /// Whether it was given up.
     pub(crate) fn is_unmade(&self) -> bool {
         matches!(self.document, Document::Unmade)
@@ -2342,7 +2347,7 @@ fn guarded() -> GateRejection {
     refused(
         Class::Conflict,
         "guarded",
-        "This page had only just come, or changed. Nothing was done. Press it again.",
+        "This page had just appeared or changed, so nothing was done. Press again.",
     )
 }
 
@@ -2351,7 +2356,7 @@ fn unanswered() -> GateRejection {
     refused(
         Class::Unavailable,
         "not_answered",
-        "Your computer got no answer to whether it is you. Nothing was signed. \
+        "Your computer got no answer from you, so nothing was signed. \
          Press Sign to be asked again.",
     )
 }
@@ -2363,23 +2368,23 @@ fn unattended(error: PresenceError, origin: &str) -> GateRejection {
         PresenceError::Cancelled => return unanswered(),
         PresenceError::Failed => (
             "not_recognized",
-            "Your computer could not tell that it is you. Nothing was signed. \
+            "Your computer couldn’t tell that it’s you. Nothing was signed. \
              Press Sign to be asked again.",
         ),
         PresenceError::LockedOut => (
             "locked_out",
-            "Your computer takes no more tries for now. Nothing was signed.",
+            "Too many tries. Your computer won’t take any more for now. Nothing was signed.",
         ),
         // No browser has the way of a private link.
         PresenceError::Unavailable if !is_browsed => (
             "no_presence",
-            "This computer has no way to ask whether it is you, so nothing can be signed here. \
-             Sign on another device of yours that this CYFR lets in.",
+            "This computer has no way to ask if it’s you, so nothing can be signed here. \
+             Sign on another device of yours that is let in to this CYFR.",
         ),
         PresenceError::Unavailable => (
             "no_presence",
-            "This computer has no way to ask whether it is you. Nothing was signed: \
-             open this CYFR in your browser and ask for it there.",
+            "This computer has no way to ask if it’s you. Nothing was signed. \
+             Open this CYFR in your browser and start it there.",
         ),
     };
     refused(Class::Unavailable, reason, message)
@@ -2396,13 +2401,13 @@ fn unopened(error: HolderError) -> Option<GateRejection> {
         HolderError::PresenceExpired => Some(refused(
             Class::Unavailable,
             "presence_expired",
-            "Too long passed since you answered your computer. Nothing was signed. \
+            "Too much time passed since you answered your computer. Nothing was signed. \
              Press Sign to be asked again.",
         )),
         HolderError::Absent | HolderError::Unavailable => Some(refused(
             Class::Unavailable,
             "key_not_opened",
-            "This computer could not open its key. Nothing was signed.",
+            "This computer couldn’t open its key. Nothing was signed.",
         )),
     }
 }
@@ -2411,7 +2416,7 @@ fn unsignable() -> GateRejection {
     refused(
         Class::Corrupt,
         "unreadable_record",
-        "What this asks you to sign could not be read. Nothing was signed.",
+        "What this asks you to sign couldn’t be read. Nothing was signed.",
     )
 }
 

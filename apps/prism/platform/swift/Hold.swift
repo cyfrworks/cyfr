@@ -165,19 +165,16 @@ func windowStandsAlone(_ asking: UInt) {
   }
 }
 
-/// Shows the window at the address `asking` over the one that it belongs to, and
-/// gives it the keyboard. One that was tied to a window in the Dock is tied anew:
-/// AppKit counts it as shown else, and may have it on no screen. It is called on the
-/// main thread, once the other is back.
+/// Shows the window at the address `asking`, over the one at `below` where that is
+/// not 0, and gives it the keyboard. It belongs to that one from then: AppKit shows
+/// a window as it is tied to another, and may have it on no screen where the other
+/// is in the Dock. It is called on the main thread, once the other is back.
 @_cdecl("prism_window_shows_over")
-func windowShowsOver(_ asking: UInt) {
+func windowShowsOver(_ asking: UInt, _ below: UInt) {
   MainActor.assumeIsolated {
-    guard let window = NSApplication.shared.windows.first(where: { address($0) == asking })
-    else { return }
-    if let below = window.parent {
-      below.removeChildWindow(window)
-      below.addChildWindow(window, ordered: .above)
-    }
+    let all = NSApplication.shared.windows
+    guard let window = all.first(where: { address($0) == asking }) else { return }
+    all.first { address($0) == below }?.addChildWindow(window, ordered: .above)
     window.makeKeyAndOrderFront(nil)
   }
 }

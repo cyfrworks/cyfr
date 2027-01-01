@@ -273,7 +273,7 @@ fn is_offered(app: &AppHandle, bus: &DBusConnection) -> Result<(), glib::Error> 
                     Some(Does::Opens) => windows::comes(&app, press.take()),
                     Some(Does::Quits) => {
                         if let Some(shell) = app.try_state::<Shell>() {
-                            windows::is_kept(&app, &shell);
+                            shell.quits(windows::By::Desktop(press.take()));
                         }
                     }
                     None => {}
@@ -344,12 +344,12 @@ enum Does {
 }
 
 /// What a press on the picture has done. The desktop's token of it is kept for
-/// that.
+/// that, and so is the one of a press in its menu.
 fn pressed(method: &str, given: &Variant, press: &RefCell<Option<String>>) -> Option<Does> {
     match method {
         "ProvideXdgActivationToken" => {
             let (token,) = given.get::<(String,)>()?;
-            press.replace(Some(token));
+            press.replace(crate::press::read(token.as_ref()));
             None
         }
         "Activate" | "SecondaryActivate" => Some(Does::Opens),
@@ -577,6 +577,11 @@ mod tests {
             Some(Does::Opens)
         ));
         assert_eq!(press.take().as_deref(), Some("a-press"));
+        // A desktop that has none may say so by an empty one.
+        press.replace(Some("the-last".into()));
+        let none = ("",).to_variant();
+        assert!(pressed("ProvideXdgActivationToken", &none, &press).is_none());
+        assert_eq!(press.take(), None);
         assert!(pressed("ContextMenu", &at, &press).is_none());
     }
 }

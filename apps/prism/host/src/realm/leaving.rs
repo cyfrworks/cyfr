@@ -6,8 +6,9 @@
 //! It is held in memory alone, so it is gone once they quit or sign out, or a
 //! newer app takes this one's place. The first press of any is held back for
 //! that, and says what would go. The next goes, or the page's own key does,
-//! once those words have been before them. Nobody is kept in a program that
-//! cannot say it: the page has a while to come, and whoever closes its window
+//! once those words have been before them: where the system let no window of the
+//! app's come to them, the next press is the first again. Nobody is kept in a program
+//! that cannot say it: the page has a while to come, and whoever closes its window
 //! was told, whatever that showed them.
 //!
 //! **Whoever signs out and walks away means it.** So that goes by itself after
@@ -47,6 +48,10 @@ pub(super) struct Held {
     pressed: Steady,
     /// When it goes by itself, where nobody answers.
     deadline: Option<Wall>,
+    /// Whether its window had the keyboard since.
+    is_seen: bool,
+    /// They went, and it stands there unseen.
+    is_unseen: bool,
 }
 
 impl Held {
@@ -127,12 +132,36 @@ impl Homes {
             return true;
         };
         let is_same = held.is_same_press(now.steady);
+        if std::mem::take(&mut held.is_unseen) {
+            held.at = now.steady;
+            return false;
+        }
         let passed = now.steady.saturating_sub(held.at);
-        let is_read = match held.page {
+        let has_come = match held.page {
             Some(page) => passed >= COMES_MS || self.surface.stood(page, READS_MS, now.steady),
-            None => passed >= READS_MS,
+            None => true,
         };
-        is_read && !is_same
+        has_come && passed >= READS_MS && !is_same
+    }
+
+    /// Whoever pressed to leave went, or did not come. Where what says so was not
+    /// before them it is to be first, if it can say that at all.
+    pub(super) fn went_untold(&mut self) {
+        if let Some(held) = &mut self.leaving {
+            let stands = |page| self.surface.has_up(page);
+            held.is_unseen = !held.is_seen && held.page.is_none_or(stands);
+        }
+    }
+
+    /// The window of the surface has the keyboard. Whoever comes to it by themselves
+    /// reads it from now.
+    pub(super) fn is_told(&mut self, now: Now) {
+        if let Some(held) = &mut self.leaving {
+            held.is_seen = true;
+            if std::mem::take(&mut held.is_unseen) {
+                held.at = now.steady;
+            }
+        }
     }
 
     /// Whether they close the window of the surface by a press now.
@@ -153,7 +182,7 @@ impl Homes {
         if let Some(held) = &mut self.leaving
             && held.page.is_some_and(closes)
         {
-            (held.page, held.deadline) = (None, None);
+            (held.page, held.deadline, held.is_seen) = (None, None, true);
             (held.at, held.pressed) = (now.steady, now.steady);
         }
     }
@@ -247,6 +276,8 @@ impl Homes {
             at: now.steady,
             pressed: now.steady,
             deadline,
+            is_seen: self.is_at_surface,
+            is_unseen: false,
         });
         true
     }
@@ -256,18 +287,18 @@ impl Homes {
 fn unsent(leaving: Leaving, is_typing: bool) -> GateRejection {
     let message = match leaving {
         Leaving::Newer if is_typing => {
-            "What you typed here is not sent yet. Start CYFR once more, and it is gone."
+            "What you typed here isn’t sent yet. Start CYFR once more, and it is lost."
         }
         Leaving::Quit => {
-            "You wrote something in a thread that is not sent yet. Quit once more, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. Quit once more, and it is lost."
         }
         Leaving::SignOut => {
-            "You wrote something in a thread that is not sent yet. \
-             Sign out once more, or leave this open for a minute, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. \
+             Sign out once more, or leave this open for a minute, and it is lost."
         }
         Leaving::Newer => {
-            "You wrote something in a thread that is not sent yet. \
-             Start CYFR once more, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. \
+             Start CYFR once more, and it is lost."
         }
     };
     refused(Class::Conflict, "unsent", message)

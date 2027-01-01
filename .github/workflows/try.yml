@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [mend, old, engine, unheard] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [mend, engine, unheard] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -37,17 +37,15 @@ jobs:
           F=apps/prism/shell/src/windows.rs; N="whoever is at the application stays there as its page lets go of the keyboard"; M="both come by a press in the taskbar"
           python - ${{ matrix.n }} <<'P'
           import sys
-          p='apps/prism/shell/src/windows.rs'; s=open(p,encoding='utf8').read(); n=sys.argv[1]
+          p='apps/prism/shell/src/windows.rs'; n=sys.argv[1]
+          s=open(p,encoding='utf8').read()
           def r(a,b):
               global s
               assert s.count(a) == 1, a
               s=s.replace(a,b)
-          def deaf():
-              r('        asks();\n        if let Err(why) = prism_platform::changes_front(of, asks) {','        let _ = &asks;\n        if let Err(why) = prism_platform::changes_front(of, || ()) {')
-          if n == 'old':
-              r('            page_focused(&its, label, *has);','            if *has == *has { focused(&its, label, *has) } else { page_focused(&its, label, *has) };'); deaf()
           if n == 'engine':
-              r('    asks_windows(app);\n    if has {','    focused(app, label, has);\n    if has {'); deaf()
+              r('turns::is_told(&its, move |turn| page_focused(turn, label, has));','turns::is_told(&its, move |turn| { focused(turn, (label, nth), has); page_focused(turn, label, has) });')
+              r('in whose::now().missed(front) {','in whose::now().missed(front).take(0) {')
           if n == 'unheard':
               r('SAID.load(Ordering::Acquire) == nth','SAID.load(Ordering::Acquire) == nth + 9_999')
           open(p,'w',encoding='utf8',newline='').write(s)

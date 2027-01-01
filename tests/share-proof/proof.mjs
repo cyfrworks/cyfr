@@ -40,10 +40,10 @@ async function forgets({ session }) {
   await session.call("system.forget", { answer });
 }
 /** What a run is told once the credential its card named is not its person's to use any more, and what one is told whose person has none that fits. */
-const NONE = "No credential here fits this request.";
-const NEEDS = `${NONE} It needs one for GET at ${HOST}, sent as authorization: Bearer {}. Add one under Credentials in Settings, or replace yours there.`;
+const NONE = "No credential you can use fits this request.";
+const NEEDS = `${NONE} It needs one for GET at ${HOST}, sent as authorization: Bearer {}. Add one under Settings → Credentials, or replace yours there.`;
 /** What a run is told of a use past a cap, which is nobody's no. The reagent passes on what was said and not of what kind it is. */
-const USED_UP = "This was used as often as its owner allows in a day.";
+const USED_UP = "This was already used as often as its owner allows per day.";
 /** One use more of `runner`'s, and again, is refused for the cap, asks nobody, sends nothing and counts nothing. */
 async function isPast(runner, share) {
   const before = await uses(share);
@@ -123,7 +123,7 @@ try {
   await forgets(bea);
   const hers = await bea.runs("allow_once");
   assert.ok(facts(hers.card, "Credential").includes("Bea's own"));
-  assert.deepEqual([facts(hers.card, "Not used, and would fit"), called()], [["“Shared key”"], ["beas"]]);
+  assert.deepEqual([facts(hers.card, "Other credentials that fit (not used)"), called()], [["“Shared key”"], ["beas"]]);
   await bea.session.call("vault.revoke", { entry: own.entry });
   step("own_first: a key of one's own comes before one that is shared with them");
 

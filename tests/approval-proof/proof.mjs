@@ -42,9 +42,9 @@ try {
   assert.deepEqual([card.kind, card.line, card.state, card.title, card.verdicts], ["line", "credential", "open", "Use a credential", ["deny", "allow_once", "allow_always"]]);
   assert.deepEqual([facts(card, "Asked by"), facts(card, "Address")], [[REAGENT], [HOST]]);
   assert.ok(facts(card, "Credential").includes("OpenAI Home"));
-  assert.deepEqual(facts(card, "Not used, and would fit"), ["“OpenAI Work”, “A key of my own”"]);
+  assert.deepEqual(facts(card, "Other credentials that fit (not used)"), ["“OpenAI Work”, “A key of my own”"]);
   assert.deepEqual(called(), [], "a key was sent before its person said so");
-  step(`asked: a run that wants a credential waits at a card, which says who asks, for where, which one it would use and which others would fit ("${facts(card, "Not used, and would fit")}")`);
+  step(`asked: a run that wants a credential waits at a card, which says who asks, for where, which one it would use and which others would fit ("${facts(card, "Other credentials that fit (not used)")}")`);
 
   // others: a card is its person's to answer
   const never = card.card.replace(/.$/, (last) => (Number.parseInt(last, 16) ^ 1).toString(16));
@@ -86,8 +86,8 @@ try {
   await session.call("vault.update", { entry: work, default: true });
   const other = await alice.runs("allow_always");
   assert.ok(facts(other.card, "Credential").includes("OpenAI Work"));
-  assert.deepEqual(facts(other.card, "Not used, and would fit"), ["“OpenAI Home”, “A key of my own”"]);
-  assert.deepEqual(facts(other.card, "Always allows"), [`Use “OpenAI Work” at ${HOST}, for GET requests`]);
+  assert.deepEqual(facts(other.card, "Other credentials that fit (not used)"), ["“OpenAI Home”, “A key of my own”"]);
+  assert.deepEqual(facts(other.card, "Always allow covers"), [`Use “OpenAI Work” at ${HOST}, for GET requests`]);
   assert.deepEqual(called(), ["work"]);
   step("default: the credential its person says is used first is the one the next card names, and the one that is sent");
 
@@ -107,7 +107,7 @@ try {
   await session.call("vault.update", { entry: home, default: true });
   const first = await alice.runs("deny");
   assert.ok(facts(first.card, "Credential").includes("OpenAI Home"));
-  assert.deepEqual(facts(first.card, "Not used, and would fit"), ["“OpenAI Work”, “A key of my own”"]);
+  assert.deepEqual(facts(first.card, "Other credentials that fit (not used)"), ["“OpenAI Work”, “A key of my own”"]);
   assert.deepEqual([called(), await standing()], [[], kept]);
   await session.call("vault.update", { entry: home, default: false });
   await alice.runs();
@@ -126,10 +126,10 @@ try {
   await session.call("vault.revoke", { entry: home });
   assert.deepEqual(await standing(), []);
   const last = await alice.begins();
-  assert.deepEqual([facts(last.card, "Credential").includes("OpenAI Work"), facts(last.card, "Not used, and would fit")], [true, ["“A key of my own”"]]);
+  assert.deepEqual([facts(last.card, "Credential").includes("OpenAI Work"), facts(last.card, "Other credentials that fit (not used)")], [true, ["“A key of my own”"]]);
   // It ends while the card that names it waits.
   await session.call("vault.revoke", { entry: work });
-  assert.equal((await alice.ends(last.run)).why, "No credential here fits this request.");
+  assert.equal((await alice.ends(last.run)).why, "No credential you can use fits this request.");
   assert.deepEqual(called(), []);
   step("revoke: a credential that ended takes every answer about it along, and one that ends while its card waits is not sent, nor another in its place");
 

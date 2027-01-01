@@ -25,7 +25,7 @@ use crate::tiles::{Put, Tiles};
 const NOT_CLEARED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("clearance_of_other_words"),
-    "This was not cleared to be said here.",
+    "This wasn't allowed to be said here.",
 );
 
 /// The step of a turn that speaks, and all its turn has drawn on.

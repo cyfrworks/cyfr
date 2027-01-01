@@ -37,6 +37,7 @@ pub(crate) fn is() -> bool {
         .is_some_and(|at| is_another(at, Path::new("/proc/self/exe")) && is_the_systems(at))
 }
 
+/// It is begun by `press` as this one ends.
 pub(crate) fn pressed(press: Option<String>) {
     *held(&PRESSED) = press;
 }

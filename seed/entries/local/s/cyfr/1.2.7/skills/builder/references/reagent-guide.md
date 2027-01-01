@@ -508,8 +508,8 @@ A call outside the manifest is refused at once. Within it, CYFR asks the run's p
 | **Send a request** | A request to a host |
 | **Use a credential** | A request that names a need as its `connection` |
 | **Read a file**, **Write a file**, **List a folder**, **Delete a file** | An act on a path the manifest declares |
-| **Show a secret to code** | A value that the reagent reads itself |
-| **Allow what a reagent asks** | An action the reagent [asks about itself](#cyfrhostask--asking-before-an-action) |
+| **Show a secret to a reagent** | A value that the reagent reads itself |
+| **Allow what a reagent asks for** | An action the reagent [asks about itself](#cyfrhostask--asking-before-an-action) |
 
 The person answers **Deny**, **Allow once** or **Always allow**. An answer of always is for this reagent as one maker makes it, and not for one version of it. It is for what the card names: that host with the manifest's methods and schemes, that credential at its hosts, or that act below the declared folder. When another version of the same maker is chosen, what was always allowed goes on, and where that version asks for something else, a list of methods that is only shorter among it, the person is asked. Who goes back to an older version has every later one ask for everything again, until it is chosen once more. What comes under the same name from another registry, or by another key, is another reagent, and asks for everything anew. A version nobody chose has none of these answers, and can be given none: while its run waits, its cards can be allowed once. **Security**, in Prism's bar, takes an answer back.
 
@@ -719,7 +719,7 @@ interface ask {
 }
 ```
 
-The card is called **Allow what a reagent asks**. It names your reagent, the action by its name, "It will" with your summary, and the operation, whole.
+The card is called **Allow what a reagent asks for**. It names your reagent, the action by its name, "It will" with your summary, and the operation, whole.
 
 **Which actions.** Whatever cannot be undone. Name each in the manifest: `"asks": ["delete_table", "delete_rows"]`. The person reads that name, so make it say what happens to their things. Every card interrupts somebody, so ask about what matters and nothing else.
 

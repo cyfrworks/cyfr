@@ -250,7 +250,7 @@ fn readers(
 const MOVED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("audience_changed"),
-    "Someone else reads there now. Look again before you say it.",
+    "Someone else can read this thread now. Look again before you send it.",
 );
 
 /// How a card and a standing answer name what they are about: the thread,
@@ -315,7 +315,7 @@ fn is_of(rows: &Rows<'_, '_>, athanor: AthanorId, person: PersonId) -> Result<bo
 fn place(rows: &Rows<'_, '_>, thread: SharedThreadId, reader: PersonId) -> Result<String, Refusal> {
     Ok(match rows.thread(thread)? {
         Some(_) => called::thread(rows, thread, reader)?,
-        None => "A thread that is gone".to_owned(),
+        None => "A thread that no longer exists".to_owned(),
     })
 }
 
@@ -343,13 +343,13 @@ pub(crate) fn for_good(
             ScopeId::Athanor(athanor) if is_of(rows, *athanor, reader)? => {
                 own.push(format!("your {OWN}"));
             }
-            ScopeId::Athanor(_) => own.push(format!("somebody else's {OWN}")),
+            ScopeId::Athanor(_) => own.push(format!("someone else's {OWN}")),
         }
     }
     own.append(&mut threads);
     let from = deck::in_room(&own, ROOM_FOR_SOURCES).join("; ");
     Ok(format!(
-        "Whatever {who} says there until somebody joins. There: {there}. Drawn from: {from}."
+        "Anything {who} says in this thread until someone joins it: {there}. Based on: {from}."
     ))
 }
 
@@ -374,14 +374,14 @@ pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal>
     facts.extend(Fact::everybody(READ_BY, readers));
     for scope in widening.sources.iter() {
         facts.push(match scope {
-            ScopeId::Shared(thread) => place("Draws on", *thread)?,
+            ScopeId::Shared(thread) => place("Based on", *thread)?,
             ScopeId::Athanor(athanor) => {
                 let whose = if is_of(rows, *athanor, reader)? {
                     "Your"
                 } else {
-                    "Somebody else's"
+                    "Someone else's"
                 };
-                Fact::said("Draws on", format!("{whose} {OWN}"))
+                Fact::said("Based on", format!("{whose} {OWN}"))
             }
         });
     }

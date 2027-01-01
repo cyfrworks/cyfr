@@ -67,22 +67,22 @@ const COMPONENT: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
 const INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("reagent_invalid"),
-    "The reagent is not a WebAssembly component.",
+    "The reagent isn't a WebAssembly component.",
 );
 const FEATURE_REFUSED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("reagent_feature_refused"),
-    "The reagent uses a WebAssembly feature this runtime does not admit.",
+    "The reagent uses a WebAssembly feature that CYFR doesn't support.",
 );
 const IMPORT_REFUSED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("reagent_import_refused"),
-    "The reagent imports something CYFR does not offer a reagent.",
+    "The reagent imports something that CYFR doesn't provide.",
 );
 const WIT_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("wit_invalid"),
-    "The reagent's WIT does not read.",
+    "The reagent's WIT couldn't be read.",
 );
 const TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -550,11 +550,11 @@ fn functions(described: &Resolve, binary: &Resolve, world: WorldId) -> Result<Va
 fn mismatch(at: &str) -> Refusal {
     let shown: String = at.chars().filter(|c| !c.is_control()).take(120).collect();
     Refusal {
-        message: format!("The reagent's WIT does not describe it: {shown}.").into(),
+        message: format!("The reagent's WIT doesn't match it: {shown}.").into(),
         ..Refusal::new(
             Class::InvalidArgument,
             Reason::new("wit_mismatch"),
-            "The reagent's WIT does not describe it.",
+            "The reagent's WIT doesn't match it.",
         )
     }
 }
@@ -901,7 +901,7 @@ pub(crate) mod tests {
     /// can be built from, beside `cyfr:host`: whoever reads it copies it.
     #[test]
     fn the_worlds_the_shipped_scroll_shows_are_read() {
-        let builder = root().join("seed/entries/local/s/cyfr/1.2.6/skills/builder");
+        let builder = root().join("seed/entries/local/s/cyfr/1.2.7/skills/builder");
         // One that has another shown before it built in is read beside that.
         let read = |shown: &str, before: &[&str]| {
             let host = ("deps/cyfr-host/host.wit".to_owned(), HOST_WIT.into());

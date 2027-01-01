@@ -237,7 +237,7 @@ impl Handlers for Servers {
 }
 
 /// Where a test's browser is.
-const ORIGIN: &str = "https://home.example";
+pub const ORIGIN: &str = "https://home.example";
 
 /// The first account that ever was, signed in to a home whose Gate decides by
 /// its own rows (`signs_in`). They administer it.

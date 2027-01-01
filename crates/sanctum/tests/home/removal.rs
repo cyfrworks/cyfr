@@ -708,7 +708,7 @@ async fn a_removal_says_which_browsers_stay_signed_in() {
     drop(home.unlocks(&it.there, &it.stolen).await);
     let says = |many: &str, one: &str| {
         Some(format!(
-            "{many} where you signed in with a passkey. This CYFR cannot tell whether {one} is on this device. To be safe, press \u{201c}Sign out everywhere else\u{201d}, under Security."
+            "{many} where you signed in with a passkey. CYFR can't tell whether {one} is on this device. To be safe, press “Sign out everywhere else” under Security."
         ))
     };
     for (asks, expected) in [
@@ -767,7 +767,7 @@ async fn a_device_that_was_shut_out_is_told_why_and_how_it_comes_back() {
     let home = &it.home;
     let back = "Confirm with your passkey, on this device, to let it back in.";
     let nothing = told(home, &bob_and_device()).await;
-    assert_eq!(nothing, "This CYFR does not let this device in.");
+    assert_eq!(nothing, "This device isn't let in to this CYFR.");
 
     // Removed, by whoever was quicker: at the other computer, and in a browser.
     home.removes_device(&it.here, &it.stolen).await;
@@ -802,6 +802,6 @@ async fn a_device_that_is_out_for_no_known_reason_is_told_how_it_comes_back() {
     arca::testkit::by_hand(&folder.0, "UPDATE sanctum_devices SET ended_by = NULL");
     assert_eq!(
         told(&home, &alice).await,
-        "This device is let in here no more. Confirm with your passkey, on this device, to let it back in."
+        "This device is no longer let in here. Confirm with your passkey, on this device, to let it back in."
     );
 }

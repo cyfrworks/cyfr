@@ -93,7 +93,7 @@ fn why<T>(came: Result<T, Refusal>) -> (Class, String) {
 
 /// Why a device is out whose key, or the passkey that had let it in, went.
 const KEY_GONE: &str =
-    "The key of this device, or the passkey that let it in, was taken off your account.";
+    "This device's key, or the passkey that let it in, was removed from your account.";
 
 /// The device that came is out: its key is listed, so it waits where it is for
 /// its person to let it back in, and is told `why` it is out.
@@ -1379,7 +1379,7 @@ async fn a_device_of_somebody_who_is_here_is_told_that_its_invitation_was_not_us
         let Ok(Greeted::Waits(waits)) = hers else {
             panic!("her device waits for her")
         };
-        let unused = "You are in this CYFR already, so your invitation was not used.";
+        let unused = "You are already a member of this CYFR, so your invitation wasn't used.";
         assert_eq!(waits.message.starts_with(unused), brought);
         let lets_in = "Confirm with your passkey, on this device, to let it in.";
         assert!(waits.message.ends_with(lets_in), "{}", waits.message);
@@ -1993,7 +1993,7 @@ async fn what_ends_a_device_ends_one_that_a_restore_suspended() {
             assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
             continue;
         }
-        let closed = "This device is let in here no more.";
+        let closed = "This device is no longer let in here.";
         is_out(
             back,
             if what == "a closing" {

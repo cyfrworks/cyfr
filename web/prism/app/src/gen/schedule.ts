@@ -9,26 +9,26 @@ export interface ScheduleDeleteArgs {
 }
 export type ScheduleDeleteAnswer = { asked: { card: CardId } } | { deleted: { schedule: StandingId } };
 
-/** When a schedule of yours starts something, what, and what that is given. */
+/** When a schedule of yours runs, what it starts, and with which input. */
 export interface ScheduleInspectArgs {
   schedule: StandingId;
 }
 export type ScheduleInspectAnswer = { schedule: { exact: Exact; revision: Revision; schedule: StandingId; starts: Starts; state: ScheduleState; title: Title; when: When } };
 
-/** What starts at a time for you. */
+/** What is scheduled for you. */
 export interface ScheduleListArgs {
   after?: StandingId;
 }
 export type ScheduleListAnswer = { schedules: { next?: StandingId; schedules: Array<Schedule> } };
 
-/** Have a schedule start nothing until it is resumed. */
+/** Pause a schedule until it is resumed. */
 export interface SchedulePauseArgs {
   schedule: StandingId;
   seen: Revision;
 }
 export type SchedulePauseAnswer = { asked: { card: CardId } } | { paused: { schedule: StandingId } };
 
-/** Have a schedule that is paused go on. */
+/** Resume a paused schedule. */
 export interface ScheduleResumeArgs {
   schedule: StandingId;
   seen: Revision;
@@ -123,7 +123,7 @@ export const operations = {
       "labels": {
         "schedule": "Schedule"
       },
-      "sentence": "It starts nothing more, and what it started that still runs is stopped.",
+      "sentence": "It starts nothing from now on, and anything it started that is still running is stopped.",
       "title": "End this schedule"
     }
   },
@@ -150,9 +150,9 @@ export const operations = {
     "words": {
       "labels": {
         "schedule": "Schedule",
-        "seen": "The revision it is at"
+        "seen": "At revision"
       },
-      "sentence": "It starts nothing until you resume it, and what it started that still runs is stopped.",
+      "sentence": "It starts nothing until you resume it, and anything it started that is still running is stopped.",
       "title": "Pause this schedule"
     }
   },
@@ -161,9 +161,9 @@ export const operations = {
     "words": {
       "labels": {
         "schedule": "Schedule",
-        "seen": "The revision it is at"
+        "seen": "At revision"
       },
-      "sentence": "It goes on under your name until you pause or end it, whether you are here or not.",
+      "sentence": "It keeps running in your name until you pause or end it, also while you are away.",
       "title": "Resume this schedule"
     }
   },
@@ -172,13 +172,13 @@ export const operations = {
     "words": {
       "labels": {
         "schedule": "Schedule",
-        "seen": "The revision it is changed from",
-        "seen_paused": "Seen paused",
+        "seen": "Changed from revision",
+        "seen_paused": "Was paused",
         "starts": "Starts",
-        "title": "Called",
+        "title": "Name",
         "when": "When"
       },
-      "sentence": "While active, it runs under your name until you end it, whether you are here or not.",
+      "sentence": "While active, it runs in your name until you end it, also while you are away.",
       "title": "Schedule this"
     }
   }
@@ -197,19 +197,19 @@ export const turns = {
   "schedule.list": {
     "card": "none",
     "effect": "read",
-    "summary": "What starts at a time for you.",
+    "summary": "What is scheduled for you.",
     "title": "Schedules"
   },
   "schedule.pause": {
     "card": "scoped",
     "effect": "write",
-    "summary": "Have a schedule start nothing until it is resumed.",
+    "summary": "Pause a schedule until it is resumed.",
     "title": "Pause this schedule"
   },
   "schedule.resume": {
     "card": "scoped",
     "effect": "execute",
-    "summary": "Have a schedule that is paused go on.",
+    "summary": "Resume a paused schedule.",
     "title": "Resume this schedule"
   },
   "schedule.set": {

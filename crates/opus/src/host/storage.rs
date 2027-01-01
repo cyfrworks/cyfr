@@ -49,7 +49,7 @@ const CREDENTIAL_IN_FILE: &str = "file_holds_credential";
 const HOLDS_WHAT_WAS_SHOWN: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new(CREDENTIAL_IN_FILE),
-    "This holds a credential the run was shown, which is written to no file.",
+    "This contains a credential the run has read, so it isn't written to a file.",
 );
 
 /// Where what stood in a file and the last `brought` bytes of `whole`, which
@@ -67,7 +67,7 @@ fn joined(whole: &[u8], brought: usize) -> &[u8] {
 const UNLOOKED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("file_unlooked"),
-    "Nobody could look through this just now, and it was not written.",
+    "This couldn't be checked for credentials right now, so it wasn't written.",
 );
 
 impl By {
@@ -268,7 +268,7 @@ fn carried(path: &str) -> u64 {
 }
 
 fn too_large(what: &str, bytes: u64, most: u64) -> Answer {
-    let message = format!("The {what} has {bytes} bytes, and no more than {most} are carried.");
+    let message = format!("The {what} has {bytes} bytes, and at most {most} are allowed.");
     Answer::guest("response_too_large", &message)
 }
 
@@ -673,16 +673,13 @@ impl Opus {
         };
         let act = stored.act;
         if let Some(unnamed) = unnamed(&runnable.storage, act) {
-            return undeclared(&format!(
-                "The manifest does not name {} of files.",
-                unnamed.name()
-            ));
+            return undeclared(&format!("The manifest doesn't allow {}.", unnamed.said()));
         }
         let path = path_of(act, &stored.path);
         let declared = path.and_then(|path| Some((covering(&runnable.storage, &path)?, path)));
         let Some((declared, path)) = declared else {
             return undeclared(
-                "The path names no file or folder, or is outside what the manifest names.",
+                "The path isn't a file or folder, or it is outside what the manifest allows.",
             );
         };
         // Whoever is answered this is told whether the file holds what they
@@ -690,15 +687,14 @@ impl Opus {
         let read = || rows::was_let(&live.rows, live.run.id, named(Act::Read, &path, None, None));
         if act == Act::Replace && !read()? {
             return undeclared(
-                "Read this file first: whether it still holds something is said only to a run \
-                 that was let read it.",
+                "Read this file first. Only a run that may read it is told whether it has changed.",
             );
         }
         let most = runnable.limits.max_request_size;
         let contents = stored.contents.as_deref().unwrap_or_default();
         if contents.len() as u64 > most {
             let message = format!(
-                "The contents have {} bytes, and no more than {most} are taken.",
+                "The content has {} bytes, and at most {most} are allowed.",
                 contents.len(),
             );
             return answered(Answer::guest("request_too_large", &message));

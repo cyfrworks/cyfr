@@ -54,6 +54,7 @@ export type Notice =
   /** What was signed for came to nothing, or nobody knows what it came to, and whoever had asked for it is gone. */
   | { notice: "undone"; title: string; refusal: Rejection }
   | { notice: "not_finished" }
+  | { notice: "not_confirmed" }
   | { notice: "not_kept" }
   /** `accounts` is the host of the account service. */
   | { notice: "unasked"; accounts: string }
