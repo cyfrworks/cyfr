@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -142,7 +143,7 @@ func (i interruption) Unwrap() []error { return []error{i.err, prompt.ErrAborted
 var errQuestionInterrupted = errors.New("Interrupted; nothing was written.")
 
 // Main is the cyfr process: Ctrl-C, SIGTERM and SIGHUP (the terminal
-// closed) cancel the context every command runs under, so a command
+// closed) cancel the context every command runs under (signalled), so a command
 // unwinds through its own cleanup, a waiting tailnet join cancelled and the
 // lock released, rather than die with them; it answers the status the
 // process exits with (Run).
@@ -158,9 +159,53 @@ func Main() int {
 		rootCmd.SetArgs(args)
 	}
 	groupRunning = continued
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signalled()
 	defer stop()
 	return Run(ctx)
+}
+
+// takesCtrlC, while it is set, is asked of each Ctrl-C whether it took it: one it did
+// take, as an answer (untilCtrlC), or as another process's that got it too
+// (continueWithGroup), does not end the command.
+var takesCtrlC atomic.Pointer[func() bool]
+
+// signalled is the context of the cyfr process, which Ctrl-C, SIGTERM and SIGHUP end,
+// but for a Ctrl-C that is taken (takesCtrlC), with what lets go of them.
+func signalled() (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 8)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		for {
+			select {
+			case s := <-signals:
+				if takes := takesCtrlC.Load(); s != os.Interrupt || takes == nil || !(*takes)() {
+					cancel()
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return ctx, func() {
+		signal.Stop(signals)
+		cancel()
+	}
+}
+
+// untilCtrlC has the next Ctrl-C call pressed in place of ending the command, until
+// done: one alone, and another ends the command as ever.
+func untilCtrlC(pressed func()) (done func()) {
+	var was atomic.Bool
+	takes := func() bool {
+		if was.Swap(true) {
+			return false
+		}
+		pressed()
+		return true
+	}
+	takesCtrlC.Store(&takes)
+	return func() { takesCtrlC.CompareAndSwap(&takes, nil) }
 }
 
 // Run is the command line executed under ctx, answered as the status the

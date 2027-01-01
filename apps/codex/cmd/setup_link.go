@@ -41,8 +41,8 @@ var setupLinkCmd = &cobra.Command{
 // runSetupLink is `cyfr setup-link` in the working directory: under the
 // stack's lock and after recovery, CYFR stopped where it runs, the link made
 // (mintSetupToken), CYFR started again, whatever became of the link, and the
-// link printed last, for the CYFR app too where the private link is on
-// (setupInApp). Where that is on, what it goes through is said of a stopped CYFR
+// link printed last, for the CYFR app too where the private link is on, the way
+// that was chosen first (setupWays). Where that is on, what it goes through is said of a stopped CYFR
 // too (relaySaid). A CYFR that runs is stopped only once a person said yes.
 // One that started again on this machine alone has its link at the address it
 // has here, and that start's sentence and exit status are the command's.
@@ -124,23 +124,20 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		return errors.Join(fmt.Errorf("No link was made: %w", minted), started)
 	}
 	setupMinted = token
+	var app appWay
 	if running && head.Link() {
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		fmt.Fprint(out, beforeBrowser(setupInApp(l, err, "become an administrator of this CYFR")))
+		app = setupInApp(l, err, "become an administrator of this CYFR")
 	}
 	link, _ := setupLink(address)
+	open := "Open "
 	if address == words.Private && machine.remote() {
-		fmt.Fprintln(out, tunnelled(address))
-		where = " in a browser there"
+		open, where = tunnelled(address)+"\nOpen ", " in a browser there"
 		if running {
-			fmt.Fprint(out, "Then open ")
-		} else {
-			fmt.Fprint(out, "Open ")
+			open = tunnelled(address) + "\nThen open "
 		}
-	} else {
-		fmt.Fprint(out, "Open ")
 	}
-	fmt.Fprintln(out, hyperlink(out, link)+where+" to become an administrator of this CYFR.")
+	fmt.Fprintln(out, setupWays(head, app, open+hyperlink(out, link)+where+" to become an administrator of this CYFR."))
 	if !running {
 		fmt.Fprintln(out, "It opens once CYFR runs. Start it with cyfr up.")
 		if head.Link() {

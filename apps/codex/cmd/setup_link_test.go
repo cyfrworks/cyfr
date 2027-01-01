@@ -140,6 +140,12 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			if err := runUp(context.Background(), &out, false); err != nil {
 				t.Fatalf("cyfr up: %v", err)
 			}
+			want := "CYFR is running.\n" + c.after
+			if at := "http://localhost:" + strconv.Itoa(head.Port); c.opens && c.remote {
+				want += tunnelledTo(at, madeToken)
+			} else if c.opens {
+				want += setHere(at, madeToken)
+			}
 			where := ""
 			if !c.remote {
 				where += "  Open on this computer: http://localhost:" + strconv.Itoa(head.Port) + "/\n"
@@ -147,15 +153,11 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			if head.PublicURL != "" {
 				where += "  Open in a browser:     " + head.PublicURL + "/\n"
 			}
-			want := "CYFR is running.\n"
+			if where != "" && !c.later {
+				want += onceSetUp
+			}
 			if where != "" {
 				want += "\n" + where
-			}
-			want += c.after
-			if at := "http://localhost:" + strconv.Itoa(head.Port); c.opens && c.remote {
-				want += tunnelledTo(at, madeToken)
-			} else if c.opens {
-				want += setHere(at, madeToken)
 			}
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
@@ -204,9 +206,10 @@ func TestSetupLinkMakesOneOfAStoppedCYFR(t *testing.T) {
 	}
 }
 
-// With the private link on, the link made is said for the CYFR app first, by
-// that link and as the key it is, with what the link goes through; where the link
-// is not ready yet it says what makes one.
+// With the private link on, the link made is said for the CYFR app too, by
+// that link and as the key it is, with what the link goes through, after a browser
+// where CYFR has an address for one; where the link is not ready yet it says what
+// makes one.
 func TestSetupLinkIsSaidForTheAppToo(t *testing.T) {
 	for name, ready := range map[string]bool{"ready": true, "not ready": false} {
 		t.Run(name, func(t *testing.T) {
@@ -218,11 +221,11 @@ func TestSetupLinkIsSaidForTheAppToo(t *testing.T) {
 				s.answer("rpc.out", linkText(l))
 			} else {
 				s.answer("rpc.out", linkMarker+"\n")
-				want = "CYFR's private link is not ready yet (it is not connected yet), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n" + throughTailscale + "\n\nOr, in a browser:\n"
+				want = "\nCYFR's private link is not ready yet (it is not connected yet), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n" + throughTailscale + "\n"
 			}
 			var out bytes.Buffer
-			if err := runSetupLink(t.Context(), true, &out); err != nil || !strings.HasSuffix(out.String(), "Starting CYFR...\n"+want+madeLink) {
-				t.Errorf("cyfr setup-link answered %v and printed\n%s\nwant it to end\n%s", err, out.String(), want+madeLink)
+			if err := runSetupLink(t.Context(), true, &out); err != nil || !strings.HasSuffix(out.String(), "Starting CYFR...\n"+madeLink+want) {
+				t.Errorf("cyfr setup-link answered %v and printed\n%s\nwant it to end\n%s", err, out.String(), madeLink+want)
 			}
 		})
 	}
@@ -378,12 +381,12 @@ func TestASetupLinkOfACYFROnThisMachineAloneOpensHere(t *testing.T) {
 				}
 				want := "\nOpen " + here
 				if command == "cyfr up" {
-					want = setHere("http://localhost:4000", madeToken)
+					want = strings.TrimSuffix(setHere("http://localhost:4000", madeToken), lostLink)
 				}
 				if remote {
 					want = "\n" + sshLine + "\nThen open http://localhost:4000/setup#" + madeToken + " in a browser there to "
 				}
-				if !strings.Contains(out.String(), want) || command == "cyfr up" && !strings.HasSuffix(out.String(), "\n"+hereAlone) {
+				if !strings.Contains(out.String(), want) || command == "cyfr up" && !strings.HasSuffix(out.String(), "\n"+hereAlone+lostLink) {
 					t.Errorf("%s printed\n%s\nwant %q", command, out.String(), want)
 				}
 			})
@@ -454,7 +457,7 @@ func TestTheFirstSetupLinkIsALineOfTheOutput(t *testing.T) {
 			links = append(links, line)
 		}
 	}
-	if want := strings.Split(hereAnd("http://localhost:4000", "https://cyfr.example.com", madeToken, ""), "\n")[1:3]; !slices.Equal(links, want) {
+	if want := strings.Split(hereAnd("http://localhost:4000", "https://cyfr.example.com", madeToken, ""), "\n"); !slices.Equal(links, []string{want[1], want[4]}) {
 		t.Errorf("cyfr up prints the link as %q, want %q", links, want)
 	}
 	if strings.Contains(stderr, madeToken) {

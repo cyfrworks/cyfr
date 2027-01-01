@@ -77,8 +77,10 @@ const (
 	// upRest is what follows the link in the ending of cyfr up in
 	// linkScenario, on this machine's own terminal: CYFR's two addresses.
 	upRest = "\n  Open on this computer: " + testPrivate + "/\n  Open in a browser:     https://cyfr.example.com/\n"
-	// lostLink follows the setup link of a first start.
-	lostLink = "If you lose this link, run `cyfr setup-link` to make a new one.\n"
+	// lostLink follows the setup link of a first start, and onceSetUp comes before
+	// CYFR's addresses after it.
+	lostLink  = "\nThe setup link works once, wherever it is opened. If you lose it, run `cyfr setup-link` to make a new one.\n"
+	onceSetUp = "\nOnce CYFR is set up:"
 )
 
 // notReady is what is said of a link that is not ready yet, for why.
@@ -90,6 +92,12 @@ func notReady(why string) string {
 // private, the address on this computer.
 func setHere(private, token string) string {
 	return "\nOpen " + private + "/setup#" + token + " to set up its first administrator.\n" + lostLink
+}
+
+// thenHere is what follows the setup link of a first start of a CYFR at private, its
+// address on this computer alone.
+func thenHere(private string) string {
+	return onceSetUp + "\n  Open on this computer: " + private + "/\n"
 }
 
 // linkScenario is the update scenario's home with its link on, the waits for
@@ -159,10 +167,10 @@ func headSelection(t *testing.T, s *updateScenario) string {
 // lock, and nothing of the link service itself (it keeps its own relay
 // region), and prints it with its QR code, then CYFR's addresses. A first
 // start, no one set up, says the setup link for the CYFR app in the link's
-// place, after CYFR's addresses, and waits for it as long as a change does; then
-// it in a browser, whether the link is ready or not: over SSH with the command
-// that brings CYFR's address to the person's own computer, and at its browser
-// address too where it has one.
+// place, and waits for it as long as a change does, and then CYFR's addresses. The way
+// that was chosen comes first: a browser at CYFR's address where it has one, or the app,
+// and a browser on this computer where that has no link yet, over SSH with the command
+// that brings that address to the person's own computer.
 func TestUpPrintsTheLink(t *testing.T) {
 	const none = "it is not connected yet"
 	overSSH(t)
@@ -176,9 +184,9 @@ func TestUpPrintsTheLink(t *testing.T) {
 		ready         bool
 		where, rest   string
 	}{
-		{name: "a first start", ready: true, where: upRest, rest: first},
-		{name: "a first start, the link not ready", where: upRest, rest: first},
-		{name: "a first start on this computer alone", local: true, ready: true, where: "\n  Open on this computer: " + testPrivate + "/\n", rest: here},
+		{name: "a first start", ready: true, where: onceSetUp + upRest, rest: first},
+		{name: "a first start, the link not ready", where: onceSetUp + upRest, rest: first},
+		{name: "a first start on this computer alone", local: true, ready: true, where: thenHere(testPrivate), rest: here},
 		{name: "a first start on this computer alone, over SSH", local: true, remote: true, ready: true, rest: there},
 		{name: "a first start on this computer alone, over SSH, the link not ready", local: true, remote: true, rest: there},
 		{name: "a later start", later: true, ready: true, where: upRest},
@@ -212,13 +220,16 @@ func TestUpPrintsTheLink(t *testing.T) {
 			want := "CYFR is running.\n\n" + said + c.where
 			switch {
 			case !c.later && c.ready:
-				want = "CYFR is running.\n" + c.where + appSetup(l, madeToken) + c.rest
+				want = "CYFR is running.\n\n" + strings.TrimSuffix(c.rest, lostLink) + appAfter(l, madeToken) + lostLink + c.where
+				if c.local {
+					want = "CYFR is running.\n" + appSetup(l, madeToken) + c.rest + c.where
+				}
 			case !c.later:
 				wait := waitLine
 				if !terminal {
 					wait = strings.Replace(wait, " Ctrl-C stops waiting, and", "", 1)
 				}
-				want = "CYFR is running.\n" + wait + c.where + "\nCYFR's private link is not ready yet (" + none + "), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n" + throughTailscale + "\n\nOr, in a browser:\n" + c.rest
+				want = "CYFR is running.\n" + wait + "\n" + strings.TrimSuffix(c.rest, lostLink) + "\nCYFR's private link is not ready yet (" + none + "), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n" + throughTailscale + "\n" + lostLink + c.where
 			}
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
@@ -243,22 +254,22 @@ func TestUpPrintsTheLink(t *testing.T) {
 
 // A CYFR whose tailnet cannot serve it yet runs on this computer alone, and the
 // private link leads to it all the same. So each start, and `cyfr setup-link`,
-// says the link where it is on, first and as it does of any other CYFR; the
+// says the link where it is on, as it does of any other CYFR; the
 // start keeps its own sentence and exit status.
 func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n"
 	refusal := access.Refuse("tailnet_https_off", unservedHTTPSOff()).Message()
 	l := serverLink(t)
-	here := strings.TrimPrefix(setHere(testPrivate, madeToken), "\n") + hereAlone
+	here := strings.TrimSuffix(setHere(testPrivate, madeToken), lostLink) + hereAlone
 	up := func(out *bytes.Buffer) error { return runUp(t.Context(), out, false) }
 	for name, c := range map[string]struct {
 		first bool
 		run   func(out *bytes.Buffer) error
 		want  string
 	}{
-		"a first start":   {true, up, appSetup(l, madeToken) + here},
+		"a first start":   {true, up, here + appAfter(l, madeToken) + lostLink},
 		"a later start":   {false, up, "\n" + linkPasted(linkLine, l.String())},
-		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, "\n" + setupAgain(l, madeToken) + "Open " + testPrivate + "/setup#" + madeToken + " on this computer to become an administrator of this CYFR.\n"},
+		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, "\nOpen " + testPrivate + "/setup#" + madeToken + " on this computer to become an administrator of this CYFR.\n" + setupAgain(l, madeToken)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := linkScenario(t, "")

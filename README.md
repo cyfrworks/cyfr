@@ -79,12 +79,13 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker if it is missing an
 
 ### 3. Set up its first administrator
 
-`cyfr up` ends on a **setup link**. At a terminal it prints two, for the same thing, unless the private link is off:
+`cyfr up` ends on a **setup link**. It prints the link for the way you chose first, and below it the other ways to use it:
 
-- **For the [CYFR app](#the-cyfr-app), on any computer.** It begins with `cyfr://`. Sign in to the app, and paste it under **Add a CYFR**. It works from anywhere, so it is good for an hour.
-- **For a browser on the computer CYFR runs on.** It begins with `http://localhost:4000/setup#`. Open it there and press **Set up this CYFR**. It is good until it is used.
+- **In a browser at your address,** if you chose one. It begins with that address, such as `https://cyfr.example.com/setup#`. Open it once that address answers, and press **Set up this CYFR**.
+- **In the [CYFR app](#the-cyfr-app), on any computer,** unless the private link is off. It begins with `cyfr://`. Sign in to the app, and paste it under **Add a CYFR**. It works from anywhere, so it is good for an hour.
+- **In a browser on the computer CYFR runs on.** It begins with `http://localhost:4000/setup#`. Open it there and press **Set up this CYFR**.
 
-Either one is a key: the first person to use it becomes the administrator of this CYFR. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR, signed in as its administrator.
+Each of them is a key, and it works once: the first person to use it becomes the administrator of this CYFR. Until then, CYFR's addresses without it let nobody in. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR, signed in as its administrator.
 
 The link is shown once and kept nowhere. If you lost it, make a new one:
 
@@ -101,8 +102,6 @@ ssh -L 4000:127.0.0.1:4000 you@your-server
 ```
 
 Run that on your own computer, leave it open, and open the link in your browser there. With the private link you need none of this.
-
-If you chose an address for a browser, `cyfr up` prints the setup link at it too, for once that address answers.
 
 ### 4. Give Aqua a model
 
@@ -424,7 +423,7 @@ If the private link is the only way, no account at Google or GitHub can be conne
 
 Choose a browser address once. A change of address signs out every browser. Accounts and passkeys stay.
 
-**Tailscale.** Turn on HTTPS certificates on the DNS page of the Tailscale admin console. `cyfr` prints a link where you approve the machine; with `--tailscale-auth-key-file` it joins without one. The machine is called `cyfr` there unless you give another name with `--hostname`. That name becomes public, since the certificate is listed in logs anyone can search.
+**Tailscale.** Turn on HTTPS certificates on the DNS page of the Tailscale admin console. `cyfr` prints a link where you approve the machine; with `--tailscale-auth-key-file` it joins without one. While the first `cyfr up` waits for you there, Ctrl-C starts CYFR without Tailscale, and `cyfr access` adds it any time later. The machine is called `cyfr` there unless you give another name with `--hostname`. That name becomes public, since the certificate is listed in logs anyone can search.
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only if the domain's own ports 80 and 443 lead to them.
 

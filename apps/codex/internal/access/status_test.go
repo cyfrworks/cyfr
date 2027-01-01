@@ -194,7 +194,8 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 	if len(p.AddressChanges) != 3 || p.AddressChanges[0] != "Everyone who uses a browser at the old address signs in again at the new one, with the same passkey. Nothing changes at an address that CYFR keeps." {
 		t.Errorf("address changes %v", p.AddressChanges)
 	}
-	for _, change := range p.AddressChanges {
+	changes := slices.Concat(p.AddressChanges, noAddress)
+	for _, change := range changes {
 		if lower := strings.ToLower(change); strings.Contains(lower, "register the") || strings.Contains(lower, "registers") || strings.Contains(lower, "pair") {
 			t.Errorf("an address change asks for a passkey or a device again: %q", change)
 		}
@@ -205,6 +206,18 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 	email := h.preview(Target{Browser: BrowserDomain, Domain: "home.example.com", ACMEEmail: "ops@example.com"}, "")
 	if len(email.AddressChanges) != 0 || email.OldWords.CertificateEmail != "" || email.NewWords.CertificateEmail != "ops@example.com" {
 		t.Errorf("an email-only change previews %+v", email)
+	}
+	// With no browser address any more there is no new one to speak of.
+	for _, link := range []string{LinkOff, LinkOn} {
+		closed := h.preview(Target{Browser: BrowserNone, Link: link}, "")
+		if len(closed.AddressChanges) != map[string]int{LinkOff: 2, LinkOn: 3}[link] {
+			t.Errorf("with the link %s, no browser address changes %q", link, closed.AddressChanges)
+		}
+		for _, change := range closed.AddressChanges {
+			if strings.Contains(change, "new") {
+				t.Errorf("a closed address is said to have another: %q", change)
+			}
+		}
 	}
 }
 

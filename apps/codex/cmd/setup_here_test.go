@@ -31,22 +31,21 @@ func tunnelledTo(private, token string) string {
 const hereAlone = "It opens in a browser only at this address. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there.\n"
 
 // besides is how a first start over SSH (overSSH) says its setup link of token
-// at both of its addresses: private, and beside it the browser's, at, with
-// what it opens on.
+// at both of its addresses: the browser's, at, first, with what it opens on, and
+// private for as long as that one does not answer.
 func besides(private, at, token, on string) string {
-	return andAt(tunnelledTo(private, token), at, token, on)
+	return atFirst(at, token, on) + strings.TrimPrefix(tunnelledTo(private, token), "\n")
 }
 
 // hereAnd is besides at this computer's own terminal.
 func hereAnd(private, at, token, on string) string {
-	return andAt(setHere(private, token), at, token, on)
+	return atFirst(at, token, on) + strings.TrimPrefix(setHere(private, token), "\n")
 }
 
-// andAt is here, how a setup link of token is said at this computer's address, with
-// the browser's beside it.
-func andAt(here, at, token, on string) string {
-	return strings.TrimSuffix(here, lostLink) +
-		"Or open " + at + "/setup#" + token + on + " to do it there, once that address answers.\n" + lostLink
+// atFirst is how a setup link of token is said at the browser's address, at, with what
+// leads from it to the one on this computer.
+func atFirst(at, token, on string) string {
+	return "\nOpen " + at + "/setup#" + token + on + " to set up its first administrator.\n\nUntil that address answers, use this instead:\n"
 }
 
 // The command that brings an address of this machine to the person's own

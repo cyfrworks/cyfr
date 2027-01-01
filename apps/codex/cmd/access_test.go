@@ -505,11 +505,18 @@ func TestAccessConfirmsTheJoinBeforeItStarts(t *testing.T) {
 		askInput = answers("no")
 		var out bytes.Buffer
 		err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{hostname: "home"}, false, &out)
-		if err != nil || !strings.HasSuffix(out.String(), tailnetNamePublic+"\nJoin it? (yes/no) [no]: Nothing changed.\n") || len(s.joins) != 0 {
+		if err != nil || !strings.HasSuffix(out.String(), tailnetNamePublic+"\n"+tailnetNeeds+"\nJoin it? (yes/no) [no]: Nothing changed.\n") || len(s.joins) != 0 {
 			t.Fatalf("a declined join answered %v and joined %v:\n%s", err, s.joins, out.String())
 		}
 		if !strings.Contains(out.String(), "This joins this machine to your tailnet as `home`") {
 			t.Errorf("the join was not described before it was asked:\n%s", out.String())
+		}
+		// What the change does to a CYFR in use is said of one alone.
+		bootedHere(t)
+		askInput = answers("no")
+		out.Reset()
+		if err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{}, false, &out); err != nil || !strings.HasSuffix(out.String(), tailnetNeeds+"\n"+tailnetMeans+"\nJoin it? (yes/no) [no]: Nothing changed.\n") {
+			t.Errorf("a CYFR in use is asked about the join, which answered %v, with\n%s", err, out.String())
 		}
 	})
 	t.Run("joined, then the change declined", func(t *testing.T) {
@@ -678,7 +685,7 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 	// the list is what follows if the address changes, and says so.
 	out.Reset()
 	printPreview(&out, access.Preview{New: local, NewWords: access.Describe(local, testPrivate), AddressChanges: []string{"Every browser signs in again."}}, true)
-	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address that .env had, so it cannot tell whether the address changes. If it does:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
+	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address that .env had. If there was one for browsers on other devices, it goes, so:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
 		t.Errorf("the preview from an unreadable .env is\n%s\nwant\n%s", out.String(), want)
 	}
 	// A proxy shows the trust it takes from .env when none is stated, even
@@ -955,7 +962,7 @@ func TestNoOpenIsAnAccessFlag(t *testing.T) {
 // other CYFR nobody is told whether anyone is set up on it.
 func TestAccessPreviewWithoutATerminalKeepsTheListUnlessNeverBooted(t *testing.T) {
 	lead := "CYFR will be reached from this computer at " + testPrivate + ".\n  Ports opened on this machine: 80 and 443 → none\n"
-	list := "The address changes, so:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"
+	list := "CYFR will no longer be at https://cyfr.example.com, so:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"
 	for name, c := range map[string]struct {
 		booted bool
 		want   string

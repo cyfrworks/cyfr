@@ -31,15 +31,23 @@ import (
 )
 
 // appSetup is how a first start says its setup link, with token, for the CYFR
-// app, by the private link l, and what that link goes through.
+// app, by the private link l, and what that link goes through, where the app is the
+// way that was chosen: before a browser.
 func appSetup(l link.Link, token string) string {
-	return "\nIn the CYFR app, on any computer, paste this under Add a CYFR to set up its first administrator:\n\n" + l.String() + "/setup#" + token + "\n\nKeep it to yourself: the first person to use it becomes an administrator of this CYFR, from anywhere. It is good for an hour.\nThe app: https://github.com/cyfrworks/cyfr#the-cyfr-app\n" + throughTailscale + "\n\nOr, in a browser:\n"
+	return "\nIn " + inTheApp(l, token) + "\nOr, in a browser:\n"
+}
+
+// appAfter is the same after a browser, which was chosen.
+func appAfter(l link.Link, token string) string { return "\nOr in " + inTheApp(l, token) }
+
+func inTheApp(l link.Link, token string) string {
+	return "the CYFR app, on any computer, paste this under Add a CYFR to set up its first administrator:\n\n" + l.String() + "/setup#" + token + "\n\nKeep it to yourself: the first person to use it becomes an administrator of this CYFR, from anywhere. It is good for an hour.\nThe app: https://github.com/cyfrworks/cyfr#the-cyfr-app\n" + throughTailscale + "\n"
 }
 
 // setupAgain is how cyfr setup-link says the setup link, with token, for the CYFR
-// app, by the private link l.
+// app, by the private link l, after a browser.
 func setupAgain(l link.Link, token string) string {
-	return strings.Replace(strings.TrimPrefix(appSetup(l, token), "\n"), "set up its first administrator", "become an administrator of this CYFR", 1)
+	return strings.Replace(appAfter(l, token), "set up its first administrator", "become an administrator of this CYFR", 1)
 }
 
 // throughTailscale is what is said, beside the setup link, of a private link
@@ -80,11 +88,16 @@ func TestEachAnswerOfTheFirstStartIsWhatItStartsWith(t *testing.T) {
 			if env := s.engine.under[0].env; !strings.Contains(env, "\nCYFR_LINK=on\n") || !strings.Contains(env, "\nCYFR_BROWSER="+c.target.Browser+"\n") || !strings.Contains(env, "\nCYFR_HOST="+c.host+"\n") {
 				t.Errorf("it started under\n%s", env)
 			}
-			at := appSetup(l, setupTokenOf(t)) + "Open " + projectPrivate(t) + "/setup#" + setupTokenOf(t) + " to set up its first administrator.\n"
+			// The way that was chosen comes first, and nothing that opens before it.
+			at := appSetup(l, setupTokenOf(t)) + strings.TrimPrefix(setHere(projectPrivate(t), setupTokenOf(t)), "\n")
 			if c.target.Browser != access.BrowserNone {
-				at += "Or open https://" + c.host + "/setup#" + setupTokenOf(t)
+				on := ""
+				if c.target.Browser == access.BrowserTailnet {
+					on = " on your phone or laptop, with Tailscale on,"
+				}
+				at = strings.TrimSuffix(hereAnd(projectPrivate(t), "https://"+c.host, setupTokenOf(t), on), lostLink) + appAfter(l, setupTokenOf(t)) + lostLink
 			}
-			if !strings.Contains(out, at) {
+			if !strings.Contains(out, "CYFR is running.\n"+at+onceSetUp+"\n  Open on this computer: "+projectPrivate(t)+"/\n") {
 				t.Errorf("the setup link is not said as\n%s\nbut:\n%s", at, out)
 			}
 			if n := strings.Count(out, waysAsked); n != 1 {
@@ -194,6 +207,71 @@ func TestAWayThatFailsIsAskedAgain(t *testing.T) {
 			out, err := runCommand(t, t.Context(), "up", "--no-pull")
 			if err != nil || s.engine.starts != 1 || accessOf(t) != access.BrowserNone || !strings.Contains(out, c.said) {
 				t.Errorf("cyfr up answered %v and started %d times, at %s; want it to say\n%s\nit said\n%s", err, s.engine.starts, accessOf(t), c.said, out)
+			}
+		})
+	}
+}
+
+// A Ctrl-C at the wait for Tailscale's approval before CYFR's first start is an
+// answer, as the waiting line says: the join is cancelled, and CYFR starts once as it
+// does with no browser, its link on unless somebody turned it off. Only the first is
+// one. Anything else that ends the command there ends it, and starts nothing.
+func TestCtrlCAtTheApprovalLeavesTailscaleOut(t *testing.T) {
+	const waits = "Waiting for the approval. Ctrl-C leaves Tailscale out: CYFR then starts without it, and `cyfr access` adds it any time later.\n"
+	for name, c := range map[string]struct {
+		off, joined, ends bool
+		link, said        string
+	}{
+		"left out":                    {link: access.LinkOn},
+		"left out, the link off":      {off: true, link: access.LinkOff, said: linkIsOff},
+		"left out as it was approved": {joined: true, link: access.LinkOn, said: "This machine had joined your tailnet as cyfr.tail1234.ts.net just before.\n"},
+		"the command ended":           {ends: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			s.answer("rpc.out", linkText(serverLink(t)))
+			stubLauncher(t, false, nil)
+			askTerminal, askInput = func() bool { return true }, typed(t, "2", "yes")
+			ctx, end := context.WithCancel(t.Context())
+			defer end()
+			s.engine.join = func(waits context.Context, r access.JoinRequest) (access.Receipt, error) {
+				if takesCtrlC.Load() != nil {
+					t.Error("a Ctrl-C is an answer before anything waits for one")
+				}
+				if c.off {
+					if err := access.EditEnvFile(".env", map[string]string{"CYFR_LINK": access.LinkOff}, nil); err != nil {
+						t.Error(err)
+					}
+				}
+				r.OnAuthURL("https://login.tailscale.com/a/approve-test")
+				if takes := *takesCtrlC.Load(); c.ends {
+					end()
+				} else if !takes() || takes() {
+					t.Error("not the first Ctrl-C alone is taken")
+				}
+				<-waits.Done()
+				if c.joined {
+					rec := okReceipt("join")
+					rec.Payload = map[string]string{"join_id": "j1", "name": "cyfr.tail1234.ts.net"}
+					return rec, nil
+				}
+				return access.Receipt{}, waits.Err()
+			}
+			out, err := runCommand(t, ctx, "up", "--no-pull")
+			if !strings.Contains(out, waits) || takesCtrlC.Load() != nil {
+				t.Errorf("it waits with other words, or a Ctrl-C is an answer still:\n%s", out)
+			}
+			if c.ends {
+				if ExitStatus(err) != exitInterrupted || s.engine.starts != 0 || len(s.engine.switches) != 0 {
+					t.Errorf("the ended command answered %v, started %d times and switched %+v", err, s.engine.starts, s.engine.switches)
+				}
+				return
+			}
+			if link, _ := projectEnv(t).value("CYFR_LINK"); err != nil || s.engine.starts != 1 || accessOf(t) != access.BrowserNone || link != c.link || (s.engine.cancels == 0) != c.joined {
+				t.Errorf("cyfr up answered %v, started %d times at %s with the link %q, and cancelled %d joins:\n%s", err, s.engine.starts, accessOf(t), link, s.engine.cancels, out)
+			}
+			if !strings.Contains(out, c.said) || !strings.Contains(out, "\nTailscale is left out, and CYFR starts without it. `cyfr access` adds it any time later.\n") || strings.Count(out, waysAsked) != 1 {
+				t.Errorf("it said\n%s", out)
 			}
 		})
 	}

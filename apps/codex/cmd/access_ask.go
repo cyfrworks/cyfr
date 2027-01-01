@@ -128,7 +128,8 @@ func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, w
 // (relaySaid). It asks at a terminal alone, and nothing where a way is on already: what is on is
 // never changed here, and with no terminal the link, which speaks to somebody
 // else's servers, stays off. A way that did not come to be is said, and it asks
-// again.
+// again, but for Tailscale left out while it waited (errTailscaleLeftOut): CYFR then
+// starts as with no browser.
 func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 	if !askTerminal() || !neverBooted() || !access.HasComposeFile(".") {
 		return nil
@@ -143,6 +144,17 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		return nil
 	}
 	in := bufio.NewReader(askInput)
+	take := func(chosen int) error {
+		if chosen != appOnly || defaultLink() != "" {
+			return makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: &was})
+		}
+		// Nothing is left to change, unless another terminal chose meanwhile.
+		if err := stillUnchosen(e, was); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, linkStaysOff)
+		return nil
+	}
 	for {
 		fmt.Fprint(out, waysAsked)
 		chosen, err := askWay(ctx, in, out, "Choose", strconv.Itoa(appOnly))
@@ -152,22 +164,19 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		if chosen == 0 {
 			return nil
 		}
-		if chosen == appOnly && defaultLink() == "" {
-			// Nothing is left to change, unless another terminal chose meanwhile.
-			if err := stillUnchosen(e, was); err != nil {
-				fmt.Fprintln(out, err)
-			} else {
-				fmt.Fprintln(out, linkStaysOff)
-			}
-			return nil
+		err = take(chosen)
+		if errors.Is(err, errTailscaleLeftOut) {
+			fmt.Fprintln(out, err)
+			chosen = appOnly
+			err = take(chosen)
 		}
-		if err := makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: &was}); err != nil {
+		if err != nil {
 			if ctx.Err() != nil {
 				return firstRunInterrupted()
 			}
 			fmt.Fprintln(out, err)
 		}
-		if stillUnchosen(e, was) != nil {
+		if chosen == appOnly && err == nil || stillUnchosen(e, was) != nil {
 			return nil
 		}
 		fmt.Fprintln(out)

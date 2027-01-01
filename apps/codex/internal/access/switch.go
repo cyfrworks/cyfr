@@ -20,8 +20,26 @@ import (
 const AccountsUnchanged = "Accounts and their passkeys stay as they are."
 
 // addressChanges is what changes when the address CYFR is reached at
-// changes, as a preview lists it before the change is made.
-var addressChanges = []string{
+// changes to that of the head h, as a preview lists it before the change is made.
+func addressChanges(h Head) []string {
+	if h.Browser != BrowserNone {
+		return slices.Clone(otherAddress)
+	}
+	closed := slices.Clone(noAddress)
+	if h.Link() {
+		closed = append(closed, "The CYFR app stays as it is: it uses the private link.")
+	}
+	return closed
+}
+
+// noAddress is what changes where CYFR no longer has an address for a browser on
+// another device, and otherAddress where it has another.
+var noAddress = []string{
+	"Browsers on other devices no longer open CYFR. A browser on this computer still does.",
+	"Whatever you gave the old address to no longer reaches CYFR: OAuth apps you registered with it, whoever calls your webhooks, and MCP clients.",
+}
+
+var otherAddress = []string{
 	"Everyone who uses a browser at the old address signs in again at the new one, with the same passkey. Nothing changes at an address that CYFR keeps.",
 	"Wherever you gave out the old address, change it: the redirect address of OAuth apps you registered, the address your webhook senders call, and MCP clients.",
 	"Every device that saved the old address needs the new one.",
@@ -216,7 +234,7 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 		}
 	}
 	if st.headErr != nil || st.head.shared() != d.Head.shared() {
-		p.AddressChanges = slices.Clone(addressChanges)
+		p.AddressChanges = addressChanges(d.Head)
 	}
 	return p, nil
 }

@@ -272,6 +272,8 @@ test("a link's page says in the middle of it what the link does and where its pe
     ["h2", "Sign in to this CYFR"],
     // It is read by whoever was never let in and by whoever was taken out, whom an invitation does not bring back: what it says is true for both.
     ["p", "Its administrators invite people. Not a member yet? Ask one of them to invite you."],
+    // Nor does it say whether anybody is in this CYFR yet, which is nobody's to know who is not signed in.
+    ["p", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."],
     ["p", "You sign in with your account at accounts.example and come back here."],
     ["button", "Sign in"],
   ]);
