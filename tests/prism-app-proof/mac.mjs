@@ -59,7 +59,7 @@ const MAC = {
       async installs(file) {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
         const volume = join(scratch, "volume");
-        await run("hdiutil", ["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", volume, file]);
+        await run("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", volume, file]);
         await rm(APP, { recursive: true, force: true });
         await run("ditto", [join(volume, "CYFR.app"), APP]);
         await run("hdiutil", ["detach", "-quiet", volume]);

@@ -506,7 +506,8 @@ fn each_press_counts(app: &AppHandle) {
 #[cfg(windows)]
 fn nothing_through_the_menu(app: &AppHandle) {
     open(app, MAIN);
-    asks_for_the_menu(app);
+    let asks = "addEventListener('click', () => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {}))";
+    says(app, MAIN, asks);
     let before = on_screen(id());
     for _ in 0..12 {
         press(app, MAIN);
