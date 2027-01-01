@@ -18,7 +18,8 @@ use sanctum::{Greeted, Link, LinkChannel, Reach, Settled, Tracked, Waits};
 use tokio::time::timeout;
 
 use super::door::{
-    caller_of, demotes, door, invites, keeps_out, lets_back, refused, signed, takes_back,
+    asks, caller_of, comes_at, demotes, door, invites, keeps_out, lets_back, refused, signed,
+    takes_back,
 };
 use super::sessions::{bob_and_device, home_of_both};
 use super::*;
@@ -81,7 +82,10 @@ fn at_once<T>(work: impl Future<Output = T>) -> Option<T> {
     }
 }
 
-/// Why a device was not let in.
+/// The home's own computer, which nobody else is at.
+const LOCAL: &str = "http://127.0.0.1:4000";
+
+/// Why whoever came was not let in.
 fn why<T>(came: Result<T, Refusal>) -> (Class, String) {
     let why = came.map(drop).unwrap_err();
     (why.class, why.reason.as_str().to_owned())
@@ -1296,10 +1300,11 @@ async fn what_ends_a_device_ends_one_that_a_restore_suspended() {
 }
 
 /// What the snapshot had read of an account lets no device back in: its key
-/// may have been taken away since. While the directory does not answer neither
-/// the device nor its person gets further than being told so, and once the home
-/// has read the account the device waits or stays out by that. Whoever had it
-/// read, as its person signing in, had it read for the device too.
+/// may have been taken away since. While the directory does not answer the
+/// device gets no further than being told so, also where its person is signed in
+/// at the home's own computer, and once the home has read the account the device
+/// waits or stays out by that. Whoever had it read, as its person signing in, had
+/// it read for the device too.
 #[tokio::test]
 async fn no_device_is_let_back_in_before_its_account_was_read_since_the_restore() {
     let unread = (Class::Unavailable, "account_unread_since".to_owned());
@@ -1312,11 +1317,10 @@ async fn no_device_is_let_back_in_before_its_account_was_read_since_the_restore(
             home.directory.serve(&account, log);
         }
         home.directory.reachable(false);
-        home.alice().await;
+        comes_at(&home, &alice(), LOCAL, None).await;
         for _ in 0..2 {
             assert_eq!(why(comes(&home).await), unread, "{is_gone}");
             assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
-            // She is not asked to sign for it either.
         }
         home.directory.reachable(true);
         if is_gone {
@@ -1379,6 +1383,57 @@ async fn every_device_hears_at_once_that_its_account_was_not_read_since_the_rest
     }
 }
 
+/// Nor does a browser go by what the snapshot had read: whoever administers the
+/// home waits from elsewhere as anybody does, and whoever has a passkey that left
+/// the account since is not let in by it. At the home's own computer it goes on,
+/// for a browser and for a device. What a key opened there that turns out to be
+/// gone ends as the account is read.
+#[tokio::test]
+async fn nobody_signs_in_from_elsewhere_before_their_account_was_read_since_the_restore() {
+    let unread = (Class::Unavailable, "account_unread_since".to_owned());
+    for is_gone in [false, true] {
+        let home = home_with(Some(Folder::new()), everyone(), &[]);
+        let admin = home.alice().await;
+        assert!(home.administers(&admin).await);
+        home.bob_comes(&admin).await;
+        let home = restored(home).await;
+        if is_gone {
+            let without = alice().without_its_passkey();
+            home.directory.serve(&alice().identifier, without);
+        }
+        home.directory.reachable(false);
+        for account in [alice(), bob()] {
+            assert_eq!(why(home.signs_in(&account).await), unread, "{is_gone}");
+        }
+
+        let here = comes_at(&home, &alice(), LOCAL, None).await;
+        assert_eq!(asks(&home, &here).await, Ok(()));
+        let Ok(Greeted::Waits(mut waits)) = home.says_hello(&alice(), LOCAL, None).await else {
+            panic!("her device waits for her there")
+        };
+        home.confirms(&waits, &alice()).await.unwrap();
+        home.came_in(&mut waits).await;
+        // That opens nothing elsewhere.
+        assert_eq!(why(home.signs_in(&alice()).await), unread);
+        let device = home.says_hello(&alice(), ORIGIN, None).await;
+        assert_eq!(why(device), unread);
+
+        home.directory.reachable(true);
+        testing::follow_all(&home.sanctum).await;
+        assert_eq!(asks(&home, &here).await.is_ok(), !is_gone);
+        let browser = home.signs_in(&alice()).await;
+        let device = home.says_hello(&alice(), ORIGIN, None).await;
+        if is_gone {
+            assert_eq!(why(browser).1, "signature_refused");
+            is_out(device, KEY_GONE);
+        } else {
+            assert!(browser.is_ok());
+            assert!(matches!(device, Ok(Greeted::LetIn(_))));
+        }
+        assert!(home.signs_in(&bob()).await.is_ok());
+    }
+}
+
 /// A device that came to the home at its own address, and by no installation, is
 /// put out by a restore as any other is: its person is told of it and when that
 /// was, it is let in by nothing until their account was read since, and then
@@ -1392,7 +1447,7 @@ async fn a_device_that_came_by_no_installation_waits_after_a_restore_as_any_othe
     let let_in = home.listed(&me).await["devices"][0]["at"].clone();
     let home = restored(home).await;
     home.directory.reachable(false);
-    let me = home.alice().await;
+    let me = comes_at(&home, &alice(), LOCAL, None).await;
     let device = home.listed(&me).await["devices"][0].clone();
     assert_eq!(device["state"], "suspended");
     let put_out = arca::testkit::clock().now().0;
