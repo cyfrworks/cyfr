@@ -157,8 +157,8 @@ test("beside where its person is signed in stands what signing out ends, what it
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
 });
 
-test("the code of a device is the one that its sign-in shows", async () => {
-  const { codes } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/native_sign_in.json", import.meta.url), "utf8"));
+test("the code of a device is the one that the device itself shows", async () => {
+  const { codes } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/device.json", import.meta.url), "utf8"));
   assert.ok(codes.length > 0);
   for (const { kid, shown: code } of codes) {
     const { rows } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [{ at: 1, device: kid, name: "wren-pc" }] } } } });

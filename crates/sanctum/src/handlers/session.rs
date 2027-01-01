@@ -21,7 +21,8 @@ use crate::ops::session::{Device, DeviceState as State, Others, Session, Session
 use crate::ops::{
     SessionChanges, SessionEnd, SessionEndAnswer, SessionHandlers, SessionList, SessionListAnswer,
     SessionLock, SessionLockAnswer, SessionRevoke, SessionRevokeAnswer, SessionRevokeOthers,
-    SessionRevokeOthersAnswer, SessionUnlock, SessionUnlockAnswer,
+    SessionRevokeOthersAnswer, SessionUnlock, SessionUnlockAnswer, SessionWhose,
+    SessionWhoseAnswer,
 };
 use crate::people::{SESSIONS, end_session};
 use crate::projection::{Picture, Telling, projects};
@@ -264,6 +265,20 @@ impl SessionHandlers for Sanctum {
             // Whoever signed in since is of no call that was made before.
             call.read(tx)?;
             Ok(SessionRevokeOthersAnswer::RevokedOthers {})
+        }))
+    }
+
+    fn whose(
+        &self,
+        call: Admitted<SessionWhose>,
+    ) -> BoxFuture<'_, Result<SessionWhoseAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            drop(call.enter(tx)?);
+            let person = core.rows(tx).person(call.person())?.ok_or(NO_SESSION)?;
+            Ok(SessionWhoseAnswer::Whose {
+                account: person.account,
+            })
         }))
     }
 

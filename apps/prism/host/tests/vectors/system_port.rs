@@ -122,17 +122,19 @@ fn page_of(json: &Json) -> Page {
                 name: string(&it["name"]),
                 origin: string(&it["origin"]),
                 by_link: it.get("by_link").is_some(),
-                state: state(&it["state"]),
+                state: it.get("state").map(state),
                 note: it.get("note").map(note),
                 waiting: spelled(&it["waiting"]),
                 shown: it["shown"].as_bool().unwrap(),
             }),
             account: json.get("account").map(account),
+            adds: json.get("adds").is_some(),
             adding: json.get("adding").map(|it| {
                 Box::new(Going {
                     home: it.get("home").map(string),
                     name: it.get("name").map(string),
                     by_link: it.get("by_link").is_some(),
+                    invited: it.get("invited").is_some(),
                     note: it.get("note").map(note),
                 })
             }),
@@ -168,11 +170,10 @@ fn page_of(json: &Json) -> Page {
             },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
-                name: string(&json["name"]),
-                code: string(&json["code"]),
             },
-            "confirm_account" => SignInPage::ConfirmAccount {
-                account: account(&json["account"]),
+            "signing_in" => SignInPage::SigningIn {
+                accounts: string(&json["accounts"]),
+                waits: json.get("waits").map(string),
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
@@ -230,6 +231,9 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
+            "unasked" => Notice::Unasked {
+                accounts: string(&json["accounts"]),
+            },
             "updated" => Notice::Updated {
                 version: string(&json["version"]),
             },
@@ -295,7 +299,6 @@ fn submit_json(submit: &Submit) -> Json {
             SignInAct::Forget => json!({"forget": {}}),
             SignInAct::ForgetOthers => json!({"forget_others": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
-            SignInAct::Confirm => json!({"confirm": {}}),
         }}),
     }
 }

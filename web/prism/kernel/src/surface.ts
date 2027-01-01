@@ -20,7 +20,7 @@ import { showOwn } from "./own.ts";
 import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
 import type { FormName, FromSurface, HomeFace, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
-import { type Pasted, goesOn, medal, menuOpen, more, moving, tile, trouble, yours } from "./yours.ts";
+import { type Pasted, goesOn, medal, menuOpen, more, moving, tiled, trouble, yours } from "./yours.ts";
 
 /** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
 const PRESENCE = "Your computer asks whether it is you. If you see no such window, close this one and sign again.";
@@ -41,6 +41,8 @@ const LATE = "Your answer came too late";
 const NOT_FINISHED = ["Account not connected", "Connect it again under Settings, Credentials."] as const;
 /** What is said once where what changed could not be written on the computer. */
 const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it is not saved before you close CYFR, that change is gone the next time you open it." } as const;
+/** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. The page that lists the devices is the account service's. */
+const unasked = (accounts: string) => ({ title: "This app did not ask for that sign-in", says: `Nothing was changed here. If somebody sent you to that page, look through your devices at ${accounts}/account/devices.`, more: "They may have wanted to get into your account. Remove any device there that is not yours." });
 
 
 /** Every one of `names`, as they are said one after another. */
@@ -129,7 +131,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Puts the home that asks on the line above what it asks, which a page of no home has not: its tile, as the list has it, and beside that its name, its whole origin, and who is signed in. The tile says nothing: its letters are drawn, and are no words of the line. */
   function whose(line: HTMLElement, home: HomeFace | null): void {
     line.hidden = home === null;
-    line.replaceChildren(...(home ? [tile(home.name, home.origin, true), el("div", { class: "name" }, home.name), " ", el("div", { class: "origin" }, home.origin), " ", el("div", { class: "who" }, account(home.account.id, home.account.name))] : []));
+    line.replaceChildren(...(home ? [tiled(home.name, home.origin, true), el("div", { class: "name" }, home.name), " ", el("div", { class: "origin" }, home.origin), " ", el("div", { class: "who" }, account(home.account.id, home.account.name))] : []));
   }
 
   /** Whether the computer is asked, or the home is waited for, for the card that stands there: something moves over its answers meanwhile, and moves none of them. */
@@ -232,6 +234,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
     if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "update", above: [medal("update")] });
     if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
+    if (notice.notice === "unasked") {
+      const { title, says, more: rest } = unasked(notice.accounts);
+      return void form.ask(title, says, [more(rest)]);
+    }
     const card = el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title));
     // What became of the card is said with it, in the home's own words: whoever said no wants to know that somebody had said yes.
     if (notice.notice === "late") return void form.ask(LATE, notice.says ? `It says: ${quoted(notice.says, notice.says.length)}` : "", [card]);

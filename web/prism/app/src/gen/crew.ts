@@ -17,6 +17,7 @@ export type CrewListAnswer = { crew: { members: Array<Member>; next?: Name } };
 
 /** Add one to your crew, or change what one of them is told and may use. */
 export interface CrewSetArgs {
+  avatar?: Avatar;
   brain?: Brain;
   in_use?: Digest;
   name: Name;
@@ -28,11 +29,18 @@ export interface CrewSetArgs {
 }
 export type CrewSetAnswer = { changed: { revision: Revision } } | { set: { revision: Revision } };
 
+export interface Avatar {
+  glow?: Part;
+  palette?: Part;
+  worn?: Array<Worn>;
+}
+
 export type Brain = { model: Model } | { program: Program };
 
 export type Digest = string;
 
 export interface Member {
+  avatar?: Avatar;
   brain: Brain;
   name: Name;
   offered?: boolean;
@@ -49,6 +57,8 @@ export interface Model {
 }
 
 export type Name = string;
+
+export type Part = string;
 
 export interface Program {
   access?: string;
@@ -71,6 +81,7 @@ export type Text = string;
 export type Tools = Array<string>;
 
 export interface Whole {
+  avatar?: Avatar;
   brain?: Brain;
   name: Name;
   offered: boolean;
@@ -79,6 +90,13 @@ export interface Whole {
   revision: Revision;
   text?: Text;
   tools?: Tools;
+}
+
+export interface Worn {
+  accent?: Part;
+  main?: Part;
+  part: Part;
+  slot: Part;
 }
 
 export interface Operations {
@@ -113,6 +131,7 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {
+        "avatar": "Face",
         "brain": "Thinks with",
         "in_use": "While in use",
         "name": "Who",

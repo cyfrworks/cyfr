@@ -154,6 +154,14 @@ impl Site {
         let mut own = self.hosts.iter().filter(|(by, _)| *by == ingress);
         let known = own.any(|(_, names)| names.iter().any(|own| own == name));
         known.then_some(())?;
+        // Whoever is at the computer itself comes to its own names with nothing
+        // between. What a proxy passed on came from elsewhere, whatever name its
+        // sender wrote.
+        let is_passed_on =
+            headers.contains_key(FORWARDED_FOR) || headers.contains_key(FORWARDED_PROTO);
+        if ingress == Ingress::Proxy && is_this_computer(name) && is_passed_on {
+            return None;
+        }
         // The proxy in front of the home, and the hosting daemon, remove
         // whatever the outside said and say the scheme themselves, as they
         // say where a request is from. Nobody else is believed about it.
@@ -548,6 +556,46 @@ mod tests {
             assert_eq!(at.origin(&said), Ok(Some(format!("http://{host}"))));
             assert_eq!(Some(at), reached(Ingress::Loopback, &[("host", host)]));
         }
+    }
+
+    /// The listener that is published on its machine is the one a person's own
+    /// proxy passes on to as well. Somebody elsewhere writes whatever name they
+    /// like there: this computer's own are none of the home's for them.
+    #[test]
+    fn nobody_comes_to_the_machines_own_names_through_a_proxy() {
+        let names = ["localhost", "127.0.0.1", "cyfr.example.com"];
+        let proxied = Site {
+            hosts: vec![(Ingress::Proxy, names.map(str::to_owned).to_vec())],
+            ..site()
+        };
+        let at = |host, said: &[(&str, &str)]| {
+            let said = [&[("host", host)], said].concat();
+            let at = proxied.reached(Ingress::Proxy, &Uri::from_static("/"), &headers(&said));
+            at.map(|at| at.address())
+        };
+        let (from, scheme) = (
+            ("x-forwarded-for", "203.0.113.9"),
+            ("x-forwarded-proto", "https"),
+        );
+        for host in ["localhost", "LOCALHOST:4001", "127.0.0.1", "127.0.0.1:4001"] {
+            let here = format!("http://{}", host.to_ascii_lowercase());
+            assert_eq!(at(host, &[]), Some(here), "{host}");
+            let plain = ("x-forwarded-proto", "http");
+            let empty = ("x-forwarded-for", "");
+            for said in [
+                vec![from],
+                vec![scheme],
+                vec![from, scheme],
+                vec![plain],
+                vec![empty],
+            ] {
+                assert_eq!(at(host, &said), None, "{host} {said:?}");
+            }
+        }
+        let public = "cyfr.example.com";
+        let passed = at(public, &[from, scheme]);
+        assert_eq!(passed, Some(format!("https://{public}")));
+        assert_eq!(at(public, &[]), Some(format!("http://{public}")));
     }
 
     /// What the home at `localhost:4000` finds presented, in the words of

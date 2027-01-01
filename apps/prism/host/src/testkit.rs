@@ -13,7 +13,8 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use prima::confirm::{Preview, Record, Reference};
 use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
-use prima::identity::sign_in::{Purpose, Request, fragment};
+use prima::identity::sign_in::{PasskeyAnswer, Purpose, Request, fragment};
+use prima::identity::web_authn::Assertion;
 use prima::identity::{Change, Entry, Identifier, Key, Signature as LogSignature, Signer};
 use prima::json::Value;
 use prima::op::OpName;
@@ -25,6 +26,7 @@ use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
     PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
 };
+use crate::links::AttemptId;
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
 use crate::realm::Homes;
@@ -510,7 +512,7 @@ pub fn confirm_signing(home: &Home, title: &str, nth: u8) -> String {
         audience: home.clone(),
         challenge: [nth; 32],
         expires_at: 300_000,
-        return_to: return_to.expect("a home has addresses"),
+        return_to: Some(return_to.expect("a home has addresses")),
         purpose: Purpose::Confirm {
             subject: record.digest(),
             record: Some(Box::new(record)),
@@ -525,11 +527,16 @@ pub fn directory() -> Address {
     Address::parse("https://account.example").expect("an address")
 }
 
-/// An account's log, kept by its recovery key alone.
+/// An account's log, kept by its recovery key, and by a passkey once it has one
+/// (`passkey`).
 pub struct FakeLog {
     recovery: SigningKey,
+    passkey: p256::ecdsa::SigningKey,
     entries: Vec<Entry>,
 }
+
+/// The name an authenticator has for the passkey of a `FakeLog`.
+const CREDENTIAL: [u8; 16] = [7; 16];
 
 impl FakeLog {
     pub fn new(seed: u8) -> Self {
@@ -538,6 +545,7 @@ impl FakeLog {
         let directory = directory();
         let mut log = Self {
             recovery,
+            passkey: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).expect("a scalar"),
             entries: Vec::new(),
         };
         log.append(Change::Genesis {
@@ -584,5 +592,83 @@ impl FakeLog {
 
     pub fn values(&self) -> Vec<Value> {
         self.entries.iter().map(Entry::to_json).collect()
+    }
+
+    fn point(&self) -> [u8; 65] {
+        let point = self.passkey.verifying_key().to_sec1_point(false);
+        point.as_bytes().try_into().expect("an uncompressed point")
+    }
+
+    /// The account has a passkey from here on.
+    pub fn passkey(&mut self) {
+        let key = Key::Passkey {
+            point: self.point(),
+            credential_id: CREDENTIAL.to_vec(),
+        };
+        self.append(Change::AddKey { key, aaguid: None });
+    }
+
+    /// What the passkey answers `challenge` with, at the account's pages.
+    fn asserts(&self, challenge: &Digest) -> Assertion {
+        use p256::ecdsa::signature::Signer as _;
+        let home = directory().home();
+        let asked = prima::b64::encode_url(challenge.as_bytes());
+        let client_data = format!(
+            r#"{{"type":"webauthn.get","challenge":"{asked}","origin":"{}","crossOrigin":false}}"#,
+            home.as_str()
+        );
+        // Its person is there, and is who they are.
+        let mut data = Digest::of(home.host().as_bytes()).as_bytes().to_vec();
+        data.extend([0x05, 0, 0, 0, 1]);
+        let of = Digest::of(client_data.as_bytes());
+        let message = [data.as_slice(), of.as_bytes()].concat();
+        let signature: p256::ecdsa::Signature = self.passkey.sign(&message);
+        Assertion {
+            authenticator_data: data,
+            client_data: client_data.into_bytes(),
+            signature: signature.to_der().as_bytes().to_vec(),
+        }
+    }
+
+    /// The entry that the pages have the passkey sign to list `key`. Nobody has
+    /// put it in the log yet (`takes`).
+    pub fn signs(&self, key: PublicKey) -> Entry {
+        let (seq, head) = self.head();
+        let mut entry = Entry {
+            prev: Some(head),
+            seq: seq + 1,
+            at: 1,
+            signer: Signer::Key(Digest::of(&self.point())),
+            change: Change::AddKey {
+                key: Key::Device { public: key.0 },
+                aaguid: None,
+            },
+            signature: None,
+        };
+        let asked = Digest::of(entry.signing_bytes().as_bytes());
+        entry.signature = Some(LogSignature::Passkey(self.asserts(&asked)));
+        entry
+    }
+
+    /// The directory takes `entry`, where it follows.
+    pub fn takes(&mut self, entry: Entry) {
+        assert_eq!(entry.prev, Some(self.head().1), "it follows");
+        self.entries.push(entry);
+    }
+
+    /// What the pages have the passkey sign on a computer whose key the log
+    /// lists: that it was used for `attempt`, whose offered key is `kid`.
+    pub fn proves(&self, attempt: &AttemptId, kid: &Digest) -> PasskeyAnswer {
+        let id = attempt.encoded();
+        let asked =
+            format!(r#"{{"attempt":"{id}","kid":"{kid}","protocol":"cyfr-native-sign-in/v2"}}"#);
+        PasskeyAnswer {
+            challenge: prima::b64::decode_url(&id)
+                .and_then(|it| it.try_into().ok())
+                .expect("32 bytes"),
+            identifier: self.account(),
+            credential_id: CREDENTIAL.to_vec(),
+            assertion: self.asserts(&Digest::of(asked.as_bytes())),
+        }
     }
 }

@@ -18,6 +18,8 @@ use prism_host::links::Sessions;
 use prism_host::lock::LockWatch;
 use prism_host::outside::Clock;
 
+#[cfg(not(target_os = "linux"))]
+mod later;
 pub mod own;
 #[cfg(any(target_os = "macos", windows, test))]
 mod sealed;
@@ -29,10 +31,14 @@ mod system;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!("the device key has no store on this system");
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
+pub use later::later;
+#[cfg(any(target_os = "macos", windows))]
 pub use system::hold;
 #[cfg(windows)]
 pub use system::page_ends;
+#[cfg(not(target_os = "linux"))]
+pub use system::presses;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, session_ends, shown};

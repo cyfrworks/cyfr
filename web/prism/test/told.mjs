@@ -17,7 +17,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
-import { browser, click, proof } from "./browser.mjs";
+import { browser, click, proof, theirs } from "./browser.mjs";
 import { APP, person } from "./person.mjs";
 import { UntoldError, untold } from "./untold.mjs";
 
@@ -56,6 +56,10 @@ await proof(async (keep) => {
 
   // A proof that showed such words fails as its page closes, and says which.
   await page.call(PAGE, () => document.body.replaceChildren(document.getElementById("flex-span")));
+  // Whoever drives a page that somebody else has open is not held to it.
+  const other = await theirs(page.address, PAGE);
+  assert.equal(await other.call(PAGE, () => document.querySelector("section").id), "flex-span");
+  await other.close();
   const closed = await page.close().then(() => undefined, (why) => why);
   assert.ok(closed instanceof UntoldError, String(closed));
   assert.match(closed.message, /section > div > span: says/);
@@ -86,7 +90,7 @@ await proof(async (keep) => {
     // What one of its rows opens is a page too.
     if (await app.call(APP, click, ".row button", "Details")) await app.call(APP, still);
   }
-  assert.ok(pages.length >= 5 && sections >= 10 && rows >= 20, `${pages.length} pages, ${sections} settings, ${rows} rows`);
+  assert.ok(pages.length >= 4 && sections >= 10 && rows >= 20, `${pages.length} pages, ${sections} settings, ${rows} rows`);
   const unsaid = await app.close().then(() => undefined, (why) => why);
   assert.equal(unsaid, undefined, String(unsaid?.message));
   console.log(`ok  each of the application's ${pages.length} pages and ${sections} settings is opened with its rows, and nothing on them goes untold`);

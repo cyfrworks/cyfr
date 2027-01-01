@@ -211,20 +211,11 @@ export function focusOn(element) {
  * passkey in use gets no button. `says` has the button's word and the question
  * for a key of another kind.
  */
-export function keyRow(doc, {kid, name, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.`}) {
+export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. On a device of your own, confirm with a passkey again in the CYFR app.`}) {
   const row = doc.createElement("li")
   row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")
   text.textContent = label
-  if (name !== undefined) {
-    // Whoever has the device chose it: it is said of the device, and on a line of its own.
-    const calls = doc.createElement("span")
-    calls.className = "calls"
-    const own = doc.createElement("q")
-    own.textContent = name
-    calls.append("Calls itself ", own)
-    text.prepend(calls)
-  }
   row.append(text)
   if (current) return row
   const ask = doc.createElement("button")

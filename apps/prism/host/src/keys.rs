@@ -163,7 +163,7 @@ impl SignInRequest {
         let is_its = request.audience == *home;
         match request.purpose {
             Purpose::SignIn => is_its.then_some(Self(request)),
-            Purpose::Confirm { .. } => None,
+            Purpose::Confirm { .. } | Purpose::LetIn { .. } => None,
         }
     }
 
@@ -446,7 +446,9 @@ mod tests {
             Request::read(&prima::json::read(request.as_bytes()).unwrap()).unwrap()
         };
         let sign_in = SignInRequest::of(request("sign_in"), &home()).unwrap();
-        assert_eq!(SignInRequest::of(request("confirm"), &home()), None);
+        for other in ["confirm", "let_in"] {
+            assert_eq!(SignInRequest::of(request(other), &home()), None, "{other}");
+        }
         let elsewhere = Home::parse("https://bob.example").unwrap();
         assert_eq!(SignInRequest::of(request("sign_in"), &elsewhere), None);
 

@@ -743,6 +743,7 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "session.lock",
         "session.revoke",
         "session.revoke_others",
+        "session.whose",
         "system.answers",
         "system.broaden",
         "system.forget",
@@ -897,7 +898,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 52] = [
+    let roster: [(&str, &str); 53] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -956,6 +957,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             "person athanor write external kernel fresh reduces",
         ),
         ("session.unlock", "person athanor write external kernel"),
+        ("session.whose", "person athanor read external kernel"),
         ("settings.get", "person home read external"),
         ("settings.update", "person home write external"),
         (

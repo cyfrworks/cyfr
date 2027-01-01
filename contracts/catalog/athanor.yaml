@@ -31,6 +31,12 @@ operations:
           # Whether the registry has answered of the caller's account. Until
           # it has, no name is not "holds none".
           name_read: { type: boolean }
+          # Who invited the caller, where somebody did: whom to ask here. They
+          # are named as everybody of the home is (`shared_thread.everyone`),
+          # and are said only while the home lets them in and their athanor
+          # lives. It tells the caller that this person could invite then,
+          # and nothing of who administers the home now.
+          invited_by: { $ref: "#/$defs/PersonId" }
           administrator: { type: boolean }
           athanor: { $ref: "#/$defs/AthanorId" }
           state: { type: string, enum: [live, archived, purging] }

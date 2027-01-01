@@ -108,7 +108,7 @@ export async function browser({ flags = [], windows = false } = {}) {
     await exited;
   }
   try {
-    const page = await Promise.race([opened(profile, () => over).then((address) => driven(address, anew, ends)), fails]);
+    const page = await Promise.race([opened(profile, () => over).then((address) => driven(address, true, anew, ends)), fails]);
     return Object.assign(page, { folder });
   } catch (why) {
     await ends();
@@ -131,12 +131,12 @@ async function opened(profile, isOver) {
 /** A page of its own in the browser that `send` asks. */
 const anew = async (send) => (await send("Target.createTarget", { url: "about:blank" })).targetId;
 
-/** The page at an address matching `where` that somebody else has opened, or opens yet, in the browser whose DevTools are at `address`. Closed, it is let go of and stays. */
+/** The page at an address matching `where` that somebody else has opened, or opens yet, in the browser whose DevTools are at `address`. Closed, it is let go of and stays. It may be none of Prism's, as the account's pages are, so nobody looks for what it leaves untold. */
 export const theirs = (address, where) =>
-  driven(address, (send) => until(`a page at ${where}`, async () => (await send("Target.getTargets")).targetInfos.find(({ type, url }) => type === "page" && where.test(url))?.targetId), async () => {});
+  driven(address, false, (send) => until(`a page at ${where}`, async () => (await send("Target.getTargets")).targetInfos.find(({ type, url }) => type === "page" && where.test(url))?.targetId), async () => {});
 
-/** The page that `finds` answers in the browser whose DevTools are at `address`, driven until it is closed, which `ends` ends. */
-async function driven(address, finds, ends) {
+/** The page that `finds` answers in the browser whose DevTools are at `address`, driven until it is closed, which `ends` ends. What one of Prism's own (`isOurs`) leaves untold is looked for. */
+async function driven(address, isOurs, finds, ends) {
   const { webSocketDebuggerUrl } = await (await fetch(`http://${address}/json/version`)).json();
   const socket = new WebSocket(webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -285,7 +285,7 @@ async function driven(address, finds, ends) {
     async call(where, fn, ...args) {
       const { sessionId, contextId } = await until(`a page at ${where}`, () => frame(where));
       const result = await run(sessionId, contextId, fn, args);
-      await looks(sessionId, contextId);
+      if (isOurs) await looks(sessionId, contextId);
       return result;
     },
     /** Waits until `fn(...args)` is truthy in the page at an address matching `where`. */
