@@ -3605,3 +3605,23 @@ test("a thread that the home begins late takes nobody from the one they opened m
   await answered();
   assert.deepEqual([on.heading(), title.value, fold.open], ["Move the blog", "", false]);
 });
+
+test("a notice that leads to a thread its person sits in no more brings them to today's, and one that is newer than the list to its thread", async (t) => {
+  const answers = inGarden();
+  const on = await ticking(t, answers);
+  const list = on.body.classed("threads")[0] as Page;
+  const inList = answers["shared_thread.list"];
+  const leads = async () => {
+    on.home("live", { page: "thread", thread: SHARED });
+    await on.turns();
+  };
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  await on.moves();
+  assert.ok(!titles(list).includes("Garden"));
+  await leads();
+  assert.equal(on.heading(), "Today");
+  // They were seated again, and the notice of it is there before the list is.
+  answers["shared_thread.list"] = inList;
+  await leads();
+  assert.deepEqual([on.heading(), composer(on).words().disabled], ["Garden", false]);
+});

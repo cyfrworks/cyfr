@@ -148,7 +148,7 @@ export function workspace(transport: Transport): void {
         const place: Place = entry !== undefined ? { page: "entries", entry: unversioned(entry) } : thread !== undefined ? { page: "thread", thread } : placeOf(page);
         // Led to a thread later, as by a press on a notice of the host's, they are there at once.
         if (!people.me || isOut) [first, at] = [place, undefined];
-        else if (threadHere !== thread) go(place, true);
+        else if (threadHere !== thread) brings(place, true);
       }
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
@@ -264,8 +264,20 @@ export function workspace(transport: Transport): void {
 
   /** The day today's page was opened on, while it is not known which thread that is. */
   let openedOn: number | undefined;
-  /** The thread its person was brought back to and did not choose, until the home said that it is theirs. */
-  let broughtTo: string | undefined;
+  /** The thread its person was brought to from outside this page, until the home said, by a list that was asked for `since` then, that it is theirs. */
+  let broughtTo: { thread: string; since: number } | undefined;
+
+  /** Brings its person to `place`, which was not chosen on this page: where they were before it was loaded, or where a notice of the host's leads. Where they sit there no more they are at today's. */
+  function brings(place: Place, focus = false): void {
+    go(place, focus);
+    if (place.page !== "thread" || place.thread === undefined) return;
+    const { thread } = place;
+    broughtTo = { thread, since: 0 };
+    // As far as is known they do not: that is asked again, since the notice may be newer.
+    if (threads.has(thread) !== false) return;
+    broughtTo.since = threads.asking;
+    void threads.read();
+  }
 
   function go(place: Place, focus = false): void {
     shown?.end?.();
@@ -425,9 +437,14 @@ export function workspace(transport: Transport): void {
     }
     drafts.keeps((thread) => threads.sits(thread));
     // Whoever is brought back to where they sit no more is at today's: they chose nothing that could be told them as gone.
-    const isTheirs = broughtTo === undefined || threads.has(broughtTo);
+    const isTheirs = broughtTo === undefined || threads.has(broughtTo.thread, broughtTo.since);
     if (isTheirs === false) return go({ page: "thread" });
-    if (isTheirs) broughtTo = undefined;
+    if (isTheirs && broughtTo !== undefined) {
+      const { thread, since } = broughtTo;
+      broughtTo = undefined;
+      // It was opened as one where they sit no more, and is opened anew.
+      if (since > 0) return go({ page: "thread", thread }, main.contains(document.activeElement));
+    }
     if (openedOn !== undefined) {
       const is = whose(openedOn);
       if ("thread" in is) {
@@ -499,8 +516,7 @@ export function workspace(transport: Transport): void {
     isOut = false;
     document.body.removeAttribute("data-out");
     for (const part of pressable) part.inert = false;
-    go(place);
-    if (place.page === "thread") broughtTo = place.thread;
+    brings(place);
   }
 
   let beginning = false;

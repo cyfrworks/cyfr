@@ -176,6 +176,8 @@ export class Threads {
   #own: string[] = [];
   /** None before the home said which. */
   #sits: string[] | undefined;
+  /** When the list that says so was asked for. */
+  #sitsOf = 0;
   /** Those the home ended for the person, until it lists them again or lets them be read. */
   readonly #over = new Set<string>();
   /** Each asking of the home is one later than the one before. What an earlier one says of a thread counts for nothing once a later one has said it. */
@@ -308,8 +310,15 @@ export class Threads {
     return !this.#over.has(thread) && (!isShared(thread) || !this.#sits || this.#sits.includes(thread));
   }
 
-  /** Whether `thread` is the person's, once the home said so. */
-  has(thread: string): boolean | undefined {
+  /** What is asked from now on is asked later than this. */
+  get asking(): number {
+    return this.#asking + 1;
+  }
+
+  /** Whether `thread` is the person's, once the home said so: of one that is shared, by a list that was asked for `since` then. */
+  has(thread: string, since = 0): boolean | undefined {
+    // Somebody may have seated them there since the list was read.
+    if (isShared(thread) && this.#sitsOf < since) return undefined;
     if (!this.sits(thread) || (thread === this.#here && this.#answers === NONE_OF_THEIRS)) return false;
     return this.#said.has(thread) || undefined;
   }
@@ -491,7 +500,7 @@ export class Threads {
         this.#says(id, is, asked);
         this.#over.delete(id);
       }
-      this.#sits = [...sits.keys()];
+      [this.#sits, this.#sitsOf] = [[...sits.keys()], asked];
     }, "The threads you share could not be read.", () => this.#readShared());
   }
 
