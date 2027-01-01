@@ -17,7 +17,7 @@ use std::os::unix::process::CommandExt as _;
 use std::process::Command;
 
 use gtk::gio::{self, AppInfo};
-use gtk::prelude::{GtkWindowExt as _, ObjectExt as _, WidgetExt as _};
+use gtk::prelude::{GtkWindowExt as _, ObjectExt as _};
 
 /// Where a start has it: Wayland's name for it, and X11's.
 const GIVEN: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
@@ -76,10 +76,16 @@ fn read(press: &OsStr) -> Option<String> {
     is_one.then(|| press.to_owned())
 }
 
+/// Whether the windows are of Wayland, where a program cannot say of its own
+/// that it is not to have the front. It is asked on the thread that has them.
+pub(crate) fn is_wayland() -> bool {
+    gtk::gdk::Display::default().is_some_and(|it| it.type_().name() == "GdkWaylandDisplay")
+}
+
 /// Brings `window` to the front by `press`. Without one its person stays where
 /// they are, and the desktop tells them that it is there.
 pub(crate) fn front(window: &gtk::ApplicationWindow, press: Option<&str>) {
-    let is_wayland = window.display().type_().name() == "GdkWaylandDisplay";
+    let is_wayland = is_wayland();
     if let Some(press) = press {
         window.set_startup_id(press);
         // On Wayland that was all. On X11 it told when the press was.

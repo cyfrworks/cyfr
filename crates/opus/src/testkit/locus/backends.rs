@@ -363,6 +363,14 @@ impl FakeBackends {
         assert!(is_so.await.is_some(), "the service started again meanwhile");
     }
 
+    /// Waits until whoever reads the process `session` has all it wrote, and asks
+    /// for what comes after that.
+    pub async fn until_heard_out(&self, session: &str) {
+        let service = self.service();
+        let is_so = service.until(None, |state, _| state.is_heard_out(session).then_some(()));
+        assert!(is_so.await.is_some(), "the service started again meanwhile");
+    }
+
     /// Waits until an `operation` is heard that is not answered yet.
     pub async fn until_heard(&self, operation: Operation) {
         let service = self.service();

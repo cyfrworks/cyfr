@@ -130,6 +130,15 @@ await proof(async (keep) => {
   };
   const [MOUSE, FINGER] = [["mousePressed", "mouseMoved", "mouseReleased"], ["touchStart", "touchMove", "touchEnd"]];
   await page.devtools("Emulation.setTouchEmulationEnabled", { enabled: true });
+  // Each frame says that it came 16 ms after the last: a computer that is slow while they turn it is shown a still picture, with Try again in the place of Everything.
+  await page.call(APP, () => {
+    const asks = requestAnimationFrame;
+    let [last, now] = [0, performance.now()];
+    globalThis.requestAnimationFrame = (then) => asks((at) => {
+      if (at !== last) [last, now] = [at, now + 16];
+      then(now);
+    });
+  });
   for (const [by, turns, presses] of [
     ["the mouse", async () => strokes(mouse, MOUSE, await middle(page, scene), 60), async () => strokes(mouse, MOUSE, await middle(page, everything), 0)],
     ["a finger", async () => strokes(finger, FINGER, await middle(page, scene), 60), async () => strokes(finger, FINGER, await middle(page, everything), 0)],
@@ -232,11 +241,21 @@ await proof(async (keep) => {
   const written = () => its.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "canvas.apply").map(({ args }) => args.ops);
   const [held, onto] = [await centre('[data-node="free"]'), await centre('[data-node="tray"]')];
   let had = written().length;
+  // What the home says is heard only after the next two presses: a home may be far away.
+  await board.call(KERNEL, () => {
+    const [socket, late] = [sockets.at(-1), []];
+    const hears = socket.onmessage;
+    socket.onmessage = (event) => void late.push(event);
+    globalThis.hearsAll = () => ((socket.onmessage = hears), late.splice(0).forEach((event) => hears.call(socket, event)));
+  });
   await drags(held, { x: onto.x - held.x, y: onto.y - held.y });
   await until("the drag at the home", () => written().length > had);
   assert.deepEqual([written().length - had, written().at(-1).map((op) => Object.keys(op)[0]), written().at(-1)[1].place], [1, ["set", "place"], { node: "free", at: { after: "tray" } }], "where it stands and what it lies over are one change");
   await picks("wood");
   await picks("free");
+  const order = () => board.call(APP, () => [...document.querySelectorAll(".cv-plane > [data-node]")].map((made) => made.dataset.node).filter((id) => ["free", "tray"].includes(id)));
+  assert.deepEqual(await order(), ["tray", "free"], "before the home has said so");
+  await board.call(KERNEL, () => hearsAll());
   // The box is taken by its edge and moved a little, into what is beside it: what lies on it still does.
   had = written().length;
   const edge = await board.call(APP, () => (({ x, bottom }) => ({ x: x + 12, y: bottom - 12 }))(document.querySelector('[data-node="tray"]').getBoundingClientRect()));
@@ -248,7 +267,6 @@ await proof(async (keep) => {
   await picks("wood");
   await picks("free");
   // One Undo for each drag: the note is back where it was, and under the box in the board's order.
-  const order = () => board.call(APP, () => [...document.querySelectorAll(".cv-plane > [data-node]")].map((made) => made.dataset.node).filter((id) => ["free", "tray"].includes(id)));
   assert.deepEqual(await order(), ["tray", "free"]);
   const back = async (what, is) => {
     await board.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent.trim() === "Undo").click());

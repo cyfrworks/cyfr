@@ -36,6 +36,7 @@ use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
+use crate::by_link::ByLink;
 use crate::catalog::{Catalog, Operation};
 use crate::channel::Channel;
 use crate::commands::{Command, MAIN, SYSTEM};
@@ -75,6 +76,12 @@ pub enum Act {
     Net {
         home: Home,
         net: Net,
+    },
+    /// Has `cyfr-dial` say where a link leads. `Homes::led` is told, by this
+    /// number.
+    Lead {
+        number: u64,
+        by: ByLink,
     },
     /// Makes the `main` WebView of this generation, for this home. Where it
     /// cannot be made, `Homes::main_failed` is told.
@@ -189,6 +196,21 @@ pub enum Act {
     /// Something is there that the person has not seen, or nothing is: the
     /// window says so in its title, and never what.
     Unread(bool),
+    /// Something came that they are to be told of where they are at another
+    /// program, or what they were told of last is so no more.
+    Calls(Option<Calls>),
+}
+
+/// What a person is called for. It says no more: it is told on a screen that
+/// others may see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Calls {
+    /// A card asks of them.
+    Card,
+    /// A page of the host's own has something to say to them.
+    Word,
+    /// They are signed in no more.
+    SignedOut,
 }
 
 /// Who asked the host for something: a request of one page of one generation's,
@@ -351,6 +373,8 @@ enum Turn {
 
 struct Enrolled {
     home: Home,
+    /// By what it is reached, where no address leads to it.
+    by: Option<ByLink>,
     /// As the person named it.
     name: String,
     /// What there is to say of it beside how it is connected.
@@ -570,6 +594,11 @@ pub struct Homes {
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
     dismissed: bool,
+    /// How many cards asked of the person, and how many pages, when that was
+    /// last looked at.
+    waited: (usize, usize),
+    /// What they were called for last, while that is so.
+    called: Option<Calls>,
     /// What this device calls itself, to the account pages and to its homes.
     device: String,
     grants: Grants,
@@ -580,6 +609,8 @@ pub struct Homes {
     /// assets.
     pieces: u64,
     opened: BTreeMap<u64, Opened>,
+    /// That its person leaves, which was held back.
+    leaving: Option<leaving::Held>,
     /// The newer release there is, and how far its person and the app are
     /// with it.
     newer: Option<Newer>,
@@ -652,6 +683,9 @@ impl Homes {
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
+            leaving: None,
+            waited: (0, 0),
+            called: None,
             device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
@@ -739,13 +773,21 @@ impl Homes {
 
     // ----- The homes.
 
-    /// Adds a home, which calls this device `client` where it let it in
-    /// before. Nothing is dialed before `connect`.
-    pub fn enroll(&mut self, home: Home, name: &str, client: Option<Id>) -> Result<(), Unenrolled> {
+    /// Adds a home, which is reached `by` its link where no address leads to
+    /// it, and calls this device `client` where it let it in before. Nothing is
+    /// dialed before `connect`.
+    pub fn enroll(
+        &mut self,
+        home: Home,
+        by: Option<ByLink>,
+        name: &str,
+        client: Option<Id>,
+    ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
-        if !home.as_str().starts_with("https://") && !is_this_computer(home.host()) {
+        let is_sealed = home.as_str().starts_with("https://") || by.is_some();
+        if !is_sealed && !is_this_computer(home.host()) {
             return Err(Unenrolled::InTheClear);
         }
         if self.homes.len() >= MAX_LISTED {
@@ -758,6 +800,7 @@ impl Homes {
         sync.sub(CARDS_OWNER, Lane::System, cards());
         self.homes.push(Enrolled {
             home,
+            by,
             name: name.to_owned(),
             note: None,
             channel: Channel::new(client, self.draw.clone()),
@@ -1804,6 +1847,7 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
+        self.stays_by(number);
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
@@ -1851,7 +1895,31 @@ impl Homes {
         );
     }
 
+    /// Each card that comes to ask calls its person once, also behind another,
+    /// and so does a page while no card asks. Before the window it is shown in
+    /// is made: where that waits for them, it is by this that they hear of it.
+    fn calls(&mut self, acts: &mut Vec<Act>) {
+        let (cards, pages) = (self.surface.cards(), self.surface.pages());
+        let (had_cards, had_pages) = std::mem::replace(&mut self.waited, (cards, pages));
+        let was = self.called;
+        self.called = match was {
+            _ if cards > 0 => Some(Calls::Card),
+            _ if pages == 0 => None,
+            Some(Calls::SignedOut) => was,
+            Some(Calls::Card | Calls::Word) | None => Some(Calls::Word),
+        };
+        let is_another = match self.called {
+            Some(Calls::Card) => cards > had_cards,
+            Some(Calls::Word) => pages > had_pages,
+            Some(Calls::SignedOut) | None => false,
+        };
+        if is_another || self.called != was {
+            acts.push(Act::Calls(self.called));
+        }
+    }
+
     fn surfaced(&mut self, done: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
+        self.calls(acts);
         for act in done {
             match act {
                 system::Act::Create(instance) => acts.push(Act::CreateSystem { instance }),
@@ -1981,10 +2049,17 @@ impl Homes {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
-            Submit::Homes(HomesAct::SignOut) => acts.extend(self.sign_out(now)),
+            Submit::Homes(HomesAct::SignOut) => {
+                // The list is there again where they stay.
+                if self.is_unsent() {
+                    self.show_rows(now, acts);
+                }
+                acts.extend(self.asks_to_sign_out(now));
+            }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
+            Submit::Leave { leaving } => self.leaves(leaving, now, acts),
         }
     }
 
@@ -2046,9 +2121,9 @@ impl Homes {
         text: Zeroizing<String>,
         now: Now,
     ) -> Vec<Act> {
-        self.on_surface(now, |surface| {
-            surface.respond(instance, command, text, now.steady)
-        })
+        let done = self.surface.respond(instance, command, text, now.steady);
+        self.goes_on_beside(&done);
+        self.on_surface(now, |_| done)
     }
 
     /// The surface of `instance` could not be made.
@@ -2061,12 +2136,18 @@ impl Homes {
     /// The person closes the window of the surface of `instance` itself.
     /// `system_gone` is told next.
     pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.dismissed(instance, now.steady))
+        let done = self.surface.dismissed(instance, now.steady);
+        self.closes_by_window(&done, now);
+        self.on_surface(now, |_| done)
     }
 
     /// The person is about to close it, and it stays: what they typed in it
-    /// goes with it, which its document says first. None where it goes.
+    /// goes with it, which its document says first, or they press yet what had
+    /// it come. None where it goes.
     pub fn system_leaves(&mut self, instance: u64, now: Now) -> Option<Vec<Act>> {
+        if !self.may_close(now) {
+            return Some(Vec::new());
+        }
         let told = self.surface.leaves(instance, now.steady)?;
         Some(self.on_surface(now, |_| told))
     }
@@ -2581,7 +2662,7 @@ impl Homes {
         match entry {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
-            Entry::SignOut => self.sign_out(now),
+            Entry::SignOut => self.asks_to_sign_out(now),
             Entry::Security => {
                 let mut acts = Vec::new();
                 if let Some(home) = self.shown().cloned() {
@@ -2854,6 +2935,7 @@ impl Homes {
             Errands::Again(of) => of.works,
             Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
         });
+        let leaves = self.leaves_at().map(|at| now.steady_at(at));
         homes
             .flatten()
             .chain(works)
@@ -2861,6 +2943,7 @@ impl Homes {
             .chain(broker)
             .chain(main)
             .chain(sign_in)
+            .chain(leaves)
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
@@ -2880,6 +2963,7 @@ impl Homes {
             self.tries_key(now, &mut acts);
         }
         self.keeps_again(now, &mut acts);
+        self.leaves_unanswered(now, &mut acts);
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
                 channel.tick(device, now.steady)
@@ -3026,6 +3110,7 @@ impl Realm {
 mod account;
 mod adding;
 mod door;
+mod leaving;
 #[cfg(test)]
 mod tests;
 mod update;

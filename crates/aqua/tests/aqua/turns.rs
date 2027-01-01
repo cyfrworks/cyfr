@@ -274,6 +274,8 @@ pub(crate) struct Steps {
     /// The one that asks after so many others is told that the home cannot
     /// do this just now.
     refuses: Mutex<Vec<usize>>,
+    /// Each that asks is told so.
+    is_busy: AtomicBool,
 }
 
 /// Where a transaction is held up: it says that it is there, and goes on
@@ -291,6 +293,12 @@ impl Steps {
         self.refuses.lock().unwrap().push(others);
     }
 
+    /// Whether each transaction that asks from here on is refused so, however
+    /// often it is tried again.
+    pub(crate) fn is_busy(&self, is_busy: bool) {
+        self.is_busy.store(is_busy, Ordering::Relaxed);
+    }
+
     /// Holds up the transaction that asks after `others`.
     pub(crate) fn holds_up(&self, others: usize) -> (oneshot::Receiver<()>, mpsc::Sender<()>) {
         let ((is_there, there), (go_on, goes_on)) = (oneshot::channel(), mpsc::channel());
@@ -305,7 +313,8 @@ impl Steps {
 impl ExecutionFences for Steps {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
         let others = self.asked.fetch_add(1, Ordering::Relaxed);
-        if self.refuses.lock().unwrap().contains(&others) {
+        let is_busy = self.is_busy.load(Ordering::Relaxed);
+        if is_busy || self.refuses.lock().unwrap().contains(&others) {
             return Err(arca::StoreError::Unavailable.into());
         }
         let held_up = self.holds_up.lock().unwrap().remove(&others);
