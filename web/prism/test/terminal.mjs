@@ -112,10 +112,11 @@ await proof(async (keep) => {
   await person(page, KERNEL).sign();
   await page.waitFor(APP, "today's thread", () => document.querySelector(".composer textarea") !== null);
   assert.equal(await page.call(APP, () => performance.getEntriesByType("resource").some(({ name }) => /\/screen-/.test(name))), false, "nobody opened a terminal");
-  await page.call(APP, click, ".rail button", "Automation");
+  await page.call(APP, click, ".rail button", "Settings");
+  await page.call(APP, click, ".sections button", "Programs");
 
   // ── a menu ──────────────────────────────────────────────────
-  await opens("Sign in", grok);
+  await opens("Open terminal", grok);
   await sees("the menu", "▶ Sign in with Grok Build");
   const { columns, rows } = at.size;
   assert.ok(columns >= 50 && columns <= 200 && rows >= 15, `opened at ${columns} by ${rows}`);
@@ -170,7 +171,7 @@ await proof(async (keep) => {
   step("its size follows the window, the program is told of it once it is still, and what it wrote is broken where its screen breaks it");
 
   // ── a longer menu, and one that is come back to ─────────────
-  await opens("Open a terminal", (to) => opencode({ writes: (text) => to.writes(text) }));
+  await opens("Open terminal", (to) => opencode({ writes: (text) => to.writes(text) }));
   await sees("the longer menu", "● OpenCode");
   await even("letters that are no letters");
   await shoot("longer");
@@ -190,7 +191,7 @@ await proof(async (keep) => {
   // ── a program that means ill ────────────────────────────────
   await page.call(APP, () => void (globalThis.alert = () => (globalThis.reached = true)));
   const title = await page.call(APP, () => document.title);
-  await opens("Open a terminal", ({ writes }) => void writes(ILL));
+  await opens("Open terminal", ({ writes }) => void writes(ILL));
   await sees("what it wrote", "safe exe.gnp");
   await sleep(300);
   assert.deepEqual(await page.call(APP, strangers), []);
@@ -229,7 +230,7 @@ await proof(async (keep) => {
 
   // ── what is pasted ──────────────────────────────────────────
   await page.call(APP, click, "button", "Stop watching");
-  await opens("Open a terminal", ({ writes }) => void writes("Paste code here > "));
+  await opens("Open terminal", ({ writes }) => void writes("Paste code here > "));
   await sees("the prompt", "Paste code here");
   const pastes = (text) => page.call(APP, (text) => {
     const clipboardData = new DataTransfer();

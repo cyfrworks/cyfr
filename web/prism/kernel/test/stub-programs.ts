@@ -30,7 +30,7 @@ const LOGINS = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/pr
 const [VERSION, PLAN] = ["2.1.358", "Max"];
 
 export class StubPrograms {
-  readonly #all: { program: Json; stands: StubStands }[];
+  readonly #all: { program: Json; stands: StubStands; isInstalling?: boolean }[];
   readonly #opens: Opens;
   /** Whether a session is over, by its name. */
   readonly #isOver: (session: string) => boolean;
@@ -66,6 +66,8 @@ export class StubPrograms {
         return { ok: { deleted: { program: args.program } } };
       case "program.status":
         if (!one) return none;
+        // That one is being installed is the home's to say, and the program is asked nothing.
+        if (one.isInstalling) return { ok: { status: { program: args.program, revision: one.program.revision, is: "installing", installs: false, updates: false } } };
         await waits(this.asks);
         return this.away ? nowhere : { ok: { status: { program: args.program, revision: one.program.revision, installs: one.stands.is === "missing", updates: one.stands.is !== "missing", ...one.stands } } };
       case "program.models":
@@ -74,7 +76,10 @@ export class StubPrograms {
         return { ok: { models: { program: args.program, revision: one.program.revision, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } } };
       case "program.install":
         if (!one) return none;
+        if (one.isInstalling) return { refusal: { class: "conflict", reason: "program_being_installed", message: "The program is being installed.", stage: "handler" } };
+        one.isInstalling = true;
         await waits(this.installs);
+        one.isInstalling = false;
         if (this.away) return nowhere;
         one.stands = { is: "available", version: VERSION, account: { is: one.program.command.startsWith("cyfr-opencode") ? "unknown" : "signed_out" } };
         return { ok: { done: { program: args.program, did: "installed", version: VERSION } } };

@@ -99,7 +99,8 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   const terminal = el("div", { class: "window-body", hidden: "" });
   /** The terminal that is shown, and whether it is the one to sign in at, which is there for no longer than that. */
   let at: { shown: Watched; isToSignIn: boolean } | undefined;
-  const leaves = async (ends: boolean) => {
+  /** Puts the steps back in its place, and `ends` the session first. How the program stands is asked then, unless it `said` that since. */
+  const leaves = async (ends: boolean, said = false) => {
     const was = at;
     turn();
     if (!was) return;
@@ -108,7 +109,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     was.shown.terminal.end();
     terminal.replaceChildren();
     draws();
-    if (program) void standings.again(program);
+    if (program && !said) void standings.again(program);
   };
   const opens = async (isToSignIn: boolean) => {
     if (!program || doing) return;
@@ -127,7 +128,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
       if (isOpen && isMine()) {
         const shown = watched(ground, page, { program: of.program, session, opened: size, over() {
           // A sign-in that is done ends by itself: its program says so, and the steps are back.
-          if (at?.shown === shown && isToSignIn) void standings.again(of).then(() => void (at?.shown === shown && isReady(standings.of(of), of) && leaves(false)));
+          if (at?.shown === shown && isToSignIn) void standings.again(of).then(() => void (at?.shown === shown && isReady(standings.of(of), of) && leaves(false, true)));
         } });
         at = { shown, isToSignIn };
         terminal.replaceChildren(shown.element);

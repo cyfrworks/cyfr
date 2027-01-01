@@ -67,7 +67,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
     services.scrollIntoView?.({ block: "nearest" });
     focuses(services.querySelector("button"));
   };
-  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => reads(), keys: toKeys }));
+  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => (changed(), reads()), keys: toKeys }));
   page.added = async (name) => {
     await reads();
     const program = programs.find(({ program }) => program === name);
