@@ -66,6 +66,8 @@ export interface StubHome {
   set canvas(page: Json | undefined);
   /** Keeps fixture bytes and returns their blob name for the canvas page's assets. */
   storeAsset(bytes: Uint8Array): string;
+  /** How long this home takes to answer a call from now on, as one far away does. */
+  late: number;
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a tile placed, a turn. A message carries `files`, each with its bytes in base64, which the home hands out as any it was sent. */
@@ -255,6 +257,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** The shared threads begun here, as `shared_thread.list` has them. */
   const sharedThreads: Json[] = [];
   let canvas: Json | undefined;
+  let late = 0;
   /** The nodes there were before each revision that a hand made here. */
   const drawnBefore = new Map<number, Json[]>();
   const assets = new Map<string, Buffer>();
@@ -787,7 +790,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
           }
           return;
         case "call":
-          return void call(frame).then((outcome) => socket.send({ t: "ret", id: frame.id, ...outcome }));
+          return void call(frame).then((outcome) => {
+            const answers = () => socket.send({ t: "ret", id: frame.id, ...outcome });
+            if (late) setTimeout(answers, late);
+            else answers();
+          });
       }
     };
   }
@@ -955,6 +962,12 @@ document.getElementById("sign").onclick = () => {
     },
     set canvas(page: Json | undefined) {
       canvas = page;
+    },
+    get late() {
+      return late;
+    },
+    set late(ms: number) {
+      late = ms;
     },
     storeAsset(bytes) {
       const blob = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;

@@ -87,7 +87,6 @@ operations:
       title: Sign out everywhere else
       sentence: This CYFR closes everywhere but here. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.
 
-  # The person's sessions that go on, the newest first, the last that one
   # The account is the same at every CYFR of a person's, so the host alone
   # reads it: it says who is signed in by it, as the desktop app does, and
   # the application is told nothing of it.
@@ -113,6 +112,7 @@ operations:
     words:
       title: Who is signed in
 
+  # The person's sessions that go on, the newest first, the last that one
   # frame holds, and a page of their devices here: first those that are let in
   # or suspended, then those that were removed, each the newest first. A
   # device that waits is in `pairing.waiting`. No part of a session's token is
