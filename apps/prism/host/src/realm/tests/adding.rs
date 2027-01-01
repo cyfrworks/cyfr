@@ -830,27 +830,66 @@ fn a_sign_in_that_nobody_here_asked_for_is_dropped_and_told() {
     assert_eq!(app.shown["page"]["page"], "homes");
     assert!(app.homes.is_signed_in());
     assert_eq!(app.homes.sign_in.account().cloned(), before);
-    // One of an attempt of its own that is over is said by nobody twice.
-    let acts = app.homes.sign_out(now);
-    app.done(acts);
-    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-    let own = app.homes.sign_in.attempt().unwrap();
-    app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
-    let late = link_of(own, &log.account(), &entry);
-    let acts = app.homes.returned(&late, now);
-    app.done(acts);
-    assert_eq!(app.shown["page"]["page"], "sign_in");
-    // Nor by another process of the app, which the link may have started.
-    let kept = Kept::read(app.homes.kept.write().as_bytes()).unwrap();
-    let mut again = App::signed_out();
-    let acts = again.homes.begin(Ok(kept), Some(&late), now);
-    again.done(acts);
-    assert_eq!(again.shown["page"]["page"], "sign_in");
     // Nor does a start by such a link sign anybody in.
     let mut app = App::signed_out();
     let acts = app.homes.begin(Ok(Kept::default()), Some(&link), now);
     app.done(acts);
     assert!(!app.homes.is_signed_in());
+}
+
+/// The number of an attempt is no secret to whoever else uses this computer:
+/// they read it as the app opens its browser, and may have its person sign for
+/// a key of theirs under it. That is told whatever became of the attempt, and
+/// one's own return never is.
+#[test]
+fn a_strangers_key_is_told_under_an_attempt_of_ones_own_too() {
+    let mut log = FakeLog::new(1);
+    log.passkey();
+    let strangers = log.signs(crate::keys::PublicKey([8; 32]));
+    let press = |act: &str| json!({"page": "sign_in", "act": {act: {}}});
+    let is_told = |app: &mut App, link: &str| {
+        let now = app.now();
+        let acts = app.homes.returned(link, now);
+        app.done(acts);
+        let is_told = app.shown["page"]["notice"] == "unasked";
+        if is_told {
+            app.closes();
+        }
+        is_told
+    };
+    let mut app = App::signed_out();
+    app.submits(&press("start"));
+    let id = app.homes.sign_in.attempt().unwrap();
+    let key = app
+        .holder
+        .create_pending(&Attempt { id, expires_at: 0 })
+        .unwrap();
+    let theirs = link_of(id, &log.account(), &strangers);
+    let own = link_of(id, &log.account(), &log.signs(key));
+    assert!(is_told(&mut app, &theirs), "it is open");
+    assert_eq!(app.shown["page"]["step"], "waiting", "and goes on");
+    app.submits(&press("cancel"));
+    assert!(is_told(&mut app, &theirs), "it is over");
+    assert!(!is_told(&mut app, &own));
+    assert_eq!(app.shown["page"]["step"], "start");
+
+    // The same by a link that starts the app anew.
+    let kept = || Kept::read(written(&app).as_bytes());
+    for (link, is_its) in [(&theirs, false), (&own, true)] {
+        let mut again = App::signed_out();
+        let now = again.now();
+        let acts = again.homes.begin(kept(), Some(link), now);
+        again.done(acts);
+        let notice = (!is_its).then(|| json!("unasked"));
+        assert_eq!(again.shown["page"].get("notice"), notice.as_ref());
+        assert!(!again.homes.is_signed_in());
+    }
+
+    for _ in 0..16 {
+        app.submits(&press("start"));
+        app.submits(&press("cancel"));
+    }
+    assert!(is_told(&mut app, &theirs), "sixteen others began since");
 }
 
 #[test]
@@ -1074,6 +1113,10 @@ fn an_account_is_forgotten_with_all_that_is_kept_of_it_and_no_other_is() {
     assert_eq!(app.shown["page"]["account"]["name"], "bob");
     assert_eq!(app.shown["page"].get("others"), None);
     assert_eq!(app.holder.holds(), Holds::Own);
+    // A key that was made for them is named in their account's log.
+    assert!(!kept.contains("begun"), "{kept}");
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    assert_eq!(app.kept.as_ref().unwrap().begun.len(), 1);
 }
 
 #[test]

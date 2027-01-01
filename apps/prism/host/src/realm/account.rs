@@ -283,6 +283,7 @@ impl Homes {
                 return acts.extend(self.signed_out(done, now));
             }
             SignInAct::ForgetOthers => {
+                self.sign_in.forgets_begun();
                 self.keeps(Kept::leave_others, acts);
                 Vec::new()
             }
@@ -343,9 +344,7 @@ impl Homes {
     /// Tells the person of a sign-in that came back and that this app did not
     /// ask for: somebody else's link may have had them sign it.
     fn unasked(&mut self, back: &Return, now: Now, acts: &mut Vec<Act>) {
-        if let Return::Done { attempt, .. } = back
-            && !self.sign_in.has_begun(attempt)
-        {
+        if self.sign_in.is_unasked(back, now.wall) {
             let accounts = self.sign_in.accounts();
             acts.extend(self.says_first(Notice::Unasked { accounts }, now));
         }

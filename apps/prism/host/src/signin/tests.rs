@@ -370,18 +370,18 @@ fn a_return_that_is_not_the_open_attempts_changes_nothing() {
     removes.change = Change::RemoveKey { kid: pending.kid };
     let mut recovers = ours.clone();
     recovers.signer = Signer::Recovery(pending.kid);
-    for (why, back, now) in [
-        ("another attempt", done(other, ours.clone()), 1),
-        ("another key", done(attempt, strangers), 1),
-        ("another change", done(attempt, removes), 1),
-        ("by a recovery key", done(attempt, recovers), 1),
-        ("too late", done(attempt, ours), ATTEMPT_MS),
-        ("none of another", Return::None { attempt: other }, 1),
-        ("none too late", Return::None { attempt }, ATTEMPT_MS),
+    for (why, back, now, is_unasked) in [
+        ("another attempt", done(other, ours.clone()), 1, true),
+        ("another key", done(attempt, strangers), 1, true),
+        ("another change", done(attempt, removes), 1, true),
+        ("by a recovery key", done(attempt, recovers), 1, true),
+        ("too late", done(attempt, ours), ATTEMPT_MS, false),
+        ("none of another", Return::None { attempt: other }, 1, false),
+        ("none too late", Return::None { attempt }, ATTEMPT_MS, false),
     ] {
         assert!(device.sign_in.returned(&back, now).is_empty(), "{why}");
+        assert_eq!(device.sign_in.is_unasked(&back, now), is_unasked, "{why}");
     }
-    assert!(device.sign_in.has_begun(&attempt) && !device.sign_in.has_begun(&other));
     // It is open still, and taken once.
     let back = device.done(&pending);
     assert!(!device.sign_in.returned(&back, 2).is_empty());
@@ -739,7 +739,7 @@ fn a_return_that_starts_the_app_comes_before_anything_is_decided() {
     let back = link(&done);
     let acts = device.restarted(Some(pending.clone()), Some(&back), 5);
     assert_eq!(acts, goes_on(device.log.account()));
-    assert!(device.sign_in.has_begun(&pending.attempt.id));
+    assert!(!device.sign_in.is_unasked(&done, 5));
     let sent = device.read(6);
     let [Act::Keep(kept), _] = &sent[..] else {
         panic!("{sent:?}");
@@ -955,20 +955,50 @@ fn an_account_that_is_closed_ends_the_sign_in_and_nothing_else() {
 }
 
 /// Whoever comes back late, to another process of the app, comes back from a
-/// sign-in of its own. A day past its end it is known no more.
+/// sign-in of its own: for a day past its end, where sixteen others did not
+/// begin since. What comes back under it for another key never was one.
 #[test]
-fn an_attempt_is_known_for_ones_own_over_a_restart_and_for_a_day() {
+fn a_late_return_is_known_by_its_attempt_and_its_key() {
     let mut device = Device::new();
-    let first = device.start(0).attempt;
+    let strangers = Signed::Entry(Box::new(device.log.signs(PublicKey([8; 32]))));
+    let back = |device: &Device, pending: &Pending| {
+        let (attempt, account) = (pending.attempt.id, device.log.account());
+        let theirs = Return::Done {
+            attempt,
+            account,
+            signed: strangers.clone(),
+        };
+        (device.done(pending), theirs)
+    };
+    // Whether each is said to be nobody's here: its own, and the stranger's.
+    let told = |device: &Device, (own, theirs): &(Return, Return), now| {
+        let says = |it| device.sign_in.is_unasked(it, now);
+        (says(own), says(theirs))
+    };
+    let first = device.start(0);
+    let of_first = back(&device, &first);
+    assert_eq!(told(&device, &of_first, 1), (false, true), "it is open");
     device.sign_in.cancel(1);
+    assert_eq!(told(&device, &of_first, 2), (false, true), "it is over");
     device.restarted(None, None, 2);
-    assert!(device.restarted(None, None, 3).is_empty());
-    assert!(device.sign_in.has_begun(&first.id));
-    assert_eq!(Attempt::read(&first.to_json()), Ok(first));
-    let second = device.start(first.expires_at + KEPT_MS - 1).attempt;
-    device.sign_in.cancel(first.expires_at + KEPT_MS);
-    let third = device.start(first.expires_at + KEPT_MS).attempt;
-    assert_eq!(device.sign_in.begun(), [second, third]);
+    device.restarted(None, None, 3);
+    let day = first.attempt.expires_at + KEPT_MS;
+    assert_eq!(told(&device, &of_first, day - 1), (false, true));
+    assert_eq!(told(&device, &of_first, day), (true, true), "a day later");
+
+    for _ in 1..MAX_BEGUN {
+        device.start(4);
+        device.sign_in.cancel(4);
+    }
+    assert_eq!(told(&device, &of_first, 5), (false, true), "the sixteenth");
+    let last = device.start(5);
+    assert_eq!(told(&device, &of_first, 5), (true, true), "pushed out");
+    assert_eq!(told(&device, &back(&device, &last), 5), (false, true));
+    assert_eq!(device.sign_in.begun().len(), MAX_BEGUN);
+    // What is past its day goes with the next that begins.
+    device.sign_in.cancel(5);
+    device.start(last.attempt.expires_at + KEPT_MS);
+    assert_eq!(device.sign_in.begun().len(), 1);
 }
 
 #[test]

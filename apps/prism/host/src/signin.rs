@@ -77,35 +77,23 @@ pub struct Pending {
 }
 
 impl Attempt {
-    fn members(&self) -> Members {
-        Members::from([
-            ("attempt".to_owned(), self.id.encoded().as_str().into()),
-            ("expires_at".to_owned(), self.expires_at.into()),
-        ])
-    }
-
-    fn of(fields: &Fields) -> Result<Self, Unfit> {
-        Ok(Self {
-            id: fields.need("attempt", |it| AttemptId::parse(it.as_text()?))?,
-            expires_at: fields.need("expires_at", Value::as_integer)?,
-        })
-    }
-
-    pub fn to_json(&self) -> Value {
-        Value::Object(self.members())
-    }
-
-    pub fn read(value: &Value) -> Result<Self, Unfit> {
-        let fields = Fields::of(value, "attempt")?;
-        fields.only("attempt", &["attempt", "expires_at"], &[])?;
-        Self::of(&fields)
+    /// Whether what came of it is asked after still, and a late return of it
+    /// known.
+    fn is_of_late(&self, now: Wall) -> bool {
+        now < self.expires_at.saturating_add(KEPT_MS)
     }
 }
 
 impl Pending {
     pub fn to_json(&self) -> Value {
-        let mut members = self.attempt.members();
-        members.insert("kid".to_owned(), self.kid.to_string().as_str().into());
+        let mut members = Members::from([
+            (
+                "attempt".to_owned(),
+                self.attempt.id.encoded().as_str().into(),
+            ),
+            ("kid".to_owned(), self.kid.to_string().as_str().into()),
+            ("expires_at".to_owned(), self.attempt.expires_at.into()),
+        ]);
         if let Some(account) = &self.account {
             members.insert("account".to_owned(), account.to_string().as_str().into());
         }
@@ -120,7 +108,10 @@ impl Pending {
         let all = ["attempt", "kid", "expires_at"];
         fields.only("pending", &all, &["account", "sent"])?;
         Ok(Self {
-            attempt: Attempt::of(&fields)?,
+            attempt: Attempt {
+                id: fields.need("attempt", |it| AttemptId::parse(it.as_text()?))?,
+                expires_at: fields.need("expires_at", Value::as_integer)?,
+            },
             kid: fields.need("kid", |it| Digest::parse(it.as_text()?).ok())?,
             account: fields.may("account", |it| Identifier::parse(it.as_text()?))?,
             is_sent: fields.may("sent", Value::as_bool)?.unwrap_or(false),
@@ -154,7 +145,9 @@ impl Signed {
         Some((account, Self::Entry(Box::new(entry))))
     }
 
-    /// Whether it is for the attempt and the key of `pending`, and no other.
+    /// Whether it is for the attempt and the key of `pending`, and no other. An
+    /// entry says which key it adds. Which one a proof is over only its
+    /// signature says (`is_by`); it adds none.
     fn is_for(&self, pending: &Pending) -> bool {
         match self {
             Self::Entry(entry) => {
@@ -418,8 +411,9 @@ pub struct SignIn {
     directory: Address,
     account: Option<Account>,
     phase: Phase,
-    /// The attempts this app began of late, the last one last.
-    begun: Vec<Attempt>,
+    /// What this app began of late, the last one last: each attempt and the key
+    /// that was made for it, and not for which account.
+    begun: Vec<Pending>,
     /// Whether the device's key does not open.
     is_shut: bool,
 }
@@ -521,7 +515,7 @@ impl SignIn {
     pub fn started(
         &mut self,
         kept: Option<Pending>,
-        begun: Vec<Attempt>,
+        begun: Vec<Pending>,
         link: Option<&str>,
         now: Wall,
     ) -> Vec<Act> {
@@ -615,12 +609,14 @@ impl SignIn {
         self.phase = Phase::Waiting(pending.clone());
         // A page hands nothing over once its attempt has ended, and whoever
         // left it open may press there later all the same.
-        self.begun
-            .retain(|it| now < it.expires_at.saturating_add(KEPT_MS));
+        self.begun.retain(|it| it.attempt.is_of_late(now));
         if self.begun.len() >= MAX_BEGUN {
             self.begun.remove(0);
         }
-        self.begun.push(attempt);
+        self.begun.push(Pending {
+            account: None,
+            ..pending.clone()
+        });
         let mut acts = Vec::new();
         // Whoever was in by a key that does not open signs in anew.
         if let Some(account) = self.account.as_mut().filter(|it| it.signed_in) {
@@ -635,14 +631,30 @@ impl SignIn {
         acts
     }
 
-    /// The attempts this app began of late, to be kept for the next start.
-    pub fn begun(&self) -> &[Attempt] {
+    /// What this app began of late, to be kept for the next start.
+    pub fn begun(&self) -> &[Pending] {
         &self.begun
     }
 
-    /// Whether `attempt` is one that this app began, whatever became of it.
-    pub fn has_begun(&self, attempt: &AttemptId) -> bool {
-        self.begun.iter().any(|it| it.id == *attempt)
+    /// What this app began is forgotten: the log of an account says whose a key
+    /// is that it names.
+    pub fn forgets_begun(&mut self) {
+        self.begun.clear();
+    }
+
+    /// Whether `back` brings what this app did not ask for. The number of an
+    /// attempt is no secret to whoever else uses the computer, and says nothing:
+    /// what was signed has to be for the key that was made for that attempt,
+    /// whatever became of it.
+    pub fn is_unasked(&self, back: &Return, now: Wall) -> bool {
+        let Return::Done {
+            attempt, signed, ..
+        } = back
+        else {
+            return false;
+        };
+        let is_its = |it: &Pending| it.attempt.id == *attempt && it.attempt.is_of_late(now);
+        !self.begun.iter().any(|it| is_its(it) && signed.is_for(it))
     }
 
     /// A link came back. One that is not of the open attempt, in its time and
@@ -701,9 +713,7 @@ impl SignIn {
     /// no account, and goes.
     fn ends(&mut self, shown: Step, now: Wall) -> Vec<Act> {
         let shown = Act::Show(shown);
-        let is_asked_after = |pending: &Pending| {
-            pending.is_sent && now < pending.attempt.expires_at.saturating_add(KEPT_MS)
-        };
+        let is_asked_after = |pending: &Pending| pending.is_sent && pending.attempt.is_of_late(now);
         match std::mem::replace(&mut self.phase, Phase::Idle) {
             Phase::Waiting(pending) if is_asked_after(&pending) => {
                 let mut acts = vec![shown];
@@ -1032,7 +1042,7 @@ impl SignIn {
                 if signed.is_some() && now >= pending.attempt.expires_at {
                     return self.ends(Step::Failed(Failure::HeldUp), now);
                 }
-                if now >= pending.attempt.expires_at.saturating_add(KEPT_MS) {
+                if !pending.attempt.is_of_late(now) {
                     self.phase = Phase::Idle;
                     return self.destroys();
                 }
@@ -1085,8 +1095,8 @@ impl SignIn {
     pub fn removed(&mut self) -> Vec<Act> {
         self.phase = Phase::Idle;
         self.account = None;
-        // When somebody began to sign in here is of them too.
-        self.begun.clear();
+        // What somebody began here is of them too.
+        self.forgets_begun();
         // Neither is of use any more, and either may be there alone.
         let _ = self.holder.destroy_pending();
         self.holder.disown_device();

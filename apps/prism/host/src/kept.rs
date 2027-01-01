@@ -20,7 +20,7 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use semver::Version;
 
-use crate::signin::{Account, Attempt, Pending};
+use crate::signin::{Account, Pending};
 use crate::system::page::MAX_NAME_CHARS;
 use crate::wire::{Fields, Unfit, text};
 
@@ -104,9 +104,9 @@ impl KeptHome {
 pub struct Kept {
     pub account: Option<Account>,
     pub pending: Option<Pending>,
-    /// The attempts to sign in that the app began of late: one that comes back
-    /// once it is over is known for its own.
-    pub begun: Vec<Attempt>,
+    /// What the app began of late, each attempt to sign in and the key made for
+    /// it: one that comes back once it is over is known for its own.
+    pub begun: Vec<Pending>,
     /// The home its person was at last.
     pub shown: Option<Home>,
     /// The release the program ran as last: one that starts as a newer one
@@ -136,7 +136,7 @@ impl Kept {
             begun: fields
                 .may("begun", |it| {
                     let all = it.as_list()?.iter();
-                    all.map(|it| Attempt::read(it).ok()).collect()
+                    all.map(|it| Pending::read(it).ok()).collect()
                 })?
                 .unwrap_or_default(),
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
@@ -167,7 +167,7 @@ impl Kept {
             members.insert("pending".to_owned(), pending.to_json());
         }
         if !self.begun.is_empty() {
-            let begun = self.begun.iter().map(Attempt::to_json).collect();
+            let begun = self.begun.iter().map(Pending::to_json).collect();
             members.insert("begun".to_owned(), Value::List(begun));
         }
         if let Some(shown) = &self.shown {
@@ -253,6 +253,7 @@ impl Kept {
     /// Nothing is kept of any account but the app's own.
     pub fn leave_others(&mut self) {
         let own = self.account.as_ref().map(|it| it.identifier);
+        self.begun.clear();
         self.retain(|it| own == Some(it.account));
     }
 
@@ -282,8 +283,8 @@ mod tests {
                 "attempt": "A".repeat(43), "kid": digest, "expires_at": 9, "account": ALICE,
             },
             "begun": [
-                {"attempt": format!("{}Q", "A".repeat(42)), "expires_at": 3},
-                {"attempt": "A".repeat(43), "expires_at": 9},
+                {"attempt": format!("{}Q", "A".repeat(42)), "kid": digest, "expires_at": 3},
+                {"attempt": "A".repeat(43), "kid": digest, "expires_at": 9},
             ],
             "shown": "https://alice.example",
             "release": "2.1.0",
@@ -338,6 +339,10 @@ mod tests {
             (
                 "one begun of no attempt",
                 changed(&|it| it["begun"][1]["attempt"] = "".into()),
+            ),
+            (
+                "one begun for no key",
+                changed(&|it| drop(it["begun"][0].as_object_mut().unwrap().remove("kid"))),
             ),
             (
                 "a home of no address",
