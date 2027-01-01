@@ -282,9 +282,9 @@ export class Page {
     this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
   }
   dispatch(type: string, more: object = {}): void {
-    // What is filled in or pressed, or has the keyboard, is heard of by all it is in.
+    // What is filled in or pressed, or has the keyboard, is heard of by all it is in, and by the document last.
     const heard = ["input", "change", "click", "focusin", "focusout"].includes(type);
-    for (let one: Page | undefined = this; one; one = heard ? one.parentElement : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
+    for (let one: Page | undefined = this; one; one = heard ? (one.parentElement ?? (one === (document.body as unknown) ? itself : undefined)) : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
     if (this.disabled || this.#isStill) return;
@@ -299,6 +299,8 @@ export class Page {
   focus(): void {
     const had = document.activeElement as unknown as Page | null;
     if (had === this) return;
+    // What has the keyboard no more has lost it by the time that it is told so.
+    Object.assign(document, { activeElement: document.body });
     had?.dispatch?.("focusout", { relatedTarget: this });
     Object.assign(document, { activeElement: this });
     this.dispatch("focusin");
@@ -333,6 +335,9 @@ export class Page {
   }
 }
 
+/** The document there is, which hears of what its body is told of. */
+let itself: Page | undefined;
+
 /** What waits for the screen to be drawn next. */
 let frames: ((at: number) => void)[] = [];
 /** The screen is drawn: what waited for it runs. It is drawn by itself a moment after something waits. */
@@ -357,7 +362,8 @@ export function scrolled(element: Page): void {
 
 /** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */
 export function page(): Page {
-  const [body, defaultView, itself] = [new Page("body"), new Page("window"), new Page("document")];
+  const [body, defaultView] = [new Page("body"), new Page("window")];
+  itself = new Page("document");
   Object.assign(globalThis, {
     innerWidth: 1280,
     innerHeight: 800,
@@ -400,6 +406,18 @@ export function comesToFront(is: boolean): void {
   inFront = is;
   happens(is ? "focus" : "blur");
 }
+
+/** The kernel takes the focus from the page, as for a card, and the page's browser forgets what had it. WebKit tells of that `after` the page lost it, and the others before. */
+export function isTaken(after = false): void {
+  const had = document.activeElement as unknown as Page;
+  Object.assign(document, { activeElement: document.body });
+  if (after) comesToFront(false);
+  had.dispatch("focusout");
+  if (!after) comesToFront(false);
+}
+
+/** Something happens on the document itself: a press, or a key. */
+export const happensOn = (type: string, more: object = {}): void => itself?.dispatch(type, more);
 
 /** Something happens to the window: it is made another size, or a key is pressed. */
 export const happens = (type: string, more: object = {}): void => (document.defaultView as unknown as Page).dispatch(type, more);

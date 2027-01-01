@@ -275,7 +275,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   globalThis.addEventListener?.("resize", () => fits());
   const { guard } = browser;
   const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => copied(browser.copy(text)), changed: () => void ((changed = true), renews()) });
-  const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => gives());
+  // Firefox gives a frame no focus while a key is being handled, as the one that answered: it is given once that is over, where nothing has it yet.
+  const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => (gives(), browser.clock.after(0, gives)));
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     removes: ({ device }) => confirmations.call("pairing.remove", { device: device?.key }),
@@ -709,6 +710,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   looks();
   whose();
   const header = el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element, aside);
+  // A press of the pointer on the line leaves the keyboard where it is: what it opens gives that back as it closes. What the bar asks may be marked, and copied.
+  header.addEventListener("mousedown", (event) => void (bar.element.contains(event.target as Node) || event.preventDefault()));
   new MutationObserver(() => asking.moves()).observe(header, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
   document.body.append(header, stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
