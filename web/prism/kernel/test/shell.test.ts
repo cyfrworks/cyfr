@@ -12,7 +12,7 @@ import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
 import { GUARD_MS, Guard } from "../src/guard.ts";
 import { boot } from "../src/shell.ts";
-import { BUILT, FakeClock, type FakeDocument, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, send, settle, until, SAM, WHOSE } from "./fakes.ts";
+import { BUILT, FakeClock, type FakeDocument, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, send, settle, until, SAM, SAM_ACCOUNT, WHOSE } from "./fakes.ts";
 import { curve } from "./teller.ts";
 import "./gathered.ts";
 
@@ -192,32 +192,44 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   kernel.clock.advance(9_000);
   assert.deepEqual([whose()[0]?.[1], asks().length], [WHOSE, 6]);
 
-  // Where the home does not say who is signed in, the line says that, with a way to ask again. Nothing is approved; no is said as ever.
+  // Where the home does not say their name any more, the account its session told stands, and is enough for a yes.
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 4, data: { ...next, revision: 2 } });
   answers(undefined);
+  await settle();
+  const [named] = kernel.system.elements as [FakeElement];
+  assert.deepEqual([named.textContent, named.querySelectorAll("button")], ["https://home.example (…5a3d00f3), name not known yet", []]);
+  kernel.clock.advance(GUARD_MS);
+  press("Allow once");
+  assert.deepEqual(settled(), ["allow_once", "allow_once"]);
+
+  // Another session of the same home: the last one's account is said no more, and nothing is approved until this one's is.
+  kernel.home.last.heard.close();
+  kernel.clock.advance(250);
+  kernel.home.account = undefined;
+  kernel.home.greet("app1", "act_1", OTHER);
+  assert.equal(kernel.system.elements[0]?.textContent, "https://home.example Reading who is signed in…");
+  // Where the home does not say whose session it is, the line says that, with a way to ask again, whatever name it says. Nothing is approved; no is said as ever.
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...next, revision: 3 } });
+  answers({ name: "sam" });
   await settle();
   const [unsaid] = kernel.system.elements as [FakeElement];
   assert.deepEqual([unsaid.textContent, unsaid.querySelectorAll("button").map((made) => made.textContent)], ["https://home.example Your CYFR did not say who is signed in. Try again", ["Try again"]]);
   kernel.clock.advance(GUARD_MS);
   press("Allow once");
-  assert.deepEqual(settled(), ["allow_once"]);
+  assert.deepEqual(settled(), []);
   // Asked again by the keys, the focus that was on its button stays in the dialog as the button goes.
   const page = globalThis.document as unknown as FakeDocument;
+  kernel.home.account = SAM_ACCOUNT;
+  const before = asks().length;
   page.activeElement = unsaid.querySelectorAll("button")[0];
   unsaid.querySelectorAll("button")[0]?.click();
-  assert.deepEqual([asks().length, page.activeElement === kernel.system], [8, true]);
+  assert.deepEqual([asks().length - before, page.activeElement === kernel.system], [1, true]);
   answers({ name: "sam" });
   await settle();
   assert.equal(whose()[0]?.[1], WHOSE);
   kernel.clock.advance(GUARD_MS);
   press("Deny");
-  assert.deepEqual(settled(), ["allow_once", "deny"]);
-
-  // Another session of the same home: the last one's account is said no more, and nothing is approved until this one's is.
-  kernel.home.last.heard.close();
-  kernel.clock.advance(250);
-  kernel.home.greet("app1", "act_1", OTHER);
-  assert.equal(kernel.system.elements[0]?.textContent, "https://home.example Reading who is signed in…");
+  assert.deepEqual(settled(), ["deny"]);
   kernel.end();
 });
 
@@ -1697,6 +1709,7 @@ test("that the application took the keyboard is said for the dialog it took it u
 test("what the bar asks says that it waits while the kernel does not know who is signed in, and no longer once it does", async () => {
   const kernel = await document_();
   kernel.home.who = undefined;
+  kernel.home.account = undefined;
   const asks = () => kernel.home.sent.filter(({ op }) => op === "athanor.get");
   kernel.home.greet("app1");
   const app = application(kernel);
@@ -1712,6 +1725,7 @@ test("what the bar asks says that it waits while the kernel does not know who is
   await settle();
   assert.deepEqual([kernel.copied, question().endsWith(" This waits until your CYFR says who is signed in.")], [[], true]);
   // It is asked again in a while. Once the home says who it is, the bar says so no more and its yes is taken.
+  kernel.home.account = SAM_ACCOUNT;
   kernel.clock.advance(2_000);
   kernel.home.say({ t: "ret", id: asks().at(-1)?.id, ok: { athanor: SAM } });
   await settle();

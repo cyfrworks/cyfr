@@ -47,7 +47,7 @@ export const BUILT = { catalog: CATALOG_DIGEST, release: "2.0.0" };
 (globalThis as Json).CYFR_RELEASE = BUILT.release;
 
 /** The account a fake home's session is of. */
-const ACCOUNT = "per_5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a3d00f3";
+export const SAM_ACCOUNT = "per_5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a3d00f3";
 
 /** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
 export class FakeHome {
@@ -55,8 +55,8 @@ export class FakeHome {
   readonly #malformedCalls: readonly string[];
   /** Who this home says is signed in, to whoever asks who they are. A test that leaves it unset answers that itself. */
   who: Json | undefined;
-  /** Whose session it is, which it tells the kernel alone and whenever that asks. */
-  readonly account = ACCOUNT;
+  /** Whose session it is, which it tells the kernel alone and whenever that asks. A test that unsets it has the home refuse to say. */
+  account: string | undefined = SAM_ACCOUNT;
 
   constructor(malformedCalls: readonly string[] = []) {
     this.#malformedCalls = malformedCalls;
@@ -90,7 +90,8 @@ export class FakeHome {
           queueMicrotask(() => heard.message(JSON.stringify({ t: "ret", id: frame.id, refusal })));
         } else if (frame.op === "session.whose") {
           const { account } = this;
-          queueMicrotask(() => socket.closed || heard.message(JSON.stringify({ t: "ret", id: frame.id, ok: { whose: { account } } })));
+          const said = account === undefined ? { refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } } : { ok: { whose: { account } } };
+          queueMicrotask(() => socket.closed || heard.message(JSON.stringify({ t: "ret", id: frame.id, ...said })));
         } else if (frame.op === "athanor.get" && this.who) {
           const athanor = this.who;
           queueMicrotask(() => socket.closed || heard.message(JSON.stringify({ t: "ret", id: frame.id, ok: { athanor } })));
