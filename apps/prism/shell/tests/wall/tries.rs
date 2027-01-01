@@ -767,48 +767,77 @@ fn typed_into(app: &AppHandle) {
 /// It takes the engine a while to make a window, and the shell hears of nothing
 /// meanwhile. They have what was asked as they come back.
 fn gone_while_it_is_made(app: &AppHandle) {
-    let (another, [x, y]) = side_by_side(app);
-    is_at(app, MAIN);
-    let (tells, told) = mpsc::channel();
-    windows::then(app, move |turn| {
-        windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
-        let _ = tells.send(());
-        sleep(NEVER);
-        windows::arrange(turn);
-    });
-    told.recv_timeout(COMES).expect("it is made");
-    press_at("press", x, y);
-    sleep(NEVER + NEVER / 2);
-    hand(&["key", "enter"]);
-    assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
-    hears_presses(app, SYSTEM);
-    press(app, MAIN);
-    asks_in_front(app);
+    // Windows gives the front away like that while the engine is at work alone. The
+    // others have it done sooner, and do it for as long as the shell has not heard.
+    let (waits, goes_after): (_, &[u64]) = match cfg!(windows) {
+        true => (Duration::ZERO, &[60, 120, 200, 300]),
+        false => (NEVER, &[1_000]),
+    };
+    for after in goes_after {
+        let (another, [x, y]) = side_by_side(app);
+        is_at(app);
+        windows::then(app, move |turn| {
+            windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
+            sleep(waits);
+            windows::arrange(turn);
+        });
+        sleep(Duration::from_millis(*after));
+        goes_to(another.id(), x, y);
+        sleep(waits + NEVER);
+        hand(&["key", "enter"]);
+        let ended = ends(another, COMES);
+        assert_eq!(ended, Some(0), "nothing was typed there: {after} ms");
+        hears_presses(app, SYSTEM);
+        comes_by_a_press(app);
+        asks_in_front(app);
+        close(app, SYSTEM);
+        close(app, MAIN);
+    }
 }
 
-/// Windows tells the frame alone of a window that comes to the front like that.
+/// Windows tells the frame alone of a window that comes to the front after it was to
+/// before, and was not let.
 fn by_a_press_from_behind(app: &AppHandle) {
     let (mut another, [x, y]) = side_by_side(app);
-    press_at("press", x, y);
+    goes_to(another.id(), x, y);
     sleep(NEVER / 2);
     close(app, MAIN);
     turn(app, |turn| made(turn, MAIN));
     hears_presses(app, MAIN);
+    #[cfg(windows)]
+    {
+        opens_again(app);
+        sleep(NEVER * 2);
+    }
     turn(app, |turn| made(turn, SYSTEM));
     hears_presses(app, SYSTEM);
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
     let is_seen = asking.is_visible().expect("it says how it is");
     assert!(!is_seen, "it waits for its person");
-    press(app, MAIN);
+    comes_by_a_press(app);
     asks_in_front(app);
     let _ = (another.kill(), another.wait());
 }
 
-/// Its person presses in the window of `label`, and is at it by that. On a Mac the
-/// first press on another program's window is not its page's.
-fn is_at(app: &AppHandle, label: &'static str) {
-    press(app, label);
-    let window = app.get_webview_window(label).expect("it is open");
+/// Its person goes to the program of process `of`, whose window takes a press there. A
+/// press that a Mac is told of by another program may leave that window where it is.
+fn goes_to(of: u32, x: f64, y: f64) {
+    match cfg!(target_os = "macos") {
+        true => drop(hand(&["goes", &of.to_string()])),
+        false => press_at("press", x, y),
+    }
+}
+
+/// They come back to the application, from another program.
+fn comes_by_a_press(app: &AppHandle) {
+    let [x, y] = place_in(app, MAIN, 60.0);
+    goes_to(id(), x, y);
+}
+
+/// Its person is at the application, whatever they were at before.
+fn is_at(app: &AppHandle) {
+    comes_by_a_press(app);
+    let window = app.get_webview_window(MAIN).expect("it is open");
     until("the keyboard there", || {
         window.is_focused().unwrap_or(false)
     });
