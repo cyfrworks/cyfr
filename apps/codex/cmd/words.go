@@ -104,7 +104,7 @@ const (
 `
 	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY), and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in, and those that are connected are told the new link before the old one ends; it says how many that is, and how many need it by hand. It is what helps where a snapshot or .env of this CYFR is in somebody else's hands: the link they have from it leads here no more. The addresses a browser opens CYFR at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
 `
-	linkExpectHow = `  expect [name]  has a computer of somebody who is in this CYFR ask to be let in by the link, for ten minutes, and prints the link: for whoever has no other computer that could let it in. Nobody is let in by this: only they can do that, on that computer, with their passkey. Without a name it is of the one person there is
+	linkExpectHow = `  expect [name]  has a computer of somebody who is in this CYFR ask to be let in by the link, for ten minutes, and prints the link: for whoever has no computer yet that is let in, and so cannot open it themselves. Nobody is let in by this: only they can do that, on the new computer, with their passkey. Without a name it is of the one person there is
 `
 )
 

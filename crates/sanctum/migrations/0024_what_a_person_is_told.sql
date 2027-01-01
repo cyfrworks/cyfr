@@ -69,3 +69,6 @@ CREATE INDEX sanctum_cards_by_end ON sanctum_cards (deadline)
     WHERE state = 'open' AND deadline IS NOT NULL;
 CREATE INDEX sanctum_card_events_by_athanor ON sanctum_card_events (athanor_id, seq);
 CREATE INDEX sanctum_card_events_by_card ON sanctum_card_events (card_id);
+
+-- A device that ended with a key says that alone, and no more whose it was.
+UPDATE sanctum_devices SET ended_by = '"key"' WHERE ended_by LIKE '{"key":%';
