@@ -86,19 +86,23 @@ fn state(json: &Json) -> State {
 fn note(json: &Json) -> Note {
     let (name, of) = json.as_object().unwrap().iter().next().unwrap();
     let says = || string(&of["says"]);
+    let code = || string(&of["code"]);
     match name.as_str() {
         "waits" => Note::Waits {
             says: says(),
-            code: string(&of["code"]),
+            code: code(),
         },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
         "elsewhere" => Note::Elsewhere { says: says() },
-        "refused" => Note::Refused { says: says() },
+        "refused" => Note::Refused {
+            says: says(),
+            code: code(),
+        },
         "unreached" => Note::Unreached {},
         "unrelayed" => Note::Unrelayed {},
         "not_this_time" => Note::NotThisTime {},
-        "ended" => Note::Ended {},
+        "ended" => Note::Ended { code: code() },
         "no_home" => Note::NoHome {},
         "other_directory" => Note::OtherDirectory {},
         "app_older" => Note::AppOlder {},
@@ -124,11 +128,13 @@ fn page_of(json: &Json) -> Page {
                 shown: it["shown"].as_bool().unwrap(),
             }),
             account: json.get("account").map(account),
-            adding: json.get("adding").map(|it| Going {
-                home: it.get("home").map(string),
-                name: it.get("name").map(string),
-                by_link: it.get("by_link").is_some(),
-                note: it.get("note").map(note),
+            adding: json.get("adding").map(|it| {
+                Box::new(Going {
+                    home: it.get("home").map(string),
+                    name: it.get("name").map(string),
+                    by_link: it.get("by_link").is_some(),
+                    note: it.get("note").map(note),
+                })
             }),
         },
         "update" => {

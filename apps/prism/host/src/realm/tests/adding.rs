@@ -617,9 +617,11 @@ fn a_home_that_lets_the_device_go_is_told_of_and_may_be_asked_again() {
         app.shown["page"]["page"], "homes",
         "it was before its person"
     );
+    // Its person finds it there by the code of its key.
+    let code = shown_code(&app.holder.key().kid());
     assert_eq!(
         app.row(origin("alice").as_str())["note"],
-        json!({"refused": {"says": "This CYFR lets nobody in."}}),
+        json!({"refused": {"says": "This CYFR lets nobody in.", "code": code}}),
         "it is told why at once"
     );
     assert_eq!(app.row(origin("alice").as_str())["state"], "signed_out");

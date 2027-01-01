@@ -16,8 +16,8 @@ export type HomeFace = { name: string; origin: string; account: AccountFace };
 /** One presentation, answered by its token once. It is of no home where it is the app's own. `rests` where its person may be typing for a prompt of the system's that is gone. */
 export type Showing = { token: string; seq: number; home: HomeFace | null; rests?: true };
 
-/** What there is to say of a home beside how it is connected: by its name, and with the home's own words where it has any. */
-export type Note = { waits: { says: string; code: string } } | { later: { says: string } } | { refused: { says: string } } | { elsewhere: { says: string } } | { [name in "unreached" | "unrelayed" | "not_this_time" | "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
+/** What there is to say of a home beside how it is connected: by its name, with the home's own words where it has any, and with the code of this device's key where its person finds the device by it there. */
+export type Note = { [name in "waits" | "refused"]?: { says: string; code: string } } | { ended: { code: string } } | { [name in "later" | "elsewhere"]?: { says: string } } | { [name in "unreached" | "unrelayed" | "not_this_time" | "untrusted" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
 /** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. `by_link` where it is reached by a private link, which no browser has the way of. */
 export type HomeRow = { home: string; name: string; origin: string; by_link?: true; state?: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };

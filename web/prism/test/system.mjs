@@ -518,8 +518,8 @@ async function run(keep, pictures) {
   const sent = await asked();
   assert.deepEqual(sent.find(([, { op }]) => op === "vault.put")[1].args.sealed.kid, intake.kid);
   assert.equal(JSON.stringify(sent).includes("sk-typed-here"), false, "the host is never handed what was typed");
-  await until("the form's end", async () => (await answer(), (await asked()).at(-1)[1].t === "closed"));
-  assert.equal((await asked()).at(-1)[1].token, secret);
+  // That it closed is not the last it says: soon after, it says that nothing is typed there any more.
+  await until("the form's end", async () => (await answer(), (await asked()).some(([, { t, token }]) => t === "closed" && token === secret)));
   step("a credential is typed, sealed in the page itself, and handed to the host sealed");
 
   await says({ t: "close", token: secret, why: "answered" });
