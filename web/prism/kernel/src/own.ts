@@ -144,9 +144,10 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     const asks = "ok" in asking && isObject(asking.ok) && isObject(asking.ok.waiting) ? asking.ok.waiting : undefined;
     return { waiting: Array.isArray(asks?.devices) ? asks.devices.filter(isObject) : undefined, expected: asks?.expected, known };
   };
+  const readAnswers = () => readList(home, "system.answers", "answers", "answer");
   const [read, answers, entries, chats, schedules, feeds, webhooks, signedIn, me, ways] = await Promise.all([
     readDevices(),
-    readList(home, "system.answers", "answers", "answer"),
+    readAnswers(),
     readList(home, "vault.list", "entries", "entry"),
     readList(home, "channel.list", "channels", "channel"),
     readList(home, "schedule.list", "schedules", "schedule"),
@@ -241,12 +242,16 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     moves(() => old.replaceChildren(...(is ? [el("p", {}, "This list may be out of date."), gives("Try again", () => following.again())] : [])));
   };
   const following = home.follows("session.changes", {
-    /** They may be others than stand there, and a device that waited may have come in by one: both are read again, and drawn again where they are others. */
+    /** They may be others than stand there, a device that waited may have come in by one, and what its person always allows may be more or less since this was last heard of: all of it is read again, and drawn again where it is another. */
     async heard() {
       const mine = ++reads;
-      const [read, now] = await Promise.all([readDevices(), home.call("session.list", {}).then(listedIn)]);
+      const [read, now, allowed] = await Promise.all([readDevices(), home.call("session.list", {}).then(listedIn), readAnswers()]);
       if (mine !== reads) return;
-      isOld(!now || !read.waiting || !read.known);
+      isOld(!now || !read.waiting || !read.known || !allowed);
+      if (allowed && JSON.stringify(allowed) !== allows) {
+        allows = JSON.stringify(allowed);
+        moves(() => standing.replaceChildren(...always(allowed)));
+      }
       const before = says();
       ({ waiting, expected, known } = joined(read, { waiting, expected, known }));
       if (says() !== before) moves(() => computers.replaceChildren(...shownNow()));
@@ -259,12 +264,16 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
       isOld(true);
     },
   });
-  const answered = (answers ?? []).map(({ answer, caller, about, may_be_for_any }) => {
+  /** What its person always allows, as the home `listed` it. The home spells out what an answer is about, as on the card: every space of it counts. */
+  const always = (listed: typeof answers) => part("Answered for good", (listed ?? []).map(({ answer, caller, about, may_be_for_any }) => {
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     const forget: Act = ["Forget", "system.forget", { answer }, "takes"];
     // An answer has no name: whom it is for and what about tells it from any other.
     return row(answer, `${caller} always allowed: ${about}`, "", [forget, ...broaden], { most: String(caller).length });
-  });
+  }), "Nothing: you are asked each time.", [!listed && "Your answers"], (words) => words);
+  const standing = el("div", {}, ...always(answers));
+  /** Those that stand there, each as it is shown. */
+  let allows = JSON.stringify(answers);
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
     const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
     const stands = state === "active" ? "active" : (SUSPENDED.get(reason) ?? "suspended");
@@ -280,8 +289,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     ...(home.shownIn === "browser" ? [el("p", {}, `Signing out another place, or removing a device, takes your passkey. Without one here, do it in the CYFR app${home.accounts && `, or use your recovery code at ${home.accounts}`}.`)] : []),
     ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, STAYS_PAIRED)]),
     ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "You are signed in on this computer. Signing out closes every CYFR in this app, and drops what you wrote in them and did not send."), gives("Sign out of this app", signsOut, "takes"))] : []),
-    // The home spells out what an answer is about, as on the card: every space of it counts.
-    ...part("Answered for good", answered, "Nothing: you are asked each time.", [!answers && "Your answers"], (words) => words),
+    standing,
     ...part("Chats", reaching, "None reaches your Aqua.", [!chats && "Your chats"]),
     ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
     ...part("Credentials a restore suspended", suspended, "None.", [!entries && "Your credentials"]),
