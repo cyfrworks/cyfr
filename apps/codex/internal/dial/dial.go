@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -36,7 +37,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	_ "unsafe" // for netmonNew
 
@@ -107,10 +107,13 @@ type client struct {
 	tailcat.Client
 	// readies gives Server, once: the addresses of the link's relays.
 	readies sync.Mutex
-	heard   atomic.Pointer[time.Time]
-	// over is done once another is in its place.
+	// over is done once another is in its place, or is to be.
 	over context.Context
 	ends context.CancelFunc
+
+	mu    sync.Mutex
+	heard time.Time // zero while nothing came through
+	wait  int       // how many wait for a connection through it
 }
 
 // relay is one of the hosts the link's address names.
@@ -203,7 +206,9 @@ func (d *Dialer) renew(c *client) {
 
 // end ends c, whoever waits for a connection through it, and every one there is.
 func (c *client) end() {
+	c.mu.Lock()
 	c.ends()
+	c.mu.Unlock()
 	c.Close()
 }
 
@@ -224,41 +229,43 @@ func (d *Dialer) Close() {
 // client that something came through before, and nothing came through it for
 // anybody else meanwhile, another takes its place and says anew who this is,
 // once. One that is replaced while it is waited for, as by a change of the
-// network, was no try. A client that nobody answers is over, so that nothing
-// goes on once nobody asks.
+// network, was no try. A client that nobody ever answered is over once the last
+// who waits for it is gone, so that nothing goes on once nobody asks.
 func (d *Dialer) Dial(ctx context.Context) (net.Conn, error) {
+	return d.dial(ctx, uint16(d.link.Port))
+}
+
+func (d *Dialer) dial(ctx context.Context, port uint16) (net.Conn, error) {
 	for {
 		c := d.current()
 		if c == nil {
 			return nil, net.ErrClosed
 		}
-		began, wasHeard := time.Now(), c.heard.Load() != nil
-		conn, err := d.through(ctx, c)
+		began, wasHeard := c.enters()
+		conn, err := d.through(ctx, c, port, wasHeard)
+		left := c.leaves(began, ctx.Err() != nil)
 		if err == nil {
 			return conn, nil
 		}
-		if ctx.Err() == nil && c.over.Err() != nil {
+		if left == silent {
+			d.renew(c)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		// Another client is in its place, or this one is known to lead there now.
+		case left == over, wasHeard && left == silent, !wasHeard && left == answered:
 			continue
 		}
-		if !wasHeard {
-			d.renew(c)
-			return nil, cmp.Or(ctx.Err(), err)
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if at := c.heard.Load(); at.After(began) {
-			return nil, err
-		}
-		d.renew(c)
+		return nil, err
 	}
 }
 
 // through opens a connection through c. A client that nothing came through yet
 // says first who it is, and the relay is looked for beside it: where that says
 // at once that nobody is there, nothing else is waited for.
-func (d *Dialer) through(ctx context.Context, c *client) (net.Conn, error) {
-	within, isKnown := announcedWithin, c.heard.Load() != nil
+func (d *Dialer) through(ctx context.Context, c *client, port uint16, isKnown bool) (net.Conn, error) {
+	within := announcedWithin
 	if isKnown {
 		within = standingWithin
 	}
@@ -280,10 +287,14 @@ func (d *Dialer) through(ctx context.Context, c *client) (net.Conn, error) {
 			}
 		}()
 	}
-	conn, err := d.opens(ctx, c, isKnown)
+	conn, err := c.opens(ctx, port, isKnown)
 	if err == nil {
-		c.hears()
-		return &hearing{Conn: conn, through: c}, nil
+		if c.hears() {
+			return &hearing{Conn: conn, through: c}, nil
+		}
+		// It came as the client was given up.
+		conn.Close()
+		err = net.ErrClosed
 	}
 	if ctx.Err() == nil && isKnown {
 		// It was not waited for in vain: somebody said no.
@@ -296,7 +307,7 @@ func (d *Dialer) through(ctx context.Context, c *client) (net.Conn, error) {
 	return nil, fmt.Errorf("%w (%w)", ErrUnanswered, err)
 }
 
-func (d *Dialer) opens(ctx context.Context, c *client, isKnown bool) (net.Conn, error) {
+func (c *client) opens(ctx context.Context, port uint16, isKnown bool) (net.Conn, error) {
 	if !isKnown {
 		ctx, cancel := context.WithTimeout(ctx, heardWithin)
 		defer cancel()
@@ -304,12 +315,61 @@ func (d *Dialer) opens(ctx context.Context, c *client, isKnown bool) (net.Conn, 
 			return nil, err
 		}
 	}
-	return c.DialTCPPort(ctx, uint16(d.link.Port))
+	return c.DialTCPPort(ctx, port)
 }
 
-func (c *client) hears() {
-	now := time.Now()
-	c.heard.Store(&now)
+// enters is when somebody began to wait for a connection through c, and whether
+// anything had come through it by then.
+func (c *client) enters() (began time.Time, wasHeard bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wait++
+	return time.Now(), !c.heard.IsZero()
+}
+
+// hears notes that something came through c, and is false where c is over.
+func (c *client) hears() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.over.Err() != nil {
+		return false
+	}
+	c.heard = time.Now()
+	return true
+}
+
+// left is how somebody who waited leaves a client.
+type left int
+
+const (
+	// answered is one that something came through since they began, or before,
+	// where they gave up by themselves, which says nothing of it.
+	answered left = iota
+	// awaited is one that nothing ever came through, and that others wait for.
+	awaited
+	// silent is one that nothing came through since they began. It is over.
+	silent
+	// over is one that was over already.
+	over
+)
+
+// leaves is how c is left by who began to wait then, and ends it where it is
+// silent. That is one step: whoever comes through meanwhile either keeps it or
+// is told that it is over.
+func (c *client) leaves(began time.Time, gaveUp bool) left {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wait--
+	switch {
+	case c.over.Err() != nil:
+		return over
+	case c.heard.After(began) || gaveUp && !c.heard.IsZero():
+		return answered
+	case c.heard.IsZero() && c.wait > 0:
+		return awaited
+	}
+	c.ends()
+	return silent
 }
 
 // hearing is a connection that says when something came through it.
@@ -394,6 +454,10 @@ func relaysOf(l link.Link) ([]relay, error) {
 		if node.InsecureForTests || !isNamed || !hostName.MatchString(node.HostName) || strings.HasSuffix(node.HostName, ".localhost") {
 			return nil, ErrRelay
 		}
+		// None says 443, and of STUN 3478, or by -1 that there is none.
+		if node.DERPPort < 0 || node.DERPPort > math.MaxUint16 || node.STUNPort < -1 || node.STUNPort > math.MaxUint16 {
+			return nil, ErrRelay
+		}
 		it := relay{name: node.HostName, port: uint16(cmp.Or(node.DERPPort, 443))}
 		for _, ip := range []string{node.IPv4, node.IPv6} {
 			if ip == "" || ip == "none" {
@@ -416,11 +480,32 @@ func relaysOf(l link.Link) ([]relay, error) {
 // hostName is a name of the DNS as a certificate has it, in lowercase.
 var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
+// clouds are the addresses by which a cloud's own machine gives keys away, where
+// a router could lead there (contracts/vectors/egress_blocks.json).
+var clouds = []netip.Addr{
+	netip.MustParseAddr("100.100.100.200"),
+	netip.MustParseAddr("168.63.129.16"),
+	netip.MustParseAddr("192.0.0.192"),
+	netip.MustParseAddr("fd00:ec2::254"),
+	netip.MustParseAddr("fd20:ce::254"),
+}
+
 // isAbroad is whether at is an address of another computer that a router
-// leads to.
+// leads to, and no cloud's own.
 func isAbroad(at netip.Addr) bool {
 	at = at.Unmap()
-	return at.Zone() == "" && (at.IsGlobalUnicast() || at.IsPrivate())
+	isNobodys := at.Is4() && (at.As4()[0] == 0 || at.As4()[0] >= 240)
+	return at.Zone() == "" && !isNobodys && at.IsGlobalUnicast() && !slices.Contains(clouds, at)
+}
+
+// shared is what providers, and Tailscale's networks, give to computers that
+// the internet does not reach (RFC 6598).
+var shared = netip.MustParsePrefix("100.64.0.0/10")
+
+// isPrivate is whether at is of a network that not everybody reaches.
+func isPrivate(at netip.Addr) bool {
+	at = at.Unmap()
+	return at.IsPrivate() || shared.Contains(at)
 }
 
 // find is where r is. Of a name it is the public addresses the name has: a
@@ -436,7 +521,7 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 	}
 	var public []netip.Addr
 	for _, at := range all {
-		if at = at.Unmap(); isAbroad(at) && !at.IsPrivate() {
+		if at = at.Unmap(); isAbroad(at) && !isPrivate(at) {
 			public = append(public, at)
 		}
 	}
@@ -447,7 +532,9 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 }
 
 // ready gives c the link's address with its relays where they are now, so that
-// the library goes to no other address than one that was looked at.
+// the library looks no name up itself, and goes to no other address than one
+// that was looked at. A proxy looks a relay's name up for itself: where nobody
+// here knows it, the library has no address of it, and goes by the proxy alone.
 func (d *Dialer) ready(ctx context.Context, c *client) error {
 	c.readies.Lock()
 	defer c.readies.Unlock()
@@ -460,14 +547,12 @@ func (d *Dialer) ready(ctx context.Context, c *client) error {
 	}
 	for i, it := range d.relays {
 		node := ci.Region[0].Nodes[i]
-		if len(it.at) > 0 || it.goesByProxy() {
-			continue
-		}
 		all, err := d.find(ctx, it)
-		if err != nil {
+		if err != nil && !it.goesByProxy() {
 			return err
 		}
-		// "none" has the library ask for no address of that kind.
+		// "none" has the library ask for no address of that kind, where the
+		// link says nothing of it too.
 		node.IPv4, node.IPv6 = "none", "none"
 		for _, at := range slices.Backward(all) {
 			if at.Is4() {

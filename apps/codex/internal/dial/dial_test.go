@@ -6,6 +6,7 @@ package dial
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/hex"
@@ -31,6 +32,7 @@ import (
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/stun/stuntest"
+	"tailscale.com/net/tshttpproxy"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
@@ -38,6 +40,7 @@ import (
 	"tailscale.com/util/eventbus"
 
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 const port = 4000
@@ -216,8 +219,7 @@ func TestAnotherConnectionIsLeftAlone(t *testing.T) {
 	conn := opens(t, d)
 	says(t, conn, "one")
 	c := d.current()
-	d.link.Port = port + 1
-	if conn, err := d.Dial(context.Background()); err == nil {
+	if conn, err := d.dial(context.Background(), port+1); err == nil {
 		conn.Close()
 		t.Fatal("a port nobody has was answered")
 	}
@@ -738,7 +740,7 @@ func TestANameLeadsToNoOwnAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, is := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "10.1.2.3", "192.168.1.1", "fd00::1", "169.254.169.254", "0.0.0.0"} {
+	for _, is := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "10.1.2.3", "192.168.1.1", "fd00::1", "169.254.169.254", "0.0.0.0", "0.0.0.1", "100.64.0.1", "255.255.255.255"} {
 		d, err := Open(l, key.NewNode())
 		if err != nil {
 			t.Fatal(err)
@@ -780,6 +782,106 @@ func TestANameLeadsToNoOwnAddress(t *testing.T) {
 	}
 }
 
+// byProxy is the one host that goes by a proxy here.
+const byProxy = "relay.by-proxy.example"
+
+func init() {
+	err := tshttpproxy.SetProxyFunc(func(to *url.URL) (*url.URL, error) {
+		if to.Hostname() != byProxy {
+			return nil, nil
+		}
+		return &url.URL{Scheme: "http", Host: "proxy.example:3128"}, nil
+	})
+	if err != nil {
+		panic(err)
+	}
+}
+
+// The library is given an address of each kind or the word that there is none, so
+// that it looks no name up itself, whose answer nobody had looked at.
+func TestTheLibraryLooksNoNameUp(t *testing.T) {
+	t.Parallel()
+	public := []netip.Addr{netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("2001:db8::7")}
+	for name, row := range map[string]struct {
+		ipv4, ipv6, host string
+		known            []netip.Addr
+		is4, is6         string
+	}{
+		"both kinds":                    {"192.0.2.1", "2001:db8::1", "", nil, "192.0.2.1", "2001:db8::1"},
+		"IPv4 alone":                    {"192.0.2.1", "", "", nil, "192.0.2.1", "none"},
+		"IPv6 alone":                    {"", "2001:db8::1", "", nil, "none", "2001:db8::1"},
+		"one in a network of one's own": {"10.1.2.3", "", "", nil, "10.1.2.3", "none"},
+		"its name alone":                {"", "", "", public, "192.0.2.7", "2001:db8::7"},
+		"its name, known by IPv4":       {"", "", "", public[:1], "192.0.2.7", "none"},
+		"its name, by a proxy":          {"", "", byProxy, public, "192.0.2.7", "2001:db8::7"},
+		"a name the proxy alone knows":  {"", "", byProxy, nil, "none", "none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, err := link.ParseLink(linkBy(func(n *tailcfg.DERPNode) {
+				n.IPv4, n.IPv6, n.HostName = row.ipv4, row.ipv6, cmp.Or(row.host, n.HostName)
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := Open(l, key.NewNode())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			d.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+				if row.known == nil {
+					return nil, errors.New("no such host")
+				}
+				return row.known, nil
+			}
+			c := d.current()
+			if err := d.ready(context.Background(), c); err != nil {
+				t.Fatal(err)
+			}
+			ci, err := tailcat.ParseAddr(c.Server)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if node := ci.Region[0].Nodes[0]; node.IPv4 != row.is4 || node.IPv6 != row.is6 {
+				t.Errorf("the library is given %q and %q, want %q and %q", node.IPv4, node.IPv6, row.is4, row.is6)
+			}
+		})
+	}
+}
+
+// No address that CYFR is never let reach is one the app goes to by a link, but
+// for a private one that the link says itself, and those of documentation and of
+// nobody, where nothing is.
+func TestNoRelayIsWhereNothingMayGo(t *testing.T) {
+	var vectors struct {
+		Addresses []struct{ Address, Refused string }
+	}
+	if err := json.Unmarshal(repotest.Vector(t, "egress_blocks.json"), &vectors); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, row := range vectors.Addresses {
+		switch row.Refused {
+		case "metadata", "loopback", "link_local", "multicast", "broadcast", "unspecified":
+			// One inside another address leads nowhere but by a gateway.
+			if at := netip.MustParseAddr(row.Address); at.Is6() && strings.HasPrefix(row.Address, "2002:") {
+				continue
+			}
+			seen[row.Refused]++
+			if isAbroad(netip.MustParseAddr(row.Address)) {
+				t.Errorf("a link leads to %s (%s)", row.Address, row.Refused)
+			}
+		case "":
+			if !isAbroad(netip.MustParseAddr(row.Address)) {
+				t.Errorf("no link leads to %s", row.Address)
+			}
+		}
+	}
+	if len(seen) != 6 {
+		t.Errorf("the vectors have %v", seen)
+	}
+}
+
 // A link turns no check of a certificate off, and leads the app to a relay
 // alone: to no host of this computer's, and none its own cable leads to.
 func TestWhichRelaysTheAppGoesTo(t *testing.T) {
@@ -805,7 +907,18 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		"on the cable":                   {func(n *node) { n.IPv6 = "fe80::1" }, false},
 		"at everybody":                   {func(n *node) { n.IPv4 = "255.255.255.255" }, false},
 		"at nobody":                      {func(n *node) { n.IPv4 = "0.0.0.0" }, false},
+		"at one of nobody's":             {func(n *node) { n.IPv4 = "0.0.0.1" }, false},
+		"in a Tailscale network":         {func(n *node) { n.IPv4 = "100.64.0.1" }, true},
 		"at no address":                  {func(n *node) { n.IPv4 = "relay" }, false},
+		"at a cloud's own machine":       {func(n *node) { n.IPv4 = "168.63.129.16" }, false},
+		"at one in a shared network":     {func(n *node) { n.IPv4 = "100.100.100.200" }, false},
+		"at one by IPv6":                 {func(n *node) { n.IPv6 = "fd00:ec2::254" }, false},
+		"at the last port":               {func(n *node) { n.DERPPort, n.STUNPort = 65535, 65535 }, true},
+		"without STUN":                   {func(n *node) { n.STUNPort = -1 }, true},
+		"at no port":                     {func(n *node) { n.DERPPort = -1 }, false},
+		"at a port past the last":        {func(n *node) { n.DERPPort = 65536 + 443 }, false},
+		"with STUN at no port":           {func(n *node) { n.STUNPort = -2 }, false},
+		"with STUN past the last":        {func(n *node) { n.STUNPort = 65536 + 53 }, false},
 	} {
 		l, err := link.ParseLink(linkBy(row.change))
 		if err != nil {
@@ -818,6 +931,129 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		if (err == nil) != row.goes || err != nil && !errors.Is(err, ErrRelay) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Several who ask at once after a CYFR that says nothing hear of it at once, and
+// one of them who gives up sends nobody back to the beginning.
+func TestSeveralHearTogetherThatNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	d, err := onLoopback(s.link, key.NewNode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	first, began := d.current(), time.Now()
+	soon, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if d.Dial(soon); d.current() == first {
+		t.Error("a client goes on that nobody waits for")
+	}
+	first, began = d.current(), time.Now()
+	soon, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var all sync.WaitGroup
+	for i := range 4 {
+		all.Go(func() {
+			time.Sleep(time.Duration(i) * 100 * time.Millisecond)
+			if i == 1 {
+				d.Dial(soon)
+				if d.current() != first {
+					t.Error("who gave up took the client from those who wait")
+				}
+				return
+			}
+			if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnanswered) {
+				t.Errorf("one heard %v", err)
+			}
+			if took := time.Since(began); took > heardWithin*3/2 {
+				t.Errorf("one heard of it after %v", took)
+			}
+		})
+	}
+	all.Wait()
+	if d.current() == first {
+		t.Error("the client goes on though the last who waited is gone")
+	}
+}
+
+// Two come first through one client, and one of them fails as the other has
+// just come through: that one keeps its connection.
+func TestWhoFailsFirstTakesNobodysConnection(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	for range 30 {
+		_, k := s.lets()
+		d, err := onLoopback(s.link, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := d.current()
+		var fails sync.WaitGroup
+		fails.Go(func() {
+			if conn, err := d.dial(context.Background(), port+1); err == nil {
+				conn.Close()
+				t.Error("a port nobody has was answered")
+			}
+		})
+		conn, err := d.Dial(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fails.Wait()
+		conn.SetDeadline(time.Now().Add(4 * time.Second))
+		io.WriteString(conn, "one\n")
+		if back, err := bufio.NewReader(conn).ReadString('\n'); back != "one\n" {
+			t.Errorf("who came through heard %q, %v", back, err)
+		}
+		if d.current() != c {
+			t.Error("the client was replaced though somebody came through it")
+		}
+		d.Close()
+	}
+}
+
+// How a client is left by whoever waited for it in vain.
+func TestHowAClientIsLeft(t *testing.T) {
+	t.Parallel()
+	d, err := open(link.Link{}, key.NewNode(), nil, logger.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	began, wasHeard := d.current().enters()
+	if wasHeard {
+		t.Error("something came through a client nobody used")
+	}
+	c := d.current()
+	c.enters()
+	if is := c.leaves(began, false); is != awaited || c.over.Err() != nil {
+		t.Errorf("one that another waits for is left as %d", is)
+	}
+	c.enters()
+	if !c.hears() {
+		t.Error("nothing comes through it")
+	}
+	if is := c.leaves(began, false); is != answered || c.over.Err() != nil {
+		t.Errorf("one that something came through is left as %d", is)
+	}
+	began, wasHeard = c.enters()
+	if !wasHeard {
+		t.Error("nothing came through it")
+	}
+	c.enters()
+	if is := c.leaves(began, true); is != answered || c.over.Err() != nil {
+		t.Errorf("one that somebody gave up is left as %d", is)
+	}
+	if is := c.leaves(began, false); is != silent || c.over.Err() == nil {
+		t.Errorf("one that nothing came through since is left as %d", is)
+	}
+	if c.hears() {
+		t.Error("something comes through a client that is over")
+	}
+	if is := c.leaves(began, false); is != over {
+		t.Errorf("one that is over is left as %d", is)
 	}
 }
 

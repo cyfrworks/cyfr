@@ -20,9 +20,10 @@
 //! does, is no keyring for this: a device proves itself with nobody there.
 
 use std::collections::HashMap;
+use std::fs;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{fs, io};
 
 use prism_host::keys::{
     Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Seed, Signature,
@@ -39,6 +40,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 use super::login::Watch;
 use super::sealed::{ALGORITHM, Agreed, agree};
 use super::{ANSWERS_WITHIN, NOWHERE, Service, asked, connected, property, signals, starts};
+use crate::own;
 
 pub const SERVICE: Service = Service {
     name: "org.freedesktop.secrets",
@@ -112,9 +114,11 @@ impl Records {
 
     /// Keeps the pending one, in the place of the last.
     fn begins(&self, key: &PublicKey) -> io::Result<()> {
-        fs::create_dir_all(&self.0)?;
+        own::folder(&self.0)?;
         let next = self.0.join("next.pub");
-        fs::write(&next, b64::encode_url(&key.0))?;
+        // One that a program before this left there.
+        let _ = fs::remove_file(&next);
+        own::file(&next)?.write_all(b64::encode_url(&key.0).as_bytes())?;
         fs::rename(next, self.path(Which::Pending))
     }
 
@@ -281,8 +285,18 @@ fn visits<T: Send>(does: impl FnOnce(&Ring) -> Result<T, Shut> + Send) -> Result
 struct Ring(Connection);
 
 impl Ring {
+    /// GNOME's keyring writes down whoever is new to it beside their first
+    /// question, and now and then answers that before it has: with an error, or
+    /// as if there were nothing. So the first is one whose answer says nothing.
     fn visited() -> Result<Self, Shut> {
-        Ok(Self(connected(Builder::session(), ANSWERS_WITHIN)?))
+        let ring = Self(connected(Builder::session(), ANSWERS_WITHIN)?);
+        let greets = ring
+            .at(SERVICE.under, KEEPER)?
+            .call_method("ReadAlias", &("default",));
+        match greets {
+            Ok(_) | Err(zbus::Error::MethodError(..)) => Ok(ring),
+            Err(why) => Err(why.into()),
+        }
     }
 
     fn at<'a>(

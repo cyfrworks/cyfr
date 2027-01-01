@@ -10,9 +10,10 @@
 // library's network use, are its own inventory:
 //   - at every start, a GET of https://tailcat.dev/derpmap.json, Tailscale's
 //     relay regions, with the header Tailcat-Mode: server (a DNS lookup;
-//     HTTPS_PROXY is honoured); where it gives none, the start runs by the
-//     map it last gave; none where the operator has a relay of their own
-//     (RelayVar), which is then the chosen region below and the only one;
+//     HTTPS_PROXY is honoured); where it gives none, or one that names no relay,
+//     the start runs by the map it last gave; none where the operator has a
+//     relay of their own (RelayVar), which is then the chosen region below and
+//     the only one;
 //   - at a start with no region kept (RegionFile), STUN over IPv4 and
 //     IPv6 to every region, falling back to an HTTPS /derp/latency-check
 //     and an ICMP echo per region;
@@ -26,9 +27,8 @@
 // upload: the image builds it with tailcat's build tags, which leave out
 // captive portal detection, log upload, client metrics and the port
 // mapper. An admitted peer is told the public address and port the relay's
-// STUN sees and never this container's own interface addresses: the
-// compose file runs the service with TS_DEBUG_OMIT_LOCAL_ADDRS=true, which
-// drops magicsock's EndpointLocal kind alone. The service still answers
+// STUN sees and never this container's own interface addresses
+// (tellsNoOwnAddress). The service still answers
 // the endpoints a peer advertises, so whether a peer on the server's
 // network forms a direct path depends on the peer's end. The library
 // registers /debug/pprof and /debug/vars on Go's default mux, which the
@@ -88,10 +88,11 @@ func (p Public) Name() string {
 	return "h-" + base32Lower.EncodeToString(sum[:])[:16]
 }
 
-// Address is the server's private address on port:
-// http://<private name>.localhost:<port>, the address its own machine
-// reaches it at whatever browser address it has. It is the origin as a
-// browser serialises it, so on port 80, http's default, it has no port.
+// Address is the server's address by its link on port:
+// http://<private name>.localhost:<port>, at which the link leads to it on
+// whichever computer has the link. On its own machine it is at localhost. It is
+// the origin as a browser serialises it, so on port 80, http's default, it has
+// no port.
 func (p Public) Address(port int) string {
 	if port == 80 {
 		return "http://" + p.Name() + ".localhost"

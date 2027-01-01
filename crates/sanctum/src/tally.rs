@@ -25,7 +25,7 @@ use prima::{Class, Refusal};
 
 use crate::Core;
 use crate::rates::Counted;
-use crate::rows::DecisionRow;
+use crate::rows::{DecisionRow, Through};
 
 /// How many rows one caller has in an hour, and how many of subscriptions.
 pub(crate) const ROWS: u64 = 100;
@@ -45,6 +45,8 @@ struct Alike {
     named: String,
     class: Option<Class>,
     came_to: Option<CameTo>,
+    /// Whom its card is asked of, where that is one device or session alone.
+    asked_of: Option<Through>,
 }
 
 #[derive(Default)]
@@ -134,6 +136,8 @@ impl Hour {
                     refusal,
                     more: first.more + then.more + 1,
                     ended_at: Some(first.ended_at.map_or(until, |at| at.max(until))),
+                    // Nobody else is told of any while the last goes on.
+                    card: then.card,
                     ..first
                 }
             }
@@ -157,7 +161,7 @@ impl Unsaid {
     pub(crate) fn of(
         core: &Arc<Core>,
         by: Counted,
-        class: Option<Class>,
+        (class, asked_of): (Option<Class>, Option<Through>),
         row: DecisionRow,
     ) -> Self {
         let alike = Alike {
@@ -165,6 +169,7 @@ impl Unsaid {
             named: row.named.clone(),
             class,
             came_to: row.came_to,
+            asked_of,
         };
         Self::all(core, vec![(alike, row)])
     }
@@ -216,9 +221,14 @@ impl Drop for Unsaid {
 /// and where it cannot be written, though they have gone by then. Whether the
 /// home has room for it is asked where it is written, however long it waited
 /// to be.
-pub(crate) async fn keeps(core: &Arc<Core>, by: Counted, class: Option<Class>, row: DecisionRow) {
+pub(crate) async fn keeps(
+    core: &Arc<Core>,
+    by: Counted,
+    alike: (Option<Class>, Option<Through>),
+    row: DecisionRow,
+) {
     let takes = core.tallies.takes((by, row.stream));
-    let unsaid = Unsaid::of(core, by, class, row);
+    let unsaid = Unsaid::of(core, by, alike, row);
     if takes {
         // One that failed is counted already.
         let _: Result<(), StoreError> = unsaid.says(Lane::Audit).await;

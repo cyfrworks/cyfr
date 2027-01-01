@@ -10,7 +10,7 @@ import { Asking } from "./asking.ts";
 import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { LONGEST, lasts } from "./card.ts";
+import { LONGEST, howEnded, lasts } from "./card.ts";
 import { SystemLayer } from "./cards.ts";
 import type { Guard } from "./guard.ts";
 import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
@@ -22,7 +22,7 @@ import { AT_WORK, type Outcome, copied } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { account } from "../../shared/src/names.ts";
-import { type Fault, type FromHost, PAGES, type Page, type Refused, isObject } from "./wire/port.ts";
+import { type Fault, type FromHost, type Place, type Refused, isObject, isPlace } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
 type Answered = Posted & { status: number; headers: { get(name: string): string | null } };
@@ -158,10 +158,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; focus(): void; spoke(): boolean; unmount(): void } | undefined;
   /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
   let taken = false;
-  /** The page of the application its person is on, as the application last said it: the application that is loaded next opens there. */
-  let place = ((): Page | undefined => {
+  /** Where in the application its person is, as the application last said it: the application that is loaded next opens there. */
+  let place = ((): Place | undefined => {
     try {
-      return PAGES.find((name) => name === browser.store.getItem(PAGE));
+      const held: unknown = JSON.parse(browser.store.getItem(PAGE) ?? "null");
+      return isObject(held) && isPlace(held) ? (held as Place) : undefined;
     } catch {
       return undefined;
     }
@@ -277,6 +278,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
+    answered: ({ card }) => confirmations.answers(card),
+    over(card) {
+      const [title, sentence] = howEnded(card);
+      status.textContent = `${card.title}: ${title}.${sentence && ` ${sentence}`}`;
+    },
     shown: () => void (fits(), signedIn.hidden || who()),
     later(count, until) {
       // What was set aside is counted in the bar, with when the first of it runs out, where one does: setting a card aside stops no deadline.
@@ -357,22 +363,31 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     for (const { dialog, whose: line } of [layer, forms]) dialog.style.scrollPaddingTop = `${(line.offsetHeight || 0) + FOCUS_PX}px`;
   }
 
+  /** The account of the session there is, once its home said it. */
+  let whoseSession: { session: typeof session; account: string } | undefined;
   /**
-   * Asks the home who is signed in. Only the newest asking of the session
-   * there is counts. Where the home did not say, or does not know their name
-   * yet, as of somebody who has only just come in, it is asked again in a
-   * while: sooner at first.
+   * Asks the home who is signed in: whose the session is, until it has said,
+   * and the name they hold. Only the newest asking of the session there is
+   * counts. Where the home did not say, or does not know their name yet, as
+   * of somebody who has only just come in, it is asked again in a while:
+   * sooner at first.
    */
   async function who(): Promise<void> {
     const [mine, began] = [++reading, session];
     browser.clock.cancel(again);
     if (stands === undefined) whose(READING);
-    const me = await confirmations.call("athanor.get", {});
+    // Whose it is, is said by their account, as every host of theirs says it: the home tells that to its host alone, and once a session is enough.
+    const isTold = whoseSession?.session === began;
+    const [me, said] = await Promise.all([confirmations.call("athanor.get", {}), isTold ? undefined : confirmations.call("session.whose", {})]);
     if (mine !== reading || began !== session) return;
-    const { person, name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
+    const told = said !== undefined && "ok" in said && isObject(said.ok) && isObject(said.ok.whose) ? said.ok.whose.account : undefined;
+    if (typeof told === "string") whoseSession = { session: began, account: told };
+    // The account is the session's to say, and the name alone is the other answer's: without that one the name is not known yet.
+    const own = whoseSession?.session === began ? whoseSession.account : undefined;
+    const { name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
     const isNamed = typeof name === "string";
-    whose(typeof person === "string" ? { account: `${account(person, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` } : UNSAID);
-    if (typeof person === "string" && (isNamed || isRead === true)) return void (soon = 0);
+    whose(own === undefined ? UNSAID : { account: `${account(own, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` });
+    if (own !== undefined && (isNamed || isRead === true)) return void (soon = 0);
     again = browser.clock.after(SOON_MS[soon++] ?? AGAIN_MS, () => void who());
   }
 
@@ -527,11 +542,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (!asking.dialog && (document.activeElement ?? document.body) === document.body) shown?.focus();
   }
 
-  /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
-  function keep(said: Page): void {
+  /** Holds where its person is, in the tab too: it is where they come back to from the account's pages. */
+  function keep(said: Place): void {
     [place, published] = [said, undefined];
     try {
-      browser.store.setItem(PAGE, said);
+      browser.store.setItem(PAGE, JSON.stringify(said));
     } catch {}
   }
 
@@ -584,7 +599,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     bridge.enable();
     assets.connected(true);
     // Its home is the first thing it hears, with what the kernel held for it, and how many cards wait: those that were set aside are among them.
-    shown.tell({ ...home(), bar: true, ...(draft ? { draft } : {}), ...(place ? { page: place } : {}), ...(place === "entries" && published?.from === wanted ? { entry: published.entry } : {}) });
+    shown.tell({ ...home(), bar: true, ...(draft ? { draft } : {}), ...place, ...(place?.page === "entries" && published?.from === wanted ? { entry: published.entry } : {}) });
     shown.tell({ t: "sys_state", open: false, waiting: layer.waiting });
     hand();
   }

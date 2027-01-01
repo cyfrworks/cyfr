@@ -185,7 +185,7 @@ fn a_document_reaches_the_host_alone() {
     let system = document_of(SYSTEM).unwrap();
     let system = text(&shell("../../../web/prism/kernel/static").join(system));
     assert!(system.contains(
-        "default-src 'none'; script-src 'self'; style-src 'self'; \
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
          connect-src ipc: http://ipc.localhost; require-trusted-types-for 'script'"
     ));
 }
@@ -316,11 +316,11 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "dependencies",
             "",
             &[
-                "hyper +client +http1",
+                "hyper +client +http1 +http2",
                 "prism-host +default",
                 "rustls +prefer-post-quantum +std +tls12",
                 "rustls-platform-verifier",
-                "tokio +io-util +macros +net +rt +sync +time",
+                "tokio +io-util +macros +net +process +rt +sync +time",
                 "tokio-rustls +aws_lc_rs +tls12",
                 "zeroize +alloc",
             ],
@@ -353,10 +353,13 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "webview2-com",
                 "windows +Security_Credentials_UI +Win32_Security_Cryptography \
                  +Win32_Storage_FileSystem \
-                 +Win32_System_DataExchange +Win32_System_Memory \
+                 +Win32_System_DataExchange +Win32_System_JobObjects \
+                 +Win32_System_Memory \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
+                 +Win32_System_Threading \
                  +Win32_System_TpmBaseServices +Win32_System_WinRT \
-                 +Win32_UI_WindowsAndMessaging +std",
+                 +Win32_UI_Input +Win32_UI_Input_KeyboardAndMouse \
+                 +Win32_UI_Shell +Win32_UI_WindowsAndMessaging +std",
             ],
         ),
         (

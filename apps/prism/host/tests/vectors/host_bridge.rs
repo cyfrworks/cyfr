@@ -17,7 +17,7 @@ use prism_host::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, MAX_ACCEPT, MAX_ARGS_BYTES,
     MAX_BESIDE_BYTES, MAX_COPY_CHARS, MAX_DOWNLOAD_BYTES, MAX_DRAFT_BYTES, MAX_MESSAGE_BYTES,
     MAX_MESSAGE_DEPTH, MAX_PATH_CHARS, MAX_PICKED, MAX_PICKED_BYTES, MAX_PICKED_TOGETHER, Payload,
-    Picked, Refused, Reply, Saved, is_within_a_pick,
+    Picked, Refused, Reply, Saved, Whereabouts, is_within_a_pick,
 };
 use prism_host::catalog::Catalog;
 use prism_host::commands::Command;
@@ -149,7 +149,13 @@ fn msg_of(said: &FromApp) -> Json {
         }
         FromApp::Cancel { id } => json!({"t": "cancel", "id": id}),
         FromApp::Draft(draft) => json!({"t": "draft", "draft": draft.0}),
-        FromApp::Page(page) => json!({"t": "page", "page": page.name()}),
+        FromApp::Page(Whereabouts { page, thread }) => {
+            let mut said = json!({"t": "page", "page": page.name()});
+            if let Some(thread) = thread {
+                said["thread"] = thread.to_string().into();
+            }
+            said
+        }
         FromApp::Unread(unread) => json!({"t": "unread", "unread": unread}),
         FromApp::Host { id, act } => {
             let (act, arg) = act_json(act);
@@ -599,7 +605,9 @@ impl Host {
             let door = FakeHome::new(at.clone(), key);
             let client = Some(door.client());
             host.doors.insert(at.as_str().to_owned(), door);
-            let enrolled = host.homes.enroll(at.clone(), text(&home["name"]), client);
+            let enrolled = host
+                .homes
+                .enroll(at.clone(), None, text(&home["name"]), client);
             assert_eq!(enrolled, Ok(()));
             let acts = host.homes.connect(&at, None, host.now()).unwrap();
             host.done(acts);
@@ -657,7 +665,7 @@ impl Host {
                     }
                 }
                 Act::Prompt(face) => self.prompt = Some(face),
-                Act::Net { .. } | Act::Keep(_) | Act::Unread(_) => {}
+                Act::Net { .. } | Act::Keep(_) | Act::Unread(_) | Act::Calls(_) => {}
                 other => panic!("{other:?}"),
             }
         }

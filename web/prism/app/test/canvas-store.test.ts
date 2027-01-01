@@ -131,6 +131,129 @@ test("a hand's edit shows at once, one batch flies at a time, and what is writte
   assert.deepEqual([store.view("a")?.rect, store.view("a")?.changed], [{ x: 50, y: 60, w: 200, h: 200 }, 5]);
 });
 
+test("what is let go of over something lies over it at once, until the home says so, or that it is not kept", async () => {
+  const rect = { x: 0, y: 0, w: 200, h: 200 };
+  const nodes = [note("a", "a", 4, { order: 10 }), note("b", "b", 4, { order: 20 }), note("box", "box", 4, { order: 30 }), note("last", "last", 4, { order: 40 })];
+  const order = (of: { inside(): readonly { node: string }[] }) => of.inside().map(({ node }) => node);
+  const answers = [later<unknown>(), later<unknown>()];
+  let applies = 0;
+  const { home, store } = opened({ "canvas.read": page(4, nodes), "canvas.apply": () => answers[applies++]?.promise });
+  await settle();
+  const drops = (node: string, after: string) => {
+    store.hold(node, rect);
+    void store.write([{ set: { node, rect } }, { place: { node, at: { after } } }]);
+  };
+  drops("a", "box");
+  drops("b", "a");
+  assert.deepEqual(order(store), ["box", "a", "b", "last"]);
+  // Taken up again meanwhile it stays over what it was put over.
+  store.hold("a", { ...rect, x: 9 });
+  assert.deepEqual(order(store), ["box", "a", "b", "last"]);
+  store.hold("a", rect);
+  void store.write([{ set: { node: "a", rect } }]);
+  await settle();
+  answers[0]?.resolve({ applied: { revision: 5, replaced: [], more: 0 } });
+  await settle();
+  home.says("canvas.changes", batch(5, [note("a", "a", 5, { order: 35 })]));
+  assert.deepEqual(order(store), ["box", "a", "b", "last"]);
+  // The second is not kept: it is back where the home has it.
+  answers[1]?.resolve({ changed: { revision: 5, newer: [], more: 0 } });
+  await settle();
+  assert.deepEqual(order(store), ["b", "box", "a", "last"]);
+});
+
+/** A canvas with `a`, `b`, `c`, a box and one more, one above another, whose home answers when it is told to. */
+async function layered() {
+  const rect = { x: 0, y: 0, w: 200, h: 200 };
+  const answers: ReturnType<typeof later<unknown>>[] = [];
+  const apply = () => {
+    const answer = later<unknown>();
+    answers.push(answer);
+    return answer.promise;
+  };
+  const { home, store } = opened({ "canvas.read": page(4, ["a", "b", "c", "box", "last"].map((node, at) => note(node, node, 4, { order: 10 * at }))), "canvas.apply": apply });
+  await settle();
+  /** Lets go of `nodes`, which were picked out in that order, over what `places` says. */
+  const drops = (nodes: string[], ...places: [node: string, after: string][]) => {
+    for (const node of nodes) store.hold(node, rect);
+    void store.write([...nodes.map((node) => ({ set: { node, rect } })), ...places.map(([node, after]) => ({ place: { node, at: { after } } }))]);
+  };
+  const answered = async (nth: number, answer: unknown) => {
+    answers[nth]?.resolve(answer);
+    await settle();
+  };
+  const sent = () => (home.asked("canvas.apply").at(-1) as { ops: unknown[] }).ops;
+  const order = () => store.inside().map(({ node }) => node).join(" ");
+  return { home, store, drops, answered, sent, order, rect };
+}
+const NO = { changed: { revision: 4, newer: [], more: 0 } };
+
+test("what is let go of is shown in the order its home will have it in, whichever was picked out first and however often it is put over another", async () => {
+  for (const picked of [["a", "b"], ["b", "a"]]) {
+    const { drops, order } = await layered();
+    drops(picked, ["a", "box"], ["b", "a"]);
+    assert.equal(order(), "c box a b last");
+  }
+  const { home, drops, answered, order } = await layered();
+  drops(["a"], ["a", "box"]);
+  drops(["b"], ["b", "a"]);
+  drops(["a"], ["a", "b"]);
+  assert.equal(order(), "c box b a last");
+  // The first is on the screen as the home's, and the others are still to come.
+  await answered(0, { applied: { revision: 5, replaced: [], more: 0 } });
+  home.says("canvas.changes", batch(5, [note("a", "a", 5, { order: 35 })]));
+  assert.equal(order(), "c box b a last");
+});
+
+test("what was taken up again stays over what it lay on, though the home did not keep its first place", async () => {
+  const { drops, answered, sent, order, rect } = await layered();
+  drops(["a"], ["a", "box"]);
+  drops(["a"]);
+  await answered(0, NO);
+  assert.equal(order(), "b c box a last");
+  assert.deepEqual(sent(), [{ place: { node: "a", at: { after: "box" } } }, { set: { node: "a", rect } }]);
+  await answered(1, NO);
+  assert.equal(order(), "a b c box last");
+});
+
+test("what is still in the hand when its place is not kept is where the home has it, to be put over what it is let go of over", async () => {
+  const { store, drops, answered, order, rect } = await layered();
+  drops(["a"], ["a", "box"]);
+  store.hold("a", { ...rect, x: 9 });
+  await answered(0, NO);
+  assert.equal(order(), "a b c box last");
+});
+
+test("what was let go of over something whose place is not kept lies over what was under that", async () => {
+  const { drops, answered, sent, order, rect } = await layered();
+  drops(["a"], ["a", "box"]);
+  drops(["b"], ["b", "a"]);
+  await answered(0, NO);
+  assert.equal(order(), "a c box b last");
+  assert.deepEqual(sent(), [{ set: { node: "b", rect } }, { place: { node: "b", at: { after: "box" } } }]);
+  // What was under it itself stays where it is.
+  const turns = await layered();
+  turns.drops(["b"], ["b", "a"]);
+  turns.drops(["a"], ["a", "b"]);
+  await turns.answered(0, NO);
+  assert.equal(turns.order(), "a b c box last");
+  assert.deepEqual(turns.sent().at(-1), { place: { node: "a", at: {} } });
+  // Of two that were moved together, the one that is taken up again goes on alone.
+  const two = await layered();
+  two.drops(["a", "b"], ["a", "box"], ["b", "a"]);
+  two.drops(["b"]);
+  await two.answered(0, NO);
+  assert.equal(two.order(), "a c box b last");
+});
+
+test("nothing that waits is put over what the home says is gone", async () => {
+  const { drops, answered, sent } = await layered();
+  drops(["a"], ["a", "box"]);
+  drops(["a"]);
+  await answered(0, { changed: { revision: 4, newer: [{ node: "box", what: "gone", revision: 4, by: { person: "per_ben", through: "hand" } }], more: 0 } });
+  assert.deepEqual(sent()[0], { place: { node: "a", at: { after: "c" } } });
+});
+
 test("an edit the home did not keep is withdrawn, said in the words of what was newer, and the nodes are read again", async () => {
   const newer = [
     { node: "a", what: "locked", revision: 7, by: { person: "per_ben", through: "hand" } },

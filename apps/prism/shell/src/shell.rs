@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -25,9 +26,9 @@ use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, SignIn};
-use prism_host::transport::{Program, Telling};
+use prism_host::transport::{Program, Telling, Transport as _};
 use prism_host::update::PAGE as RELEASES;
-use prism_net::Network;
+use prism_net::{Dial, Network};
 use prism_platform::Platform;
 use semver::Version;
 use tauri::async_runtime::JoinHandle;
@@ -134,6 +135,14 @@ pub struct Shell {
     quit: AtomicBool,
 }
 
+/// The program `name` of this app's own, which lies beside this one and nowhere
+/// else: no other of that name is looked for. Where the system does not say
+/// where this one lies it is the name alone, which starts none (`Dial`).
+fn beside(name: &str) -> PathBuf {
+    let own = std::env::current_exe().unwrap_or_default();
+    own.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
 impl Shell {
     pub(crate) fn new(
         app: AppHandle,
@@ -161,7 +170,11 @@ impl Shell {
         let directory = Address::parse(DIRECTORY).expect("an address");
         let sign_in = SignIn::new(holder, directory.clone(), account);
         let runtime = tauri::async_runtime::handle().inner().clone();
-        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime);
+        let dial = Dial {
+            program: beside("cyfr-dial"),
+            ties: prism_platform::ends_with_this,
+        };
+        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime, dial);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
@@ -257,18 +270,19 @@ impl Shell {
 
     /// Tells the host something, and does what it says.
     pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
-        let (late, aside) = {
+        let (late, waits, title) = {
             let mut homes = held(&self.homes);
             let now = self.clock.now();
             let acts = then(&mut homes, now);
             held(&self.acts).extend(acts);
             let late = held(&self.alarm).is_late_for(homes.due(now));
-            (late, homes.aside())
+            (late, homes.what_waits(), homes.title())
         };
         if late {
             self.changed.notify_one();
         }
-        menu::counts(&self.app, aside);
+        menu::says(&self.app, waits);
+        windows::titled(&self.app, title);
         self.carry_all();
     }
 
@@ -287,7 +301,20 @@ impl Shell {
         });
     }
 
-    /// The person quits, or was told why there is no window.
+    /// The person quits. Answers whether the program ends by that: what they
+    /// wrote and did not send holds it back once, and says so. A desktop that
+    /// ends their session waits for nobody.
+    pub(crate) fn quits(&self) -> bool {
+        let is_unsent = held(&self.homes).is_unsent();
+        if is_unsent && !prism_platform::session_ends() {
+            self.with(|homes, now| homes.quits(now));
+            return false;
+        }
+        self.quit(0);
+        true
+    }
+
+    /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
         #[cfg(target_os = "linux")]
@@ -321,10 +348,12 @@ impl Shell {
     fn carry(&self, act: Act) {
         match act {
             Act::Net { home, net } => net.carry(&home, &self.network),
+            Act::Lead { number, by } => self.network.leads(number, &by),
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
+            Act::Menu(offers) => menu::at::opens(&self.app, offers),
             Act::Quit { failed: true } => {
                 let why = if self.is_not_shut_in.load(Ordering::Acquire) {
                     format!(
@@ -352,6 +381,7 @@ impl Shell {
                 self.send(SYSTEM, instance, InvokeResponseBody::Json(told.write()));
             }
             Act::Unread(unread) => windows::marks(&self.app, unread),
+            Act::Calls(what) => windows::calls(&self.app, what),
             Act::Prompt(face) => {
                 let app = self.app.clone();
                 let presence = self.presence.clone();
@@ -384,6 +414,7 @@ impl Shell {
             Act::Visit(home) => open::home(self, &home),
             Act::Guide => open::guide(self),
             Act::Read(account) => self.network.read(&account),
+            Act::Append(account, entry) => self.network.append(&account, &entry),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
@@ -441,7 +472,10 @@ impl Shell {
         let _ = self.app.run_on_main_thread(move || {
             let window = app.get_webview_window(label);
             let its = window.filter(|window| told_of(window) == Some(generation));
-            if its.is_some_and(|window| window.destroy().is_ok()) {
+            if its.is_some() {
+                windows::lets_go(&app, label);
+            }
+            if its.is_some_and(|window| windows::goes(&window.as_ref().window()).is_ok()) {
                 // It is there until the platform says otherwise.
                 return;
             }

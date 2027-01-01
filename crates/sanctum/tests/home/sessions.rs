@@ -16,7 +16,8 @@ use prima::op::Projected;
 use sanctum::ops::{
     AthanorGet, AthanorHandlers, DoorDeny, DoorHandlers, InvitationCreate, InvitationHandlers,
     PairingHandlers, PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionChanges,
-    SessionEnd, SessionHandlers, SessionList, SessionLock, SessionUnlock,
+    SessionEnd, SessionHandlers, SessionList, SessionLock, SessionRevoke, SessionRevokeOthers,
+    SessionUnlock,
 };
 use sanctum::{DEVICES, Greeted, LetIn, NewSession, PersonCaller, Waits};
 
@@ -209,7 +210,7 @@ impl Home {
         )
     }
 
-    async fn lock(&self, caller: &Caller, proof: &Proof) -> Outcome {
+    pub(super) async fn lock(&self, caller: &Caller, proof: &Proof) -> Outcome {
         let args = raw(proof_args(proof));
         call!(self, caller, SessionLock, SessionHandlers::lock, args)
     }
@@ -302,6 +303,43 @@ impl Home {
             PairingHandlers::readmit / readmit_repeat,
             args
         )
+    }
+
+    /// `caller` ends the session `session`.
+    pub(super) async fn ends_session(&self, caller: &Caller, session: SessionId) -> Outcome {
+        let args = raw(json!({ "session": session }));
+        call!(self, caller, SessionEnd, SessionHandlers::end, args)
+    }
+
+    /// `me` asks that another place of theirs be signed out.
+    pub(super) async fn asks_sign_out(&self, me: &Caller, args: RawCall) -> Outcome {
+        call!(
+            self,
+            me,
+            SessionRevoke,
+            SessionHandlers::revoke / revoke_repeat,
+            args
+        )
+    }
+
+    /// The same of every place but the one they are at.
+    pub(super) async fn asks_sign_out_elsewhere(&self, me: &Caller, args: RawCall) -> Outcome {
+        call!(
+            self,
+            me,
+            SessionRevokeOthers,
+            SessionHandlers::revoke_others / revoke_others_repeat,
+            args
+        )
+    }
+
+    /// Signs `other`, a session of `me`'s, out, which `account`'s passkey signs for.
+    async fn signs_out_of(&self, me: &Caller, account: &Account, other: &Caller) {
+        let args = json!({ "session": other.session().unwrap().id() });
+        let card = asked(self.asks_sign_out(me, raw(args.clone())).await);
+        answer(self.signs(me, account, card).await);
+        let revoked = answer(self.asks_sign_out(me, with(card, args.clone())).await);
+        assert_eq!(revoked, json!({ "revoked": args }));
     }
 
     /// Removes `account`'s device, which `me` signs for.
@@ -483,7 +521,8 @@ async fn a_device_connects_under_the_last_certificate_it_was_issued_and_renews_b
 
 /// A device nobody knows, one that waits, one that was removed and one of
 /// somebody else's are refused by one and the same refusal, over a channel
-/// and to a person who names one.
+/// and to a person who names one. Only one that was removed is told so itself,
+/// as it says hello and proves its key.
 #[tokio::test]
 async fn nobody_learns_why_a_device_is_none_of_theirs() {
     let home = home_of_both();
@@ -572,11 +611,12 @@ async fn nobody_learns_why_a_device_is_none_of_theirs() {
     // Removed.
     home.removes_device(&me, &alice).await;
     assert_eq!(renews(client(&alice)).await, unknown);
+    assert_eq!(why_not(home.connects(&bob, ORIGIN, &hers).await), unknown);
     assert_eq!(why_not(home.connects(&alice, ORIGIN, &hers).await), unknown);
-    assert_eq!(
-        why_not(home.says_hello(&alice, ORIGIN, None).await),
-        unknown
-    );
+    let by_its_key = why_not(home.says_hello(&alice, ORIGIN, None).await);
+    not_let_in(&by_its_key);
+    let says = by_its_key.message;
+    assert!(says.starts_with("This device was removed here"), "{says}");
     assert_eq!(told(&bob_here, kid).await, nothing);
     assert_eq!(whole(home.settles(&me, &alice, "admit").await), nothing[0]);
 }
@@ -743,8 +783,8 @@ async fn a_device_of_a_name_that_cannot_be_shown_is_removed_by_its_key() {
     let kid = alice.device_kid();
     let card = asked(home.asks_removal(&me, raw(json!({ "device": kid }))).await);
     let shown = home.card(&me, card).await;
-    let facts: Vec<_> = shown.facts.iter().map(|fact| &fact.value).collect();
-    assert!(facts.iter().all(|it| **it == kid.to_string()) && !facts.is_empty());
+    let facts: Vec<_> = shown.facts.iter().map(|fact| fact.value.clone()).collect();
+    assert_eq!(facts, [prima::device::shown_code(&kid), kid.to_string()]);
     home.removes_device(&me, &alice).await;
     assert!(!home.acts(&device).await);
 }
@@ -1379,14 +1419,15 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
 
     // Signing out ends that session, and no other.
     let own = |caller: &Caller| caller.session().unwrap().id();
-    let ends = async |caller: &Caller, session: SessionId| {
-        let args = raw(json!({ "session": session }));
-        call!(home, caller, SessionEnd, SessionHandlers::end, args)
-    };
-    // It is named, and nobody ends one of somebody else's.
-    let none = at(Class::Conflict, "no_session", Stage::Handler);
-    assert_eq!(why(ends(&bob_here, own(&me)).await), none);
-    assert!(home.acts(&me).await);
+    let ends = async |caller: &Caller, session: SessionId| home.ends_session(caller, session).await;
+    // It is named, and a session ends none but itself: another of one's own, one
+    // of somebody else's and one there is none of are refused alike.
+    let not_this = at(Class::Conflict, "not_this_session", Stage::Handler);
+    for not_its in [own(&me), own(&other), SessionId::mint(1, [9; 10])] {
+        assert_eq!(why(ends(&bob_here, not_its).await), not_this);
+    }
+    assert_eq!(why(ends(&me, own(&other)).await), not_this);
+    assert!(home.acts(&me).await && home.acts(&other).await);
     assert_eq!(answer(ends(&me, own(&me)).await), json!({ "ended": {} }));
     assert!(me.session().unwrap().revoked().is_cancelled());
     assert!(home.finds(&token).await.is_err() && !home.acts(&me).await);
@@ -1396,13 +1437,11 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     assert_eq!(left["sessions"].as_array().unwrap().len(), 2);
     // A device is in no session to end.
     let device = device_of(&let_in);
+    let none = at(Class::Conflict, "no_session", Stage::Handler);
     assert_eq!(why(ends(&device, own(&other)).await), none);
-    // Whoever is in one ends another of theirs, and goes on.
+    // Whoever is in one signs another of theirs out by their signature.
     let another = home.alice().await;
-    assert_eq!(
-        answer(ends(&another, own(&other)).await),
-        json!({ "ended": {} })
-    );
+    home.signs_out_of(&another, &alice, &other).await;
     assert!(home.acts(&another).await && !home.acts(&other).await);
     let other = another;
     // One whose time has come is not listed.
@@ -1452,21 +1491,16 @@ async fn a_reader_hears_where_they_are_signed_in_as_it_changes() {
     home.clock.advance_ms(SESSION_LIFETIME_MS);
     let (bobs, _) = home.signs_in(&bob_and_device()).await.unwrap();
     assert!(tokio::time::timeout(soon, hears()).await.is_err());
-    let args = raw(json!({ "session": id(&bobs) }));
-    answer(call!(home, &bobs, SessionEnd, SessionHandlers::end, args));
+    answer(home.ends_session(&bobs, id(&bobs)).await);
     assert!(tokio::time::timeout(soon, hears()).await.is_err());
 
     home.removes_device(&me, &alice()).await;
     assert_eq!(hears().await, other_ones);
 
-    let ends = async |session: SessionId| {
-        let args = raw(json!({ "session": session }));
-        answer(call!(home, &me, SessionEnd, SessionHandlers::end, args))
-    };
-    ends(id(&other)).await;
+    home.signs_out_of(&me, &alice(), &other).await;
     assert_eq!(hears().await, other_ones);
     // The end of the session it is read in ends it, and is not told as a change.
-    ends(id(&me)).await;
+    answer(home.ends_session(&me, id(&me)).await);
     assert_eq!(hears().await, None);
 }
 
@@ -1595,8 +1629,7 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
     assert!(!home.acts(&unlocked.caller).await);
     home.removes_device(&me, &alice).await;
     assert!(!home.acts(&device).await);
-    let args = raw(json!({ "session": me.session().unwrap().id() }));
-    answer(call!(home, &me, SessionEnd, SessionHandlers::end, args));
+    answer(home.ends_session(&me, me.session().unwrap().id()).await);
     assert!(!home.acts(&me).await);
 }
 

@@ -7,11 +7,10 @@
 
 import {Refusal} from "./encoding.js"
 import {Unreachable} from "./network.js"
-import {cyfrAt} from "./sign_in.js"
 
 const WORDS = {
   unreachable: "CYFR could not be reached. Check your connection and try again.",
-  expired: "This request has expired. Start again at your CYFR.",
+  expired: "This request has expired.",
   too_large: "This link does not work here.",
   invalid_fragment: "This link does not work here.",
   bad_link: "This link does not work here.",
@@ -55,14 +54,14 @@ const WORDS = {
   rate_limited: "Too many tries. Wait a minute and try again."
 }
 
-// A confirmation whose change cannot be shown whole: no title, or a record
+// A confirmation whose change cannot be shown whole: no title, no record, or one
 // that is not the one signed or does not read (sign_in.js).
-const UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here. Ask for the change again at your CYFR."
+const UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here."
 
-/** The plain words for what went wrong. */
-export function words(error) {
+/** The plain words for what went wrong, with `request`, where there is one, as what it went wrong with. */
+export function words(error, request) {
   if (error instanceof Unreachable) return WORDS.unreachable
-  if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN
+  if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return request ? `${UNSHOWN} Ask for the change again at ${request.audience}.` : UNSHOWN
   if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
   if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link
   if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose “Use another account” in the app.`
@@ -102,18 +101,19 @@ export function say(doc, id, text) {
 }
 
 /**
- * Say what went wrong in the element `id`, with the way back to the CYFR of
- * a request past its time, which the error then carries.
+ * Say what went wrong, with `request` where there is one, in the element `id`,
+ * with the way back to the CYFR of a request past its time, which the error
+ * then carries.
  */
-export function tell(doc, id, error) {
-  say(doc, id, words(error))
+export function tell(doc, id, error, request) {
+  say(doc, id, words(error, request))
   if (error.detail?.request) showWayBack(doc, error.detail.request)
 }
 
 /** Show `start-again`, the way back to the CYFR that sent `request`, which it names. */
 export function showWayBack(doc, request) {
   const again = $(doc, "start-again")
-  again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${cyfrAt(request.audience)}`
+  again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${request.audience}`
   again.setAttribute("href", request.return)
   again.hidden = false
 }
@@ -211,20 +211,11 @@ export function focusOn(element) {
  * passkey in use gets no button. `says` has the button's word and the question
  * for a key of another kind.
  */
-export function keyRow(doc, {kid, name, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.`}) {
+export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. On a device of your own, confirm with a passkey again in the CYFR app.`}) {
   const row = doc.createElement("li")
   row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")
   text.textContent = label
-  if (name !== undefined) {
-    // Whoever has the device chose it: it is said of the device, and on a line of its own.
-    const calls = doc.createElement("span")
-    calls.className = "calls"
-    const own = doc.createElement("q")
-    own.textContent = name
-    calls.append("Calls itself ", own)
-    text.prepend(calls)
-  }
   row.append(text)
   if (current) return row
   const ask = doc.createElement("button")

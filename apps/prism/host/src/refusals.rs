@@ -78,7 +78,7 @@ impl Fault {
             Self::NumberReused => "That number was used before.",
             Self::EpochOver => "The session this was asked in is over.",
             Self::TooLarge => "That is more than a request holds.",
-            Self::Busy => "Too much is being asked at once. Try again in a moment.",
+            Self::Busy => "Too much at once. Try again in a moment.",
             Self::CardOpen => "Answer what CYFR is asking first.",
             Self::FormOpen => "Finish the page that is open first.",
             Self::QuestionOpen => "Answer the question that is open first.",

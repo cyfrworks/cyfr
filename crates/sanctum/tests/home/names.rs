@@ -39,6 +39,17 @@ impl Home {
     /// no name at all until the registry has answered of them, and then the
     /// one their account holds, or that it holds none.
     async fn own_name(&self, caller: &Caller) -> (Value, Option<Option<String>>) {
+        let who = self.said_of(caller).await;
+        let name = who
+            .get("name")
+            .map(|name| name.as_str().unwrap().to_owned());
+        let read = who["name_read"].as_bool().unwrap();
+        assert!(read || name.is_none(), "a name is one the registry gave");
+        (who["person"].clone(), read.then_some(name))
+    }
+
+    /// All that `caller` is told of who they are here.
+    async fn said_of(&self, caller: &Caller) -> Value {
         let first = self.sanctum.clone();
         let asked = self.sanctum.gate().answer::<AthanorGet>(
             caller,
@@ -46,14 +57,7 @@ impl Home {
             move |call| Box::pin(async move { first.get(call).await }),
             sanctum::unrepeatable,
         );
-        let mut who = answer(asked.await);
-        let who = who["athanor"].take();
-        let name = who
-            .get("name")
-            .map(|name| name.as_str().unwrap().to_owned());
-        let read = who["name_read"].as_bool().unwrap();
-        assert!(read || name.is_none(), "a name is one the registry gave");
-        (who["person"].clone(), read.then_some(name))
+        answer(asked.await)["athanor"].take()
     }
 
     /// What `caller` is told `person` is called.
@@ -71,6 +75,46 @@ async fn here(home: &Home, number: u64) -> PersonId {
     let person = neighbour(&home.sanctum, number).await;
     comes(&home.sanctum, person).await;
     person
+}
+
+/// Whoever came in by an invitation is told who invited them, by their id as
+/// everybody is named: while that one is let in and their athanor lives, and
+/// nobody otherwise. The account is said to the host alone, by a read of its
+/// own.
+#[tokio::test(start_paused = true)]
+async fn whoever_was_invited_is_told_by_whom_and_the_host_their_account() {
+    use sanctum::ops::{SessionHandlers, SessionWhose};
+    let home = home();
+    home.directory.names(&alice().identifier, "alice");
+    let me = home.alice().await;
+    let (_, code) = invites(&home, &me).await;
+    let joins = signed(&home, &bob()).await;
+    let (people, code) = (home.sanctum.people(), Secret::new(code));
+    let opened = people.join(joins, &code).await.unwrap();
+    let guest = super::door::caller_of(&home, opened).await;
+    let theirs = home.said_of(&guest).await;
+    assert_eq!(theirs["invited_by"], json!(person_of(&me)));
+    assert_eq!(theirs.get("account"), None, "it is the host's to read");
+    let first = home.sanctum.clone();
+    let asked = home.sanctum.gate().answer::<SessionWhose>(
+        &guest,
+        raw(json!({})),
+        move |call| Box::pin(async move { first.whose(call).await }),
+        sanctum::unrepeatable,
+    );
+    let whose = answer(asked.await);
+    assert_eq!(whose["whose"]["account"], json!(bob().identifier));
+    // Whoever set the home up was invited by nobody, and neither was one
+    // who came by another way.
+    assert_eq!(home.said_of(&me).await.get("invited_by"), None);
+    let other = here(&home, 1).await;
+    assert_eq!(
+        home.said_of(&by_device(other)).await.get("invited_by"),
+        None
+    );
+    // Who invited them is let in no more: there is nobody to ask.
+    testing::deny(&home.sanctum, person_of(&me)).await;
+    assert_eq!(home.said_of(&guest).await.get("invited_by"), None);
 }
 
 /// These people in the order of their ids, each with the name given.

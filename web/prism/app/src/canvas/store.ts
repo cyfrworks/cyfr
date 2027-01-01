@@ -150,7 +150,12 @@ interface Folded {
   nodes: Map<NodeId, { made: Revision | undefined; nth: number }>;
   /** Each writing that waits to hear how it ended, and the nodes it changes. */
   waiting: { nodes: readonly NodeId[]; ends: (unkept?: string) => void }[];
+  /** The revision that brings it, once the home has said it. */
+  until: Revision;
 }
+
+/** The places that a batch gives to nodes, in their order. */
+const placesOf = ({ ops }: Folded) => ops.flatMap((op) => ("place" in op ? [op.place] : []));
 
 /** Tells every writing of a batch how it ended: with nothing where it was written, or why it was not. */
 const conclude = (batch: Folded | undefined, unkept?: string): void => batch?.waiting.splice(0).forEach(({ ends }) => ends(unkept));
@@ -208,6 +213,8 @@ export class CanvasStore {
   #next: Folded | undefined;
   /** The batch that is on its way, if one is. */
   #flying: Folded | undefined;
+  /** What was written here and is not on the screen as the home's yet, in the order it was written: the places it gives are shown at once. */
+  #unseen: Folded[] = [];
 
   constructor(port: CanvasPort, thread: string, noticed: (notice: Notice) => void = () => {}, isMine: (person: string) => boolean = () => false) {
     this.#port = port;
@@ -271,6 +278,7 @@ export class CanvasStore {
     for (const batch of [this.#flying, this.#next]) conclude(batch, UNANSWERED);
     this.#next = undefined;
     this.#flying = undefined;
+    this.#unseen = [];
     this.#wants = false;
     this.#reads = 0;
     this.#inside = undefined;
@@ -292,17 +300,29 @@ export class CanvasStore {
 
   /** What `container` holds, or the board itself, in their order. */
   inside(container?: NodeId): readonly NodeView[] {
-    if (!this.#inside) {
-      this.#inside = new Map();
-      for (const view of this.#nodes.values()) {
-        const shown = this.view(view.node) as NodeView;
-        const among = this.#inside.get(view.inside);
-        if (among) among.push(shown);
-        else this.#inside.set(view.inside, [shown]);
-      }
-      for (const among of this.#inside.values()) among.sort((one, other) => one.order - other.order || (one.node < other.node ? -1 : 1));
-    }
+    this.#inside ??= this.#ordered(this.#unseen);
     return this.#inside.get(container) ?? [];
+  }
+
+  /** What each container holds, in the home's order with the places that `batches` give laid on it one after another, as the home will: one may lie over another of them. What goes into another container is shown there once the home has it there. */
+  #ordered(batches: readonly Folded[]): Map<NodeId | undefined, NodeView[]> {
+    const ordered = new Map<NodeId | undefined, NodeView[]>();
+    for (const view of this.#nodes.values()) {
+      const shown = this.view(view.node) as NodeView;
+      const among = ordered.get(view.inside);
+      if (among) among.push(shown);
+      else ordered.set(view.inside, [shown]);
+    }
+    for (const among of ordered.values()) among.sort((one, other) => one.order - other.order || (one.node < other.node ? -1 : 1));
+    for (const { node, at } of batches.flatMap(placesOf)) {
+      const among = ordered.get(at.inside) ?? [];
+      const from = among.findIndex((of) => of.node === node);
+      const [placed] = from < 0 ? [] : among.splice(from, 1);
+      if (!placed) continue;
+      const on = among.findIndex((of) => of.node === at.after);
+      among.splice(on < 0 && at.after !== undefined ? from : on + 1, 0, placed);
+    }
+    return ordered;
   }
 
   /** Every node, a container before what it holds. */
@@ -458,6 +478,8 @@ export class CanvasStore {
       this.#held.delete(node);
       moved.add(node);
     }
+    for (const batch of this.#unseen) if (batch.until <= this.revision) for (const { node } of placesOf(batch)) moved.add(node);
+    this.#unseen = this.#unseen.filter(({ until }) => until > this.revision);
     this.#forget();
     if (changed.size > 0) this.#assets = undefined;
     if (changed.size > 0 || moved.size > 0) this.#inside = undefined;
@@ -538,7 +560,7 @@ export class CanvasStore {
         this.#noticed({ node, says: unkept });
         continue;
       }
-      this.#next ??= { ops: [], base: this.revision, plain: true, nodes: new Map(), waiting: [] };
+      if (!this.#next) this.#unseen.push((this.#next = { ops: [], base: this.revision, plain: true, nodes: new Map(), waiting: [], until: Number.POSITIVE_INFINITY }));
       if ("remove" in op || "undo" in op || "bring" in op) this.#next.plain = false;
       // Where a node stands, what it is called and whether it is locked or hidden are each said whole: the newest replaces what waits. What a kind holds is laid on by its home, a write after another.
       const last = "set" in op && plain(op) ? this.#next.ops.findLast((queued) => target(queued) === node) : undefined;
@@ -546,6 +568,7 @@ export class CanvasStore {
       if (last && "set" in last && plain(last) && "set" in op) Object.assign(last.set, op.set, last.set.rect && op.set.rect ? { rect: { ...last.set.rect, ...op.set.rect } } : {});
       else this.#next.ops.push(op);
       if (node !== undefined) this.#next.nodes.set(node, { made, nth: this.#held.get(node)?.nth ?? 0 });
+      if ("place" in op) this.#moved(op.place.node);
     }
     const waiting = this.#next?.waiting;
     const ended = unkept !== undefined || !waiting ? Promise.resolve(unkept) : new Promise<string | undefined>((ends) => waiting.push({ nodes, ends }));
@@ -583,8 +606,36 @@ export class CanvasStore {
     const says = `Your change was not kept: ${whyNot(this.#nodes.has(node) ? "kind" : "gone")}.`;
     for (const { nodes, ends } of this.#next.waiting) if (nodes.includes(node)) ends(says);
     this.#next.ops = this.#next.ops.filter((op) => target(op) !== node);
-    if (this.#next.ops.length === 0) this.#next = undefined;
+    if (this.#next.ops.length === 0) {
+      this.#unseen = this.#unseen.filter((batch) => batch !== this.#next);
+      this.#next = undefined;
+    }
     this.#noticed({ node, says });
+  }
+
+  /**
+   * Takes back the places that `batch` gave, which the home did not keep.
+   * What waits was let go of over them as they were shown. So whatever it
+   * moves on from such a place keeps it, and what lies over one that is
+   * taken back lies over what was under that. Nothing is put over `newer`:
+   * they may be gone, or somewhere else.
+   */
+  #displace(batch: Folded, newer: ReadonlySet<NodeId>): void {
+    const shown = this.#ordered(this.#unseen.filter((of) => of !== this.#next));
+    this.#unseen = this.#unseen.filter((of) => of !== batch);
+    if (!this.#next) return;
+    const goesOn = new Set(this.#next.ops.flatMap((op) => ("set" in op && op.set.rect ? [op.set.node] : [])));
+    const fallen = new Set(placesOf(batch).map(({ node }) => node));
+    const stays = (node: NodeId): boolean => !newer.has(node) && (!fallen.has(node) || goesOn.has(node));
+    /** Over what `node` goes that lay over `over`, or is that itself: the nearest under it that stays. */
+    const under = (node: NodeId, over: NodeId, inside: NodeId | undefined): { after?: NodeId; inside?: NodeId } => {
+      const among = (shown.get(inside) ?? []).map((of) => of.node);
+      const after = among.slice(0, Math.max(0, among.indexOf(over))).findLast((of) => of !== node && stays(of));
+      return { ...(inside === undefined ? {} : { inside }), ...(after === undefined ? {} : { after }) };
+    };
+    const kept = [...shown].flatMap(([inside, among]) => among.flatMap(({ node }): Op[] => (fallen.has(node) && goesOn.has(node) ? [{ place: { node, at: under(node, node, inside) } }] : [])));
+    const waits = this.#next.ops.map((op): Op => ("place" in op && op.place.at.after !== undefined && !stays(op.place.at.after) ? { place: { node: op.place.node, at: under(op.place.node, op.place.at.after, op.place.at.inside) } } : op));
+    this.#next.ops = [...kept, ...waits];
   }
 
   /** Sends what waits, one batch at a time. An undo is alone in its batch, and goes after what was done before it. */
@@ -618,7 +669,7 @@ export class CanvasStore {
     const undone = this.#mine.at(-1);
     if (undone === undefined) return;
     const reading = this.#reading;
-    const batch: Folded = { ops: [{ undo: undone }], base: this.revision, plain: false, nodes: new Map(), waiting: [] };
+    const batch: Folded = { ops: [{ undo: undone }], base: this.revision, plain: false, nodes: new Map(), waiting: [], until: Number.POSITIVE_INFINITY };
     this.#flying = batch;
     const over = () => (this.#mine = this.#mine.filter((one) => one !== undone && !this.#undos.has(one)));
     try {
@@ -649,7 +700,8 @@ export class CanvasStore {
     this.#next = undefined;
     const reading = this.#reading;
     /** Takes back what this batch showed, where nothing newer is held there, and says why to whoever wrote it. */
-    const withdraw = (unkept: string) => {
+    const withdraw = (unkept: string, newer: readonly Newer[] = []) => {
+      this.#displace(batch, new Set(newer.map(({ node }) => node)));
       for (const [node, { nth }] of batch.nodes) if (this.#held.get(node)?.nth === nth) this.#held.delete(node);
       this.#moved(...batch.nodes.keys());
       conclude(batch, unkept);
@@ -665,6 +717,7 @@ export class CanvasStore {
       if (reading !== this.#reading) return;
       if ("applied" in answer) {
         this.#did(answer.applied.revision);
+        batch.until = answer.applied.revision;
         for (const [node, { nth }] of batch.nodes) {
           const held = this.#held.get(node);
           if (held?.nth === nth) held.until = answer.applied.revision;
@@ -678,8 +731,8 @@ export class CanvasStore {
         this.#merge(this.revision, [], [], []);
         conclude(batch);
       } else if ("changed" in answer) {
-        withdraw(CHANGED);
         const { revision, newer, more } = answer.changed;
+        withdraw(CHANGED, newer);
         for (const { node, what, by } of newer) this.#noticed({ node, by, says: `Your change was not kept: ${whyNot(what)}.` });
         if (more > 0) this.#noticed({ says: `${more} more of your changes were not kept.` });
         if (more > 0 || this.revision < revision) await this.#again(reading, [...new Set([...batch.nodes.keys(), ...newer.map(({ node }: Newer) => node)])]);

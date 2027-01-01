@@ -471,9 +471,8 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 		// nobody else is on that network. It is a proxy's listener, since a
 		// loopback one is the container's own, which this machine cannot
 		// reach. The home takes http://localhost for this machine's own
-		// address by either (crates/sanctum/src/people.rs, local). What
-		// differs is that a program here says itself where it is, in
-		// X-Forwarded-For, which its tries are counted by, and that
+		// address by either, and by this one from nobody whom a proxy
+		// passed on (crates/emissary/src/site.rs, reached).
 		// /api/health/metrics is a loopback listener's alone.
 		Listeners:      HomeListeners{Proxy: AddressListener{Bind: net.JoinHostPort(at.own, strconv.Itoa(h.Port)), Hosts: []string{"localhost", "127.0.0.1"}}},
 		TrustedProxies: []string{at.gateway},
@@ -528,7 +527,10 @@ var homeID = regexp.MustCompile(`^[a-z2-7]{16}$`)
 var lowerKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // linkName is the name the CYFR app calls the server by through its link,
-// which its tunnel key names.
+// which its tunnel key names. It is the tunnel's listener's alone, and the only
+// one that has: the home takes whoever comes to this machine's own names for
+// somebody who is at it (crates/prima/src/net.rs, is_this_computer), and whoever
+// comes by the link for somebody who may be anywhere.
 func linkName(public link.Public) string { return public.Name() + ".localhost" }
 
 // privateHosts are the names and addresses text lists, by commas, each once.
