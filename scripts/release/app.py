@@ -9,6 +9,8 @@ the app knows an update of it.
         desktop.yml reads: macos=[...], windows=[...], linux=[...].
     python3 -I scripts/release/app.py names SYSTEM
         Prints what each file of a system is called, a line each.
+    python3 -I scripts/release/app.py files
+        Prints what each file of it here is called, latest.json among them.
     python3 -I scripts/release/app.py trusts
         Prints the public key that an app compiled here trusts.
     python3 -I scripts/release/app.py packed FOLDER
@@ -219,9 +221,14 @@ def latest(of, signatures):
     return json.dumps({"version": of, "platforms": platforms}, indent=2) + "\n"
 
 
+def packages():
+    """Each package of this version, of every system that is carried."""
+    return [name for system in carried() for name in every(system, version())]
+
+
 def packed(folder, *more):
     """Refuses what is not the packages of this version, and those alone."""
-    want = {*more, *(name for system in carried() for name in every(system, version()))}
+    want = {*more, *packages()}
     apart = want ^ {it.name for it in folder.iterdir()}
     if apart:
         raise Refused(f"{', '.join(sorted(apart))}: in the folder, or in what a release is to have, and not in both")
@@ -292,6 +299,8 @@ def main(argv):
                 print(f"{kind}={json.dumps([system.partition('-')[2] for system in carried() if system.startswith(f'{kind}-')])}")
         case ["names", system] if system in SYSTEMS:
             print("\n".join(every(system, version())))
+        case ["files"]:
+            print("\n".join([*packages(), "latest.json"]))
         case ["trusts"]:
             print(public_key())
         case ["packed", folder]:

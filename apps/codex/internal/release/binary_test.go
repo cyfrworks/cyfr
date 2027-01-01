@@ -261,9 +261,9 @@ func TestWriteAssetWritesWhatIsSignedForTheTag(t *testing.T) {
 	}
 }
 
-// The checksums themselves are written as they were signed for the tag, and
-// not where they are another tag's or were changed.
-func TestWriteAssetWritesTheChecksumsSignedForTheTag(t *testing.T) {
+// A file that is here is the release's by the signature beside it, and by no
+// other tag's.
+func TestVerifyFileHoldsAFileToTheTag(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		edit func(r *binaryRelease)
@@ -280,13 +280,14 @@ func TestWriteAssetWritesTheChecksumsSignedForTheTag(t *testing.T) {
 			c.edit(r)
 			r.serve(t)
 			file := filepath.Join(t.TempDir(), "checksums.txt")
-			err := WriteAsset(context.Background(), "0.9.0", "checksums.txt", file)
-			got, unread := os.ReadFile(file)
-			if c.want && (err != nil || string(got) != string(r.assets["checksums.txt"])) {
-				t.Errorf("WriteAsset = %v, and wrote %q", err, got)
+			for name, data := range map[string][]byte{file: r.assets["checksums.txt"], file + BundleSuffix: r.assets["checksums.txt"+BundleSuffix]} {
+				if err := os.WriteFile(name, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if !c.want && (!errors.Is(err, ErrUnverified) || !os.IsNotExist(unread)) {
-				t.Errorf("WriteAsset = %v, want ErrUnverified, and wrote %q", err, got)
+			err := VerifyFile(context.Background(), "0.9.0", file)
+			if c.want && err != nil || !c.want && !errors.Is(err, ErrUnverified) {
+				t.Errorf("VerifyFile = %v", err)
 			}
 		})
 	}

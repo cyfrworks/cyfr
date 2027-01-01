@@ -7,8 +7,9 @@
 # scripts/ci/candidate-image.sh, which sets the image that digest pulls out for
 # its scan, its start and its proofs; scripts/ci/merge-image.sh, which merges
 # exactly the digests a run pushed, by digest alone, and prints the manifest;
-# and scripts/ci/tag-image.sh, which names it last, and moves :latest forward
-# to it only for a release that is not a pre-release. The hosting machine's image
+# and scripts/ci/tag-image.sh, which names it by its version before its release
+# is shown, and moves :latest forward to it once it is, only for a release that is
+# not a pre-release. The hosting machine's image
 # beside them: a Dockerfile whose base is the image of the same architecture
 # that a run pushed, by its digest, and which copies from a named build
 # context, pushed by digest to a repository of its own and merged there, each
@@ -400,7 +401,7 @@ else
   fail "$label" "exit $code" "stdout: $(cat "$scratch/out")" "stderr: $(tr '\n' ' ' < "$scratch/err")"
 fi
 
-# --- the names are given last ---
+# --- the names ---
 
 # What is published is what $scratch/published has, a page as GitHub gives it, by
 # a gh that answers scripts/ci/published-releases.sh alone.
@@ -417,8 +418,22 @@ export PATH="$scratch/gh:$PATH"
 published() {
   jq -n '[$ARGS.positional[] | {draft: false, published_at: "2026-12-01T00:00:00Z", tag_name: .}]' --args "$@" > "$PUBLISHED"
 }
-# named VERSION DIGEST: runs the script on A's and B's repository.
-named() { run_script "$name_image" "$reg/publish" "$1" "$2"; }
+# named VERSION DIGEST: gives A's and B's repository both names, as a release's
+# jobs do, the one after the other.
+named() {
+  run_script "$name_image" "$reg/publish" "$1" "$2"
+  [ "$code" != 0 ] || run_script "$name_image" "$reg/publish" "$1" "$2" latest
+}
+
+label="a version is named before its release is shown, and there is no latest yet"
+published 0.9.0-rc.1
+named 1.0.0 "$a_merged"
+if [ "$code" = 0 ] && [ "$(digest_of "$reg/publish:1.0.0")" = "$a_merged" ] && [ "$(tags_of publish)" = "1.0.0 " ] &&
+  grep -qF 'the latest release that is published is none, not 1.0.0' "$scratch/err"; then
+  pass "$label"
+else
+  fail "$label" "exit $code" "tags: $(tags_of publish)" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+fi
 
 label="a release's version and latest name the digest they are given"
 published 1.0.0 0.9.0-rc.1
@@ -498,7 +513,7 @@ fi
 label="a release that is named again once a later one is out has its version, and latest stays the later one's"
 named 1.0.0 "$a_merged"
 if [ "$code" = 0 ] && [ "$(digest_of "$reg/publish:1.0.0")" = "$a_merged" ] && is_digest "$b_merged" &&
-  [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ] && grep -qF '1.0.1 is published, and later than 1.0.0' "$scratch/err"; then
+  [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ] && grep -qF 'the latest release that is published is 1.0.1, not 1.0.0' "$scratch/err"; then
   pass "$label"
 else
   fail "$label" "exit $code" "latest: $(digest_of "$reg/publish:latest")" "stderr: $(tr '\n' ' ' < "$scratch/err")"
@@ -590,6 +605,7 @@ refused_name 64 "the version latest" "$reg/publish" latest "$a_merged"
 refused_name 64 "an image with a tag" "$reg/publish:x" 2.0.0 "$a_merged"
 refused_name 64 "an image with a digest" "$reg/publish@$a_merged" 2.0.0 "$a_merged"
 refused_name 64 "a tag in place of a digest" "$reg/publish" 2.0.0 1.0.0
+refused_name 64 "a third name" "$reg/publish" 2.0.0 "$a_merged" newest
 refused_name 1 "a digest nobody pushed" "$reg/publish" 2.0.0 "sha256:$(printf '0%.0s' $(seq 64))"
 
 label="the refusals left the registry's tags as they were"

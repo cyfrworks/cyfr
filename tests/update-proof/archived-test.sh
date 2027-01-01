@@ -37,14 +37,12 @@ set -euo pipefail
 [ "$1 $2" = 'api --paginate' ] && [ -e "$RELEASE/published" ] && jq -r "$5" "$RELEASE/published"
 GH
 # What the real one takes is signed for its tag: apps/codex/internal/release has
-# the tests of that. Here a release has VERSION.tar.gz and VERSION.checksums, or
-# none that are.
+# the tests of that. Here a release has VERSION.tar.gz, or none that is.
 cat >"$scratch/bin/go" <<'GO'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1 $2 $4" in
   'run ./internal/release/fetch cyfr-schema.tar.gz') cp "$RELEASE/$3.tar.gz" "$5" ;;
-  'run ./internal/release/fetch checksums.txt') cp "$RELEASE/$3.checksums" "$5" ;;
   *) echo "go: stand-in does not run $*" >&2; exit 1 ;;
 esac
 GO
@@ -194,25 +192,16 @@ check 'the same release with another archive is another' "$?" 1 'run every job o
 rm "$RELEASE/99.0.0.tar.gz"
 signs
 check 'and one that cannot be read is none that is the same' "$?" 1 'has no archive of its schema that is signed for it'
-# It is published this time, and what comes after fails: its attestation.
-attests() { PATH="$scratch/bin:$PATH" "$root/scripts/ci/published-checksums.sh" 98.0.0 "$scratch/checksums" >"$scratch/said" 2>&1; }
+# It is published this time, and a job that makes it is run again all the same.
 published "$version" 99.0.0
 archives 99.0.0 "$scratch/planted/next.tar.gz"
 reads "$record" && signs
 check 'it is signed at last' "$?" 0 'ran: 99.0.0 '
-attests
-check 'before it is published there is nothing to attest' "$?" 1 'release 98.0.0 is not published, or its checksums.txt is not signed for it'
-[ ! -e "$scratch/checksums" ] || { echo 'FAIL: checksums were written of no release'; failures=$((failures + 1)); }
 published "$version" 99.0.0 98.0.0
 planted own 'said["version"] = "98.0.0"; db.execute("UPDATE migrations SET release = ?", (said["version"],))'
 archives 98.0.0 "$scratch/planted/own.tar.gz"
-echo 'what 98.0.0 published' >"$RELEASE/98.0.0.checksums"
-# The failed jobs alone: the attestation, from what is published.
-attests
-check 'its attestation is tried again alone, by the checksums it published' "$?" 0 'is signed for it, and names this many files: 1'
-cmp -s "$RELEASE/98.0.0.checksums" "$scratch/checksums" || { echo 'FAIL: what is attested is not what was published'; failures=$((failures + 1)); }
 signs
-check 'and its publication, which another record would let through, is not' "$?" 1 '98.0.0 is published already and is not made again'
+check 'and once it is published it is not made again, though another record would let it' "$?" 1 '98.0.0 is published already and is not made again'
 # Every job again: the suites open a home of the release itself, the last there is.
 reads "$record"
 check 'its suites, run again, are proved against itself' "$?" 0 'a home of 98.0.0 opens on this tree'

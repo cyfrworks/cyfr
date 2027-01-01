@@ -151,20 +151,32 @@ func fetchVerified(ctx context.Context, version, asset string, limit int64) ([]b
 }
 
 // WriteAsset writes release version's asset to file, verified as FetchBinary's
-// archive is (fetchVerified), or its checksums.txt itself, verified by the
-// signature alone. Where it is not, file is left as it was.
+// archive is (fetchVerified). Where it is not, file is left as it was.
 func WriteAsset(ctx context.Context, version, asset, file string) error {
-	var data []byte
-	var err error
-	if asset == "checksums.txt" && IsVersion(version) {
-		data, err = verifiedChecksums(ctx, &http.Client{}, fmt.Sprintf(checksumsURLTemplate, version), version)
-	} else {
-		data, err = fetchVerified(ctx, version, asset, maxAssetSize)
-	}
+	data, err := fetchVerified(ctx, version, asset, maxAssetSize)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(file, data, 0o644)
+}
+
+// VerifyFile refuses a file that is not signed by the release workflow for the
+// tag version, by the bundle that lies beside it under its name and
+// BundleSuffix, as a release has both.
+func VerifyFile(ctx context.Context, version, file string) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	bundle, err := os.ReadFile(file + BundleSuffix)
+	if err != nil {
+		return err
+	}
+	trusted, err := TrustMaterial(ctx)
+	if err != nil {
+		return err
+	}
+	return VerifyBlob(data, bundle, version, trusted)
 }
 
 // extractBinary answers the regular file named BinaryName(goos) at the top

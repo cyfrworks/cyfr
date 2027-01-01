@@ -28,23 +28,35 @@
 #   release    release.json, which names each image by its digest, checked and
 #              signed, the archive of its schema, the app and the CLI; right before it
 #              signs, it asks again what `version` asked of the commit, and
-#              whether the last release is still the one the suites opened. It
-#              publishes last of all, and is made once
-#   attest     its checksums, as they are published
-#   provenance  of the CLI
-#   tags       each image's version, and :latest: the last there is, so that
-#              no name leads to an image of a release that was not made
+#              whether the last release is still the one the suites opened. All
+#              of it goes into a draft, which nobody sees who may not write here
+#   attest     its checksums
+#   provenance  of each file that they name
+#   complete   both, put into the draft
+#   names      each image's version, which nobody is told of yet
+#   publish    the one act that shows the release, and nothing else: it looks
+#              whether all of the above is there, and takes the draft out of its
+#              hiding
+#   latest     each image's :latest, which would hand out an image of a release
+#              that is not there if it came before
+#
+# So whatever ends a run before `publish`, nobody sees any of its release. What
+# is there then is reached by its digest alone, and, from `names` on, by a
+# version that nothing leads to. What is signed stands in the public log of
+# signatures.
 #
 # Each job that publishes needs every check itself, so a red or cancelled
-# check publishes nothing. Until `tags`, what was pushed is reached by its
-# digest alone. A job that failed is run again with those after it (`gh run
-# rerun --failed`), once the release is out as well; begun again from the start,
-# a run of a release that is out is refused.
+# check publishes nothing. A job that failed is run again with those after it
+# (`gh run rerun --failed`): the draft is made anew, or gone on with, and a
+# release that is public already and whole is what `publish` is for, so that one
+# whose answer was lost ends well. Begun again from the start, a run of a release
+# that is out is refused.
 #
-# Started by hand it makes a candidate of main's: all of the above up to the
-# checks, and none of what publishes. The run's summary names its images. Its
-# app is signed for updates as a release's is, so that the key is tried before a
-# tag, and that is handed to nobody.
+# Started by hand it makes a candidate of main's, and writes to the registry too:
+# each image is pushed there by its digest, for the suites to run it, and stays.
+# No name leads to it, and nothing that publishes is done. The run's summary
+# names the images. Its app is signed for updates as a release's is, so that the
+# key is tried before a tag, and that is handed to nobody.
 #
 # A release is the images, `cyfr` for five systems, what `cyfr up` lays down,
 # install.sh, release.json, which names them, and the desktop app for the
@@ -69,7 +81,7 @@ permissions:
 # reads of the releases before it holds until it ends, and none is cut off
 # between its pushes and its manifest. GitHub keeps one run that waits per
 # group: a second one takes its place, and the first is run again by hand. A
-# candidate publishes nothing and keeps nobody waiting.
+# candidate names and publishes nothing and keeps nobody waiting.
 concurrency:
   group: ${{ github.event_name == 'push' && 'publish' || format('candidate-{0}', github.ref) }}
   cancel-in-progress: false
@@ -536,7 +548,8 @@ jobs:
   # images' digests go into the scaffold's stack, the scaffold is packed
   # and hashed, and only then is the manifest written, checked and signed.
   # The signature is the first of it that is public, and the last thing asked
-  # before it is whether the commit may still be released.
+  # before it is whether the commit may still be released. All of it goes into a
+  # draft, which the jobs after this one complete and show.
   release:
     needs: [version, merge, updates, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
@@ -546,11 +559,17 @@ jobs:
       actions: read
       contents: write
       id-token: write
+      packages: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      # It runs the images it is of. One that is new at the registry is private
+      # there until somebody says otherwise, and `publish` shows no release whose
+      # images are.
+      - *image-login
 
       # No cache: what a run of a tag restores may be what a job of main's
       # wrote, which runs others' programs, and this is compiled and signed.
@@ -652,8 +671,7 @@ jobs:
       # The version job's answer may be old. GitHub keeps it when only the
       # failed jobs of a run are run again, up to 30 days later, and the run of
       # full.yml may have gone again and be red by then, or another release be
-      # published. After this job nothing asks: what `attest`, `provenance` and
-      # `tags` add is of a release that is out.
+      # published. `publish` asks both once more, as it shows the release.
       - name: The commit may still be released
         env:
           GH_TOKEN: ${{ github.token }}
@@ -687,8 +705,14 @@ jobs:
       - name: Set out the browser kernel from the release image
         run: python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" "$RUNNER_TEMP/release/prism-kernel.js"
 
-      # The last step, and the publication is the last it does: it uploads into a
-      # draft. What comes after is of the jobs after this one.
+      # A run that ended, of this commit or of another that had this version,
+      # may have left one.
+      - name: Remove a draft that is there
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/release/publish.py clear "$GITHUB_REF_NAME"
+
+      # Into a draft, and it stays one (.goreleaser.yml).
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -701,11 +725,18 @@ jobs:
           # what else is written outside the checkout.
           RELEASE_MANIFEST_DIR: ${{ runner.temp }}/release
 
+      - name: Upload the checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums
+          path: apps/codex/dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
   # What the release's checksums are attested by, and the digests that
-  # `provenance` is of. It begins from checksums.txt as it is published, once
-  # that verifies as signed for this tag, and from nothing of the job before it:
-  # whatever fails from here on is run again alone, and no release is signed or
-  # published a second time.
+  # `provenance` is of: of the checksums that the draft was made with. That the
+  # draft has those very ones, signed for this tag, `publish` holds.
   attest:
     needs: [release, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
@@ -718,20 +749,31 @@ jobs:
     outputs:
       hashes: ${{ steps.hash.outputs.hashes }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Download the checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          go-version-file: apps/codex/go.mod
-          cache: false
-
-      - name: Take the published checksums
-        run: scripts/ci/published-checksums.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt"
+          name: checksums
+          path: ${{ runner.temp }}
 
       - name: Attest build provenance
+        id: attestation
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/checksums.txt
+
+      - name: Set the attestation out as the release has it
+        env:
+          BUNDLE: ${{ steps.attestation.outputs.bundle-path }}
+        run: cp "$BUNDLE" "$RUNNER_TEMP/checksums.txt.attestation.json"
+
+      - name: Upload the attestation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attestation
+          path: ${{ runner.temp }}/checksums.txt.attestation.json
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
 
       - name: Generate hashes for SLSA
         id: hash
@@ -739,6 +781,11 @@ jobs:
           hashes=$(base64 -w0 < "$RUNNER_TEMP/checksums.txt")
           echo "hashes=$hashes" >> "$GITHUB_OUTPUT"
 
+  # Signed by the generator of SLSA's, and kept with the run under its own name.
+  # It would put the file into the release too, by an action that makes a release
+  # where it finds none: `complete` does that instead. GitHub lets no workflow be
+  # called whose jobs ask for more than it is given, so it is given `contents:
+  # write` for a job that is passed over.
   provenance:
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
     needs: [attest, suites, codex-ci, keeper-ci, license-lint, security]
@@ -752,16 +799,41 @@ jobs:
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
     with:
       base64-subjects: "${{ needs.attest.outputs.hashes }}"
-      upload-assets: true
+      upload-assets: false
 
-  # Each image's version, and :latest where the release is not a pre-release:
-  # the last job, once release.json is signed and published with the CLI. A
-  # `cyfr` pulls by the digests release.json names, so nothing it does waits
-  # for this. It names what is there and makes nothing, so where it fails,
-  # the run's failed jobs are run again, also once a later release is out:
-  # :latest goes forward only.
-  tags:
-    needs: [merge, release, provenance, suites, codex-ci, keeper-ci, license-lint, security]
+  # The last files of the release, which are of those before them.
+  complete:
+    needs: [release, attest, provenance, suites, codex-ci, keeper-ci, license-lint, security]
+    if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the attestation
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: attestation
+          path: ${{ runner.temp }}/last
+
+      - name: Download the provenance
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.provenance.outputs.provenance-name }}
+          path: ${{ runner.temp }}/last
+
+      - name: Put both into the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/release/publish.py add "$GITHUB_REF_NAME" "$RUNNER_TEMP"/last/*
+
+  # Each image's version. A `cyfr` pulls by the digests release.json names, so
+  # nothing it does goes by this, and nothing says the name before the release is
+  # out. It names what is there and makes nothing.
+  names:
+    needs: [merge, complete, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
     timeout-minutes: 5
     permissions:
@@ -773,16 +845,11 @@ jobs:
         image: [cyfr, cyfr-enterprise, cyfr-locus]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *image-checkout
+      - *image-login
 
-      - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Download the merged digest
+      - &name-digest
+        name: Download the merged digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: merged-${{ matrix.image }}
@@ -790,6 +857,62 @@ jobs:
 
       - name: Name the image
         env:
-          GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ env.REGISTRY }}/${{ matrix.image }}
         run: scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/digest)"
+
+  # The release, shown. It may fail or be cut off and is run again alone: what it
+  # does is done once, and where it is done already it finds that and ends well.
+  publish:
+    needs: [release, complete, names, suites, codex-ci, keeper-ci, license-lint, security]
+    if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache: false
+
+      - name: Download which release the suites were proved against
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: proved-against
+          path: ${{ runner.temp }}/proved
+
+      - name: Show the release, once all of it is there
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/release/publish.py publish "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/proved/proved-against"
+
+  # Each image's :latest, where the release is not a pre-release. Where it fails,
+  # the run's failed jobs are run again, also once a later release is out: it goes
+  # forward only.
+  latest:
+    needs: [merge, publish, suites, codex-ci, keeper-ci, license-lint, security]
+    if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [cyfr, cyfr-enterprise, cyfr-locus]
+    runs-on: ubuntu-latest
+    steps:
+      - *image-checkout
+      - *image-login
+      - *name-digest
+
+      - name: Move :latest to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ env.REGISTRY }}/${{ matrix.image }}
+        run: scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/digest)" latest
