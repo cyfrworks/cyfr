@@ -914,8 +914,9 @@ td.num, th.num { text-align: end; }
   .nothing-yet > .acts { margin-block-end: 12rem; }
   .nothing-said:nth-last-child(2) { margin-block-end: 12rem; }
 }
-/* Its first thing to do is the page's own: the button for that stands once, and so does the form that it opens. */
-.part:has(> .listing .nothing-yet > .acts) > .opens > .form:not([open]),
+/* Its first thing to do is the page's own: the button for that stands once, and so does the form that it opens. Where they stand is known once the list is read, and none is there before: it would go from under a press. */
+.sheet:has(.rows > .loading) > .page-head .page-actions > button.primary { visibility: hidden; }
+.part:has(> .listing > .rows > :is(.loading, .nothing-yet)) > .opens > .form:not([open]),
 .sheet:has(.nothing-yet > .acts) > .page-head .page-actions > button.primary { display: none; }
 .loading { background: var(--surface-subtle); border-style: solid; border-color: var(--border-subtle); }
 

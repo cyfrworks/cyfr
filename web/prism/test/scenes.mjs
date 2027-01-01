@@ -110,6 +110,22 @@ await proof(async (keep) => {
     await press(section, ".sections button");
     await isBare(section.toLowerCase().replace(" ", "-"), title);
   }
+  // While a list is read nobody knows yet where its button will stand: there is none to press.
+  await press("Credentials", ".sections button");
+  await page.waitFor(APP, "the credentials", () => document.querySelector(".nothing-yet") !== null);
+  const pressable = () => [...document.querySelectorAll(".sheet button")].filter((made) => made.textContent === "Add a credential" && made.checkVisibility({ visibilityProperty: true })).length;
+  assert.equal(await page.call(APP, pressable), 1);
+  assert.equal(await page.call(APP, () => {
+    const rows = document.querySelector(".sheet .rows");
+    const loading = document.createElement("p");
+    loading.className = "loading";
+    rows.replaceChildren(loading);
+    return [...document.querySelectorAll(".sheet button")].filter((made) => made.textContent === "Add a credential" && made.checkVisibility({ visibilityProperty: true })).length;
+  }), 0);
+  assert.equal(await page.call(APP, () => {
+    document.querySelector(".sheet .rows").replaceChildren();
+    return document.querySelector(".page-actions button.primary").checkVisibility({ visibilityProperty: true });
+  }), true, "where there is any, the page has its button at the top");
   step("each page that holds nothing yet has one bath, whole and clear of the words and of what is pressed there, on a wide screen, a small laptop and in a hand");
 
   // A press takes the keyboard to what is pressed.
