@@ -90,13 +90,12 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
     ];
   };
   switch (page.step) {
-    case "start":
-      if (page.taken) {
-        const { how, at } = page.taken;
-        const warns = how === "replaced" ? [el("p", {}, NOT_YOU)] : [];
-        return void form.ask("Sign in again", `${TAKEN[how]} ${when(at)}. Sign in again on this computer.`, [...warns, ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
-      }
-      return void form.ask("Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? held(page) : [el("p", {}, NEWCOMER), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+    case "start": {
+      const [title, sentence, tells] = page.taken
+        ? ["Sign in again", `${TAKEN[page.taken.how]} ${when(page.taken.at)}. Sign in again on this computer.`, page.taken.how === "replaced" ? [NOT_YOU] : []] as const
+        : ["Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? [] : [NEWCOMER]] as const;
+      return void form.ask(title, sentence, [...tells.map((says) => el("p", {}, says)), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+    }
     case "failed":
       return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
     case "waiting":
