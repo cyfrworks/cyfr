@@ -1132,7 +1132,7 @@ CASES
 cache_boundary() {
   python3 -I - "$1" <<'PY'
 import glob, os, sys, yaml
-WRITERS = {("layer-cache.yml", "write"), *(("release.yml", job) for job in ("images", "hosting", "merge", "tags"))}
+WRITERS = {("layer-cache.yml", "write"), *(("release.yml", job) for job in ("images", "hosting", "merge", "names", "latest"))}
 def writes_packages(perms):
     return perms == "write-all" or (isinstance(perms, dict) and perms.get("packages") == "write")
 # GitHub runs a workflow file of either extension.

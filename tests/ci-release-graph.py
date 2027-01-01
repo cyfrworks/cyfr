@@ -2518,7 +2518,15 @@ def helper_failure(script):
         ("no run of full.yml", "nothing proves it", None, {"env": {"GH_FULL_RUNS": full_runs()}}),
         ("another workflow's red run", "is not proved green on GitHub", None, {"env": {"GH_CHECK_RUNS": HELPER_GREEN_RUNS.replace("success", "failure")}}),
     ]
-    reason = next((r for r in together(lambda version: judged_alone(tags, {RELEASE_SH: script}, version, version), accepted)
+    # One that the app and the systems' packages put in another order is a
+    # version, and is not released (scripts/release/app.py, IN_ORDER).
+    rule = re.compile(re.search(r'IN_ORDER = re\.compile\(r"(.*)"\)', read_text(APP_PY))[1])
+    ordered = [version for version in accepted if rule.fullmatch(version)]
+    unordered = [(f"the version {version!r}", "is not in the same place among the versions", None, {"version": version}) for version in accepted if version not in ordered]
+    if len(ordered) < 2 or len(unordered) < 2:
+        return f"the vectors have {len(ordered)} versions in one order and {len(unordered)} that are not"
+    reason = next((r for r in together(lambda version: judged_alone(tags, {RELEASE_SH: script}, version, version), ordered)
+                   + together(lambda case: judged_alone(refuses, {RELEASE_SH: script}, case[3]["version"], case), unordered)
                    + together(lambda case: judged_alone(refuses, {RELEASE_SH: script}, at, case), cases) if r), None)
     if reason:
         return reason
@@ -3298,7 +3306,6 @@ HANDED_MUTANTS = [
     ("the digest of another system's", desktop_takes("mac-compile", "cyfr-dial", lambda s, _: s["with"].update(sha256="${{ needs.dial.outputs.linux }}"))),
     ("what reaches a CYFR compiled for every kind of system", in_desktop(lambda w: w["jobs"]["dial"].update(strategy={"matrix": {"kind": ["macos", "windows", "linux"]}}))),
     ("what reaches a CYFR compiled for every system of its kind", desktop_step("dial", "dial.py", lambda s, _: s.update(run=s["run"].replace("$SYSTEMS", "$KIND")))),
-    ("homes that no system in the release is proved at", in_desktop(lambda w: w["jobs"]["homes"]["strategy"]["matrix"].update(arch=["amd64", "arm64"]))),
     ("the digest of something else", desktop_step("dial", "dial.py", lambda s, _: s.update(run=s["run"].replace("256 dial.tar", "256 README.md")))),
     ("what the app shows whatever its digest", desktop_takes("linux-compile", "prism-web", lambda s, _: s["with"].pop("sha256"))),
     *[(f"{name} that looks at no digest", lambda _, actions, name=name: actions[name]["runs"]["steps"][1].update(
@@ -3316,6 +3323,7 @@ A_STEP = {"runs-on": "ubuntu-latest", "timeout-minutes": 5}
 # Mutants of desktop.yml, and of what else could read a signing key, each
 # refused by check_desktop.
 DESKTOP_MUTANTS = [
+    ("homes that no system in the release is proved at", in_desktop(lambda w: w["jobs"]["homes"]["strategy"]["matrix"].update(arch=["amd64", "arm64"]))),
     ("started by a pull request", in_desktop(lambda d: d["on" if "on" in d else True].update(pull_request=None))),
     ("a release's unless it is said", in_desktop(lambda d: d["on" if "on" in d else True]["workflow_call"]["inputs"]["release"].update(default=True))),
     ("given the updates' key", in_desktop(lambda d: d["on" if "on" in d else True]["workflow_call"]["secrets"].update(UPDATES_KEY={"required": True}))),
