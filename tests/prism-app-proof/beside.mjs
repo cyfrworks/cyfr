@@ -176,6 +176,8 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         pressed = [of, role, called];
         return hand("presses", ...pressed);
       },
+      /** Has it pressed by no hand, as a screen reader has it. */
+      acts: (role, called) => hand("acts", "prism", role, called),
       types: (role, called, words) => hand("types", "prism", role, called, words),
       /** Answers the card that stands with `label`, once its end has been read. */
       async answers(label) {
