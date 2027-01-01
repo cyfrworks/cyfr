@@ -20,7 +20,7 @@ import {Refusal, refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
 import {here, namedByPasskey, requestByPasskey, toldApart} from "./common.js"
 import {shownTime} from "../local_time.js"
-import {$, attempt, copyCode, keyRow, only, say, tell} from "../view.js"
+import {$, attempt, copiesCode, keyRow, only, say, tell} from "../view.js"
 
 /** What a person calls a namespace: an @name, or a publisher's domain. */
 const called = (namespace) => (namespace.includes(".") ? namespace : `@${namespace}`)
@@ -151,18 +151,21 @@ export async function run(doc, env) {
   // The key's text is on the page from here until it is saved or the page left.
   const forget = () => {
     $(doc, "key").textContent = ""
-    $(doc, "copy").onclick = null
+    copiesCode($(doc, "copy"))
   }
+  // How often the page was left: a key that is made meanwhile is shown to nobody who comes back to it.
+  let left = 0
   const make = async () => {
     const name = label.value.trim()
     if (!name) refuse("label_empty")
     if (!isLabel(name)) refuse("label_invalid")
+    const before = left
     const key = await keys.make(name, namespace.value)
     label.value = ""
     draw()
+    if (left !== before) return say(doc, "list-error", `You left this page before your new key could be shown. Make another, and end this one: ${name}`)
     $(doc, "key").textContent = key
-    $(doc, "copy").textContent = "Copy"
-    $(doc, "copy").onclick = () => copyCode($(doc, "copy"), key)
+    copiesCode($(doc, "copy"), key)
     only(doc, "made")
   }
   makeKey.addEventListener("click", () => act(makeKey, make))
@@ -173,6 +176,7 @@ export async function run(doc, env) {
     draw()
   })
   env.leaving(() => {
+    left++
     forget()
     if (!$(doc, "made").hidden) draw()
   })

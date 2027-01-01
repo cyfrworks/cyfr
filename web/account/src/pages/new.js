@@ -50,7 +50,7 @@ import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readConfig, readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, copyCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only, say, showWayBack, stillWaits, tell, words} from "../view.js"
+import {$, attempt, copiesCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only, say, showWayBack, stillWaits, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
 
@@ -392,7 +392,7 @@ export async function run(doc, env) {
       const name = await creation.check(nameInput.value)
       const code = await creation.begin(name)
       drawCode(doc, $(doc, "code"), code)
-      $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
+      copiesCode($(doc, "copy"), code)
       only(doc, "show-code")
     })
   )

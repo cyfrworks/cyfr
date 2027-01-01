@@ -34,6 +34,7 @@ const WORDS = {
   typo: "That recovery code has a typo. Check each group.",
   code_replaced: "That recovery code no longer works.",
   other_code: "That recovery code is for another account.",
+  codes_full: "Your account has 8 recovery codes, the most it can have. To start again with one, press Replace everything.",
   stale_head: "Your account changed meanwhile. Start again.",
   duplicate_key: "That is already on your account.",
   cancelled: "The passkey was not used. Try again.",
@@ -42,6 +43,7 @@ const WORDS = {
   made_not_added:
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
   already_held: "You have a passkey there already. If a computer of yours is lost or stolen, first sign it out of your Google or Apple account or password manager, or remove it there. Then press Add a passkey again and choose another device or a security key, or use your recovery code.",
+  held_here: "This account has a passkey there already, which works: use that one. Or choose another device or a security key.",
   timed_out: "That took too long. Try again.",
   label_empty: "Give the key a name.",
   label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",
@@ -65,6 +67,7 @@ export function words(error, request) {
   if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
   if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link
   if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose “Use another account” in the app.`
+  if (error instanceof Refusal && error.reason === "code_of_another") return `That recovery code is for another account than the CYFR app’s. Type the code of ${error.detail.name ?? "the app’s account"}, or choose “Use another account” in the app.`
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held
@@ -265,12 +268,28 @@ export function drawCode(doc, slot, code) {
   )
 }
 
-/** Write `code` to the clipboard and say so on `button`; a refused write leaves the button as it was. */
-export async function copyCode(button, code, clipboard = globalThis.navigator?.clipboard) {
-  try {
-    await clipboard.writeText(code)
-    button.textContent = "Copied"
-  } catch (_error) {
-    // The code stays on screen to copy by hand or print.
+// What each button copies that is on the page.
+const copies = new Map()
+
+/**
+ * Have `button` copy `code`, or nothing. It says "Copied" while that is what was
+ * written to the clipboard last. A write may end long after its press, when the
+ * button is for another code already: the clipboard has the old one then, and
+ * the button says so of none. A refused write leaves it as it was.
+ */
+export function copiesCode(button, code, clipboard = globalThis.navigator?.clipboard) {
+  button.textContent = "Copy"
+  button.onclick = null
+  copies.delete(button)
+  if (code === undefined) return
+  copies.set(button, code)
+  button.onclick = async () => {
+    try {
+      await clipboard.writeText(code)
+    } catch (_error) {
+      // The code stays on screen to copy by hand or print.
+      return
+    }
+    for (const [one, its] of copies) one.textContent = its === code ? "Copied" : "Copy"
   }
 }

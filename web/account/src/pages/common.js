@@ -73,20 +73,30 @@ export async function namedByPasskey(env, dir, own = null, asked = env.random(32
 }
 
 /**
- * End the page at `section`, which is one of its own: what there was to sign for
- * the app is signed, or its time is over. `link` leads back to the app, by a
- * button, over which no browser shows where it leads. The page's address, `own`,
- * holds the request no more: loaded again, or found in the browser's history, it
- * asks nobody anything.
+ * End the page of a request that the app made: `signed` is the link that hands
+ * the app what was signed for it, or none where its time was over before that.
+ * The app takes it until the time `isOver`, and the page offers it no longer, to
+ * whoever comes back to it either: from then on it says so, and `none` leads back.
+ * A button does, over which no browser shows where it leads. The page's address,
+ * `own`, holds the request no more: loaded again, or found in the browser's
+ * history, it asks nobody anything.
  */
-export function endsAt(doc, env, own, section, link) {
+export function endsAt(doc, env, own, {isOver, none}, signed) {
   env.readdress(own)
+  /** Shows how it stands, and answers where it leads. */
+  const stands = () => {
+    const link = signed !== undefined && !isOver() ? signed : none
+    say(doc, "opens", link === none ? "" : ASKS_WITH_SIGNED)
+    only(doc, link === none ? "over" : "signed")
+    return link
+  }
   const back = $(doc, "return")
-  back.addEventListener("click", () => env.navigate(link))
+  back.addEventListener("click", () => env.navigate(stands()))
+  doc.addEventListener("visibilitychange", stands)
   back.hidden = false
-  say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "")
-  only(doc, section)
+  const link = stands()
   back.focus()
+  if (link !== none) env.navigate(link)
 }
 
 /** The raw credential id of the session's passkey. */
@@ -150,6 +160,9 @@ export function showAccount(doc, id, {identifier, called}) {
 export async function newPasskey(env, identifier, name, exclude = []) {
   return passkeyAdded(await env.passkeys.create({userId: userId(identifier), name, challenge: env.random(32), exclude}))
 }
+
+/** The passkeys that `state` lists, by their raw credential ids: none that an authenticator is to replace with a new one. */
+export const listedPasskeys = ({keys}) => keys.filter(({kind}) => kind === "passkey").map(({credential_id}) => unb64(credential_id, 1, 1023))
 
 /**
  * Append `entry` and answer the log read after it. A `retry` of an entry

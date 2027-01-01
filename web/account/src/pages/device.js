@@ -121,11 +121,11 @@ export async function signedFor(env, place, request, own, {asks = () => {}, name
 export async function run(doc, env) {
   let request
   let place
-  /** Ends at `section`, with the way back to the app. */
-  const ends = (section, link) => endsAt(doc, env, "device", section, link)
+  /** Ends the page, with what was `signed` for the app or with nothing, and the way back to it. */
+  const ends = (signed) => endsAt(doc, env, "device", {isOver: () => isOver(request, env.now()), none: noneLink(request)}, signed)
   try {
     request = await readDevice(env.location.hash.slice(1), env.now())
-    if (isOver(request, env.now())) return ends("over", noneLink(request))
+    if (isOver(request, env.now())) return ends()
     place = await here(env)
   } catch (error) {
     say(doc, "refused-text", words(error))
@@ -164,7 +164,7 @@ export async function run(doc, env) {
   })
   const use = $(doc, "use-passkey")
   use.addEventListener("click", async () => {
-    let end = null
+    let end
     await attempt(doc, use, "ask-error", async () => {
       try {
         const signed = await signedFor(env, place, request, own, {
@@ -174,9 +174,10 @@ export async function run(doc, env) {
             memory.keep(account)
           }
         })
-        end = ["signed", doneLink(request, signed)]
+        end = doneLink(request, signed)
       } catch (error) {
-        if (error.reason === "sign_in_over") return void (end = ["over", noneLink(request)])
+        // Nobody is asked to try again once it is over, whatever became of the passkey.
+        if (isOver(request, env.now())) return
         // What this browser remembers opens nothing any more.
         if (own && ["unknown_passkey", "not_found", "gone"].includes(error.reason)) await forgets()
         else await shows()
@@ -185,8 +186,6 @@ export async function run(doc, env) {
         say(doc, "touch", "")
       }
     })
-    if (end === null) return
-    ends(...end)
-    if (end[0] === "signed") env.navigate(end[1])
+    if (end !== undefined || isOver(request, env.now())) ends(end)
   })
 }

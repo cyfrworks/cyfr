@@ -111,6 +111,23 @@ test("another link in the same tab takes the place of the first, and what was sa
   assert.deepEqual(page.section(), ["setup"])
 })
 
+test("a copy that ends once another link is shown says nothing of that one, which is on no clipboard then", async () => {
+  for (const ends of ["resolve", "reject"]) {
+    const writes = []
+    const page = opened(behind(INVITES.page), {copy: () => new Promise((resolve, reject) => writes.push({resolve, reject}))})
+    const first = page.at("copy").onclick()
+    page.env.location.hash = `#${behind(REACHES.page)}`
+    shows(page.doc, page.env)
+    const second = page.at("copy").onclick()
+    writes[1].resolve()
+    await second
+    assert.equal(page.at("copied").textContent, "Copied.")
+    writes[0][ends]()
+    await first
+    assert.deepEqual([page.at("copied").textContent, page.at("copy-error").textContent, page.copied.at(-1)], ends === "resolve" ? ["", "", INVITES.page] : ["Copied.", "", REACHES.page], ends)
+  }
+})
+
 test("the page loads its own script and the pages' stylesheet, and its script asks nothing of a network or a storage", () => {
   assert.deepEqual([...html.matchAll(/(?:src|href)="([^"]+)"/g)].map(([, to]) => to), ["/account/account.css", "/account/open.js", "https://github.com/cyfrworks/cyfr/releases", "/legal/terms", "/legal/privacy"])
   const script = readFileSync(new URL("../dist/open.js", import.meta.url), "utf8")

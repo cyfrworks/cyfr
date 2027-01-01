@@ -30,16 +30,16 @@
 // account. Until then the page says so and offers Try again; and while it
 // offers that, for whatever change, it makes no other.
 
-import {refuse} from "../encoding.js"
+import {Refusal, refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
-import {next, signWith} from "../identity.js"
+import {MAX_RECOVERY, next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {remembered} from "../remembered.js"
-import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
+import {appendOnce, here, listedPasskeys, listing, newPasskey, shownName} from "./common.js"
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
-import {$, attempt, focusOn, copyCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
+import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
 
 export class Recovery {
   /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
@@ -67,8 +67,10 @@ export class Recovery {
   }
 
   /**
-   * A new passkey for the account, shown as its name. A person here holds
-   * no passkey to keep, so none is excluded from being replaced. The log is
+   * A new passkey for the account, shown as its name. It replaces none that
+   * the account lists: an authenticator that holds one refuses to make it
+   * (`held_here`), since the old one would be gone there before the new one is
+   * on the account, which it may never be. The log is
    * read before the passkey is made and again after its prompt, which a
    * person may leave waiting. One made and then refused is on no account:
    * `made_not_added` says so; one whose entry's outcome is unknown stays
@@ -76,7 +78,9 @@ export class Recovery {
    */
   async addPasskey() {
     await this.reread()
-    const own = await newPasskey(this.env, this.identifier, await this.name())
+    const own = await newPasskey(this.env, this.identifier, await this.name(), listedPasskeys(this.state)).catch((error) => {
+      throw error?.name === "InvalidStateError" ? new Refusal("held_here") : error
+    })
     try {
       await this.reread()
       await this.submit(await this.sign("add_key", own))
@@ -100,8 +104,14 @@ export class Recovery {
     return {code, key}
   }
 
-  async addCode(key) {
+  /** The log read again, which must have room for one more code: throws `codes_full`. */
+  async roomForCode() {
     await this.reread()
+    if (this.state.recovery.length >= MAX_RECOVERY) refuse("codes_full")
+  }
+
+  async addCode(key) {
+    await this.roomForCode()
     return this.submit(await this.sign("add_recovery", {recovery: [...this.state.recovery, key.pubText]}))
   }
 
@@ -210,7 +220,7 @@ export async function run(doc, env) {
           retry.hidden = !recovery.pending && !unsent
           if (unfinished) {
             if (retry.hidden) unfinished = null
-            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : "Your new recovery code does not work. Make another.")
+            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : `Your new recovery code does not work.${error.reason === "codes_full" ? "" : " Make another."}`)
           }
           throw error
         }
@@ -225,7 +235,10 @@ export async function run(doc, env) {
   const enter = $(doc, "enter-code")
   enter.addEventListener("click", () =>
     attempt(doc, enter, "enter-error", async () => {
-      recovery = await Recovery.open(env, place, $(doc, "code-input").value)
+      const opened = await Recovery.open(env, place, $(doc, "code-input").value)
+      // The app takes no other account's: nothing of that one is changed for it.
+      if (app?.account && opened.identifier !== app.account) refuse("code_of_another", {name: await shownName(place, app.account).catch(() => null)})
+      recovery = opened
       await goAhead()
       $(doc, "code-input").value = ""
     })
@@ -264,13 +277,20 @@ export async function run(doc, env) {
     drawCode(doc, $(doc, "code"), code)
     // Every code of an account begins with what names the account (`recovery_code.js`).
     $(doc, "old-code").textContent = `${old} Both begin alike, since that part names your account. Tell them apart by how they end.`
-    $(doc, "copy").textContent = "Copy"
-    $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
+    copiesCode($(doc, "copy"), code)
     afterSaved = () => change(key)
     only(doc, "show-code")
   }
   const addCode = $(doc, "add-code")
-  addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery.addCode(key), "Your old code keeps working.")))
+  addCode.addEventListener(
+    "click",
+    () =>
+      retryFirst() ||
+      attempt(doc, addCode, "account-error", async () => {
+        await recovery.roomForCode()
+        await showCode((key) => recovery.addCode(key), "Your old code keeps working.")
+      })
+  )
   const replace = $(doc, "replace")
   replace.addEventListener("click", () => {
     if (retryFirst()) return
