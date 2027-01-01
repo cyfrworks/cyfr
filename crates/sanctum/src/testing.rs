@@ -98,7 +98,7 @@ pub use threads::{
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, disclosed, ends_at, enters_anew,
     gives_more, gives_to, holds_back, lasts_until, lets, lets_in, makes, may_do, places, renames,
-    renews, revokes, stood,
+    renews, revokes, stood, suspends,
 };
 pub use conformance::{
     CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,

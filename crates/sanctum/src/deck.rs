@@ -1708,7 +1708,7 @@ pub(crate) fn lost(
             for key in &it.keys {
                 let asked = (&caller, &*attached_line(key.entry, &key.url));
                 let its = (key.entry, None);
-                let may = |entry: &EntryRow| is_of_use(entry, key);
+                let may = |entry: &EntryRow| entry.live() && is_of_use(entry, key);
                 found(key.entry, given(core, rows, athanor, asked, its, may))?;
             }
         }
@@ -3774,7 +3774,7 @@ pub(crate) fn given_to(
                 });
             }
             for key in &it.keys {
-                let may = |entry: &EntryRow| reaches(entry, &key.url);
+                let may = |entry: &EntryRow| entry.live() && reaches(entry, &key.url);
                 let entry = own_entry(rows, athanor, key.entry, may)?.ok_or(NO_CREDENTIAL)?;
                 placed(&entry, &key.placement)?;
                 if !asks_with(&entry, [key]).is_any() {
@@ -3810,9 +3810,10 @@ struct Asks {
     may: Vec<(Method, String)>,
 }
 
-/// What a program can ask with `entry` as the credential of `keys`. What its card
-/// says and what is kept of it, whether it is given one at all, and what leaves with
-/// it (`program_key`) are all this.
+/// What a program can ask with `entry` as the credential of `keys`, which is asked of
+/// what that is: whether it is in use now is the caller's to ask beside it. What its
+/// card says and what is kept of it, whether it is given one at all, and what leaves
+/// with it (`program_key`) are all this.
 fn asks_with<'k>(entry: &EntryRow, keys: impl IntoIterator<Item = &'k ProgramKey>) -> Asks {
     let (mut all, mut may) = (Vec::new(), Vec::new());
     for key in keys {
@@ -3823,7 +3824,7 @@ fn asks_with<'k>(entry: &EntryRow, keys: impl IntoIterator<Item = &'k ProgramKey
             };
             let it = (ask.method, target.path.to_owned());
             if goes_in(entry, &key.placement)
-                && attaches(entry, &url, ask.method)
+                && goes_with(entry, &url, ask.method)
                 && !may.contains(&it)
             {
                 may.push(it.clone());
@@ -3836,8 +3837,9 @@ fn asks_with<'k>(entry: &EntryRow, keys: impl IntoIterator<Item = &'k ProgramKey
     Asks { all, may }
 }
 
-/// Whether a program can ask anything with `entry` as `key`. That it goes elsewhere in
-/// a request than it is read is another reason, which is said first (`placed`).
+/// Whether `entry` is one that a program can ask anything with as `key`, in use or not.
+/// That it goes elsewhere in a request than it is read is another reason, which is said
+/// first (`placed`).
 fn is_of_use(entry: &EntryRow, key: &ProgramKey) -> bool {
     reaches(entry, &key.url)
         && (!goes_in(entry, &key.placement) || asks_with(entry, [key]).is_any())
@@ -3882,17 +3884,22 @@ fn attached_line(entry: EntryId, url: &str) -> String {
 }
 
 /// Whether the credential of `entry` may be attached to a request with
-/// `method` to `url`.
+/// `method` to `url` now.
 fn attaches(entry: &EntryRow, url: &str, method: Method) -> bool {
-    let target = grants::target(url, method);
-    attached(entry) && target.is_some_and(|target| entry.destination.covers(&target))
+    entry.live() && goes_with(entry, url, method)
 }
 
-/// Whether the credential of `entry` may be attached to anything that is
-/// posted where `url` is. Which paths there it may go to is asked of each
-/// request.
+/// Whether the credential of `entry` is one that goes with a request with `method` to
+/// `url`, in use or not.
+fn goes_with(entry: &EntryRow, url: &str, method: Method) -> bool {
+    let target = grants::target(url, method);
+    is_sent(entry) && target.is_some_and(|target| entry.destination.covers(&target))
+}
+
+/// Whether the credential of `entry` is one that goes with anything that is posted where
+/// `url` is, in use or not. Which paths there it may go to is asked of each request.
 fn reaches(entry: &EntryRow, url: &str) -> bool {
-    attached(entry) && goes_to(entry, url, Method::Post)
+    is_sent(entry) && goes_to(entry, url, Method::Post)
 }
 
 /// Whether the credential of `entry` is bound to where `url` is, whichever
@@ -4250,14 +4257,14 @@ fn asks_instead(
     let url = keys.first().map_or("", |key| &key.url);
     let host = grants::target(url, Method::Post).map_or("", |target| target.host);
     // It is opened with a key for each provider that it can ask something with.
-    let is_useless = |key: &&ProgramKey| !asks_with(now, [*key]).is_any();
-    if keys.is_empty() || keys.iter().any(is_useless) {
+    let is_over = keys.is_empty() || keys.iter().any(|key| !is_of_use(now, key));
+    if is_over || keys.iter().any(|key| !goes_in(now, &key.placement)) {
         return Instead {
             about: answer.about.clone(),
             answer,
             goes: Goes::No,
             new: None,
-            is_over: keys.iter().all(|key| goes_in(now, &key.placement)),
+            is_over,
         };
     }
     let new = will.beyond(&was);
@@ -4385,7 +4392,7 @@ pub(crate) fn program_may(
     program: &Program,
 ) -> Result<Vec<VaultEntry>, Refusal> {
     for key in &program.keys {
-        let may = |entry: &EntryRow| is_of_use(entry, key);
+        let may = |entry: &EntryRow| entry.live() && is_of_use(entry, key);
         given_key(core, rows, athanor, program, key, may)?;
     }
     let each = environment(core, rows, athanor, program)?.into_iter();

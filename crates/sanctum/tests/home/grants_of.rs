@@ -16,6 +16,7 @@ use sanctum::cards::{
 };
 use sanctum::testing::{
     Shown, departs, disclosed, enters_anew, gives_to, lets, lets_in, makes, neighbour, renews,
+    suspends,
 };
 use sanctum::{Addresses, Reader, VaultEntry};
 
@@ -1304,116 +1305,173 @@ async fn a_key_of_two_providers_is_for_what_both_are_asked() {
     assert!(two.answers().await.is_empty());
 }
 
+/// A key as a person stores it: where it goes, by which methods and along which paths,
+/// and which of `RESPONSES` a program can ask with it.
+struct Kind {
+    host: &'static str,
+    methods: &'static [&'static str],
+    paths: &'static [&'static str],
+    asks: &'static [ProviderAsk],
+}
+
+const ANSWERS: ProviderAsk = asks(Method::Post, "/responses");
+const CHATS: ProviderAsk = asks(Method::Post, "/chat/completions");
+const READS: ProviderAsk = asks(Method::Get, "/models");
+
+const fn kind(
+    methods: &'static [&'static str],
+    paths: &'static [&'static str],
+    asks: &'static [ProviderAsk],
+) -> Kind {
+    Kind {
+        host: "api.example.com",
+        methods,
+        paths,
+        asks,
+    }
+}
+
+/// The keys that a program is given.
+const GIVEN: &[Kind] = &[
+    kind(&["GET", "POST"], &[], &[ANSWERS, CHATS, READS]),
+    kind(&["POST"], &[], &[ANSWERS, CHATS]),
+    kind(&["POST"], &["/llm/responses"], &[ANSWERS]),
+    kind(&["POST"], &["/llm/chat"], &[CHATS]),
+    // It goes to more, which no program asks.
+    kind(&["POST"], &["/llm/chat", "/llm/files"], &[CHATS]),
+    // One model is not all that is read of them.
+    kind(
+        &["GET", "POST"],
+        &["/llm/chat", "/llm/models/one"],
+        &[CHATS],
+    ),
+    kind(&["GET", "POST"], &["/llm/models"], &[READS]),
+];
+
+/// The keys that a program is not given: one that posts nothing where its provider is, or
+/// that goes along no path which the program asks.
+const REFUSED: &[Kind] = &[
+    kind(&["GET"], &[], &[]),
+    kind(&["GET"], &["/llm/models"], &[]),
+    kind(&["POST"], &["/llm/files"], &[]),
+    Kind {
+        host: "other.example.com",
+        ..kind(&["GET", "POST"], &[], &[])
+    },
+];
+
+impl Kind {
+    fn stored(&self, entry: &str, revision: u64) -> Value {
+        let mut key = a_key("Files", "api_key", entry, revision);
+        key["destination"]["hosts"] = json!([self.host]);
+        key["destination"]["methods"] = json!(self.methods);
+        key["destination"]["paths"] = json!(self.paths);
+        key
+    }
+
+    /// What it is given for, as its person reads it.
+    fn about(&self) -> String {
+        let about = "Use “Files” at api.example.com";
+        if self.asks.len() == RESPONSES.len() {
+            return about.to_owned();
+        }
+        format!("{about}, only for requests to {}", listed(self.asks))
+    }
+
+    /// What of it `other` is not for.
+    fn beyond(&self, other: &Self) -> Vec<ProviderAsk> {
+        let asks = self.asks.iter().copied();
+        asks.filter(|ask| !other.asks.contains(ask)).collect()
+    }
+}
+
+/// Two at the most, as a sentence has them.
+fn listed(asks: &[ProviderAsk]) -> String {
+    let paths: Vec<_> = asks.iter().map(|ask| format!("/llm{}", ask.path)).collect();
+    paths.join(" and ")
+}
+
 /// Whoever replaces a program's key is told what the program can ask with the new one,
 /// and what of that is new. One that is left nothing to ask stops, and its yes is gone.
-/// What is kept of it says the same as the card, and no request goes beyond that.
+/// What is kept of it says the same as the card, and that and nothing else leaves. It is
+/// so of every key there and every one in its place, whether the one there is in use or
+/// not. A restore takes each yes with the use of its key, so that one has the one without
+/// the other is so in this test alone.
 #[tokio::test]
 async fn a_replaced_key_is_for_what_its_program_can_ask_with_it() {
     const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
-    let on = "Goes on with the new one";
-    let at = "Goes on only where the new one may be sent";
-    let stops = "Stops until you set it up again";
-    let whole = "Use “Files” at api.example.com";
-    let chat = "Use “Files” at api.example.com, only for requests to /llm/chat/completions";
-    let of = |paths: &[&str], methods: &[&str], revision| {
-        let mut key = a_key("Files", "api_key", FILES, revision);
-        key["destination"]["paths"] = json!(paths);
-        key["destination"]["methods"] = json!(methods);
-        key
+    const WAYS: [&str; 3] = [
+        "Goes on with the new one",
+        "Goes on only where the new one may be sent",
+        "Stops until you set it up again",
+    ];
+    let program = Program {
+        keys: vec![ProgramKey {
+            asks: RESPONSES,
+            ..key(FILES, PROVIDER)
+        }],
+        ..thinker()
     };
-    let (post, every) = (&["POST"][..], &["GET", "POST"][..]);
-    let (responses, models) = ((Method::Post, "/responses"), (Method::Get, "/models"));
-    let completions = (Method::Post, "/chat/completions");
-    for (was, now, label, about, new, asks) in [
-        // It can ask more.
-        (
-            of(&["/llm/chat"], post, 1),
-            of(&[], every, 2),
-            on,
-            Some(whole),
-            Some("/llm/responses and /llm/models"),
-            vec![responses, completions, models],
-        ),
-        // Less.
-        (
-            of(&[], every, 1),
-            of(&["/llm/chat", "/llm/models/one"], every, 2),
-            at,
-            Some(chat),
-            None,
-            vec![completions],
-        ),
-        // Something else.
-        (
-            of(&["/llm/responses"], post, 1),
-            of(&["/llm/chat"], post, 2),
-            at,
-            Some(chat),
-            Some("/llm/chat/completions"),
-            vec![completions],
-        ),
-        // The same, though it may go to more that no program asks.
-        (
-            of(&["/llm/chat"], post, 1),
-            of(&["/llm/chat", "/llm/files"], post, 2),
-            on,
-            Some(chat),
-            None,
-            vec![completions],
-        ),
-        // Nothing.
-        (
-            of(&["/llm/chat"], post, 1),
-            of(&["/llm/files"], post, 2),
-            stops,
-            None,
-            None,
-            vec![],
-        ),
-    ] {
-        let case = format!("{} {}", was["destination"], now["destination"]);
+    let definition = Definition::Program(program.clone());
+    let replaced = GIVEN.iter().flat_map(|was| {
+        let new = GIVEN.iter().chain(REFUSED);
+        new.flat_map(move |now| [(was, now, true), (was, now, false)])
+    });
+    for (was, now, in_use) in replaced {
+        let of = |it: &Kind| format!("{} {:?} {:?}", it.host, it.methods, it.paths);
+        let case = format!("{} -> {}, in use: {in_use}", of(was), of(now));
         let two = Two::new().await;
-        two.stores(was).await;
-        let program = Program {
-            keys: vec![ProgramKey {
-                asks: RESPONSES,
-                ..key(FILES, PROVIDER)
-            }],
-            ..thinker()
+        two.stores(was.stored(FILES, 1)).await;
+        assert_eq!(two.defines(&definition).await, Ok(()), "{case}");
+        if !in_use {
+            suspends(&two.home.sanctum, id(FILES)).await;
+        }
+        let card = two.stores(now.stored(FILES, 2)).await;
+
+        let goes_on = !now.asks.is_empty();
+        let (way, about) = match (goes_on, was.beyond(now).is_empty()) {
+            (true, true) => (WAYS[0], now.about()),
+            (true, false) => (WAYS[1], now.about()),
+            (false, _) => (WAYS[2], was.about()),
         };
-        assert_eq!(
-            two.defines(&Definition::Program(program.clone())).await,
-            Ok(())
-        );
-        let card = two.stores(now).await;
-        let fact = card.facts.iter().find(|fact| fact.label == label);
-        let fact = fact.unwrap_or_else(|| panic!("{case}: {:?}", card.facts));
-        let new = new.map(|new| format!("Program thinker: From now on also requests to {new}"));
-        let is = format!("Program thinker: {}", about.unwrap_or(chat));
+        let new = now.beyond(was);
+        let new = (!new.is_empty()).then(|| {
+            let new = listed(&new);
+            format!("Program thinker: From now on also requests to {new}")
+        });
         // Each is a line of its own, in the order of their words.
+        let is = format!("Program thinker: {about}");
         let mut says: Vec<_> = [Some(is), new].into_iter().flatten().collect();
         says.sort();
-        assert_eq!(fact.value, says.join(", "), "{case}");
+        let facts = card.facts.iter();
+        let facts = facts.filter(|fact| WAYS.contains(&fact.label.as_str()));
+        let facts: Vec<_> = facts.map(|it| (&*it.label, &*it.value)).collect();
+        assert_eq!(facts, [(way, &*says.join(", "))], "{case}");
 
-        let kept: Vec<_> = two.answers().await;
+        let kept = two.answers().await;
         let kept: Vec<_> = kept.iter().map(|it| it["about"].as_str()).collect();
-        assert_eq!(kept, Vec::from_iter(about.map(Some)), "{case}");
+        let stays = goes_on.then_some(Some(&*about));
+        assert_eq!(kept, Vec::from_iter(stays), "{case}");
+        let leaves = async |method, path: &str| {
+            let to = (method, &*format!("{PROVIDER}{path}"));
+            let asked = two.asks(two.him(), (&program, &program.keys[0]), to);
+            asked.await.is_ok()
+        };
         for ask in RESPONSES {
-            let to = (ask.method, &*format!("{PROVIDER}{}", ask.path));
-            let asked = two.asks(two.him(), (&program, &program.keys[0]), to).await;
-            let may = asks.contains(&(ask.method, ask.path));
-            assert_eq!(asked.is_ok(), may, "{case}: {to:?}");
+            let may = now.asks.contains(ask);
+            assert_eq!(leaves(ask.method, ask.path).await, may, "{case}: {ask:?}");
         }
         // One of what is read goes as all of that does.
-        let to = (Method::Get, &*format!("{PROVIDER}/models/one"));
-        let asked = two.asks(two.him(), (&program, &program.keys[0]), to).await;
-        assert_eq!(asked.is_ok(), asks.contains(&models), "{case}");
-        // And it is opened with a key that it can ask something with, or not at all.
+        let may = now.asks.contains(&READS);
+        assert_eq!(leaves(Method::Get, "/models/one").await, may, "{case}");
+        // And it is opened with a key that it is given, and with no other.
         let its = program.clone();
         let opens = two.within(two.him(), move |tx, cards, me| {
             cards.program_may(tx, me, &its)
         });
-        assert_eq!(opens.await.is_ok(), about.is_some(), "{case}");
+        assert_eq!(opens.await.is_ok(), goes_on, "{case}");
+        let again = two.defines(&definition).await;
+        assert_eq!(again.is_ok(), goes_on, "{case}");
     }
 }
 

@@ -510,6 +510,16 @@ async fn goes_on(sanctum: &Sanctum, entry: EntryId, is_entered: bool) {
     renewed.await;
 }
 
+/// Has a stored credential be in use no more until its person gives it back.
+pub async fn suspends(sanctum: &Sanctum, entry: EntryId) {
+    let suspended = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.state = crate::rows::EntryState::Suspended;
+        rows.set_entry(&row)
+    });
+    suspended.await;
+}
+
 /// Has an account be renewed with a token that lasts until `expires_at`.
 pub async fn lasts_until(sanctum: &Sanctum, entry: EntryId, expires_at: u64) {
     renews(sanctum, entry).await;
