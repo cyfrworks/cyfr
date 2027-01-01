@@ -686,6 +686,12 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .pane-tools { display: flex; gap: var(--space-1); }
 .pane-toggle { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); }
 .pane-tools .pane-toggle { width: var(--control-height); padding: 0; border-color: transparent; background: transparent; color: var(--ink-secondary); }
+/* The way to a canvas nothing lies on, and the word over the box that something has come to lie there. */
+.canvas-way { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; }
+.canvas-way .glyph { width: 16px; height: 16px; }
+/* It stands over the box, in a slim bar of its own: nobody typed it. */
+.canvas-comes { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: 0 var(--space-3) var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--surface-subtle); }
+.canvas-comes button { min-height: 28px; padding-block: 2px; }
 /* Until a thread has a canvas its words stand in the middle. */
 .thread:not(.drawn) > .thread-head { padding-inline: max(var(--space-4), (100% - 46rem) / 2 + var(--space-4)); }
 .thread:not(.drawn) :is(.talk, .tools) { justify-self: center; width: min(100%, 46rem); }
@@ -796,9 +802,9 @@ figure { margin: var(--space-2) 0 0; }
 .rail .news { display: none; }
 :is(.thread-link, .thread-history):has(.news) { font-weight: 700; }
 .turn { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 var(--space-3); background: var(--surface-subtle); color: var(--ink-secondary); font-size: 13px; }
-.turn > span { flex: 1 1 12rem; min-width: 0; }
+.turn > div { flex: 1 1 12rem; min-width: 0; }
 /* The way on from there keeps its width, and goes under the words where there is no room beside them. */
-.turn > span:last-child { flex: none; max-width: 100%; }
+.turn > div:last-child { flex: none; max-width: 100%; }
 /* Whoever answers has their face there, and the bubbles rise beside it. */
 .answering { display: inline-flex; align-items: center; gap: var(--space-2); }
 .turn > .answering { flex: none; }
@@ -1150,11 +1156,17 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv > :not(.cv-body) { z-index: 2; justify-self: start; max-width: calc(100% - var(--covered, 0px) - 2 * var(--space-3)); margin-inline: calc(var(--covered, 0px) + var(--space-3)) var(--space-3); }
 /* All of it is one line beside the messages on a screen of 1,280. */
 .cv-bar { grid-area: 1 / 1; display: flex; flex-wrap: wrap; align-items: center; margin-block-start: var(--space-3); padding: 3px; border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
+.cv-name { padding-inline: var(--space-2) var(--space-1); color: var(--ink-secondary); font-size: 12px; font-weight: 600; }
 .cv-bar button { min-width: 32px; min-height: 32px; padding: 2px 8px; border-color: transparent; background: transparent; font-size: 13px; }
 .cv-bar button:is(:hover, [aria-expanded="true"]):not(.pane-toggle), .cv-bar .pane-toggle { background: var(--surface-subtle); }
 .cv-bar .pane-toggle { margin-inline-end: var(--space-1); }
 /* The way to put a note of one's own on the board: a small word in the bar, and what it opens floats under it. */
 .cv-add { position: relative; }
+/* What of the bar is used least, where the bar has no room for it in one line: a word as the one beside it, and what it opens floats under it in a line. */
+.cv-more { position: relative; }
+.cv-more > summary { display: flex; align-items: center; min-height: 32px; padding: 2px 8px; border-radius: var(--radius-pill); font-size: 13px; font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
+.cv-more:is(:hover, [open]) > summary { background: var(--surface-subtle); }
+.cv-more > .form-panel { position: absolute; z-index: 4; inset-block-start: 100%; inset-inline-end: 0; display: flex; align-items: center; width: max-content; margin-top: var(--space-1); padding: var(--space-1); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
 .cv-add > summary { display: flex; align-items: center; min-height: 32px; padding: 2px 8px; border-radius: var(--radius-pill); font-size: 13px; font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
 .cv-add:is(:hover, [open]) > summary { background: var(--surface-subtle); }
 .cv-add > .form-panel { position: absolute; z-index: 4; inset-block-start: 100%; inset-inline-end: 0; width: 18rem; margin-top: var(--space-1); padding: var(--space-3); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
@@ -1276,13 +1288,14 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; width: max-content; max-width: max(100%, 22rem); margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); touch-action: none; z-index: 2; transition: z-index 0s 400ms; }
 /* The gap to the node belongs to what stands above it: a pointer that goes there is still on the node. */
 .cv-strip::after, .cv-status::after { content: ""; position: absolute; inset: 100% 0 auto; height: 4px; }
-.cv-strip > span + span::before { content: "· "; }
+.cv-strip > div + div::before { content: "· "; }
 .cv-strip button { min-height: 20px; padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
 .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { z-index: 1; opacity: 0; pointer-events: none; }
 /* A line that is always there is one row at rest, as wide as its node, and takes no pointer from what is around it: that is met below the nodes, in the place of the row. */
 .cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told { z-index: 4; display: block; width: 100%; height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > button { opacity: 0; }
-.cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > span + span { margin-inline-start: 4px; }
+.cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > div { display: inline; }
+.cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > div + div { margin-inline-start: 4px; }
 .cv-plane .cv-node:has(> .cv-told)::before { content: ""; position: absolute; inset: auto 0 100%; height: 26px; z-index: -1; }
 .cv-plane .cv-node:has(> .cv-told):has(> .cv-status:not(:empty))::before { height: 46px; }
 /* All of a line stays for a moment once a pointer left the node: it may be wider, and the way to its end leads past the node's corner. */
@@ -1459,6 +1472,13 @@ select + .filled { margin-block-start: var(--space-2); }
   /* One of the two is shown at a time, under the one head. */
   .thread { grid-template: var(--head) auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   .thread > .thread-head, .thread:not(.drawn) > .thread-head { padding-inline: 144px var(--space-1); }
+  /* In the low head the way to the canvas is lower than the head, and clear of its edge. */
+  .canvas-way { min-height: calc(var(--control-height) - 6px); margin-inline-end: var(--space-1); }
+  /* The head of the narrowest window has room for its picture alone: its word is its name still. */
+  @media (max-width: 380px) {
+    .canvas-way { width: calc(var(--control-height) - 6px); justify-content: center; padding: 0; }
+    .canvas-way span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
   .thread .manage .form-panel { inset-inline-end: var(--space-1); }
   .pane-tools { display: none; }
   .cv-bar .pane-toggle { display: none; }

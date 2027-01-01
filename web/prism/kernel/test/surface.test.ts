@@ -566,6 +566,9 @@ test("the list says what there is to know of a home in one sentence, keeps the r
     // The whole row is the key for the first thing there is to do about it, and what else there is stands under it: one that can only be waited for has no key.
     const [first, ...others] = does;
     const whole = card.all.filter((made) => made.getAttribute("class") === "opens");
+    // How it stands is laid out in a row. A key is named by all that is in it, and takes only a `span` there. A row that is no key has it in a `div`: a screen reader on Linux is told nothing of a `span` that is laid out as a block.
+    const words = [stands, ...stands.children.filter((made): made is FakeElement => typeof made !== "string" && made.getAttribute("aria-hidden") === null && made.getAttribute("role") === null)];
+    assert.deepEqual([...new Set(words.map((made) => made.tagName))], [first ? "span" : "div"], row.name);
     assert.deepEqual(whole.map((made) => [made.tagName, made.all.find((part) => part.getAttribute("class") === "does")?.textContent]), [[first ? "button" : "div", first]], row.name);
     assert.deepEqual(card.all.filter((made) => made.tagName === "button" && made.getAttribute("class") === "quiet").map((made) => made.textContent), others, row.name);
     const acts = (label: string) => (label === "Ask again" ? { add: { address: row.home } } : label === "Confirm" ? { confirm: { home: row.home } } : label === "Open again" || label === "Open" ? { show: { home: row.home } } : { browse: { home: row.home } });
@@ -639,7 +642,9 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     shows({ t: "page", page: { page: "homes", homes: [], adding: { ...adding, note } } }, null);
     const [told] = form().all.filter((made) => made.getAttribute("class") === "trouble") as [FakeElement];
     assert.equal(told.getAttribute("role"), "status");
-    assert.equal(told.all.find((made) => made.getAttribute("class") === "msg")?.textContent, sees);
+    // A paragraph: a screen reader on Linux is given nothing of a `span` that is laid out in a row.
+    const sentence = told.all.find((made) => made.getAttribute("class") === "msg");
+    assert.deepEqual([sentence?.tagName, sentence?.textContent], ["p", sees]);
     assert.equal(told.all.some((made) => made.getAttribute("class") === "goes-on" && made.textContent === "Trying again…"), tries, sees);
     // Only whoever turned this computer away lists it by its code.
     const code = told.all.find((made) => made.getAttribute("class") === "code");

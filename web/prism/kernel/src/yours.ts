@@ -190,12 +190,12 @@ const ARROW = "M12 4.8V14.6M7.6 10.2L12 14.6L16.4 10.2M5.5 15.4V17.1C5.5 18.3 6.
 /** A round mark over a page's title, of what the page is about. */
 export const medal = (of: "lock" | "update") => el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: `medal ${of}` }, stroke(of === "lock" ? LOCK : ARROW)));
 
-/** What this computer is found by at a CYFR, on a line of its own under what is said of it. */
-const coded = (code: string) => el("span", { class: "code" }, `Code ${code}`);
+/** What this computer is found by at a CYFR, on a line of its own under what is said of it. It stands in a `div`, but in a key, which takes only a `span` and is named by all that is in it. */
+const coded = (code: string, part: "div" | "span" = "div") => el(part, { class: "code" }, `Code ${code}`);
 
-/** What went wrong, in one shape wherever it is said: one sentence, the code this computer is found by where its person is to look for it, something that turns while the app tries again by itself, and the rest under Details. */
+/** What went wrong, in one shape wherever it is said: one sentence, the code this computer is found by where its person is to look for it, something that turns while the app tries again by itself, and the rest under Details. The sentence is a paragraph: WebKitGTK gives a screen reader nothing of a `span` that the style lays out in a row or a grid. */
 export function trouble({ says, code, tries, more: rest }: Said): HTMLElement {
-  return el("div", { class: "trouble", role: "status" }, el("div", { class: "head" }, stroke(ALERT), el("span", { class: "msg" }, says)), ...(code ? [coded(code)] : []), ...(tries ? [goesOn()] : []), ...(rest ? [more(rest)] : []));
+  return el("div", { class: "trouble", role: "status" }, el("div", { class: "head" }, stroke(ALERT), el("p", { class: "msg" }, says)), ...(code ? [coded(code)] : []), ...(tries ? [goesOn()] : []), ...(rest ? [more(rest)] : []));
 }
 
 /** The tile of the CYFR at `origin` that is called `name`. Where it stands in a line of words its letters are `drawn` and no text of that line. */
@@ -207,8 +207,8 @@ export function tiled(name: string, origin: string, drawn = false): HTMLElement 
   return made;
 }
 
-/** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody. */
-const named = (name: string, origin: string, byLink?: true) => [tiled(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("span", { class: "host" }, byLink ? "Private link" : hostOf(origin))]))];
+/** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody. Where it is stands in no `span`, as with `trouble`. */
+const named = (name: string, origin: string, byLink?: true) => [tiled(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("small", { class: "host" }, byLink ? "Private link" : hostOf(origin))]))];
 
 /**
  * Draws the page of a person's CYFRs in `form`, for the presentation `mine`, and answers what is typed where a link
@@ -311,13 +311,15 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       const within = manage.parentElement?.parentElement?.getBoundingClientRect();
       if (within && menu.getBoundingClientRect().bottom > within.bottom) manage.setAttribute("data-up", "");
     });
+    // How it stands is laid out in a row. In a key that is a `span`, which is all a key takes, and the key is named by all that is in it. Where the row is no key it is a `div`: a screen reader on Linux is told nothing of a `span` that is laid out as a block.
+    const part = press ? "span" : "div";
     // What waits for its person is marked as that, and what the home refused as not well. What the app goes on trying turns, and says so in words.
     const stands = said
-      ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el("span", {}, said.says), ...(said.code ? [coded(said.code)] : []), ...(said.tries ? [el("span", { class: "tries" }, "Trying again…")] : [])]
+      ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el(part, {}, said.says), ...(said.code ? [coded(said.code, part)] : []), ...(said.tries ? [el(part, { class: "tries" }, "Trying again…")] : [])]
       : state === undefined
         ? []
-        : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el("span", {}, STANDS[state]), ...(waiting > 0 ? [el("span", { class: "badge" }, `${waiting} waiting for you`)] : [])];
-    const whole = [el("span", { class: "top" }, ...named(name, origin, byLink), ...(press ? [el("span", { class: press[0] === "Open now" ? "now" : "does" }, press[0])] : [])), ...(stands.length > 0 ? [el("span", { class: "stands" }, ...stands)] : [])];
+        : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el(part, {}, STANDS[state]), ...(waiting > 0 ? [el(part, { class: "badge" }, `${waiting} waiting for you`)] : [])];
+    const whole = [el("span", { class: "top" }, ...named(name, origin, byLink), ...(press ? [el("span", { class: press[0] === "Open now" ? "now" : "does" }, press[0])] : [])), ...(stands.length > 0 ? [el(part, { class: "stands" }, ...stands)] : [])];
     // The whole row is the key that opens its CYFR, or does the one thing there is to do about it: what else there is stands under it.
     let head: HTMLElement = el("div", { class: "opens" }, ...whole);
     if (press) {

@@ -147,14 +147,14 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
   const { name, shared, audience, store } = drawing;
   const kind = kindOf(view);
   const author = view.by.through === "aqua" ? (name(view.by.person) === "You" ? "your Aqua" : `${name(view.by.person)}’s Aqua`) : name(view.by.person);
-  const parts: Child[] = [el("span", { class: "cv-by" }, `Drawn by ${author}`), el("span", { class: "cv-seen" }, kind === "form" ? `Sent as you · seen by ${audience} · not for secrets` : `Seen by ${audience}`)];
+  const parts: Child[] = [el("div", { class: "cv-by" }, `Drawn by ${author}`), el("div", { class: "cv-seen" }, kind === "form" ? `Sent as you · seen by ${audience} · not for secrets` : `Seen by ${audience}`)];
   const { acted } = view;
   if ((ACTED as readonly string[]).includes(kind)) {
     // Who used it last, what they did and when, and how many did: everyone of them is one press away.
     const last = acted && drawing.lastAct(view);
     const many = acted?.people === 1 ? "used by 1 person" : `used by ${acted?.people} people`;
     const unread = last === "unread";
-    if (acted) parts.push(el("span", { class: "cv-acted" }, last && !unread ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), unread && el("span", { class: "cv-unread" }, "Who used it last could not be read."), unread && button("Try again", () => drawing.readLastAct(view.node), { class: "cv-all", "aria-label": `Read again who last used ${called(view)}` }), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
+    if (acted) parts.push(el("div", { class: "cv-acted" }, last && !unread ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), unread && el("div", { class: "cv-unread" }, "Who used it last could not be read."), unread && button("Try again", () => drawing.readLastAct(view.node), { class: "cv-all", "aria-label": `Read again who last used ${called(view)}` }), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
     if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Write to your own Aqua about this, beside the thread" }));
   }
   // The way to all of a tile of the thread stands in the strip, which nothing clips, however long the tile is.

@@ -10,6 +10,7 @@ import {Refusal, b64, concat, digestOf, jcs, sha256, unb64, utf8} from "../src/e
 import {ed25519Key, follow, hash, next, passkeyAdded, signWith, userId, walk} from "../src/identity.js"
 import {ANSWER_MS, Unreachable} from "../src/network.js"
 import {attempts} from "../src/attempts.js"
+import {BUILD} from "../src/build_mark.js"
 import {asked} from "../src/native_sign_in.js"
 import {deviceAdded, here, listing, namedByPasskey, removing, signedByPasskey} from "../src/pages/common.js"
 import {readDevice, run as deviceRun} from "../src/pages/device.js"
@@ -1130,6 +1131,28 @@ describe("/account/device and /account/devices", () => {
     }
   })
 
+  test("a page of another build, or of before there was a mark, says that it was changed, runs nothing, and loads again at a press", async () => {
+    for (const [nth, mark] of [undefined, "", "0123456789abcdef"].entries()) {
+      const doc = Object.assign(documentFor("device"), {body: {dataset: {page: "device"}, hidden: false}})
+      const main = doc.querySelector("main")
+      doc.querySelector = (what) => (what === "main" ? main : mark === undefined ? null : {content: mark})
+      doc.getElementById = () => assert.fail("the page is run")
+      let loads = 0
+      globalThis.document = doc
+      globalThis.window = {location: {origin: ORIGIN, hostname: RP_ID, hash: `#${asks(offered)}`, reload: () => loads++}, addEventListener: () => {}}
+      try {
+        await import(`../src/main.js?build=${nth}`)
+        await settled()
+        assert.deepEqual(main.children.map(({tag, textContent}) => [tag, textContent]), [["h1", "This page was changed meanwhile"], ["button", "Load it again"]])
+        main.children[1].click()
+        assert.equal(loads, 1)
+      } finally {
+        delete globalThis.window
+        delete globalThis.document
+      }
+    }
+  })
+
   test("another link opened in the same tab takes the last one's place: what is signed is for the new one's key", async () => {
     const net = world()
     const {passkey, identifier} = await accountWithPasskey(net)
@@ -1791,8 +1814,10 @@ function documentFor(page) {
   const buttons = [...html.matchAll(/<button\b[^>]*\bid="([^"]+)"/g)].map(([, id]) => elements.get(id))
   const made = (node) => (node.children ?? []).flatMap((child) => [...(child.tag === "button" ? [child] : []), ...made(child)])
   const heard = {}
+  const single = {main: new Element("", "main"), 'meta[name="build"]': {content: html.match(/<meta name="build" content="([^"]*)">/)[1]}}
   const doc = {
     heard,
+    querySelector: (what) => single[what] ?? null,
     activeElement: null,
     addEventListener: (event, handler) => (heard[event] = handler),
     getElementById: (id) => elements.get(id),
@@ -3047,11 +3072,10 @@ test("an address a page names wraps, so its end, which tells a stranger's, is ne
   }
 })
 
-test("the service worker keeps each page under its address alone, whatever its fragment holds, and serves it with no network", async () => {
+test("the service worker keeps each page of its own build under its address alone, whatever its fragment holds, and serves it with no network", async () => {
   const bare = (url) => url.split("#")[0]
   const kept = new Map()
   const cache = {
-    add: async () => {},
     put: async (url, response) => kept.set(url, response),
     match: async (url) => [...kept].find(([key]) => bare(key) === bare(url))?.[1]
   }
@@ -3065,18 +3089,48 @@ test("the service worker keeps each page under its address alone, whatever its f
     heard.fetch({request: {method: "GET", url}, respondWith: (response) => (answer = response)})
     return (await answer)?.body
   }
+  const answers = (body, more) => ({ok: true, redirected: false, body, text: async () => body, clone: () => answers(body, more), ...more})
+  let names = [`cyfr-account-${BUILD}`, "cyfr-account-v1", "another's"]
+  Object.assign(globalThis.caches, {keys: async () => names, delete: async (name) => (names = names.filter((one) => one !== name))})
+  Object.assign(worker, {skipWaiting: async () => {}, clients: {claim: async () => {}}})
+  const done = async (type) => {
+    let waited
+    heard[type]({waitUntil: (is) => (waited = is)})
+    await waited
+  }
   try {
     await import("../src/sw.js")
+    // One file of another build, one that is not there or one that never comes, and the worker of before stays with its set.
+    const all = ["new", "sign", "device", "recover", "devices", "publishing", "account.js", "account.css"]
+    const never = () => {
+      throw new TypeError("network")
+    }
+    for (const lacks of [() => answers("of another build"), () => answers(BUILD, {ok: false}), () => answers(BUILD, {redirected: true}), never]) {
+      for (const file of all) {
+        globalThis.fetch = async (url) => (url.endsWith(`/${file}`) ? lacks() : answers(`${BUILD} ${url}`))
+        await assert.rejects(done("install"), file)
+      }
+    }
+    kept.clear()
+    globalThis.fetch = async (url) => answers(`${BUILD} ${url}`)
+    await done("install")
+    assert.deepEqual([...kept.keys()], all.map((file) => scope + file))
+    await done("activate")
+    assert.deepEqual(names, [`cyfr-account-${BUILD}`, "another's"])
+    kept.clear()
+    globalThis.fetch = async () => answers("of another build")
+    assert.equal(await asked(`${scope}new`), "of another build")
+    assert.equal(kept.size, 0)
     const pages = ["new", "sign", "device", "recover", "devices", "publishing"]
     for (const page of pages) {
-      globalThis.fetch = async () => ({ok: true, redirected: false, body: page, clone: () => ({body: page})})
-      assert.equal(await asked(`${scope}${page}#attempt=secret`), page)
+      globalThis.fetch = async () => answers(`${BUILD} ${page}`)
+      assert.equal(await asked(`${scope}${page}#attempt=secret`), `${BUILD} ${page}`)
     }
     assert.deepEqual([...kept.keys()], pages.map((page) => scope + page))
     globalThis.fetch = async () => {
       throw new TypeError("network")
     }
-    for (const page of pages) assert.equal(await asked(`${scope}${page}#another`), page)
+    for (const page of pages) assert.equal(await asked(`${scope}${page}#another`), `${BUILD} ${page}`)
   } finally {
     delete globalThis.self
     delete globalThis.caches
