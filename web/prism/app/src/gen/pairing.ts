@@ -11,9 +11,15 @@ export type PairingRemoveAnswer = { removed: { device: DeviceKey } };
 
 /** Your devices that ask to be let in here. */
 export type PairingWaitingArgs = Record<string, never>;
-export type PairingWaitingAnswer = { waiting: { devices: Array<Waiting>; expected?: { at: number; by: "you" | "administrator" | "server"; until: number } } };
+export type PairingWaitingAnswer = { waiting: { devices: Array<Waiting>; expected?: Expected } };
 
 export type DeviceKey = string;
+
+export interface Expected {
+  at: number;
+  by: "you" | "administrator" | "server";
+  until: number;
+}
 
 export interface Waiting {
   at: number;
@@ -36,7 +42,7 @@ export const operations = {
       "labels": {
         "device": "Device"
       },
-      "sentence": "It is signed out here, and can confirm nothing for you until you let it back in.",
+      "sentence": "It is signed out here, with every browser it opened, and can confirm nothing for you until you let it back in.",
       "title": "Remove this device"
     }
   },
