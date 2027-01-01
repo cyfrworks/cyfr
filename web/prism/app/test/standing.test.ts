@@ -64,6 +64,13 @@ test("in every order of two looks, an act, what its person did at its terminal a
         if (is.looks === nth && read.revision > is.revision) came = undefined;
         steps(saw(nth, { ...ready, version: String(read.nth) }, read.revision));
       },
+      // It comes back without having asked it: nothing that runs programs was there. What it was to look at is looked at after all.
+      misses: () => {
+        if (!look) return;
+        const { nth } = look;
+        look = undefined;
+        steps({ saw: nth });
+      },
       // An install begins, the home makes it, and its answer arrives.
       begins: () => {
         if (act) return;
@@ -114,7 +121,7 @@ test("in every order of two looks, an act, what its person did at its terminal a
     assert.ok(looked <= 2 + moves.length, `${moves}: ${looked} looks`);
     count++;
   };
-  const all = ["wants", "reads", "arrives", "begins", "makes", "ends", "signs", "changes", "lists"];
+  const all = ["wants", "reads", "arrives", "misses", "begins", "makes", "ends", "signs", "changes", "lists"];
   const goesOn = (moves: string[], left: number) => {
     for (const isDone of [true, false]) follows(moves, isDone);
     if (left > 0) for (const move of all) goesOn([...moves, move], left - 1);
@@ -146,9 +153,9 @@ test("a program is known at its revision, and of one that was emptied nothing is
   // A list that was read before says nothing new.
   assert.equal(after(is, { listed: 1 }), is);
   assert.deepEqual([reads(after(is, { changed: true }))[0], standingOf(after(is, { changed: true }), program()).version, standingOf(after(is, { changed: true, isBare: true }), program()).version], ["Checking…", "1", undefined]);
-  // Where nobody could ask it, it is as it was, and is asked as soon as somebody looks again.
-  const not = after(after(after(is, { wanted: true }), { looks: 2 }), { saw: 2 });
-  assert.deepEqual([reads(not)[0], isStale(after(after(listedAt(1), { looks: 1 }), { saw: 1 }), 0)], ["Ready · Max", true]);
+  // Where nobody could ask it, it is to be asked still, and what is known of it is said to be of before.
+  const not = after(after(after(is, { changed: true }), { looks: 2 }), { saw: 2 });
+  assert.deepEqual([reads(not)[0], not.isOwed, reads([{ looks: 3 } as Step, saw(3, { state: "signed_out" })].reduce(after, not))[0]], ["Checking…", true, "Needs sign-in"]);
   assert.equal(reads(is, program(1, { folder: { scratch: {} } }))[0], "Keeps no folder");
 });
 
@@ -162,12 +169,14 @@ test("what a program said is taken for how it stands for ten minutes, and for ha
   }
 });
 
-test("in every order of what an Aqua answers, what is done with its program and when the home is heard, one that cannot say whether it is signed in is ready for as long as it answered as whom it is signed in, and not before", () => {
+test("in every order of what an Aqua answers, what is done with its program here and elsewhere, and when the home is heard, one that cannot say whether it is signed in is ready for as long as it answered as whom it is signed in, and not before: and in any other state it stands by its own word, for as long as that is taken", () => {
   const unknown: Stands = { state: "unknown" };
+  /** Every other way in which a program may stand, and whether that is asked about again after a minute. */
+  const OTHERS: Partial<Record<Stands["state"], boolean>> = { signed_out: true, missing: true, outdated: true, no_answer: true, unsaid: true, unversioned: true, installing: true, blocked: false, signed_in: false, key: false };
   let count = 0;
-  const follows = (moves: string[], isLooking: boolean) => {
+  const follows = (moves: string[], isLooking: boolean, other: Stands["state"]) => {
     // Whether it answered is the home's to say: no more once somebody was at its terminal or changed it, and still after it was brought up to date.
-    const home = { isAnswered: false, revision: 1 };
+    const home = { isAnswered: false, revision: 1, state: "unknown" as Stands["state"] };
     /** What happened when: whoever may be signed in since became another, by what was done here, and by each revision. */
     let now = 0;
     let another = 0;
@@ -177,23 +186,24 @@ test("in every order of what an Aqua answers, what is done with its program and 
     let is = heard({ looks: 1 }, saw(1, unknown));
     let nth = 1;
     /** What is on its way, each with what the home said to it. They come in their order, and one that nobody waits for any more too. */
-    const ways: { nth: number; isCrew: boolean; said?: { at: number; isAnswered: boolean; revision: number } }[] = [];
+    const ways: { nth: number; of: "look" | "crew" | "models"; said?: { at: number } & typeof home }[] = [];
     let act: number | undefined;
     const asks = () => {
-      const crew = { nth: ++nth, isCrew: true };
-      ways.push(crew);
-      is = after(is, { crew: crew.nth });
+      ways.push({ nth: ++nth, of: "crew" });
+      is = after(is, { crew: nth });
     };
     const step = (one: Step) => {
       is = after(is, one);
       if (is.isOwed && is.acts === undefined) {
-        ways.push({ nth: ++nth, isCrew: false });
+        ways.push({ nth: ++nth, of: "look" });
         is = after(is, { looks: nth });
       }
     };
     const tells = (one: (typeof ways)[number] | undefined) => void (one && (one.said = { at: now, ...home }));
     const MOVES: Record<string, () => void> = {
-      answers: () => void (home.isAnswered = true),
+      answers: () => void (home.state === "unknown" && (home.isAnswered = true)),
+      // In another window its person signs out, or takes it away, and is back as somebody else the next time. No revision tells of that.
+      turns: () => Object.assign(home, { state: home.state === "unknown" ? other : "unknown", isAnswered: false }),
       signs: () => {
         home.isAnswered = false;
         another = now;
@@ -211,27 +221,42 @@ test("in every order of what an Aqua answers, what is done with its program and 
         step({ did });
       },
       looks: asks,
+      names: () => {
+        ways.push({ nth: ++nth, of: "models" });
+        is = after(is, { asks: nth });
+      },
       // The home says what it was asked first, or last: nobody waits for the other.
       says: () => tells(ways.find(({ said }) => said === undefined)),
       tells: () => tells(ways.findLast(({ said }) => said === undefined)),
       arrives: () => {
         const one = ways.shift();
         if (!one) return;
-        const { at, isAnswered, revision } = one.said ?? { at: now, ...home };
-        if (one.isCrew) {
+        const { at, isAnswered, revision, state } = one.said ?? { at: now, ...home };
+        if (one.of === "crew") {
           if (isAnswered) answered = Math.max(answered, at);
           return step({ heard: one.nth, isAnswered });
         }
-        step(saw(one.nth, unknown, revision));
+        // Whoever was seen to be out, or gone, may be another as they are back.
+        const isOut = state !== "unknown";
+        if (one.of === "models") {
+          if (isOut && is.models?.asked === one.nth && is.stands?.state === "unknown") another = Math.max(another, at);
+          return step({ named: one.nth, ...(isOut && { why: { state } }) });
+        }
+        const isCurrent = is.looks === one.nth;
+        if (isCurrent && isOut) another = Math.max(another, at);
+        step(saw(one.nth, { state }, revision));
         // Whoever looks at it has the home say that too.
-        if (is.looks === undefined && !is.isOwed) asks();
+        if (isCurrent && !isOut) asks();
       },
     };
     const moved = (move: string) => {
       now++;
       (MOVES[move] as () => void)();
       const { state, isAsked } = standingOf(is, program());
-      if (state === "answered" && !isAsked) assert.ok(answered >= Math.max(another, revised[is.revision] as number), `${moves}: it answered as another`);
+      if (isAsked || act !== undefined) return;
+      if (state === "answered") assert.ok(answered >= Math.max(another, revised[is.revision] as number), `${moves}, ${other}: it answered as another`);
+      // How long it is taken for that goes by how it stands, and by nothing that was heard of another state.
+      if (is.looks === undefined) assert.equal(isStale(is, 60_000), state === "unknown" || OTHERS[state] === true, `${moves}, ${other}: ${state}`);
     };
     if (isLooking) step({ wanted: true });
     for (const move of moves) moved(move);
@@ -243,16 +268,19 @@ test("in every order of what an Aqua answers, what is done with its program and 
     step({ wanted: true });
     while (ways.length > 0) moved("arrives");
     const { state, isAsked } = standingOf(is, program());
-    assert.deepEqual([state, isAsked], [home.isAnswered ? "answered" : "unknown", false], `${moves}`);
+    assert.deepEqual([state, isAsked], [home.isAnswered ? "answered" : home.state, false], `${moves}, ${other}`);
     count++;
   };
-  const all = ["answers", "signs", "changes", "begins", "ends", "looks", "says", "tells", "arrives"];
-  const goesOn = (moves: string[], left: number) => {
-    for (const isLooking of [true, false]) follows(moves, isLooking);
-    if (left > 0) for (const move of all) goesOn([...moves, move], left - 1);
+  const all = ["answers", "turns", "signs", "changes", "begins", "ends", "looks", "names", "says", "tells", "arrives"];
+  const goesOn = (moves: string[], left: number, other: Stands["state"]) => {
+    for (const isLooking of [true, false]) follows(moves, isLooking, other);
+    if (left > 0) for (const move of all) goesOn([...moves, move], left - 1, other);
   };
-  goesOn([], 5);
-  assert.equal(count, 2 * [0, 1, 2, 3, 4, 5].reduce((sum, length) => sum + all.length ** length, 0));
+  const orders = (most: number) => 2 * Array.from({ length: most + 1 }, (_, length) => all.length ** length).reduce((sum, one) => sum + one, 0);
+  const [first, ...others] = Object.keys(OTHERS) as Stands["state"][];
+  goesOn([], 5, first as Stands["state"]);
+  for (const other of others) goesOn([], 3, other);
+  assert.equal(count, orders(5) + others.length * orders(3));
   // It is said as any that is ready is, asked about as seldom, and offers nothing more to do.
   const ready = heard({ looks: 1 }, saw(1, unknown), { crew: 2 }, { heard: 2, isAnswered: true });
   assert.deepEqual([reads(ready), isStale(ready, 60_000)], [["Ready", undefined, undefined], false]);

@@ -14,7 +14,7 @@ import { addable, isAquas, need, thereOf, titleOf } from "./known.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, inRow, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import type { Size } from "./screen.ts";
-import { type Watched, watched } from "./session.ts";
+import { type Watched, closes, watched } from "./session.ts";
 import { setups } from "./setup.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import type { Act } from "./standing.ts";
@@ -183,7 +183,7 @@ export function programs(ground: Ground, page: Page): () => void {
   /** Ends a session of a program, which was opened `at`: one at a terminal too, without anybody watching it. Its key goes with it, and whoever pressed that is at the next one of its row. */
   const ending = (program: string, session: string, at: string, again: () => unknown) => {
     const made = sure(`End the one opened ${at}`, async () => {
-      if (!(await page.does(() => kernel.call("program.session", { program, act: { close: { session } } })))) return;
+      if (!(await closes(ground, (run) => page.does(run), program, session))) return;
       const keys = keysOf(program);
       const after = keys.slice(keys.indexOf(made) + 1).map(({ textContent }) => textContent);
       await again();
@@ -668,8 +668,6 @@ export function programs(ground: Ground, page: Page): () => void {
     const at: Watched = watched(ground, page, { program, called: called(program), session, opened: size, over() {
       owes();
       void list.again();
-      // Whoever was there may have signed in or out.
-      void standings.again(all.filter((one) => one.program === program && isAquas(one)));
     } });
     const leaves = () => {
       at.terminal.end();
