@@ -237,8 +237,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** The way to a canvas that nothing lies on, and away from it again: once something does, the canvas is there by itself. */
   const wayIn = button("Canvas", () => (isOpen ? (folds(), focuses(wayIn)) : unfolds("hand")), { class: "canvas-way", title: "Open this thread's canvas", "aria-pressed": "false", hidden: "" });
   wayIn.replaceChildren(symbol("canvas"), el("span", {}, "Canvas"));
-  /** Said over the box while something lies on a canvas that has not come: its person reads further up, or has something typed. */
-  const comes = el("p", { class: "canvas-comes quiet", role: "status", hidden: "" }, "Something is on the canvas. ", button("Show canvas", () => unfolds("hand")));
+  /** Said in a bar of its own over the box while something lies on a canvas that has not come: its person reads further up, or has something typed. */
+  const comes = el("p", { class: "canvas-comes quiet", role: "status", hidden: "" }, "New on the canvas. ", button("Show canvas", () => unfolds("hand")));
   /** Whether the canvas has its place in the thread. */
   let isOpen = false;
   /** Whether anything lies on it, once the home has said. */
@@ -1012,8 +1012,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     turn,
     trouble,
     larger,
+    comes,
     el("div", { class: "composer" },
-      unsent, shared && readers, comes, points, chosen, body, waits,
+      unsent, shared && readers, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
         files,
         shared && el("label", { class: "aside" }, aside, " Ask my Aqua alone"),
