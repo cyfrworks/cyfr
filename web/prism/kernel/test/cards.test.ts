@@ -1626,7 +1626,7 @@ test("what a card came to is what the home recorded, said once it has answered t
   const call = home.sent.at(-1) as Json;
   assert.equal(call.args.verdict, "deny");
   layer.take({ ...ask, revision: 2, state: "settled", verdict: "allow_once", verdicts: [], answered_on: { kind: "device", name: "Kitchen" } });
-  home.say({ t: "ret", id: call.id, refusal: { class: "conflict", reason: "card_settled", message: "This card was already answered: allow_once.", stage: "handler" } });
+  home.say({ t: "ret", id: call.id, refusal: { class: "conflict", reason: "card_settled", message: "This card was already answered: Allow once.", stage: "handler" } });
   await settle();
   assert.equal(dialog.open, false);
   assert.match(over.join(" "), /Kitchen/);
