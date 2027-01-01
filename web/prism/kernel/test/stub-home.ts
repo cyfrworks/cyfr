@@ -384,6 +384,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       purpose: "confirm",
       return: `${origin}/login`,
       subject: `sha256:${createHash("sha256").update(asked.args).digest("hex")}`,
+      title,
     };
     confirmations.set(card, { ...asked, challenge, signed: false });
     showCard({
@@ -907,7 +908,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const signPage = `<!doctype html><meta charset="utf-8"><title>Sign</title><h1 id="what"></h1><button id="sign">Sign</button><script>
 const text = (b) => new TextDecoder().decode(Uint8Array.from(atob(b.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0)));
 const request = JSON.parse(text(location.hash.slice(1)));
-document.getElementById("what").textContent = request.purpose === "sign_in" ? "Sign in to " + request.audience : "Confirm a change to your CYFR";
+document.getElementById("what").textContent = request.purpose === "sign_in" ? "Sign in to " + request.audience : request.title;
 document.getElementById("sign").onclick = () => {
   const answer = btoa(JSON.stringify({ challenge: request.challenge })).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
   location.replace(request.return + "#" + answer);

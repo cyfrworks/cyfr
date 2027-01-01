@@ -32,7 +32,7 @@ aside q, dd, pre, .row p { white-space: pre-wrap; }
 .own, .beside { display: flex; gap: 8px; }
 .beside { flex-wrap: wrap; }
 /* The cards that were set aside, counted. */
-.aside { white-space: nowrap; }
+.aside { padding-inline: 10px; font-size: 0.9rem; white-space: nowrap; }
 /* What counts down is one line at one moment and two at the next on a narrow page. The longest it says stands behind it unseen, so that it has the room of that from the first and moves nothing. */
 .aside, .time { display: grid; font-variant-numeric: tabular-nums; }
 .time { margin: 8px 0 0; color: var(--ink-muted); }
@@ -165,6 +165,7 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .trouble .head { display: flex; align-items: center; gap: 10px; }
 .trouble .glyph { color: var(--status-bad); }
 .trouble .msg { flex: 1; min-width: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.trouble > .code { display: block; margin-top: 6px; padding-left: 28px; font-size: 1em; }
 .trouble .goes-on { margin-top: 6px; padding-left: 28px; color: var(--ink-muted); font-size: 0.9rem; }
 .trouble details.more { margin-top: 8px; padding-left: 28px; }
 /* A CYFR, as every page of the app's own names one: a tile in its colour with its letters, its name, and where it is. */
@@ -243,6 +244,8 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .cyfr .stands > .dot { margin-top: 0.42em; }
 .cyfr .stands > .spin { margin-top: 0.12em; }
 .cyfr .stands > .badge { margin-top: -1px; }
+/* By its code its person finds this computer in that CYFR: on a line of its own, under what is said of it. */
+.cyfr .stands > .code { flex: 1 0 100%; padding-left: 16px; color: var(--ink-primary); font-size: 1em; }
 .cyfr .beside { flex-wrap: wrap; gap: 6px; padding: 0 15px 12px 67px; }
 .cyfr button.quiet { min-height: 36px; padding: 6px 15px; font-size: 0.9rem; }
 .cyfr details.more { padding: 0 15px 12px 67px; }

@@ -284,6 +284,8 @@ fn checklist(id: CardId, athanor: &AthanorRow, groups: &[Group]) -> Kept<CardRow
         verdict: None,
         deadline: None,
         seq: 0,
+        asked_of: None,
+        answered_on: None,
     })
 }
 

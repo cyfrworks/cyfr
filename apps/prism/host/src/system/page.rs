@@ -10,8 +10,10 @@
 use prima::GateRejection;
 use prima::identity::grammar::Home;
 use prima::json::Value;
+use prima::link::is_private_host;
 use serde::Serialize;
 
+use super::card::{AnsweredOn, Verdict};
 use super::form;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
@@ -45,8 +47,11 @@ fn state_name<S: serde::Serializer>(state: &Option<State>, to: S) -> Result<S::O
 #[serde(rename_all = "snake_case")]
 pub enum Note {
     /// It waits for its person to let this device in, and says where they do.
+    /// There it is listed with `code`, which is the one of this device's key, as
+    /// it is where it is let in no more.
     Waits {
         says: String,
+        code: String,
     },
     /// It cannot let this device in for now, and is asked again.
     Later {
@@ -54,6 +59,9 @@ pub enum Note {
     },
     /// Nobody answers there. It is tried again.
     Unreached {},
+    /// The service that its link goes through does not answer. It is tried
+    /// again.
+    Unrelayed {},
     /// Somebody answers there, and this time the device did not come in. It
     /// is tried again.
     NotThisTime {},
@@ -68,9 +76,12 @@ pub enum Note {
     /// It did not let this device in.
     Refused {
         says: String,
+        code: String,
     },
     /// It lets this device in no more.
-    Ended {},
+    Ended {
+        code: String,
+    },
     /// What answers there is no home.
     NoHome {},
     /// Its people have their accounts at another directory.
@@ -98,7 +109,10 @@ impl Note {
     /// Whether it says that the home did not answer: a home that is known is
     /// given a while before that is said of it.
     pub(crate) fn is_no_answer(&self) -> bool {
-        matches!(self, Self::Unreached {} | Self::NotThisTime {})
+        matches!(
+            self,
+            Self::Unreached {} | Self::Unrelayed {} | Self::NotThisTime {}
+        )
     }
 }
 
@@ -108,6 +122,10 @@ pub struct HomeRow {
     pub home: String,
     pub name: String,
     pub origin: String,
+    /// Whether it is reached by a private link, which no browser has the way
+    /// of.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
     /// How it stands. None before it is gone to: the list of an account that
     /// this app was not of is seen before any of its homes is.
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "state_name")]
@@ -122,11 +140,17 @@ pub struct HomeRow {
 
 /// The home that is gone to for the page that adds one: what it is called,
 /// and what came of the last try. Nothing of that while it is tried and
-/// there is nothing to say yet.
+/// there is nothing to say yet, and no home before it is known where a link
+/// leads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Going {
-    pub home: String,
-    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// As in a home's row.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
 }
@@ -162,13 +186,26 @@ pub enum SignInPage {
     },
 }
 
+/// A card that is over: what it was called, why, what it was answered and where,
+/// and what is so still.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Over {
+    pub title: String,
+    pub why: Why,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answered_on: Option<Box<AnsweredOn>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undone: Option<String>,
+}
+
 /// What the host says of something that is over. It is only read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "notice", rename_all = "snake_case")]
 pub enum Notice {
-    /// The card that was asked is over, by its home's word: what it was
-    /// called, and why.
-    Card { title: String, why: Why },
+    /// The card that was asked is over, by its home's word.
+    Card(Box<Over>),
     /// An answer came to a card that was over by then: what the card was
     /// called, and what its home said became of it, in the home's own words.
     Late { title: String, says: String },
@@ -239,7 +276,7 @@ pub enum Page {
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        adding: Option<Going>,
+        adding: Option<Box<Going>>,
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
@@ -435,8 +472,11 @@ fn homes_act(
         }
         "browse" => {
             own(&["home"])?;
+            // At the name that a private link leads to, a browser would find
+            // whoever listens on this computer.
+            let browsed = |it: &Value| listed(it).filter(|home| !is_private_host(home.host()));
             HomesAct::Browse {
-                home: fields.need("home", listed)?,
+                home: fields.need("home", browsed)?,
             }
         }
         "unlock" => {

@@ -9,7 +9,7 @@
 
 import { account, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
-import { CardDialog } from "./card.ts";
+import { CardDialog, howEnded } from "./card.ts";
 import { el } from "./dom.ts";
 import { AT_WORK, FormDialog } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
@@ -33,12 +33,6 @@ const AS_IT_WAS = () => refused("conflict", "shown_again", "");
 /** What a call comes to whose form is gone: nobody is there to be told. */
 const GONE = () => refused("cancelled", "form_closed", "");
 
-/** What is said of a card that went as its person was looking at it: what became of it, and what that leaves them to do. */
-const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, sentence: string]> = {
-  settled_elsewhere: ["Answered somewhere else", "Nothing more to do here."],
-  expired: ["Too late to answer", "Nothing was allowed."],
-  withdrawn: ["No longer asked", ""],
-};
 /** What is said where a card went because its CYFR did, while the system asked for it, and whether it is asked again. */
 const lost = (again: boolean): [title: string, sentence: string] => ["Your CYFR is out of reach", `It went out of reach while your computer asked whether it is you. Nothing was signed.${again ? " You are asked again once it is back, if there is still time." : ""}`];
 /** What stands over the home's own words for an answer that came to a card that was over. */
@@ -234,7 +228,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const card = el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title));
     // What became of the card is said with it, in the home's own words: whoever said no wants to know that somebody had said yes.
     if (notice.notice === "late") return void form.ask(LATE, notice.says ? `It says: ${quoted(notice.says, notice.says.length)}` : "", [card]);
-    const [title, sentence] = notice.notice === "lost" ? lost(notice.again) : notice.notice === "undone" ? undone(notice.refusal) : ENDED[notice.why];
+    const [title, sentence] = notice.notice === "lost" ? lost(notice.again) : notice.notice === "undone" ? undone(notice.refusal) : howEnded({ ...notice, state: notice.why === "settled_elsewhere" ? "settled" : notice.why });
     void form.ask(title, sentence, [card]);
   }
 
@@ -255,7 +249,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       case "installing":
         return form.standsAs({ face: "update", above: () => above, below: () => [moving()] }, `Installing CYFR ${page.newer}…`, "CYFR restarts by itself.");
       case "fetched":
-        void form.ask(`Install CYFR ${page.newer}`, "Run this in a terminal, then open CYFR again.", [el("p", { class: "link" }, page.command), more("The download was checked: it is what CYFR signed. The command asks for your password, since it installs CYFR for this whole computer.")], begins, { sends: "Copy", closes: "Close", onward: true, face: "update", above });
+        void form.ask(`Install CYFR ${page.newer}`, "Run this in a terminal. Then quit CYFR and open it again.", [el("p", { class: "link" }, page.command), more("The download was checked: it is what CYFR signed. The command asks for your password, since it installs CYFR for this whole computer.")], begins, { sends: "Copy", closes: "Close", onward: true, face: "update", above });
         // The page stands after it, since it says what to do with the command.
         if (page.copied) form.status.textContent = "Copied.";
     }

@@ -612,7 +612,8 @@
     return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
   }
   async function named(request) {
-    if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null;
+    if (request.purpose !== "confirm") return null;
+    if (!Object.hasOwn(request, "record")) refuse("missing_field", { field: "record" });
     if (await digestOf(utf8(jcs(request.record))) !== request.subject) refuse("invalid_field", { field: "record" });
     const { preview } = request.record;
     const facts = isObject(preview) ? factsOf(preview) : null;
@@ -621,15 +622,13 @@
     const unsaid = named2.filter((on) => !facts.some(([, lines]) => lines.length === 1 && lines[0] === on));
     return { what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])] };
   }
-  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
-  var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR on this computer" : audience;
   function factsOf({ athanor, home, details = {}, labels }) {
     if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
     const names2 = Object.keys(details).sort();
     const pairs = labels === void 0 ? names2.map((name) => [name, name]) : labels;
     if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null;
     if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names2)) return null;
-    const facts = [["CYFR", cyfrAt(home)], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
+    const facts = [["CYFR", home], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
     return facts.every(([, lines]) => lines.every(isText)) ? facts : null;
   }
   var digest = (request) => sha256(utf8(jcs(request)));
@@ -1088,7 +1087,7 @@
   // view.js
   var WORDS = {
     unreachable: "CYFR could not be reached. Check your connection and try again.",
-    expired: "This request has expired. Start again at your CYFR.",
+    expired: "This request has expired.",
     too_large: "This link does not work here.",
     invalid_fragment: "This link does not work here.",
     bad_link: "This link does not work here.",
@@ -1130,10 +1129,10 @@
     no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
     rate_limited: "Too many tries. Wait a minute and try again."
   };
-  var UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here. Ask for the change again at your CYFR.";
-  function words(error) {
+  var UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here.";
+  function words(error, request) {
     if (error instanceof Unreachable) return WORDS.unreachable;
-    if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
+    if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return request ? `${UNSHOWN} Ask for the change again at ${request.audience}.` : UNSHOWN;
     if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait);
     if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link;
     if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose \u201CUse another account\u201D in the app.`;
@@ -1160,13 +1159,13 @@
     element2.textContent = text;
     element2.hidden = text === "";
   }
-  function tell(doc, id, error) {
-    say(doc, id, words(error));
+  function tell(doc, id, error, request) {
+    say(doc, id, words(error, request));
     if (error.detail?.request) showWayBack(doc, error.detail.request);
   }
   function showWayBack(doc, request) {
     const again = $(doc, "start-again");
-    again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${cyfrAt(request.audience)}`;
+    again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${request.audience}`;
     again.setAttribute("href", request.return);
     again.hidden = false;
   }
@@ -1747,7 +1746,6 @@
   // pages/sign.js
   var sign_exports = {};
   __export(sign_exports, {
-    describe: () => describe,
     goBack: () => goBack,
     isLate: () => isLate,
     readSigned: () => readSigned,
@@ -1755,11 +1753,10 @@
     showAsked: () => showAsked,
     sign: () => sign
   });
-  var describe = ({ purpose, audience }) => purpose === "sign_in" ? `Sign in to ${cyfrAt(audience)}` : "Confirm a change to your CYFR";
   function showAsked(doc, id, request, change) {
-    $(doc, id).textContent = change ? change.what : describe(request);
+    $(doc, id).textContent = change ? change.what : `Sign in to ${request.audience}`;
     $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)));
-    $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`;
+    $(doc, `${id}-by`).textContent = `Asked by ${request.audience}, where your answer goes. Close this page if you did not expect that.`;
   }
   var isLate = (request, now) => now >= request.expires_at;
   function current(request, now) {
@@ -1788,7 +1785,7 @@
       request = readSigned(env2.location.hash.slice(1), env2.now());
       showAsked(doc, "what", request, await named(request));
     } catch (error) {
-      tell(doc, "refused-text", error);
+      tell(doc, "refused-text", error, request);
       only(doc, "refused");
       return;
     }
@@ -2125,7 +2122,10 @@
     nameInput.addEventListener("input", ready);
     accept.addEventListener("change", ready);
     ready();
-    if (request) showAsked(doc, "return-what", request);
+    if (request) {
+      showAsked(doc, "return-what", request);
+      $(doc, "continue").textContent = `Open ${request.audience}`;
+    }
     const finish = () => {
       const account = { ...creation.made(), called: `@${creation.attempt.name}` };
       remembered(env2.storage).keep(account);
@@ -2482,7 +2482,7 @@
       }
       place = await here(env2);
     } catch (error) {
-      tell(doc, "refused-text", error);
+      tell(doc, "refused-text", error, request);
       only(doc, "refused");
       return;
     }

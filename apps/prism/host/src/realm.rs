@@ -36,6 +36,7 @@ use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
+use crate::by_link::ByLink;
 use crate::catalog::{Catalog, Operation};
 use crate::channel::{Channel, device_name};
 use crate::commands::{Command, MAIN, SYSTEM};
@@ -75,6 +76,12 @@ pub enum Act {
     Net {
         home: Home,
         net: Net,
+    },
+    /// Has `cyfr-dial` say where a link leads. `Homes::led` is told, by this
+    /// number.
+    Lead {
+        number: u64,
+        by: ByLink,
     },
     /// Makes the `main` WebView of this generation, for this home. Where it
     /// cannot be made, `Homes::main_failed` is told.
@@ -192,6 +199,21 @@ pub enum Act {
     /// Something is there that the person has not seen, or nothing is: the
     /// window says so in its title, and never what.
     Unread(bool),
+    /// Something came that they are to be told of where they are at another
+    /// program, or what they were told of last is so no more.
+    Calls(Option<Calls>),
+}
+
+/// What a person is called for. It says no more: it is told on a screen that
+/// others may see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Calls {
+    /// A card asks of them.
+    Card,
+    /// A page of the host's own has something to say to them.
+    Word,
+    /// They are signed in no more.
+    SignedOut,
 }
 
 /// Who asked the host for something: a request of one page of one generation's,
@@ -350,6 +372,8 @@ enum Turn {
 
 struct Enrolled {
     home: Home,
+    /// By what it is reached, where no address leads to it.
+    by: Option<ByLink>,
     /// As the person named it.
     name: String,
     /// What there is to say of it beside how it is connected.
@@ -571,6 +595,11 @@ pub struct Homes {
     dismissed: bool,
     /// Whether the homes that were kept wait for their person to open one.
     unopened: bool,
+    /// How many cards asked of the person, and how many pages, when that was
+    /// last looked at.
+    waited: (usize, usize),
+    /// What they were called for last, while that is so.
+    called: Option<Calls>,
     /// What this device calls itself, to its homes.
     device: String,
     grants: Grants,
@@ -654,6 +683,8 @@ impl Homes {
             trial: Trial::default(),
             dismissed: false,
             unopened: false,
+            waited: (0, 0),
+            called: None,
             device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
@@ -741,13 +772,21 @@ impl Homes {
 
     // ----- The homes.
 
-    /// Adds a home, which calls this device `client` where it let it in
-    /// before. Nothing is dialed before `connect`.
-    pub fn enroll(&mut self, home: Home, name: &str, client: Option<Id>) -> Result<(), Unenrolled> {
+    /// Adds a home, which is reached `by` its link where no address leads to
+    /// it, and calls this device `client` where it let it in before. Nothing is
+    /// dialed before `connect`.
+    pub fn enroll(
+        &mut self,
+        home: Home,
+        by: Option<ByLink>,
+        name: &str,
+        client: Option<Id>,
+    ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
-        if !home.as_str().starts_with("https://") && !is_this_computer(home.host()) {
+        let is_sealed = home.as_str().starts_with("https://") || by.is_some();
+        if !is_sealed && !is_this_computer(home.host()) {
             return Err(Unenrolled::InTheClear);
         }
         if self.homes.len() >= MAX_LISTED {
@@ -760,6 +799,7 @@ impl Homes {
         sync.sub(CARDS_OWNER, Lane::System, cards());
         self.homes.push(Enrolled {
             home,
+            by,
             name: name.to_owned(),
             note: None,
             channel: Channel::new(client, self.draw.clone()),
@@ -1807,7 +1847,31 @@ impl Homes {
         );
     }
 
+    /// Each card that comes to ask calls its person once, also behind another,
+    /// and so does a page while no card asks. Before the window it is shown in
+    /// is made: where that waits for them, it is by this that they hear of it.
+    fn calls(&mut self, acts: &mut Vec<Act>) {
+        let (cards, pages) = (self.surface.cards(), self.surface.pages());
+        let (had_cards, had_pages) = std::mem::replace(&mut self.waited, (cards, pages));
+        let was = self.called;
+        self.called = match was {
+            _ if cards > 0 => Some(Calls::Card),
+            _ if pages == 0 => None,
+            Some(Calls::SignedOut) => was,
+            Some(Calls::Card | Calls::Word) | None => Some(Calls::Word),
+        };
+        let is_another = match self.called {
+            Some(Calls::Card) => cards > had_cards,
+            Some(Calls::Word) => pages > had_pages,
+            Some(Calls::SignedOut) | None => false,
+        };
+        if is_another || self.called != was {
+            acts.push(Act::Calls(self.called));
+        }
+    }
+
     fn surfaced(&mut self, done: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
+        self.calls(acts);
         for act in done {
             match act {
                 system::Act::Create(instance) => acts.push(Act::CreateSystem { instance }),

@@ -21,6 +21,7 @@ use prima::op::OpName;
 use prima::task::BoxFuture;
 use prima::{AthanorId, CardId, PersonId};
 
+use crate::by_link::ByLink;
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
     PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
@@ -122,6 +123,14 @@ impl FakeTransport {
 }
 
 impl Transport for FakeTransport {
+    fn leads(&self, _: u64, _: &ByLink) {
+        unreachable!("a test says where a link leads");
+    }
+
+    fn through(&self, home: &Home, by: &ByLink) {
+        self.put(home, Net::Through(by.clone()));
+    }
+
     fn look(&self, home: &Home) {
         self.put(home, Net::Look);
     }
