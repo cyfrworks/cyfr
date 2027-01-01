@@ -38,7 +38,7 @@ pub fn broken(root: &Path) -> Result<Vec<String>, String> {
     let mut next: Vec<&str> = files
         .keys()
         .map(|path| &**path)
-        .filter(|path| path.starts_with(WORKFLOWS) || *path == STAGES)
+        .filter(|path| (path.starts_with(WORKFLOWS) && path.ends_with(".yml")) || *path == STAGES)
         .collect();
     let mut run: BTreeSet<&str> = next.iter().copied().collect();
     while let Some(by) = next.pop() {
@@ -122,7 +122,10 @@ fn commands<'a>(path: &str, text: &'a str) -> Vec<&'a str> {
             && line
                 .strip_prefix("- ")
                 .is_some_and(|item| item.trim_start_matches(['\'', '"']).starts_with("tests/"));
-        !line.starts_with('#') && !line.starts_with("//") && !is_filter
+        let names_one = ["tests/", "scripts/", ".test_"]
+            .iter()
+            .any(|it| line.contains(it));
+        names_one && !line.starts_with('#') && !line.starts_with("//") && !is_filter
     };
     text.lines().filter(runs).collect()
 }
@@ -264,6 +267,10 @@ mod tests {
             (
                 ".github/workflows/own.yml",
                 "run: old/tests/b-proof/run.sh.txt\n",
+            ),
+            (
+                ".github/workflows/own.yml.bak",
+                "run: tests/b-proof/run.sh\n",
             ),
             ("tests/a-proof/lib.sh", "echo \"or tests/b-proof/run.sh\"\n"),
         ] {
