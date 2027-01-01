@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
@@ -365,6 +366,64 @@ func TestARefusalIsHeardOrTheOfferIsNotDone(t *testing.T) {
 	err := group.Offer(t.Context(), home, there, 7, func(ctx context.Context) error { return other.Decline(ctx, home, node, false) })
 	if after := claimIn(t, bucket); err == nil || after.OfferedTo != "" || after.Owner != node {
 		t.Errorf("it is offered all the same: %v, by %+v", err, after)
+	}
+}
+
+// What is about one thing stands on two pages, and is taken away between them, its last at the end.
+// Nobody is told of the half of it that was on the first: that the last is missing says that it was
+// never there.
+func TestWhatIsSaidAboutOneThingIsListedAsOfOneMoment(t *testing.T) {
+	kinds := []string{"appoint", "bundle", "current", "dismiss"}
+	before, gone, after := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	for name, goes := range map[string]bool{"it stays": false, "it goes": true} {
+		t.Run(name, func(t *testing.T) {
+			bucket := replicatest.New(t)
+			bucket.Lists(len(kinds) + 2)
+			letters := groupOf(bucket, t).Letters(replica.Standbys)
+			for _, about := range []string{before, gone, after} {
+				for _, kind := range kinds {
+					if err := letters.Post(t.Context(), about, kind, []byte("said")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var lists atomic.Int64
+			bucket.Breaks(func(r *http.Request) int {
+				if r.URL.Query().Has("list-type") && lists.Add(1) == 2 && goes {
+					if err := letters.Delete(t.Context(), gone, kinds...); err != nil {
+						t.Error(err)
+					}
+				}
+				return 0
+			})
+			want := map[string][]string{before: kinds, gone: kinds, after: kinds}
+			if goes {
+				delete(want, gone)
+			}
+			if all, err := letters.List(t.Context()); err != nil || !reflect.DeepEqual(all, want) {
+				t.Errorf("there is %v, %v", all, err)
+			}
+			if is := lists.Load(); is < 2 {
+				t.Errorf("it is on %d pages", is)
+			}
+		})
+	}
+}
+
+// What is about one thing and has room on no page is listed all the same, and the list ends.
+func TestMoreThanAPageAboutOneThingIsListed(t *testing.T) {
+	bucket := replicatest.New(t)
+	bucket.Lists(2)
+	letters := groupOf(bucket, t).Letters(replica.Standbys)
+	kinds := []string{"appoint", "bundle", "current", "dismiss", "witness"}
+	one, other := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	for _, kind := range kinds {
+		if err := errors.Join(letters.Post(t.Context(), one, kind, []byte("said")), letters.Post(t.Context(), other, kind, []byte("said"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if all, err := letters.List(t.Context()); err != nil || !reflect.DeepEqual(all, map[string][]string{one: kinds, other: kinds}) {
+		t.Errorf("there is %v, %v", all, err)
 	}
 }
 
