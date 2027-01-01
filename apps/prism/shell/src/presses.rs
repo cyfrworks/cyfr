@@ -26,7 +26,8 @@ thread_local! {
     /// The last one and when it was, until something comes for it. It is the
     /// thread's that the windows are of.
     static LAST: Cell<Option<(Instant, Press)>> = const { Cell::new(None) };
-    /// When the last one was, whatever it counted for.
+    /// When the last one was, in the page or in a menu of CYFR's, whatever it
+    /// counted for.
     static SEEN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
@@ -55,7 +56,9 @@ thread_local! {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn closed_a_menu() {
     LAST.take();
-    CLOSED.set(Some(Instant::now()));
+    let now = Some(Instant::now());
+    CLOSED.set(now);
+    SEEN.set(now);
 }
 
 /// What the person pressed a moment ago, where nothing came for it yet. What
@@ -69,15 +72,12 @@ fn still_counts<One>(last: Option<(Instant, One)>) -> Option<One> {
         .map(|(_, one)| one)
 }
 
-/// How long after a press its page may still ask for what came for it already, or
-/// for what it closed.
-const LATELY: Duration = Duration::from_secs(2);
-
-/// Whether the person pressed here lately, whatever that counted for. Somebody for
-/// whom an assistive program presses did not: no system says of that what a page
-/// cannot say as well.
+/// Whether the person pressed here no longer ago than one counts, whatever came for
+/// it: a page that is slow asks late for that, and for each of two at once. Somebody
+/// for whom an assistive program presses did not press here, and no system says of
+/// that what a page cannot say as well.
 pub(crate) fn was_one_lately() -> bool {
-    SEEN.get().is_some_and(|at| at.elapsed() < LATELY)
+    SEEN.get().is_some_and(|at| at.elapsed() < COUNTS)
 }
 
 /// Sees what is pressed in `window` from now, and nothing that was before.
@@ -178,5 +178,18 @@ mod tests {
         assert_eq!(still_counts(Some((now, 7))), Some(7));
         let before = now.checked_sub(COUNTS).expect("the clock began before");
         assert_eq!(still_counts(Some((before, 7))), None);
+    }
+
+    /// What a page asks for late, as for the second of two presses, is for somebody
+    /// who pressed by hand all the same.
+    #[test]
+    #[cfg(not(target_os = "linux"))]
+    fn one_that_had_its_menu_was_lately_still() {
+        assert!(!was_one_lately());
+        is_one(());
+        assert!(takes().is_some() && takes().is_none() && was_one_lately());
+        SEEN.take();
+        closed_a_menu();
+        assert!(was_one_lately());
     }
 }

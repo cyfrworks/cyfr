@@ -12,8 +12,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { until } from "./waits.mjs";
 
-/** How long after a press by a hand one by none counts (`LATELY` in `shell/src/presses.rs`), and a while more. */
-const SEEN_MS = 2_500;
+/** How long a press by a hand counts (`COUNTS` in `shell/src/presses.rs`), and a while more: one by none counts after that. */
+const SEEN_MS = 11_000;
 
 /** What a page or a card says by which it is known. */
 export const SAYS = {
