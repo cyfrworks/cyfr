@@ -280,8 +280,8 @@ export class Page {
     this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
   }
   dispatch(type: string, more: object = {}): void {
-    // What is filled in or pressed is heard of by all it is in.
-    const heard = type === "input" || type === "change" || type === "click";
+    // What is filled in or pressed, or has the keyboard, is heard of by all it is in.
+    const heard = ["input", "change", "click", "focusin", "focusout"].includes(type);
     for (let one: Page | undefined = this; one; one = heard ? one.parentElement : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
@@ -295,7 +295,14 @@ export class Page {
     this.dispatch(event.type);
   }
   focus(): void {
+    const had = document.activeElement as unknown as Page | null;
+    if (had === this) return;
+    had?.dispatch?.("focusout", { relatedTarget: this });
     Object.assign(document, { activeElement: this });
+    this.dispatch("focusin");
+  }
+  checkVisibility(): boolean {
+    return this.isConnected && !this.hidden && (this.parentElement?.checkVisibility() ?? true);
   }
   scrollIntoView(): void {}
   showPopover(): void {}

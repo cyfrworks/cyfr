@@ -164,6 +164,8 @@ await proof(async (keep) => {
   const sized = async (width) => {
     await page.resize(width, 860);
     await settled("the width", ({ row }) => row === width < 720);
+    // What is asked of a page meanwhile sees it at its new width before it was told of it, which comes before its next frame.
+    await page.call(APP, () => new Promise((then) => requestAnimationFrame(() => requestAnimationFrame(() => then(true)))));
     return before();
   };
   await sized(1280);
@@ -171,6 +173,22 @@ await proof(async (keep) => {
   await page.type("is it");
   assert.deepEqual(await sized(400), { typed: "is it", messages: true, canvas: false, keyboard: "box" });
   await page.type(" dry");
+  // Also where the page's layout is asked for before it hears that it is narrow: the browser takes the keyboard from what is hidden then.
+  await page.call(APP, () => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => port2.postMessage(document.body.offsetWidth);
+    port2.postMessage(0);
+    globalThis.calm = () => port1.close();
+  });
+  for (let nth = 0; nth < 8; nth++) {
+    await sized(1280);
+    await page.call(APP, () => {
+      document.querySelector(".panes").setAttribute("data-shows", "board");
+      document.querySelector(".composer textarea").focus();
+    });
+    assert.deepEqual(await sized(400), { typed: "is it dry", messages: true, canvas: false, keyboard: "box" }, `time ${nth + 1}`);
+  }
+  await page.call(APP, () => calm());
   await sized(1280);
   await page.call(APP, () => {
     document.querySelector(".cv-add summary").click();

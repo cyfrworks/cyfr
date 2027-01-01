@@ -276,6 +276,9 @@ export interface TileView extends View {
   named(): void;
   /** Whether its person has written something in answer that they have not sent, wherever the keyboard is. */
   isBegun(): boolean;
+  /** An element that is taken out of the page is at its first line again: where its person was in what they write is kept, and taken once it is back. */
+  keepsPlace(): void;
+  takesPlace(): void;
 }
 
 /** Puts `parts` in place of what `into` holds. */
@@ -305,6 +308,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
   /** The question the form is of, and the field it has for words. */
   let asked: string | undefined;
   let field: HTMLTextAreaElement | undefined;
+  let down = 0;
   /** The tile as it is drawn. */
   let shown: Tile | undefined;
   /** What is said under the tile, and the question it is said of. What is said of the tile itself is of none. */
@@ -432,6 +436,10 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     element,
     named,
     isBegun: () => (field?.value ?? "") !== "",
+    keepsPlace: () => void (element.isConnected && (down = field?.scrollTop ?? 0)),
+    takesPlace() {
+      if (field && element.isConnected && down > 0) [field.scrollTop, down] = [down, 0];
+    },
     end() {
       unpress();
       unheard();

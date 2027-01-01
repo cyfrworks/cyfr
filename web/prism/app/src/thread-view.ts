@@ -358,6 +358,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Lines go, and the same may be drawn anew: all of them do where the thread is read from its start. */
   function keepsPlace(): void {
     for (const file of filed.values()) file.keepsPlace();
+    for (const { view } of laid.values()) view.keepsPlace();
     if (said.contains(document.activeElement)) keyboard = document.activeElement as HTMLElement;
     // While the thread comes in again more lines go, as what an Aqua said is signed: where they read is known by then.
     if (follows || reads || said.clientHeight === 0) return;
@@ -453,15 +454,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** How the window was when it was last looked at. */
   let stood = ground.posture();
-  /** The window is another size. As it becomes a hand's, where one of the two is shown, that is the one with the field that its person has the keyboard in: what they write stays before them. */
+  /** What has the keyboard in the messages or on the canvas. A narrow window hides one of the two, which may take the keyboard from it before the window says that it is narrow: what lost it so is still meant here. */
+  let hands: HTMLElement | undefined;
+  panes.addEventListener("focusin", ({ target }) => void (hands = target as HTMLElement));
+  panes.addEventListener("focusout", () => void (hands?.checkVisibility() && (hands = undefined)));
+  /** The window is another size. As it becomes a hand's, where one of the two is shown, that is the one that its person is at: in the messages by whatever has the keyboard, and on the canvas by a field that they write in. */
   function resized(): void {
     const was = stood;
     stood = ground.posture();
-    const at = document.activeElement as (Element & { type?: unknown }) | null;
+    const at = hands as (HTMLElement & { type?: unknown }) | undefined;
     const is = at?.tagName.toLowerCase();
     const writes = is === "textarea" || (is === "input" && !["checkbox", "radio"].includes(String(at?.type)));
-    if (was === "hand" || stood !== "hand" || !writes || !panes.contains(at)) return looked();
+    if (was === "hand" || stood !== "hand" || !at || !(talk.contains(at) || (writes && board.contains(at)))) return looked();
     shows(talk.contains(at) ? "talk" : "board");
+    if (document.activeElement !== at) focuses(at, { preventScroll: true });
   }
 
   const thread = new Thread(kernel, drawsSoon, named, people.me?.person, live);
@@ -524,7 +530,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       // Those that wait for one that was given back stand right below it.
       return holds ? [...others, drawUnsent(holds), ...waiting] : [...waiting, ...others];
     });
-    trouble.textContent = (isOut && thread.state.isUnopened ? UNSEATED : thread.state.trouble) ?? last?.why ?? "";
+    trouble.textContent = (isOut && thread.state.isUnopened ? UNSEATED : thread.state.trouble) ?? refused ?? last?.why ?? "";
     puts(last?.tooLarge);
     send.disabled = picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
   }
@@ -842,6 +848,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         else said.insertBefore(element, next);
       }
       for (const file of filed.values()) file.takesPlace();
+      for (const { view } of laid.values()) view.takesPlace();
       if (keyboard?.isConnected) {
         if (document.activeElement === document.body) focuses(keyboard, { preventScroll: true });
         keyboard = undefined;
@@ -997,6 +1004,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       reads(false);
       if (read) shows(read);
     });
+    // A key that is held presses it once, and does not open and close it over and over.
+    show.addEventListener("keydown", (event) => void (event.repeat && event.key === "Enter" && event.preventDefault()));
     /** A button that is disabled lets go of the keyboard: it is said to be, and does nothing meanwhile. */
     const reads = (is: boolean) => {
       isReading = is;
@@ -1043,13 +1052,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     };
   }
 
+  /** Why what was asked of a file or a form last was not done. It stands until something is asked anew, sent, or chosen to go with the words. */
+  let refused: string | undefined;
   /** What `does` comes to, or nothing where it was refused, which is said. */
   async function asked<Done>(does: () => Promise<Done>, otherwise: string): Promise<Done | undefined> {
-    trouble.textContent = "";
+    refused = undefined;
+    composes();
     try {
       return await does();
     } catch (error) {
-      trouble.textContent = why(error, otherwise);
+      refused = why(error, otherwise);
+      composes();
       return undefined;
     }
   }
@@ -1114,6 +1127,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const { text, files } = again?.draft ?? desk.draft;
     // What is written stays, and is sent when its person sends it again, knowing to whom.
     if (!isKnown() || !hasMessage(text, files)) return;
+    refused = undefined;
     sending++;
     // Its person has sent what they typed: a canvas that waited for that comes now.
     if (!comes.hidden) unfolds("home");
@@ -1140,6 +1154,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
    * the window. Whoever went on to something else of the page meanwhile keeps that.
    */
   function chooseFiles(): void {
+    refused = undefined;
     void picksFiles().then(() => {
       const at = document.activeElement;
       if (at === files || at === document.body || at === null) focuses(body, { preventScroll: true });

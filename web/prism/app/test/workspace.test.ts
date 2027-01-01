@@ -2329,6 +2329,30 @@ test("a file is shown and put away again by one button, which keeps the keyboard
   assert.deepEqual(stands(), ["Hide", false, null, true, "hello"]);
   await at.press("Hide", figure);
   assert.deepEqual(stands(), ["Show", false, null, true, undefined]);
+  // A key that is held would press it again and again.
+  const pressed: string[] = [];
+  for (const repeat of [false, true]) show.dispatch("keydown", { key: "Enter", repeat, preventDefault: () => pressed.push(`held: ${repeat}`) });
+  assert.deepEqual(pressed, ["held: true"]);
+});
+
+test("why a file could not be read stands until it is asked for again, whatever comes into the thread", async () => {
+  const file = { name: "a.txt", media_type: "text/plain", size: 5 };
+  const answers: Record<string, unknown> = { "message.attachment": refusal("slow_down", "Not now.") };
+  const at = await opened(1200, answers);
+  const says = (nth: number, more: Json) => {
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: String(nth), data: { message: { id: fixtureId("msg", nth), at: nth, ...more } } });
+    return at.turns();
+  };
+  await says(1, { author: { person: ME }, body: "Read.", attachments: [file] });
+  const figure = at.body.tagged("figure")[0] as Page;
+  const trouble = () => (at.body.classed("talk")[0] as Page).classed("trouble").map(({ textContent }) => textContent).filter(Boolean);
+  await at.press("Show", figure);
+  assert.deepEqual(trouble(), ["That file could not be read."]);
+  await says(2, { author: { aqua: ME }, body: "Another thought." });
+  assert.deepEqual(trouble(), ["That file could not be read."]);
+  answers["message.attachment"] = { piece: { ...file, base64: Buffer.from("hello").toString("base64") } };
+  await at.press("Show", figure);
+  assert.deepEqual([trouble(), figure.tagged("pre")[0]?.textContent], [[], "hello"]);
 });
 
 /** The thread's Aqua asks when, and its person has begun to answer. `asks` has the home ask something else, or nothing any more. */
@@ -2389,8 +2413,10 @@ test("the field of an answer has the keyboard again once its thread is read anew
   /** A browser gives the keyboard to the page as what had it goes. */
   const lets = () => void Object.assign(document, { activeElement: document.body });
   field.focus();
-  await anew(lets);
+  field.scrollTop = 40;
+  await anew(() => (lets(), (field.scrollTop = 0)));
   assert.equal(document.activeElement as unknown, field);
+  assert.equal(field.scrollTop, 40, "and a long one is as far down as they were");
   const { words } = composer(at);
   await anew(() => words().focus());
   assert.equal(document.activeElement as unknown, words());
