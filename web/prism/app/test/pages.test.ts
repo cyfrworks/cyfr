@@ -1526,6 +1526,14 @@ test("one of the crew and a file of a source that are left as they were have no 
   }
 });
 
+test("This CYFR says to everybody in it whose computer it is on, and names nobody", async () => {
+  for (const administrator of [true, false]) {
+    const { ground: on } = await ground({ "athanor.get": { athanor: { administrator, bytes: 1, state: "live", person: ME, name_read: true, athanor: fixtureId("ath", 1) } } });
+    const made = await shown(settings(on, "home"));
+    assert.match(made.textContent, /Whoever runs the computer this CYFR is on could read what you keep here\./);
+  }
+});
+
 test("a feed that brings nothing new says so in its row, since when and why, and is not called active", async () => {
   const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000 };
   const says = async (more: Json) => {
