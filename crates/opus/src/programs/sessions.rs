@@ -38,7 +38,7 @@ use crate::tables::OpusTables;
 use crate::toolservers::ToolServers;
 
 /// Rises when a program is changed, and when a session of one opens, runs or
-/// ends.
+/// ends, but for one that is there for one question.
 pub const PROGRAMS_CHANGED: Head = Head::new("opus.program.changed");
 /// Rises when a session of a program ends.
 pub const SESSION_ENDED: Head = Head::of(SESSION_ENDS);
@@ -117,6 +117,11 @@ pub(super) const CHANGED_SINCE: Refusal = Refusal::new(
     Reason::new("program_changed"),
     "The program was changed meanwhile. Look at it again.",
 );
+pub(super) const BEING_INSTALLED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_being_installed"),
+    "The program is being installed.",
+);
 pub(super) const KEEPS_NOTHING: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_keeps_no_folder"),
@@ -174,6 +179,8 @@ pub(super) struct Wants {
 pub(super) enum Does {
     /// What its person has the program for.
     Work,
+    /// One question to it, of which its person hears the answer alone.
+    Ask,
     /// Its terminal, where its person finds out what is wrong with it.
     Terminal,
     /// Installs the program, as it was at this revision, in the folder it
@@ -291,6 +298,10 @@ fn ended(rows: &impl ScopedTx, id: RunId) -> Result<(), Refusal> {
         source_revision: Revision(1),
         payload: json!(ProgramSessionEnded { session, over }),
     })?;
+    if of.once {
+        // Nobody who looks at the program saw it, nor sees how it ended.
+        return Ok(rows::drop_session(rows, id)?);
+    }
     rows.signal(PROGRAMS_CHANGED);
     Ok(())
 }
@@ -422,10 +433,14 @@ impl Opus {
             if let Does::Install(seen) | Does::SignIn(seen) = wants.does {
                 program.is_kept_as(seen)?;
             }
+            // Two would write over each other in the folder it keeps.
+            if matches!(wants.does, Does::Install(_)) && opus.held.installs(&program.server) {
+                return Err(BEING_INSTALLED);
+            }
             has_room(&rows, &program, wants.way)?;
             // Whoever looks after a program that ended badly is not held back.
             if let Some(wait) = program.faults.held_back_ms(tx.now().0)
-                && wants.does == Does::Work
+                && matches!(wants.does, Does::Work | Does::Ask)
             {
                 return Err(held_back(program.faults, wait));
             }
@@ -442,10 +457,14 @@ impl Opus {
                 call_key: wants.call_key,
                 opening,
                 process_key: &key,
+                once: wants.does == Does::Ask,
             };
             rows::add_session(&rows, &new)?;
+            let once = new.once;
             let unheard = goes_on && rows::goes_on_with(&rows, (&program.server, &key), id)?;
-            rows.signal(PROGRAMS_CHANGED);
+            if !once {
+                rows.signal(PROGRAMS_CHANGED);
+            }
             let apart = matches!(wants.does, Does::Install(_));
             let live = Arc::new(Live::new(New {
                 id,
@@ -458,6 +477,7 @@ impl Opus {
                 is_shown: !apart && program.definition.shown().next().is_some(),
                 loads_packs: !apart && program.definition.wire(program.way).packs,
                 apart,
+                once,
                 unheard,
                 // At its terminal it is its person's to sign in.
                 asks: match wants.way {
@@ -604,11 +624,13 @@ impl Opus {
 
     /// Writes down that the session's process runs, if it goes on.
     async fn runs_now(&self, live: &Live) -> Result<(), Refusal> {
-        let (enter, id) = (self.as_session(live), live.id);
+        let (enter, id, once) = (self.as_session(live), live.id, live.once);
         let runs = self.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&enter(tx)?);
             rows::runs(&rows, id)?;
-            rows.signal(PROGRAMS_CHANGED);
+            if !once {
+                rows.signal(PROGRAMS_CHANGED);
+            }
             Ok(())
         });
         match runs.await {
@@ -864,6 +886,7 @@ mod tests {
                 call_key: None,
                 opening: 1,
                 process_key: "one",
+                once: false,
             };
             rows::add_session(&rows, &new)?;
             assert!(rows::end_attached(

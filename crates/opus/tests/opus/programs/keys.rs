@@ -698,21 +698,7 @@ impl Keyed {
         let home = &self.home;
         lets_in(&home.sanctum, &bob()).await;
         let (who, me, _) = signs_in(&home.sanctum, &bob()).await;
-        let theirs = Home {
-            sanctum: home.sanctum.clone(),
-            compendium: home.compendium.clone(),
-            opus: home.opus.clone(),
-            backends: home.backends.of(home.backends.home()),
-            locus: home.locus.clone(),
-            turns: home.turns.clone(),
-            clock: home.clock.clone(),
-            tasks: home.tasks.clone(),
-            speaking: home.speaking.clone(),
-            who,
-            me,
-            lease: None,
-            teller: None,
-        };
+        let theirs = home.seen_by(who, me);
         let entry = kept(EntryId::mint(1, [9; 10]), "anthropic", anywhere());
         let mut program = keyed(brain::COMMAND, "anthropic");
         program["keys"][0]["entry"] = json!(entry.entry);
