@@ -1,0 +1,30 @@
+name: The desktop app's proof on a Mac, tried
+on: { push: { branches: ["try/na-proof-mac*"] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  proof:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 26 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: homes-arm64, path: homes, run-id: 53103232912, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: packages, path: packages, run-id: 53109377929, github-token: "${{ github.token }}" }
+      - run: |
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund & a=$!
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q qemu 2>&1 | tail -1 & b=$!
+          wait $a; wait $b
+      - run: PROOF_MACHINE=$PWD/homes/machine perl -e 'alarm 1200; exec @ARGV' node tests/prism-app-proof/proof.mjs packages/ours.dmg packages pictures --keep
+      - if: always()
+        run: |
+          sleep 5; mkdir -p pictures/reports; cp ~/Library/Logs/DiagnosticReports/* pictures/reports/ 2>/dev/null; sudo cp /Library/Logs/DiagnosticReports/* pictures/reports/ 2>/dev/null; sudo chmod -R a+r pictures/reports; ls -la pictures/reports
+          log show --last 6m --predicate 'process == "prism" OR (eventMessage CONTAINS "prism" AND process == "launchd")' --style compact 2>/dev/null | grep -v "CFNetwork\|network\|boringssl" | tail -150 > pictures/reports/prism.log || true
+      - if: always()
+        run: cp -R "${TMPDIR:-/tmp}"/cyfr-machine-* pictures/ 2>/dev/null; rm -f pictures/cyfr-machine-*/root; rm -rf pictures/cyfr-machine-*/tls; ls -R pictures | head -40
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with: { name: pictures, path: pictures }
