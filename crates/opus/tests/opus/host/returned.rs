@@ -95,7 +95,7 @@ async fn why_a_run_failed_is_told_apart_from_what_was_said_of_it() {
     let late = "Execution timeout after 30000ms";
     let long = "é\"".repeat(2_000);
     let cut = format!("{}…", r#"é\""#.repeat(132));
-    let (broke, ran_out) = ("It did not finish.", "It ran out of time.");
+    let (broke, ran_out) = ("It didn't finish.", "It ran out of time.");
     for (error, why, words) in [
         (trap, broke, trap),
         (late, ran_out, late),
@@ -114,7 +114,7 @@ async fn why_a_run_failed_is_told_apart_from_what_was_said_of_it() {
             .call(Callback::Fail, &fails(&runner, error))
             .await
             .ok();
-        let said = format!("{why} What was said of it: \"{words}\"");
+        let said = format!("{why} It reported: \"{words}\"");
         let (run, _, listed) = told(&home, &me, id).await;
         assert_eq!(run.reason.as_deref(), Some(said.as_str()));
         assert_eq!(listed.reason.as_deref(), Some(said.as_str()));

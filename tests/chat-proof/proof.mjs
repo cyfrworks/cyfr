@@ -67,7 +67,7 @@ async function exercise(ctx, platform) {
   for (const command of ["/new", "/threads", "/crew"]) {
     const at = sent.length;
     await send(command);
-    await reply(at, /^Open CYFR for that\.$/);
+    await reply(at, /^Open CYFR to do that\.$/);
   }
   assert.deepEqual(await inventory(alice), before);
   assert.equal(asked.length, begin);

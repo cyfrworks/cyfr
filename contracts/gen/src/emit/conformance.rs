@@ -240,7 +240,7 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
             edges.push(refused("a number", json!(1)));
             edges
         }
-        Type::Enum(values) => vec![
+        Type::Enum { values, .. } => vec![
             refused("empty", json!("")),
             refused("none of its words", json!("x_other")),
             refused("an object of its word", json!({ &values[0]: null })),
@@ -366,8 +366,8 @@ fn sample(family: &Family, kind: &Type, size: Size) -> Value {
         (Type::Text { examples, .. }, _) if !examples.is_empty() => json!(examples[0]),
         (Type::Text { min, .. }, Size::Least) => repeat("a", *min),
         (Type::Text { max, .. }, Size::Most) => repeat("a", *max),
-        (Type::Enum(values), Size::Least) => json!(values.first()),
-        (Type::Enum(values), Size::Most) => json!(values.last()),
+        (Type::Enum { values, .. }, Size::Least) => json!(values.first()),
+        (Type::Enum { values, .. }, Size::Most) => json!(values.last()),
         (
             Type::Integer {
                 example: Some(example),

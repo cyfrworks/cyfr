@@ -30,7 +30,7 @@ const AT_MOST: u64 = 100;
 const TOO_OFTEN: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("asked_too_often"),
-    "This was asked for too often. Say it another way, or allow it for good.",
+    "This was asked for too often. Ask for it in another way, or always allow it.",
 );
 
 /// What names the Aqua of the person whose athanor is `own`: each has the one,

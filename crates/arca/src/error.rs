@@ -60,18 +60,18 @@ impl From<StoreError> for Refusal {
             StoreError::NotOwner => (
                 Class::NotOwner,
                 Reason::new("home_not_owned"),
-                "This home was opened again. Try once more.",
+                "This CYFR was restarted. Try again.",
             ),
             StoreError::Timeout => (Class::Timeout, RAN_OVER, "That took too long."),
             StoreError::Unavailable => (
                 Class::Unavailable,
                 Reason::new("store_unavailable"),
-                "The home could not save that just now.",
+                "This CYFR couldn't save that right now. Try again in a moment.",
             ),
             StoreError::Depleted => (
                 Class::Unavailable,
                 Reason::new("storage_depleted"),
-                "This home is almost out of disk space.",
+                "This CYFR is almost out of disk space.",
             ),
             StoreError::StorageQuota => return crate::blob::OVER_QUOTA,
             StoreError::Constraint { .. } => (
@@ -82,7 +82,7 @@ impl From<StoreError> for Refusal {
             StoreError::Corrupt { .. } => (
                 Class::Corrupt,
                 Reason::new("store_corrupt"),
-                "What was stored could not be read.",
+                "What was stored couldn't be read.",
             ),
             StoreError::Internal => (
                 Class::Internal,

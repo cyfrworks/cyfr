@@ -297,6 +297,7 @@
     {"why": "another case of a stream", "edits": [{"at": "/note/streams/note.changes/cases", "to": [{"why": "from the first of them", "args": {"after": "n1"}, "expect": "accepted"}, {"why": "from no such note", "args": {"after": 7}, "expect": "refused"}]}]},
     {"why": "a stream's cases left out", "edits": [{"at": "/note/streams/note.changes/cases"}]},
     {"why": "a type's examples", "edits": [{"at": "/note/$defs/NoteAt/examples", "to": ["thr_01a09fee-07cc-791f-a598-e7f90608c9e2"]}]},
+    {"why": "what a person is shown for a type's values", "edits": [{"at": "/note/$defs/NoteAt/x-words", "to": {"first": "The first one"}}]},
     {"why": "the examples of a member called summary", "edits": [{"at": "/note/operations/note.keep/args/properties/summary/examples"}]},
     {"why": "the examples of a list's items", "edits": [{"at": "/note/operations/note.keep/args/properties/examples/items/examples"}]},
     {"why": "the examples within a case", "edits": [{"at": "/note/$defs/Kept/oneOf/0/properties/whole/examples", "to": ["Milk"]}]},

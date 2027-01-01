@@ -134,9 +134,7 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
     let WebhookListAnswer::Webhooks { webhooks, .. } = listed.unwrap();
     let sent = format!("Whenever something signed is sent to {}", webhooks[0].path);
     let place = format!(r#""The \"garden\"" ({})"#, thread());
-    let fetched = r#"{"url":"https://example.com/"}"#;
-    let named = json!({ "name": "many" });
-    let is: Value = asks!(home, &browser, FeedInspect, named, FeedHandlers::inspect).unwrap();
+    let fetched = r#"url: "https://example.com/""#;
     for (id, expected) in [
         (
             schedule,
@@ -145,7 +143,7 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
                 ("When", "Every day at 08:00, UTC+00:00 (0 8 * * *)"),
                 ("Starts", "api#fetch of r:local.http"),
                 ("Version in use", "r:local.http:2.0.4"),
-                ("With", fetched),
+                ("Input", fetched),
             ]),
         ),
         (
@@ -154,7 +152,7 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
                 ("What", "The schedule “Say it”"),
                 ("When", "Every day at 08:00, UTC+00:00 (0 8 * * *)"),
                 ("Writes in the thread", &place),
-                ("What it writes there", "Good morning"),
+                ("What it writes", "Good morning"),
             ]),
         ),
         (
@@ -164,9 +162,9 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
                 ("When", &sent),
                 ("Starts", "local:hook/api#push of r:local.hook"),
                 ("Version in use", "r:local.hook:1.0.0"),
-                ("With", r#"{"branch":"main"}"#),
+                ("Input", r#"branch: "main""#),
                 (
-                    "Does nothing without",
+                    "Needs",
                     "“Secret 6”, which is suspended. Press Use again for it too",
                 ),
             ]),
@@ -175,10 +173,10 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
             feed,
             facts(&[
                 ("What", "The feed “How many”"),
-                ("When", "At once, and then every 15 minutes"),
+                ("When", "Right away, and then every 15 minutes"),
                 ("Starts", "api#fetch of r:local.http"),
                 ("Version in use", "r:local.http:2.0.4"),
-                ("With", fetched),
+                ("Input", fetched),
             ]),
         ),
     ] {
@@ -187,9 +185,8 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
         // Its members stand in the order they were written in.
         if id == feed {
             let (label, shape) = says.pop().unwrap();
-            assert_eq!(label, "Holds to");
-            let shape: Value = serde_json::from_str(&shape).unwrap();
-            assert_eq!(shape, is["feed"]["shape"]);
+            assert_eq!(label, "Expected result");
+            assert_eq!(shape, "n: a whole number");
         }
         assert_eq!(says, expected);
         assert!(!acts(&home, id).await);
@@ -220,7 +217,7 @@ async fn what_writes_under_today_is_used_again_by_a_card_that_says_so() {
         let says = said(&home, &browser, card).await;
         let there = facts(&[
             ("Writes in the thread", "Today"),
-            ("What it writes there", writes),
+            ("What it writes", writes),
         ]);
         assert_eq!(says[2..4], there, "{says:?}");
     }
@@ -295,19 +292,13 @@ async fn what_takes_long_to_say_is_used_again_too() {
         let mut args = note(daily());
         args["starts"]["thread"]["note"] = json!(text);
         args["title"] = json!("題".repeat(120));
-        (
-            args,
-            "What it writes there",
-            "Not shown of what it writes",
-            text,
-        )
+        (args, "What it writes", "Rest of what it writes", text)
     };
     let given = |text: String| {
         let mut args = fetches(daily());
-        let input = json!({ "url": text });
-        args["starts"]["reagent"]["input"] = input.clone();
-        let label = "Not shown of what it is given";
-        (args, "With", label, input.to_string())
+        let said = format!("url: \"{text}\"");
+        args["starts"]["reagent"]["input"] = json!({ "url": text });
+        (args, "Input", "Rest of the input", said)
     };
     for ((args, label, more, whole), pieces, is_whole) in [
         (noted("a".repeat(512)), 1, true),
@@ -328,7 +319,7 @@ async fn what_takes_long_to_say_is_used_again_too() {
         assert!(whole.starts_with(&shown));
         let left = whole.chars().count() - shown.chars().count();
         assert_eq!(left == 0, is_whole);
-        let rest = (left > 0).then(|| format!("{left} more characters"));
+        let rest = (left > 0).then(|| format!("{left} more characters, not shown here"));
         assert_eq!(of_label(&says, more), Vec::from_iter(rest.as_deref()));
         signs(&home.sanctum, &browser, card).await;
         uses_again(&home, &browser, id, Some(card)).await.unwrap();
@@ -348,7 +339,8 @@ async fn a_webhook_is_used_again_with_whatever_it_was_made_with() {
     sanctum::testing::suspend_all(&home.sanctum, home.me, "restore").await;
     let card = asked(&home, &browser, webhook).await;
     let says = said(&home, &browser, card).await;
-    assert_eq!(of_label(&says, "With").concat(), input.to_string());
+    let whole = format!("branch: \"{one}\", note: \"{other}\"");
+    assert_eq!(of_label(&says, "Input").concat(), whole);
     signs(&home.sanctum, &browser, card).await;
     let again = uses_again(&home, &browser, webhook, Some(card)).await;
     again.unwrap();
@@ -367,7 +359,7 @@ async fn another_shape_of_a_feed_is_said_on_another_card() {
     sanctum::testing::suspend_all(&home.sanctum, home.me, "restore").await;
     let first = asked(&home, &browser, feed).await;
     let before = said(&home, &browser, first).await;
-    assert!(of_label(&before, "Holds to")[0].contains(r#""string""#));
+    assert!(of_label(&before, "Expected result")[0].starts_with("text of up to "));
     signs(&home.sanctum, &browser, first).await;
     let named = json!({ "name": "many" });
     let is: Value = asks!(home, &browser, FeedInspect, named, FeedHandlers::inspect).unwrap();
@@ -379,7 +371,7 @@ async fn another_shape_of_a_feed_is_said_on_another_card() {
     let second = again.unwrap_err().card().unwrap();
     assert_ne!(second, first);
     let after = said(&home, &browser, second).await;
-    assert!(of_label(&after, "Holds to")[0].contains(r#""integer""#));
+    assert!(of_label(&after, "Expected result")[0] == "a whole number");
 }
 
 /// Nobody signs for what could not go on: its reagent is not in use, also where

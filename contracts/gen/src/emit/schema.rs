@@ -92,7 +92,7 @@ fn schema(family: &Family, kind: &Type, for_test: bool) -> Value {
             }
             result
         }
-        Type::Enum(words) => json!({ "type": "string", "enum": words }),
+        Type::Enum { values, .. } => json!({ "type": "string", "enum": values }),
         Type::Integer { min, max, .. } => {
             json!({ "type": "integer", "minimum": min, "maximum": max })
         }

@@ -27,12 +27,12 @@ const FOR_ALL: usize = 32;
 const TOO_MANY: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("too_many_pieces"),
-    "Too many pieces are being read at once. Ask again once one has come.",
+    "Too many pieces are being read at once. Try again once one has arrived.",
 );
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("asset_piece_unknown"),
-    "A piece begins at a multiple of 131,072 below the asset's size.",
+    "A piece starts at a multiple of 131,072 within the file.",
 );
 
 /// Whoever is being given a piece now.

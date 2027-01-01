@@ -14,6 +14,7 @@ use std::future::Future;
 
 use arca::{Blobs, ScopedRead, WriteTx};
 use prima::digest::Digest;
+use prima::words::counted;
 use prima::{CardId, Class, Operation, Refusal};
 use sanctum::asking::{About, Doing, Leave};
 use sanctum::cards::{Fact, StorageAction};
@@ -35,10 +36,7 @@ pub(crate) enum Came<T> {
 }
 
 fn bytes(size: u64) -> String {
-    match size {
-        1 => "1 byte".to_owned(),
-        size => format!("{size} bytes"),
-    }
+    counted(size, "byte")
 }
 
 /// What is at a place, as it is read for a card alone: to be shown beside what comes
@@ -134,7 +132,7 @@ impl Brings {
             Read::Changes => There::Changes,
         };
         let now = match was.file {
-            Read::Nothing => Some(Fact::said("There now", "Nothing")),
+            Read::Nothing => Some(Fact::said("There now", "No file")),
             _ => was.size.map(|size| Fact::said("Replaces", bytes(size))),
         };
         let size = Fact::said("Size", bytes(given.len() as u64));
@@ -167,7 +165,7 @@ impl Brings {
 fn is(given: &[u8]) -> String {
     pictures::read(given).map_or_else(
         || "not text".to_owned(),
-        |it| format!("a picture of {} by {}", it.width, it.height),
+        |it| format!("a picture of {} by {} pixels", it.width, it.height),
     )
 }
 
@@ -213,7 +211,7 @@ impl Writing {
         // has seen there is its own to hold to.
         let (held_to, now) = match there.revision {
             _ if *is_behind => ("behind".to_owned(), None),
-            0 => ("0".to_owned(), Some(Fact::said("There now", "Nothing"))),
+            0 => ("0".to_owned(), Some(Fact::said("There now", "No file"))),
             revision => {
                 let replaces = Fact::said("Replaces", bytes(there.size));
                 (revision.to_string(), Some(replaces))

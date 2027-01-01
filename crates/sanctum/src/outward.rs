@@ -16,13 +16,13 @@ use crate::custody::{self, ANSWER_TOO_LARGE, ANSWER_UNMASKABLE, Attached};
 pub const ELSEWHERE: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("outward_address_refused"),
-    "The server is at an address CYFR does not send to.",
+    "CYFR doesn't send anything to the server's address.",
 );
 /// Its answer began and did not end.
 pub const CUT: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("outward_answer_cut"),
-    "The server's answer broke off.",
+    "The server's response was cut off.",
 );
 
 /// What kept an answer from whoever asked for one, by whichever way the

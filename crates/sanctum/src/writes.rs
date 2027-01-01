@@ -94,7 +94,7 @@ impl fmt::Debug for Writes {
 
 impl Writes {
     /// `bytes` in the place of what is `there`. `other` says what they are
-    /// where they are no text, as "a picture of 640 by 480".
+    /// where they are no text, as "a picture of 640 by 480 pixels".
     pub fn all(bytes: &[u8], there: There<'_>, other: &str) -> Self {
         let old = match there {
             There::Bytes(old) => Text::of(old),
@@ -102,12 +102,12 @@ impl Writes {
         };
         let why = match there {
             There::Nothing => None,
-            There::Bytes(_) => old.is_none().then_some("is not text"),
-            There::TooLarge => Some("is too large to be compared"),
-            There::Unread => Some("could not be read"),
+            There::Bytes(_) => old.is_none().then_some("isn't text"),
+            There::TooLarge => Some("is too large to compare"),
+            There::Unread => Some("couldn't be read"),
             There::Changes => Some("keeps changing"),
         };
-        let why = why.map(|why| format!("The file there now {why}, so it is not shown."));
+        let why = why.map(|why| format!("The file that is there now {why}, so it isn't shown."));
         let mut card = OnCard::default();
         let Some(new) = Text::of(bytes) else {
             card.is_no_text("What is written", other);
@@ -117,9 +117,9 @@ impl Writes {
             // How much goes is said of what somebody could have read there.
             match old.map_or(0, |old| old.chars()) {
                 0 => {}
-                1 => card.says("It replaces a text of 1 character, which is not shown either."),
+                1 => card.says("It replaces a text of 1 character, which isn't shown either."),
                 many => card.says(format!(
-                    "It replaces a text of {} characters, which is not shown either.",
+                    "It replaces a text of {} characters, which isn't shown either.",
                     grouped(many)
                 )),
             }
@@ -134,7 +134,7 @@ impl Writes {
                 }
             }
             Some(old) => {
-                card.says("The new text is too large to be compared with the file there now.");
+                card.says("The new text is too large to compare with the file that is there now.");
                 card.adds(&new);
                 card.missing_old = old.chars();
             }
@@ -444,7 +444,7 @@ impl OnCard {
 
     /// What is brought is no text, and is said by what it is.
     fn is_no_text(&mut self, what: &str, other: &str) {
-        self.says(format!("{what} is {other}. It is not shown here."));
+        self.says(format!("{what} is {other}. It isn't shown here."));
     }
 
     /// What is said of `new` beside the parts, as far as they do not say it. `old` is
@@ -452,10 +452,7 @@ impl OnCard {
     fn said(&mut self, new: &Text<'_>, old: Option<&Text<'_>>) {
         let old = old.filter(|old| !old.is_empty());
         if new.is_empty() {
-            self.says(match old {
-                Some(_) => "The file is emptied.",
-                None => "The file is empty.",
-            });
+            self.says("The file will be empty.");
         }
         let (of_new, of_old) = match old {
             Some(_) => (" of the new text", " of the old text"),
@@ -463,7 +460,7 @@ impl OnCard {
         };
         for (many, of) in [(self.missing_new, of_new), (self.missing_old, of_old)] {
             if many > 0 {
-                self.says(format!("{} not shown here.", characters(many, of)));
+                self.says(format!("{} shown here.", characters(many, of)));
             }
         }
         if self.is_spaced {
@@ -676,8 +673,8 @@ fn cut(line: &str, room: usize) -> &str {
 /// So many characters more, `of` something, that are not there.
 fn characters(many: usize, of: &str) -> String {
     match many {
-        1 => format!("1 more character{of} is"),
-        many => format!("{} more characters{of} are", grouped(many)),
+        1 => format!("1 more character{of} isn't"),
+        many => format!("{} more characters{of} aren't", grouped(many)),
     }
 }
 

@@ -66,7 +66,7 @@ fn a_new_file_is_shown_as_it_is() {
     let (shown, beside) = alone("# Notes\n\n  indented\tby a tab \nlast\n");
     assert_eq!(shown, ["+# Notes", "+", "+  indented\tby a tab ", "+last"]);
     assert_eq!(beside, "");
-    assert_eq!(alone(""), (vec![], "The file is empty.".to_owned()));
+    assert_eq!(alone(""), (vec![], "The file will be empty.".to_owned()));
     // Whether its last line is ended is seen in none of it, and is said.
     let (shown, beside) = alone("# Notes\n\n  indented\tby a tab \nlast");
     assert_eq!((shown.len(), &*beside), (4, OPEN));
@@ -100,7 +100,7 @@ fn of_a_file_that_is_there_what_changes_is_shown() {
     let (shown, beside) = over("one\n", "");
     assert_eq!(
         (shown, &*beside),
-        (vec!["-one".to_owned()], "The file is emptied.")
+        (vec!["-one".to_owned()], "The file will be empty.")
     );
 }
 
@@ -117,7 +117,7 @@ fn of_what_is_added_nothing_before_it_is_shown() {
     let all = vec!["+6".to_owned(), "+7".to_owned()];
     assert_eq!(added(b"6\n7\n"), (all.clone(), says.to_owned()));
     assert_eq!(added(b"6\n7"), (all, format!("{says} {OPEN}")));
-    let other = "What is added is not text. It is not shown here.";
+    let other = "What is added is not text. It isn't shown here.";
     assert_eq!(added(b"\0"), (vec![], format!("{says} {other}")));
     // It says nothing of whether there is anything in the file.
     let nothing = "Nothing is added to the file.";
@@ -180,12 +180,12 @@ fn what_nobody_would_see_is_said_and_stands_as_its_code() {
 #[test]
 fn what_is_no_text_is_said_and_not_shown() {
     let over = |bytes: &[u8], there| {
-        let writes = Writes::all(bytes, there, "a picture of 3 by 4");
+        let writes = Writes::all(bytes, there, "a picture of 3 by 4 pixels");
         holds(&writes);
         read(&writes)
     };
     for bytes in [&b"\xff\xd8\xff"[..], b"a\0b"] {
-        let says = "What is written is a picture of 3 by 4. It is not shown here.";
+        let says = "What is written is a picture of 3 by 4 pixels. It isn't shown here.";
         for there in [There::Nothing, There::Bytes(b"")] {
             assert_eq!(over(bytes, there), (vec![], says.to_owned()));
         }
@@ -194,7 +194,7 @@ fn what_is_no_text_is_said_and_not_shown() {
             (&b"a t\xc3\xa9xt\r\n"[..], "7 characters"),
             (b"a", "1 character"),
         ] {
-            let goes = format!("{says} It replaces a text of {goes}, which is not shown either.");
+            let goes = format!("{says} It replaces a text of {goes}, which isn't shown either.");
             assert_eq!(over(bytes, There::Bytes(was)), (vec![], goes));
         }
     }
@@ -205,18 +205,18 @@ fn what_is_no_text_is_said_and_not_shown() {
 #[test]
 fn why_nothing_is_compared_is_said_of_what_it_is_so_of() {
     for (there, why) in [
-        (There::Bytes(b"\0"), "is not text"),
-        (There::TooLarge, "is too large to be compared"),
-        (There::Unread, "could not be read"),
+        (There::Bytes(b"\0"), "isn't text"),
+        (There::TooLarge, "is too large to compare"),
+        (There::Unread, "couldn't be read"),
         (There::Changes, "keeps changing"),
     ] {
-        let why = format!("The file there now {why}, so it is not shown.");
+        let why = format!("The file that is there now {why}, so it isn't shown.");
         for (bytes, shown, says) in [
             (&b"new\n"[..], vec!["+new".to_owned()], why.clone()),
             (
                 b"\0",
                 vec![],
-                format!("What is written is not text. It is not shown here. {why}"),
+                format!("What is written is not text. It isn't shown here. {why}"),
             ),
         ] {
             let writes = Writes::all(bytes, there, OTHER);
@@ -228,9 +228,9 @@ fn why_nothing_is_compared_is_said_of_what_it_is_so_of() {
     let (shown, beside) = over("short\n", &new);
     assert!(shown == [format!("+{}", "n".repeat(ONE))]);
     let says = format!(
-        "The new text is too large to be compared with the file there now. \
-         {} more characters of the new text are not shown here. \
-         6 more characters of the old text are not shown here. \
+        "The new text is too large to compare with the file that is there now. \
+         {} more characters of the new text aren't shown here. \
+         6 more characters of the old text aren't shown here. \
          The line break at its end is removed.",
         grouped(MAX_COMPARED + 1 - ONE)
     );
@@ -243,13 +243,10 @@ fn what_there_is_no_room_for_is_counted() {
     let long = "é".repeat(ONE / 2 + 7);
     let (shown, beside) = alone(&long);
     assert_eq!(shown[0].chars().count(), ONE / 2 + 1);
-    let says = format!("7 more characters are not shown here. {OPEN}");
+    let says = format!("7 more characters aren't shown here. {OPEN}");
     assert_eq!(beside, says);
     let (_, beside) = alone(&"a".repeat(ONE + 1));
-    assert_eq!(
-        beside,
-        format!("1 more character is not shown here. {OPEN}")
-    );
+    assert_eq!(beside, format!("1 more character isn't shown here. {OPEN}"));
 
     // What is there and what is counted are together all of it, whether its last
     // line is ended or not.
@@ -273,8 +270,8 @@ fn what_there_is_no_room_for_is_counted() {
             let ends = usize::from(is_whole && there < all);
             let says = match all - there - ends {
                 0 => String::new(),
-                1 => "1 more character is not shown here.".to_owned(),
-                more => format!("{} more characters are not shown here.", grouped(more)),
+                1 => "1 more character isn't shown here.".to_owned(),
+                more => format!("{} more characters aren't shown here.", grouped(more)),
             };
             let open = if text.ends_with('\n') { "" } else { OPEN };
             assert_eq!(beside, format!("{says} {open}").trim());
@@ -293,7 +290,7 @@ fn what_there_is_no_room_for_is_counted() {
                 .iter()
                 .all(|it| it.starts_with("-old "))
     );
-    assert!(beside.ends_with(" more characters of the old text are not shown here."));
+    assert!(beside.ends_with(" more characters of the old text aren't shown here."));
     assert!(!beside.contains("new text"));
     // So many changes that stand apart are more parts than a card has: they are one.
     let spaced = |what: &str| -> String {
@@ -315,7 +312,7 @@ fn what_there_is_no_room_for_is_counted() {
         assert!(shown.iter().any(|line| line.starts_with("+new ")));
         assert!(!shown.iter().any(|line| line.starts_with('-')));
         let [of_new, of_old] = [" of the new text", " of the old text"]
-            .map(|of| format!(" more characters{of} are not shown here."));
+            .map(|of| format!(" more characters{of} aren't shown here."));
         assert!(
             beside.contains(&of_new) && beside.contains(&of_old),
             "{beside}"
@@ -380,7 +377,7 @@ fn a_line_is_cut_between_what_is_spelled_out() {
         let (shown, beside) = alone(&text);
         assert!(shown == [format!("+{ahead}{}", "\\u{200b}".repeat(whole))]);
         let says = format!(
-            "{} more characters are not shown here. \
+            "{} more characters aren't shown here. \
              {} characters here are invisible. Their codes are shown instead.",
             grouped(many - whole),
             grouped(whole)
@@ -505,7 +502,7 @@ fn no_order_of_long_lines_hides_what_changes() {
                 .filter_map(|line| line.chars().next())
                 .collect();
             assert_eq!(signs.contains(['+', '-']), old != new, "{signs}");
-            let is_short = beside.contains("not shown here");
+            let is_short = beside.contains("n't shown here");
             assert!(!is_short || !signs.contains(' '), "{signs} {beside}");
             // Where some of the new is missing, none of the old took its place.
             let is_new_short = beside.contains("of the new text");

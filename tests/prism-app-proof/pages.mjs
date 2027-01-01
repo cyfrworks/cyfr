@@ -26,7 +26,7 @@ export const SAYS = {
   /** What that one's line of the menu says after its name. */
   isNew: " · New",
   signIn: "Sign in to CYFR",
-  browser: "Go on in your browser",
+  browser: "Continue in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
   signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
   first: "Add a CYFR",
@@ -36,9 +36,9 @@ export const SAYS = {
   all: "Your CYFRs",
   /** What is at the head of the strip, by which its person goes to another. */
   named: (host) => `${host}, your CYFRs`,
-  live: (host) => `Live · ${host}`,
+  live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
-  keyless: "Add a model key so your Aqua can reply",
+  keyless: "Add an API key so your Aqua can reply",
   carries: (name) => `Take ${name} off`,
   sent: (name) => `${name},`,
   // Cards, by what they ask, and what is said of one that was signed.
@@ -47,7 +47,7 @@ export const SAYS = {
   request: "Send a request",
   store: "Store this credential",
   stored: "Stored",
-  notDone: "That was not done",
+  notDone: "That wasn’t done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
   // Notices of what CYFR asks or says itself, which say no more than this.
@@ -55,7 +55,7 @@ export const SAYS = {
   signedInAgain: "You’re signed in.",
   // An update.
   update: "Update to CYFR ",
-  notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
+  notTaken: "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.",
   install: "Install CYFR ",
   updated: (version) => `CYFR is now ${version}`,
 };
@@ -141,7 +141,7 @@ export function pages(desk) {
 
     /** Begins the thread `title`, and is in it. */
     async begins(title) {
-      await desk.presses("summary", "Begin a thread");
+      await desk.presses("summary", "New thread");
       await desk.types("entry", "Title", title);
       await presses("New thread");
       await app.isIn(title);
@@ -155,9 +155,9 @@ export function pages(desk) {
     },
 
     looksAtSettings: () => presses("Settings"),
-    /** Fills in the form for the credential `name`, and sends it. What leads there is called `by`. */
-    async asksToStore(name, secret, by = "Add a credential") {
-      await presses(by);
+    /** Fills in the form for the credential `name`, and sends it. */
+    async asksToStore(name, secret) {
+      await presses("Add a credential");
       await desk.types("entry", "Name", name);
       await desk.types("password text", "Secret", secret);
       await desk.types("entry", "Hosts it may be sent to", "api.openai.com");

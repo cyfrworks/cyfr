@@ -27,7 +27,7 @@ const LISTED: usize = 5_000;
 const TOO_FULL: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("folder_too_full"),
-    "This folder has too much in it to be listed.",
+    "This folder has too much in it to list.",
 );
 
 /// The files of whoever's run asks, as this home keeps them.

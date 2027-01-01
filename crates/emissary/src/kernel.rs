@@ -56,13 +56,13 @@ pub(crate) const MAX_CREDIT: u32 = 1_024;
 pub(crate) const BUSY: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("too_many_at_once"),
-    "This is asked for more often than it can be done. Try again in a moment.",
+    "Too many requests at once. Try again in a moment.",
 )
 .at(Stage::Surface);
 pub(crate) const NOT_OFFERED: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("not_offered_here"),
-    "There is no such operation here.",
+    "This CYFR can't do that.",
 )
 .at(Stage::Known);
 

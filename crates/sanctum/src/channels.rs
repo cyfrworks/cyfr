@@ -56,53 +56,53 @@ const MAX_TRIES: u32 = 5;
 const NOT_PAIRED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("not_paired"),
-    "This chat is not paired with anyone here.",
+    "This chat isn't connected to anyone on this CYFR.",
 );
 const NO_CHAT: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("channel_not_found"),
-    "There is no such chat of yours.",
+    "You have no such chat.",
 );
 const CHAT_ENDED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("channel_ended"),
-    "This chat is not paired any more.",
+    "This chat is no longer connected.",
 );
 const NO_BOT: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("bot_not_found"),
-    "There is no such bot in your vault.",
+    "You have no such bot token under Settings → Credentials.",
 );
 const NO_OPENER: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("opener_not_found"),
-    "There is no such token to connect with in your vault.",
+    "You have no such token to connect with under Settings → Credentials.",
 );
 const NOT_CARRIED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("chat_app_not_carried"),
-    "This CYFR has no bridge to that chat app.",
+    "This CYFR can't connect to that chat app.",
 );
 /// What a chat app does not need is refused as what it lacks is: its person
 /// would think that it is in use.
 const OTHER_CREDENTIALS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("channel_credentials_mismatch"),
-    "Slack is paired with a token to connect with, WhatsApp with a signing secret, and no \
-     other chat app with either.",
+    "Slack also needs a token to connect with, and WhatsApp a signing secret. Other chat apps \
+     need neither.",
 );
 /// Said to whoever asks whether an address is a chat's, whatever is wrong.
 const NOT_ASKED_SO: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("delivery_refused"),
-    "Nothing here takes this delivery.",
+    "Nothing here accepts this delivery.",
 );
 /// Said of what a paired chat wrote, delivered to the address of one that
 /// still waits for its code: it is taken once that has sent it.
 const ONLY_A_CODE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("channel_unpaired"),
-    "This chat waits for its code.",
+    "This chat is waiting for its code.",
 );
 
 /// A verified message to a bot: where it was written and by whom, in the
@@ -160,7 +160,7 @@ const MAX_TOKENS: usize = 64;
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("too_many_channels"),
-    "You have as many chat apps as you can connect so. End one first.",
+    "You have connected as many chat apps this way as you can. Disconnect one first.",
 );
 
 /// A channel a bridge should be carrying.
@@ -261,8 +261,8 @@ fn goes_elsewhere(platform: Platform, need: &Need, held: &Destination) -> Refusa
         .first()
         .map_or_else(|| "any path".to_owned(), |path| format!("the path {path}"));
     let message = format!(
-        "{} needs the {token} sent as {} by {} to {} at {below}, and this credential may not go so. \
-         Where a credential may go is never widened: replace the token, with that allowed.",
+        "{} needs the {token} sent as {} by {} to {} at {below}, and this credential isn't \
+         allowed to. That can't be widened afterwards: replace the token, and allow it then.",
         platform.name(),
         need.placement,
         methods.join(" and "),

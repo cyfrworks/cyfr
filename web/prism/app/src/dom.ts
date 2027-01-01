@@ -16,7 +16,7 @@ const NEVER = /^(?:on|href$|src|action$|formaction$|style$|data$|xlink:)/i;
 export function el<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, attributes: Record<string, string | undefined> = {}, ...children: Child[]): HTMLElementTagNameMap[Tag] {
   const made = document.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) {
-    if (NEVER.test(name)) throw new TypeError(`${name} is not set here`);
+    if (NEVER.test(name)) throw new TypeError(`${name} isn’t set here`);
     if (value !== undefined) made.setAttribute(name, value);
   }
   made.append(...children.filter((child) => child !== undefined && child !== false));
@@ -148,10 +148,10 @@ export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unkno
     made.classList.remove("sure");
   };
   // A scroll is told of after it was, so one that ended before the press is told of after it.
-  const scrolled = () => {
+  const scrolled = onceScrolled(() => {
     const { left, top } = made.getBoundingClientRect();
     if (left !== first?.at.left || top !== first.at.top) settle();
-  };
+  });
   const begins = () => {
     settle();
     const id = `asks-${++notes}`;
@@ -248,6 +248,13 @@ export function shut(folded: HTMLDetailsElement): void {
   folded.open = false;
   focuses(folded.children[0] as HTMLElement);
 }
+
+/**
+ * What hears that something was scrolled, and has `looks` measure where it is by then: in the frame that is drawn of it, and never as the scroll is told.
+ * WebKit holds the line of whoever reads further up as something above them gets another height, and ends that for good in whatever is measured while its
+ * scroll is told and something in it waits to be laid out.
+ */
+export const onceScrolled = (looks: () => void) => (): void => void requestAnimationFrame(() => looks());
 
 /** A fold whose panel floats over what is beside it: Escape closes it, and so does the focus going on to something else. */
 export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {

@@ -271,7 +271,7 @@ operations:
     comes_to: { pulled: done, asked: asked }
     words:
       title: Get this
-      sentence: It is stored and does not run until you choose it.
+      sentence: It is stored. It isn't used until you choose it.
       labels: { entry: Entry, registry: Registry }
 
   # What would be public and where is asked of `entry.inspect` (`release`),
@@ -363,7 +363,7 @@ operations:
     comes_to: { published: done, asked: asked }
     words:
       title: Publish this
-      sentence: Anyone can get it from the registry, and what they got cannot be taken back.
+      sentence: Anyone can get it from the registry, and copies they got can't be taken back.
       labels: { entry: Entry, registry: Registry, digest: Digest }
       whether: { signed: { of: signature, label: Signed } }
 
@@ -413,7 +413,7 @@ operations:
     comes_to: { activated: done, asked: asked }
     words:
       title: Use this version
-      sentence: What you always allowed it goes on with another version from the same maker. Where that version asks for something else, it asks you.
+      sentence: What you always allowed it still counts for another version from the same maker. If that version needs anything else, it asks you.
       labels: { entry: Entry, changes: Changed defaults }
 
   # None of its versions is active from then on, and no release makes one so
@@ -457,7 +457,7 @@ operations:
     comes_to: { deactivated: done, asked: asked }
     words:
       title: Switch this off
-      sentence: It is not used until you choose a version again, unless something names one of its versions exactly. What you always allowed it is forgotten. Every version stays.
+      sentence: It isn't used until you choose a version again, except where something names an exact version. What you always allowed it is cleared. Every version stays.
       labels: { entry: Entry }
 
   entry.remove:
@@ -497,7 +497,7 @@ operations:
     comes_to: { removed: done, asked: asked }
     words:
       title: Remove this
-      sentence: Its versions, its source and what it kept are gone for good.
+      sentence: Its versions, its source and everything it kept are deleted for good.
       labels: { entry: Entry }
 
   # A version of one's own under another name, and for a tincture or a scroll
@@ -541,8 +541,8 @@ operations:
           card: { $ref: "#/$defs/CardId" }
     comes_to: { forked: done, asked: asked }
     words:
-      title: Make your own
-      labels: { entry: From, into: Yours }
+      title: Make your own copy
+      labels: { entry: From, into: Your copy }
 
 $defs:
   CardId:

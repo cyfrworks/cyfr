@@ -53,8 +53,8 @@ export function person(page, kernel) {
   /** Asks to pair the chat app `app` with their bot `bot`, and with what it needs beside, each by its name. */
   async function asksToPair(app, bot, ...beside) {
     await threadView();
-    await page.call(APP, click, "button", "Pair a chat");
-    await page.waitFor(kernel, "the pairing form", says, FORM, "Pair a chat");
+    await page.call(APP, click, "button", "Connect a chat");
+    await page.waitFor(kernel, "the pairing form", says, FORM, "Connect a chat");
     await page.call(kernel, pick, app, bot, ...beside);
     await page.call(kernel, send, GUARD_MS);
   }
@@ -62,7 +62,7 @@ export function person(page, kernel) {
   /** The same, signed for. Answers what they are shown once: the code and, for an app that posts what is written to it, the address and the word to give it. */
   async function pair(app, bot, ...beside) {
     await asksToPair(app, bot, ...beside);
-    await answer("Pair a chat", "Sign");
+    await answer("Connect a chat", "Sign");
     await sign();
     await page.waitFor(kernel, "the pairing code", says, FORM, "Send this code to your bot");
     const shown = await page.call(kernel, () => ["p", "dd", "dd:last-of-type"].map((where) => document.querySelector(`dialog.form ${where}`)?.textContent));

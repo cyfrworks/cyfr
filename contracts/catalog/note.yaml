@@ -6,7 +6,7 @@ owner: aqua
 
 operations:
   note.add:
-    summary: Keep a note, for you and your Aqua to come back to.
+    summary: Add a note, for you and your Aqua to come back to.
     effect: write
     planes: [external, turn]
     turn_card: none
@@ -31,7 +31,7 @@ operations:
           note: { $ref: "#/$defs/NoteName" }
     comes_to: { added: done }
     words:
-      title: Keep a note
+      title: Add a note
       labels: { body: Note }
 
   note.list:
@@ -68,7 +68,7 @@ operations:
       labels: { before: Before }
 
   note.remove:
-    summary: Throw a note away.
+    summary: Delete a note.
     effect: destructive
     planes: [external]
     caller: person
@@ -90,8 +90,8 @@ operations:
       absent: { type: object, additionalProperties: false, properties: {} }
     comes_to: { removed: done, absent: nothing }
     words:
-      title: Throw this note away
-      sentence: It is gone for good.
+      title: Delete note
+      sentence: It is deleted for good.
       labels: { note: Note }
 
 $defs:

@@ -55,37 +55,37 @@ pub(crate) const NO_ROUTE: Refusal =
 const IN_A_FRAME: Refusal = surface(
     Class::Forbidden,
     "not_in_a_frame",
-    "This does not open inside another page.",
+    "This can't be opened inside another page.",
 );
 pub(crate) const NOT_JSON: Refusal = surface(
     Class::InvalidArgument,
     "body_unreadable",
-    "The body does not read.",
+    "That request couldn't be read.",
 );
 const KEY_UNREADABLE: Refusal = surface(
     Class::InvalidArgument,
     "idempotency_key_unreadable",
-    "The idempotency key is not one.",
+    "The request's ID isn't valid.",
 );
 const TOO_LARGE: Refusal = surface(
     Class::InvalidArgument,
     "body_too_large",
-    "That is more than one request holds.",
+    "That request is too large.",
 );
 const TOO_SLOW: Refusal = surface(
     Class::Timeout,
     "body_too_slow",
-    "The body took too long to come.",
+    "That request took too long to arrive.",
 );
 const NOT_TEXT: Refusal = surface(
     Class::InvalidArgument,
     "body_not_text",
-    "The body is no text.",
+    "That request isn't text.",
 );
 const CLOSING: Refusal = surface(
     Class::Unavailable,
     "home_closing",
-    "This CYFR takes nothing new just now.",
+    "This CYFR is shutting down. Try again once it is back.",
 );
 
 pub(crate) const fn surface(class: Class, reason: &'static str, message: &'static str) -> Refusal {

@@ -53,44 +53,44 @@ pub const OFFER_CHANGED: Head = Head::new("opus.offer.changed");
 pub(crate) const PATH_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("file_path_invalid"),
-    "A file is named by its path under data/, and a folder by one that ends in a slash.",
+    "Name a file by its path under data/. A folder's path ends with a slash.",
 );
 pub(crate) const KEEPS_CHANGING: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_keeps_changing"),
-    "This file is being written over and over. Try again in a moment.",
+    "This file keeps changing. Try again in a moment.",
 );
 const NO_REVISION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("folder_has_no_revision"),
-    "Only a file is deleted by what was seen of it.",
+    "The revision that was seen only goes with a file.",
 );
 
 const NO_WHOLE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("file_is_no_folder"),
-    "Only a folder is deleted by what was seen of all of it.",
+    "The fingerprint of everything in it only goes with a folder.",
 );
 const WHOLE_IS_A_PERSONS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("whole_is_a_persons"),
-    "All of a folder at once is a person's own to look at and to delete by.",
+    "Only a person can look at or delete a whole folder at once.",
 );
 const FOLDER_CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("folder_changed"),
-    "What is in this folder changed since. Look at it again.",
+    "This folder has changed since. Look at it again.",
 );
 
 const PICTURE_TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("picture_too_large"),
-    "A picture that is looked at has at most 128 KB, and at most 2,048 pixels an edge.",
+    "A picture to look at can have at most 128 KB, and at most 2,048 pixels on each side.",
 );
 const NO_PICTURE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("not_a_picture"),
-    "Only a PNG, a JPEG or a WebP is looked at.",
+    "Only PNG, JPEG and WebP pictures can be looked at.",
 );
 
 /// How often something that changes while it is looked at is looked at.

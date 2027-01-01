@@ -97,7 +97,7 @@ test("a texture is laid by any of a mesh's first four sets of places, and by ano
   for (const [more, set] of [[{}, 0], [{ texCoord: 1 }, 1], [{ texCoord: 2 }, 2], [{ texCoord: 3 }, 3], [{ texCoord: 4 }], [{ texCoord: 5 }], [{ texCoord: 5, ...moved(2) }, 2], [moved(3), 3], [moved(4)]] as [object, number?][]) {
     const { file, model } = await laid(more);
     const what = JSON.stringify(more);
-    assert.deepEqual([textures(model).map(({ channel }) => channel), model.missing], [set === undefined ? [] : [set], set === undefined ? ["A picture of it is laid in a way that is not drawn here."] : []], what);
+    assert.deepEqual([textures(model).map(({ channel }) => channel), model.missing], [set === undefined ? [] : [set], set === undefined ? ["One of its pictures is laid out in a way that isn’t drawn here."] : []], what);
     assert.equal(file.pictures[0]?.uploads, 1);
     // Each set it can be laid by is sent with the mesh, as its file has it.
     const [mesh] = model.instance().root.getObjectsByProperty("isMesh", true) as Mesh[];
@@ -124,7 +124,7 @@ test("pictures past what a model may take are refused by what they take in all, 
   assert.ok("ok" in inspectGlb(bytes, { ...DESK, asset_texture_bytes: 2 * block + pixels }, 16, EDGE));
   assert.equal((await made(bytes)).model.texture_bytes, 2 * block + pixels);
   const { model } = await made(bytes, (media) => media !== "ktx2");
-  assert.deepEqual([model.texture_bytes, model.missing], [pixels, ["A compressed texture of it could not be read."]]);
+  assert.deepEqual([model.texture_bytes, model.missing], [pixels, ["One of its compressed textures couldn’t be read."]]);
 });
 
 test("a texture is read by the filter its file names, each of glTF's own, and by the smoothest where it names none", async () => {
@@ -159,7 +159,7 @@ async function scene(nodes: NodeView[], flag = textureOf({ ...plain }), laid = n
     built.scene.traverse((object) => {
       if (object instanceof Mesh && object.userData.owner?.node === node) found ??= object.material as MeshStandardMaterial;
     });
-    return found ?? assert.fail(`${node} is not drawn`);
+    return found ?? assert.fail(`${node} isn’t drawn`);
   };
   return { built, flag, laid, of };
 }

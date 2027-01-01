@@ -28,12 +28,12 @@ const OFFERS: usize = 16;
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("piece_invalid"),
-    "Nothing is read from there. Read on from what the piece before named.",
+    "You can't read from there. Continue from the point the last piece gave.",
 );
 const NOT_BASE64: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("content_invalid"),
-    "The file's content is not base64.",
+    "The file's content isn't valid base64.",
 );
 
 /// The piece of `bytes` that begins at `from`, and where the next one does.

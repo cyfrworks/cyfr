@@ -7,8 +7,9 @@
 # scripts/ci/candidate-image.sh, which sets the image that digest pulls out for
 # its scan, its start and its proofs; scripts/ci/merge-image.sh, which merges
 # exactly the digests a run pushed, by digest alone, and prints the manifest;
-# and scripts/ci/tag-image.sh, which names it last, and moves :latest forward
-# to it only for a release that is not a pre-release. The hosting machine's image
+# scripts/ci/tag-image.sh, which gives one a name; and how
+# scripts/release/publish.py asks whether anybody can pull it, all of it. Which
+# name is given when is tests/ci-release-cut-test.py's. The hosting machine's image
 # beside them: a Dockerfile whose base is the image of the same architecture
 # that a run pushed, by its digest, and which copies from a named build
 # context, pushed by digest to a repository of its own and merged there, each
@@ -400,47 +401,63 @@ else
   fail "$label" "exit $code" "stdout: $(cat "$scratch/out")" "stderr: $(tr '\n' ' ' < "$scratch/err")"
 fi
 
-# --- the names are given last ---
+# --- the names ---
 
-# What is published is what $scratch/published has, a page as GitHub gives it, by
-# a gh that answers scripts/ci/published-releases.sh alone.
-mkdir -p "$scratch/gh"
-cat > "$scratch/gh/gh" <<'GH'
-#!/usr/bin/env bash
-[ "$1 $2 $3 $4" = "api --paginate repos/cyfrworks/cyfr/releases?per_page=100 --jq" ] && exec jq -r "$5" "$PUBLISHED"
-echo "gh: stand-in does not answer $*" >&2
-exit 1
-GH
-chmod +x "$scratch/gh/gh"
-export PUBLISHED="$scratch/published"
-export PATH="$scratch/gh:$PATH"
-published() {
-  jq -n '[$ARGS.positional[] | {draft: false, published_at: "2026-12-01T00:00:00Z", tag_name: .}]' --args "$@" > "$PUBLISHED"
-}
-# named VERSION DIGEST: runs the script on A's and B's repository.
+# named NAME DIGEST: gives A's and B's repository one.
 named() { run_script "$name_image" "$reg/publish" "$1" "$2"; }
 
-label="a release's version and latest name the digest they are given"
-published 1.0.0 0.9.0-rc.1
+label="a name leads to the digest it is given, and there is no other"
 named 1.0.0 "$a_merged"
-if [ "$code" = 0 ] && is_digest "$a_merged" && [ "$(digest_of "$reg/publish:1.0.0")" = "$a_merged" ] &&
-  [ "$(digest_of "$reg/publish:latest")" = "$a_merged" ]; then
+if [ "$code" = 0 ] && is_digest "$a_merged" && [ "$(digest_of "$reg/publish:1.0.0")" = "$a_merged" ] && [ "$(tags_of publish)" = "1.0.0 " ]; then
   pass "$label"
 else
-  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+  fail "$label" "exit $code" "tags: $(tags_of publish)" "stderr: $(tr '\n' ' ' < "$scratch/err")"
 fi
 
-label="the next release moves latest, and leaves the version before it, also when it is run again"
-published 1.0.1 1.0.0 0.9.0-rc.1
-named 1.0.1 "$b_merged"
+label="a name that leads there already is not written again"
+shim "$scratch/shim-again" "^buildx imagetools create" buildx version
+PATH="$scratch/shim-again:$PATH" named 1.0.0 "$a_merged"
+if [ "$code" = 0 ] && [ ! -d "$scratch/shim-again/fired" ] && grep -qF "is $a_merged already" "$scratch/out"; then pass "$label"; else
+  fail "$label" "exit $code" "stdout: $(cat "$scratch/out")"
+fi
+
+label="a name is moved, and the one beside it stays"
+named latest "$a_merged"
 first=$code
-named 1.0.1 "$b_merged"
-if [ "$first" = 0 ] && [ "$code" = 0 ] && is_digest "$a_merged" "$b_merged" &&
-  [ "$(digest_of "$reg/publish:1.0.1")" = "$b_merged" ] && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ] &&
-  [ "$(digest_of "$reg/publish:1.0.0")" = "$a_merged" ] && [ "$(tags_of publish)" = "1.0.0 1.0.1 latest " ]; then
+named latest "$b_merged"
+if [ "$first" = 0 ] && [ "$code" = 0 ] && is_digest "$b_merged" && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ] &&
+  [ "$(digest_of "$reg/publish:1.0.0")" = "$a_merged" ] && [ "$(tags_of publish)" = "1.0.0 latest " ]; then
   pass "$label"
 else
   fail "$label" "exits $first and $code" "tags: $(tags_of publish)" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+fi
+
+# --- who is signed in nowhere pulls it, by a registry's own answers ---
+
+pulls() {
+  REGISTRY=$reg RETRY_PAUSE=0.01 python3 -I "$root/scripts/release/publish.py" pulls publish "$@" > "$scratch/out" 2> "$scratch/err"
+  code=$?
+}
+label="anybody can pull what was merged, for both architectures, and what was pushed for one"
+pulls "$a_merged" linux/amd64 linux/arm64
+first=$code
+pulls "$a_amd64" linux/amd64
+if [ "$first" = 0 ] && [ "$code" = 0 ]; then pass "$label"; else fail "$label" "exits $first and $code" "stderr: $(tail -n 2 "$scratch/err")"; fi
+
+label="what was pushed for one architecture is no image for both"
+pulls "$a_amd64" linux/amd64 linux/arm64
+if [ "$code" = 1 ] && grep -qF 'is not for linux/arm64' "$scratch/err"; then pass "$label"; else fail "$label" "exit $code" "stderr: $(tail -n 2 "$scratch/err")"; fi
+
+# B's arm64 layer alone is taken from the registry's own disk, and put back.
+label="an image whose index, manifests and configurations are there and a layer is not, nobody can pull"
+child=$(docker buildx imagetools inspect --raw "$reg/publish@$b_arm64" | jq -r '.manifests[] | select(.platform.os != "unknown").digest')
+layer=$(docker buildx imagetools inspect --raw "$reg/publish@$child" | jq -r '.layers[-1].digest')
+blob=/var/lib/registry/docker/registry/v2/blobs/sha256/$(cut -c8-9 <<< "$layer")/${layer#sha256:}/data
+docker exec "$registry_id" mv "$blob" "$blob.away" || die "the layer $layer is not on the registry's disk"
+pulls "$b_merged" linux/amd64 linux/arm64
+docker exec "$registry_id" mv "$blob.away" "$blob"
+if [ "$code" = 1 ] && grep -qF "has no blobs/$layer for whoever is signed in nowhere" "$scratch/err"; then pass "$label"; else
+  fail "$label" "exit $code" "stderr: $(tail -n 2 "$scratch/err")"
 fi
 
 # --- the negative control: a merge through mutable per-platform tags ---
@@ -494,67 +511,24 @@ else
   fail "$label" "the control showed no mix: A attested '${control_attested[a]}', B attested '${control_attested[b]}'"
 fi
 
-# The order A, B, and A again: its job had failed, and is run once more.
-label="a release that is named again once a later one is out has its version, and latest stays the later one's"
-named 1.0.0 "$a_merged"
-if [ "$code" = 0 ] && [ "$(digest_of "$reg/publish:1.0.0")" = "$a_merged" ] && is_digest "$b_merged" &&
-  [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ] && grep -qF '1.0.1 is published, and later than 1.0.0' "$scratch/err"; then
-  pass "$label"
-else
-  fail "$label" "exit $code" "latest: $(digest_of "$reg/publish:latest")" "stderr: $(tr '\n' ' ' < "$scratch/err")"
-fi
-
-label="a version is higher by its numbers and not by its letters, and a later pre-release holds nothing back"
-published 2.0.0-rc.1 1.0.10 1.0.9
-named 1.0.10 "$a_merged"
-first=$(digest_of "$reg/publish:latest")
-published 1.0.1 1.0.10 1.0.9
-named 1.0.1 "$b_merged"
-second=$(digest_of "$reg/publish:latest")
-published 1.0.11
-named 1.0.11 "$b_merged"
-if [ "$first" = "$a_merged" ] && [ "$second" = "$a_merged" ] && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ]; then pass "$label"; else
-  fail "$label" "latest named $first, then $second, then $(digest_of "$reg/publish:latest")"
-fi
-
-label="where the published releases cannot be read, latest stays and the run fails"
-rm "$PUBLISHED"
-named 1.0.12 "$a_merged"
-if [ "$code" = 1 ] && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ] && grep -qF 'could not be read' "$scratch/err"; then pass "$label"; else
-  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
-fi
-published 1.0.11
-
 # --- the version moved between tag-image.sh's create and its read ---
 
 # As a second run of the same version would: it names B's index when the
-# script reads it back. The script must refuse and leave :latest where it was.
-label="a version moved to another run's image is refused, and latest stays"
-shim "$scratch/shim-moved" "^buildx imagetools inspect $reg/publish:1\\.0\\.2 --format" \
-  buildx imagetools create --tag "$reg/publish:1.0.2" "$reg/publish@$b_merged"
-latest_before=$(digest_of "$reg/publish:latest")
+# script reads it back, once it has written it.
+label="a name that another moved as it was given is refused"
+mkdir -p "$scratch/shim-moved"
+{
+  echo '#!/usr/bin/env bash'
+  printf '%q "$@" || exit\n' "$real_docker"
+  printf '[[ "$*" == "buildx imagetools create "* ]] || exit 0\nmkdir %q\n' "$scratch/shim-moved/fired"
+  printf 'exec %q buildx imagetools create --tag %q %q > /dev/null 2>&1\n' "$real_docker" "$reg/publish:1.0.2" "$reg/publish@$b_merged"
+} > "$scratch/shim-moved/docker"
+chmod +x "$scratch/shim-moved/docker"
 PATH="$scratch/shim-moved:$PATH" named 1.0.2 "$a_merged"
-latest_after=$(digest_of "$reg/publish:latest")
-if [ "$code" = 1 ] && [ -d "$scratch/shim-moved/fired" ] && grep -qF "names $b_merged, not $a_merged" "$scratch/err" &&
-  is_digest "$latest_before" && [ "$latest_after" = "$latest_before" ]; then
+if [ "$code" = 1 ] && [ -d "$scratch/shim-moved/fired" ] && grep -qF "names $b_merged, not $a_merged" "$scratch/err"; then
   pass "$label"
 else
-  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")" "latest before $latest_before, after $latest_after"
-fi
-
-# --- a pre-release has its version alone ---
-
-# Of A's index while :latest names B's, so a :latest the pre-release moved
-# would name another index than before.
-label="a pre-release's version names its digest, and latest stays where it was"
-latest_before=$(digest_of "$reg/publish:latest")
-named 1.0.5-rc.1 "$a_merged"
-latest_after=$(digest_of "$reg/publish:latest")
-if [ "$code" = 0 ] && is_digest "$a_merged" "$latest_before" && [ "$(digest_of "$reg/publish:1.0.5-rc.1")" = "$a_merged" ] &&
-  [ "$a_merged" != "$latest_before" ] && [ "$latest_after" = "$latest_before" ]; then
-  pass "$label"
-else
-  fail "$label" "exit $code" "latest before $latest_before, after $latest_after" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
 fi
 
 # --- refusals that publish nothing ---
@@ -578,7 +552,7 @@ refused_merge 1 "one image given twice" "$reg/publish" "$a_amd64" "$a_amd64"
 refused_merge 64 "an image with a tag" "$reg/publish:x" "$a_amd64" "$a_arm64"
 refused_merge 64 "an image with a digest" "$reg/publish@$a_amd64" "$a_amd64" "$a_arm64"
 
-# refused_name WANT DESCRIPTION IMAGE VERSION DIGEST
+# refused_name WANT DESCRIPTION IMAGE NAME DIGEST
 refused_name() {
   local want=$1 description=$2
   shift 2
@@ -586,15 +560,16 @@ refused_name() {
   run_script "$name_image" "$@"
   if [ "$code" = "$want" ]; then pass "$label"; else fail "$label" "exit $code, want $want"; fi
 }
-refused_name 64 "the version latest" "$reg/publish" latest "$a_merged"
+refused_name 64 "a name that is none" "$reg/publish" -rc "$a_merged"
 refused_name 64 "an image with a tag" "$reg/publish:x" 2.0.0 "$a_merged"
 refused_name 64 "an image with a digest" "$reg/publish@$a_merged" 2.0.0 "$a_merged"
 refused_name 64 "a tag in place of a digest" "$reg/publish" 2.0.0 1.0.0
+refused_name 64 "two names" "$reg/publish" 2.0.0 "$a_merged" latest
 refused_name 1 "a digest nobody pushed" "$reg/publish" 2.0.0 "sha256:$(printf '0%.0s' $(seq 64))"
 
 label="the refusals left the registry's tags as they were"
 tags=$(tags_of publish)
-if [ "$tags" = "1.0.0 1.0.1 1.0.10 1.0.11 1.0.12 1.0.2 1.0.5-rc.1 latest " ] && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ]; then
+if [ "$tags" = "1.0.0 1.0.2 latest " ] && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ]; then
   pass "$label"
 else
   fail "$label" "tags: $tags" "latest: $(digest_of "$reg/publish:latest")"

@@ -36,7 +36,7 @@ export type Touch = "first" | "only" | "second";
 export type Taken = { how: "replaced" | "removed"; at: number };
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "unknown_passkey" | "held_up" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
+export type Failure = "not_answered" | "expired" | "not_listed" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
@@ -54,6 +54,7 @@ export type Notice =
   /** What was signed for came to nothing, or nobody knows what it came to, and whoever had asked for it is gone. */
   | { notice: "undone"; title: string; refusal: Rejection }
   | { notice: "not_finished" }
+  | { notice: "not_confirmed" }
   | { notice: "not_kept" }
   /** `accounts` is the host of the account service. */
   | { notice: "unasked"; accounts: string }

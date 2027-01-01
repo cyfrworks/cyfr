@@ -34,6 +34,8 @@ compile_error!("the device key has no store on this system");
 
 #[cfg(not(target_os = "linux"))]
 pub use later::later;
+#[cfg(windows)]
+pub use system::asks_no_more;
 /// The system's own notices, and on a Mac the number at the icon. On Linux
 /// both go over the bus that the window toolkit has.
 #[cfg(not(target_os = "linux"))]
@@ -46,7 +48,7 @@ pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
-pub use system::{drawn, page_ends};
+pub use system::{Still, drawn, page_ends, still};
 #[cfg(any(target_os = "macos", windows))]
 pub use system::{hold, stands_alone};
 

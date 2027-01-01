@@ -13,7 +13,7 @@
 #   RELEASE_BOOT_IMAGE=IMAGE tests/install-screen-proof/run.sh [--out DIR]
 #
 #   installs   the install script, as `curl ... | sh` pipes it, puts the
-#              published release's cyfr down, verified, and links it onto PATH;
+#              published release's cyfr down, verified, and says how it is found;
 #              this tree's cyfr then takes its place (candidate.txt). While
 #              no release is published yet there is nothing for it to install:
 #              the step is not shown, which the run and its results.txt say,
@@ -43,7 +43,7 @@
 #              the first person signs in as the same person, at the same
 #              athanor.
 #   goes       `cyfr down` stops it all; `cyfr uninstall` takes the images, the
-#              networks, the program and its link, leaves CYFR's folder and its
+#              networks and the program, leaves CYFR's folder and its
 #              volumes byte for byte, and names the command for each.
 #
 # The candidate is a stand-in for a signed one, which results.txt says: its
@@ -203,11 +203,11 @@ says_stop_before_sudo() {
 says_both_needed() {
   local said
   said=$(grep -A2 -xF "CYFR needs Docker on this machine." "$GUEST_DIR/transcript-$1.txt" | sed -n '2,3p')
-  sed -n 1p <<<"$said" | grep -qxE "Locus runs under the AppArmor profile cyfr-locus-[0-9a-f]{12}, which this machine has not loaded\." &&
-    [ "$(sed -n 2p <<<"$said")" = "Installing what it lacks with these commands, as root, the profile built into this cyfr as the input of the last two:" ] &&
+  sed -n 1p <<<"$said" | grep -qxE "The part of CYFR that runs reagents and programs needs the AppArmor profile cyfr-locus-[0-9a-f]{12}, which is not loaded on this machine\." &&
+    [ "$(sed -n 2p <<<"$said")" = "These commands install what is missing, as root. The last two read the profile from the cyfr command:" ] &&
     grep -qx "  apt-get update" "$GUEST_DIR/transcript-$1.txt" &&
     grep -qxE "  apparmor_parser -r -W /etc/apparmor.d/cyfr-locus-[0-9a-f]{12}" "$GUEST_DIR/transcript-$1.txt" &&
-    [ "$(grep -c "which this machine has not loaded" "$GUEST_DIR/transcript-$1.txt")" = 1 ]
+    [ "$(grep -c "which is not loaded on this machine" "$GUEST_DIR/transcript-$1.txt")" = 1 ]
 }
 
 # The install script, in tty1's terminal, ending on its line that names cyfr up.
@@ -218,14 +218,17 @@ installs_the_program() {
   # cannot answer whether that folder holds a CYFR, so the script goes on into
   # no first run of its own, and this tree's cyfr meets the machine without
   # Docker below.
-  pane_step script "cat install.sh | CYFR_FOLDER=cyfr-proof sh" 900 "$SUDO_PROMPT" @password
+  pane_step script "cat install.sh | CYFR_FOLDER=cyfr-proof sh" 900 "$SUDO_PROMPT" @password '^Add cyfr to your PATH\? \[Y/n\]' y
   check "the install script exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it says it installs release $INSTALL_VERSION" transcript_has script "^Installing cyfr v${INSTALL_VERSION//./\\.}, the newest "
-  check "sudo's own prompt asked once, for cosign and the link (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
+  check "sudo's own prompt asked once, for cosign (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "the release's signature is verified" transcript_has script 'Signature verified'
   check "the archive's checksum is verified" says script 'Checksum verified.'
-  check "it linked cyfr onto PATH" transcript_has script '^Linked /usr/local/bin/cyfr to /home/proof/\.local/bin/cyfr, so cyfr is on your PATH\.'
-  check "it names cyfr up" says script "Next: at a terminal, run cyfr up to set CYFR up and start it."
+  check "it asks once whether to add cyfr to the PATH (asked ${PANE_ANSWERED[1]})" test "${PANE_ANSWERED[1]}" = 1
+  check "it says where it added the line" says script 'Added to ~/.bashrc, for every new terminal.'
+  check "a new terminal finds cyfr by its name" guest_ssh 'test "$(env PATH=/usr/bin:/bin bash -ic "command -v cyfr" 2>/dev/null)" = ~/.local/bin/cyfr'
+  check "nothing is put where everybody would find it" guest_ssh '! ls -d /usr/local/bin/cyfr 2>/dev/null'
+  check "it ends on the line to paste" says script '  export PATH="$HOME/.local/bin:$PATH" && cyfr up'
   check "no Docker installed, no docker group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/cyfr && ! test -e ~/cyfr-proof'
   pane_step_end script
   guest_copy_in "$CANDIDATE_BIN" .local/bin/cyfr || fail "the candidate was not copied into the guest"
@@ -233,11 +236,10 @@ installs_the_program() {
 }
 
 # While no release is published: this tree's cyfr where the install script puts
-# a release's, and its link onto PATH.
+# a release's.
 puts_the_program() {
   step "this tree's cyfr where the install script puts one, since no release is published yet"
   guest_ssh 'mkdir -p ~/.local/bin && install -m 0755 /dev/null ~/.local/bin/cyfr' &&
-    guest_root 'ln -s /home/proof/.local/bin/cyfr /usr/local/bin/cyfr' &&
     guest_copy_in "$CANDIDATE_BIN" .local/bin/cyfr || fail "the candidate was not put into the guest ($GUEST_DIR/root.txt)"
   candidate_release_load
 }
@@ -274,9 +276,9 @@ requirements_refused() {
     >"$GUEST_DIR/visitor.txt" || status=$?
   tr -d '\r' <"$GUEST_DIR/visitor.txt" >"$GUEST_DIR/transcript-visitor.txt"
   check "cyfr up exits 1 (it exited $status)" test "$status" = 1
-  check "it says the account is not in the sudo or admin group" grep -qxF 'Your account, visitor, is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:' "$GUEST_DIR/transcript-visitor.txt"
+  check "it says the account is not in the sudo or admin group" grep -qxF 'Your account, visitor, is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:' "$GUEST_DIR/transcript-visitor.txt"
   check "it gives Docker's commands as one sudo line joining visitor to the docker group, then the profile's own load" sh -c 'grep -qx "  sudo sh -c '\''apt-get update &&" "$1" && grep -qx "    usermod -aG docker visitor'\'' &&" "$1" && grep -qE "^  cyfr apparmor-profile \| sudo sh -c '\''cat > /etc/apparmor.d/cyfr-locus-[0-9a-f]{12} && apparmor_parser -r -W /etc/apparmor.d/cyfr-locus-[0-9a-f]{12}'\''$" "$1"' sh "$GUEST_DIR/transcript-visitor.txt"
-  check "it says nothing was changed, and when to run cyfr up again" grep -qxF 'Error: Nothing was changed. Run `cyfr up` again once they have' "$GUEST_DIR/transcript-visitor.txt"
+  check "it says nothing was changed, and when to run cyfr up again" grep -qxF 'Error: Nothing was changed. Run `cyfr up` again afterwards' "$GUEST_DIR/transcript-visitor.txt"
   check "it asks nothing and sudo never runs" sh -c '! grep -qE -- "\(yes/no\)|$2" "$1"' sh "$GUEST_DIR/transcript-visitor.txt" "$SUDO_PROMPT"
   check "nothing was installed, no group joined, and no folder made" guest_root '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG visitor | grep -qw docker && ! test -e /home/visitor/try'
   guest_root 'userdel -r visitor 2>/dev/null; rm -f /tmp/cyfr-visitor; ! id visitor' || fail "the second account was not removed ($GUEST_DIR/root.txt)"
@@ -284,19 +286,20 @@ requirements_refused() {
 
 # cyfr up on the machine without Docker. The images the scaffold names are on
 # no registry, so it ends before anything starts, by warmPull's refusal
-# (apps/codex/cmd/lifecycle.go). Its one question is how this CYFR is reached
-# from other devices (waysAsked, apps/codex/cmd/access_ask.go): not at all, so
-# that nothing here asks for a relay.
+# (apps/codex/cmd/lifecycle.go). Its one question is how a browser on
+# another device opens this CYFR (waysAsked, apps/codex/cmd/access_ask.go). Every
+# answer turns the private link on, so it is given none, and nothing here asks
+# for a relay.
 first_run() {
   step "cyfr up's first run on a machine without Docker: it installs Docker at sudo's prompt, and its start is refused for images no registry holds"
-  pane_step init 'cyfr up' 1500 "$SUDO_PROMPT" @password '^Choose \[1\]:' 5
+  pane_step init 'cyfr up' 1500 "$SUDO_PROMPT" @password '^Choose \[1\]:' @end
   check "the first run exits 1, its start refused (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
   check "it asks its one question once (asked ${PANE_ANSWERED[1]})" test "${PANE_ANSWERED[1]}" = 1
   check "it says CYFR needs Docker and the AppArmor profile, and installs what it lacks" says_both_needed init
   check "sudo asks one password, for Docker and the AppArmor profile together (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's first prompt" says_stop_before_sudo init
   check "its start is refused for an image that could not be pulled, saying what to do" transcript_has init \
-    '^Error: CYFR did not start: the image ghcr\.io/cyfrworks/cyfr(-locus)?:.* could not be pulled \(.*\), and this computer does not have it\. The registry answered, so this is not the network: check the image docker-compose\.yml names, then run cyfr up again$'
+    '^Error: CYFR did not start: the image ghcr\.io/cyfrworks/cyfr(-locus)?:.* could not be pulled \(.*\), and this computer does not have it\. The registry answered, so this is not the network. Check the image that docker-compose\.yml names, then run cyfr up again$'
   check "no setup link is made for a CYFR that did not start" gives_no_link init
   check "the profile it names in .env is loaded" profile_loaded
   check "Docker runs, and the account is in its group" guest_ssh 'systemctl is-active --quiet docker && id -nG proof | tr " " "\n" | grep -qx docker'
@@ -310,15 +313,15 @@ first_run() {
 # cyfr up once more, in the terminal that started before the docker group. The
 # lines are runUp's (apps/codex/cmd/lifecycle.go), said to whoever sits at
 # this machine: its private address, and the setup link there. CYFR never
-# started, so it asks how it is reached again.
+# started, so it asks again how a browser opens it.
 SETUP_TOKEN=""
 starts() {
-  step "cyfr up in the terminal that started before the group: CYFR starts, gives its setup link once, and is reached from this computer alone, as its question is answered"
+  step "cyfr up in the terminal that started before the group: CYFR starts, gives its setup link once, and is reached from this computer alone, as its question is given no answer"
   LINK_SHOWN=1
-  pane_step up 'cyfr up' 900 '^Choose \[1\]:' 5
+  pane_step up 'cyfr up' 900 '^Choose \[1\]:' @end
   check "cyfr up exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it asks its one question once (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
-  check "it says CYFR is running, and where" sh -c 'grep -qxF "CYFR is running." "$1" && grep -qxF "  Prism on this computer: $2/" "$1"' sh "$GUEST_DIR/transcript-up.txt" "$HOME_AT"
+  check "it says CYFR is running, and where" sh -c 'grep -qxF "CYFR is running." "$1" && grep -qxF "  Open on this computer: $2/" "$1"' sh "$GUEST_DIR/transcript-up.txt" "$HOME_AT"
   SETUP_TOKEN=$(printf '%s\n' "$PANE_SCREEN" | setup_token "$HOME_AT") || SETUP_TOKEN=""
   check "it gives one setup link, at $HOME_AT" test -n "$SETUP_TOKEN"
   check "once it starts it speaks of no app and of no link but that one" sh -c '! sed "1,/^Choose /d" "$1" | grep -qE "CYFR app|cyfr://"' sh "$GUEST_DIR/transcript-up.txt"
@@ -354,7 +357,7 @@ again_in_that_terminal() {
       id -nG proof | tr " " "\n" | grep -qx docker && ! sed -n "s/^Groups:[[:space:]]*//p" /proc/$pid/status | tr " " "\n" | grep -qx "$gid"'
   pane_step down 'cyfr down' 300
   check "cyfr down exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
-  check "it says it stopped CYFR" says down "CYFR server stopped."
+  check "it says it stopped CYFR" says down "CYFR is stopped."
   check "it stopped the stack: no container runs" guest_root '[ -z "$(docker ps -q)" ]'
   pane_step_end down
   pane_step up-again 'cyfr up' 900
@@ -366,7 +369,7 @@ again_in_that_terminal() {
   pane_step_end up-again
   pane_step backup 'cyfr backup' 600
   check "cyfr backup exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
-  check "it says the stack runs again" says backup "The stack runs again."
+  check "it says CYFR runs again" says backup "CYFR runs again."
   check "the snapshot is whole, the person's alone, with the home's database and its keys" guest_ssh \
     'cd ~/cyfr/backups/* && [ -s snapshot.json ] && [ -s home/home.db ] && [ -s teller/keyring.json ] && [ -z "$(find . \( ! -user proof -o -perm /077 \) ! -type l)" ]'
   check "CYFR serves its screen after its snapshot" home_answers
@@ -482,7 +485,7 @@ goes() {
   check "no container and no network of CYFR is left" guest_root '[ -z "$(docker ps -aq)$(docker network ls -q --filter type=custom)" ]'
   guest_root_out 'docker image ls --digests' >"$GUEST_DIR/images-after.txt"
   check "no image of CYFR is left ($GUEST_DIR/images-after.txt)" sh -c '[ -s "$1" ] && ! grep -q cyfr "$1"' sh "$GUEST_DIR/images-after.txt"
-  check "the program and its link onto PATH are gone" guest_ssh '! ls -d ~/.local/bin/cyfr /usr/local/bin/cyfr 2>/dev/null'
+  check "the program is gone" guest_ssh '! ls -d ~/.local/bin/cyfr 2>/dev/null'
   # cosign is the install script's.
   check "Docker and the packages stay" guest_root "docker info >/dev/null && for package in docker.io ${PUBLISHED:+cosign}; do
     [ \"\$(dpkg-query -W -f '\${db:Status-Status}' \$package)\" = installed ] || exit 1; done"
@@ -495,6 +498,10 @@ server_install() {
   cyfr_run_guard
   account_standin
   if [ -n "$PUBLISHED" ]; then installs_the_program; else puts_the_program; fi
+  # As the install script says it: the terminal is older than the folder.
+  pane_step by-name 'export PATH="$HOME/.local/bin:$PATH" && command -v cyfr' 60
+  check "cyfr is found by its name then" transcript_has by-name '^/home/proof/\.local/bin/cyfr$'
+  pane_step_end by-name
   requirements_refused
   first_run
   step "this tree's images in the guest, and its account service in .env"

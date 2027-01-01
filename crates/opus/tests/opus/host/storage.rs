@@ -380,7 +380,7 @@ async fn a_file_that_cannot_be_read_is_written_over_by_whoever_is_allowed() {
         assert!(each(&folder.join("blobs"), spoils) > 0);
         let over = brings(1, "write", path, b"two");
         let card = asks(&home, run, &mut runner, &over).await;
-        let says = "The file there now could not be read, so it is not shown. \
+        let says = "The file that is there now couldn't be read, so it isn't shown. \
                     There is no line break at its end.";
         let shown = json!({ "beside": says, "parts": [part("new", "two")] });
         assert_eq!(leaves(&home, &browser, card).await, shown);
@@ -395,8 +395,11 @@ async fn a_file_that_cannot_be_read_is_written_over_by_whoever_is_allowed() {
 #[tokio::test]
 async fn what_reads_bytes_that_do_not_come_has_failed_and_was_not_refused() {
     for (spoils, told) in [
-        (GONE, "What was stored could not be read."),
-        (UNREADABLE, "The home could not read that just now."),
+        (GONE, "What was stored couldn't be read."),
+        (
+            UNREADABLE,
+            "This CYFR couldn't read that right now. Try again in a moment.",
+        ),
     ] {
         let folder = Folder::new();
         let path = "data/one.txt";
@@ -1002,7 +1005,7 @@ async fn a_run_that_may_only_write_learns_nothing_of_what_is_there() {
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let path = "data/notes/a.md";
     let over = brings(1, "write", path, b"its own\n");
-    let changing = "The file there now keeps changing, so it is not shown.";
+    let changing = "The file that is there now keeps changing, so it isn't shown.";
     let mut told = Vec::new();
     for (is_there, changes) in [(true, false), (false, false), (true, true)] {
         let folder = Folder::new();
@@ -1216,7 +1219,10 @@ async fn a_file_saved_as_it_is_about_to_be_replaced_stays_as_it_was_saved() {
 /// run that may only write there is refused, and nobody is asked.
 #[tokio::test]
 async fn a_replace_takes_leave_to_read_as_well_as_to_write() {
-    for actions in [&["write", "append", "delete"][..], &["read", "append"]] {
+    for (actions, lacks) in [
+        (&["write", "append", "delete"][..], "reading files"),
+        (&["read", "append"], "writing files"),
+    ] {
         let (home, mut worker) = keeper(vec![], actions).await;
         let bytes = b"it was".to_vec();
         home.papers
@@ -1225,7 +1231,12 @@ async fn a_replace_takes_leave_to_read_as_well_as_to_write() {
         for was in [&b"it was"[..], b"another"] {
             let its = replaces(1, "data/one.txt", was, b"its own");
             let refused = runner.call(Callback::Storage, &its).await;
-            assert_eq!(guest(refused), "storage_denied", "{actions:?}");
+            let (_, told) = refused.refused();
+            let says = format!("The manifest doesn't allow {lacks}.");
+            assert!(
+                told.contains("storage_denied") && told.contains(&says),
+                "{told}"
+            );
         }
         let there = home.papers.at(home.athanor, "data/one.txt").unwrap().0;
         assert_eq!(there, bytes);

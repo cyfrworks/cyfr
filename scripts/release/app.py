@@ -6,9 +6,14 @@ the app knows an update of it.
 
     python3 -I scripts/release/app.py systems
         Prints the systems it is made for here, as lists of processors that
-        desktop.yml reads: macos=[...], windows=[...], linux=[...].
+        desktop.yml reads: macos=[...], windows=[...], linux=[...]. And what those
+        alone need: dial=[...], by which each kind of them reaches a CYFR, and
+        homes=[...], the processors of the homes that they are proved at. Refuses
+        a version that not every system puts in the same order.
     python3 -I scripts/release/app.py names SYSTEM
         Prints what each file of a system is called, a line each.
+    python3 -I scripts/release/app.py files
+        Prints what each file of it here is called, latest.json among them.
     python3 -I scripts/release/app.py trusts
         Prints the public key that an app compiled here trusts.
     python3 -I scripts/release/app.py packed FOLDER
@@ -46,7 +51,7 @@ makes and verifies what is in them.
 
 Exit 0, 1 when something is not as it has to be, 64 on usage.
 """
-import base64, hashlib, json, os, shutil, struct, subprocess, sys, tempfile
+import base64, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -54,7 +59,8 @@ PACKAGE = ROOT / "apps/prism/package"
 NAMES = json.loads((ROOT / "contracts/vectors/app_packages.json").read_text())
 # Each system the app is for, by the processor as a person knows it, and what
 # each file that it is installed from is for, with the oldest that takes it
-# (architecture/modules/prism.md §4.15).
+# (architecture/modules/prism.md §4.15). On Linux that one is a row of
+# desktop.yml's linux-check.
 SYSTEMS = {
     "macos-arm64": "with Apple silicon, not Intel",
     "windows-x64": "on most PCs (Intel or AMD)",
@@ -62,7 +68,12 @@ SYSTEMS = {
     "linux-amd64": "on most PCs (Intel or AMD)",
     "linux-arm64": "on an Arm processor",
 }
-FILES = {".dmg": "Mac, macOS 14 or later", ".exe": "Windows", ".deb": "Ubuntu 24.04 or later and Debian 13 or later", ".rpm": "Fedora 40 or later"}
+FILES = {".dmg": "Mac, macOS 14 or later", ".exe": "Windows", ".deb": "Ubuntu 24.04 or later and Debian 13 or later", ".rpm": "Fedora 44 or later"}
+# A version that the app, which goes by SemVer, and the packages' systems, dpkg
+# and RPM, put in the same place among all the others that are so. Most others
+# are not: 0.5.0-alpha10 is later than 0.5.0-alpha2 to dpkg, and earlier to
+# SemVer, and a person would be offered an update that their system calls older.
+IN_ORDER = re.compile(r"\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?")
 # An Ed25519 key as PKCS #8 has it, and its public half as SPKI does, before the
 # 32 bytes of each.
 PKCS8, SPKI = bytes.fromhex("302e020100300506032b657004220420"), bytes.fromhex("302a300506032b6570032100")
@@ -139,12 +150,15 @@ def verify(public, path, version, signature):
         raise Refused(f"the signature of {path.name} is of {comment!r}")
 
 
-def version():
-    """The version in the names, which a test's is not a release's in."""
+def declared():
     # By the shell that is first on the path: Windows starts no script by
     # itself, and has a shell of its own that is another.
-    of = subprocess.run([shutil.which("bash"), "scripts/release/version.sh"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
-    return of if for_release() else f"{of}-test"
+    return subprocess.run([shutil.which("bash"), "scripts/release/version.sh"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def version():
+    """The version in the names, which a test's is not a release's in."""
+    return declared() if for_release() else f"{declared()}-test"
 
 
 def for_release():
@@ -188,6 +202,18 @@ def carried():
     return systems
 
 
+def systems():
+    """What desktop.yml makes the app for, and what it makes for those: nothing
+    that is for a system that is left out, which could hold the others back."""
+    public_key()
+    if not IN_ORDER.fullmatch(of := declared()):
+        raise Refused(f"{of} is not in the same place among the versions to every system: a pre-release is MAJOR.MINOR.PATCH-alpha.N, -beta.N or -rc.N")
+    its = {kind: [system.partition("-")[2] for system in carried() if system.startswith(f"{kind}-")] for kind in ("macos", "windows", "linux")}
+    its["dial"] = [{"kind": kind, "systems": " ".join(f"{kind}-{processor}" for processor in of)} for kind, of in its.items() if of]
+    its["homes"] = sorted({"arm64" if system.endswith("arm64") else "amd64" for system in carried()})
+    return its
+
+
 def windows_signature(path):
     """The signature in a program for Windows, empty where it has none."""
     data = path.read_bytes()
@@ -219,9 +245,14 @@ def latest(of, signatures):
     return json.dumps({"version": of, "platforms": platforms}, indent=2) + "\n"
 
 
+def packages():
+    """Each package of this version, of every system that is carried."""
+    return [name for system in carried() for name in every(system, version())]
+
+
 def packed(folder, *more):
     """Refuses what is not the packages of this version, and those alone."""
-    want = {*more, *(name for system in carried() for name in every(system, version()))}
+    want = {*more, *packages()}
     apart = want ^ {it.name for it in folder.iterdir()}
     if apart:
         raise Refused(f"{', '.join(sorted(apart))}: in the folder, or in what a release is to have, and not in both")
@@ -287,11 +318,12 @@ apps/prism/package/updates.pub is the public half, and goes to main.""")
 def main(argv):
     match argv:
         case ["systems"]:
-            public_key()
-            for kind in dict.fromkeys(system.partition("-")[0] for system in SYSTEMS):
-                print(f"{kind}={json.dumps([system.partition('-')[2] for system in carried() if system.startswith(f'{kind}-')])}")
+            for name, of in systems().items():
+                print(f"{name}={json.dumps(of)}")
         case ["names", system] if system in SYSTEMS:
             print("\n".join(every(system, version())))
+        case ["files"]:
+            print("\n".join([*packages(), "latest.json"]))
         case ["trusts"]:
             print(public_key())
         case ["packed", folder]:

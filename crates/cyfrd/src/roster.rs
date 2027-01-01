@@ -33,18 +33,18 @@ const MAILBOX: usize = 256;
 const UNKNOWN: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("not_offered_here"),
-    "There is no such operation here.",
+    "This CYFR can't do that.",
 );
 const CLOSED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("home_closing"),
-    "This home is closing.",
+    "This CYFR is shutting down. Try again once it is back.",
 );
 /// The call was taken and its answer never came: it may have happened.
 const LOST: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("answer_lost"),
-    "What was asked may or may not have happened.",
+    "This may or may not have been done. Check before you try again.",
 );
 
 enum Letter {

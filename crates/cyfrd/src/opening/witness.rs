@@ -35,19 +35,20 @@ const WAITS_MORE: Duration = Duration::from_secs(1);
 const UNREACHED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("witness_unreached"),
-    "The home's rollback witness does not answer.",
+    "CYFR can't check right now that its data wasn't rolled back, so it does nothing that \
+     depends on it. Try again in a moment.",
 );
 const REFUSED: Refusal = Refusal::new(
     Class::NotOwner,
     Reason::new("witness_refused"),
-    "The rollback witness is another home's.",
+    "The rollback witness belongs to another CYFR.",
 );
 
 /// A number is past what JSON spells exactly, and is told to nobody.
 const UNWRITABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("witness_unwritable"),
-    "How far the home has come cannot be written down.",
+    "CYFR couldn't record how far its data has come.",
 );
 
 /// What is asked of it.

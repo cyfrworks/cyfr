@@ -22,14 +22,14 @@ use crate::ops::registry::{Kind, Published};
 const NO_LIST: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("registry_has_no_list"),
-    "This registry does not say what it has. Get an entry from it by its name.",
+    "This registry can't be searched. Get an entry from it by its name.",
 );
 
 const LIST_UNFIT: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_list_credential_unfit"),
-    "This registry shows what it has to nobody without a credential, and the one chosen for it may \
-     not be sent to its list, /v1/entries. Choose one that may in Settings.",
+    "This registry can only be searched with a credential, and the one you chose may not be \
+     sent to its list, /v1/entries. Choose another under Settings → Registries.",
 );
 
 /// What of these the person of a search can do something about.

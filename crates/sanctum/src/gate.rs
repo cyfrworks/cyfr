@@ -263,7 +263,7 @@ impl TurnClaim {
 pub(crate) const NOT_OPEN: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("execution_superseded"),
-    "What asked for this has ended or was started over.",
+    "What asked for this has ended or was restarted.",
 )
 .at(Stage::Who);
 
@@ -696,14 +696,14 @@ pub(crate) enum Recorded {
 pub(crate) const STILL_AT_WORK: Refusal = Refusal::new(
     Class::Unavailable,
     prima::refusal::STILL_AT_WORK,
-    "This is still being done. Ask again in a moment.",
+    "This is still in progress. Check again in a moment.",
 )
 .at(Stage::Once);
 /// The same call was admitted, and how it ended was never written.
 pub(crate) const NOT_KNOWN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("answer_lost"),
-    "What was asked may or may not have happened.",
+    "This may or may not have been done. Check before you try again.",
 )
 .at(Stage::Once);
 /// What a call came with for its key is no `IdempotencyKey`. Nothing of it
@@ -711,21 +711,21 @@ pub(crate) const NOT_KNOWN: Refusal = Refusal::new(
 const KEY_UNREADABLE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("idempotency_key_unreadable"),
-    "The idempotency key is not one.",
+    "The request's ID isn't valid.",
 )
 .at(Stage::Known);
 /// The call's key is another call's.
 pub(crate) const KEY_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("idempotency_key_reused"),
-    "This call's key was used for another.",
+    "The request's ID was already used for another one.",
 )
 .at(Stage::Once);
 /// The same call was answered, and whoever asks cannot be told what.
 pub(crate) const ANSWERED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("already_answered"),
-    "This was done already.",
+    "This was already done.",
 )
 .at(Stage::Once);
 
@@ -1278,7 +1278,7 @@ pub struct Gate {
 pub(crate) const NOT_HERE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("not_offered_here"),
-    "There is no such operation here.",
+    "This CYFR can't do that.",
 )
 .at(Stage::Known);
 pub(crate) const NOBODY: Refusal = Refusal::new(
@@ -1295,7 +1295,7 @@ pub(crate) const fn malformed() -> Refusal {
     Refusal::new(
         Class::InvalidArgument,
         MALFORMED,
-        "The call's arguments do not read.",
+        "That request couldn't be read.",
     )
     .at(Stage::Shaped)
 }
@@ -1312,7 +1312,7 @@ fn misread(labels: &[(&str, &str)], why: &Misread, chat: bool) -> Refusal {
         Misread::Malformed => return malformed(),
         Misread::Missing(argument) => (MALFORMED, format!("{} is missing.", called(argument))),
         Misread::Unreadable(argument) => {
-            let message = format!("{} is not written as it has to be.", called(argument));
+            let message = format!("{} isn't in the right form.", called(argument));
             (MALFORMED, message)
         }
         Misread::OutOfBounds(out) if out.rule == Bound::MessageEmpty => (
@@ -1354,8 +1354,8 @@ fn bounded(argument: &str, out: &OutOfBounds) -> String {
         Bound::Most(Bytes, n) => format!("{what} is too large: at most {n} byte{}.", s(n)),
         Bound::Least(Number, n) => format!("{what} is too small: at least {n}."),
         Bound::Most(Number, n) => format!("{what} is too large: at most {n}."),
-        Bound::NotObject => format!("{what} is no JSON object."),
-        Bound::NotBase64url => format!("{what} is not written in base64url."),
+        Bound::NotObject => format!("{what} has to be a JSON object."),
+        Bound::NotBase64url => format!("{what} has to be written in base64url."),
         Bound::MessageEmpty => "Write a message or attach a file.".to_owned(),
     }
 }
