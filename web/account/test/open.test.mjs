@@ -5,26 +5,26 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
-import {appLink, kindOf} from "../src/open_link.js"
+import {kindOf} from "../src/open_link.js"
 import {shows} from "../src/pages/open.js"
 
 const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/link.json", import.meta.url), "utf8"))
 const html = readFileSync(new URL("../src/open.html", import.meta.url), "utf8")
-const SCHEME = "cyfr://link/"
-/** A link's text as it stands behind the `#` of /open. */
-const behind = (text) => text.slice(SCHEME.length).replace("#", "/")
-const KINDS = {"": "reaches", invite: "invitation", setup: "setup"}
-const linkOf = (role) => behind(vectors.links.find((link) => link.role === role).text)
+/** What stands behind the `#` of a page's address. */
+const behind = (page) => page.split("#").slice(1).join("#")
+const [REACHES, INVITES] = vectors.pages
+/** A first administrator's link as a page would have it, which none is given. */
+const SETUP = behind(vectors.page_refusals.find(({why}) => why.startsWith("a setup link")).text)
 
-/** The page in memory, opened at /open#`text`: what it shows, where it went and what it copied. */
-function opened(text, copy = async () => {}) {
+/** The page of `directory` in memory, opened at /open#`text`: what it shows, where it went and what it copied. */
+function opened(text, {directory = "https://cyfr.run", copy = async () => {}} = {}) {
   const made = (id, hidden) => ({id, hidden, textContent: ""})
   const elements = new Map([...html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"[^>]*>/g)].map(([tag, name, id]) => [id, {...made(id, /\shidden[\s>]/.test(tag)), name}]))
   const sections = [...elements.values()].filter(({name}) => name === "section")
   const doc = {getElementById: (id) => elements.get(id), querySelectorAll: () => sections}
   const [went, copied] = [[], []]
   const env = {
-    location: {origin: "https://dir.test", hash: `#${text}`},
+    location: {origin: directory, hash: `#${text}`},
     navigate: (url) => went.push(url),
     copy: async (given) => (await copy(given), copied.push(given))
   }
@@ -32,38 +32,32 @@ function opened(text, copy = async () => {}) {
   return {doc, env, went, copied, at: (id) => elements.get(id), section: () => sections.filter(({hidden}) => !hidden).map(({id}) => id)}
 }
 
-test("each link of the vectors is told for what it is, and none that they refuse by its form is taken", () => {
-  for (const {text, role, why} of vectors.links) assert.equal(kindOf(behind(text)), KINDS[role], why)
-  for (const {text, newer, by_address: byAddress, why} of vectors.link_refusals) {
-    if (!text.startsWith(SCHEME)) continue
-    // An address is read by the app: here it has the form of one.
-    const want = newer ? "newer" : byAddress ? "reaches" : text.includes("/setup") ? "setup" : "broken"
-    assert.equal(kindOf(behind(text)), want, why)
-  }
-})
-
-test("a link with its own # behind the page's, or written out behind it, is none, and a first administrator's is told in every spelling", () => {
-  const invites = vectors.links.find(({role}) => role === "invite").text
-  for (const text of ["", "/", "1", invites, invites.slice(SCHEME.length), `${linkOf("invite")}/`, `${linkOf("invite")}?x=1`, `${linkOf("invite")}.`]) assert.equal(kindOf(text), "broken", text)
-  const first = vectors.links.find(({role}) => role === "setup").text
-  for (const text of [first, first.slice(SCHEME.length), behind(first), behind(first).slice(0, -1), "1/setup", "2/4000/setup/x"]) assert.equal(kindOf(text), "setup", text)
-})
-
-test("an invitation and a plain link go to the app and to the clipboard, each by a press alone", async () => {
-  for (const [role, title] of [["invite", "You've been invited to a CYFR"], ["", "Open this CYFR in the app"]]) {
-    const link = vectors.links.find((link) => link.role === role).text
-    const text = behind(link)
-    const page = opened(text)
-    assert.deepEqual([page.section(), page.at("link-title").textContent, page.went, page.copied], [["link"], title, [], []])
+test("each page of the vectors says what its link is, and hands on that link and its own address, each by a press alone", async () => {
+  for (const {page: address, text, directory, why} of vectors.pages) {
+    const page = opened(behind(address), {directory})
+    const title = text.includes("/invite#") ? "You've been invited to a CYFR" : "Open this CYFR in the app"
+    assert.deepEqual([page.section(), page.at("link-title").textContent, page.went, page.copied], [["link"], title, [], []], why)
     page.at("go").onclick()
     await page.at("copy").onclick()
-    assert.deepEqual([page.went, page.copied], [[link], [`https://dir.test/open#${text}`]])
-    assert.equal(page.at("copied").textContent, "Copied.")
+    assert.deepEqual([page.went, page.copied, page.at("copied").textContent], [[text], [address], "Copied."], why)
   }
+})
+
+test("what the vectors refuse behind a page's # is taken by none, and a first administrator's is told in every spelling", () => {
+  const own = vectors.page_refusals.filter(({text}) => text.startsWith("https://cyfr.run/open#"))
+  assert.ok(own.length > 10)
+  for (const {text, newer, why} of own) assert.equal(kindOf(behind(text)), newer ? "newer" : why.startsWith("a setup link") ? "setup" : "broken", why)
+  // A link refused for its port, its address or its key is refused here too. An address is read by the app: here it has the form of one.
+  for (const {text, newer, by_address: byAddress, why} of vectors.link_refusals.filter(({text}) => text.startsWith("cyfr://link/"))) {
+    const want = newer ? "newer" : byAddress ? "reaches" : text.includes("/setup") ? "setup" : "broken"
+    assert.equal(kindOf(text.slice("cyfr://link/".length).replace("#", "/")), want, why)
+  }
+  const first = vectors.links.find(({role}) => role === "setup").text
+  for (const text of [first, first.slice("cyfr://link/".length), SETUP.slice(0, -1), "1/setup", "2/4000/setup/x"]) assert.equal(kindOf(text), "setup", text)
 })
 
 test("a first administrator's link, a newer one and a broken one go nowhere", () => {
-  for (const [text, section] of [[linkOf("setup"), "setup"], [`2${linkOf("").slice(1)}`, "newer"], [linkOf("invite").slice(0, -1), "broken"], ["", "broken"]]) {
+  for (const [text, section] of [[SETUP, "setup"], [`2${behind(REACHES.page).slice(1)}`, "newer"], [behind(INVITES.page).slice(0, -1), "broken"], ["", "broken"]]) {
     const page = opened(text)
     assert.deepEqual(page.section(), [section])
     assert.deepEqual([page.at("go").onclick, page.at("copy").onclick], [undefined, undefined])
@@ -71,8 +65,8 @@ test("a first administrator's link, a newer one and a broken one go nowhere", ()
 })
 
 test("the page writes the link nowhere, whatever it is and whatever is pressed", async () => {
-  for (const {text} of [...vectors.links, ...vectors.link_refusals]) {
-    const page = opened(behind(text), () => Promise.reject(new Error("denied")))
+  for (const text of [...vectors.pages.map(({page}) => page), ...vectors.page_refusals.map(({text}) => text)].filter((text) => text.includes("#"))) {
+    const page = opened(behind(text), {copy: () => Promise.reject(new Error("denied"))})
     page.at("go").onclick?.()
     await page.at("copy").onclick?.()
     const written = [...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => JSON.stringify(page.at(id))).join("")
@@ -81,18 +75,18 @@ test("the page writes the link nowhere, whatever it is and whatever is pressed",
 })
 
 test("a clipboard that takes nothing is said, with another way", async () => {
-  const page = opened(linkOf("invite"), () => Promise.reject(new Error("denied")))
+  const page = opened(behind(INVITES.page), {copy: () => Promise.reject(new Error("denied"))})
   await page.at("copy").onclick()
   assert.deepEqual([page.at("copied").hidden, page.at("copy-error").textContent], [true, "The link could not be copied. Copy this page's whole address instead."])
 })
 
 test("another link in the same tab takes the place of the first", () => {
-  const page = opened(linkOf("invite"))
-  page.env.location.hash = `#${linkOf("")}`
+  const page = opened(behind(INVITES.page))
+  page.env.location.hash = `#${behind(REACHES.page)}`
   shows(page.doc, page.env)
   page.at("go").onclick()
-  assert.deepEqual([page.at("link-title").textContent, page.went], ["Open this CYFR in the app", [appLink(linkOf(""))]])
-  page.env.location.hash = `#${linkOf("setup")}`
+  assert.deepEqual([page.at("link-title").textContent, page.went], ["Open this CYFR in the app", [REACHES.text]])
+  page.env.location.hash = `#${SETUP}`
   shows(page.doc, page.env)
   assert.deepEqual(page.section(), ["setup"])
 })
