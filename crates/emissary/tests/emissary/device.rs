@@ -20,7 +20,7 @@ use prima::json::{self, Members};
 use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::testkit::{integer, text, vectors};
-use prima::{Ingress, OpName};
+use prima::{Class, Ingress, OpName};
 use sanctum::testing::{Account, alice, bob, carol, is_shown, nonce};
 use sanctum::{ANSWERS_WITHIN, Moved};
 use serde_json::{Value, json};
@@ -1380,6 +1380,32 @@ async fn whoever_asks_is_shown_which_home_it_is_at_every_address_it_has() {
             case["name"]
         );
     }
+}
+
+/// Of two channels of one device what it says over the one that began later counts,
+/// whichever way each came and whichever says something first.
+#[tokio::test]
+async fn of_two_channels_of_a_device_the_one_that_began_later_counts() {
+    let house = House::new();
+    let (_device, _, cookie) = set_up(&house).await;
+    house.invites(&cookie).await;
+    let mut at_address = Device::opens(&house, alice()).await;
+    let mut by_link = Device::opens_through(&house, alice(), peer(1)).await;
+    for device in [&mut at_address, &mut by_link] {
+        device.signs_in(None).await;
+        device.admitted().await;
+    }
+
+    let mut by_link = Device::opens_through(&house, alice(), peer(2)).await;
+    let mut at_address = Device::opens(&house, alice()).await;
+    at_address.signs_in(None).await;
+    at_address.admitted().await;
+    by_link.signs_in(None).await;
+    let FromHome::Refused { class, .. } = by_link.hears().await else {
+        panic!("it has come again since")
+    };
+    assert_eq!(class, Class::Unavailable);
+    assert_eq!(by_link.closes().await, 1013);
 }
 
 /// How the home is reached is the first thing a device hears that stands, and it
