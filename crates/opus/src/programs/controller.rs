@@ -420,7 +420,9 @@ impl Opus {
             if open.as_ref().is_ok_and(|open| !open.contains(&live.id)) {
                 self.held.ended(live.id, Over::REMOVED);
             } else if let Some(over) = live.over().cloned() {
-                self.ends(&live, over).await;
+                // One that cannot be written down waits for the next round, as all
+                // does that is still owed after this one.
+                self.writes_end(&live, over).await;
             }
         }
     }
