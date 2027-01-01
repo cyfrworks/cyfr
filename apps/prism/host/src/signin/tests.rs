@@ -2,6 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 use super::*;
+use crate::links::SCHEME;
 use crate::testkit::{FakeDraw, FakeHolder, FakeLockWatch, FakeLog, Holds, directory};
 
 /// A device, its account's log, and what the app has kept of them.
@@ -159,7 +160,7 @@ fn link(back: &Return) -> String {
         Signed::Proof(proof) => object([("proof", proof.to_json())]),
     };
     let (attempt, signed) = (attempt.encoded(), fragment(&signed));
-    format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}")
+    format!("{SCHEME}:/account/done?attempt={attempt}&signed={signed}")
 }
 
 #[test]
@@ -769,7 +770,7 @@ fn a_return_that_starts_the_app_comes_before_anything_is_decided() {
             5,
         ),
         (back.clone(), ATTEMPT_MS),
-        ("run.cyfr.app:/oauth?state=n.x&code=y".to_owned(), 5),
+        (format!("{SCHEME}:/oauth?state=n.x&code=y"), 5),
     ] {
         let mut device = Device::new();
         let pending = device.start(0);

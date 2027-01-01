@@ -29,6 +29,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use prism_host::app::NAME;
 use prism_host::keys::{
     Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Seed, Signature,
     Unattended,
@@ -497,7 +498,7 @@ impl Ring {
 
 /// What an item is found by: as the app's, and as this key's.
 fn named(key: Option<&PublicKey>) -> HashMap<&'static str, String> {
-    let app = ("application", "run.cyfr.app".to_owned());
+    let app = ("application", NAME.to_owned());
     let key = key.map(|key| ("key", b64::encode_url(&key.0)));
     [app].into_iter().chain(key).collect()
 }

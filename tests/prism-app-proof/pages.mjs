@@ -23,6 +23,8 @@ export const SAYS = {
   elsewhere: "CYFR · 1 card waiting in another CYFR",
   /** The same while another home has something new. */
   newElsewhere: "CYFR · New in another CYFR",
+  /** What that one's line of the menu says after its name. */
+  isNew: " · New",
   signIn: "Sign in to CYFR",
   browser: "Go on in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
@@ -111,14 +113,14 @@ export function pages(desk) {
       await desk.presses("menu item", SAYS.another);
       await adds(host, link);
     },
-    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu. */
-    async opens(host) {
+    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu, which is `marked` where something is new there. */
+    async opens(host, marked = "") {
       await app.looksAtHomes();
-      await desk.presses("menu item", host);
+      await desk.presses("menu item", `${host}${marked}`);
     },
     /** The same, until it is there. */
-    async goes(host) {
-      await app.opens(host);
+    async goes(host, marked) {
+      await app.opens(host, marked);
       await desk.sees(SAYS.live(host));
       await desk.sees(SAYS.named(host));
     },
