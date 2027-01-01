@@ -109,10 +109,19 @@ func (s said) Has(kind string) bool {
 // IsID is whether the text is written as a transfer's id is.
 func IsID(text string) bool { return letters.IsID(text) }
 
-// says has the other node of the transfer be told.
-func (e *Transfers) says(ctx context.Context, t store.Transfer, kind string, body said) error {
-	body.Home, body.Host = t.Home, t.Host
-	return e.box.Say(ctx, e.other(t), t.ID, kind, body)
+// says has the other node of the transfer be told, by whoever is at that. Who looks at what is said is at
+// none, and has but answers.
+func (e *Transfers) says(ctx context.Context, t *under, kind string, body said) error {
+	row := e.row(t)
+	body.Home, body.Host = row.Home, row.Host
+	return e.box.Say(ctx, e.other(row), row.ID, kind, body)
+}
+
+// answers has the other node be told where it asks still (letters.Box.Answer).
+func (e *Transfers) answers(row store.Transfer, kind string, body said, over string, asks ...string) error {
+	body.Home, body.Host = row.Home, row.Host
+	_, err := e.box.Answer(e.ctx, e.other(row), row.ID, kind, body, over, asks...)
+	return err
 }
 
 // other is the other node of the transfer.

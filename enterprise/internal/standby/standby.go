@@ -413,7 +413,7 @@ func (e *Standbys) tells(ctx context.Context, t *under, kind string, body said) 
 	if was, told := t.told[kind]; told && letters.Same(was, body) {
 		return nil
 	}
-	if err := e.says(ctx, e.row(t), kind, body); err != nil {
+	if err := e.says(ctx, t, kind, body); err != nil {
 		return err
 	}
 	t.told[kind] = body
@@ -526,7 +526,7 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 			if err != nil {
 				// It holds up nothing here. It is asked again, and that node told then (clears).
 				e.Log.Warn("the other node is told later that it stands by no more", "standby", row.ID, "why", err)
-			} else if err := e.says(ctx, row, dismiss, said{Generation: opening}); err != nil {
+			} else if err := e.says(ctx, t, dismiss, said{Generation: opening}); err != nil {
 				return err
 			}
 		}
@@ -599,7 +599,7 @@ func (e *Standbys) sends(ctx context.Context, t *under, row store.Stand) error {
 		return nil
 	}
 	body := said{KID: key.Key.KID, Bundle: sealed.Bundle, Generation: sealed.Generation, Revision: sealed.Revision}
-	if err := e.says(ctx, row, bundle, body); err != nil {
+	if err := e.says(ctx, t, bundle, body); err != nil {
 		return err
 	}
 	body.Bundle = nil
@@ -659,7 +659,7 @@ func (e *Standbys) attests(ctx context.Context, t *under, row store.Stand, key *
 		return row, err
 	}
 	body := said{Generation: mark.Generation, AuthorityRev: &mark.AuthorityRev, Seq: next.WitnessSeq}
-	if err := e.says(ctx, next, witness, body); err != nil {
+	if err := e.says(ctx, t, witness, body); err != nil {
 		return next, err
 	}
 	t.told[witness] = body

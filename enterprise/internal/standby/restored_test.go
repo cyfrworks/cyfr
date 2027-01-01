@@ -551,6 +551,43 @@ func TestAStandbyThatIsTakenAwayWhileItIsListedIsNotRefused(t *testing.T) {
 	}
 }
 
+// barred is a node on which every home is barred.
+type barred struct{ Homes }
+
+func (barred) As(string) store.State { return store.Barred }
+
+// A home is barred at the node that stood by for it, which says so to the one that had it stand by no more,
+// for as long as that waits for it. Once nothing is there of that, it says nothing.
+func TestABarredCopyIsToldOfWhileItIsAskedFor(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	// Each does here what a test has it do alone.
+	a.Standbys.Stop()
+	b.Standbys.Stop()
+	waits := still(a.Standbys.Config)
+	defer waits.Stop()
+	config := b.Standbys.Config
+	config.Homes = barred{config.Homes}
+	stood := still(config)
+	defer stood.Stop()
+	id := strings.Repeat("a", 32)
+	row := store.Stand{ID: id, Home: home, Host: host, Primary: a.key.ID(), Node: b.key.ID(), State: store.StandbyCleared}
+	// What is not said where nobody waits is said once somebody does.
+	for _, is := range []bool{false, true} {
+		if is {
+			if err := waits.says(t.Context(), of(row), dismiss, said{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := stood.clears(row, []string{dismiss}); err != nil {
+			t.Fatal(err)
+		}
+		if said := bucket.Get(saidAt+id+"/"+refused) != nil; said != is {
+			t.Errorf("waited for: %t, and there is %v", is, lettersIn(bucket))
+		}
+	}
+}
+
 // The node that has the home is lost, and the one that stands by for it was put back, or was not.
 // Somebody who has the bucket's key alone writes a claim that names a node nobody knows: what the
 // one that stands by has of the home is the last there is, and stays.

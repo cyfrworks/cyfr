@@ -103,10 +103,18 @@ func (s said) Has(kind string) bool {
 	return is && letters.Same(s, only)
 }
 
-// says has the other of the two nodes be told.
-func (e *Standbys) says(ctx context.Context, b store.Stand, kind string, body said) error {
+// says has the other of the two nodes be told, by whoever is at the standby. Who looks at what is said is at
+// none, and has but answers.
+func (e *Standbys) says(ctx context.Context, t *under, kind string, body said) error {
+	b := e.row(t)
 	body.Home, body.Host = b.Home, b.Host
 	return e.box.Say(ctx, e.other(b), b.ID, kind, body)
+}
+
+// answers has the other of the two nodes be told where it asks still (letters.Box.Answer).
+func (e *Standbys) answers(ctx context.Context, b store.Stand, kind string, body said, over string, asks ...string) (said bool, err error) {
+	body.Home, body.Host = b.Home, b.Host
+	return e.box.Answer(ctx, e.other(b), b.ID, kind, body, over, asks...)
 }
 
 // other is the other of the two nodes.

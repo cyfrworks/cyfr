@@ -95,15 +95,13 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 			return e.reads(row, there)
 		}
 		if row.Primary == e.self && !has(refused) {
-			if asks, err := e.box.Asks(e.ctx, row.ID, dismiss, there...); err != nil || !asks {
-				return err
-			}
 			// Of a home that is this node's no more there is nothing to say but that.
 			opening, err := e.keyed(e.ctx, row)
 			if err != nil {
 				return errors.Join(err, e.reads(row, there))
 			}
-			return e.says(e.ctx, row, dismiss, said{Generation: opening})
+			_, err = e.answers(e.ctx, row, dismiss, said{Generation: opening}, dismiss, there...)
+			return err
 		}
 		if as := e.Homes.As(row.Home); row.Node == e.self && has(dismiss) && (as == store.Barred || as == store.Moving) {
 			return e.retains(e.ctx, row) // Also while the home's own node is asked for it.
@@ -113,10 +111,7 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 				return nil // That node does once it has heard why.
 			}
 			if has(appoint) {
-				if asks, err := e.box.Asks(e.ctx, row.ID, dismiss, appoint); err != nil || !asks {
-					return err
-				}
-				return e.refuses(e.ctx, row)
+				return e.refuses(row)
 			}
 		}
 	}
@@ -207,7 +202,8 @@ func (e *Standbys) retains(ctx context.Context, row store.Stand) error {
 	if told {
 		return nil
 	}
-	if err := e.says(ctx, row, refused, said{Why: fmt.Sprintf("the home is barred there, and nothing of it is deleted. `cyfr-hostd home remove %s`, typed there, takes it away", row.Home)}); err != nil {
+	said, err := e.answers(ctx, row, refused, said{Why: fmt.Sprintf("the home is barred there, and nothing of it is deleted. `cyfr-hostd home remove %s`, typed there, takes it away", row.Home)}, "", dismiss)
+	if err != nil || !said {
 		return err
 	}
 	e.mu.Lock()
@@ -303,21 +299,22 @@ func (e *Standbys) declines(row store.Stand, why error) error {
 		e.mu.Unlock()
 		return err
 	}
-	return e.refuses(e.ctx, row)
+	return e.refuses(row)
 }
 
 // before is why a node does not stand by where that is not known any more.
 const before = "it was so before that node was started last: why is in its log"
 
-// refuses tells the other node that this one does not stand by, and why.
-func (e *Standbys) refuses(ctx context.Context, row store.Stand) error {
+// refuses tells the other node, which asks this one to stand by, that it does not, and why.
+func (e *Standbys) refuses(row store.Stand) error {
 	e.mu.Lock()
 	why := e.lately[row.ID]
 	e.mu.Unlock()
 	if why == "" {
 		why = before
 	}
-	return e.says(ctx, row, refused, said{Why: why})
+	_, err := e.answers(e.ctx, row, refused, said{Why: why}, dismiss, appoint)
+	return err
 }
 
 // ErrNone is of a home that no node stands by for, as far as this one knows.

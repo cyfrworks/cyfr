@@ -389,7 +389,7 @@ func (e *Transfers) tells(ctx context.Context, t *under, kind string, body said)
 	if t.told {
 		return nil
 	}
-	if err := e.says(ctx, e.row(t), kind, body); err != nil {
+	if err := e.says(ctx, t, kind, body); err != nil {
 		return err
 	}
 	t.told = true
@@ -496,7 +496,7 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 			return fmt.Errorf("what the home's teller keeps is of opening %d, and the home was open by %d since: it was put back", sealed.Generation, held.Generation)
 		}
 		next.Predecessor = sealed.Generation
-		if err := e.says(ctx, row, bundle, said{KID: row.KID, Bundle: sealed.Bundle, Generation: next.Predecessor, AuthorityRev: &held.AuthorityRev}); err != nil {
+		if err := e.says(ctx, t, bundle, said{KID: row.KID, Bundle: sealed.Bundle, Generation: next.Predecessor, AuthorityRev: &held.AuthorityRev}); err != nil {
 			return err
 		}
 		next.State = store.TransferShipped
@@ -635,7 +635,7 @@ func (e *Transfers) gives(ctx context.Context, t *under, why string, heard bool)
 	if heard {
 		return e.box.Delete(ctx, next.ID, kinds...)
 	}
-	return e.says(ctx, next, abandon, e.has(ctx, next))
+	return e.says(ctx, t, abandon, e.has(ctx, next))
 }
 
 // takesIn is the next step of a transfer on the node that the home comes to.
@@ -968,7 +968,7 @@ func (e *Transfers) stops(ctx context.Context, t *under, row store.Transfer, bac
 		return replica.ErrHere
 	}
 	e.since(row, why)
-	if err := e.refuses(ctx, row); err != nil {
+	if err := e.says(ctx, t, refused, e.no(row.ID)); err != nil {
 		return err
 	}
 	within, done := context.WithTimeout(ctx, keepsWithin)
@@ -1064,10 +1064,7 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 			return e.box.Delete(e.ctx, row.ID, refused) // It was put back once, and has the home again.
 		}
 		if has(handedOff) && !has(routed) && row.Claimed > 0 {
-			if asks, err := e.box.Asks(e.ctx, row.ID, routed, handedOff); err != nil || !asks {
-				return err
-			}
-			return e.says(e.ctx, row, routed, said{Generation: row.Claimed})
+			return e.answers(row, routed, said{Generation: row.Claimed}, routed, handedOff)
 		}
 		return nil // The node the home left takes it away once it has heard.
 	case has(abandon):
@@ -1075,18 +1072,12 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 			return nil // The other node does once it has heard.
 		}
 	case sent && !has(refused) && (has(prepare) || has(importKey)):
-		if asks, err := e.box.Asks(e.ctx, row.ID, abandon, prepare, importKey); err != nil || !asks {
-			return err
-		}
-		return e.says(e.ctx, row, abandon, e.has(e.ctx, row))
+		return e.answers(row, abandon, e.has(e.ctx, row), abandon, prepare, importKey)
 	case !sent && has(refused):
 		return nil // That node does once it has heard why.
 	case !sent && (has(prepare) || has(bundle) || has(handedOff)):
 		// It was not told, or that did not arrive, or it asks late.
-		if asks, err := e.box.Asks(e.ctx, row.ID, abandon, prepare, bundle, handedOff); err != nil || !asks {
-			return err
-		}
-		return e.refuses(e.ctx, row)
+		return e.refuses(row)
 	}
 	return e.box.Delete(e.ctx, row.ID, kinds...)
 }
@@ -1239,21 +1230,22 @@ func (e *Transfers) declines(row store.Transfer, why error) error {
 		e.mu.Unlock()
 		return err
 	}
-	return e.refuses(e.ctx, row)
+	return e.refuses(row)
 }
 
 // before is why a home is not taken where that is not known any more.
 const before = "it was refused before that node was started last, or its transfer is over there: why is in its log"
 
-// refuses tells the other node that the home is not taken, and why.
-func (e *Transfers) refuses(ctx context.Context, row store.Transfer) error {
+// refuses tells the other node, which asks that the home be taken, that it is not, and why.
+func (e *Transfers) refuses(row store.Transfer) error {
+	return e.answers(row, refused, e.no(row.ID), abandon, prepare, bundle, handedOff)
+}
+
+// no is what the other node is told of why this one says no.
+func (e *Transfers) no(id string) said {
 	e.mu.Lock()
-	why := e.lately[row.ID]
-	e.mu.Unlock()
-	if why == "" {
-		why = before
-	}
-	return e.says(ctx, row, refused, said{Why: why})
+	defer e.mu.Unlock()
+	return said{Why: cmp.Or(e.lately[id], before)}
 }
 
 // ended writes down that a transfer is over by which no home came, so that none
@@ -1505,7 +1497,7 @@ func (e *Transfers) stays(ctx context.Context, t *under, next store.Transfer, as
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(e.unasks(ctx, t), e.says(ctx, next, abandon, e.has(ctx, next))); err != nil {
+	if err := errors.Join(e.unasks(ctx, t), e.says(ctx, t, abandon, e.has(ctx, next))); err != nil {
 		e.Log.Warn("the other node is told later that a home does not come", "transfer", next.ID, "why", err)
 	}
 	return nil

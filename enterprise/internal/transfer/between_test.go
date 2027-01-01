@@ -394,6 +394,66 @@ func TestWhatWasTakenAwayWhileItWasListedIsNotAnswered(t *testing.T) {
 	}
 }
 
+// homesRead has something be done each time that a node reads which homes it has.
+type homesRead struct {
+	Rows
+	before func()
+}
+
+func (r homesRead) Homes() ([]store.Home, error) {
+	r.before()
+	return r.Rows.Homes()
+}
+
+// What a node is asked is taken back while it finds out what to say. It answers what is asked still, and else
+// says nothing: of a home that another node asks whether it has, and of a transfer that it began itself and
+// knows nothing of any more, since hostd.db was put back.
+func TestAQuestionThatWasTakenBackIsNotAnswered(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	// Each does here what a test has it do alone.
+	a.Transfers.Stop()
+	b.Transfers.Stop()
+	asks, began := still(b.Transfers.Config), still(a.Transfers.Config)
+	defer asks.Stop()
+	defer began.Stop()
+	for name, test := range map[string]struct {
+		by           *Transfers
+		to           *side
+		kind, answer string
+		body         said
+	}{
+		"it has the home":       {asks, a, confirm, routed, said{Generation: 1}},
+		"it has not":            {asks, a, confirm, refused, said{Generation: 1000}},
+		"nothing comes of that": {began, b, prepare, abandon, said{Bytes: 1}},
+	} {
+		for _, back := range []bool{false, true} {
+			id, read := newID(), false
+			test.body.Home, test.body.Host = home, host
+			if err := test.by.box.Say(t.Context(), test.to.key.ID(), id, test.kind, test.body); err != nil {
+				t.Fatal(err)
+			}
+			config := a.Transfers.Config
+			config.Rows = homesRead{config.Rows, func() {
+				read = true
+				if back {
+					if err := test.by.box.Delete(t.Context(), id, kinds...); err != nil {
+						t.Error(err)
+					}
+				}
+			}}
+			answers := still(config)
+			defer answers.Stop()
+			if err := answers.begins(id, []string{test.kind}); err != nil || !read {
+				t.Fatalf("%s: it finds out: %t, %v", name, read, err)
+			}
+			if said := bucket.Get("group/transfers/"+id+"/"+test.answer) != nil; said == back {
+				t.Errorf("%s: taken back: %t, and there is %v", name, back, lettersIn(bucket))
+			}
+		}
+	}
+}
+
 // The other node said no and did not hear that this arrived. It is no all the same:
 // once the first has taken all away, what it asked is said again, with room for the
 // home by then, and the home does not come.

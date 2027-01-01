@@ -177,17 +177,24 @@ func (b *Box) List(ctx context.Context) (map[string][]string, error) {
 	return there, nil
 }
 
-// Asks is whether something about it asks for an answer still: one of the kinds is there, and over is not,
-// which says that all of it is over. Whoever answers what was listed asks this first. A list is of no one
-// moment, and all that it has may have been taken away since: an answer to that would stay, for nobody. But
-// over is taken away last: where it is not there, and another is that is looked at after, it was not said.
-func (b *Box) Asks(ctx context.Context, about, over string, kinds ...string) (bool, error) {
-	if text, err := b.Kept.Read(ctx, about, over); err != nil || text != nil {
-		return false, err
+// Answer is Say of what answers another node, and of what was listed: it is said only where that is asked
+// still, and else nothing is, which is no error. asks are the kinds that ask it, and over is the one that says
+// that all of it is over, or nothing where none does. A list is of no one moment, and all that it has may have
+// been taken away since: an answer to that would stay, for nobody. But over is taken away last: where it is
+// not there, and what asks is that is looked at after, it was not said.
+func (b *Box) Answer(ctx context.Context, to, about, kind string, body Body, over string, asks ...string) (said bool, err error) {
+	if over != "" {
+		if text, err := b.Kept.Read(ctx, about, over); err != nil || text != nil {
+			return false, err
+		}
 	}
-	for _, kind := range kinds {
-		if text, err := b.Kept.Read(ctx, about, kind); err != nil || text != nil {
-			return err == nil, err
+	for _, ask := range asks {
+		text, err := b.Kept.Read(ctx, about, ask)
+		if err != nil {
+			return false, err
+		}
+		if text != nil {
+			return true, b.Say(ctx, to, about, kind, body)
 		}
 	}
 	return false, nil

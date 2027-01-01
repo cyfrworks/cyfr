@@ -703,7 +703,7 @@ func (e *Transfers) opened(ctx context.Context, t *under, row store.Transfer) er
 	if err := e.is(t, next, e.Rows.MoveTransfer); err != nil {
 		return err
 	}
-	return errors.Join(e.unasks(ctx, t), e.says(ctx, row, abandon, e.has(ctx, row)))
+	return errors.Join(e.unasks(ctx, t), e.says(ctx, t, abandon, e.has(ctx, row)))
 }
 
 // regains has a home stay that was handed over, or be this node's again, by its operator's word:
