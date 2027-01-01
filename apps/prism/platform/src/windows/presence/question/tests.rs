@@ -250,7 +250,11 @@ fn nothing_is_asked_once_the_line_has_ended() {
     let mut context = Context::from_waker(Waker::noop());
     assert!(waits.as_mut().poll(&mut context).is_pending());
     until(&told, "asks a");
-    line.ends();
+    let ends = IAsyncAction::spawn(move || {
+        line.ends();
+        Ok(())
+    });
+    assert_eq!(comes(ends.into_future()), Some(Ok(())), "it never ended");
     assert_eq!(*held(&told), ["asks a", "closes a", "closes a"]);
     assert_eq!(comes(waits), Some(Err(PresenceError::Cancelled)));
     let next = asked(line, Tried::new(&told, 0), "b".to_owned(), clock);
