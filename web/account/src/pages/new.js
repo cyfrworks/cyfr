@@ -163,12 +163,12 @@ export class Creation {
     this.attempts.save(this.attempt)
   }
 
-  /** Continue an attempt kept in this browser with the code the person typed. */
+  /** Continue the one of the attempts `kept` in this browser whose code the person typed. */
   async resume(kept, text) {
     const {identifier, key} = await readCode(text)
-    if (identifier !== kept.identifier) refuse("other_code")
+    const attempt = kept.find((one) => one.identifier === identifier) ?? refuse("other_code")
     this.key = key
-    this.attempt = kept
+    this.attempt = attempt
   }
 
   /** A new name for an account whose name the registry refused; its claim is signed when sent. */
@@ -389,7 +389,7 @@ export async function run(doc, env) {
 
   const kept = creation.attempts.list()
   if (kept.length > 0) {
-    $(doc, "resume-name").textContent = `@${kept[kept.length - 1].name}`
+    $(doc, "resume-name").textContent = kept.map(({name}) => `@${name}`).join(" or ")
     only(doc, "resume")
   } else {
     only(doc, "choose")
@@ -398,7 +398,7 @@ export async function run(doc, env) {
   const resume = $(doc, "resume-continue")
   resume.addEventListener("click", () =>
     attempt(doc, resume, "resume-error", async () => {
-      await creation.resume(kept[kept.length - 1], $(doc, "resume-code").value)
+      await creation.resume(kept, $(doc, "resume-code").value)
       $(doc, "resume-code").value = ""
       await proceed()
     })

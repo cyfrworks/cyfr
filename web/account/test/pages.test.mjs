@@ -685,12 +685,33 @@ describe("/account/new", () => {
     assert.equal(kept.identifier, first.attempt.identifier)
     assert.equal(JSON.stringify(kept).includes(code), false, "the code is never stored")
     const other = await accountWithPasskey(world(), "bob")
-    await assert.rejects(second.resume(kept, other.code), {reason: "other_code"})
-    await assert.rejects(second.resume(kept, code.slice(0, -1) + (code.endsWith("0") ? "1" : "0")), {reason: "typo"})
-    await second.resume(kept, code.toLowerCase().replaceAll("-", " "))
+    await assert.rejects(second.resume([kept], other.code), {reason: "other_code"})
+    await assert.rejects(second.resume([kept], code.slice(0, -1) + (code.endsWith("0") ? "1" : "0")), {reason: "typo"})
+    await second.resume([kept], code.toLowerCase().replaceAll("-", " "))
     await second.submit()
     assert.equal(net.handles.get("alice"), kept.identifier)
     assert.deepEqual(second.attempts.list(), [], "the attempt is removed once done")
+  })
+
+  test("each attempt this browser kept is named, and goes on by its own code", async () => {
+    const net = world({policy: null})
+    const env = environment(await authenticator(identity.keys.passkey_1, null), net)
+    const codes = []
+    for (const name of ["first", "second", "third"]) {
+      const creation = await Creation.open(env)
+      codes.push(await creation.begin(name))
+      creation.savedCode()
+      env.clock.now++
+    }
+    for (const [code, named, name] of [[codes[0], "@first or @second or @third", "first"], [codes[2], "@second or @third", "third"], [codes[1], "@second", "second"]]) {
+      const doc = documentFor("new")
+      const at = (id) => doc.getElementById(id)
+      await createdRun(doc, env)
+      assert.equal(at("resume-name").textContent, named)
+      at("resume-code").value = code
+      await at("resume-continue").click()
+      assert.deepEqual([at("done").hidden, at("done-name").textContent.split(" ")[0], net.handles.has(name)], [false, `@${name}`, true])
+    }
   })
 
   test("drops an attempt after 24 hours", async () => {
@@ -1980,7 +2001,7 @@ describe("review regressions", () => {
     const env = environment(passkey, net, {storage})
     env.clock.now += 10 * 60 * 1000
     const resumed = await Creation.open(env)
-    await resumed.resume(resumed.attempts.list()[0], code)
+    await resumed.resume(resumed.attempts.list(), code)
     await assert.rejects(resumed.submit(), {reason: "policy_changed"})
     assert.deepEqual(
       net.sent.filter((request) => request.operation === "policy.accept").map((request) => request.body.policy_version),
@@ -2861,7 +2882,7 @@ test("a field left empty is asked for, and not told that it is wrong", async () 
   await assert.rejects(creation.check(" "), (error) => assert.equal(words(error), "Type your @name.") ?? true)
   await assert.rejects(creation.check("a b"), {reason: "name_invalid"})
   assert.equal(await creation.check(" Alice "), "alice")
-  await assert.rejects(creation.resume({}, ""), {reason: "code_empty"})
+  await assert.rejects(creation.resume([], ""), {reason: "code_empty"})
 })
 
 // `env` whose policy URL, `${ORIGIN}/terms`, answers `answer()`; every
