@@ -12,6 +12,7 @@ import type { WebhookCreateArgs } from "./gen/webhook.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, security, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
+import { Results } from "./results.ts";
 import { runs } from "./runs.ts";
 import { credentialChoices, listed } from "./settings/credentials.ts";
 import { MINUTES, type Starting, often, target, timed, usedReagents } from "./starting.ts";
@@ -142,20 +143,40 @@ export function automation(ground: Ground): View {
   /** What was filled in of a feed, as the home takes it: a control's choice is a text. */
   const fed = ({ every_minutes, reagent, ...filled }: Record<string, any>) => ({ ...filled, ...reagent, every_minutes: Number(every_minutes) }) as never;
   const refreshing = page.detail();
-  /**
-   * Lays what is held of the feeds' results beside a piece of their list, from `after` on, as that comes to stand there:
-   * where one is of another time than the list says, or of a feed that is not there any more, all of them are read anew.
-   * Which of the two is the newer one need not be known for that.
-   */
-  const lays = ({ feeds, next }: { feeds: readonly Feed[]; next?: string | undefined }, after = ""): void => {
-    const kept = new Map(feeds.map(({ name, kept_at }) => [name, kept_at]));
-    const isOfThese = (name: string) => name > after && (next === undefined || name <= next);
-    if ([...held.values()].some(({ name, at }) => (kept.has(name) || isOfThese(name)) && kept.get(name) !== at)) results.again();
+  const values = el("div", { class: "feed-values rows", hidden: "" });
+  const drawn = new Rows<Value>(values, ({ at, result }, called) => row(called, when(at), el("code", {}, JSON.stringify(result.value))), ({ name, label }) => [name, label]);
+  const both = new Results();
+  let shown: readonly Value[] = [];
+  /** How many feeds the list is to have: read anew, it goes as far as it was shown or asked for. */
+  let far = 0;
+  /** How often the list is being read: as that ends it is known whether it is behind. */
+  let going = 0;
+  const draws = (isRead = false) => {
+    const { shown: now, isBehind } = both.now;
+    if (now.length !== shown.length || now.some((one, nth) => one !== shown[nth])) {
+      shown = now;
+      drawn.set(now);
+      values.hidden = now.length === 0;
+    }
+    if (isBehind && (isRead || going === 0)) void feeds?.again();
   };
   feeds = page.list(
     async (after) => {
-      const { feeds } = await kernel.call("feed.list", after ? { after } : {});
-      return { items: feeds.feeds, next: feeds.next, shown: () => lays(feeds, after) };
+      const items: Feed[] = [];
+      let next = after;
+      both.asks(after === undefined);
+      if (after !== undefined) far++;
+      going++;
+      try {
+        do {
+          const { feeds } = await kernel.call("feed.list", next ? { after: next } : {});
+          items.push(...feeds.feeds);
+          next = feeds.next;
+        } while (next !== undefined && after === undefined && items.length < far);
+      } finally {
+        going--;
+      }
+      return { items, next };
     },
     (is, again, called) => {
       const { name, revision, label, state, entry, function: starts, every_minutes, last } = is;
@@ -180,23 +201,25 @@ export function automation(ground: Ground): View {
     },
     "There are no feeds.",
     ({ name, label }) => [name, label],
+    (items) => {
+      far = items.length;
+      both.lists(items);
+      draws(true);
+    },
   );
-  const values = el("div", { class: "feed-values rows", hidden: "" });
-  const held = new Map<string, Value>();
-  const drawn = new Rows<Value>(values, ({ at, result }, called) => row(called, when(at), el("code", {}, JSON.stringify(result.value))), ({ name, label }) => [name, label]);
   const results = reading(kernel, "your feeds", "feed.values", {}, {
     item(value) {
-      held.set(value.name, value);
-      drawn.set([...held.values()]);
-      values.hidden = false;
+      both.brings(value);
+      draws();
     },
     reread() {
-      held.clear();
-      drawn.set([]);
-      values.hidden = true;
+      both.clear();
+      draws();
     },
+    // A feed that was deleted meanwhile sends nothing more: what it brought goes with the list.
+    retried: () => void feeds?.again(),
   });
-  ends.push(() => results.end());
+  ends.push(() => (results.end(), both.clear()));
   const feed = page.form(
     "feed.set",
     [{ name: "name", like: "weather", names: true, about: "What a page reads it by: small letters, digits and hyphens." }, ...kept()],

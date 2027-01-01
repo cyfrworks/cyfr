@@ -711,9 +711,10 @@ export class Page implements View {
    * Where two of its things may have one name, `named` says the key and the name of each, and a row is made with what its thing is called among them (`Rows`).
    * `none` is said where there is nothing of the list there is by then: a sentence, or on a page that holds nothing yet what it says of that (`nothingYet`).
    * Whoever turned to a row since it was asked for keeps it until they leave it: only then what was read takes its place, which `shown` is told of.
+   * `holds` is told of all there is of it as it was read, before that and however it is drawn: of nothing, where the whole of it could not be read.
    * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined; shown?: () => void }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string | HTMLElement), named?: (item: Item) => Choice): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined; shown?: () => void }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string | HTMLElement), named?: (item: Item) => Choice, holds?: (items: readonly Item[]) => void): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const there = new Rows<Item>(rows, (item, name) => row(item, () => read(), name), named);
@@ -724,6 +725,8 @@ export class Page implements View {
     /** What was read as it failed, or nothing for the whole. */
     let failed: string | undefined;
     let asks: (() => Promise<unknown>) | undefined;
+    /** All there is of it, as it was read. */
+    let held: readonly Item[] = [];
     /** Which reading is the last one that was asked for: an older one's answer is dropped. */
     let reading = 0;
     /** `at` is where the focus was as it was asked for: nowhere, where nobody asked. */
@@ -757,6 +760,7 @@ export class Page implements View {
         const page = await load(next);
         if (mine !== reading) return;
         const isAnew = next === undefined || page.anew;
+        holds?.((held = isAnew ? page.items : [...held, ...page.items]));
         const draw = () => {
           if (isAnew) there.set(page.items);
           else there.add(page.items);
@@ -782,7 +786,9 @@ export class Page implements View {
         retry.hidden = false;
         message.textContent = failure(error, "This list could not be read.");
         more.hidden = true;
-        if (next === undefined) replaces(() => rows.replaceChildren());
+        if (next !== undefined) return;
+        holds?.((held = []));
+        replaces(() => rows.replaceChildren());
       } finally {
         if (mine === reading) {
           rows.setAttribute("aria-busy", "false");

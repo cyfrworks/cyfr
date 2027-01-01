@@ -241,7 +241,7 @@ test("where its person is signed in is said to be old while the home does not sa
   let sessions = [mine, other];
   const { rows, home, answer, button, page, pass, showing } = await shown({}, () => true, ({ op }) => (op === "session.list" ? (sessions ? { listed: { more: false, devices: [], sessions } } : {}) : undefined));
   const there = () => rows().filter((row) => row.textContent.startsWith("Signed in ")).length;
-  const isOld = () => page.textContent.includes("This list may be out of date.");
+  const isOld = () => page.textContent.includes("This page may be out of date.");
   const subs = () => home.sent.filter(({ t, stream }) => t === "sub" && stream === "session.changes") as Json[];
   const last = () => subs().at(-1)?.id;
   const says = () => (home.say({ t: "ev", id: last(), seq: 1, data: { item: { refresh: true, data: {} } } }), answer());
@@ -293,7 +293,7 @@ test("where its person is signed in is said to be old from when the line is cut 
   let sessions = [mine, other];
   const { rows, home, answer, page, cuts, returns } = await shown({}, () => true, ({ op }) => (op === "session.list" ? { listed: { more: false, devices: [], sessions } } : undefined));
   const there = () => rows().filter((row) => row.textContent.startsWith("Signed in ")).length;
-  const isOld = () => page.textContent.includes("This list may be out of date.");
+  const isOld = () => page.textContent.includes("This page may be out of date.");
   assert.deepEqual([there(), isOld()], [2, false]);
   cuts();
   assert.deepEqual([there(), isOld()], [2, true]);
@@ -674,7 +674,7 @@ test("a device that is let in is not offered to be refused where only half of th
     made.home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
     made.home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
     await made.answer();
-    assert.match(made.page.textContent, /This list may be out of date\./);
+    assert.match(made.page.textContent, /This page may be out of date\./);
     assert.deepEqual(made.rows().filter(isOf(pc.name)).map((row) => row.querySelectorAll("button").map((key) => key.textContent)), keys, fails);
   }
 });
@@ -702,7 +702,7 @@ test("the keyboard stays at its key as the page is read again, also where that i
   await reads();
   assert.ok(key("Laptop") === remove);
   isAt(remove);
-  // A device comes in: the rows of the others are drawn anew, and the key that adds one is the same.
+  // A device comes in: the rows of the others are drawn anew, and so is the key that adds one.
   isIn = true;
   await reads();
   assert.ok(key("Laptop") !== remove);
@@ -712,7 +712,8 @@ test("the keyboard stays at its key as the page is read again, also where that i
   isIn = false;
   sessions = [mine, other];
   await reads();
-  isAt(adds);
+  assert.ok(made.button("Add another computer of yours") !== adds);
+  isAt(made.button("Add another computer of yours"));
   const out = key(signedIn(OPENED - 86_400_000));
   out.focus();
   sessions = [mine, later, other];
@@ -792,4 +793,36 @@ test("what its person always allows stands on the page as soon as a card of thei
   calls.heard({ ...card, state: "settled", verdict: "allow_always" } as never);
   await answer();
   assert.equal(asked(), then);
+});
+
+test("whatever the page shows of the home is read again after a break: how a chat stands, what a restore suspended, and whether its person administers the CYFR", async () => {
+  let isLater = false;
+  const { page, rows, home, answer, cuts, returns, button } = await shown({}, () => true, ({ op }) => {
+    if (op === "channel.list") return { channels: { channels: [{ channel: fixtureId("std", 2), platform: "external", label: "Dispatch", ...(isLater ? { state: "suspended", reason: "paused", allow_once: false } : { state: "active", allow_once: true }) }], more: false } };
+    if (op === "vault.list") return { entries: { entries: [{ entry: fixtureId("ent", 1), name: "Restored item", state: isLater ? "live" : "suspended" }], more: false } };
+    if (op === "athanor.get") return { athanor: { administrator: !isLater } };
+    return undefined;
+  });
+  const chat = () => rows().find(isOf("Dispatch")) as FakeElement;
+  const keys = () => chat().querySelectorAll("button").map((made) => made.textContent);
+  assert.match(chat().textContent, /active, may allow something once/);
+  assert.deepEqual(keys(), ["Stop it allowing once", "Pause"]);
+  assert.match(page.textContent, /Restored item/);
+  assert.ok(button("Invite someone"));
+  (chat().querySelectorAll("button")[0] as FakeElement).focus();
+  cuts();
+  assert.match(page.textContent, /may be out of date/);
+  isLater = true;
+  returns();
+  const { id } = home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
+  home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
+  await answer();
+  assert.doesNotMatch(page.textContent, /may be out of date/);
+  assert.match(chat().textContent, /paused/);
+  assert.doesNotMatch(chat().textContent, /may allow something once/);
+  assert.deepEqual(keys(), ["Let it allow once", "Go on"]);
+  assert.doesNotMatch(page.textContent, /Restored item/);
+  assert.equal(button("Invite someone"), undefined);
+  assert.ok(page.contains(document.activeElement as unknown as FakeElement), "the keyboard is still in the page");
 });

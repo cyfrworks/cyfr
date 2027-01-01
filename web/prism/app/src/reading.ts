@@ -15,6 +15,8 @@ export interface Shows<Item> {
   reread(): void;
   /** Whether all of it has come. One that stops then has done what it was for. */
   over?(): boolean;
+  /** Its person has it read again where it stopped: what was read before is shown until something comes in its place. */
+  retried?(): void;
   /** Whether it is being read. */
   live?(is: boolean): void;
 }
@@ -41,7 +43,7 @@ export function reading<Name extends keyof Streams>(kernel: Pick<Kernel, "follow
         on.live?.(false);
         if (on.over?.()) return;
         stale = true;
-        element.replaceChildren(stopped(reason, what, message), button("Try again", read));
+        element.replaceChildren(stopped(reason, what, message), button("Try again", () => (read(), on.retried?.())));
       },
     });
   };

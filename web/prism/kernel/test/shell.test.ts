@@ -2979,3 +2979,34 @@ test("whoever closes a form while it asks hears how that ended, over nothing the
     }
   }
 });
+
+test("a press that is sent again to a home that began anew is answered: on the question where it waits yet, and else in the bar by its name", async () => {
+  const OF = {
+    busy: { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" },
+    expired: { class: "conflict", reason: "card_settled", message: "This card has expired.", stage: "handler" },
+    lost: { class: "uncertain", reason: "answer_lost", message: "What was asked may or may not have happened.", stage: "once" },
+  };
+  for (const [what, refusal] of Object.entries(OF)) {
+    const kernel = await document_();
+    const { home, clock, system, status } = kernel;
+    home.greet("app1", "act_1");
+    const show = () => home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...line } });
+    show();
+    home.say({ t: "ret", id: home.sent.findLast(({ op }) => op === "athanor.get")?.id, ok: { athanor: { ...SAM, name: "sam" } } });
+    await settle();
+    clock.advance(GUARD_MS);
+    system.querySelectorAll("button").find((made) => made.textContent === "Deny")?.click();
+    const first = home.sent.find(({ op }) => op === "system.settle") as Json;
+    home.last.heard.close();
+    clock.advance(8_000);
+    home.greet("app1", "act_2");
+    const second = home.sent.find(({ op }) => op === "system.settle") as Json;
+    assert.deepEqual([second.idem, system.open], [first.idem, false]);
+    const isThere = what === "busy";
+    if (isThere) show();
+    home.say({ t: "ret", id: second.id, refusal });
+    await settle();
+    assert.deepEqual([system.open && system.textContent.includes(refusal.message), status.textContent], isThere ? [true, ""] : [false, `${line.title}: ${refusal.message}`], what);
+    kernel.end();
+  }
+});
