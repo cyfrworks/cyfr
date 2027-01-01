@@ -753,7 +753,7 @@ pub(crate) fn late(row: &CardRow, now: u64) -> bool {
 
 /// Keeps a new card, and its raising as the first change to it.
 pub(crate) fn raise(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
-    row.seq = rows.next_card_seq(row.asked_of.is_some())?;
+    row.seq = rows.next_card_seq(row.asked_of)?;
     rows.add_card(row)?;
     rows.add_card_event(&CardEvent::of(row))?;
     rows.signal(CARDS);
@@ -787,7 +787,7 @@ pub(crate) fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
         forget_passing(row)?;
     }
     row.revision += 1;
-    row.seq = rows.next_card_seq(row.asked_of.is_some())?;
+    row.seq = rows.next_card_seq(row.asked_of)?;
     rows.set_card(row)?;
     rows.add_card_event(&CardEvent::of(row))?;
     rows.signal(CARDS);

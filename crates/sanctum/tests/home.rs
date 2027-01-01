@@ -3078,7 +3078,7 @@ impl std::task::Wake for Woken {
 }
 
 /// How far apart the places are of what a person is told wherever they are.
-const APART: u64 = 1 << 16;
+const APART: u64 = 1 << 20;
 
 #[tokio::test]
 async fn every_change_to_a_card_is_read_in_its_order_from_any_earlier_place() {

@@ -512,7 +512,7 @@ fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> 
     (signed.line, signed.number) = (None, None);
     always.verdict = Some(Verdict::AllowAlways);
     for mut card in cards {
-        card.seq = rows.next_card_seq(card.asked_of.is_some())?;
+        card.seq = rows.next_card_seq(card.asked_of)?;
         rows.add_card(&card)?;
         rows.add_card_event(&CardEvent::of(&card))?;
     }
