@@ -1513,7 +1513,7 @@ test("one of the crew and a file of a source that are left as they were have no 
   const home = writes("r:local.mine", { revision: 3, origin: "built" });
   home.files.set("src/lib.rs", "a");
   const source = await ground(home.answers);
-  for (const [view, label, title] of [[settings(crew.ground, "aqua"), "Change", "Change aqua"], [entry(source.ground, "r:local.mine"), "Edit", "Edit src/lib.rs"]] as const) {
+  for (const [view, label, title] of [[settings(crew.ground, "aqua"), "Change", "Change your Aqua"], [entry(source.ground, "r:local.mine"), "Edit", "Edit src/lib.rs"]] as const) {
     const made = await shown(view);
     const opens = made.button(label);
     for (let time = 0; time < 2; time++) {
@@ -3208,6 +3208,16 @@ test("an installation that goes on is the home's to say: whoever comes back find
   assert.equal(kernel.asked("program.status").length, before);
 });
 
+test("two programs that their maker calls alike are told apart by the names they have here", async () => {
+  const { made, kernel, view } = await standing([knownOne(), knownOne({ program: "work" }), knownOne({ program: "opencode", command: "cyfr-opencode opencode" })], stood({ is: "available", account: { is: "signed_in" } }));
+  for (const title of ["Claude Code (claude-code)", "Claude Code (work)", "OpenCode"]) assert.ok(rowOf(made, title), title);
+  kernel.answers["program.session"] = { opened: { session: "s1", revision: 3 } };
+  rowOf(made, "Claude Code (work)").button("Open terminal").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.match(made.classed("terminal")[0]?.textContent ?? "", /^Claude Code \(work\).*Your keys go to Claude Code \(work\)\./s);
+  view.end?.();
+});
+
 test("where nothing runs programs the page says so once, at its top, and not in each row", async () => {
   const nowhere = refusal("locus_unavailable", "Nothing can run just now.", "unavailable");
   for (const [administrator, tells] of [[true, "run cyfr status on its server"], [false, "tell an administrator"]] as const) {
@@ -3282,6 +3292,7 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
   await press("Sign in");
   assert.deepEqual(kernel.asked("program.session"), [{ program: "claude-code", act: { open: { columns: 80, rows: 24, sign_in: 1 } } }]);
   assert.deepEqual([windowOn(made).tagged("h2")[0]?.textContent, windowOn(made).classed("window-body").map(({ hidden }) => hidden)], ["Sign in to Claude Code", [true, false]]);
+  assert.match(windowOn(made).textContent, /Your keys go to Claude Code\. Press Ctrl\+M to leave it\./);
   // It has the keyboard, and Escape is the program's then: the window is closed by it only once somebody left the terminal.
   const escapes = () => {
     let isKept = false;
@@ -3408,6 +3419,8 @@ test("the page of an Aqua that nothing answers for leads in two steps, and the s
   assert.deepEqual(connect.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.tagged("button")[0]?.textContent]), [["Claude Code", "Set up"], ["OpenAI Codex", "Set up"], ["Antigravity", "Set up"], ["OpenCode", "Set up"], ["Grok Build", "Set up"], ["OpenAI key", "Add key"], ["OpenRouter key", "Add key"]]);
   assert.deepEqual([choose.getAttribute("data-stands"), made.classed("choice")[0]?.hidden, made.classed("fold")[0]?.hidden], ["later", true, true]);
   assert.equal(made.button("Ask Aqua").hidden, true);
+  // What CYFR would ask by itself stands for nothing until then, in the crew neither.
+  assert.equal(rowOf(made, "Your Aqua").classed("setting-meta")[0]?.textContent, "Not set up");
   view.end?.();
 });
 
@@ -3429,6 +3442,7 @@ test("what is connected is there to choose in the second step, with the models t
   assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(""), /^Your Aqua uses Claude Code from your next message\.$/);
   // Then the page is of the crew, and what is connected is folded after it.
   assert.deepEqual([ready(), made.classed("steps")[0]?.hidden, part("aqua-connect").tagName, part("aqua-crew").tagged("h2")[0]?.textContent], ["Ready", true, "details", "Crew"]);
+  assert.equal(rowOf(made, "Your Aqua").classed("setting-meta")[0]?.textContent, "Claude Code");
   assert.match(part("aqua-connect").textContent, /^Programs and keysClaude Code connected/);
   made.button("Ask Aqua").click();
   assert.deepEqual(gone, [{ page: "thread" }]);
@@ -6101,9 +6115,10 @@ async function changesCrew(one: ReturnType<typeof whole>, values: Json) {
   const made = await shown(settings(on, "aqua"));
   made.button("Change").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  const open = form(made, `Change ${one.name}`);
+  const title = `Change ${one.name === "aqua" ? "your Aqua" : one.name}`;
+  const open = form(made, title);
   const labels = open.tagged("label").map((label) => label.tagged("span")[0]?.textContent);
-  await fill(made, `Change ${one.name}`, values);
+  await fill(made, title, values);
   return { sent: kernel.asked("crew.set"), trouble: open.classed("trouble")[0]?.textContent, labels };
 }
 
@@ -6152,7 +6167,7 @@ test("whoever is asked by one version of a reagent goes by the one in use once t
     [whole("aqua", 3, { text: "Mine.", tools: ["file.read"] }, aqua), { text: "Mine.", tools: ["file.read"] }],
   ] as [Json, Json][]) {
     const { made, kernel, press } = await crewOf({ ...one, brain: thinksBy(PINNED) });
-    assert.match(made.textContent, new RegExp(`${one.name} is set to version 2\\.0\\.3 of r:local\\.openai\\. Version 2\\.1\\.0 is here\\.`));
+    assert.match(made.textContent, new RegExp(`${one.name === "aqua" ? "Your Aqua" : one.name} is set to version 2\\.0\\.3 of r:local\\.openai\\. Version 2\\.1\\.0 is here\\.`));
     await press(USE);
     assert.match(made.textContent, /Nowgpt-5\.2, through r:local\.openai:2\.0\.3Thengpt-5\.2, through r:local\.openai, at the version in use: 2\.1\.0 now, and whichever you choose later/);
     assert.match(made.textContent, /Everything else stays as it is\./);
@@ -6335,11 +6350,11 @@ test("a part is its person's own or as CYFR comes with it by the choice that is 
     const made = await shown(settings(on, "aqua"));
     made.button("Change").click();
     for (let turn = 0; turn < 3; turn++) await settle();
-    const open = form(made, "Change aqua");
+    const open = form(made, "Change your Aqua");
     const parts = open.tagged("fieldset").filter((part) => part.classed("target").length === 0);
     assert.equal(parts.length, 2);
     for (const part of parts) does(part.tagged("select")[0] as Page, part.tagged("input", "textarea")[0] as Page);
-    await fill(made, "Change aqua", {});
+    await fill(made, "Change your Aqua", {});
     const { text, tools, release } = kernel.asked("crew.set")[0] as Json;
     return { text, tools, release };
   };
@@ -6772,12 +6787,12 @@ test("no late answer opens a form over what is typed in another", async () => {
     if (how !== "read") await twice(made.classed("ships")[0] as Page, "Take these words");
     made.button("Change").click();
     for (let turn = 0; turn < 3; turn++) await settle();
-    const typed = form(made, "Change aqua").tagged("textarea")[0] as Page;
+    const typed = form(made, "Change your Aqua").tagged("textarea")[0] as Page;
     typed.value = "A draft.";
     typed.dispatch("input");
     answers?.(how === "read" ? { crew: { crew: rules } } : how === "set" ? { set: { revision: 5 } } : { changed: { revision: 5 } });
     for (let turn = 0; turn < 5; turn++) await settle();
-    assert.equal((form(made, "Change aqua")?.tagged("textarea")[0] as Page | undefined)?.value, "A draft.", how);
+    assert.equal((form(made, "Change your Aqua")?.tagged("textarea")[0] as Page | undefined)?.value, "A draft.", how);
     assert.equal(form(made, "Change rules"), undefined, how);
   }
 });
@@ -6798,14 +6813,14 @@ test("an editor holds still while a button of its own is on its way, and closes 
       const made = await shown(settings(on, "aqua"));
       made.button("Change").click();
       for (let turn = 0; turn < 3; turn++) await settle();
-      const model = () => form(made, "Change aqua")?.tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Which model")?.tagged("input")[0];
+      const model = () => form(made, "Change your Aqua")?.tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Which model")?.tagged("input")[0];
       const types = (text: string) => (model()?.selects(0, model()?.value.length), model()?.types(text));
       if (draft) types(draft);
       await twice(made, label);
       // Nothing is typed, sent or pressed while that is on its way.
       types("sonnet");
       assert.equal(model()?.value, draft ?? "opus", on_);
-      for (const other of ["Change aqua", "Take these words"]) made.classed("setting-detail")[0]?.button(other).click();
+      for (const other of ["Change your Aqua", "Take these words"]) made.classed("setting-detail")[0]?.button(other).click();
       await settle();
       assert.equal(kernel.asked("crew.set").length, 1, on_);
 
@@ -6814,16 +6829,16 @@ test("an editor holds still while a button of its own is on its way, and closes 
       answers?.(how === "set" ? { set: { revision: 3 } } : how === "changed" ? { changed: { revision: 3 } } : refusal("unavailable", "Not just now."));
       for (let turn = 0; turn < 8; turn++) await settle();
       if (!draft) {
-        assert.equal(form(made, "Change aqua"), undefined, on_);
+        assert.equal(form(made, "Change your Aqua"), undefined, on_);
         continue;
       }
       // The draft is there, can be typed on, and is saved over what is there by now.
       assert.equal(model()?.value, draft, on_);
-      if (how === "set") assert.match(made.classed("feedback").map((one) => one.textContent).join(), /What you filled in for aqua is still here and not saved/, on_);
+      if (how === "set") assert.match(made.classed("feedback").map((one) => one.textContent).join(), /What you filled in for your Aqua is still here and not saved/, on_);
       types("sonnet");
       assert.equal(model()?.value, "sonnet", on_);
       if (how !== "set") continue;
-      made.classed("setting-detail")[0]?.button("Change aqua").click();
+      made.classed("setting-detail")[0]?.button("Change your Aqua").click();
       await settle();
       answers?.({ changed: { revision: 3 } });
       for (let turn = 0; turn < 8; turn++) await settle();
@@ -6847,7 +6862,7 @@ test("what is said of a draft once it was kept is not said where another editor 
   const made = await shown(settings(on, "aqua"));
   made.button("Change").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  const model = form(made, "Change aqua").tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Which model")?.tagged("input")[0] as Page;
+  const model = form(made, "Change your Aqua").tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Which model")?.tagged("input")[0] as Page;
   model.types("haiku");
   await twice(made, "Take these words");
   for (let turn = 0; turn < 3; turn++) await settle();

@@ -22,10 +22,10 @@ const idOf = (one: Connected) => ("program" in one ? `program ${one.program.prog
 
 /**
  * Has `page` lead its person to an Aqua that answers: `leads` stands at its head until that is done, and `folded` has the
- * programs and the keys after `crew`, the part for the crew, from then on. `changed` has the crew read again. With `keys`
+ * programs and the keys after `crew`, the part for the crew, from then on. `changed` has the crew read again, and `stands` is told whether the Aqua is set up, as soon as that is known and as it becomes another. With `keys`
  * the way to add a key is brought into view.
  */
-export function connects(ground: Ground, page: Page, { crew, changed, keys }: { crew: HTMLElement; changed(): unknown; keys: boolean }): { leads: HTMLElement; folded: HTMLElement; end(): void } {
+export function connects(ground: Ground, page: Page, { crew, changed, stands: tells, keys }: { crew: HTMLElement; changed(): unknown; stands(isSet: boolean): void; keys: boolean }): { leads: HTMLElement; folded: HTMLElement; end(): void } {
   const { kernel } = ground;
   const standings = standingsOf(kernel);
   let programs: Program[] = [];
@@ -71,15 +71,15 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
   page.added = async (name) => {
     await reads();
     const program = programs.find(({ program }) => program === name);
-    if (program) sets({ program }, knownOf(program.command) && "install");
+    if (program) sets({ program, beside: programs }, knownOf(program.command) && "install");
   };
   const does = (program: Program, step: Step): unknown => {
     switch (step) {
       case "install":
       case "update":
-        return sets({ program }, "install");
+        return sets({ program, beside: programs }, "install");
       case "sign_in":
-        return sets({ program }, "sign_in");
+        return sets({ program, beside: programs }, "sign_in");
       case "ask":
         return standings.again(program);
       case "aqua":
@@ -97,7 +97,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
     const rowOf = (program: Program) => {
       const at = stand(standings, program, () => used() === program.program, (step) => does(program, step));
       draws.push(at.draws);
-      const made = row(titleOf(program), metadata(at.state, at.version), at.next);
+      const made = row(titleOf(program, programs), metadata(at.state, at.version), at.next);
       made.append(at.why);
       return made;
     };
@@ -120,7 +120,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
       const is = standings.of(one);
       const state = is?.state === "asking" ? is.was : is?.state;
       return is !== undefined && state !== undefined && (isReady({ state }, one) || (state === "unknown" && listing.has(one.program)));
-    }).map((program): Connected => ({ title: titleOf(program), program })),
+    }).map((program): Connected => ({ title: titleOf(program, programs), program })),
     ...SERVICES.filter((service) => has.own.has(service) || has.lent.has(service)).map((service): Connected => ({ title: `${service.title} key`, service })),
   ];
   const which = el("select", {});
@@ -215,6 +215,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
     for (const draw of draws) draw();
     if (!isRead) return;
     const { word, tone, isSet, asks: canAsk } = stands();
+    tells(isSet);
     if (state.textContent !== word) state.replaceChildren(...(word ? [pill(word, tone)] : []));
     asks.hidden = !isSet;
     asks.disabled = !canAsk;
@@ -247,6 +248,8 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
     const isLast = latest();
     // What cannot be read of the keys keeps nobody from a program.
     const found = await page.reads(() => Promise.all([kernel.call("program.list", {}), keyed(ground).catch(() => undefined), keysOf(ground).catch(() => undefined)]), "How your Aqua is set up couldn’t be read.");
+    // Where it is not known, what was chosen is said as it was.
+    if (!found && isLast() && !isRead) tells(true);
     if (!found || !isLast()) return;
     const [list, is, keys] = found;
     [programs, aqua, isRead] = [list.programs.programs, is, true];

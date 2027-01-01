@@ -84,8 +84,14 @@ function freeName({ name }: Known, programs: readonly Program[]): string {
 }
 /** Those that CYFR knows and that are not among `programs` yet. */
 export const addable = (programs: readonly Program[]): Known[] => KNOWN.filter((known) => !programs.some((one) => isAquas(one) && knownOf(one.command) === known));
-/** What its person calls `program`: one that CYFR knows is called what its maker does. */
-export const titleOf = (program: Program) => (isAquas(program) && knownOf(program.command)?.title) || program.program;
+/** What its maker calls `program`, or its person where CYFR does not know it. */
+const makersTitle = (program: Program) => (isAquas(program) && knownOf(program.command)?.title) || program.program;
+/** What `program` is called among `all`: what its maker calls it, and with the name it has here where there is another of those. */
+export function titleOf(program: Program, all: readonly Program[]): string {
+  const title = makersTitle(program);
+  const isOnly = all.every((one) => one.program === program.program || makersTitle(one) !== title);
+  return isOnly || title === program.program ? title : `${title} (${program.program})`;
+}
 /** Has `known` be there beside `programs`, which its person signs for. Resolves to it as it is now. */
 export async function addsKnown({ kernel }: Ground, known: Known, programs: readonly Program[]): Promise<Program | undefined> {
   const { created } = await kernel.call("program.create", { program: freeName(known, programs), way: "brain", command: known.command, folder: { kept: { megabytes: MEGABYTES } } });

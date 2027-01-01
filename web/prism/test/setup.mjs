@@ -90,6 +90,7 @@ await proof(async (keep) => {
   await press(".rail button", "Settings");
   await press(".sections button", "Your Aqua");
   await page.waitFor(APP, "the two steps", () => document.querySelectorAll(".page .steps .step").length === 2 && document.getElementById("aqua-ready")?.textContent === "Not set up");
+  await page.waitFor(APP, "the crew, which has nothing to answer by", () => document.querySelector(".row .setting-meta")?.textContent === "Not set up");
   await shoot("aqua-1-nothing-connected");
   await isNarrow("the page that leads");
   step("whoever has nothing connected is led to it in two steps");
@@ -134,6 +135,7 @@ await proof(async (keep) => {
   await press(".next-step button", "Sign in");
   await sees("its sign-in, with the keyboard", (now) => now?.title === "Sign in to Claude Code" && now.isTyping);
   await page.waitFor(APP, "what it asks for", () => document.querySelector(".screen")?.textContent.includes("Paste code here"));
+  assert.match(await page.call(APP, () => document.querySelector(".window").textContent), /Your keys go to Claude Code\./);
   await shoot("window-3-signing-in");
   await isNarrow("the sign-in");
   // Escape is the program's. Somebody who left the terminal closes the window by it.

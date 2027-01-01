@@ -100,10 +100,12 @@ await proof(async (keep) => {
     const [across, down] = await page.call(APP, middle, selector);
     await page.press(x + across, y + down);
   };
-  const even = async (what) => {
-    const { rows, is, isCut } = await page.call(APP, isEven);
-    assert.deepEqual([Math.round(rows * 10) / 10, isCut], [is, false], what);
-  };
+  /** The page may come to its size in more than one step, and the program is told of each. */
+  const even = (what) =>
+    until(what, async () => {
+      const { rows, is, isCut } = await page.call(APP, isEven);
+      return Math.round(rows * 10) / 10 === is && !isCut;
+    });
 
   await page.resize(1100, 900);
   await page.goto(`${home.origin}/login`);

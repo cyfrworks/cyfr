@@ -184,7 +184,7 @@ export function programs(ground: Ground, page: Page): () => void {
       : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They aren’t shown or kept, because they may hold what you signed in with in its folder.`)]
       : "unshown" in answer ? [el("p", {}, `It wrote errors, ${when(answer.unshown.at)}, that couldn’t be checked for your credentials, so they aren’t shown.`)]
       : [el("p", {}, "No errors, or none still kept. They’re kept until this CYFR stops.")];
-    terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
+    terminal.replaceChildren(el("h3", {}, called(program)), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
   }
   /** The programs that may reach every public host, each at the revision it may: as it is there it is refused none. */
   const everywhere = new Map<string, number>();
@@ -234,7 +234,7 @@ export function programs(ground: Ground, page: Page): () => void {
     if (!(await read((sentence) => void (isMine() && page.say(sentence)))) || !isMine()) return;
     close();
     told = { program, read };
-    terminal.replaceChildren(el("h3", {}, program), element, el("div", { class: "acts" }, button("Close", () => (turn(), terminal.replaceChildren()))));
+    terminal.replaceChildren(el("h3", {}, called(program)), element, el("div", { class: "acts" }, button("Close", () => (turn(), terminal.replaceChildren()))));
   }
   /** The panel of each program's folder, and the turns at reading it: of several readings the last one is what is said of it, whoever asked for it. */
   const folders = new Map<string, { panel: HTMLElement; reads: () => () => boolean }>();
@@ -266,7 +266,7 @@ export function programs(ground: Ground, page: Page): () => void {
     panel.replaceChildren(el("p", { role: "status" }, `${says}It keeps up to ${megabytes.toLocaleString()} megabytes. ${held}`), el("div", { class: "acts" }, page.act("program.empty", { program, seen: folder }, emptied), closes));
     if (panel.parentElement === terminal) return;
     close();
-    terminal.replaceChildren(el("h3", {}, `The folder of ${program}`), panel);
+    terminal.replaceChildren(el("h3", {}, `The folder of ${called(program)}`), panel);
   }
   /** Each program that a session is being opened of. */
   const opening = new Set<string>();
@@ -300,16 +300,16 @@ export function programs(ground: Ground, page: Page): () => void {
   page.added = async (name) => {
     await list.again();
     const program = all.find(({ program }) => program === name);
-    if (program) sets({ program }, knownOf(program.command) && "install");
+    if (program) sets({ program, beside: all }, knownOf(program.command) && "install");
   };
   /** What the one button of a row does. */
   const does = (program: Program, step: Step): unknown => {
     switch (step) {
       case "install":
       case "update":
-        return sets({ program }, "install");
+        return sets({ program, beside: all }, "install");
       case "sign_in":
-        return sets({ program }, "sign_in");
+        return sets({ program, beside: all }, "sign_in");
       case "ask":
         return standings.again(program);
       case "aqua":
@@ -322,14 +322,14 @@ export function programs(ground: Ground, page: Page): () => void {
     const kept = "kept" in folder;
     const openedAt = new Map(apart(sessions.map(({ session, opened_at }) => [session, when(opened_at)]), [], (at) => at));
     return el("div", { class: "row-below" },
-      facts({ ...(name !== titleOf(program) && { Name: name }), Command: command, ...(ended[0] && { "Last ended": ended[0].reason }) }),
+      facts({ ...(name !== titleOf(program, all) && { Name: name }), Command: command, ...(ended[0] && { "Last ended": ended[0].reason }) }),
       el("div", { class: "acts" },
         ...sessions.map(({ session, way: used }) => {
           const at = openedAt.get(session) ?? "";
           return used === "terminal" ? button(`Watch the one opened ${at}`, () => watch(name, session, revision)) : ending(name, session, at, again);
         }),
         isAquas(program) && kept && button("Update", () => standings.install(program)),
-        isAquas(program) && kept && button("Sign in again", () => sets({ program }, "sign_in")),
+        isAquas(program) && kept && button("Sign in again", () => sets({ program, beside: all }, "sign_in")),
         way === "mcp" && ended.length > 0 && button("Its last errors", () => wrote(name)),
         way && kept && button("Its folder", () => keeps(name)),
         way && hosts && button("Hosts it couldn’t reach", () => missed(name)),
@@ -340,6 +340,11 @@ export function programs(ground: Ground, page: Page): () => void {
   };
   /** All there are, as they were read last. */
   let all: Program[] = [];
+  /** What the program of this name is called on the page. */
+  const called = (name: string): string => {
+    const program = all.find(({ program }) => program === name);
+    return program ? titleOf(program, all) : name;
+  };
   /** Has each that an Aqua may use asked how it stands, the one that this person's uses first. */
   const asksAll = (anew = false) => standings.asks(all.filter(isAquas).sort((one, other) => Number(other.program === used) - Number(one.program === used)), anew);
   const list: Listing = page.list(
@@ -357,7 +362,7 @@ export function programs(ground: Ground, page: Page): () => void {
       const { program: name, command, way, sessions, revision, hosts } = program;
       if (hosts) everywhere.delete(name);
       else everywhere.set(name, revision);
-      const title = titleOf(program);
+      const title = titleOf(program, all);
       const at = isAquas(program) ? stand(standings, program, () => used === name, (step) => does(program, step)) : undefined;
       if (at) draws.set(name, at.draws);
       else draws.delete(name);
@@ -597,7 +602,7 @@ export function programs(ground: Ground, page: Page): () => void {
       void looks();
     };
     told = { program, read: owes };
-    const at: Watched = watched(ground, page, { program, session, opened: size, over() {
+    const at: Watched = watched(ground, page, { program, called: called(program), session, opened: size, over() {
       owes();
       void list.again();
     } });
@@ -619,7 +624,7 @@ export function programs(ground: Ground, page: Page): () => void {
       if (close === leaves) leaves();
       void list.again();
     });
-    terminal.replaceChildren(el("h3", {}, program), at.element, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
+    terminal.replaceChildren(el("h3", {}, called(program)), at.element, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
     at.terminal.comes();
     owes();
   }

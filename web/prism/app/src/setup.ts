@@ -16,8 +16,8 @@ import { uses } from "./settings/aqua.ts";
 import { addsKnown, isReady, says, standingsOf, stepOf, titleOf } from "./standing.ts";
 import { sizeIn } from "./terminal.ts";
 
-/** What is set up: a program that CYFR knows and that is not there yet, among those that are, or one that is. */
-export type Sets = { known: Known; beside: readonly Program[] } | { program: Program };
+/** What is set up, among the programs that are there: one that CYFR knows and that is not there yet, or one that is. */
+export type Sets = ({ known: Known } | { program: Program }) & { beside: readonly Program[] };
 /** What the page does that a window is opened on. */
 export interface Opener {
   /** The step that is begun as the window opens, where its person pressed for that. */
@@ -60,7 +60,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   /** It as it is there, once it is. */
   let program = "program" in of ? of.program : undefined;
   const known = "known" in of ? of.known : knownOf(of.program.command);
-  const title = program ? titleOf(program) : (known?.title ?? "");
+  const title = program ? titleOf(program, of.beside) : (known?.title ?? "");
   const isFree = known?.isFree === true;
   /** What the person's Aqua uses, as far as that is known once it was read. */
   let aqua: Keyed | undefined;
@@ -126,7 +126,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     if (answer && "opened" in answer) {
       const { session } = answer.opened;
       if (isOpen && isMine()) {
-        const shown = watched(ground, page, { program: of.program, session, opened: size, over() {
+        const shown = watched(ground, page, { program: of.program, called: title, session, opened: size, over() {
           // A sign-in that is done ends by itself: its program says so, and the steps are back.
           if (at?.shown === shown && isToSignIn) void standings.again(of).then(() => void (at?.shown === shown && isReady(standings.of(of), of) && leaves(false, true)));
         } });
