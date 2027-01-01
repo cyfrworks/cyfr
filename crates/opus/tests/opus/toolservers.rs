@@ -17,6 +17,8 @@ mod bare;
 #[cfg(target_os = "linux")]
 #[path = "toolservers/live.rs"]
 mod live;
+#[path = "toolservers/orders.rs"]
+mod orders;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;

@@ -140,8 +140,9 @@ impl Using {
         };
         let number = match self.leave(opus, tx, owner, execution)? {
             Leave::Given(number) => number,
-            Leave::Asked(_) => return Err(LEAVE_OVER),
-            Leave::Refused(why) => return Err(why),
+            // Nothing of this transaction is kept. Whoever is told so looks again
+            // (`asks`), and keeps what was refused.
+            Leave::Asked(_) | Leave::Refused(_) => return Err(LEAVE_OVER),
         };
         let used = self.used.clone();
         tx.after_commit(move || {

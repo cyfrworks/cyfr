@@ -83,6 +83,8 @@ mod letting;
 mod names;
 #[path = "home/older.rs"]
 mod older;
+#[path = "home/orders.rs"]
+mod orders;
 #[path = "home/places.rs"]
 mod places;
 #[path = "home/rates.rs"]

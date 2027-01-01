@@ -420,8 +420,8 @@ pub enum Settlement {
     Denied,
     /// Its time ran out: its person said neither yes nor no.
     Unanswered,
-    /// The credential it asked about is no more, and nobody said no: the call
-    /// is made again, and told that.
+    /// What it asked about is not so any more, its credential or who reads there, and
+    /// nobody said no: the call is made again, and is told that or asked anew.
     Gone,
 }
 
