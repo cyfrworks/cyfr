@@ -639,6 +639,9 @@ pub struct Surface {
     left: Vec<u64>,
     /// Whether the device is locked, so that nobody can be before it.
     locked: bool,
+    /// Whether its person closed the app's window, and nothing of the app is to
+    /// be seen until they open it again.
+    unseen: bool,
     /// The last number given to an instance, a presentation, a page, a
     /// question or a decision.
     last: u64,
@@ -665,6 +668,7 @@ impl Surface {
             over: Vec::new(),
             left: Vec::new(),
             locked: false,
+            unseen: false,
             last: 0,
         }
     }
@@ -1389,11 +1393,11 @@ impl Surface {
         acts
     }
 
-    /// The window the surface is owned by and modal to is another now. A
-    /// platform takes an owner only as a window is made, so the surface is
-    /// made anew: what it presents is shown again there, guarded. Nothing
-    /// interrupts a decision, a settlement or a submission: the surface goes
-    /// once that has ended.
+    /// The window the surface is owned by and modal to is another now, or out of
+    /// its person's sight. A platform takes an owner only as a window is made, so
+    /// the surface is made anew, at once or as they open the app: what it presents
+    /// is shown again there, guarded. Nothing interrupts a decision, a settlement
+    /// or a submission: the surface goes once that has ended.
     pub fn owned_anew(&mut self, now: Steady) -> Vec<Act> {
         let Document::Up { number, .. } = self.document else {
             return Vec::new();
@@ -1520,7 +1524,7 @@ impl Surface {
                 self.document = Document::Going { number };
                 vec![Act::Destroy(number)]
             }
-            Document::None if self.next().is_some() => {
+            Document::None if self.next().is_some() && !self.unseen => {
                 let number = self.number();
                 self.document = Document::Up {
                     number,
@@ -1679,6 +1683,12 @@ impl Surface {
         let mut acts = self.again(token, item, now);
         acts.extend(self.say(None, refusal));
         acts
+    }
+
+    /// Whether its person typed something there that is not sent.
+    pub(crate) fn is_typed(&self) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|it| it.typed && !it.is_carried())
     }
 
     /// Has what is presented say something beside its answers.
@@ -2115,6 +2125,14 @@ impl Surface {
             None => self.advance(now),
         });
         acts
+    }
+
+    /// The app `is` out of its person's sight, or not any more. While it is, no
+    /// window is made here: whatever asks of them waits, and they are called for
+    /// it all the same.
+    pub fn out_of_sight(&mut self, is: bool, now: Steady) -> Vec<Act> {
+        self.unseen = is;
+        self.advance(now)
     }
 
     /// Nobody can sign any more, since the device or its key is locked or the

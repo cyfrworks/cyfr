@@ -44,6 +44,8 @@ async function imageOf(...of) {
     await new Promise((resolve) => setTimeout(resolve, 20_000));
   }
 }
+/** Where the stand-in for the desktop's panel (`panel.py`) writes what it shows, each time that it is another picture. */
+const PANEL = "/tmp/panel";
 /** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, the locker of its own, and how it is told of an authority, of a package and of the version it has. */
 const SYSTEMS = {
   ".deb": {
@@ -155,7 +157,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     done = comes.catch(() => {});
     return noted(byHand(does), HAND_MS, comes);
   }
-  const isRunning = async () => (await text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }))) !== "";
+  const isRunning = async () => (await process()) !== "";
   const tabs = new Set();
   let pictured = 0;
 
@@ -177,10 +179,31 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
   // Where a browser saves files, as a desktop has it.
   await ada("--pipe", "--wait", "sh", "-c", `mkdir -p ~/Downloads ~/.config && echo 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >~/.config/user-dirs.dirs`);
   let desk;
-  const screen = await screens[kind]({ name, root, ada, text, hand, locker: system.locker });
+  /** The desktop has no panel until it begins one. */
+  const panel = {
+    async begins() {
+      await ada("--unit=panel", "python3", "/panel.py", PANEL);
+      await until("the panel", async () => (await text(root(`test -e ${PANEL} && echo there || true`))) === "there");
+    },
+    ends: () => ada("--pipe", "--wait", "sh", "-c", `systemctl --user stop panel && rm ${PANEL}`),
+    /** What it shows of the app now: its picture, and the lines of its menu. */
+    now: async () => (await text(root(`cat ${PANEL}`))).split("\n").filter(Boolean).map((line) => JSON.parse(line)).at(-1),
+    presses: () => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Press"),
+    chooses: (line) => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Choose", "s", line),
+  };
+  const process = () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
+  /** By which unit the app is started. One that runs has its own, in which whatever it starts in its place goes on, as in a desktop's scope. */
+  const unit = async () => [`--unit=${(await process()) === "" ? "prism" : "again"}`, "--property=KillMode=process"];
+  const screen = await screens[kind]({ name, root, ada, text, hand, unit, locker: system.locker });
   const notices = await shown({ root, ada, text });
   desk = {
     releases,
+    panel,
+    process,
+    /** The system puts a newer app where the one is that runs. */
+    replaces: () => root("cp /usr/bin/prism /usr/bin/prism.newer && mv /usr/bin/prism.newer /usr/bin/prism"),
+    /** The desktop hands the app a link of its own, as it does for any program. */
+    hands: (link) => ada("xdg-open", link),
     /** Which version the system says is installed. What follows a hyphen in a release's stands behind a tilde there. */
     version: async () => (await text(root(system.version))).replace("~", "-"),
     /** The app tells them by which command the system installs what it fetched. They run that very one, say yes to what it asks, and open the app again. */
@@ -227,13 +250,20 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     keys: (...names) => hand("keys", ...names),
     /** Nobody's press starts it, so it takes the keyboard from no other program: they go to its window themselves, unless the screen is locked. */
     async starts() {
-      await ada("--unit=prism", ...screen.unasked, "/usr/bin/prism");
+      await ada(...(await unit()), ...screen.unasked, "/usr/bin/prism");
       if (!(await screen.isLocked?.())) await screen.activates();
     },
-    async closes() {
+    async closesWindow() {
       // They go to its window, which has not the keyboard where it opened under the locker.
       await screen.activates();
       await desk.keys("alt+F4");
+    },
+    async ticks(entry) {
+      await desk.presses("menu", "CYFR");
+      await desk.presses("check menu item", entry);
+    },
+    async closes() {
+      await desk.closesWindow();
       await until("the app's end", async () => !(await isRunning()));
     },
     /** Has their browser go to `address`. */
@@ -316,6 +346,12 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await screen.activates();
     },
     isHandedOn: screen.isHandedOn,
+    putsAway: screen.putsAway,
+    /** They put the app away, and quit it by its picture's menu. */
+    async quitsFromAway() {
+      await screen.goesAway();
+      await panel.chooses("Quit CYFR");
+    },
     notices,
     /** They go to a program's window, as by a desktop's list of windows. */
     goesToApp: () => screen.activates(),

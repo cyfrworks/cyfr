@@ -63,7 +63,7 @@ operations:
     comes_to: { set: done, asked: asked }
     words:
       title: Keep this fresh
-      sentence: It runs under your name until you end it, whether you are here or not.
+      sentence: While active, it runs under your name until you end it, whether you are here or not.
       labels:
         name: Called
         seen: The revision it is changed from

@@ -11,6 +11,7 @@
 import { placeOf } from "../../shared/src/address.ts";
 import { aquaFace, drawing, shape } from "../../shared/src/aqua.ts";
 import { account, quoted } from "../../shared/src/names.ts";
+import { RUNS } from "../../shared/src/runs.ts";
 import { tile } from "../../shared/src/tile.ts";
 import { el } from "./dom.ts";
 import { type FormDialog, line } from "./form.ts";
@@ -287,6 +288,14 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     field.addEventListener("input", () => void Object.assign(pasted, { typed: field.value, isTheirs: true }));
     return (pasted.address = field);
   };
+  /** What is said to whoever comes in by an invitation: for as long as it is one that stands in `field`, or that the CYFR is gone to with. */
+  const comes = (field: HTMLInputElement): HTMLElement => {
+    const runs = el("p", { class: "runs" });
+    const looks = () => void (runs.hidden = (runs.textContent = going?.invited || /\/invite[/#]/.test(field.value) ? RUNS : "") === "");
+    field.addEventListener("input", looks);
+    looks();
+    return runs;
+  };
   /** Its person goes on in the field that stands there now: with what they typed in it, which goes unsaid with the page, and with the keyboard where it was, but for what is typed for the system's own window. */
   const resumes = (field: HTMLInputElement, isAt: boolean) => {
     if (pasted.isTheirs) form.typed(field);
@@ -336,11 +345,11 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       sent.value ||= byLink ? "cyfr://link/…" : home;
       const busy = el("button", { type: "button", class: "approve", "aria-busy": "true", "aria-label": "Adding" }, spin());
       sent.disabled = busy.disabled = true;
-      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua(), ...whom], below: [ways, ...out] });
+      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), comes(sent), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua(), ...whom], below: [ways, ...out] });
       return;
     }
     const link = address({ required: "", placeholder: "https://…", ...(said ? { "aria-invalid": "true" } : {}) }, "Link");
-    void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : page.offered ? [] : [el("p", { class: "hint" }, IN_ALREADY)]), ...back, ways, ...out] });
+    void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link, comes(link)], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : page.offered ? [] : [el("p", { class: "hint" }, IN_ALREADY)]), ...back, ways, ...out] });
     return resumes(link, true);
   }
 
@@ -394,7 +403,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   const menus = new Map<HTMLElement, string>();
   let back: HTMLElement | undefined;
   const list = el("div", { class: "cyfrs" }, ...page.homes.map(row));
-  void form.ask("Your CYFRs", "", [list, link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, above: first ? whom : [], below: first ? out : foot });
+  void form.ask("Your CYFRs", "", [list, link, comes(link)], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, above: first ? whom : [], below: first ? out : foot });
   pasted.list = list;
   // Its person is as far down the list as they were. Whoever comes to it from another page has not been at its field yet.
   if (scrolled) list.scrollTop = scrolled;

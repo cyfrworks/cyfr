@@ -35,24 +35,24 @@ expect() {
 HOME_AT=http://localhost:4000
 TOKEN=$(printf '%064d' 7)
 OTHER=$(printf '%064d' 8)
-said() { printf '%s\n' "CYFR is running." "" "  Prism on this computer: $HOME_AT/" "$@"; }
+said() { printf '%s\n' "CYFR is running." "" "  Open on this computer: $HOME_AT/" "$@"; }
 token_of() { said "$@" | setup_token "$HOME_AT"; }
-OPEN="Open $HOME_AT/setup#$TOKEN to set up its first person."
+OPEN="Open $HOME_AT/setup#$TOKEN to set up its first administrator."
 expect "$TOKEN" "the link cyfr up gives" token_of "$OPEN"
 expect "" "no link" token_of
-expect "" "a link at another address" token_of "Open http://h-abcdefghijklmnop.localhost:4000/setup#$TOKEN to set up its first person."
-expect "" "a link in another sentence" token_of "The link is made, for once CYFR runs: $HOME_AT/setup#$TOKEN"
-expect "" "two links" token_of "$OPEN" "Open $HOME_AT/setup#$OTHER to set up its first person."
+expect "" "a link at another address" token_of "Open http://h-abcdefghijklmnop.localhost:4000/setup#$TOKEN to set up its first administrator."
+expect "" "a link in another sentence" token_of "The link is made, and it opens once CYFR runs: $HOME_AT/setup#$TOKEN"
+expect "" "two links" token_of "$OPEN" "Open $HOME_AT/setup#$OTHER to set up its first administrator."
 expect "" "the one link twice" token_of "$OPEN" "$OPEN"
-expect "" "a token cut short" token_of "Open $HOME_AT/setup#${TOKEN:1} to set up its first person."
-expect "" "a token too long" token_of "Open $HOME_AT/setup#0$TOKEN to set up its first person."
+expect "" "a token cut short" token_of "Open $HOME_AT/setup#${TOKEN:1} to set up its first administrator."
+expect "" "a token too long" token_of "Open $HOME_AT/setup#0$TOKEN to set up its first administrator."
 
 redacted() { printf '%s\n' "$1" | links_redacted; }
-expect "Open $HOME_AT/setup#<the token> to set up its first person." "a transcript without its token" redacted "$OPEN"
+expect "Open $HOME_AT/setup#<the token> to set up its first administrator." "a transcript without its token" redacted "$OPEN"
 expect "a $HOME_AT/setup#<the token>, b https://cyfr.test/setup#<the token>." "every link of a line" \
   redacted "a $HOME_AT/setup#$TOKEN, b https://cyfr.test/setup#$OTHER."
 expect "at $HOME_AT/setup#<the token>" "a token the screen cut" redacted "at $HOME_AT/setup#${TOKEN:0:20}"
-expect "Prism on this computer: $HOME_AT/" "a line with no link" redacted "Prism on this computer: $HOME_AT/"
+expect "Open on this computer: $HOME_AT/" "a line with no link" redacted "Open on this computer: $HOME_AT/"
 
 A=ghcr.io/cyfrworks/cyfr
 D=sha256:$TOKEN
@@ -83,8 +83,8 @@ AA="    sudo sh -c 'apparmor_parser -R /etc/apparmor.d/$P && rm /etc/apparmor.d/
 removals() {
   local want=$1 name=$2 profile=$3 own=$4 got
   shift 4
-  printf '%s\n' "cyfr uninstall removes:" "  this program, /home/proof/.local/bin/cyfr" "CYFR is uninstalled. Left as they were:" \
-    "  the stack's volumes, which this command removes:" "$@" >"$dir/transcript"
+  printf '%s\n' "cyfr uninstall removes:" "  the cyfr command, /home/proof/.local/bin/cyfr" "CYFR is uninstalled. These stay as they were:" \
+    "  CYFR's Docker volumes, which this command removes:" "$@" >"$dir/transcript"
   if printed_removals "$dir/transcript" "$profile" "$F" "$own"; then got=pass; else got=fail; fi
   if [ "$got" = "$want" ]; then echo "ok: $name ($got)"; else echo "FAIL: $name: read $got, want $want"; failed=1; fi
 }

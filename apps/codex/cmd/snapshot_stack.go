@@ -202,14 +202,14 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	ctx, cancel := context.WithTimeout(base, stackReadBackstop)
 	defer cancel()
 	write := call.writable != nil
-	what := "read of its storage"
+	what := "read of its data"
 	switch {
 	case write && call.kept:
-		what = "write of the folders programs keep"
+		what = "write of the programs' folders"
 	case call.kept:
-		what = "read of the folders programs keep"
+		what = "read of the programs' folders"
 	case write:
-		what = "write of its storage"
+		what = "write of its data"
 	}
 	name := stackRunName(write)
 	clock := &progress{at: time.Now()}
@@ -273,7 +273,7 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	cancel()
 	select {
 	case <-stalled:
-		return fmt.Errorf("the stack's %s made no progress for %s, so it was ended", what, stall)
+		return fmt.Errorf("CYFR's %s made no progress for %s, so it was ended", what, stall)
 	default:
 	}
 	if in != nil && in.failed() != nil {
@@ -285,9 +285,9 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	case runErr == nil:
 		return nil
 	}
-	failed := fmt.Errorf("the stack's %s through its image %s failed (%v)", what, u.config.image, runErr)
+	failed := fmt.Errorf("CYFR's %s through the image %s failed (%v)", what, u.config.image, runErr)
 	if noImage(stderr.Bytes()) {
-		failed = fmt.Errorf("%w; a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull %s' first", failed, readerService)
+		failed = fmt.Errorf("%w. If CYFR never ran here, the image may be missing: run 'cyfr up' or `%s` first", failed, composeSaid("pull "+readerService))
 	}
 	if call.mayFail {
 		return failed
@@ -327,7 +327,7 @@ func (u *updater) keepToolLines(failed error, what string, lines []byte) error {
 	name := u.toolLog
 	if name == "" {
 		if err := access.MkdirPrivate(snapshotsFolder); err != nil && !errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("%w; its programs' own lines could not be kept (%v)", failed, err)
+			return fmt.Errorf("%w; the details could not be saved (%v)", failed, err)
 		}
 		abs, _ := filepath.Abs(filepath.Join(snapshotsFolder, "cyfr-"+u.command+"-"+updateNow().UTC().Format("20060102T150405Z")+".log"))
 		u.toolLog = abs
@@ -335,13 +335,13 @@ func (u *updater) keepToolLines(failed error, what string, lines []byte) error {
 	}
 	f, err := openToolLog(name)
 	if err == nil {
-		_, err = fmt.Fprintf(f, "== the stack's %s\n%s\n", what, u.redactor().Text(string(lines)))
+		_, err = fmt.Fprintf(f, "== CYFR's %s\n%s\n", what, u.redactor().Text(string(lines)))
 		err = errors.Join(err, f.Close())
 	}
 	if err != nil {
-		return fmt.Errorf("%w; its programs' own lines could not be kept (%v)", failed, err)
+		return fmt.Errorf("%w; the details could not be saved (%v)", failed, err)
 	}
-	return linesKept{fmt.Errorf("%w; its programs' own lines are in %s", failed, name)}
+	return linesKept{fmt.Errorf("%w; the details are in %s", failed, name)}
 }
 
 // linesKept is a failure whose programs' own lines a file now holds, so a
@@ -441,7 +441,7 @@ func (u *updater) listThroughStack(base context.Context, dir string, shallow boo
 			}
 			e, ok := parseStackEntry(strings.TrimSuffix(record, "\x00"))
 			if !ok {
-				return fmt.Errorf("the stack's listing of %s holds %q, which does not read", dir, record)
+				return fmt.Errorf("CYFR's listing of %s holds %q, which could not be read", dir, record)
 			}
 			entries = append(entries, e)
 		}
@@ -482,7 +482,7 @@ func (u *updater) readFolder(dir, part, folder, what string) error {
 	case i < 0:
 		return nil
 	case near[i].kind != 'd':
-		return fmt.Errorf("%s %s is not a directory", what, folder)
+		return fmt.Errorf("%s %s is not a folder", what, folder)
 	}
 	root, err := os.OpenRoot(filepath.Join(dir, part))
 	if err != nil {
@@ -493,7 +493,7 @@ func (u *updater) readFolder(dir, part, folder, what string) error {
 	err = u.runThroughStack(free, nil, func(r io.Reader) error { return w.writeStorage(tar.NewReader(r)) },
 		"tar", "--hard-dereference", "-C", "/", "-cf", "-", "--", rootRel(folder))
 	if err == nil && !w.rootSeen {
-		err = fmt.Errorf("the stack's read of %s holds no folder at %s", what, folder)
+		err = fmt.Errorf("what was read of %s holds no folder at %s", what, folder)
 	}
 	return err
 }
@@ -533,11 +533,11 @@ func nextEntry(tr *tar.Reader) (*tar.Header, string, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, "", io.EOF
 		}
-		return nil, "", fmt.Errorf("the stack's read of its storage did not read as an archive (%w)", err)
+		return nil, "", fmt.Errorf("what was read of CYFR's data is not a valid archive (%w)", err)
 	}
 	name := path.Clean(filepath.ToSlash(h.Name))
 	if path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
-		return nil, "", fmt.Errorf("the stack's read of its storage holds %q, which lies outside what it was asked for", h.Name)
+		return nil, "", fmt.Errorf("what was read of CYFR's data holds %q, which was not asked for", h.Name)
 	}
 	return h, "/" + name, nil
 }
@@ -554,7 +554,7 @@ func (w *stackWriter) writeStorage(tr *tar.Reader) error {
 			return err
 		}
 		if !underPath(p, w.root) {
-			return fmt.Errorf("the stack's read of its storage holds %s, which is no part of a snapshot", p)
+			return fmt.Errorf("what was read of CYFR's data holds %s, which does not belong in a backup", p)
 		}
 		rel := strings.TrimPrefix(strings.TrimPrefix(p, w.root), "/")
 		if err := w.storageEntry(h, tr, cmp.Or(rel, "."), p); err != nil {
@@ -567,13 +567,13 @@ func (w *stackWriter) writeStorage(tr *tar.Reader) error {
 func (w *stackWriter) storageEntry(h *tar.Header, body io.Reader, rel, p string) error {
 	if rel == "." {
 		if h.Typeflag != tar.TypeDir {
-			return fmt.Errorf("the storage root %s is not a directory", p)
+			return fmt.Errorf("CYFR's data %s is not a folder", p)
 		}
 		w.rootSeen = true
 		return nil
 	}
 	if !w.made[path.Dir(rel)] {
-		return fmt.Errorf("the stack's read of its storage holds %s in no directory it holds before it", p)
+		return fmt.Errorf("what was read of CYFR's data holds %s before its folder", p)
 	}
 	osRel := filepath.FromSlash(rel)
 	switch h.Typeflag {
@@ -593,9 +593,9 @@ func (w *stackWriter) storageEntry(h *tar.Header, body io.Reader, rel, p string)
 		_, err = io.Copy(f, body)
 		return errors.Join(err, f.Sync(), f.Close())
 	case tar.TypeLink:
-		return fmt.Errorf("the stack's read of its storage holds %s as a hard link, which it was asked to archive whole", p)
+		return fmt.Errorf("what was read of CYFR's data holds %s as a hard link, and not as a file", p)
 	default:
-		fmt.Fprintf(w.out, "Skipped %s, neither a file, a directory nor a link.\n", p)
+		fmt.Fprintf(w.out, "Skipped %s, which is not a file, a folder or a link.\n", p)
 		return nil
 	}
 }

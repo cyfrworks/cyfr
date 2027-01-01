@@ -90,6 +90,8 @@ export class Confirmations implements Home {
   readonly #anew: (card: string) => void;
   /** Who waits here to hear whether a card is signed, by the card. */
   readonly #waits = new Map<string, (signed: boolean) => void>();
+  /** Whoever reads what stands for its person, as the Security page does: each reads it again at this. */
+  readonly #readers = new Set<() => void>();
   /** What each call on its way hears of the cards: one may be over before the call it was raised for is answered. */
   readonly #hears = new Set<Heard>();
   /** The cards that wait for an answer, each as the stream last told it. */
@@ -102,8 +104,8 @@ export class Confirmations implements Home {
   readonly #dropped = new Set<string>();
   /** The card this page came back from the account's pages for: what is kept for it is the home's to judge, and nothing here throws it away. */
   #returning: string | undefined;
-  /** The cards that were answered here, whatever that came to. */
-  readonly #answers = new Set<string>();
+  /** The cards that what was signed for them is settled with here, on its way or taken. */
+  readonly #settles = new Set<string>();
   /** Whether every card that waits has been heard of since the cards were last read from their start. */
   #listed = false;
   readonly #now: () => number;
@@ -189,7 +191,8 @@ export class Confirmations implements Home {
    * Reads the projection `stream` of its person's own until `end` is called: `heard` is told that it said something, and
    * `lost` that it says nothing for now. Where it was the socket that went, it goes on with the next one. Where it ended it is
    * read again from its start: at once where the home began again or something was missed, and otherwise in a while, or as
-   * `again` is called.
+   * `again` is called. What its person always allows is none of any projection's: where a card of theirs ends with that, on
+   * whichever of their screens, `heard` is told as well.
    */
   follows(stream: string, { heard, lost }: { heard(): void; lost(): void }): { again(): void; end(): void } {
     const sync = this.#sync;
@@ -213,9 +216,12 @@ export class Confirmations implements Home {
       }, 16);
     };
     read();
+    const again = () => (held === undefined ? read() : heard());
+    this.#readers.add(again);
     return {
-      again: () => (held === undefined ? read() : heard()),
-      end() {
+      again,
+      end: () => {
+        this.#readers.delete(again);
         clearTimeout(later);
         if (held !== undefined) sync.unsub(held);
       },
@@ -310,9 +316,9 @@ export class Confirmations implements Home {
     return op === "entry.publish" && typeof args?.entry === "string" && from !== undefined ? { entry: args.entry, from } : undefined;
   }
 
-  /** Whether `card` was answered here. */
-  answers(card: string): boolean {
-    return this.#answers.has(card);
+  /** Whether `card` is settled with what its person signed and brought here. */
+  settles(card: string): boolean {
+    return this.#settles.has(card);
   }
 
   /** Whether the call `card` was raised for is this tab's to make again. */
@@ -335,7 +341,7 @@ export class Confirmations implements Home {
   clear(): void {
     this.#store.removeItem(WAITING);
     this.#dropped.clear();
-    this.#answers.clear();
+    this.#settles.clear();
     this.#open.clear();
     for (const card of [...this.#waits.keys()]) this.#end(card, false);
   }
@@ -400,6 +406,7 @@ export class Confirmations implements Home {
       return this.#note(item);
     }
     this.#open.delete(card);
+    if (state === "settled" && verdict === "allow_always") for (const again of [...this.#readers]) again();
     // The cards that wait are told first, each as waiting. The first that is told as over says that all of them were: a call that was kept as the reading began, for a card that is not among them, is kept for nothing. One kept since is for a card raised since, which may be told only after this.
     if (!this.#listed) {
       this.#listed = true;
@@ -435,9 +442,10 @@ export class Confirmations implements Home {
     const kept = this.#asked(card);
     if (!kept) return { outcome: { refusal: elsewhere() } };
     const { session_id: _, deadline: __, title, from, ...asked } = kept;
-    this.#answers.add(card);
+    this.#settles.add(card);
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
     if ("refusal" in settled) {
+      this.#settles.delete(card);
       // A card there is none of, or that is over, is signed no more: its call is kept no longer, and is not made again, since the home would ask anew for one whose card ended unsigned. One that only changed, or that the home could not answer for now, may be signed yet.
       if (settled.refusal.class === "not_found" || settled.refusal.reason === OVER) this.forget(card);
       return { outcome: settled };
@@ -447,7 +455,6 @@ export class Confirmations implements Home {
 
   /** Settles a card that needs no signature. */
   settle(card: Card, verdict: string): Promise<Outcome> {
-    this.#answers.add(card.card);
     if (verdict === "cancel" || verdict === "deny") this.forget(card.card);
     return this.#sync.call("system.settle", { card: card.card, revision: card.revision, verdict }, crypto.randomUUID());
   }

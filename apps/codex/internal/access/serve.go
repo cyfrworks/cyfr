@@ -157,11 +157,11 @@ func (e *Engine) validateNode(ctx context.Context, h Head) (*Refusal, error) {
 		return nil, err
 	}
 	if s.BackendState != "Running" {
-		return Refuse("tailnet_not_joined", nil), nil
+		return Refuse("tailnet_not_joined", map[string]string{"started": "local"}), nil
 	}
 	if s.name() == h.Host && s.id() == h.NodeID {
 		if !s.https() {
-			return Refuse("tailnet_https_off", map[string]string{"name": s.name()}), nil
+			return Refuse("tailnet_https_off", map[string]string{"name": s.name(), "started": "local"}), nil
 		}
 		return nil, nil
 	}

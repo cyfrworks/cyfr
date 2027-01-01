@@ -50,6 +50,14 @@ export const SAYS = {
   notDone: "That was not done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
+  // The app that goes on once its window is closed, and how it ends.
+  keepsRunning: "CYFR keeps running",
+  keeps: "Keep running when the window is closed",
+  quits: "Quit CYFR?",
+  newer: "Start the newer CYFR?",
+  // What its application says while the host asks something, and the host of a way back that leads to nothing.
+  asks: "Your CYFR is asking you something.",
+  notFinished: "Account not connected",
   // Notices of what CYFR asks or says itself, which say no more than this.
   word: "CYFR has something to tell you.",
   signedInAgain: "You’re signed in.",
@@ -179,6 +187,12 @@ export function pages(desk) {
     },
     /** Puts away what the app only tells them. */
     closes: () => presses("Close"),
+
+    /** Has read that the app keeps running once its window is closed. */
+    takesIt: () => presses("OK"),
+    /** Goes on to what they were asked about, whatever is not sent. */
+    quits: () => presses("Quit"),
+    startsNewer: () => presses("Start"),
 
     updates: () => presses("Update"),
     /** Reads that the app is of `version` now, which it says once, and puts that away. */

@@ -24,9 +24,11 @@ use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
 use prism_host::passkeys::{Ask, Passkeys};
 use prism_host::prima::GateRejection;
 use prism_host::prima::identity::grammar::Address;
+use prism_host::realm::sight::Closes;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, SignIn};
+use prism_host::system::page::Seen;
 use prism_host::transport::{Program, Telling, Transport as _};
 use prism_host::update::PAGE as RELEASES;
 use prism_net::{Dial, Network};
@@ -237,7 +239,7 @@ impl Shell {
         let opened = tauri::async_runtime::spawn(async move {
             let shell = app.state::<Self>();
             match sessions.open(&at).await {
-                Some(link) => shell.returned(&link, true),
+                Some(link) => shell.returned(&link),
                 None => shell.with(|homes, now| homes.not_returned(&at, now)),
             }
         });
@@ -283,12 +285,17 @@ impl Shell {
         }));
     }
 
-    /// `link` came back. Whoever is behind it by a press counts as being here,
-    /// where the app waits for that link: a page may open any other.
-    pub(crate) fn returned(&self, link: &str, is_pressed: bool) {
-        let is_awaited = held(&self.homes).awaits(link, self.clock.now());
-        if is_pressed && is_awaited {
+    /// Whether the app sent its person to where `link` is from, and waits for it.
+    pub(crate) fn awaits(&self, link: &str) -> bool {
+        held(&self.homes).awaits(link, self.clock.now())
+    }
+
+    /// `link` came back by the system's own window for it. Its person, who pressed
+    /// there, counts as being here where the app waits for that link yet.
+    fn returned(&self, link: &str) {
+        if self.awaits(link) {
             windows::comes_here(&self.app);
+            windows::reopens(&self.app);
         }
         self.with(|homes, now| homes.returned(link, now));
     }
@@ -435,6 +442,8 @@ impl Shell {
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
+            Act::HideMain => windows::hides(&self.app),
+            Act::ShowMain => windows::shows_again(&self.app),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
             Act::Menu(offers) => menu::at::opens(&self.app, offers),
             Act::Quit { failed: true } => {
@@ -449,6 +458,7 @@ impl Shell {
                 dialog::says(&self.app, &why, |shell| shell.quit(1));
             }
             Act::Quit { failed: false } => self.quit(0),
+            Act::GiveWay => self.give_way(),
             Act::ToMain {
                 generation,
                 payload,
@@ -601,6 +611,18 @@ impl Shell {
             });
         }
         stays
+    }
+
+    /// The person closes the last window there is, or the application's: the host's,
+    /// where that `is_own`. The app is `seen` there without one.
+    pub(crate) fn closes(&self, is_own: bool, seen: Seen) -> Closes {
+        let mut closes = Closes::Ends;
+        self.with(|homes, now| {
+            let acts;
+            (closes, acts) = homes.closes(is_own, seen, now);
+            acts
+        });
+        closes
     }
 
     /// The person closed the window of `label`, which goes now.

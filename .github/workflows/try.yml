@@ -1,36 +1,50 @@
-name: What a prompt of Windows Hello is known by, tried
+name: The menu that hears the mouse, tried
 on: { push: { branches: ["try/na-proof-win*"] } }
 permissions: { contents: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 jobs:
-  compile:
-    runs-on: windows-11-arm
-    timeout-minutes: 30
+  documents:
+    runs-on: ubuntu-latest
     steps:
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { fetch-depth: 0 }
-      - run: |
-          set -euo pipefail
-          b() { cargo build --locked --manifest-path apps/prism/Cargo.toml -p prism-platform --example who; cp apps/prism/target/debug/examples/who.exe "out/$1"; }
-          mkdir out; b who.exe
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: who, path: out, retention-days: 1 }
-  tried:
-    needs: compile
-    strategy: { fail-fast: false, matrix: { part: [hung, sleep, quits, ends] } }
-    runs-on: windows-11-arm
-    timeout-minutes: 30
-    steps:
-      - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: { node-version: 26 }
+      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund && npm run build --prefix web/prism
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
+  wall:
+    needs: documents
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [mend, planted] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    steps:
+      - if: matrix.on == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $wsl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item -Path $wsl -Force | Out-Null
+          Set-ItemProperty -Path $wsl -Name Debugger -Value 'none.exe'
+          Stop-Process -Name WWAHost, StartMenuExperienceHost, wsl, OneDrive -Force -ErrorAction SilentlyContinue
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: who }
-      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-      - run: node tests/prism-app-proof/who.mjs ${{ matrix.part }}
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "pictures-${{ matrix.part }}", path: pictures, retention-days: 1 }
+        with: { name: native-documents, path: web/prism }
+      - run: rustup component add clippy
+      - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism -p prism-platform --all-targets -- -D warnings
+      - run: |
+          F=apps/prism/shell/src/windows.rs; N="whoever is at the application is there, though its page lets go of the keyboard"; M="both come by a press in the taskbar"
+          if [ ${{ matrix.n }} = planted ]; then
+            python - <<'P'
+          p='apps/prism/shell/src/windows.rs'; s=open(p,encoding='utf8').read()
+          a='            let _ = (has, asks_windows(&its));\n'; assert s.count(a) == 1
+          s=s.replace(a,'            focused(&its, label, *has);\n')
+          a='        asks();\n        if let Err(why) = prism_platform::changes_front(of, asks) {'; assert s.count(a) == 1
+          s=s.replace(a,'        let _ = &asks;\n        if let Err(why) = prism_platform::changes_front(of, || ()) {')
+          open(p,'w',encoding='utf8',newline='').write(s)
+          P
+            git diff --stat
+          fi
+          echo "== all of the wall"; cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall >out 2>err; grep -E ": (ok|FAILED)" out | sed 's/^/== /'; grep -B1 -A4 "panicked\|^error" err | sed 's/^/== err: /' | head -60
+          B=$(cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall --no-run 2>&1 | sed -n 's/.*(\(.*wall-[0-9a-f]*\.exe\)).*/\1/p' | tr '\\' / | tail -1)
+          for T in "$N" "$M"; do for n in 1 2 3 4; do if PRISM_WALL_TRY="$T" "$B" 2>err; then echo "== $n $T: ok"; else echo "== $n $T: RED $(grep -A3 panicked err | tr '\n' ' ' | cut -c1-300)"; fi; done; done

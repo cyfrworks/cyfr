@@ -118,10 +118,10 @@ func TestSnapshotReadsNoScaffoldFileThroughAFolderLinkedOutside(t *testing.T) {
 	outsideWit(t)
 	dst := filepath.Join(t.TempDir(), "scaffold")
 	if err := copyScaffold([]string{"wit/cyfr/added.wit"}, dst); err == nil {
-		t.Error("the snapshot read through the link")
+		t.Error("the backup read through the link")
 	}
 	if _, err := os.Lstat(filepath.Join(dst, "wit", "cyfr", "added.wit")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the snapshot holds another directory's file (%v)", err)
+		t.Errorf("the backup holds another directory's file (%v)", err)
 	}
 
 	t.Chdir(t.TempDir())
@@ -137,7 +137,7 @@ func TestSnapshotReadsNoScaffoldFileThroughAFolderLinkedOutside(t *testing.T) {
 		t.Fatalf("copyScaffold through a link inside the project: %v", err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dst, "wit", "cyfr", "added.wit")); err != nil || string(got) != "ours\n" {
-		t.Errorf("the snapshot holds %q (%v)", got, err)
+		t.Errorf("the backup holds %q (%v)", got, err)
 	}
 }
 
@@ -148,7 +148,7 @@ func TestTheFirstRunStopsOnAFolderLinkedOutside(t *testing.T) {
 	outsideWit(t)
 	refusal := witRelease(t).Write(false)
 	err := scaffoldDownloadFailure("0.9.0", fmt.Errorf("extract: %w", refusal), "cyfr up")
-	if !errors.Is(err, scaffold.ErrLinkNotFollowed) || !strings.HasSuffix(err.Error(), "; no scaffold file was written") {
+	if !errors.Is(err, scaffold.ErrLinkNotFollowed) || !strings.HasSuffix(err.Error(), "; none of the release's files was written") {
 		t.Fatalf("the first run answered %v", err)
 	}
 }
