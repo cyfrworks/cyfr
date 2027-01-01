@@ -32,7 +32,9 @@
 // many is not sent again before the time the server gave, by this page, loaded
 // again or not, or by another tab. The name step reads the
 // handle first, so a claim whose response was lost is reconciled: ours is
-// done, another's asks for a new name, free signs a fresh claim. The recovery key stays in page memory until the name is
+// done, another's asks for a new name, free signs a fresh claim. A name that
+// the registry refuses, as it does one that is reserved only once it is
+// claimed, asks for a new one too. The recovery key stays in page memory until the name is
 // reconciled; a resume in a new tab asks for the code to re-derive it.
 // The account never depends on the name. A tab closed before "I saved it"
 // sent nothing and kept nothing; the passkey it made stays in the
@@ -53,6 +55,11 @@ import {parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, copyCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only, say, showWayBack, stillWaits, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
+
+// What the registry refuses a name for, as the page says it: the account
+// stands, and its person chooses another name for it.
+const NAME_REFUSED = {handle_taken: "name_taken", handle_reserved: "name_reserved", handle_invalid: "name_invalid"}
+const isNameRefused = (error) => error instanceof Refusal && Object.values(NAME_REFUSED).includes(error.reason)
 
 // The two places the page asks for the terms: when the account is made,
 // and when the registry asks again after they changed.
@@ -163,7 +170,7 @@ export class Creation {
     this.attempt = kept
   }
 
-  /** A new name for an account whose name was taken meanwhile; its claim is signed when sent. */
+  /** A new name for an account whose name the registry refused; its claim is signed when sent. */
   rename(name) {
     this.keep({name, claim: null})
   }
@@ -235,7 +242,7 @@ export class Creation {
       }
       await this.asks("claim", () => this.send("claim", "handle.claim", {handle: name}))
     } catch (error) {
-      if (error instanceof Refusal && error.reason === "handle_taken") refuse("name_taken")
+      if (error instanceof Refusal && Object.hasOwn(NAME_REFUSED, error.reason)) refuse(NAME_REFUSED[error.reason])
       if (error instanceof Refusal && error.reason === "policy_required") {
         // The terms this page showed are no longer the current ones: the ones
         // to show next are read anew.
@@ -351,7 +358,8 @@ export async function run(doc, env) {
       await creation.submit()
       finish()
     } catch (error) {
-      if (error instanceof Refusal && error.reason === "name_taken") {
+      if (isNameRefused(error)) {
+        say(doc, "rename-why", words(error))
         $(doc, "rename-name").value = ""
         only(doc, "rename")
         return

@@ -174,6 +174,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     if (policy && !accepted.has(request.identifier)) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
     const holder = handles.get(request.body.handle)
     if (holder && holder !== request.identifier) return envelope(409, "SLUG_TAKEN")
+    if (net.refused.has(request.body.handle)) return envelope(400, net.refused.get(request.body.handle))
     handles.set(request.body.handle, request.identifier)
     return json(200, {handle: request.body.handle})
   }
@@ -244,8 +245,10 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     return json(200, {identifier, from: after + 1, next: null, head: await hash(entries.at(-1)), length: entries.length, entries: entries.slice(after + 1)})
   }
 
+  // `refused` holds the names that the registry gives to nobody, each with its
+  // code: it says so at the claim alone, and to a read that the name is free.
   // `answers`, while it is set, is what every write is answered with once it is done.
-  const net = {fetch, logs, handles, sent, tokens, publishers, answers: null, lose: (path) => losing.add(path), refuseOnce: (path, wait) => busy.set(path, wait)}
+  const net = {fetch, logs, handles, sent, tokens, publishers, refused: new Map(), answers: null, lose: (path) => losing.add(path), refuseOnce: (path, wait) => busy.set(path, wait)}
   return net
 }
 
@@ -614,6 +617,29 @@ describe("/account/new", () => {
     creation.rename("alice2")
     await creation.submit()
     assert.equal(net.handles.get("alice2"), creation.attempt.identifier)
+  })
+
+  test("a name that the registry gives to nobody asks for another, and says why, for the account that is made", async () => {
+    for (const [code, why] of [["RESERVED", "That name is reserved. Choose another."], ["INVALID_USERNAME", "Use lowercase letters, digits and single hyphens, 39 at most."]]) {
+      const net = world({policy: null})
+      net.refused.set("official", code)
+      const doc = documentFor("new")
+      const at = (id) => doc.getElementById(id)
+      const env = environment(await authenticator(identity.keys.passkey_1, null), net)
+      await createdRun(doc, env)
+      at("name").value = "official"
+      at("name").handlers.input()
+      await at("create").click()
+      await at("saved").click()
+      const shown = () => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+      assert.deepEqual([shown(), at("rename-why").textContent, net.logs.size], [["rename"], why, 1])
+      const reloaded = documentFor("new")
+      await createdRun(reloaded, env)
+      assert.equal(reloaded.getElementById("resume-name").textContent, "@official")
+      at("rename-name").value = "alice"
+      await at("rename-submit").click()
+      assert.deepEqual([shown(), net.logs.size, net.handles.get("alice")], [["done"], 1, [...net.logs.keys()][0]])
+    }
   })
 
   test("resumes in a new tab from the attempt this browser kept, once the person types the code", async () => {

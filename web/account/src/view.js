@@ -26,6 +26,7 @@ const WORDS = {
   unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
   not_proven: "That passkey could not be checked. Try again.",
   name_taken: "That name is taken. Choose another.",
+  name_reserved: "That name is reserved. Choose another.",
   name_empty: "Type your @name.",
   name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
   policy_changed: "The terms changed. Accept them to finish.",
