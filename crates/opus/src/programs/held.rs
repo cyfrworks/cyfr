@@ -15,7 +15,7 @@ use prima::teller::SessionOwner;
 use prima::{AthanorId, Generation, RunId};
 use tokio::sync::{MappedMutexGuard, MutexGuard, Notify, OnceCell};
 
-use super::brain::Rests;
+use super::brain::{Asking, Rests};
 use super::errors::Wrote;
 use super::keys::{Kept, Room};
 use super::output::{Tail, Written};
@@ -424,6 +424,8 @@ pub(crate) struct Held {
     pub(super) talks: Talks,
     /// The brains that wait for their next turn.
     pub(super) rests: Rests,
+    /// What programs are being asked once.
+    pub(super) asking: Asking,
     pub(super) resumes: Resumes,
     /// The room there is for what programs ask their providers.
     pub(super) room: Room,
@@ -459,6 +461,7 @@ impl Default for Held {
             idles: Arc::default(),
             talks: Talks::default(),
             rests: Rests::default(),
+            asking: Asking::default(),
             resumes: Resumes::default(),
             room: Room::default(),
             errors: Wrote::default(),

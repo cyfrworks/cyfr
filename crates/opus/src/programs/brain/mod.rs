@@ -25,11 +25,12 @@ use std::sync::atomic::Ordering;
 use prima::{Class, Reason, Refusal, ScopeSet, TurnId};
 use sanctum::{Caller, Execution, TurnClaim};
 
+pub(super) use asks::Asking;
 pub(super) use rests::Rests;
 pub use words::*;
 
 use self::mind::{Came, Mind, invalid};
-use super::held::{Live, lock};
+use super::held::{Holds, Live, lock};
 use super::rows::{self, Program};
 use super::sessions::{Does, Enter, TOO_MANY, Wants, over};
 use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
@@ -78,6 +79,18 @@ pub const PROGRAM_PERMISSION_DENIED: Refusal = Refusal::new(
     Reason::new("program_permission_denied"),
     "The program asked for input or permission that CYFR cannot provide during a turn.",
 );
+
+/// The refusal of whatever is asked of a driver that ended so. It looks at its
+/// program before it does anything with that.
+fn gone(ended: Option<&Over>) -> Refusal {
+    let [outdated, unrunnable] =
+        [Ending::Outdated, Ending::Unrunnable].map(|it| Over::driver(it.word()));
+    match ended {
+        Some(ended) if *ended == outdated => OUTDATED,
+        Some(ended) if *ended == unrunnable => UNRUNNABLE,
+        ended => over(ended),
+    }
+}
 
 /// The generation a driver is told each start is of. A process holds one
 /// program, so it has no other.
@@ -164,31 +177,18 @@ impl Programs<'_> {
         // Whatever is done to the program from here on may change what this
         // begins with.
         let mark = opus.held.mark(&program.server);
-        let live = loop {
-            let wants = Wants {
-                program: start.program.clone(),
-                way: Way::Brain,
-                key: Some(key.clone()),
-                argv: Vec::new(),
-                size: None,
-                call_key: None,
-                person,
-                standing,
-                does: Does::Work,
-            };
-            let opened = opus.opens(wants, enter.clone()).await;
-            match opened.map_err(Refusal::from) {
-                Ok(live) => break live,
-                // One that is at nothing makes room for one at work.
-                Err(why) if why.reason == TOO_MANY.reason => {
-                    let is_its = |live: &Live| live.server == program.server;
-                    if !rests.gives_way(opus, is_its).await {
-                        return Err(why);
-                    }
-                }
-                Err(why) => return Err(why),
-            }
+        let wants = || Wants {
+            program: start.program.clone(),
+            way: Way::Brain,
+            key: Some(key.clone()),
+            argv: Vec::new(),
+            size: None,
+            call_key: None,
+            person,
+            standing,
+            does: Does::Work,
         };
+        let live = opus.finds_room(&program.server, wants, &enter).await?;
         let mut mind = Mind::new(live, standing, start, tools, mark);
         let began = opus.begins(&mut mind, &enter).await;
         let began = match began {
@@ -203,6 +203,27 @@ impl Programs<'_> {
 }
 
 impl Opus {
+    /// Opens a session of the program `server`, as `wants` says. One that is at
+    /// nothing makes room for one at work.
+    async fn finds_room(
+        &self,
+        server: &str,
+        wants: impl Fn() -> Wants,
+        enter: &Enter,
+    ) -> Result<Holds, Refusal> {
+        loop {
+            let opened = self.opens(wants(), enter.clone()).await;
+            let why = match opened.map_err(Refusal::from) {
+                Ok(live) => return Ok(live),
+                Err(why) => why,
+            };
+            let is_its = |live: &Live| live.server == server;
+            if why.reason != TOO_MANY.reason || !self.held.rests.gives_way(self, is_its).await {
+                return Err(why);
+            }
+        }
+    }
+
     /// The program `name` of whoever `enter`s their rows, if it is one that
     /// is used as a brain.
     async fn thinks(&self, name: &str, enter: &Enter) -> Result<Program, Refusal> {
@@ -241,14 +262,7 @@ impl Opus {
     /// Starts the program, once its driver said hello: on the session it had,
     /// or on a new one where the program says that that is gone.
     async fn begins(&self, mind: &mut Mind, enter: &Enter) -> Result<BrainBegan, Refusal> {
-        // Its driver looks at the program before anything is asked of it.
-        let [outdated, unrunnable] =
-            [Ending::Outdated, Ending::Unrunnable].map(|it| Over::driver(it.word()));
-        let gone = |mind: &Mind| match mind.live.over() {
-            Some(ended) if *ended == outdated => OUTDATED,
-            Some(ended) if *ended == unrunnable => UNRUNNABLE,
-            ended => over(ended),
-        };
+        let gone = |mind: &Mind| gone(mind.live.over());
         while !mind.is_greeted() {
             if let Came::Over = mind.hears(self).await {
                 return Err(gone(mind));
