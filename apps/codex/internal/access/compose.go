@@ -281,7 +281,7 @@ func parseConfig(content []byte) (config, error) {
 		if m := yamlLine.FindStringSubmatch(err.Error()); m != nil {
 			where = " at line " + m[1]
 		}
-		return c, fmt.Errorf("access: the flattened configuration does not read as compose writes it%s", where)
+		return c, fmt.Errorf("access: the Docker Compose configuration could not be read%s", where)
 	}
 	return c, nil
 }

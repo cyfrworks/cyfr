@@ -36,7 +36,7 @@ var accessLinkCmd = &cobra.Command{
 	Use:         "link <on|off|show|rotate|relay <relay>|expect [name]>",
 	Annotations: map[string]string{startsAnnotation: "yes"},
 	Short:       "The private link, by which the CYFR app reaches your CYFR: turn it on or off, print it, make a new one, choose its relay, or expect someone's new computer",
-	Long: `The private link is how the CYFR app reaches your CYFR from any network. It goes through a relay: one of Tailscale's, or your own. A relay sees who connects, from where and how much, but never what is sent. Tailscale promises neither the speed of its relays nor that they stay. Only computers that are let in get through. A browser cannot open the link; 'cyfr access browser' gives CYFR an address for one.
+	Long: `The private link is how the CYFR app reaches your CYFR from any network. It goes through a relay: one of Tailscale's, or your own. A relay sees who connects, from where and how much, but never what is sent. Tailscale promises neither the speed of its relays nor that they stay. Only computers that are let in get through. Invited or expected ones can only ask to be let in, and before CYFR is set up only its setup page opens. A browser cannot open the link; 'cyfr access browser' gives CYFR an address for one.
 
   on      turns the link on and prints it, with its QR code at a terminal
   off     turns it off: nothing reaches this CYFR by its link any longer
@@ -559,7 +559,7 @@ var relayFault = func(ctx context.Context, relay link.OwnRelay) error {
 		return err
 	}
 	if answer.StatusCode != http.StatusUpgradeRequired || !strings.Contains(string(said), "DERP requires connection upgrade") {
-		return fmt.Errorf("it answered %s, which a relay does not", answer.Status)
+		return fmt.Errorf("it answered %s, which is not a valid relay response", answer.Status)
 	}
 	return nil
 }

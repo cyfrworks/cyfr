@@ -250,7 +250,7 @@ func (e *Engine) mark(ctx context.Context, name, place string, turn int) error {
 	marks, err := e.marks(ctx, name)
 	switch {
 	case err != nil:
-		return fmt.Errorf("Docker did not say whether it has %s as of the CYFR in %s now%s: %v. Nothing was started. Run this again: where it has not, whose it is is asked anew", name, place, why, err)
+		return fmt.Errorf("Docker did not say whether %s belongs to the CYFR in %s%s: %v. Nothing was started. Run this command again", name, place, why, err)
 	case len(marks) == 0 || !sameFolder(marks[0].folder, place):
 		return fmt.Errorf("Docker did not take %s for the CYFR in %s%s, and has it as it was. Nothing was started or changed", name, place, why)
 	}
@@ -482,7 +482,7 @@ func quoted(system string, args []string) []string {
 type errWhose struct{ dir, what, how string }
 
 func (e errWhose) Error() string {
-	return fmt.Sprintf("It cannot be told whose a stack is: %s. Nothing was started or changed. If it is this folder's, %s. If it is not, put the line %s=%s into the .env of %s: that CYFR then has nothing of it", e.what, e.how, ProjectVar, newName(), e.dir)
+	return fmt.Sprintf("cyfr cannot tell which folder owns this CYFR in Docker: %s. Nothing was started or changed. If it belongs to this folder, %s. If not, put the line %s=%s into the .env of %s, so that this folder has a CYFR of its own", e.what, e.how, ProjectVar, newName(), e.dir)
 }
 
 // newName is a name a refusal gives for the folder to take.
@@ -686,7 +686,7 @@ func unsaid(res Result, err error) error {
 type errUnsaid struct{ error }
 
 func (e errUnsaid) Error() string {
-	return "Docker could not say whose the stack is (" + e.error.Error() + ")"
+	return "Docker could not say which folder owns this CYFR (" + e.error.Error() + ")"
 }
 
 func (e errUnsaid) Unwrap() error { return e.error }

@@ -799,7 +799,7 @@ var accessBrowserCmd = &cobra.Command{
   none     only this computer, at ` + privateForm + `, which every CYFR keeps
   tailnet  your devices on Tailscale, at https://<machine>.<tailnet>.ts.net. The machine joins your tailnet first: open the link it prints and approve it, or give --tailscale-auth-key-file
   domain   anyone on the internet, who still has to sign in, at https://<--domain>, through Caddy on ports ` + domainPortsHelp + `
-  proxy    a domain that your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, with the port if it is not 443 (--domain cyfr.example.com:8443). Your proxy forwards to --publish (default ` + access.DefaultPublish + `). ` + proxyTrustStated + ` It prints a site for nginx, ready to use, and writes it to ` + nginxSiteFile + ` in CYFR's folder. It does not change nginx. At a terminal it then offers to check whether your proxy brings CYFR
+  proxy    a domain that your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, with the port if it is not 443 (--domain cyfr.example.com:8443). Your proxy forwards to --publish (default ` + access.DefaultPublish + `). ` + proxyTrustStated + ` It prints a site for nginx, ready to use, and writes it to ` + nginxSiteFile + ` in CYFR's folder. It does not change nginx. At a terminal, it then offers to check whether CYFR is reachable through your proxy.
 
 It shows the change and asks; --yes does not ask, and without a terminal and without --yes nothing changes. The change is shown with who will reach CYFR and where, the ports it opens, and what a new address means for browsers, OAuth apps, webhooks and saved addresses. Accounts and passkeys stay.
 

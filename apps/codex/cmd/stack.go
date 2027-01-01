@@ -56,7 +56,7 @@ const (
 // What a declared restore ends at the next start, what it suspends, and what its people
 // do then (architecture/modules/sanctum.md §4.13).
 const (
-	restoreTakesAway = "next start signs everyone out, and ends the shares and the Always allow answers from the backup"
+	restoreTakesAway = "next start signs everyone out, and ends shared credentials and Always allow answers from the backup"
 	restoreSuspends  = "credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person chooses Use again for their own, under Settings → Security"
 	restoreNext      = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Each device waits until its person confirms it with their passkey. " +
 		"The " + restoreSuspends + ". Someone you removed after the backup was made can sign in again: remove them again."

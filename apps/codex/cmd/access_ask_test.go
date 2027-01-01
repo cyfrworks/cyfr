@@ -633,14 +633,14 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 				r.SetURL(to)
 				r.Out.Host = r.In.Host
 			}}, []byte("a public log's receipt"))
-		}, "Your proxy brings " + home + " to CYFR, but it does not pass on X-Forwarded-Proto, so CYFR refuses everyone there. Have it pass that on, as the site above does.\n"},
+		}, "Your proxy forwards " + home + " to CYFR, but does not pass on X-Forwarded-Proto, so CYFR refuses everyone there. Have it pass that header on, as the config above does.\n"},
 		{"it writes where it goes to as the host", func(t *testing.T) {
 			to := cyfrBehind(t)
 			personsProxy(t, &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 				r.SetURL(to)
 				r.SetXForwarded()
 			}}, []byte("a public log's receipt"))
-		}, "Your proxy brings " + home + " to CYFR, but with its own address as the Host, so CYFR refuses everyone there. Have it pass on the Host that the browser asked for, as the site above does: nginx needs `proxy_set_header Host $http_host`.\n"},
+		}, "Your proxy forwards " + home + " to CYFR, but sends its own address as the Host header, so CYFR refuses everyone there. Have it pass on the Host header that the browser asked for, as the config above does: nginx needs `proxy_set_header Host $http_host`.\n"},
 		{"it says another scheme", func(t *testing.T) {
 			next := forwards(cyfrBehind(t)).(*httputil.ReverseProxy)
 			says := next.Rewrite
@@ -649,7 +649,7 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 				r.Out.Header.Set("X-Forwarded-Proto", "http")
 			}
 			personsProxy(t, next, []byte("a public log's receipt"))
-		}, "CYFR's sign-in page comes at " + home + ", but the live connection that its pages need does not ("},
+		}, "CYFR's sign-in page loads at " + home + ", but the live connection that its pages need failed ("},
 		{"it loses the port", func(t *testing.T) {
 			to := cyfrBehind(t)
 			personsProxy(t, &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
@@ -657,24 +657,24 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 				r.SetXForwarded()
 				r.Out.Host, _, _ = strings.Cut(r.In.Host, ":")
 			}}, []byte("a public log's receipt"))
-		}, "CYFR's sign-in page comes at " + home + ", but the live connection that its pages need does not ("},
+		}, "CYFR's sign-in page loads at " + home + ", but the live connection that its pages need failed ("},
 		{"it drops the upgrade", func(t *testing.T) {
 			next := forwards(cyfrBehind(t))
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				r.Header.Del("Upgrade")
 				next.ServeHTTP(w, r)
 			}))
-		}, "CYFR's sign-in page comes at " + home + ", but the live connection that its pages need does not ("},
+		}, "CYFR's sign-in page loads at " + home + ", but the live connection that its pages need failed ("},
 		{"it cannot reach CYFR", func(t *testing.T) {
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
-		}, "CYFR's sign-in page did not come at " + home + " (the sign-in page at " + home + " answered HTTP 502)."},
+		}, "CYFR's sign-in page was not served at " + home + " (the sign-in page at " + home + " answered HTTP 502)."},
 		{"another site", func(t *testing.T) {
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("Welcome to nginx!")) }))
-		}, "CYFR's sign-in page did not come at " + home + " (the sign-in page at " + home + " names no directory of accounts (missing))."},
+		}, "CYFR's sign-in page was not served at " + home + " (the sign-in page at " + home + " names no directory of accounts (missing))."},
 		{"a certificate for another name", func(t *testing.T) {
 			personsProxy(t, http.NotFoundHandler())
 			proxyClient.Transport.(*http.Transport).TLSClientConfig.ServerName = "elsewhere.test"
-		}, "CYFR's sign-in page did not come at " + home + " (tls: failed to verify certificate"},
+		}, "CYFR's sign-in page was not served at " + home + " (tls: failed to verify certificate"},
 		{"an address this machine cannot reach", func(t *testing.T) {
 			personsProxy(t, http.NotFoundHandler())
 			proxyClient.Transport.(*http.Transport).DialContext = func(context.Context, string, string) (net.Conn, error) {

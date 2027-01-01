@@ -441,7 +441,7 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 		return err
 	}
 	if !access.HasComposeFile(".") {
-		fmt.Fprintln(out, "Next: get docker-compose.yml + Caddyfile (a released CLI or a repo checkout), then 'cyfr up'.")
+		fmt.Fprintln(out, "Next: get docker-compose.yml and Caddyfile (from a release of the cyfr command or a repo checkout), then run 'cyfr up'.")
 		return nil
 	}
 	return runUp(ctx, out, !o.noPull)

@@ -450,7 +450,7 @@ func TestARestoreThatIsNotDeclaredStaysBarred(t *testing.T) {
 			r.answer("mark.err", "cyfrd: the home's keyring is older than its floor\n")
 			r.answer("mark.exit", "1")
 		}, "the home's keyring is older than its floor"},
-		"cyfrd names no restore": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=1\n") }, `gave an answer that cyfr does not understand (it counts "1" and printed 0)`},
+		"cyfrd names no restore": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=1\n") }, `gave an answer that cyfr does not understand (it reported "1" restored CYFRs, but printed 0)`},
 		"cyfrd declares it for no home": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=0\n") },
 			"cyfrd admin restore-declare took the restore as of no CYFR, and it was for the one CYFR in the backup alone"},
 		"cyfrd declares it for another home": {func(r *restoreScenario) {

@@ -129,8 +129,8 @@ func TestALinkThatStaysKeepsItsRegion(t *testing.T) {
 // A restore gives the link the snapshot's setting, on or off, and says so where that
 // is another than before: one that it turns off is no link that stays.
 func TestARestoreSaysWhetherTheLinkIsOn(t *testing.T) {
-	const isOff = "CYFR's private link is off, as in the snapshot, so nothing reaches CYFR through it. `cyfr access link on` turns it on.\n"
-	const isOn = "CYFR's private link is on, as in the snapshot. `cyfr access link off` turns it off.\n"
+	const isOff = "CYFR's private link is off, as in the backup, so nothing reaches CYFR through it. `cyfr access link on` turns it on.\n"
+	const isOn = "CYFR's private link is on, as in the backup. `cyfr access link off` turns it off.\n"
 	env := func(isOn bool, relay string) string {
 		text := scenarioEnv + "CYFR_LINK_SECRET=" + linkSecret + "\nCYFR_LINK_KEY=" + testLinkKey + "\nCYFR_LINK_RELAY=" + relay + "\n"
 		if isOn {

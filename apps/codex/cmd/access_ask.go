@@ -418,9 +418,9 @@ var proxyClient *http.Client
 // domain from inside its network.
 func proxyFault(ctx context.Context, home string) string {
 	if _, err := loginpage.Read(ctx, proxyClient, home); errors.Is(err, loginpage.ErrSchemeUnsaid) {
-		return fmt.Sprintf("Your proxy brings %s to CYFR, but it does not pass on X-Forwarded-Proto, so CYFR refuses everyone there. Have it pass that on, as the site above does.", home)
+		return fmt.Sprintf("Your proxy forwards %s to CYFR, but does not pass on X-Forwarded-Proto, so CYFR refuses everyone there. Have it pass that header on, as the config above does.", home)
 	} else if errors.Is(err, loginpage.ErrHostUnsaid) {
-		return fmt.Sprintf("Your proxy brings %s to CYFR, but with its own address as the Host, so CYFR refuses everyone there. Have it pass on the Host that the browser asked for, as the site above does: nginx needs `proxy_set_header Host $http_host`.", home)
+		return fmt.Sprintf("Your proxy forwards %s to CYFR, but sends its own address as the Host header, so CYFR refuses everyone there. Have it pass on the Host header that the browser asked for, as the config above does: nginx needs `proxy_set_header Host $http_host`.", home)
 	} else if err != nil {
 		why := err.Error()
 		var request *url.Error
@@ -431,14 +431,14 @@ func proxyFault(ctx context.Context, home string) string {
 				return fmt.Sprintf("%s could not be checked from here (%s). If your proxy serves it, open it in a browser on another device.", home, why)
 			}
 		}
-		return fmt.Sprintf("CYFR's sign-in page did not come at %s (%s). Check that your proxy has loaded the site and forwards to the address in it, and that CYFR runs.", home, why)
+		return fmt.Sprintf("CYFR's sign-in page was not served at %s (%s). Check that your proxy has loaded the config and forwards to the address in it, and that CYFR is running.", home, why)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	ws, answer, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(home, "https")+livePath,
 		&websocket.DialOptions{HTTPClient: proxyClient, HTTPHeader: http.Header{"Origin": {home}}})
 	if err != nil {
-		return fmt.Sprintf("CYFR's sign-in page comes at %s, but the live connection that its pages need does not (%v). Your proxy must pass on the WebSocket upgrade, Host and X-Forwarded-Proto, as the site above does.", home, err)
+		return fmt.Sprintf("CYFR's sign-in page loads at %s, but the live connection that its pages need failed (%v). Your proxy must pass on the WebSocket upgrade, Host and X-Forwarded-Proto headers, as the config above does.", home, err)
 	}
 	_ = ws.CloseNow()
 	if !publicly(answer.TLS) {

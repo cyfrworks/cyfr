@@ -276,7 +276,7 @@ func missingRoots(snap *snapshotFiles) error {
 		return fmt.Errorf("%s cannot be restored yet: its certificates cannot go to %s, where its .env names them (%s): %v. Nothing was changed", snap.dir, snap.rootsSaid(here), access.RootsVar, snap.rootsQuiet(err))
 	}
 	if err := firstUnwritable([]string{filepath.Dir(here)}); err != nil {
-		return fmt.Errorf("cyfr restore cannot restore the certificates, because this account may not write %s (%s); nothing was changed", snap.rootsSaid(filepath.Dir(here)), access.RootsVar)
+		return fmt.Errorf("cyfr restore cannot restore the certificates, because this account does not have permission to write %s (%s); nothing was changed", snap.rootsSaid(filepath.Dir(here)), access.RootsVar)
 	}
 	return nil
 }

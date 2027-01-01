@@ -280,7 +280,7 @@ func TestAFileThatAppearsMeanwhileRefusesTheRestore(t *testing.T) {
 		"docker-compose.override.yml": "CYFR's folder has docker-compose.override.yml and the backup has none",
 		"compose.override.yaml":       "CYFR's folder has compose.override.yaml and the backup has none",
 		caddyfile:                     "CYFR's folder has " + caddyfile + " and the backup has none",
-		"compose.yaml":                "the project holds compose.yaml and docker-compose.yml, of which docker compose loads one",
+		"compose.yaml":                "CYFR's folder has compose.yaml and docker-compose.yml, of which docker compose reads one",
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.lose(caddyfile) })

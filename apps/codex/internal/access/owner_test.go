@@ -834,7 +834,7 @@ func TestNothingIsDoneWhereDockerDoesNotSayWhoseTheStackIs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.Lock("down"); err == nil || !strings.HasPrefix(err.Error(), "Docker could not say whose the stack is ("+said) || !strings.HasSuffix(err.Error(), "). Nothing was started or changed") {
+			if _, err := e.Lock("down"); err == nil || !strings.HasPrefix(err.Error(), "Docker could not say which folder owns this CYFR ("+said) || !strings.HasSuffix(err.Error(), "). Nothing was started or changed") {
 				t.Errorf("the lock answered %v", err)
 			}
 			if len(silent.calls) != 1 {

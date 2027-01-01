@@ -14,12 +14,12 @@ import (
 var (
 	upShort = "Set CYFR up on this computer the first time, or start it"
 
-	upLong = `Start CYFR from its folder: ~/cyfr, or the absolute path that CYFR_FOLDER names. If that folder holds no CYFR yet, cyfr up sets one up first.
+	upLong = `Start CYFR from its folder: ~/cyfr, or the full path that CYFR_FOLDER names. If that folder holds no CYFR yet, cyfr up sets one up first.
 
 THE FIRST START
 It puts the release's files in the folder, each of them verified, and writes .env with new keys. At a terminal it asks how you want to reach your CYFR from other devices. Without a terminal it asks nothing, and CYFR is reached from this computer alone. 'cyfr access' asks again at any time.
 
-Then it pulls the images, starts CYFR and prints the setup link, which opens once in your browser and makes you the administrator. Over SSH it also prints the ssh command that brings the link to your own computer. With the private link on, it prints a second link, for the CYFR app on any computer, good for an hour. The links are shown once and not saved; 'cyfr setup-link' makes new ones.
+Then it pulls the images, starts CYFR and prints the setup link. Open it in your browser on this computer to become the administrator. It works until it is used. Over SSH it also prints the ssh command that brings the link to your own computer. With the private link on, it prints a second link, for the CYFR app on any computer, good for an hour. The links are shown once and not saved; 'cyfr setup-link' makes new ones.
 
 One computer holds one CYFR. If Docker already has one from another folder, cyfr up names that folder and writes nothing.
 
@@ -46,7 +46,7 @@ WHAT RUNS
 Exit status 3: CYFR started, but Tailscale does not serve it, because the tailnet machine is not ready. The message says what to do.
 Exit status 4: CYFR runs, but locus did not start completely, so programs, reagents or builds cannot run. The message says which, and why.`
 
-	backupLong = `Back up CYFR into backups/<UTC timestamp>/ in its folder: ~/cyfr, or the absolute path that CYFR_FOLDER names. 'cyfr restore' restores a backup. 'cyfr update' makes one before it changes anything.
+	backupLong = `Back up CYFR into backups/<UTC timestamp>/ in its folder: ~/cyfr, or the full path that CYFR_FOLDER names. 'cyfr restore' restores a backup. 'cyfr update' makes one before it changes anything.
 
 A backup holds everything in CYFR: its database, files and keys, the programs' folders with their sign-ins, the private link, .env, docker-compose.yml, Caddyfile, .env.locus, an override file of Docker Compose's, and a certificate file that CYFR_CERTIFICATE_ROOTS names. A file that only the override names is not in it.
 
@@ -54,7 +54,7 @@ Anyone who has a backup has everything in your CYFR, its keys included. Keep it 
 
 If CYFR is running, it is stopped for the backup and started again afterwards, also if the backup fails. If it was stopped, it stays stopped. If the disk has too little room, the backup is refused before anything stops. If the command is killed, the next cyfr command says so and starts CYFR again.`
 
-	restoreLong = `Restore CYFR from a backup that 'cyfr backup' or 'cyfr update' made, in CYFR's folder: ~/cyfr, or the absolute path that CYFR_FOLDER names. It replaces everything in CYFR now. Without a name it lists the backups in backups/, newest first.
+	restoreLong = `Restore CYFR from a backup that 'cyfr backup' or 'cyfr update' made, in CYFR's folder: ~/cyfr, or the full path that CYFR_FOLDER names. It replaces everything in CYFR now. Without a name it lists the backups in backups/, newest first.
 
 BEFORE IT
 It copies the backup into .cyfr/ in CYFR's folder, which needs as much room again, and checks the copy: that it is complete, and that its database, its keys and its .env belong together. If the folder has a Caddyfile, a .env.locus or an override file and the backup has none, move that file away first. At a terminal it asks you to type the name of CYFR's folder.
@@ -63,7 +63,7 @@ WHAT IT DOES
 It stops CYFR, restores every part and starts CYFR again; with --no-start, CYFR stays stopped. If it refuses, nothing in the folder has changed. If it fails or is interrupted after it began to replace, CYFR cannot start until you run the same 'cyfr restore <backup>' again, which starts from the beginning.
 
 AFTERWARDS
-The people of the backup are back with everything of theirs, and everyone is signed out. Shared items and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. Credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person presses Use again for their own, under Settings → Security. Someone you removed after the backup was made can sign in again until an administrator removes them again.
+The people of the backup are back with everything of theirs, and everyone is signed out. Shared credentials and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. Credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person presses Use again for their own, under Settings → Security. Someone you removed after the backup was made can sign in again until an administrator removes them again.
 
 The private link stays as it is now if you made a new one with 'cyfr access link rotate' after the backup.
 
@@ -76,7 +76,7 @@ It can be restored over. It cannot show whether another server still uses it, so
 Exit status 3: CYFR is restored and started, but Tailscale does not serve it, because the tailnet machine is not ready. The message says what to do.
 Exit status 4: CYFR runs, but locus did not start completely, so programs, reagents or builds cannot run. The message says which, and why.`
 
-	updateLong = `Update the cyfr command to the newest release, then your CYFR to the same one. CYFR's folder is ~/cyfr, or the absolute path that CYFR_FOLDER names.
+	updateLong = `Update the cyfr command to the newest release, then your CYFR to the same one. CYFR's folder is ~/cyfr, or the full path that CYFR_FOLDER names.
 
 THE CYFR COMMAND
 The newest release is the newest one that is not a pre-release, or the newest pre-release while there is no other. --version names another. The download is verified against the release's signature before it replaces the cyfr command. If your CYFR cannot go to that release, the command is not updated either.
@@ -118,7 +118,7 @@ func proxyTrustLimit(publish string) string {
 }
 
 // setupLinkLong is what `cyfr setup-link` says of itself.
-const setupLinkLong = `Make a new setup link for the CYFR in CYFR's folder, ~/cyfr or the absolute path that CYFR_FOLDER names, and print it once.
+const setupLinkLong = `Make a new setup link for the CYFR in CYFR's folder, ~/cyfr or the full path that CYFR_FOLDER names, and print it once.
 
 Whoever opens it signs in with their account and becomes an administrator of this CYFR. So it is also the way back in if no administrator is left. The setup link before it stops working.
 
