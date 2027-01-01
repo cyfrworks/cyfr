@@ -6,7 +6,8 @@
 import { button, el } from "../dom.ts";
 import type { Audience, Offered, Share } from "../gen/share.ts";
 import { type Choice, apart, begun } from "../../../shared/src/names.ts";
-import { type Ground, type Page, asks, empty, part, pill, row } from "../parts.ts";
+import { type Ground, type Listing, type Page, asks, empty, part, pill, row } from "../parts.ts";
+import { nothingYet } from "../nothing.ts";
 import { sharedChoices } from "../threads.ts";
 
 const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
@@ -71,7 +72,7 @@ export function shares(ground: Ground, page: Page): void {
   };
   const offered = el("div", { class: "rows" });
   const noOffers = empty("Nothing is shared with you now.");
-  const list = page.list(
+  const list: Listing = page.list(
     async () => {
       await read();
       const { yours, others } = await all();
@@ -86,7 +87,7 @@ export function shares(ground: Ground, page: Page): void {
         button("Who used it", () => look(share)),
         state === "live" && page.act("share.revoke", { share }, again),
       ),
-    "You haven’t shared anything yet.",
+    () => nothingYet("Nothing shared yet", "Let a person, a thread or everyone here use a credential of yours. They use it and never see it.", asks(ground, page, "Share a credential", "share_form", list)),
     // A share has no name. When it was made tells it from any other, whatever else is the same of them.
     ({ share }) => [share, `Shared ${begun(share)}`],
   );

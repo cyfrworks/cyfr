@@ -34,6 +34,10 @@ export interface Options {
   guest?: boolean;
   /** Its person has said nothing here yet, and their Aqua has no key: there is no thread, and what is said to it fails for want of one. */
   unused?: boolean;
+  /** It holds nothing of its person's yet but their threads. */
+  bare?: boolean;
+  /** Its person's crew by their names, in place of the roster's one, the last of them retired. Their Aqua itself is first. */
+  crew?: string[];
   /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
   lent?: boolean;
   port?: number;
@@ -533,6 +537,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const next = from + piece.length;
         return { ok: { piece: { name: file.name, media_type: file.media_type, size: whole.length, base64: piece.toString("base64"), ...(next < whole.length ? { next } : {}) } } };
       }
+      case "crew.list": {
+        const listed = reads(op, args) as Json;
+        const [one] = listed.crew.members;
+        return { ok: options.crew ? { crew: { members: ["aqua", ...options.crew].map((name, nth) => ({ ...one, name, retired: nth === options.crew?.length })) } } : listed };
+      }
       case "thread.list":
         return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };
       case "thread.unread":
@@ -580,7 +589,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { stopped: { turn: stopped.id } } };
       }
       case "file.list": {
-        const { files } = (reads(op, args) as Json).files;
+        const { files } = options.bare ? { files: [] } : (reads(op, args) as Json).files;
         const kept = [...written].filter(([path]) => path.startsWith(args.folder) && !path.slice(args.folder.length).includes("/")).map(([path, { bytes, revision }]) => ({ file: { name: path.slice(args.folder.length), revision, size: bytes.length, written_at: 1 } }));
         const nameOf = (one: Json) => one.folder ?? one.file.name;
         const all = [...files.filter((one: Json) => !kept.some(({ file }) => file.name === nameOf(one))), ...kept].filter((one) => nameOf(one) > (args.after ?? ""));
@@ -604,13 +613,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { canvas: (args.thread === thread ? canvas : undefined) ?? { revision: 0, nodes: [], assets: [] } } };
       case "canvas.apply": {
         if (args.thread !== thread || !canvas) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
-        // A hand adds a node, says where one stands, takes one away, or takes back what it did last. Whoever follows the canvas is told.
+        // A hand adds a node, says where one stands or what it comes after, takes one away, or takes back what it did last. Whoever follows the canvas is told.
         const revision = canvas.revision + 1;
         const was: Json[] = canvas.nodes;
-        const now = args.ops.reduce((nodes: Json[], { add, set, remove, undo }: Json) => {
+        const now = args.ops.reduce((nodes: Json[], { add, set, place, remove, undo }: Json) => {
           if (undo) return drawnBefore.get(undo) ?? nodes;
           if (remove) return nodes.filter(({ node }) => node !== remove);
           if (add) return [...nodes, { ...add, order: 0, made: revision, by: { person: ME, through: "hand" } }];
+          if (place) {
+            const beside = nodes.filter(({ node, inside }) => node !== place.node && inside === place.at.inside).sort((one, other) => one.order - other.order || (one.node < other.node ? -1 : 1));
+            const put = nodes.find(({ node }) => node === place.node) as Json;
+            beside.splice(beside.findIndex(({ node }) => node === place.at.after) + 1, 0, put);
+            return nodes.map((one) => (beside.includes(one) && beside.indexOf(one) !== one.order ? { ...one, order: beside.indexOf(one) } : one));
+          }
           return nodes.map((one) => (one.node === set.node ? { ...one, rect: { ...one.rect, ...set.rect } } : one));
         }, was);
         drawnBefore.set(revision, was);
@@ -639,11 +654,24 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { athanor: { ...athanor, administrator: !options.guest } } };
       }
       default: {
-        const ok = lent(op, args) ?? reads(op, args);
+        const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
         return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
       }
     }
   }
+
+  /** What is read where nothing of the person's is there yet. */
+  const nothing: Record<string, Json> = {
+    "channel.list": { channels: { more: false, channels: [] } },
+    "feed.list": { feeds: { feeds: [] } },
+    "program.list": { programs: { programs: [] } },
+    "run.list": { runs: { runs: [] } },
+    "schedule.list": { schedules: { schedules: [] } },
+    "share.list": { shares: { more: false, yours: [], offered: [] } },
+    "toolserver.list": { servers: { servers: [] } },
+    "usage.read": { usage: { yours: [], others: [] } },
+    "webhook.list": { webhooks: { webhooks: [] } },
+  };
 
   /** What is read where a key for another address is shared with the person: that key, and where their Aqua's model is asked. */
   function lent(op: string, args: Json): Json | undefined {
@@ -656,11 +684,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** One turn of the Aqua's: a model call its person is asked about, then its answer. */
   async function answer(body: string, of: string): Promise<void> {
     const mine = { id: id("turn") } as { id: string; card?: string };
+    // In the thread of one of the crew it is they who answer.
+    const { member } = threads.find((thread) => thread.id === of) ?? {};
+    const by = member ? { member } : {};
     turn = mine;
-    say({ turn: { id: mine.id, state: "working" } }, of);
+    say({ turn: { id: mine.id, state: "working", ...by } }, of);
     if (options.unused) {
       turn = undefined;
-      return void say({ turn: { id: mine.id, state: "failed", why: "key_missing" } }, of);
+      return void say({ turn: { id: mine.id, state: "failed", why: "key_missing", ...by } }, of);
     }
     const asked = line("Send your OpenAI key?", "Your Aqua asks a model to answer.", [
       fact("To", "https://api.openai.com/v1/chat/completions"),
@@ -668,14 +699,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
       fact("Asked by", "r:local.openai:2.1.0"),
     ]);
     mine.card = asked.card;
-    say({ turn: { id: mine.id, state: "waiting" } }, of);
+    say({ turn: { id: mine.id, state: "waiting", ...by } }, of);
     const verdict = await asked.verdict;
     if (turn !== mine) return;
     turn = undefined;
-    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed", why: "provider_silent" } }, of);
+    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed", why: "provider_silent", ...by } }, of);
     const reply = messageSendHasWords(body) ? `You said: ${body}` : "You sent an attachment.";
     say({ message: { at: Date.now(), author: { aqua: ME }, body: reply, id: id("msg") } }, of);
-    say({ turn: { id: mine.id, state: "answered" } }, of);
+    say({ turn: { id: mine.id, state: "answered", ...by } }, of);
   }
 
   // ── /sync ──────────────────────────────────────────────────

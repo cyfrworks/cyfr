@@ -11,12 +11,14 @@ import { Guard } from "./guard.ts";
 import { pagesOf } from "./confirm.ts";
 import { el } from "./dom.ts";
 import style from "./kernel.css";
+import tokens from "./tokens.css";
 import { boot } from "./shell.ts";
 
 gather(families);
 
 const sheet = new CSSStyleSheet();
-sheet.replaceSync(style);
+// The roles of every page stand before the rules that name them.
+sheet.replaceSync(tokens + style);
 document.adoptedStyleSheets = [sheet];
 
 // Where this home's accounts live: the page says it before any script runs.

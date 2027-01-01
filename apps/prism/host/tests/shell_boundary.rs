@@ -185,7 +185,7 @@ fn a_document_reaches_the_host_alone() {
     let system = document_of(SYSTEM).unwrap();
     let system = text(&shell("../../../web/prism/kernel/static").join(system));
     assert!(system.contains(
-        "default-src 'none'; script-src 'self'; style-src 'self'; \
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
          connect-src ipc: http://ipc.localhost; require-trusted-types-for 'script'"
     ));
 }

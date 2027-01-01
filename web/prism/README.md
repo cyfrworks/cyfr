@@ -29,7 +29,8 @@ Run from `web/prism/` after `npm ci`.
 | `npm run dev` | Starts the stub home on `127.0.0.1:4780` and rebuilds the bundles on save. |
 
 The build checks import boundaries, including type imports. Each package reads
-its own source and `shared/`. The app may also bundle npm packages. Every app chunk is
+its own source and `shared/`. The app may also bundle npm packages, and what the
+faces of a crew are drawn from, which `drawings.mjs` reads from the seed. Every app chunk is
 checked for network APIs. The 3D renderer loads on demand, and any bundled
 WebAssembly or worker source must be named by digest in `app/inventory.json`.
 

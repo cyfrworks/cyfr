@@ -23,6 +23,7 @@ use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::link::is_private_host;
+use semver::Version;
 
 use crate::by_link::{ByLink, Link, TunnelKey};
 use crate::signin::{Account, Pending};
@@ -133,6 +134,9 @@ pub struct Kept {
     pub pending: Option<Pending>,
     /// The home its person was at last.
     pub shown: Option<Home>,
+    /// The release the program ran as last: one that starts as a newer one
+    /// says so once.
+    pub release: Option<Version>,
     homes: Vec<KeptHome>,
 }
 
@@ -145,12 +149,17 @@ impl Kept {
 
     fn read_value(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "kept")?;
-        fields.only("kept", &["v", "homes"], &["account", "pending", "shown"])?;
+        fields.only(
+            "kept",
+            &["v", "homes"],
+            &["account", "pending", "shown", "release"],
+        )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
             account: fields.may("account", |it| Account::read(it).ok())?,
             pending: fields.may("pending", |it| Pending::read(it).ok())?,
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
+            release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
@@ -178,6 +187,9 @@ impl Kept {
         }
         if let Some(shown) = &self.shown {
             members.insert("shown".to_owned(), shown.as_str().into());
+        }
+        if let Some(release) = &self.release {
+            members.insert("release".to_owned(), release.to_string().as_str().into());
         }
         json::write(&Value::Object(members))
     }
@@ -286,6 +298,7 @@ mod tests {
                 "attempt": "A".repeat(43), "kid": digest, "expires_at": 9, "account": ALICE,
             },
             "shown": "https://alice.example",
+            "release": "2.1.0",
             "homes": [
                 {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1", "key": digest},
                 {"account": ALICE, "home": "http://localhost:4000", "name": "This one"},

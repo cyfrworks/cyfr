@@ -147,7 +147,8 @@ impl Homes {
         self.session_over(home, state != State::SignedOut, now, acts);
         acts.extend(self.with(home, now, |sync| sync.stop(state)));
         // Whoever is signed in there next may be another: nothing that was
-        // being written is kept for them, nor for a page that is made anew.
+        // being written is kept for them, nor for a page that is made anew, as
+        // nothing stands on the surface for them (`Surface::over`).
         // The application lets go of it too, and can say so no more by then.
         if let Some(at) = self.at(home).filter(|_| state == State::SignedOut) {
             self.homes[at].owed.clear();

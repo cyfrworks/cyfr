@@ -136,7 +136,8 @@ pub struct Shell {
 }
 
 /// The program `name` of this app's own, which lies beside this one and nowhere
-/// else: no other of that name is looked for.
+/// else: no other of that name is looked for. Where the system does not say
+/// where this one lies it is the name alone, which starts none (`Dial`).
 fn beside(name: &str) -> PathBuf {
     let own = std::env::current_exe().unwrap_or_default();
     own.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX))
