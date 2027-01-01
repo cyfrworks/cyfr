@@ -11,7 +11,9 @@
 # (scripts/release/app.py). CYFR installs, opens,
 # opens by a link of its own, and is removed; over OLDER, an installer of an
 # older version, it updates and keeps what the app wrote, and OLDER does not
-# go over it. Each time a cyfr-dial runs meanwhile that no app ends. Nothing of it is anybody else's, and what is left behind after
+# go over it. Each time a cyfr-dial runs meanwhile that no app ends. This
+# script has that file open too, which nothing may end it for: it is waited for,
+# and while it does not let go, nothing is changed. Nothing of it is anybody else's, and what is left behind after
 # each removal is listed: it is what was to be left and no more.
 #
 # Exit 0, or 1 when any of it is not so.
@@ -122,6 +124,9 @@ function Ended($running) {
   if (-not $running.WaitForExit(1000)) { $running.Kill(); throw "a cyfr-dial of before still runs" }
 }
 
+# This very program reads the file of cyfr-dial, and lets nobody take it away.
+function Reads { [IO.File]::Open($dial, "Open", "Read", "Read") }
+
 # It shows a page, stays for ten seconds, and ends when its window is closed.
 function Opens($file, $arguments) {
   if ($arguments) { Start-Process $file -ArgumentList $arguments } else { Start-Process $file }
@@ -231,6 +236,14 @@ foreach ($one in $shortcuts) {
   if ($has -ne "Alt+Ctrl+K 3 mine") { throw "$one has only this of its person's: $has" }
 }
 
+"is left as it is while another program has a file of it open"
+$reads = Reads
+$code = Run $Installer "/S"
+$reads.Dispose()
+if (-not $code) { throw "the installer went over a file that is open" }
+Installed $Version
+Refuses
+
 "is removed while it is open, with all it wrote"
 Set-Content $written "by this one"
 Start-Process $app
@@ -246,7 +259,8 @@ Installed "0.0.1"
 Opens $app | Out-Null
 Set-Content $written "by the older one"
 $running = Dials
-$code = Run $Installer "/P /UPDATE /R"
+$reads = Reads
+$code = Run $Installer "/P /UPDATE /R" { Start-Sleep -Seconds 5; $reads.Dispose() }
 if ($code) { throw "the update ended with $code" }
 Ended $running
 Installed $Version

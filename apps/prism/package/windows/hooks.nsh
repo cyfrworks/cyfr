@@ -113,32 +113,71 @@ Var Tries
   ${EndIf}
 !macroend
 
-; The app starts cyfr-dial, which has its own file open for as long as it runs,
-; and a file that is open is neither replaced nor removed. So first the app ends,
-; which would start another, and then each that is left, until the file goes.
-!macro DialEnds
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-  ${For} $Tries 1 40
-    Delete "$INSTDIR\cyfr-dial.exe"
-    ${IfNot} ${FileExists} "$INSTDIR\cyfr-dial.exe"
-      ${Break}
-    ${EndIf}
-    !insertmacro RestartManager_StartSession $RestartManagerSession
-    ${If} $RestartManagerSession != ""
-      !insertmacro RestartManager_RegisterFile $RestartManagerSession "$INSTDIR\cyfr-dial.exe"
-      ${If} $0 = 0
-        System::Call 'RSTRTMGR::RmShutdown(p $RestartManagerSession, i ${RmForceShutdown}, p 0) i .r0'
+; Ends each program that runs from the file `path`, and nothing else that has it
+; open. Windows lets a person end their own alone.
+!macro RunsNoMore path
+  System::Alloc 16384
+  Pop $1
+  System::Call 'psapi::EnumProcesses(p r1, i 16384, *i .r2) i .r0'
+  ${If} $0 = 0
+    StrCpy $2 0
+  ${EndIf}
+  IntOp $2 $2 / 4
+  ${While} $2 > 0
+    IntOp $2 $2 - 1
+    IntOp $3 $2 * 4
+    IntPtrOp $3 $1 + $3
+    System::Call '*$3(i .r4)'
+    ; To be asked what it runs from, and to be ended.
+    System::Call 'kernel32::OpenProcess(i 0x1001, i 0, i r4) p .r5'
+    ${If} $5 P<> 0
+      StrCpy $6 ""
+      StrCpy $7 ${NSIS_MAX_STRLEN}
+      System::Call 'kernel32::QueryFullProcessImageName(p r5, i 0, t .r6, *i r7r7) i .r0'
+      ${If} $6 == "${path}"
+        System::Call 'kernel32::TerminateProcess(p r5, i 0)'
       ${EndIf}
-      !insertmacro RestartManager_EndSession $RestartManagerSession
+      System::Call 'kernel32::CloseHandle(p r5)'
     ${EndIf}
-    Sleep 250
-  ${Next}
+  ${EndWhile}
+  System::Free $1
+!macroend
+
+; A file that is open is neither replaced nor removed, and cyfr-dial has its own
+; open for as long as it runs. It ends with the app, which ends here first: one
+; that is there two seconds later has lost its app, and is ended. Whoever else has
+; the file open is waited for, ten seconds in all, and ended by nobody: then the
+; person is told, and nothing is changed before they have let it go.
+!macro DialGoes
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${Do}
+    ${For} $Tries 1 40
+      Delete "$INSTDIR\cyfr-dial.exe"
+      ${IfNot} ${FileExists} "$INSTDIR\cyfr-dial.exe"
+        ${Break}
+      ${EndIf}
+      ${If} $Tries = 9
+        !insertmacro RunsNoMore "$INSTDIR\cyfr-dial.exe"
+      ${EndIf}
+      Sleep 250
+    ${Next}
+    ${IfNot} ${FileExists} "$INSTDIR\cyfr-dial.exe"
+      ${ExitDo}
+    ${EndIf}
+    StrCpy $0 "Another program has a file of ${PRODUCTNAME} open: $INSTDIR\cyfr-dial.exe"
+    ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$0$\r$\n$\r$\nClose that program, then press Retry." /SD IDCANCEL IDCANCEL`
+      ${If} ${Silent}
+        !insertmacro WriteErrorToConsole "$0$\n"
+      ${EndIf}
+      Abort "$0"
+    ${EndIf}
+  ${Loop}
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
-  !insertmacro DialEnds
+  !insertmacro DialGoes
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro DialEnds
+  !insertmacro DialGoes
 !macroend
