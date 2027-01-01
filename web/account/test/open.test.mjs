@@ -38,6 +38,7 @@ test("each page of the vectors says what its link is, and hands on that link and
     const page = opened(behind(address), {directory})
     const title = text.includes("/invite#") ? "You've been invited to a CYFR" : "Open this CYFR in the app"
     assert.deepEqual([page.section(), page.at("link-title").textContent, page.went, page.copied], [["link"], title, [], []], why)
+    assert.equal(page.at("opens").textContent, "If you have the app, let your browser open it. On Linux it may ask about “xdg-open” instead of CYFR.")
     page.at("go").onclick()
     await page.at("copy").onclick()
     assert.deepEqual([page.went, page.copied, page.at("copied").textContent], [[text], [address], "Copied."], why)

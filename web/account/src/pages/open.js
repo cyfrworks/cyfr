@@ -21,6 +21,7 @@
 // A link that makes somebody a CYFR's first administrator goes no such way: it
 // is pasted into the app where that CYFR was set up. The page takes none.
 
+import {ASKS} from "../browser_asks.js"
 import {appLink, kindOf} from "../open_link.js"
 import {$, only, say} from "../view.js"
 
@@ -41,6 +42,7 @@ export function shows(doc, env) {
   for (const id of ["copied", "copy-error"]) say(doc, id, "")
   if (!TITLES[kind]) return only(doc, kind)
   $(doc, "link-title").textContent = TITLES[kind]
+  say(doc, "opens", ASKS)
   $(doc, "go").onclick = () => env.navigate(appLink(text))
   $(doc, "copy").onclick = async () => {
     for (const id of ["copied", "copy-error"]) say(doc, id, "")

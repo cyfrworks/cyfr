@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: a75623ceb6cbeb55
+// Built from web/account/src by web/account/build.mjs: 6b5da818e71fb6aa
 (() => {
   // build_mark.js
-  var BUILD = "a75623ceb6cbeb55";
+  var BUILD = "6b5da818e71fb6aa";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -12,6 +12,10 @@
     const title = made("h1", { textContent: "This page was changed meanwhile" });
     doc.querySelector("main").replaceChildren(title, key);
   }
+
+  // browser_asks.js
+  var ASKS = "If you have the app, let your browser open it. On Linux it may ask about \u201Cxdg-open\u201D instead of CYFR.";
+  var ASKS_WITH_SIGNED = `${ASKS} If the app is not on this computer, press Cancel.`;
 
   // base64url.js
   function b64url(bytes) {
@@ -94,6 +98,7 @@
     for (const id of ["copied", "copy-error"]) say(doc, id, "");
     if (!TITLES[kind]) return only(doc, kind);
     $(doc, "link-title").textContent = TITLES[kind];
+    say(doc, "opens", ASKS);
     $(doc, "go").onclick = () => env2.navigate(appLink(text));
     $(doc, "copy").onclick = async () => {
       for (const id of ["copied", "copy-error"]) say(doc, id, "");
