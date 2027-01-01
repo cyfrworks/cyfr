@@ -25,7 +25,7 @@ use std::time::Duration;
 use hyper::header::HeaderName;
 use hyper::{Method, StatusCode};
 use prism_host::by_link::TunnelKey;
-use prism_host::oauth::{CALLBACK_PATH, Redeem};
+use prism_host::oauth::{CALLBACK_PATH, Handed, Redeem};
 use prism_host::outside::Now;
 use prism_host::prima::device::login::{self, Unnamed};
 use prism_host::prima::device::unlock::{COMPLETE_FORM, COMPLETE_PATH};
@@ -237,6 +237,24 @@ async fn directory_of(way: &Way) -> Result<Result<Address, Unnamed>, Unmet> {
     }
 }
 
+/// What became of a provider's code by what its home answered. A home that refused it
+/// says why: without that, and where it says that it does not know, it may have taken
+/// it.
+fn handed(answer: Option<http::Answer>) -> Handed {
+    let Some(answer) = answer else {
+        return Handed::Unknown;
+    };
+    if answer.status == StatusCode::OK {
+        return Handed::Taken;
+    }
+    let said = json::read(&answer.body).ok();
+    let says = |name: &str| said.as_ref()?.get(name)?.as_text();
+    match (says("class"), says("reason")) {
+        (Some(class), Some(_)) if class != "uncertain" => Handed::Refused,
+        _ => Handed::Unknown,
+    }
+}
+
 /// Redeems a ticket for the session it is of, which `way` keeps.
 async fn redeems(way: &Way, ticket: &str) -> bool {
     let [_, field] = COMPLETE_FORM;
@@ -322,7 +340,7 @@ impl Network {
     }
 
     /// Hands a provider's code to the home that asked for it, under its
-    /// session. `Homes::handed_in` is told whether the home took it.
+    /// session. `Homes::handed_in` is told what became of it.
     pub fn hand_in(&self, code: Redeem) {
         let way = self.0.there(&code.home, |it| it.way.clone());
         let shared = self.0.clone();
@@ -331,15 +349,17 @@ impl Network {
                 ("state", code.state.as_str().into()),
                 ("code", code.code.expose_secret().as_str().into()),
             ]);
-            let takes = async {
-                let to = (CALLBACK_PATH, As::Session);
-                let body = (JSON, json::write(&body));
-                way?.posts(to, body, Vec::new(), WORD).await
+            let came = match way {
+                Some(way) => {
+                    let to = (CALLBACK_PATH, As::Session);
+                    let body = (JSON, json::write(&body));
+                    handed(way.posts(to, body, Vec::new(), WORD).await)
+                }
+                // Nothing goes to one that was left meanwhile.
+                None => Handed::Refused,
             };
-            let answer = takes.await;
-            let is_taken = answer.is_some_and(|it| it.status == StatusCode::OK);
             let Redeem { home, state, .. } = code;
-            let tells = move |homes: &mut Homes, now| homes.handed_in(&home, &state, is_taken, now);
+            let tells = move |homes: &mut Homes, now| homes.handed_in(&home, &state, came, now);
             shared.tell(tells).await;
         });
     }

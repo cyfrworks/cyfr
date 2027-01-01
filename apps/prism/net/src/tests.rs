@@ -441,6 +441,10 @@ impl Program for App {
                     acts.extend(homes.system_listen(instance, now));
                 }
                 // Its person reads it, and closes the window.
+                Act::ToSystem { instance, told } if told.write().contains("not_confirmed") => {
+                    held(&self.did).push("not confirmed".to_owned());
+                    acts.extend(homes.system_gone(instance, now));
+                }
                 Act::ToSystem { instance, told } if told.write().contains("not_finished") => {
                     held(&self.did).push("not finished".to_owned());
                     acts.extend(homes.system_gone(instance, now));
@@ -777,7 +781,8 @@ async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
 
 /// A provider's code goes to the home that asked, under its session. Whether
 /// the home took it is told either way: the application reads its accounts
-/// again, or its person hears that the connection was not finished.
+/// again, or its person hears that the connection was not finished. Where the home's
+/// answer is lost, or is none of its own, they hear that nobody knows.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
     let (house, app) = (House::opens(key(), None).await, App::opens());
@@ -820,12 +825,20 @@ async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
     assert_eq!(body, json!({"state": state, "code": "a code"}));
     assert_eq!(asked.header("cookie"), Some(&*held(&house.session).0));
     assert_eq!(asked.header("origin"), Some(house.home.as_str()));
-    let refused = Says::Bytes(answer("409 Conflict", "", "{}"));
-    assert_eq!(comes_to(&house.home, Some(refused)).await, ["not finished"]);
-    assert_eq!(
-        comes_to(&house.home, Some(Says::Nothing)).await,
-        ["not finished"]
-    );
+    let refuses = |class: &str| {
+        let why = json!({"class": class, "reason": "grant_not_found", "message": "No."});
+        Says::Bytes(answer("409 Conflict", "", &why.to_string()))
+    };
+    let refused = comes_to(&house.home, Some(refuses("not_found"))).await;
+    assert_eq!(refused, ["not finished"]);
+    for unknown in [
+        Says::Nothing,
+        Says::Bytes(answer("502 Bad Gateway", "", "{}")),
+        refuses("uncertain"),
+    ] {
+        let came = comes_to(&house.home, Some(unknown)).await;
+        assert_eq!(came[0], "not confirmed");
+    }
     // There is no way to one that was left meanwhile.
     let before = house.asked().len();
     let gone = Home::parse("https://alice.example").unwrap();

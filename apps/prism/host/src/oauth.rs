@@ -81,6 +81,17 @@ impl std::fmt::Debug for Redeem {
     }
 }
 
+/// What became of a code that was handed to its home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handed {
+    /// The home took it, and the account is connected.
+    Taken,
+    /// It did not.
+    Refused,
+    /// The home's answer was lost, or says that it does not know.
+    Unknown,
+}
+
 /// What a link that names a grant comes to.
 #[derive(Debug)]
 pub enum Returned {
