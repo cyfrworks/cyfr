@@ -159,6 +159,10 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			if where != "" {
 				want += "\n" + where
 			}
+			if head.Browser == access.BrowserProxy {
+				// No site for nginx is in this folder, so none is spoken of.
+				want += "\nYour proxy still has to serve " + head.PublicURL + " and forward to " + head.Publish + ".\n"
+			}
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 			}
