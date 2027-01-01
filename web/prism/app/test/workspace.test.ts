@@ -609,11 +609,11 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
         lent
           ? `${LENT} Then write below.`
           : runs
-            ? "Add a model key so your Aqua can reply, or choose another model under Your Aqua."
-            : "Your Aqua needs a model key to reply. Whoever runs this CYFR can share one with you, or you can add your own.",
+            ? "Add an API key so your Aqua can reply, or choose another model under Your Aqua."
+            : "Your Aqua needs an API key to reply. An administrator can share one with you, or you can add your own.",
       ]]);
       // Whoever came to it is told first who else is there.
-      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), [...(runs ? [] : ["Message"]), "Add a key", "Open Your Aqua"]);
+      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), [...(runs ? [] : ["Message"]), "Add a credential", "Open Your Aqua"]);
       assert.deepEqual(told.classed("people-here").flatMap((list) => list.children.map((row) => (row as Page).textContent)), runs ? [] : ["@bobMessage"]);
       // Once something was said none of it is there: whether a key fits is said by what comes of that.
       composer(at).type("hello");
@@ -645,7 +645,7 @@ test("whoever has said nothing here yet writes to one who is there by a press, i
     return { at, here: at.body.classed("here")[0] as Page };
   };
   const many = await first(7, { "shared_thread.pair": { paired: { thread } } });
-  assert.deepEqual([many.here.classed("people-here")[0]?.children.map((row) => (row as Page).textContent), many.here.classed("quiet")[0]?.textContent], [["@p1Message", "@p2Message", "@p3Message", "@p4Message", "@p5Message"], "And 2 more. “Begin a thread” has them all."]);
+  assert.deepEqual([many.here.classed("people-here")[0]?.children.map((row) => (row as Page).textContent), many.here.classed("quiet")[0]?.textContent], [["@p1Message", "@p2Message", "@p3Message", "@p4Message", "@p5Message"], "And 2 more, under “Begin a thread”."]);
   assert.equal(many.here.button("Message").getAttribute("aria-label"), "Message @p1");
   many.here.button("Message").click();
   await settle();
@@ -674,16 +674,16 @@ test("a guest is told who invited them, and asks them for a key with words they 
     return { at, told, welcome: () => told.tagged("header")[0]?.tagged("p").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), acts: () => told.classed("its-aqua")[0]?.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent) };
   };
   const by = await first(bob, ["bob", "eve"]);
-  assert.deepEqual([by.welcome(), by.acts()], [["This is Home. @bob invited you."], ["Ask @bob for one", "Add a key"]]);
-  assert.match(by.told.textContent, /needs a model key to reply\. Ask @bob for one, or add your own\./);
+  assert.deepEqual([by.welcome(), by.acts()], [["This is Home. @bob invited you."], ["Ask @bob for one", "Add a credential"]]);
+  assert.match(by.told.textContent, /needs an API key to reply\. Ask @bob for one, or add your own\./);
   await by.at.press("Ask @bob for one");
   await settle();
-  assert.deepEqual([by.at.asked("shared_thread.pair"), by.at.heading(), (by.at.body.tagged("textarea")[0] as Page).value, by.at.asked("message.send")], [[{ person: bob }], "@bob", "Could you share a key for my Aqua with me?", []]);
+  assert.deepEqual([by.at.asked("shared_thread.pair"), by.at.heading(), (by.at.body.tagged("textarea")[0] as Page).value, by.at.asked("message.send")], [[{ person: bob }], "@bob", "Could you share an API key for my Aqua with me?", []]);
   // Nobody is named where the home names nobody, and where they are here no more.
   for (const named of [undefined, fixtureId("usr", 3)]) {
     const not = await first(named, ["bob", "eve"]);
-    assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Add a key", "Open Your Aqua"]], `${named}`);
-    assert.match(not.told.textContent, /Whoever runs this CYFR can share one with you/);
+    assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Add a credential", "Open Your Aqua"]], `${named}`);
+    assert.match(not.told.textContent, /An administrator can share one with you/);
   }
   // One that is reached by a private link is called by nothing but that it is a CYFR, which says nothing of where one is.
   assert.deepEqual((await first(bob, ["bob", "eve"], {}, "CYFR")).welcome(), ["@bob invited you."]);
@@ -702,8 +702,8 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
   const model = (hosts: string[]) => ({ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts, default: true, disclosable: false });
   const manifest = { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } };
   const release = { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } };
-  const NEEDS = /^Add a model key/;
-  const READY = "It is set up, with a key for its model. Write below.";
+  const NEEDS = /^Add an API key/;
+  const READY = "Your Aqua is ready. Write below.";
   for (const [entries, offered, changes, brain, says] of [
     [[model(["api.openai.com"])], [], undefined, undefined, READY],
     // It is asked elsewhere, and there the key goes.
@@ -711,7 +711,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     [[model(["api.openai.com"])], [], { base_url: "https://models.studio.test" }, undefined, NEEDS],
     [[{ ...model(["api.openai.com"]), state: "suspended" }], [], undefined, undefined, NEEDS],
     [[], [{ share: fixtureId("shr", 1), name: "Studio", kind: "api_key", hosts: ["*.openai.com"], owner: OTHER_PERSON }], undefined, undefined, READY],
-    [[], [], undefined, { program: { name: "codex" } }, "It thinks with your program codex. Write below."],
+    [[], [], undefined, { program: { name: "codex" } }, "Your Aqua thinks with your program codex. Write below."],
   ] as const) {
     const vault = { more: false, entries: [] as readonly Json[] };
     const at = await opened(1200, {
@@ -728,7 +728,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     const told = at.body.classed("first")[0] as Page;
     const said = told.tagged("p")[1]?.textContent ?? "";
     assert.ok(typeof says === "string" ? said === says : says.test(said), said);
-    assert.equal(told.button("Add a key").hidden, says !== NEEDS);
+    assert.equal(told.button("Add a credential").hidden, says !== NEEDS);
   }
 });
 
