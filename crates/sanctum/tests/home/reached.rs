@@ -14,7 +14,7 @@ use prima::link::PeerKey;
 use prima::testkit::{text, vectors};
 use sanctum::ops::{
     DoorDeny, DoorExpect, DoorHandlers, InvitationCreate, InvitationHandlers, PairingExpect,
-    PairingHandlers, SettingsHandlers, SettingsWays,
+    PairingHandlers, PairingWaiting, SettingsHandlers, SettingsWays,
 };
 use sanctum::testing::{carol, home_key, is_shown, linked, vouched};
 use sanctum::{Greeted, Knock, Moved, Opened, Reach};
@@ -54,13 +54,19 @@ fn home_with_ways(folder: Option<Folder>) -> Home {
         ways: Opened {
             browser: Address::parse(ORIGIN),
             network: Address::parse(NETWORK),
-            app: true,
+            app: Address::parse(DIRECTORY),
         },
         ..parts
     })
 }
 
 const NETWORK: &str = "https://cyfr.tail1a2b3c.ts.net";
+const DIRECTORY: &str = "https://cyfr.run";
+
+/// The link to the tests' home by its tunnel at `address`, as it is handed out.
+fn page(address: &str) -> String {
+    format!("{DIRECTORY}/open#1/4000/{address}/{}", home_key())
+}
 
 fn not_let_in(greeted: Result<Greeted, Refusal>) {
     let why = greeted.map(drop).unwrap_err();
@@ -301,7 +307,7 @@ async fn whoever_invites_gets_a_link_for_each_way_that_is_open() {
     let said = invited(&home, &me).await;
     let code = text(&said["code"]);
     let links = json!({
-        "app": format!("cyfr://link/1/4000/tc1/{}/invite#{code}", home_key()),
+        "app": format!("{}/invite/{code}", page("tc1")),
         "browser": format!("{ORIGIN}/invite#{code}"),
         "network": format!("{NETWORK}/invite#{code}"),
     });
@@ -354,9 +360,19 @@ async fn a_computer_that_is_expected_knocks_once_and_waits_for_its_person() {
     assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
     // It is his that is expected: hers is not heard, and neither is a stranger's.
     not_let_in(home.greets_through(peer(1), &alice(), None).await);
+    // He reads that for as long as it is so.
+    let read = async || {
+        let args = raw(json!({}));
+        let waiting = call!(home, &him, PairingWaiting, PairingHandlers::waiting, args);
+        answer(waiting)["waiting"]["expected"].clone()
+    };
+    let at = home.clock.now().0;
+    let his = json!({ "at": at, "by": "you", "until": until });
+    assert_eq!(read().await, his);
     // Called off, nobody is.
     assert_eq!(expects(false).await, json!({ "called_off": {} }));
     assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    assert_eq!(read().await, Value::Null);
     // And nobody is once the time is up.
     expects(true).await;
     home.clock.advance_ms(10 * MINUTE_MS - 1);
@@ -411,6 +427,55 @@ async fn an_administrator_has_a_computer_of_anybodys_here_knock_and_lets_none_in
     assert_eq!(nobody.1, "person_not_found");
 }
 
+/// Whoever's computer an administrator has be expected reads that one did and when,
+/// and no name. Nobody but they puts the end off, and it is done for them six times
+/// a day at the most, but by whoever runs the home.
+#[tokio::test]
+async fn an_opened_door_is_read_of_and_is_kept_open_by_no_administrator() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let him = home.bob_comes(&me).await;
+    let his = bob().identifier;
+    let by_her = async || {
+        let args = raw(json!({ "account": his, "open": true }));
+        call!(home, &me, DoorExpect, DoorHandlers::expect, args)
+    };
+    let read = async || {
+        let args = raw(json!({}));
+        let waiting = call!(home, &him, PairingWaiting, PairingHandlers::waiting, args);
+        answer(waiting)["waiting"]["expected"].clone()
+    };
+    let began = home.clock.now().0;
+    for nth in 0..6 {
+        let at = home.clock.now().0;
+        let until = at + 10 * MINUTE_MS;
+        answer(by_her().await);
+        home.clock.advance_ms(MINUTE_MS);
+        let again = answer(by_her().await);
+        assert_eq!(again["expected"]["expires_at"], json!(until), "{nth}");
+        let told = json!({ "at": at, "by": "administrator", "until": until });
+        assert_eq!(read().await, told, "{nth}");
+        home.clock.advance_ms(9 * MINUTE_MS);
+        assert_eq!(read().await, Value::Null, "{nth}");
+    }
+    assert_eq!(why(by_her().await).1, "opened_often");
+    // Whoever runs the home, and he himself, do all the same.
+    let knocks = home.sanctum.link().expect(Some(his.clone())).await;
+    assert!(matches!(knocks, Ok(Knock::Expected { .. })));
+    assert_eq!(read().await["by"], "server");
+    home.clock.advance_ms(MINUTE_MS);
+    let args = raw(json!({ "open": true }));
+    let anew = call!(home, &him, PairingExpect, PairingHandlers::expect, args);
+    let until = json!(home.clock.now().0 + 10 * MINUTE_MS);
+    assert_eq!(answer(anew)["expected"]["expires_at"], until);
+    assert_eq!(read().await["by"], "you");
+    // A day after the first time, she may once more.
+    let passed = home.clock.now().0 - began;
+    home.clock.advance_ms(24 * HOUR_MS - passed);
+    answer(by_her().await);
+    assert_eq!(read().await["by"], "administrator");
+}
+
 /// Whoever runs the home has a computer knock by the name of whoever it is of, and
 /// without one where there is one person. It lets nobody in either.
 #[tokio::test]
@@ -425,6 +490,7 @@ async fn whoever_runs_the_home_has_a_computer_knock_by_a_persons_name() {
     let expected = |whose: &str| Knock::Expected {
         whose: whose.to_owned(),
         link: Some(led("tc1")),
+        page: Some(page("tc1")),
         until,
     };
     assert_eq!(link.expect(None).await, Ok(expected("alice")));
@@ -457,7 +523,7 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
             ways: Opened {
                 browser: Address::parse(ORIGIN).filter(|_| has_address),
                 network: None,
-                app: true,
+                app: Address::parse(DIRECTORY),
             },
             ..parts
         });

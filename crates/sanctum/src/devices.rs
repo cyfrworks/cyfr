@@ -1249,7 +1249,9 @@ impl Devices {
                 Some(peer) => link::kept_for(&rows, peer)?,
                 None => None,
             };
-            if kept.is_some_and(|row| row.person != id || row.device != Some(asking.kid)) {
+            if kept.is_some_and(|row| {
+                row.person != id || row.suspended && row.device != Some(asking.kid)
+            }) {
                 return Err(if begins { link::ANOTHERS } else { NOT_LET_IN });
             }
             let known = rows.device(&asking.kid)?;

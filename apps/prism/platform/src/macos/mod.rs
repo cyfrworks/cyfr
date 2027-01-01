@@ -17,7 +17,9 @@ use crate::sealed::Files;
 mod clipboard;
 mod enclave;
 mod hold;
+mod later;
 mod presence;
+mod presses;
 mod prompt;
 mod publish;
 mod quarantine;
@@ -27,6 +29,8 @@ mod session;
 
 pub use clipboard::copy;
 pub use hold::hold;
+pub(crate) use later::calls_back;
+pub use presses::presses;
 pub use publish::{NO_LINKS, move_new};
 pub use quarantine::came_from_elsewhere;
 pub use refuse::refuse;

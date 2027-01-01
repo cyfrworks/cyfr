@@ -140,7 +140,7 @@ fn a_message_reads_and_writes_back_to_itself() {
 fn what_is_no_message_of_its_sender_is_refused() {
     let vectors = vectors("device");
     let cases = vectors.cases("refusals");
-    assert_eq!(cases.len(), 95);
+    assert_eq!(cases.len(), 97);
     let mut filled = 0;
     for case in cases {
         let (sender, message) = match case.get("args_filler_length") {

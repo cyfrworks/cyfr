@@ -11,7 +11,7 @@ import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
-import {$, refusedPasskey} from "../view.js"
+import {$, only, refusedPasskey} from "../view.js"
 import MAKERS from "../passkey_makers.json" with {type: "json"}
 
 /**
@@ -69,6 +69,23 @@ export async function namedByPasskey(env, dir, own = null, asked = env.random(32
   const {origin, host} = directoryOrigin(dir.url)
   if ((await verifyAssertion(proofOf(picked), unb64(passkey.pub, 65), asked, origin, host)) !== "ok") refuse("not_proven")
   return {identifier: picked.identifier, state, entries, passkey, answer: picked}
+}
+
+/**
+ * End the page at `section`, which is one of its own: what there was to sign for
+ * the app is signed, or its time is over. `link` leads back to the app, by a
+ * button, over which no browser shows where it leads. The page's address, `own`,
+ * holds the request no more: loaded again, or found in the browser's history, it
+ * asks nobody anything.
+ */
+export function endsAt(doc, env, own, section, link) {
+  env.readdress(own)
+  const back = $(doc, "return")
+  back.addEventListener("click", () => env.navigate(link))
+  back.hidden = false
+  $(doc, "opens").hidden = section !== "signed"
+  only(doc, section)
+  back.focus()
 }
 
 /** The raw credential id of the session's passkey. */

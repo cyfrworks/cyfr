@@ -393,7 +393,7 @@ theirs() {
 is_expected() {
   if [ "$2" = alice ]; then
     cyfr_cli access link expect "$PERSON" </dev/null >"$WORK/expect.log" 2>&1 || fail "cyfr access link expect failed: $(grep -v 'cyfr://' "$WORK/expect.log" | tail -n 20)"
-    grep -qxF -- "$link" "$WORK/expect.log" || fail "cyfr access link expect does not print the link"
+    grep -qxF -- "http://dir.test:$DIR_PORT/open#${link#cyfr://link/}" "$WORK/expect.log" || fail "cyfr access link expect does not hand out the link by the directory's page"
     grep -q "^For ten minutes a computer of .* can ask to be let in" "$WORK/expect.log" || fail "cyfr access link expect does not say what it did"
   else
     theirs "$1" "$2" expect

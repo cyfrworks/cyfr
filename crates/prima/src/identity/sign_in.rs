@@ -67,6 +67,9 @@ pub enum Purpose {
     /// its own on the account's pages.
     LetIn {
         kid: Digest,
+        /// Whether its person removed it there, or it ended there: they let it
+        /// back in, and the pages ask them that.
+        removed: bool,
     },
 }
 
@@ -75,7 +78,7 @@ impl std::fmt::Debug for Purpose {
         match self {
             Self::SignIn => f.write_str("a sign-in"),
             Self::Confirm { subject, .. } => write!(f, "a confirmation of {subject}"),
-            Self::LetIn { kid } => write!(f, "that the device {kid} is let in"),
+            Self::LetIn { kid, .. } => write!(f, "that the device {kid} is let in"),
         }
     }
 }
@@ -101,7 +104,7 @@ impl Request {
         let (own, optional): (&[&'static str], &[&'static str]) = match purpose {
             Some("sign_in") => (&["return"], &[]),
             Some("confirm") => (&["return", "subject"], &["record", "title"]),
-            Some("let_in") => (&["kid"], &[]),
+            Some("let_in") => (&["kid"], &["removed"]),
             // A signature for a registry is no home's to ask for: the
             // account's own pages alone do.
             _ => return Err(Invalid::field("purpose")),
@@ -120,6 +123,10 @@ impl Request {
                 return_to: None,
                 purpose: Purpose::LetIn {
                     kid: fields.need("kid", digest)?,
+                    // Said where it is so, and nowhere else.
+                    removed: fields
+                        .may("removed", |value| value.as_bool().filter(|is| *is))?
+                        .is_some(),
                 },
             });
         }
@@ -182,7 +189,12 @@ impl Request {
                     members.insert("record".to_owned(), record.to_json());
                 }
             }
-            Purpose::LetIn { kid } => says("kid", &kid.to_string()),
+            Purpose::LetIn { kid, removed } => {
+                says("kid", &kid.to_string());
+                if *removed {
+                    members.insert("removed".to_owned(), Value::Bool(true));
+                }
+            }
         }
         Value::Object(members)
     }
@@ -223,6 +235,8 @@ pub enum Unanswered {
     WrongAudience,
     /// The answer is another account's.
     WrongIdentifier,
+    /// A device signed what a passkey alone may.
+    PasskeyAlone,
     UnknownKey,
     BadSignature,
     Unasserted(Unasserted),
@@ -235,6 +249,7 @@ impl Unanswered {
             Self::Expired => "expired",
             Self::WrongAudience => "wrong_audience",
             Self::WrongIdentifier => "wrong_identifier",
+            Self::PasskeyAlone => "passkey_alone",
             Self::UnknownKey => "unknown_key",
             Self::BadSignature => "bad_signature",
             Self::Unasserted(why) => why.name(),
@@ -295,7 +310,9 @@ impl PasskeyAnswer {
     }
 
     /// The passkey of `account` that signed `request`, which this home
-    /// minted and holds.
+    /// minted and holds. Where that lets a device in, `account` is the one that
+    /// the device said hello as, and never one that the answer names: it lists
+    /// the device, and a passkey of anybody else's lets in none of theirs.
     pub fn verify<'a>(
         &self,
         request: &Request,
@@ -307,6 +324,11 @@ impl PasskeyAnswer {
         request.is_open(&self.challenge, home, now)?;
         if self.identifier != account.identifier {
             return Err(Unanswered::WrongIdentifier);
+        }
+        if let Purpose::LetIn { kid, .. } = &request.purpose
+            && !matches!(account.key(kid), Some(Key::Device { .. }))
+        {
+            return Err(Unanswered::UnknownKey);
         }
         let (key, point) = account
             .passkey(&self.credential_id)
@@ -380,6 +402,10 @@ impl DeviceAnswer {
         verifier: &dyn Verifier,
     ) -> Result<&'a Key, Unanswered> {
         request.is_open(&self.challenge, home, now)?;
+        // No device lets itself in, nor another.
+        if matches!(request.purpose, Purpose::LetIn { .. }) {
+            return Err(Unanswered::PasskeyAlone);
+        }
         let Some(key @ Key::Device { public }) = account.key(&self.kid) else {
             return Err(Unanswered::UnknownKey);
         };

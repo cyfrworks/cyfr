@@ -36,13 +36,13 @@ use crate::custody::{
 };
 use crate::deck::{self, Stands};
 use crate::entropy;
-use crate::gate::{Basis, Caller};
+use crate::gate::{Basis, Caller, Session};
 use crate::handlers::{BINDING, read, stays_first};
 use crate::instead::connected_instead;
 use crate::live::whose;
 use crate::ops::vault::Returns;
 use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer, VaultAuthorizeArgs};
-use crate::rows::{AskedGrant, EntryRow, EntryState, PendingGrant};
+use crate::rows::{AskedGrant, EntryRow, EntryState, PendingGrant, SessionRow};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::{self, NO_ENTRY, NOT_NEXT, VAULT, Vault, VaultEntry};
 use crate::{Admitted, Core};
@@ -92,6 +92,11 @@ const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_needs_session"),
     "Sign in to this home to connect an account.",
+);
+const NO_WAY_BACK: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("no_browser_address"),
+    "A provider sends your browser back to this CYFR, which has no address that a browser opens. Whoever runs it gives it one with `cyfr access browser`.",
 );
 const SCOPE_UNREAD: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -610,13 +615,17 @@ impl AskedGrant {
 /// (`shown`). Fails for what is refused however it is signed. Any other
 /// operation shows nothing of this.
 pub(crate) fn confirming(
+    core: &Core,
     rows: &Rows<'_, '_>,
-    athanor: AthanorId,
+    (athanor, session): (AthanorId, Option<&Session>),
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Stands, Refusal> {
     if decl.name != VaultAuthorize::NAME {
         return Ok(Stands::default());
+    }
+    if let Some(session) = session {
+        back_to(core, rows, session).map_err(|why| why.at(Stage::Fresh))?;
     }
     let args: VaultAuthorizeArgs = read(asked)?;
     let client = through(rows, athanor, &args).map_err(|why| why.at(Stage::Fresh))?;
@@ -645,6 +654,20 @@ fn taken_by(
     taken(rows, held.as_ref(), of, to, scopes)
 }
 
+/// The session whoever connects an account asks in, and the address of the home's
+/// that the provider sends their browser back to: where they are signed in, which
+/// is where they are known, or another that a browser opens.
+fn back_to(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    session: &Session,
+) -> Result<(SessionRow, Home), Refusal> {
+    let session = rows.session(session.id())?.ok_or(NO_SESSION)?;
+    let at = Home::parse(&session.address).ok_or(NO_SESSION)?;
+    let home = core.opened_by_a_browser(at).ok_or(NO_WAY_BACK)?;
+    Ok((session, home))
+}
+
 /// What `call` asks for, if everything about it may be so in `tx`, the page
 /// its person signs in at, and what their confirmation has to say.
 fn asked<'x>(
@@ -658,10 +681,7 @@ fn asked<'x>(
     let taken = taken_by(&rows, args, &client)?;
     let instead = taken.stood;
     let says = says(athanor, &client, taken)?;
-    // Back to where they are signed in, which is where they are known.
-    let session = call.session().ok_or(NO_SESSION)?;
-    let session = rows.session(session.id())?.ok_or(NO_SESSION)?;
-    let home = Home::parse(&session.address).ok_or(NO_SESSION)?;
+    let (session, home) = back_to(core, &rows, call.session().ok_or(NO_SESSION)?)?;
     let asked = AskedGrant {
         client: client.id,
         client_revision: client.revision,

@@ -647,8 +647,8 @@ func TestAccessLinkExpect(t *testing.T) {
 		err := runLinkExpect(t.Context(), strings.Join(args, ""), &out)
 		return out.String(), err
 	}
-	s.answer("rpc.out", expectMarker+`{"whose":"alice","link":"`+l.String()+`","until":"2026-12-31T12:10:00Z"}`+"\n")
-	said := "For ten minutes a computer of alice's can ask to be let in by CYFR's link. Nobody is let in by this: alice does that on that computer, with their passkey. Add CYFR in the app there by this link.\n" + linkPasted(linkLine, l.String())
+	s.answer("rpc.out", expectMarker+`{"whose":"alice","link":"`+l.String()+`","page":"https://cyfr.run/open#1/4000/tc","until":"2026-12-31T12:10:00Z"}`+"\n")
+	said := "For ten minutes a computer of alice's can ask to be let in by CYFR's link. Nobody is let in by this: alice does that on that computer, with their passkey. Have them open this there, or add CYFR by it in the app:\nhttps://cyfr.run/open#1/4000/tc\n"
 	if out, err := expect("alice"); err != nil || out != said {
 		t.Errorf("expect alice answered %v and printed\n%s\nwant\n%s", err, out, said)
 	}

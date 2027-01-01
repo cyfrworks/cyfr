@@ -505,7 +505,8 @@ impl Description {
         let directory = fields.need("directory", "is not an http or https address", directory)?;
 
         let (listeners, link_secret) = listeners(fields.need("listeners", "", Some)?)?;
-        let ways = ways(fields.may("ways", "", Some)?, link_secret.is_some())?;
+        let by_link = link_secret.is_some().then(|| directory.home());
+        let ways = ways(fields.may("ways", "", Some)?, by_link)?;
         let is_proxy = |it: &Listener| it.ingress == Ingress::Proxy;
         let trusted = "is not a list of addresses of a network of its own, each once";
         let trusted = fields.may("trusted_proxies", trusted, proxies)?;
@@ -702,8 +703,8 @@ fn listeners(value: Value) -> Result<(Vec<Listener>, Option<LinkSecret>), Stop> 
 }
 
 /// Where a browser opens the home, as its devices and whoever is invited are told,
-/// and whether the app comes by its link.
-fn ways(value: Option<Value>, app: bool) -> Result<Opened, Stop> {
+/// and by whose directory the link is handed out that the app comes by.
+fn ways(value: Option<Value>, app: Option<Home>) -> Result<Opened, Stop> {
     let mut opened = Opened {
         app,
         ..Opened::default()

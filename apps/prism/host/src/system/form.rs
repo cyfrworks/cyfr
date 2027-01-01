@@ -44,13 +44,19 @@ impl Form {
         match self {
             Self::Secret => &[
                 "registry.inspect",
+                "settings.ways",
                 AUTHORIZE,
                 "vault.intake",
                 "vault.list",
                 "vault.providers",
                 "vault.put",
             ],
-            Self::Pair => &["channel.create", "channel.pair", "vault.list"],
+            Self::Pair => &[
+                "channel.create",
+                "channel.pair",
+                "settings.ways",
+                "vault.list",
+            ],
             Self::Share => &[
                 "athanor.get",
                 "share.create",
@@ -73,6 +79,7 @@ impl Form {
                 "session.list",
                 "session.revoke",
                 "session.revoke_others",
+                "settings.ways",
                 "system.answers",
                 "system.broaden",
                 "system.forget",

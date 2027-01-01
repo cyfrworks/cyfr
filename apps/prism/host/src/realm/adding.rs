@@ -476,9 +476,10 @@ impl Homes {
         }
     }
 
-    /// The person lets go of the home that the page of this number goes to.
-    /// The page stands, and is of no home any more.
+    /// The person lets go of the home that the page of this number goes to, or
+    /// of adding one. The page stands, and is of no home any more.
     pub(super) fn stops_adding(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
+        self.adds = false;
         self.adds_no_more(page, now, acts);
         self.show_rows(now, acts);
     }
@@ -646,7 +647,7 @@ impl Homes {
 
     /// The homes that are the person's: not one that is gone to for the first
     /// time, which has said nothing of this device yet.
-    fn listed(&self) -> impl Iterator<Item = (usize, &super::Enrolled)> {
+    pub(super) fn listed(&self) -> impl Iterator<Item = (usize, &super::Enrolled)> {
         let account = self.sign_in.account().map(|it| it.identifier);
         let adding = self.adding.as_ref().and_then(Adding::home);
         let is_new = move |home: &Home| {
@@ -723,6 +724,7 @@ impl Homes {
         Page::Homes {
             homes: self.listed().map(row).collect(),
             account: account.map(Into::into),
+            adds: self.adds,
             adding: self.adding.as_ref().map(going),
         }
     }

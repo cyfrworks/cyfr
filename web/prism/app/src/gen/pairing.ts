@@ -11,9 +11,15 @@ export type PairingRemoveAnswer = { removed: { device: DeviceKey } };
 
 /** Your devices that ask to be let in here. */
 export type PairingWaitingArgs = Record<string, never>;
-export type PairingWaitingAnswer = { waiting: { devices: Array<Waiting> } };
+export type PairingWaitingAnswer = { waiting: { devices: Array<Waiting>; expected?: Expected } };
 
 export type DeviceKey = string;
+
+export interface Expected {
+  at: number;
+  by: "you" | "administrator" | "server";
+  until: number;
+}
 
 export interface Waiting {
   at: number;

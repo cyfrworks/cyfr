@@ -922,7 +922,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("door.allow", "person home write external"),
         ("door.demote", "person home write external reduces"),
         ("door.deny", "person home write external reduces"),
-        ("door.expect", "person home write external"),
+        ("door.expect", "person home write external kernel"),
         ("door.list", "person home read external"),
         ("door.promote", "person home write external fresh"),
         ("invitation.create", "person home write external kernel"),

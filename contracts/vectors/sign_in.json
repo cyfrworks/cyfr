@@ -155,6 +155,16 @@
       "request": "sign_in",
       "signer": "stranger"
     },
+    "device_let_in": {
+      "answer": {
+        "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
+        "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "sig": "CVx-dnUuqI1gcA0LCAWclqdGF7A79IeL7RmcYbhoe0K6OIQ9VfpKHbhZ4iSO1L42fQ36BC1Pd5Xz28N35HEQCA"
+      },
+      "kind": "device",
+      "request": "let_in",
+      "signer": "device_1"
+    },
     "device_naming_a_passkey": {
       "answer": {
         "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
@@ -262,6 +272,18 @@
       "kind": "passkey",
       "request": "let_in"
     },
+    "passkey_let_in_by_another_account": {
+      "answer": {
+        "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
+        "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiV0xHc0VGZWhXMWVfaW8tNVZUeXJnaFUxZkRzcG9ZZE42em1CaXYzVy1IYyIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+        "credential_id": "-DwZuyKDuhoUanQXuUNiHw",
+        "identifier": "per_c94c269354a3c08012185ad334b02ed26d15b650d7a802210a8f55671a6ae37c",
+        "signature": "MEUCIDENtzu4PcqEO6weV7RuBPG37D9bYx4_2y7aSobwxqBYAiEAq79JSO7wV-LwmwRdnW8P3Xw8L9Ix8zmzBg4Wx5UXyRs"
+      },
+      "kind": "passkey",
+      "request": "let_in"
+    },
     "passkey_let_in_by_link": {
       "answer": {
         "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
@@ -273,6 +295,18 @@
       },
       "kind": "passkey",
       "request": "let_in_by_link"
+    },
+    "passkey_let_in_unlisted": {
+      "answer": {
+        "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
+        "challenge": "txRgOtTwBlEiyBLC7fLOD4GX3-xwHkdDJ9BoooA0Q90",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiUXFCOUs4dm40LUUyaDNsc3VOWFhLcUZCYzRsMUZndFVOcGxPc1BIMDFiQSIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+        "credential_id": "j89I16RLpc_eG-4YqTI4Lw",
+        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+        "signature": "MEQCIGTlY0ASp0NxrL4EbvGLwYPXTXMb41vddXfhxiKVLFs7AiA40NEkZOa7Fu0jaD8YkmMMkyP0BNkV-i7XIlwbqGmJUg"
+      },
+      "kind": "passkey",
+      "request": "let_in_unlisted"
     },
     "passkey_naming_another_account": {
       "answer": {
@@ -392,7 +426,7 @@
     }
   },
   "challenge_bytes": 32,
-  "comment": "The vectors pinning Prima.SignIn (cyfr-sign-in/v1), read by CYFR and by the account pages. Every side derives each key as identity.json does and walks the identity entries to the account's state; reads every request and writes it back to the same map; reproduces each request's digest (SHA-256 of the request's JCS bytes) and each fragment (unpadded base64url of the JCS bytes of a request or of a passkey's answer), and parses each fragment back, refusing one past max_fragment_bytes before decoding it and one whose bytes are not the JCS form of the object they decode to; re-signs every device answer with Ed25519 over the 32 digest bytes; checks each verify case's answer against the named request, held for its challenge, at home and now_ms, under the account's state, reaching the result or the refusal of the first check that fails, in the order: the answer's challenge is the request's, the request is unexpired, its audience is home; for a passkey, the state is the answer's identifier's, a passkey it lists has the answer's credential id, the assertion verifies over the digest at the directory (type, challenge, origin, crossOrigin, rpIdHash, user presence, user verification, signature); for a device, a device key the state lists has the answer's kid, and its signature verifies. A malformed request's or answer's refusal that names a field carries it as field, as each side's typed result does. A request signs in, confirms a change or lets a device in. let_in is for one that waits at a home for its person (device.json, let_in), and a passkey alone signs it. Beside the home and the time it names the device's key, kid, and nothing else: the pages say of it what there is to say in words of their own, with the device's code, the first 16 digits of kid in groups of four, as the device shows it, so no home has a word of its own there. It has no return: what was signed goes to the app on that computer, by the link that only the app opens, as native_sign_in.json's returns has a proof, with the challenge for attempt. Who was sent the request by somebody else hands it to an app that did not ask, which drops it. One for a signature a registry takes is refused as any unknown purpose is: whoever has such a signature can use it, so the account's own pages alone ask for one, of what they wrote themselves. Each malformed request and answer is refused.",
+  "comment": "The vectors pinning Prima.SignIn (cyfr-sign-in/v1), read by CYFR and by the account pages. Every side derives each key as identity.json does and walks the identity entries to the account's state; reads every request and writes it back to the same map; reproduces each request's digest (SHA-256 of the request's JCS bytes) and each fragment (unpadded base64url of the JCS bytes of a request or of a passkey's answer), and parses each fragment back, refusing one past max_fragment_bytes before decoding it and one whose bytes are not the JCS form of the object they decode to; re-signs every device answer with Ed25519 over the 32 digest bytes; checks each verify case's answer against the named request, held for its challenge, at home and now_ms, under the account's state, reaching the result or the refusal of the first check that fails, in the order: the answer's challenge is the request's, the request is unexpired, its audience is home; for a passkey, the state is the answer's identifier's, for a let_in it lists a device key of its kid, a passkey it lists has the answer's credential id, the assertion verifies over the digest at the directory (type, challenge, origin, crossOrigin, rpIdHash, user presence, user verification, signature); for a device, the request is no let_in, a device key the state lists has the answer's kid, and its signature verifies. A malformed request's or answer's refusal that names a field carries it as field, as each side's typed result does. A request signs in, confirms a change or lets a device in. let_in is for one that waits at a home for its person (device.json, let_in), and a passkey alone signs it, of the account whose device waits: whoever checks an answer holds it to the account that the device said hello as, and not to one that the answer names. Beside the home and the time it names the device's key, kid, and, of one that its person removed there, removed, which is true wherever it is there: the pages ask then that it is let back in. It says nothing else: the pages say of it what there is to say in words of their own, with the device's code, the first 16 digits of kid in groups of four, as the device shows it, so no home has a word of its own there. It has no return: the fragment of what was signed goes to the app on that computer as answer of run.cyfr.app:/account/let-in, a link that only the app opens, and the app knows by the challenge which home asked. Who was sent the request by somebody else hands it to an app that did not ask, which drops it. One for a signature a registry takes is refused as any unknown purpose is: whoever has such a signature can use it, so the account's own pages alone ask for one, of what they wrote themselves. Each malformed request and answer is refused.",
   "directory": "https://cyfr.run",
   "fragments": {
     "answers": {
@@ -402,7 +436,9 @@
       "passkey_cross_origin": "eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJjcjBCUkx5Y3FoUEx2NkpHUlA4UFJ2SjBqLVYtWUc0eVA3M25vWExNLWtjRkFBQUFCdyIsImNoYWxsZW5nZSI6IjQwVG56ZHdWeFJGWk8wb2g3WUZtUnhxcU01VVZpOExUU3NTUk9JVlRKMmsiLCJjbGllbnRfZGF0YSI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpWTJoaGJHeGxibWRsSWpvaWRVUnVWM1ZVUXprMGQxUnNlR1UzVDAxSldHMWllblprTjFCemJESm9URWRSZUdWVGRHRmFaVEF6U1NJc0ltOXlhV2RwYmlJNkltaDBkSEJ6T2k4dlkzbG1jaTV5ZFc0aUxDSmpjbTl6YzA5eWFXZHBiaUk2ZEhKMVpYMCIsImNyZWRlbnRpYWxfaWQiOiJqODlJMTZSTHBjX2VHLTRZcVRJNEx3IiwiaWRlbnRpZmllciI6InBlcl82MDZkYWVjNjY4ZWU0YzI5ZGVhMTQ4OGYwMDg4MDc1N2I0NzI0NzUzZTdiOTBmYTE1MDVlNWQ5YTcwNTQ4NjkwIiwic2lnbmF0dXJlIjoiTUVVQ0lRREFIR05QMnRPLXdicS12aHBvVWJ1LWpMMzJ2eFJEeUh2SDhaLUoxTS1rR1FJZ0RueFBPN0FIbXFiWUw4WVpCa21TYlZDbk9iZXhvZXktMjFPWkVjNmxQMGsifQ",
       "passkey_for_another_relying_party": "eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJuQmdONE0xcG51ZUlsOFI4X2JQbjdoMTFrRzR4dDNScVIwZmVwVGFRbURjRkFBQUFCdyIsImNoYWxsZW5nZSI6IjQwVG56ZHdWeFJGWk8wb2g3WUZtUnhxcU01VVZpOExUU3NTUk9JVlRKMmsiLCJjbGllbnRfZGF0YSI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpWTJoaGJHeGxibWRsSWpvaWRVUnVWM1ZVUXprMGQxUnNlR1UzVDAxSldHMWllblprTjFCemJESm9URWRSZUdWVGRHRmFaVEF6U1NJc0ltOXlhV2RwYmlJNkltaDBkSEJ6T2k4dlkzbG1jaTV5ZFc0aUxDSmpjbTl6YzA5eWFXZHBiaUk2Wm1Gc2MyVjkiLCJjcmVkZW50aWFsX2lkIjoiajg5STE2UkxwY19lRy00WXFUSTRMdyIsImlkZW50aWZpZXIiOiJwZXJfNjA2ZGFlYzY2OGVlNGMyOWRlYTE0ODhmMDA4ODA3NTdiNDcyNDc1M2U3YjkwZmExNTA1ZTVkOWE3MDU0ODY5MCIsInNpZ25hdHVyZSI6Ik1FVUNJSEZwNGlSR0VzSXp3U29pRHJrWVhaUHBiYUlEbnhVQVJrU1UybldTczdLdUFpRUFxc28xNVlmMWx2TzlVeWN1MEJScF9MUllpSGdObEtzV2xubXAwdm8wbWxVIn0",
       "passkey_let_in": "eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJjcjBCUkx5Y3FoUEx2NkpHUlA4UFJ2SjBqLVYtWUc0eVA3M25vWExNLWtjRkFBQUFCdyIsImNoYWxsZW5nZSI6IkRSZ2EteDlHQVJKOWVNbjdjbTRHcXdDYWVDUUVETlpvamlXOGR1bm5MSjQiLCJjbGllbnRfZGF0YSI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpWTJoaGJHeGxibWRsSWpvaVYweEhjMFZHWldoWE1XVmZhVzh0TlZaVWVYSm5hRlV4WmtSemNHOVpaRTQyZW0xQ2FYWXpWeTFJWXlJc0ltOXlhV2RwYmlJNkltaDBkSEJ6T2k4dlkzbG1jaTV5ZFc0aUxDSmpjbTl6YzA5eWFXZHBiaUk2Wm1Gc2MyVjkiLCJjcmVkZW50aWFsX2lkIjoiajg5STE2UkxwY19lRy00WXFUSTRMdyIsImlkZW50aWZpZXIiOiJwZXJfNjA2ZGFlYzY2OGVlNGMyOWRlYTE0ODhmMDA4ODA3NTdiNDcyNDc1M2U3YjkwZmExNTA1ZTVkOWE3MDU0ODY5MCIsInNpZ25hdHVyZSI6Ik1FVUNJQnAydWZkSkdYQlcycldnVC1oUlhYcERscGpCSTZLOXphOWdBQjhjejRxVkFpRUFrak91Ry16S2VyOWd6RUoweVV5eUplRV9pNDhBU3RDdUxiYTZEa1c1QS1BIn0",
+      "passkey_let_in_by_another_account": "eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJjcjBCUkx5Y3FoUEx2NkpHUlA4UFJ2SjBqLVYtWUc0eVA3M25vWExNLWtjRkFBQUFCdyIsImNoYWxsZW5nZSI6IkRSZ2EteDlHQVJKOWVNbjdjbTRHcXdDYWVDUUVETlpvamlXOGR1bm5MSjQiLCJjbGllbnRfZGF0YSI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpWTJoaGJHeGxibWRsSWpvaVYweEhjMFZHWldoWE1XVmZhVzh0TlZaVWVYSm5hRlV4WmtSemNHOVpaRTQyZW0xQ2FYWXpWeTFJWXlJc0ltOXlhV2RwYmlJNkltaDBkSEJ6T2k4dlkzbG1jaTV5ZFc0aUxDSmpjbTl6YzA5eWFXZHBiaUk2Wm1Gc2MyVjkiLCJjcmVkZW50aWFsX2lkIjoiLUR3WnV5S0R1aG9VYW5RWHVVTmlIdyIsImlkZW50aWZpZXIiOiJwZXJfYzk0YzI2OTM1NGEzYzA4MDEyMTg1YWQzMzRiMDJlZDI2ZDE1YjY1MGQ3YTgwMjIxMGE4ZjU1NjcxYTZhZTM3YyIsInNpZ25hdHVyZSI6Ik1FVUNJREVOdHp1NFBjcUVPNndlVjdSdUJQRzM3RDliWXg0XzJ5N2FTb2J3eHFCWUFpRUFxNzlKU083d1YtTHdtd1Jkblc4UDNYdzhMOUl4OHptekJnNFd4NVVYeVJzIn0",
       "passkey_let_in_by_link": "eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJjcjBCUkx5Y3FoUEx2NkpHUlA4UFJ2SjBqLVYtWUc0eVA3M25vWExNLWtjRkFBQUFCdyIsImNoYWxsZW5nZSI6ImZ3U2dYajI1OUNxZGtfTGhLMExiaE4tS0pVOTZtSTNoS0FsRTFpWjE4V2ciLCJjbGllbnRfZGF0YSI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpWTJoaGJHeGxibWRsSWpvaVVrTnBSMGxmYm1aQlQycFpVMlJCTVhkQ2VuWTVSbkJmZWxsbGNEaGZNMUpqYVdSRWNsTjFRbVIyVlNJc0ltOXlhV2RwYmlJNkltaDBkSEJ6T2k4dlkzbG1jaTV5ZFc0aUxDSmpjbTl6YzA5eWFXZHBiaUk2Wm1Gc2MyVjkiLCJjcmVkZW50aWFsX2lkIjoiajg5STE2UkxwY19lRy00WXFUSTRMdyIsImlkZW50aWZpZXIiOiJwZXJfNjA2ZGFlYzY2OGVlNGMyOWRlYTE0ODhmMDA4ODA3NTdiNDcyNDc1M2U3YjkwZmExNTA1ZTVkOWE3MDU0ODY5MCIsInNpZ25hdHVyZSI6Ik1FVUNJQkFRQlA5WGNlaVFtTUVfWEhWa1c1M0RqcWszYzRnaWluRFZHelgzV2pVZUFpRUFzTmtDRWxVckljandWQ0VJU3NPRlBrRzF2ZDIwTVpZVjNkVUl3N2Z3TnpNIn0",
+      "passkey_let_in_unlisted": "eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJjcjBCUkx5Y3FoUEx2NkpHUlA4UFJ2SjBqLVYtWUc0eVA3M25vWExNLWtjRkFBQUFCdyIsImNoYWxsZW5nZSI6InR4UmdPdFR3QmxFaXlCTEM3ZkxPRDRHWDMteHdIa2RESjlCb29vQTBROTAiLCJjbGllbnRfZGF0YSI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpWTJoaGJHeGxibWRsSWpvaVVYRkNPVXM0ZG00MExVVXlhRE5zYzNWT1dGaExjVVpDWXpSc01VWm5kRlZPY0d4UGMxQklNREZpUVNJc0ltOXlhV2RwYmlJNkltaDBkSEJ6T2k4dlkzbG1jaTV5ZFc0aUxDSmpjbTl6YzA5eWFXZHBiaUk2Wm1Gc2MyVjkiLCJjcmVkZW50aWFsX2lkIjoiajg5STE2UkxwY19lRy00WXFUSTRMdyIsImlkZW50aWZpZXIiOiJwZXJfNjA2ZGFlYzY2OGVlNGMyOWRlYTE0ODhmMDA4ODA3NTdiNDcyNDc1M2U3YjkwZmExNTA1ZTVkOWE3MDU0ODY5MCIsInNpZ25hdHVyZSI6Ik1FUUNJR1RsWTBBU3AwTnhyTDRFYnZHTHdZUFhUWE1iNDF2ZGRYZmh4aUtWTEZzN0FpQTQwTkVrWk9hN0Z1MGphRDhZa21NTWt5UDBCTmtWLWk3WElsd2JxR21KVWcifQ",
       "passkey_naming_another_account": "eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJjcjBCUkx5Y3FoUEx2NkpHUlA4UFJ2SjBqLVYtWUc0eVA3M25vWExNLWtjRkFBQUFCdyIsImNoYWxsZW5nZSI6IjQwVG56ZHdWeFJGWk8wb2g3WUZtUnhxcU01VVZpOExUU3NTUk9JVlRKMmsiLCJjbGllbnRfZGF0YSI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpWTJoaGJHeGxibWRsSWpvaWRVUnVWM1ZVUXprMGQxUnNlR1UzVDAxSldHMWllblprTjFCemJESm9URWRSZUdWVGRHRmFaVEF6U1NJc0ltOXlhV2RwYmlJNkltaDBkSEJ6T2k4dlkzbG1jaTV5ZFc0aUxDSmpjbTl6YzA5eWFXZHBiaUk2Wm1Gc2MyVjkiLCJjcmVkZW50aWFsX2lkIjoiajg5STE2UkxwY19lRy00WXFUSTRMdyIsImlkZW50aWZpZXIiOiJwZXJfYzk0YzI2OTM1NGEzYzA4MDEyMTg1YWQzMzRiMDJlZDI2ZDE1YjY1MGQ3YTgwMjIxMGE4ZjU1NjcxYTZhZTM3YyIsInNpZ25hdHVyZSI6Ik1FVUNJUURGWEMzNFdwOXZ2c1ptSzBvd051QmlBQ010TGxLb0lrdlg4R2l4T3JmbFZnSWdBdFI1YS0tejFXc2V2QUZwZ3k4dTVyQ01vaWdmb0xhc1o3Snc4VUhsc0NRIn0",
       "passkey_over_another_device": "eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJjcjBCUkx5Y3FoUEx2NkpHUlA4UFJ2SjBqLVYtWUc0eVA3M25vWExNLWtjRkFBQUFCdyIsImNoYWxsZW5nZSI6IkRSZ2EteDlHQVJKOWVNbjdjbTRHcXdDYWVDUUVETlpvamlXOGR1bm5MSjQiLCJjbGllbnRfZGF0YSI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpWTJoaGJHeGxibWRsSWpvaVpYaGpkbmRLVHkxRU4wNW5UVmxSY1U5b1FXbDRjRVJDTkU1M2FEaHZNV2RJTlUxcGFURXhNVWczTUNJc0ltOXlhV2RwYmlJNkltaDBkSEJ6T2k4dlkzbG1jaTV5ZFc0aUxDSmpjbTl6YzA5eWFXZHBiaUk2Wm1Gc2MyVjkiLCJjcmVkZW50aWFsX2lkIjoiajg5STE2UkxwY19lRy00WXFUSTRMdyIsImlkZW50aWZpZXIiOiJwZXJfNjA2ZGFlYzY2OGVlNGMyOWRlYTE0ODhmMDA4ODA3NTdiNDcyNDc1M2U3YjkwZmExNTA1ZTVkOWE3MDU0ODY5MCIsInNpZ25hdHVyZSI6Ik1FVUNJUUNPWGZzM2tyRFRJSkI1ZUU5QnB3MXlLT0RaaFREY2lUM05paVoxSkF6WlBRSWdjbmN3d2Z1aldkTlRxV3NQZUhOV1lKTG1YcHN4VXVENUpqb2tyMWQ2NVUwIn0",
       "passkey_over_another_request": "eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJjcjBCUkx5Y3FoUEx2NkpHUlA4UFJ2SjBqLVYtWUc0eVA3M25vWExNLWtjRkFBQUFCdyIsImNoYWxsZW5nZSI6IjQwVG56ZHdWeFJGWk8wb2g3WUZtUnhxcU01VVZpOExUU3NTUk9JVlRKMmsiLCJjbGllbnRfZGF0YSI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpWTJoaGJHeGxibWRsSWpvaVkwSmtUalZCU0daTGNVaGlXV0pDWkZsVFJYTnlZVzg1TjFsNFRVOVNTSFJRYkhaMFNtSjBiMDExT0NJc0ltOXlhV2RwYmlJNkltaDBkSEJ6T2k4dlkzbG1jaTV5ZFc0aUxDSmpjbTl6YzA5eWFXZHBiaUk2Wm1Gc2MyVjkiLCJjcmVkZW50aWFsX2lkIjoiajg5STE2UkxwY19lRy00WXFUSTRMdyIsImlkZW50aWZpZXIiOiJwZXJfNjA2ZGFlYzY2OGVlNGMyOWRlYTE0ODhmMDA4ODA3NTdiNDcyNDc1M2U3YjkwZmExNTA1ZTVkOWE3MDU0ODY5MCIsInNpZ25hdHVyZSI6Ik1FUUNJRFp6UDJMY1JCeHFtYkVacUV2bVhfbW05SzBUV255OTduZVlqRjdZYzVyZUFpQTd0U1lNamZGZVpUaFNBWndyTHJaU1kzOXVta2FsNEFvS2QxSUY5ajRicGcifQ",
@@ -495,7 +531,9 @@
       "another_sign_in": "eyJhdWRpZW5jZSI6Imh0dHBzOi8vYWxpY2UuZXhhbXBsZSIsImNoYWxsZW5nZSI6IlJQQU1vbEFnb040dnZBVVRMS2toWjdmMTV0eUtmS3hiRHphUlZNRnJwb2ciLCJleHBpcmVzX2F0IjoxNzkwMDAwMzAwMDAwLCJwcm90b2NvbCI6ImN5ZnItc2lnbi1pbi92MSIsInB1cnBvc2UiOiJzaWduX2luIiwicmV0dXJuIjoiaHR0cHM6Ly9hbGljZS5leGFtcGxlL3NpZ24taW4vcmV0dXJuIn0",
       "confirm": "eyJhdWRpZW5jZSI6Imh0dHBzOi8vYWxpY2UuZXhhbXBsZSIsImNoYWxsZW5nZSI6InN5ZnFpcGtaY01VS0ZWWVNiZzFoOTlCUWUzRXdRQkxFWXcyUlBERDB6bG8iLCJleHBpcmVzX2F0IjoxNzkwMDAwMzAwMDAwLCJwcm90b2NvbCI6ImN5ZnItc2lnbi1pbi92MSIsInB1cnBvc2UiOiJjb25maXJtIiwicmV0dXJuIjoiaHR0cHM6Ly9hbGljZS5leGFtcGxlL2NvbmZpcm0vcmV0dXJuIiwic3ViamVjdCI6InNoYTI1Njo4OGJlYWJhNjk1NWIxYTMzYThmMThjMjA4YmViNGQ3YmQzZTc2YTZmYzZlYWE0YmI5OTQ5OWIxNDQwMWJmZTUwIn0",
       "let_in": "eyJhdWRpZW5jZSI6Imh0dHBzOi8vYWxpY2UuZXhhbXBsZSIsImNoYWxsZW5nZSI6IkRSZ2EteDlHQVJKOWVNbjdjbTRHcXdDYWVDUUVETlpvamlXOGR1bm5MSjQiLCJleHBpcmVzX2F0IjoxNzkwMDAwMzAwMDAwLCJraWQiOiJzaGEyNTY6OTZhYWQyNGVhNjlmODljYTdjNzU2ODI3MzExNjVlYWU1MDQzYjczOTUxMDliNjI0NmYyMWMzYTRhNzJkMWZiNCIsInByb3RvY29sIjoiY3lmci1zaWduLWluL3YxIiwicHVycG9zZSI6ImxldF9pbiJ9",
+      "let_in_back": "eyJhdWRpZW5jZSI6Imh0dHBzOi8vYWxpY2UuZXhhbXBsZSIsImNoYWxsZW5nZSI6ImQ3ZjQxVzVWaEFkRURQNVNta3B3V2VsMWRCUjlTRllwcDFYakFmSzFWbzAiLCJleHBpcmVzX2F0IjoxNzkwMDAwMzAwMDAwLCJraWQiOiJzaGEyNTY6OTZhYWQyNGVhNjlmODljYTdjNzU2ODI3MzExNjVlYWU1MDQzYjczOTUxMDliNjI0NmYyMWMzYTRhNzJkMWZiNCIsInByb3RvY29sIjoiY3lmci1zaWduLWluL3YxIiwicHVycG9zZSI6ImxldF9pbiIsInJlbW92ZWQiOnRydWV9",
       "let_in_by_link": "eyJhdWRpZW5jZSI6Imh0dHA6Ly9oLWhtNjZtaHFzcTQzeG5nN2c3N2I0dWlueGNwLmxvY2FsaG9zdDo0MDAwIiwiY2hhbGxlbmdlIjoiZndTZ1hqMjU5Q3Fka19MaEswTGJoTi1LSlU5Nm1JM2hLQWxFMWlaMThXZyIsImV4cGlyZXNfYXQiOjE3OTAwMDAzMDAwMDAsImtpZCI6InNoYTI1Njo5NmFhZDI0ZWE2OWY4OWNhN2M3NTY4MjczMTE2NWVhZTUwNDNiNzM5NTEwOWI2MjQ2ZjIxYzNhNGE3MmQxZmI0IiwicHJvdG9jb2wiOiJjeWZyLXNpZ24taW4vdjEiLCJwdXJwb3NlIjoibGV0X2luIn0",
+      "let_in_unlisted": "eyJhdWRpZW5jZSI6Imh0dHBzOi8vYWxpY2UuZXhhbXBsZSIsImNoYWxsZW5nZSI6InR4UmdPdFR3QmxFaXlCTEM3ZkxPRDRHWDMteHdIa2RESjlCb29vQTBROTAiLCJleHBpcmVzX2F0IjoxNzkwMDAwMzAwMDAwLCJraWQiOiJzaGEyNTY6YTQ5NmY5YTc1MDM1OTQ3ZmI1N2E2Y2NkNzFkODdjMmQwYjlkODNiNDBmNmU3YzU4MGZhYTc0YzUyMmIwMjM4OCIsInByb3RvY29sIjoiY3lmci1zaWduLWluL3YxIiwicHVycG9zZSI6ImxldF9pbiJ9",
       "sign_in": "eyJhdWRpZW5jZSI6Imh0dHBzOi8vYWxpY2UuZXhhbXBsZSIsImNoYWxsZW5nZSI6IjQwVG56ZHdWeFJGWk8wb2g3WUZtUnhxcU01VVZpOExUU3NTUk9JVlRKMmsiLCJleHBpcmVzX2F0IjoxNzkwMDAwMzAwMDAwLCJwcm90b2NvbCI6ImN5ZnItc2lnbi1pbi92MSIsInB1cnBvc2UiOiJzaWduX2luIiwicmV0dXJuIjoiaHR0cHM6Ly9hbGljZS5leGFtcGxlL3NpZ24taW4vcmV0dXJuIn0"
     }
   },
@@ -887,6 +925,48 @@
       }
     },
     {
+      "error": "invalid_field",
+      "field": "removed",
+      "name": "a device let in that is said not to be removed, which is said of none",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
+        "expires_at": 1790000300000,
+        "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "let_in",
+        "removed": false
+      }
+    },
+    {
+      "error": "invalid_field",
+      "field": "removed",
+      "name": "a device let in that was removed by a word",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
+        "expires_at": 1790000300000,
+        "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "let_in",
+        "removed": "here"
+      }
+    },
+    {
+      "error": "unknown_field",
+      "field": "removed",
+      "name": "a sign-in of something removed",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "sign_in",
+        "return": "https://alice.example/sign-in/return",
+        "removed": true
+      }
+    },
+    {
       "error": "unknown_field",
       "field": "kid",
       "name": "a sign-in carrying a device",
@@ -936,6 +1016,18 @@
         "purpose": "let_in"
       }
     },
+    "let_in_back": {
+      "digest": "SyAhpi3lLkBghut5ixtTlmQTVqHlYP9ENGxOpePeCJI",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "d7f41W5VhAdEDP5SmkpwWel1dBR9SFYpp1XjAfK1Vo0",
+        "expires_at": 1790000300000,
+        "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "let_in",
+        "removed": true
+      }
+    },
     "let_in_by_link": {
       "digest": "RCiGI_nfAOjYSdA1wBzv9Fp_zYep8_3RcidDrSuBdvU",
       "request": {
@@ -943,6 +1035,17 @@
         "challenge": "fwSgXj259Cqdk_LhK0LbhN-KJU96mI3hKAlE1iZ18Wg",
         "expires_at": 1790000300000,
         "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "let_in"
+      }
+    },
+    "let_in_unlisted": {
+      "digest": "QqB9K8vn4-E2h3lsuNXXKqFBc4l1FgtUNplOsPH01bA",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "txRgOtTwBlEiyBLC7fLOD4GX3-xwHkdDJ9BoooA0Q90",
+        "expires_at": 1790000300000,
+        "kid": "sha256:a496f9a75035947fb57a6ccd71d87c2d0b9d83b40f6e7c580faa74c522b02388",
         "protocol": "cyfr-sign-in/v1",
         "purpose": "let_in"
       }
@@ -1167,6 +1270,30 @@
       "name": "a sign-in for a device that is to be let in",
       "now_ms": 1790000001000,
       "request": "let_in"
+    },
+    {
+      "answer": "device_let_in",
+      "error": "passkey_alone",
+      "home": "https://alice.example",
+      "name": "a device's own signature that it is let in",
+      "now_ms": 1790000001000,
+      "request": "let_in"
+    },
+    {
+      "answer": "passkey_let_in_by_another_account",
+      "error": "wrong_identifier",
+      "home": "https://alice.example",
+      "name": "another account's passkey for a device of this one",
+      "now_ms": 1790000001000,
+      "request": "let_in"
+    },
+    {
+      "answer": "passkey_let_in_unlisted",
+      "error": "unknown_key",
+      "home": "https://alice.example",
+      "name": "a passkey for a device that the account does not list",
+      "now_ms": 1790000001000,
+      "request": "let_in_unlisted"
     }
   ]
 }

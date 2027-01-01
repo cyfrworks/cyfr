@@ -71,7 +71,10 @@ fn written(description: &Description, told: &Value) -> Value {
         assert!(secret.is(text_of(said)));
         whole["listeners"]["tunnel"]["secret"] = said.clone();
     }
-    assert_eq!(description.ways.app, description.link_secret.is_some());
+    assert_eq!(
+        description.ways.app.is_some(),
+        description.link_secret.is_some()
+    );
     for (name, way) in [
         ("browser", &description.ways.browser),
         ("network", &description.ways.network),

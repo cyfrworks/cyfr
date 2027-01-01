@@ -20,7 +20,7 @@ import { showOwn } from "./own.ts";
 import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
 import type { FormName, FromSurface, HomeFace, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
-import { type Pasted, goesOn, medal, menuOpen, more, moving, tile, trouble, yours } from "./yours.ts";
+import { type Pasted, goesOn, medal, menuOpen, more, moving, tiled, trouble, yours } from "./yours.ts";
 
 /** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
 const PRESENCE = "Your computer asks whether it is you. If you see no such window, close this one and sign again.";
@@ -131,7 +131,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Puts the home that asks on the line above what it asks, which a page of no home has not: its tile, as the list has it, and beside that its name, its whole origin, and who is signed in. The tile says nothing: its letters are drawn, and are no words of the line. */
   function whose(line: HTMLElement, home: HomeFace | null): void {
     line.hidden = home === null;
-    line.replaceChildren(...(home ? [tile(home.name, home.origin, true), el("div", { class: "name" }, home.name), " ", el("div", { class: "origin" }, home.origin), " ", el("div", { class: "who" }, account(home.account.id, home.account.name))] : []));
+    line.replaceChildren(...(home ? [tiled(home.name, home.origin, true), el("div", { class: "name" }, home.name), " ", el("div", { class: "origin" }, home.origin), " ", el("div", { class: "who" }, account(home.account.id, home.account.name))] : []));
   }
 
   /** Whether the computer is asked, or the home is waited for, for the card that stands there: something moves over its answers meanwhile, and moves none of them. */

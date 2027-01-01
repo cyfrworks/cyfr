@@ -11,6 +11,7 @@ use prima::{OpDecl, Refusal};
 
 use crate::cards::{Arguments, Says};
 use crate::door::{account, administers, allow, deny, erasable_at, expect};
+use crate::link::{By, Expected};
 use crate::ops::door::{DoorListArgsShow, Invitation, Links, Member, MemberState, Rule, RuleRule};
 use crate::ops::{
     DoorAllow, DoorAllowAnswer, DoorDemote, DoorDemoteAnswer, DoorDeny, DoorDenyAnswer, DoorExpect,
@@ -171,8 +172,9 @@ impl DoorHandlers for Sanctum {
         Box::pin(self.core.store.write(Lane::Normal, move |tx| {
             drop(call.enter(tx)?);
             let args = call.args();
-            let (account, until) = expect(&core, tx, &args.account, args.open)?;
-            let Some(expires_at) = until else {
+            let by = args.open.then_some(By::Administrator);
+            let (account, expected) = expect(&core, tx, &args.account, by)?;
+            let Some(Expected { until, .. }) = expected else {
                 return Ok(DoorExpectAnswer::CalledOff { account });
             };
             let ways::Links {
@@ -182,7 +184,7 @@ impl DoorHandlers for Sanctum {
             } = core.links(&core.rows(tx), None)?;
             Ok(DoorExpectAnswer::Expected {
                 account,
-                expires_at,
+                expires_at: until,
                 links: Links {
                     app,
                     browser,
