@@ -22,6 +22,7 @@ use prima::secret::Secret;
 use prima::testkit::{integer, text, vectors};
 use prima::{Ingress, OpName};
 use sanctum::testing::{Account, alice, bob, carol, is_shown, nonce};
+use sanctum::{ANSWERS_WITHIN, Moved};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -132,12 +133,28 @@ impl Device {
     /// it is told whenever that changes.
     async fn hears(&mut self) -> FromHome {
         loop {
-            let said = self.socket.hears().await;
-            // What it says may hold a certificate, and is not written out.
-            let said = FromHome::read(&document(&said));
-            match said.unwrap_or_else(|why| panic!("{why:?}")) {
+            match self.hears_any().await {
                 FromHome::Ways(ways) => self.ways.push(ways),
                 said => return said,
+            }
+        }
+    }
+
+    async fn hears_any(&mut self) -> FromHome {
+        let said = self.socket.hears().await;
+        // What it says may hold a certificate, and is not written out.
+        let said = FromHome::read(&document(&said));
+        said.unwrap_or_else(|why| panic!("{why:?}"))
+    }
+
+    /// When the home last changed, as it tells of its link at `address`.
+    async fn is_told(&mut self, address: &str) -> u64 {
+        loop {
+            if let FromHome::Ways(ways) = self.hears_any().await
+                && let Some(link) = &ways.link
+                && link.as_str().contains(&format!("/{address}/"))
+            {
+                return ways.at;
             }
         }
     }
@@ -1394,4 +1411,41 @@ async fn a_device_that_stands_hears_how_the_home_is_reached_before_anything_else
     let called = again.calls("int_1", "thread.stop", json!({ "thread": THREAD }));
     called.await.unwrap();
     assert_eq!(again.ways, device.ways);
+}
+
+/// Who has the home's new link says so over their channel. One whose channel is
+/// open and that says nothing, as a computer that was switched off a moment ago,
+/// does not have it, and nobody waits for it for long.
+#[tokio::test]
+async fn a_device_has_a_new_link_once_it_says_so_and_not_by_an_open_channel() {
+    let house = House::new();
+    let (mut device, _, _) = set_up(&house).await;
+    let link = house.sanctum.link();
+    let port = 4000.try_into().unwrap();
+    let _channel = link.channel_open(port, "tcold").await.unwrap();
+    let moved = |told| Moved {
+        told,
+        later: 0,
+        by_hand: 1 - told,
+    };
+    let silent = async {
+        device.is_told("tcgone").await;
+        // Nothing is to come but the end of the wait for it.
+        tokio::time::pause();
+        tokio::time::Instant::now()
+    };
+    let (told, began) = tokio::join!(link.moves("tcgone"), silent);
+    assert_eq!(told, Ok(Some(moved(0))));
+    assert!(began.elapsed() > ANSWERS_WITHIN / 2);
+    tokio::time::resume();
+
+    let has = async {
+        let at = device.is_told("tcnew").await;
+        device.says(FromDevice::HasWays(at)).await;
+    };
+    let (told, ()) = tokio::join!(link.moves("tcnew"), has);
+    assert_eq!(told, Ok(Some(moved(1))));
+    // Its channel goes on.
+    let called = device.calls("int_1", "thread.stop", json!({ "thread": THREAD }));
+    called.await.unwrap();
 }

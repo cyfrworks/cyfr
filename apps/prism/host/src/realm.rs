@@ -49,7 +49,7 @@ use crate::keys::{Attended, CardFace, PresenceError};
 use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
-use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
+use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries, Wall};
 use crate::refusals::{Fault, refused};
 use crate::routes::{Places, Route, Routes};
 use crate::saving::Saving;
@@ -57,7 +57,7 @@ use crate::signin::{SignIn, Step};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
-use crate::system::form::{self, AUTHORIZE, Came, Done, Form, is_unsaid};
+use crate::system::form::{self, AUTHORIZE, Came, Done, Form, REMOVE, is_unsaid};
 use crate::system::menu::{Entry, Offer};
 use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
@@ -413,6 +413,9 @@ struct Enrolled {
     /// because another device has the one before.
     drawn: Option<Drawn>,
     redrawn: u64,
+    /// The time of its ways that it is yet to hear that this device has, and the
+    /// write by which the next start finds them.
+    has: Option<(u64, u64)>,
     /// The way by which its person was given what lets them in, where they were.
     brought_by: Option<Route>,
     /// As the person named it.
@@ -592,8 +595,27 @@ struct Open {
     follows: Option<&'static str>,
     /// Whether something was changed in it.
     changed: bool,
-    /// The provider's page its last answer named.
-    visits: Option<Address>,
+    /// The page that its person may go on to from it.
+    visits: Option<Visits>,
+}
+
+/// A page beyond the program that a form leads to. The host has its address, and
+/// the form names none.
+#[derive(Clone)]
+enum Visits {
+    /// The provider's, which the last answer named and which leads back here.
+    Provider(Address),
+    /// That of their account's devices, from which nothing comes back.
+    Devices(Address),
+}
+
+impl Visits {
+    const fn provider(&self) -> Option<&Address> {
+        match self {
+            Self::Provider(page) => Some(page),
+            Self::Devices(_) => None,
+        }
+    }
 }
 
 impl Open {
@@ -619,9 +641,16 @@ impl Open {
 
     /// Whether it sends its person to the provider's page of this grant.
     fn is_for(&self, grant: &GrantState) -> bool {
-        let state = self.visits.as_ref().and_then(oauth::state_of);
+        let provider = self.visits.as_ref().and_then(Visits::provider);
+        let state = provider.and_then(oauth::state_of);
         state.as_ref() == Some(grant)
     }
+}
+
+/// A link to a home that was pressed elsewhere, and since when by the wall.
+struct Offered {
+    link: String,
+    at: Wall,
 }
 
 pub struct Homes {
@@ -638,13 +667,16 @@ pub struct Homes {
     sign_in: SignIn,
     /// What the next start finds.
     kept: Kept,
+    /// How often that was handed over to be written, and of how many of those it
+    /// was told what came of it: of each in its turn.
+    writes: (u64, u64),
     /// When it is tried again, where it could not be written.
     unkept: Option<Steady>,
     /// The home that is gone to for the page that asks to add one.
     adding: Option<Adding>,
     /// A link to a home that was pressed elsewhere, until its person sends it or
     /// something else: nobody is gone to by it before.
-    offered: Option<String>,
+    offered: Option<Offered>,
     /// What homes had signed to let this device in, and is waited for no more: a
     /// page that is still open may hand it over once more.
     confirmed: VecDeque<Request>,
@@ -754,6 +786,7 @@ impl Homes {
             sign_in,
             sign_in_page: None,
             kept: Kept::default(),
+            writes: (0, 0),
             unkept: None,
             adding: None,
             offered: None,
@@ -893,6 +926,7 @@ impl Homes {
             home,
             drawn: None,
             redrawn: 0,
+            has: None,
             brought_by: None,
             name: name.to_owned(),
             note: None,
@@ -1112,7 +1146,8 @@ impl Homes {
             self.homes[at].session_over();
         }
         self.grants.over(home);
-        let is_unfinished = again && self.forms_of(home).any(|open| open.visits.is_some());
+        let is_begun = |open: &mut Open| matches!(open.visits, Some(Visits::Provider(_)));
+        let is_unfinished = again && self.forms_of(home).any(is_begun);
         let closed = self.surface.over(home, again, now.steady);
         self.surfaced(closed, now, acts);
         self.asked_no_more(home, acts);
@@ -1509,6 +1544,14 @@ impl Homes {
         if let Some(page) = page {
             self.close_page(page, FormEnd::Done, now, acts);
         }
+        // Where else one that is lost has to be shut out is said whoever asked.
+        if answer.is_ok() && call.op == REMOVE {
+            if let By::App(id) = by {
+                self.told_app(home, id, &call, &answer, acts);
+            }
+            let to = (Form::Security, None);
+            return self.became(home, to, title, (call, answer), now, acts);
+        }
         match (by, answer, title) {
             (By::App(id), answer, _) => self.told_app(home, id, &call, &answer, acts),
             // Nobody signed for one that has no title.
@@ -1881,9 +1924,11 @@ impl Homes {
     ) {
         let (visits, answer) = match answer {
             Ok(ok) if call.op == AUTHORIZE => match self.authorizing(home, &ok, now) {
-                Some(address) => (Some(address), Ok(ok)),
+                Some(address) => (Some(Visits::Provider(address)), Ok(ok)),
                 None => (None, Err(sync::frame::unreadable())),
             },
+            // Its account lists that device still.
+            Ok(ok) if call.op == REMOVE => (self.sign_in.devices().map(Visits::Devices), Ok(ok)),
             other => (None, other),
         };
         let changed = answer.is_ok();
@@ -2092,7 +2137,8 @@ impl Homes {
                     };
                     let asker = Asker::Form(asked);
                     match page {
-                        Some(page) => acts.push(Act::Provider { asker, page }),
+                        Some(Visits::Provider(page)) => acts.push(Act::Provider { asker, page }),
+                        Some(Visits::Devices(page)) => acts.push(Act::Browse { asker, page }),
                         None => self.refuse(asker, Fault::Malformed, acts),
                     }
                 }
@@ -2102,7 +2148,7 @@ impl Homes {
                 }
                 system::Act::Remove { home, device } => {
                     let args = Raw::of(&object([("device", device.as_str().into())]));
-                    let call = self.fresh("pairing.remove", args);
+                    let call = self.fresh(REMOVE, args);
                     // As one that the Security page made and is gone: its card
                     // comes next, and how it ends is said.
                     let of = By::Form(Form::Security).into();
@@ -3107,6 +3153,7 @@ impl Homes {
             | Errands::Named(_) => None,
         });
         let leaves = self.leaves_at().map(|at| now.steady_at(at));
+        let offered = self.offer_ends_at().map(|at| now.steady_at(at));
         homes
             .flatten()
             .chain(news)
@@ -3117,6 +3164,7 @@ impl Homes {
             .chain(main)
             .chain(sign_in)
             .chain(leaves)
+            .chain(offered)
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
@@ -3139,6 +3187,7 @@ impl Homes {
         self.keeps_again(now, &mut acts);
         self.confirming_is_over(now, &mut acts);
         self.leaves_unanswered(now, &mut acts);
+        self.offer_is_over(now, &mut acts);
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
                 channel.tick(device, now.steady)

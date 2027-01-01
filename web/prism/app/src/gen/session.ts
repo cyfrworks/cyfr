@@ -13,6 +13,7 @@ export interface Device {
   at: Time;
   calls_itself?: string;
   device: DeviceKey;
+  here_at: Time;
   name: string;
   state: "admitted" | "suspended" | "removed";
 }

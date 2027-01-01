@@ -35,7 +35,7 @@ expect() {
 HOME_AT=http://localhost:4000
 TOKEN=$(printf '%064d' 7)
 OTHER=$(printf '%064d' 8)
-said() { printf '%s\n' "CYFR is running." "" "  Prism on this computer: $HOME_AT/" "$@" "" "Do you want another way in?"; }
+said() { printf '%s\n' "CYFR is running." "" "  Prism on this computer: $HOME_AT/" "$@"; }
 token_of() { said "$@" | setup_token "$HOME_AT"; }
 OPEN="Open $HOME_AT/setup#$TOKEN to set up its first person."
 expect "$TOKEN" "the link cyfr up gives" token_of "$OPEN"

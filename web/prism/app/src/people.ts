@@ -171,9 +171,10 @@ export class People {
     return called(person, new Map([...[...this.#nameless].map((unknown): [string, undefined] => [unknown, undefined]), ...this.#names]), this.me?.person);
   }
 
-  /** The name this page's person holds, as everyone else here reads it. None while the home has none for them. */
+  /** The name this page's person holds, as everyone else here reads it. None while the home has none for them, and then it is asked sooner, as of anyone. */
   get mine(): string | undefined {
     const name = this.me && this.#names.get(this.me.person);
+    if (this.me && name === undefined) this.#shown(this.me.person);
     return name === undefined ? undefined : `@${name}`;
   }
 

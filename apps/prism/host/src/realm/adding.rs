@@ -45,15 +45,16 @@ use prima::link::{PeerKey, PlainLink, is_private_host};
 use prima::net::is_this_computer;
 use prima::words::titled;
 
-use super::{Act, Enrolled, Homes, Unenrolled};
+use super::{Act, Enrolled, Homes, Offered, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
 use crate::channel::{Door, Known};
 use crate::kept::{Client, Kept, KeptHome};
 use crate::lock::DeviceState;
-use crate::outside::{Millis, Now};
+use crate::outside::{Millis, Now, Wall};
 use crate::refusals::refused;
 use crate::routes::{Places, Route};
+use crate::signin::ATTEMPT_MS;
 use crate::sync::{Older, State};
 use crate::system::page::{Going, HomeRow, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
@@ -167,8 +168,25 @@ impl Homes {
         let before = self.kept.clone();
         change(&mut self.kept);
         if self.kept != before {
-            acts.push(Act::Keep(Box::new(self.kept.clone())));
+            self.writes(acts);
         }
+    }
+
+    fn writes(&mut self, acts: &mut Vec<Act>) {
+        self.writes.0 += 1;
+        acts.push(Act::Keep(Box::new(self.kept.clone())));
+    }
+
+    /// The write by which the next start finds what is kept now: one that is done,
+    /// one that is on its way, or the next where the last could not be done.
+    pub(super) fn is_written_by(&self) -> u64 {
+        let (handed, told) = self.writes;
+        handed + u64::from(handed == told && self.unkept.is_some())
+    }
+
+    /// Whether the next start finds what that `write` was to keep.
+    pub(super) fn is_written(&self, write: u64) -> bool {
+        self.unkept.is_none() && write <= self.writes.1
     }
 
     /// Whether what was last to be kept could be written. Where it could not
@@ -176,7 +194,11 @@ impl Homes {
     pub fn was_kept(&mut self, is_kept: bool, now: Now) -> Vec<Act> {
         let is_known = self.unkept.is_some();
         self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
-        if is_kept || is_known {
+        self.writes.1 = self.writes.0.min(self.writes.1 + 1);
+        if is_kept {
+            return self.says_what_it_has();
+        }
+        if is_known {
             return Vec::new();
         }
         self.says_first(Notice::NotKept, now)
@@ -186,7 +208,7 @@ impl Homes {
     pub(super) fn keeps_again(&mut self, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.unkept.as_mut().filter(|at| now.steady >= **at) {
             *at = now.steady + KEEP_AGAIN_MS;
-            acts.push(Act::Keep(Box::new(self.kept.clone())));
+            self.writes(acts);
         }
     }
 
@@ -366,9 +388,19 @@ impl Homes {
     /// shown in the field that it would be pasted into, and its person sends it
     /// or not: whoever had them press it is trusted no more than what they type.
     pub(super) fn was_pressed(&mut self, link: &str, now: Now, acts: &mut Vec<Act>) {
-        self.offered = Some(link.to_owned());
-        if !self.is_signed_in() {
+        // While its person is in their browser nobody would see one take the
+        // place of another.
+        let is_seen = self.is_signed_in() || !self.sign_in.is_under_way();
+        if !is_seen && self.offered.is_some() {
             return;
+        }
+        self.offered = Some(Offered {
+            link: link.to_owned(),
+            at: now.wall,
+        });
+        if !self.is_signed_in() {
+            // It is kept until they are, and the page that asks them to says so.
+            return self.follow_step(now, acts);
         }
         // The page is not that of another home any more, whose person went on.
         if let Some(page) = self.switcher_page() {
@@ -847,7 +879,7 @@ impl Homes {
             account: account.map(Into::into),
             adds: self.adds,
             adding: self.adding.as_ref().map(going),
-            offered: self.offered.clone(),
+            offered: self.offered.as_ref().map(|it| it.link.clone()),
         }
     }
 
@@ -866,6 +898,20 @@ impl Homes {
             .surface
             .replace_page(number, self.switcher(), now.steady);
         self.surfaced(shown, now, acts);
+    }
+
+    /// When a link that waits for its person to be signed in is let go, by the
+    /// wall: it waits as long as a sign-in lasts.
+    pub(super) fn offer_ends_at(&self) -> Option<Wall> {
+        let waits = self.offered.as_ref().filter(|_| !self.is_signed_in());
+        waits.map(|it| it.at + ATTEMPT_MS)
+    }
+
+    pub(super) fn offer_is_over(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.offer_ends_at().is_some_and(|at| now.wall >= at) {
+            self.offered = None;
+            self.follow_step(now, acts);
+        }
     }
 
     /// The list follows how each home stands, where it is open: it is shown
