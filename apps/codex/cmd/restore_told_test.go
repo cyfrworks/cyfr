@@ -178,7 +178,7 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 		}, []string{"The restored stack did not start (no), and ", "; stop it with 'cyfr down'.\nThe " + declared}, "fix the cause and run 'cyfr up'", false, false},
 		"it starts on this machine alone": {func(r *restoreScenario, _ func()) {
 			r.engine.startReceipt = startedLocalFor("start", "tailnet_not_joined", map[string]string{"started": "local"})
-		}, []string{"This machine has not joined your tailnet. Run `cyfr access browser tailnet`"}, "", false, false},
+		}, []string{"This machine has not joined your tailnet, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet`"}, "", false, false},
 		"it is left stopped": {func(*restoreScenario, func()) {}, []string{"Declared restore " + testDeclared, "The stack is left stopped (--no-start); start it with 'cyfr up'.\n"}, "", true, true},
 		"it runs":            {func(*restoreScenario, func()) {}, []string{"Declared restore " + testDeclared, "Restored the snapshot of release 0.8.0"}, "", false, true},
 	}
