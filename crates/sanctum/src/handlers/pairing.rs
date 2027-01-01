@@ -8,14 +8,16 @@ use prima::Refusal;
 use prima::task::BoxFuture;
 
 use super::session::MAX_LISTED;
-use crate::devices::{is, is_removed, lets_in, refuses, removes};
-use crate::ops::pairing::{PairingSettleArgsVerdict as Verdict, Waiting};
+use crate::devices::{NO_DEVICE, is, is_removed, lets_in, refuses, removes};
+use crate::door::expect;
+use crate::ops::pairing::{Links, PairingSettleArgsVerdict as Verdict, Waiting};
 use crate::ops::{
-    PairingHandlers, PairingReadmit, PairingReadmitAnswer, PairingRemove, PairingRemoveAnswer,
-    PairingSettle, PairingSettleAnswer, PairingWaiting, PairingWaitingAnswer,
+    PairingExpect, PairingExpectAnswer, PairingHandlers, PairingReadmit, PairingReadmitAnswer,
+    PairingRemove, PairingRemoveAnswer, PairingSettle, PairingSettleAnswer, PairingWaiting,
+    PairingWaitingAnswer,
 };
 use crate::rows::DeviceState;
-use crate::{Admitted, Repeat, Sanctum};
+use crate::{Admitted, Repeat, Sanctum, ways};
 
 fn settled(verdict: Verdict, device: String) -> PairingSettleAnswer {
     match verdict {
@@ -25,6 +27,35 @@ fn settled(verdict: Verdict, device: String) -> PairingSettleAnswer {
 }
 
 impl PairingHandlers for Sanctum {
+    fn expect(
+        &self,
+        call: Admitted<PairingExpect>,
+    ) -> BoxFuture<'_, Result<PairingExpectAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            drop(call.enter(tx)?);
+            let rows = core.rows(tx);
+            let person = rows.person(call.person())?.ok_or(NO_DEVICE)?;
+            let (_, until) = expect(&core, tx, &person.account, call.args().open)?;
+            let Some(expires_at) = until else {
+                return Ok(PairingExpectAnswer::CalledOff {});
+            };
+            let ways::Links {
+                app,
+                browser,
+                network,
+            } = core.links(&rows, None)?;
+            Ok(PairingExpectAnswer::Expected {
+                expires_at,
+                links: Links {
+                    app,
+                    browser,
+                    network,
+                },
+            })
+        }))
+    }
+
     fn readmit(
         &self,
         call: Admitted<PairingReadmit>,

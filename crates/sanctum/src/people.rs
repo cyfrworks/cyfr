@@ -1423,7 +1423,7 @@ pub(crate) fn sign_in_at(core: &Core, origin: &str) -> Result<Request, Refusal> 
         audience: Home::parse(origin).ok_or(NOT_AN_ADDRESS)?,
         challenge: entropy::bytes()?,
         expires_at: core.store.now().0 + LIFETIME_MS,
-        return_to: return_to.ok_or(NOT_AN_ADDRESS)?,
+        return_to: Some(return_to.ok_or(NOT_AN_ADDRESS)?),
         purpose: Purpose::SignIn,
     })
 }

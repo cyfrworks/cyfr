@@ -11,9 +11,12 @@
 //! unlocks it at the home and hands the browser one ticket to redeem.
 //! Sanctum decides each admission, and a cookie no script reads holds the session.
 
-use hyper::Request;
-use hyper::header::SET_COOKIE;
+use hyper::header::{CACHE_CONTROL, SET_COOKIE};
+use hyper::{Request, StatusCode};
 use prima::device::unlock::COMPLETE_FORM;
+use prima::device::whose::Question;
+use prima::identity::grammar::Home as Address;
+use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::teller::GrantCode;
 use prima::{AdmissionEntry, Class, GateRejection, Refusal};
@@ -24,7 +27,8 @@ use crate::Home;
 use crate::asking::Asking;
 use crate::io::Arriving;
 use crate::serve::{
-    Answer, Arrived, BODY_WITHIN, NOT_JSON, Nothing, body, body_of, object, said, surface,
+    Answer, Arrived, BODY_WITHIN, NOT_JSON, Nothing, body, body_of, json, object, said, surface,
+    with,
 };
 use crate::site::{self, ANOTHER_ORIGIN};
 
@@ -37,6 +41,12 @@ const NOT_A_FORM: Refusal = surface(
     Class::InvalidArgument,
     "form_unreadable",
     "The form does not read.",
+);
+
+const NO_QUESTION: Refusal = surface(
+    Class::InvalidArgument,
+    "question_unreadable",
+    "This does not ask which CYFR this is.",
 );
 
 /// What a door is asked: for what to sign, or with what was signed and what
@@ -74,6 +84,24 @@ fn opened(session: &NewSession, origin: &str) -> Result<Answer, GateRejection> {
     let mut answer = said(&Nothing {});
     answer.headers_mut().insert(SET_COOKIE, cookie);
     Ok(answer)
+}
+
+/// Shows whoever asks which home this is (`device::whose`), by what they
+/// `asked`, at the home's `address` and through the installation `peer` or none.
+/// It is asked at the beginning of every connection of a device's.
+pub(crate) async fn whose(
+    home: &Home,
+    address: &str,
+    peer: Option<PeerKey>,
+    asked: &str,
+) -> Result<Answer, GateRejection> {
+    let question = Question::asked_by(asked)
+        .zip(Address::parse(address))
+        .and_then(|((nonce, reads), address)| Question::new(address, peer, nonce, reads));
+    let question = question.ok_or(NO_QUESTION)?;
+    let answer = home.sanctum.whose().answer(&question).await?;
+    let answer = json(StatusCode::OK, prima::json::write(&answer.to_json()));
+    Ok(with(answer, CACHE_CONTROL, "no-store"))
 }
 
 /// One of the three doors an account signs at, which `entry` says. The page

@@ -393,6 +393,11 @@ pub fn private_name(home_key: &HomeKey) -> String {
     name
 }
 
+/// The host that the home whose lasting key is `home_key` has by its link.
+pub fn private_host(home_key: &HomeKey) -> String {
+    format!("{}.localhost", private_name(home_key))
+}
+
 /// Whether `host` is a name that some home has by its link
 /// (`private_address`). It ends as a name of this computer does, and nothing
 /// of that home listens here: only the link leads to it.
@@ -407,10 +412,10 @@ pub fn is_private_host(host: &str) -> bool {
 /// The address that home has on `port` of an installation's own machine,
 /// as a browser writes an origin: no port where it is http's own.
 pub fn private_address(home_key: &HomeKey, port: NonZeroU16) -> String {
-    let name = private_name(home_key);
+    let host = private_host(home_key);
     match port.get() {
-        80 => format!("http://{name}.localhost"),
-        port => format!("http://{name}.localhost:{port}"),
+        80 => format!("http://{host}"),
+        port => format!("http://{host}:{port}"),
     }
 }
 

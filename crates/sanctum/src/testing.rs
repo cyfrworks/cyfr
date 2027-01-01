@@ -63,6 +63,7 @@ use crate::source::{Items, Source};
 use crate::standings::{PAUSED, Turn};
 use crate::tables::Rows;
 use crate::tally::Unsaid;
+use crate::ways::Opened;
 use crate::witness::{Next, Reductions, Witness};
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
@@ -102,7 +103,7 @@ pub use cards::{
 pub use conformance::{
     CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
 };
-pub use devices::{connected, has_device};
+pub use devices::{connected, has_device, home_key, linked};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use outside::Outside;
@@ -1550,6 +1551,9 @@ pub struct Parts {
     /// Every platform has a bridge, which needs nothing of a token until a
     /// test says what.
     pub chats: Chats,
+    /// How the home is reached: nobody is told a way to one of a test's, where
+    /// that says none.
+    pub ways: Opened,
     /// One that answers at once, until a test says otherwise.
     pub witness: Arc<dyn Witness>,
     pub tasks: Arc<dyn Tasks>,
@@ -1571,6 +1575,7 @@ impl Default for Parts {
             freshness: Freshness::default(),
             custody: FakeCustody::default().custody(),
             chats: Platform::ALL.map(|platform| (platform, Vec::new())).into(),
+            ways: Opened::default(),
             witness: Arc::new(FakeWitness::default()),
             tasks: Arc::new(Inline::default()),
         }
@@ -1605,6 +1610,7 @@ impl Parts {
             freshness: self.freshness,
             custody: self.custody,
             chats: self.chats,
+            ways: self.ways,
             witness: self.witness,
             tasks: self.tasks,
         }
@@ -2224,8 +2230,14 @@ impl FakeCustody {
             .map_err(|_| NOT_ITS_ANSWER)?;
         let is_verify = matches!(asked.0, Job::Verify { .. });
         let job = asked.0.clone();
-        lock(&self.asked).push(asked);
-        let next = if is_verify {
+        // Every home asks for its teller's word, and no test is about that.
+        let vouched = devices::vouched(&job);
+        if vouched.is_none() {
+            lock(&self.asked).push(asked);
+        }
+        let next = if let Some(vouched) = vouched {
+            Scripted::Answers(Ok(vouched), Vec::new())
+        } else if is_verify {
             let valid = lock(&self.signed).pop_front().unwrap_or(Ok(true));
             Scripted::Answers(valid.map(|valid| Answer::Verified { valid }), Vec::new())
         } else {

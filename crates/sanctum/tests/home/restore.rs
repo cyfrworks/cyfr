@@ -38,6 +38,7 @@ async fn filled() -> (Folder, Filled) {
     home.directory.names(&alice().identifier, "alice");
     home.alice().await;
     testing::reads_names(&home.sanctum).await;
+    home.sanctum.ways().told().await.unwrap();
     let filled = fill(&home.sanctum, &bob()).await;
     (closed(home).await, filled)
 }
@@ -120,7 +121,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             raised(&mut row, "security_rev");
         }
         "sanctum_door" if row["kind"] == "invitation" => return None,
-        "sanctum_answers" => return None,
+        "sanctum_answers" | "sanctum_ways" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
             // One that was let in or waited then is let back in with a passkey,

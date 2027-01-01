@@ -21,12 +21,12 @@ use prima::identity::grammar::{Address, Home};
 use prima::json::{self, Members, Value};
 use prima::link::LinkSecret;
 use prima::locus::worker::Root;
-use prima::net::{self, Blocked, Reach, Verdict};
+use prima::net::{self, Blocked, Leads, Reach, Verdict, leads};
 use prima::secret::Secret;
 use prima::{HomeId, Ingress};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject as _;
-use sanctum::Freshness;
+use sanctum::{Freshness, Opened};
 
 use crate::opening::{Outside, Stop};
 
@@ -137,6 +137,8 @@ pub(crate) struct Description {
     /// What the link service opens its channel with. None for a home that has
     /// no tunnel.
     pub(crate) link_secret: Option<LinkSecret>,
+    /// The ways to the home that are open.
+    pub(crate) ways: Opened,
     /// Who the proxy's listener lets in. Empty for a home that has none.
     pub(crate) trusted_proxies: Vec<IpAddr>,
     /// None for the home's own folder.
@@ -503,6 +505,7 @@ impl Description {
         let directory = fields.need("directory", "is not an http or https address", directory)?;
 
         let (listeners, link_secret) = listeners(fields.need("listeners", "", Some)?)?;
+        let ways = ways(fields.may("ways", "", Some)?, link_secret.is_some())?;
         let is_proxy = |it: &Listener| it.ingress == Ingress::Proxy;
         let trusted = "is not a list of addresses of a network of its own, each once";
         let trusted = fields.may("trusted_proxies", trusted, proxies)?;
@@ -560,6 +563,7 @@ impl Description {
                 .unwrap_or_default(),
             listeners,
             link_secret,
+            ways,
             trusted_proxies: trusted.unwrap_or_default(),
             blobs,
             replica,
@@ -676,8 +680,12 @@ fn listeners(value: Value) -> Result<(Vec<Listener>, Option<LinkSecret>), Stop> 
             Ingress::HomeSocket => (1, HOST),
             _ => (usize::MAX, HOSTS),
         };
+        // By its link the home has a name of its own, which it knows itself.
         let hosts = |value| hosts(value).filter(|hosts| hosts.len() <= most);
-        let hosts = fields.need("hosts", why, hosts)?;
+        let hosts = match ingress {
+            Ingress::Tunnel => Vec::new(),
+            _ => fields.need("hosts", why, hosts)?,
+        };
         fields.end()?;
         let served = all.iter().flat_map(|other| &other.hosts);
         if let Some(host) = served.into_iter().find(|host| hosts.contains(host)) {
@@ -691,6 +699,29 @@ fn listeners(value: Value) -> Result<(Vec<Listener>, Option<LinkSecret>), Stop> 
         return Err(refused("the description: listeners has none of them"));
     }
     Ok((all, link_secret))
+}
+
+/// Where a browser opens the home, as its devices and whoever is invited are told,
+/// and whether the app comes by its link.
+fn ways(value: Option<Value>, app: bool) -> Result<Opened, Stop> {
+    let mut opened = Opened {
+        app,
+        ..Opened::default()
+    };
+    let Some(value) = value else {
+        return Ok(opened);
+    };
+    const ABROAD: &str = "is not an https address of another computer than whoever asks";
+    let abroad = |value| {
+        let home = Home::parse(&text(value)?)?;
+        let is_way = home.as_str().starts_with("https://") && leads(home.host()) != Leads::Nowhere;
+        is_way.then_some(home)
+    };
+    let mut fields = Fields::of("ways.", value)?;
+    opened.browser = fields.may("browser", ABROAD, abroad)?;
+    opened.network = fields.may("network", ABROAD, abroad)?;
+    fields.end()?;
+    Ok(opened)
 }
 
 /// Fails if two of `places`, each with the member that names it, are one.

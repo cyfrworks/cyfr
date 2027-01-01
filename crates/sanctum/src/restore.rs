@@ -68,6 +68,8 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
     // No chat acts any more: whoever carries one lets go of it now.
     rows.signal(CHANNELS);
     rows.spend_setup(tx.now().0)?;
+    // What its devices were told since the snapshot is later than what is in it.
+    rows.drop_ways()?;
     let people = everyone(rows)?;
     let let_in = people.iter().filter(|person| person.admitted);
     let let_in: Vec<_> = let_in.map(|person| person.id).collect();

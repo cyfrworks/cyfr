@@ -5,7 +5,10 @@
 //! account's log comes to list it or to list it no more.
 
 use arca::Lane;
+use prima::device::came::{Came, READS};
+use prima::device::hello;
 use prima::device::proof::{Binding, Challenge, Proof};
+use prima::device::whose::{HomeKey, MOST_MS, Statement};
 use prima::device::wire::{Admission, Hello, Holder};
 use prima::device::{Id, Signer as _};
 use prima::digest::Digest;
@@ -13,7 +16,9 @@ use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Request};
 use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
 use prima::json;
-use prima::{Ingress, PersonId, Refusal};
+use prima::link::{PeerKey, private_address};
+use prima::teller::{Answer, Job};
+use prima::{Ingress, PersonId, Refusal, b64};
 
 use super::account::{Account, hash_of, seed};
 use super::{HOME, SESSION_MS};
@@ -86,6 +91,37 @@ pub fn connected(person: PersonId, account: &Account) -> PersonCaller {
     }
 }
 
+/// The key that every test's home is known by, which its teller alone has.
+fn lasting() -> ed25519_dalek::SigningKey {
+    let seed = Digest::of(b"the key that a test's home is known by");
+    ed25519_dalek::SigningKey::from_bytes(seed.as_bytes())
+}
+
+/// The public half of it.
+pub fn home_key() -> HomeKey {
+    HomeKey::of(lasting().verifying_key().to_bytes())
+}
+
+/// The address a test's home has by its link.
+pub fn linked() -> String {
+    private_address(&home_key(), std::num::NonZeroU16::new(4000).unwrap())
+}
+
+/// The teller's word for the key that `job` names, where it asks for one.
+pub(super) fn vouched(job: &Job) -> Option<Answer> {
+    let Job::Vouch { key, .. } = job else {
+        return None;
+    };
+    let key = b64::decode_url(key)?.try_into().ok()?;
+    let until = arca::testkit::EPOCH.0 + MOST_MS;
+    let statement = Statement::make(key, until, &Signs(&lasting()));
+    Some(Answer::Vouched {
+        home_key: home_key().to_string(),
+        until,
+        sig: b64::encode_url(statement.sig()),
+    })
+}
+
 impl Account {
     /// The same account at another device of its person's, one of a key of
     /// its own for each `number`, which no log lists yet.
@@ -109,15 +145,19 @@ impl Account {
             holder: Holder::Software,
             display_name: name.to_owned(),
             admission,
+            reads: READS,
         }
     }
 
-    /// What its device answers a sign-in with.
-    pub fn device_answers(&self, request: &Request) -> DeviceAnswer {
+    /// What its device answers that is asked to sign in as it says hello, and
+    /// came by the installation `peer` or by none.
+    pub fn device_answers(&self, request: &Request, peer: Option<PeerKey>) -> DeviceAnswer {
+        let came = Came::to(&request.audience, peer, READS).expect("it came so");
+        let signed = hello::signing_bytes(request, &came);
         DeviceAnswer {
             challenge: request.challenge,
             kid: self.device_kid(),
-            signature: Signs(&self.device).sign(request.digest().as_bytes()),
+            signature: Signs(&self.device).sign(signed.as_bytes()),
         }
     }
 

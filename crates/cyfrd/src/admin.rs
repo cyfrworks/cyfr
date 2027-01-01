@@ -20,6 +20,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use arca::{Holder, Opening, Parked, ReserveState, Store, Unseen, schema_fingerprint};
+use prima::link::PlainLink;
 use prima::secret::Secret;
 use prima::{Generation, Ingress, Seq};
 use rustix::process::geteuid;
@@ -179,7 +180,8 @@ impl View {
     /// The link that the link service brought, which lets whoever has it reach
     /// the home: it is told to who asks for it by name, and in nothing else.
     fn link_text(&self) -> Value {
-        json!({ "link": self.link.get().and_then(Link::link) })
+        let link = self.link.get().and_then(Link::link);
+        json!({ "link": link.as_ref().map(PlainLink::as_str) })
     }
 }
 

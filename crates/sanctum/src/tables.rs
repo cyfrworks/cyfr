@@ -12,9 +12,11 @@ use arca::{
     Value,
 };
 use prima::chat::Platform;
+use prima::device::wire::Ways;
 use prima::digest::Digest;
 use prima::identity::directory::Name;
-use prima::link::PeerKey;
+use prima::identity::grammar::Home;
+use prima::link::{PeerKey, PlainLink};
 use prima::op::CameTo;
 use prima::placement::Placement;
 use prima::teller::{Envelope, Held};
@@ -67,6 +69,7 @@ arca::domain! {
         sanctum_decision_places: Security,
         sanctum_settings: Security,
         sanctum_setup: Security,
+        sanctum_ways: Security,
         sanctum_link_peers: Security,
         sanctum_names: Security,
         sanctum_cursors: Home,
@@ -289,6 +292,10 @@ arca::statements! { SanctumTables;
     ADD_SETUP = insert sanctum_setup (id, token_hash, spent_at, at);
     SET_SETUP = update sanctum_setup set "token_hash = :token_hash, spent_at = :spent_at, at = :at" where "id = 1";
 
+    WAYS = query "SELECT addresses, link, at FROM sanctum_ways WHERE id = 1";
+    ADD_WAYS = insert sanctum_ways (id, addresses, link, at);
+    SET_WAYS = update sanctum_ways set "addresses = :addresses, link = :link, at = :at" where "id = 1";
+    DROP_WAYS = delete sanctum_ways where "id = 1";
     LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
     ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, at);
     SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
@@ -1324,6 +1331,28 @@ impl Record for SetupRow {
     }
 }
 
+/// What the one row of the ways says.
+struct WaysRow(Ways);
+
+impl Record for WaysRow {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        let read = Read {
+            row,
+            table: "sanctum_ways",
+        };
+        let addresses = |text: &str| {
+            let all: Vec<String> = serde_json::from_str(text).map_err(drop)?;
+            let all = all.iter().map(|it| Home::parse(it).ok_or(()));
+            all.collect::<Result<Vec<_>, ()>>()
+        };
+        Ok(Self(Ways {
+            at: read.number("at")?,
+            addresses: read.parsed("addresses", addresses)?,
+            link: read.maybe_parsed("link", PlainLink::parse)?,
+        }))
+    }
+}
+
 impl Record for NamedRow {
     fn read(row: &Row<'_>) -> Kept<Self> {
         let read = Read {
@@ -1928,6 +1957,12 @@ impl Rows<'_, '_> {
         Ok(open.map_or(0, |open| open.0))
     }
 
+    /// How the home is reached, as its devices were last told.
+    pub(crate) fn ways(&self) -> Kept<Option<Ways>> {
+        let row: Option<WaysRow> = self.one(WAYS, Binds(Vec::new()))?;
+        Ok(row.map(|row| row.0))
+    }
+
     /// How the home is set up. None until anyone set anything.
     pub(crate) fn settings(&self) -> Kept<Option<SettingsRow>> {
         self.one(SETTINGS, Binds(Vec::new()))
@@ -2478,6 +2513,31 @@ impl RowsMut<'_, '_> {
             return self.run(SET_LINK_PEER, link_peer(row));
         }
         self.run(ADD_LINK_PEER, link_peer(row))
+    }
+
+    /// Keeps `told` as what the home's devices are told of how it is reached.
+    pub(crate) fn put_ways(&self, told: &Ways) -> Kept<()> {
+        let addresses: Vec<_> = told.addresses.iter().map(Home::as_str).collect();
+        let addresses = serde_json::to_string(&addresses).map_err(|_| StoreError::Internal)?;
+        let mut binds = vec![
+            ("addresses", text(addresses)),
+            (
+                "link",
+                maybe(told.link.as_ref(), |link| text(link.as_str())),
+            ),
+            ("at", number(told.at)),
+        ];
+        if self.ways()?.is_some() {
+            return self.run(SET_WAYS, Binds(binds));
+        }
+        binds.push(("id", number(1)));
+        self.run(ADD_WAYS, Binds(binds))
+    }
+
+    /// Forgets what the home's devices were told: whatever they are told next is
+    /// news to them.
+    pub(crate) fn drop_ways(&self) -> Kept<()> {
+        self.takes(DROP_WAYS, Binds(Vec::new()))
     }
 
     /// Keeps `row` as how the home is set up.

@@ -312,6 +312,25 @@ pub(crate) fn invite(
     })
 }
 
+/// Has a computer of `named`'s, whom the home lets in, knock at the link for a
+/// while, or none any more: until when it may, where it is `open`. Nobody is let
+/// in by that: whoever comes waits for its person.
+pub(crate) fn expect(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    named: &str,
+    open: bool,
+) -> Result<(String, Option<u64>), Refusal> {
+    let (rows, named) = (core.rows(tx), account(named)?);
+    let person = rows.person_of(&named)?.filter(|row| row.admitted);
+    let account = person.ok_or(NO_PERSON)?.account;
+    let until = open.then(|| core.link.expects(tx, &account));
+    if until.is_none() {
+        core.link.expects_no_more(tx, &account);
+    }
+    Ok((account, until))
+}
+
 /// Takes back an invitation nobody has used. One that was used, one whose
 /// time is up and one that never was are not there alike.
 pub(crate) fn uninvite(core: &Core, tx: &WriteTx<'_>, id: &str) -> Result<(), Refusal> {

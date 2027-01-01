@@ -1839,7 +1839,7 @@ async fn whoever_is_at_the_machine_itself_goes_on_by_whichever_listener_they_cam
     for (origin, goes_on) in [
         ("http://localhost:4000", true),
         ("http://127.0.0.1:4000", true),
-        ("http://h-xeypbemm44chehc5.localhost:4000", false),
+        ("http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000", false),
         (ORIGIN, false),
     ] {
         for ingress in [Ingress::Loopback, Ingress::Proxy] {

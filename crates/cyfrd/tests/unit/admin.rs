@@ -79,9 +79,14 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     // The link lets whoever has it reach the home: it is told by itself, for
     // as long as there is one, and in nothing else.
     assert_eq!(asked(&at, b"link-text\n").await, no_link);
-    const LINK: &str = "cyfr://link/1/4000/tcpGFwW";
-    let channel = sanctum.link().channel_open(LINK.to_owned());
-    let link = json!({ "link": LINK }).to_string();
+    let port = std::num::NonZeroU16::new(4000).unwrap();
+    let channel = sanctum.link();
+    let channel = channel.channel_open(port, "tcpGFwW").await.unwrap();
+    let link = format!(
+        "cyfr://link/1/4000/tcpGFwW/{}",
+        sanctum::testing::home_key()
+    );
+    let link = json!({ "link": link }).to_string();
     assert_eq!(asked(&at, b"link-text\n").await, link);
     for what in [&b"roster\n"[..], b"dump\n"] {
         assert!(!asked(&at, what).await.contains("cyfr://"));

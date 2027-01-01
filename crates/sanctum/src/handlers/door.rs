@@ -10,15 +10,15 @@ use prima::task::BoxFuture;
 use prima::{OpDecl, Refusal};
 
 use crate::cards::{Arguments, Says};
-use crate::door::{account, administers, allow, deny, erasable_at};
-use crate::ops::door::{DoorListArgsShow, Invitation, Member, MemberState, Rule, RuleRule};
+use crate::door::{account, administers, allow, deny, erasable_at, expect};
+use crate::ops::door::{DoorListArgsShow, Invitation, Links, Member, MemberState, Rule, RuleRule};
 use crate::ops::{
-    DoorAllow, DoorAllowAnswer, DoorDemote, DoorDemoteAnswer, DoorDeny, DoorDenyAnswer,
-    DoorHandlers, DoorList, DoorListAnswer, DoorPromote, DoorPromoteAnswer,
+    DoorAllow, DoorAllowAnswer, DoorDemote, DoorDemoteAnswer, DoorDeny, DoorDenyAnswer, DoorExpect,
+    DoorExpectAnswer, DoorHandlers, DoorList, DoorListAnswer, DoorPromote, DoorPromoteAnswer,
 };
 use crate::rows::{AthanorState, Door, Kept};
 use crate::tables::Rows;
-use crate::{Admitted, Repeat, Sanctum};
+use crate::{Admitted, Repeat, Sanctum, ways};
 
 /// The most of anything one page of the door lists.
 const PAGE: usize = 100;
@@ -160,6 +160,35 @@ impl DoorHandlers for Sanctum {
             drop(call.enter(tx)?);
             let (account, person) = deny(&core, tx, call.person(), &call.args().account)?;
             Ok(DoorDenyAnswer::Denied { account, person })
+        }))
+    }
+
+    fn expect(
+        &self,
+        call: Admitted<DoorExpect>,
+    ) -> BoxFuture<'_, Result<DoorExpectAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            drop(call.enter(tx)?);
+            let args = call.args();
+            let (account, until) = expect(&core, tx, &args.account, args.open)?;
+            let Some(expires_at) = until else {
+                return Ok(DoorExpectAnswer::CalledOff { account });
+            };
+            let ways::Links {
+                app,
+                browser,
+                network,
+            } = core.links(&core.rows(tx), None)?;
+            Ok(DoorExpectAnswer::Expected {
+                account,
+                expires_at,
+                links: Links {
+                    app,
+                    browser,
+                    network,
+                },
+            })
         }))
     }
 

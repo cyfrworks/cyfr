@@ -18,14 +18,15 @@
 
 use std::collections::BTreeMap;
 use std::future::poll_fn;
+use std::num::NonZeroU16;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
 
-use arca::WriteTx;
+use arca::{Lane, WriteTx};
 use prima::digest::Digest;
-use prima::link::{Path, PeerKey};
+use prima::link::{Path, PeerKey, PlainLink};
 use prima::task::{Canceller, Token};
 use prima::{Class, PersonId, Reason, Refusal, Stage};
 use tokio::sync::{mpsc, watch};
@@ -33,13 +34,15 @@ use tokio::time::timeout;
 
 use crate::Core;
 use crate::devices::Waits;
-use crate::rows::{DeviceState, Kept, LinkPeerRow};
+use crate::rows::{DeviceState, Kept, LinkPeerRow, PersonRow};
 use crate::tables::Rows;
 
 /// How long the home can be set up through the link from when its setup token
 /// was made. Whoever has the setup link is its first administrator, and through
 /// the link that is from anywhere. At the home's other addresses it stays good.
 const SETUP_MS: u64 = 60 * 60 * 1_000;
+/// How long a computer of somebody's is expected.
+const EXPECTS_MS: u64 = 10 * 60 * 1_000;
 /// The most keys that are joining at once, and how long one stays so from
 /// when it was let in, unless a device that said hello through it waits for its
 /// person: the link service's next report ends it after that. It may come again.
@@ -92,9 +95,10 @@ pub enum Reach {
     /// opened, made within the hour: any peer may come to set it up, and reaches
     /// nothing else.
     Provisional,
-    /// The home is open to someone new, a device waits there for its person, or
-    /// the peer is kept for a device of somebody's who is let in still, which a
-    /// declared restore suspended or which was removed: it may ask where
+    /// The home is open to someone new, a computer of somebody's is expected, or
+    /// the peer is kept for a device of somebody's who is let in still, which
+    /// waits for them, a declared restore suspended or was removed: it may ask
+    /// which home this is and where
     /// accounts live and say a device's hello, and nothing else. One that was
     /// removed hears so by that.
     Joining,
@@ -104,7 +108,7 @@ pub enum Reach {
 /// One open control channel.
 struct Open {
     id: u64,
-    link: String,
+    link: PlainLink,
     /// The peers it last reported. None before its first report.
     report: Option<BTreeMap<PeerKey, Path>>,
     drops: mpsc::UnboundedSender<PeerKey>,
@@ -142,6 +146,8 @@ struct State {
     seated: u64,
     /// How often each joining peer asked in the minute that began then.
     asks: BTreeMap<PeerKey, (u64, u32)>,
+    /// The accounts a computer of which is expected, and until when.
+    expected: BTreeMap<String, u64>,
 }
 
 impl State {
@@ -213,6 +219,12 @@ impl State {
         ended
     }
 
+    /// Whether a computer of anybody's is expected at `now`.
+    fn expects(&mut self, now: u64) -> bool {
+        self.expected.retain(|_, until| now < *until);
+        !self.expected.is_empty()
+    }
+
     /// How many sockets have this seat.
     fn seated_as(&self, seat: Seat) -> usize {
         let held = self.sockets.values().flatten();
@@ -254,6 +266,86 @@ impl Roster {
         let roster = self.clone();
         tx.after_commit(move || roster.changed.send_modify(|times| *times += 1));
     }
+
+    /// Has a computer of `account`'s, and of nobody else's, say hello through the
+    /// link once `tx` has committed, until the time this answers or until one has.
+    /// Asked again it begins anew. It lets nobody in.
+    pub(crate) fn expects(self: &Arc<Self>, tx: &WriteTx<'_>, account: &str) -> u64 {
+        let until = tx.now().0 + EXPECTS_MS;
+        let (roster, account) = (self.clone(), account.to_owned());
+        tx.after_commit(move || {
+            roster.state().expected.insert(account, until);
+        });
+        until
+    }
+
+    /// Expects none of `account`'s any more once `tx` has committed: that was
+    /// called off, or it came.
+    pub(crate) fn expects_no_more(self: &Arc<Self>, tx: &WriteTx<'_>, account: &str) {
+        let (roster, account) = (self.clone(), account.to_owned());
+        tx.after_commit(move || {
+            let was = roster.state().expected.remove(&account).is_some();
+            if was {
+                roster.changed.send_modify(|times| *times += 1);
+            }
+        });
+    }
+
+    fn is_expected(&self, account: &str, now: u64) -> bool {
+        let state = self.state();
+        state
+            .expected
+            .get(account)
+            .is_some_and(|until| now < *until)
+    }
+
+    /// The link the newest open control channel brought, or none while none is
+    /// open: the link service is not connected.
+    pub(crate) fn link(&self) -> Option<PlainLink> {
+        self.state().channels.last().map(|open| open.link.clone())
+    }
+}
+
+/// Whether the home hears the hello of a device of `account`'s, which is
+/// `person`'s, through the installation `peer`: that is listed as theirs, the
+/// home is open to somebody new or a computer of that account is expected. Of a
+/// home that nobody set up yet it is whoever does.
+pub(crate) fn hears(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    peer: &PeerKey,
+    (account, person): (&str, PersonId),
+    now: u64,
+) -> Kept<bool> {
+    let is_theirs = rows
+        .link_peer(peer)?
+        .is_some_and(|row| row.person == person);
+    Ok(is_theirs || rows.invitations_open(now)? > 0 || core.link.is_expected(account, now))
+}
+
+/// Keeps the installation `peer` for the device `kid` of `person`'s, which waits
+/// for them there: it may come again and say hello, and nothing else, and nobody
+/// else comes in by it. One that is listed already stays as it is.
+pub(crate) fn waits_at(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    peer: &PeerKey,
+    (person, kid): (&PersonRow, Digest),
+) -> Kept<()> {
+    let rows = core.rows_mut(tx);
+    if rows.link_peer(peer)?.is_none() {
+        rows.put_link_peer(&LinkPeerRow {
+            key: *peer,
+            person: person.id,
+            device: Some(kid),
+            suspended: false,
+            at: tx.now().0,
+        })?;
+        rows.drop_link_peers_by(&kid, Some(peer))?;
+    }
+    // The computer that was expected has come.
+    core.link.expects_no_more(tx, &person.account);
+    Ok(())
 }
 
 /// Said to whoever comes with a word of their own through what is kept for
@@ -265,8 +357,9 @@ pub(crate) const ANOTHERS: Refusal = Refusal::new(
 );
 
 /// The row of the installation `peer`, where it is kept for the one device it is
-/// of: a declared restore suspended that, or it was removed. Nobody else comes in
-/// by it meanwhile, and it stands again once its person lets the device in.
+/// of: it waits for its person, a declared restore suspended it, or it was
+/// removed. Nobody else comes in by it meanwhile, and it stands once its person
+/// lets the device in.
 pub(crate) fn kept_for(rows: &Rows<'_, '_>, peer: &PeerKey) -> Kept<Option<LinkPeerRow>> {
     let Some(row) = rows.link_peer(peer)? else {
         return Ok(None);
@@ -275,13 +368,14 @@ pub(crate) fn kept_for(rows: &Rows<'_, '_>, peer: &PeerKey) -> Kept<Option<LinkP
         Some(kid) => rows.device(kid)?,
         None => None,
     };
-    let is_kept = row.suspended || device.is_some_and(|device| device.is_out());
+    let is_kept = row.suspended || device.is_some_and(|it| it.state != DeviceState::Admitted);
     Ok(is_kept.then_some(row))
 }
 
-/// How far `peer` reaches at `now`, as `rows` have it, where a device `waits`
-/// there for its person or none does.
-fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, waits: bool, now: u64) -> Kept<Reach> {
+/// How far `peer` reaches at `now`, as `rows` have it, where the home is `open`
+/// to it beside that or is not: a device waits there for its person, or a
+/// computer of somebody's is expected.
+fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, open: bool, now: u64) -> Kept<Reach> {
     if let Some(row) = rows.link_peer(peer)? {
         let person = rows.person(row.person)?.filter(|person| person.admitted);
         let admitted = person.is_some();
@@ -312,7 +406,7 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, waits: bool, now: u64) -> Kept<
         } else {
             Reach::Refused
         })
-    } else if waits || rows.invitations_open(now)? > 0 {
+    } else if open || rows.invitations_open(now)? > 0 {
         Ok(Reach::Joining)
     } else {
         Ok(Reach::Refused)
@@ -370,6 +464,39 @@ pub(crate) fn came_through(
     Ok(())
 }
 
+/// Lists the installation `peer` as the one by which the device `kid` of
+/// `person`'s, which is let in, comes through the link, and says whether it is.
+/// A device has one. Another device's is not taken from it.
+pub(crate) fn comes_by(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    peer: &PeerKey,
+    person: PersonId,
+    kid: Digest,
+) -> Kept<bool> {
+    let rows = core.rows_mut(tx);
+    let listed = rows.link_peer(peer)?;
+    if let Some(row) = &listed
+        && (row.person != person || row.device.is_some_and(|of| of != kid))
+    {
+        return Ok(false);
+    }
+    // One that a restore suspended stands again with its device.
+    let is_so = |row: LinkPeerRow| row.device == Some(kid) && !row.suspended;
+    if !listed.is_some_and(is_so) {
+        rows.put_link_peer(&LinkPeerRow {
+            key: *peer,
+            person,
+            device: Some(kid),
+            suspended: false,
+            at: tx.now().0,
+        })?;
+    }
+    rows.drop_link_peers_by(&kid, Some(peer))?;
+    core.link.changed(tx);
+    Ok(true)
+}
+
 /// The link's roster, for whoever answers its listener.
 pub struct Link {
     core: Arc<Core>,
@@ -392,14 +519,15 @@ impl Link {
     /// How far each of `peers` reaches now, in one look.
     async fn reaches(&self, peers: Vec<PeerKey>) -> Result<Vec<(PeerKey, Reach)>, Refusal> {
         let peers: Vec<_> = {
-            let state = self.state();
-            let waits = |peer: PeerKey| (peer, state.waits(&peer));
-            peers.into_iter().map(waits).collect()
+            let mut state = self.state();
+            let expects = state.expects(self.core.store.now().0);
+            let open = |peer: PeerKey| (peer, expects || state.waits(&peer));
+            peers.into_iter().map(open).collect()
         };
         let core = self.core.clone();
         let read = self.core.store.read(move |tx| {
             let (rows, now) = (core.rows(tx), core.store.now().0);
-            let reach = |(peer, waits)| Ok((peer, reach_in(&rows, &peer, waits, now)?));
+            let reach = |(peer, open)| Ok((peer, reach_in(&rows, &peer, open, now)?));
             peers.into_iter().map(reach).collect::<Kept<Vec<_>>>()
         });
         Ok(read.await?)
@@ -435,9 +563,31 @@ impl Link {
         })
     }
 
-    /// Opens a control channel that brought `link`. It is open for as long
-    /// as what this answers is kept.
-    pub fn channel_open(&self, link: String) -> Channel {
+    /// Opens a control channel that says where the home's tunnel is. It is open
+    /// for as long as what this answers is kept. The home writes its link of it,
+    /// with its own key, and tells its devices where that is another. None for a
+    /// tunnel no link leads to.
+    pub async fn channel_open(
+        &self,
+        port: NonZeroU16,
+        address: &str,
+    ) -> Result<Option<Channel>, Refusal> {
+        let home_key = self.core.vouched().await?.home_key;
+        let Some(link) = PlainLink::of(port, address, home_key) else {
+            return Ok(None);
+        };
+        let opened = self.opens(link);
+        // One that is known already changes nothing.
+        let core = self.core.clone();
+        let told = self
+            .core
+            .store
+            .write(Lane::Control, move |tx| Ok::<_, Refusal>(core.told_in(tx)?));
+        told.await?;
+        Ok(Some(opened))
+    }
+
+    fn opens(&self, link: PlainLink) -> Channel {
         let (drops, dropped) = mpsc::unbounded_channel();
         let mut state = self.state();
         let id = state.number();
@@ -461,8 +611,8 @@ impl Link {
 
     /// The link the newest open control channel brought, or none while
     /// none is open: the link service is not connected.
-    pub fn link(&self) -> Option<String> {
-        self.state().channels.last().map(|open| open.link.clone())
+    pub fn link(&self) -> Option<PlainLink> {
+        self.core.link.link()
     }
 
     /// The path the connection of `peer` takes, as the newest open control

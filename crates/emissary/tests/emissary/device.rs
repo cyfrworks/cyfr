@@ -5,10 +5,13 @@
 //! in, what it asks as its person, how it unlocks the browser beside it,
 //! and how its channel ends.
 
+use std::sync::LazyLock;
+
 use prima::device::Id;
+use prima::device::came::READS;
 use prima::device::cert::Certificate;
 use prima::device::proof::Challenge;
-use prima::device::wire::{Admission, Close, FromDevice, FromHome, Intent, retry_after_s};
+use prima::device::wire::{Admission, Close, FromDevice, FromHome, Intent, Ways, retry_after_s};
 use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::link::PeerKey;
@@ -29,13 +32,17 @@ struct Device {
     account: Account,
     /// The home's address where its channel reached it.
     home: &'static str,
+    /// The installation it came through the link by.
+    peer: Option<PeerKey>,
+    /// How the home is reached, as it was told since it stands.
+    ways: Vec<Ways>,
 }
 
 /// The home's address as the proxy in front of it serves it.
 const BEHIND: &str = "https://proxied.example";
 
 /// The home's address through the link.
-const AT_LINK: &str = "http://h-xeypbemm44chehc5.localhost:4000";
+static AT_LINK: LazyLock<String> = LazyLock::new(sanctum::testing::linked);
 
 /// What a device says it can do, which asks nothing.
 fn capabilities() -> Value {
@@ -74,6 +81,8 @@ impl Device {
             socket,
             account,
             home: ORIGIN,
+            peer: None,
+            ways: Vec::new(),
         }
     }
 
@@ -91,6 +100,8 @@ impl Device {
             socket,
             account,
             home: BEHIND,
+            peer: None,
+            ways: Vec::new(),
         }
     }
 
@@ -102,7 +113,9 @@ impl Device {
         Self {
             socket,
             account,
-            home: AT_LINK,
+            home: &AT_LINK,
+            peer: Some(by),
+            ways: Vec::new(),
         }
     }
 
@@ -112,10 +125,18 @@ impl Device {
         self.socket.says_text(&written).await;
     }
 
+    /// The next that the home says to it, but for how the home is reached, which
+    /// it is told whenever that changes.
     async fn hears(&mut self) -> FromHome {
-        let said = self.socket.hears().await;
-        // What it says may hold a certificate, and is not written out.
-        FromHome::read(&document(&said)).unwrap_or_else(|why| panic!("{why:?}"))
+        loop {
+            let said = self.socket.hears().await;
+            // What it says may hold a certificate, and is not written out.
+            let said = FromHome::read(&document(&said));
+            match said.unwrap_or_else(|why| panic!("{why:?}")) {
+                FromHome::Ways(ways) => self.ways.push(ways),
+                said => return said,
+            }
+        }
     }
 
     /// The code the home closes its channel with.
@@ -137,7 +158,7 @@ impl Device {
             panic!("it is asked to sign in")
         };
         assert_eq!(request.audience.as_str(), self.home);
-        let answer = self.account.device_answers(&request);
+        let answer = self.account.device_answers(&request, self.peer);
         self.says(FromDevice::SignInAnswer(Box::new(answer))).await;
     }
 
@@ -148,7 +169,9 @@ impl Device {
                 client_id,
                 certificate,
                 standing,
+                home_key,
             } => {
+                assert_eq!(home_key, sanctum::testing::home_key());
                 assert_eq!(standing.client_id, client_id);
                 assert_eq!(standing.expires_at, certificate.terms().expires_at);
                 (client_id, *certificate)
@@ -162,6 +185,7 @@ impl Device {
         self.says(FromDevice::Connect {
             client_id: client_id.clone(),
             certificate: Box::new(certificate.clone()),
+            reads: READS,
         })
         .await;
         self.proves().await;
@@ -347,6 +371,7 @@ async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_answ
         .says(FromDevice::Renew {
             client_id: client.clone(),
             certificate: None,
+            reads: READS,
         })
         .await;
     again.proves().await;
@@ -433,7 +458,7 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     let FromHome::SignInRequest(request) = forged.hears().await else {
         panic!("it is asked to sign in")
     };
-    let answer = bob_and_device().device_answers(&request);
+    let answer = bob_and_device().device_answers(&request, None);
     forged
         .says(FromDevice::SignInAnswer(Box::new(answer)))
         .await;
@@ -452,6 +477,8 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
         socket: socket.unwrap(),
         account: alice(),
         home: ORIGIN,
+        peer: None,
+        ways: Vec::new(),
     };
     let early = held.calls("int_0", "thread.stop", json!({ "thread": THREAD }));
     assert_eq!(early.await.unwrap_err()["class"], "unauthenticated");
@@ -479,6 +506,8 @@ async fn an_address_no_device_signs_for_is_told_of_once_and_no_stranger_keeps_it
             socket: Kernel::opens(&house, Ingress::Proxy, ask).await.unwrap(),
             account: bob(),
             home: BEHIND,
+            peer: None,
+            ways: Vec::new(),
         };
         let hello = bob().device_hello("Laptop", None);
         gone.says(FromDevice::Hello(Box::new(hello))).await;
@@ -494,6 +523,7 @@ async fn an_address_no_device_signs_for_is_told_of_once_and_no_stranger_keeps_it
         let renews = FromDevice::Renew {
             client_id: client.clone(),
             certificate: None,
+            reads: READS,
         };
         again.says(renews).await;
         assert!(matches!(again.hears().await, FromHome::Challenge(_)));
@@ -524,6 +554,7 @@ async fn comes_first(device: &mut Device, admission: Admission) -> Id {
         .says(FromDevice::Connect {
             client_id: client.clone(),
             certificate: Box::new(certificate),
+            reads: READS,
         })
         .await;
     assert_eq!(device.closes().await, Close::Malformed.code());
@@ -549,6 +580,7 @@ async fn a_first_device_connects_on_the_channel_that_let_it_in() {
         .says(FromDevice::Renew {
             client_id: hers,
             certificate: None,
+            reads: READS,
         })
         .await;
     assert_eq!(early.closes().await, Close::Unproven.code());
@@ -585,6 +617,7 @@ async fn a_device_with_a_new_key_is_a_new_device_whatever_it_was_called() {
     let renew = FromDevice::Renew {
         client_id: before.clone(),
         certificate: None,
+        reads: READS,
     };
     device.says(renew).await;
     let FromHome::Challenge(challenge) = device.hears().await else {
@@ -618,6 +651,7 @@ async fn a_device_is_answered_while_it_has_yet_to_prove_its_key_again() {
     let renew = || FromDevice::Renew {
         client_id: client.clone(),
         certificate: None,
+        reads: READS,
     };
     device.says(renew()).await;
     let FromHome::Challenge(challenge) = device.hears().await else {
@@ -678,6 +712,7 @@ async fn a_channel_that_is_cut_as_its_device_is_let_in_keeps_nothing_unlocked() 
     cut.says(FromDevice::Connect {
         client_id: client.clone(),
         certificate: Box::new(certificate),
+        reads: READS,
     })
     .await;
     cut.proves().await;
@@ -693,6 +728,7 @@ async fn a_channel_that_is_cut_as_its_device_is_let_in_keeps_nothing_unlocked() 
         .says(FromDevice::Renew {
             client_id: client,
             certificate: None,
+            reads: READS,
         })
         .await;
     device.proves().await;
@@ -729,6 +765,7 @@ async fn a_stranger_tries_only_so_often_to_be_let_in_as_a_device_or_by_a_ticket(
         .says(FromDevice::Renew {
             client_id: client_of(&alice()),
             certificate: None,
+            reads: READS,
         })
         .await;
     assert_eq!(known.closes().await, Close::TryAgain.code());
@@ -841,6 +878,7 @@ async fn a_native_hosts_sync_goes_on_for_as_long_as_its_device_is_there() {
     let renew = FromDevice::Renew {
         client_id: client,
         certificate: None,
+        reads: READS,
     };
     second.says(renew).await;
     second.proves().await;
@@ -933,6 +971,7 @@ async fn a_device_reaches_a_home_behind_a_proxy_at_the_address_the_proxy_serves(
         .says(FromDevice::Renew {
             client_id: client.clone(),
             certificate: None,
+            reads: READS,
         })
         .await;
     device.proves().await;
@@ -970,6 +1009,7 @@ async fn what_a_device_began_before_it_proved_its_key_again_goes_on() {
         .says(FromDevice::Renew {
             client_id: client.clone(),
             certificate: None,
+            reads: READS,
         })
         .await;
     let FromHome::Challenge(challenge) = device.hears().await else {
@@ -1049,6 +1089,7 @@ async fn strangers_where_a_device_is_keep_it_from_nothing_it_has() {
         .says(FromDevice::Renew {
             client_id: client,
             certificate: None,
+            reads: READS,
         })
         .await;
     device.proves().await;
@@ -1060,6 +1101,7 @@ async fn strangers_where_a_device_is_keep_it_from_nothing_it_has() {
         .says(FromDevice::Renew {
             client_id: client_of(&bob_and_device()),
             certificate: None,
+            reads: READS,
         })
         .await;
     assert_eq!(device.closes().await, Close::Unproven.code());
@@ -1072,6 +1114,7 @@ async fn a_challenge_a_device_never_answers_is_forgotten_and_its_channel_goes_on
     let renew = || FromDevice::Renew {
         client_id: client.clone(),
         certificate: None,
+        reads: READS,
     };
     device.says(renew()).await;
     let FromHome::Challenge(unanswered) = device.hears().await else {
@@ -1110,6 +1153,7 @@ async fn a_device_has_so_many_channels_and_the_next_waits_for_one_to_close() {
         .says(FromDevice::Renew {
             client_id: client.clone(),
             certificate: None,
+            reads: READS,
         })
         .await;
     device.proves().await;
@@ -1129,6 +1173,7 @@ async fn a_device_has_so_many_channels_and_the_next_waits_for_one_to_close() {
         let connects = FromDevice::Connect {
             client_id: client.clone(),
             certificate: certificate.clone(),
+            reads: READS,
         };
         one_more.says(connects).await;
         one_more.proves().await;

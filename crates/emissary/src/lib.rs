@@ -38,18 +38,21 @@ use std::time::{Duration, Instant};
 
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
+use hyper::{HeaderMap, Uri};
 use opus::Opus;
 use prima::chat::ChatBridge;
 use prima::identity::grammar::Home as Address;
+use prima::link::{CONTROL_HOST, private_host};
 use prima::op::{Door, Reduces};
 use prima::task::{Canceller, Tasks, Token};
-use prima::{AcceptedIngress, OpName};
+use prima::{AcceptedIngress, Ingress, OpName};
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
 pub use places::{Place, Places};
 pub use shell::{InvalidBundle, ShellBundle};
+use site::Reached;
 pub use site::{Dials, Site};
 pub use socket::MAX_SYNC_FRAME_BYTES;
 
@@ -140,6 +143,29 @@ impl Home {
             }
             is_new
         });
+    }
+
+    /// Where a request that came in by `ingress` was made to, or none when that
+    /// is not a name of this home there. What comes through the link is for the
+    /// name the home has by its own key, and the link service's own channel,
+    /// which `is_control`, for the one it calls any home by: it does not know
+    /// this one's.
+    async fn reached(
+        &self,
+        ingress: Ingress,
+        is_control: bool,
+        target: &Uri,
+        headers: &HeaderMap,
+    ) -> Option<Reached> {
+        let own = match ingress {
+            Ingress::Tunnel if is_control => Some(CONTROL_HOST.to_owned()),
+            Ingress::Tunnel => {
+                let home_key = self.sanctum.whose().home_key().await.ok()?;
+                Some(private_host(&home_key))
+            }
+            Ingress::Loopback | Ingress::Proxy | Ingress::HomeSocket => None,
+        };
+        self.site.reached(ingress, own.as_deref(), target, headers)
     }
 
     fn closing(&self) -> Token {
