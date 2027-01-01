@@ -25,7 +25,7 @@ const BY = { person: "You", standing: "A chat", run: "A run", turn: "Your Aqua" 
 function decision({ title, actor, came_to, why, at, more, ended_at }: Decision): HTMLElement {
   const [came, tone] = CAME_TO[came_to];
   const said = [BY[actor], when(at), more && `and ${more.toLocaleString()} more until ${when(ended_at ?? at)}`, came_to !== "unsigned" && why];
-  return row(title ?? "Something this CYFR does not know", el("span", { class: "setting-meta" }, pill(came, tone), said.filter(Boolean).join(" · ")));
+  return row(title ?? "Something this CYFR does not know", el("div", { class: "setting-meta" }, pill(came, tone), said.filter(Boolean).join(" · ")));
 }
 
 /** What a person keeps is counted in bytes, and said and typed in gigabytes: by their digits, since no number of a browser's holds every one of them. */

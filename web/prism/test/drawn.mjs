@@ -80,7 +80,8 @@ await proof(async (keep) => {
   };
   const { home, page } = await opens([]);
   const { id } = JSON.parse(await until("the canvas being followed", async () => home.heard.findLast((text) => text.includes('"canvas.changes"'))));
-  await page.waitFor(APP, "the empty canvas", () => document.querySelector(".cv-stage")?.checkVisibility());
+  // Nothing lies on it yet: the thread has the whole width, and what their Aqua draws brings the canvas.
+  await page.waitFor(APP, "a thread without a canvas", () => document.querySelector(".canvas-way")?.checkVisibility() === true && document.querySelector(".cv-stage")?.checkVisibility() === false);
 
   let revision = 1;
   /** Their Aqua draws `nodes`, which come in one batch. */

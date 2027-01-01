@@ -95,6 +95,18 @@ fn whoever_quits_with_something_not_sent_is_told_first_and_leaves_at_the_next_pr
     assert_eq!(app.did(), ["quit"]);
 }
 
+/// Two that are called the same are told apart here as they are in the menu.
+#[test]
+fn what_is_not_sent_is_said_of_the_home_it_is_for() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.rename(&origin("bob"), "alice", now);
+    app.done(acts);
+    app.writes("half a");
+    app.quits();
+    assert_eq!(app.unsent(), says("quit", &["alice (alice.example)"]));
+}
+
 #[test]
 fn whoever_stays_has_what_they_wrote_and_is_told_again_the_next_time() {
     let mut app = App::live();

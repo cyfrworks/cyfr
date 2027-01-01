@@ -240,7 +240,7 @@ impl Opus {
         // It is over no later than the one that waits for it.
         let own = over_by(timeout_ms(&runnable)?);
         let deadline = live.attempt.deadline.map_or(own, |above| own.min(above));
-        rows::give_out(&live.home, id, deadline)?;
+        rows::give_out(&live.home, id, deadline, tx.now().0 + CLAIM_MS)?;
         live.rows.signal(RUN_STARTED);
         live.rows.signal(RUN_EVENTS);
         let run = rows::run(&live.rows, id)?.ok_or(rows::CORRUPT)?;
