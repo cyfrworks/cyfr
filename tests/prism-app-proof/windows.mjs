@@ -5,10 +5,9 @@
 // (`beside.mjs`). The session is locked by Windows, and opened by its person's
 // password at Windows' own lock.
 //
-// The app asks by Windows Hello whether its person is there. Where Windows'
-// own Settings offer a PIN, they set one up there as anybody does, and sign by
-// it. A Windows Server offers none: nothing is signed for there (there is no
-// `isThere`), and what that shows is a person's to press.
+// The app asks by Windows Hello whether its person is there. They set up a PIN
+// for it in Windows' own Settings, as anybody does, and sign by that. A Windows
+// Server offers none: nothing is signed for there (there is no `isThere`).
 
 import { randomBytes, randomInt } from "node:crypto";
 import { appendFile, readdir, writeFile } from "node:fs/promises";
@@ -30,25 +29,21 @@ const rules = (key, name) => run("reg", ["add", key, "/v", name, "/t", "REG_DWOR
 /** Who shows Windows' settings, and who shows its question whether somebody is there. */
 const [SETTINGS, ASKS] = ["ApplicationFrameHost", "CredentialUIBroker"];
 
-/** Sets up a PIN in Windows' settings, where they offer one, and answers what its person does by it. */
+/** Sets up a PIN in Windows' settings, and answers what its person does by it. */
 async function hello({ desk, hand, password }) {
   const pin = String(randomInt(1e6)).padStart(6, "0");
   await run("cmd", ["/c", "start", "", "ms-settings:signinoptions"], { stdio: "ignore" });
   await hand("sees", SETTINGS, "Ways to sign in");
-  const offered = (await hand("shows", SETTINGS)).includes("text: PIN (Windows Hello)");
-  if (offered) {
-    await hand("presses", SETTINGS, "text", "PIN (Windows Hello)");
-    await hand("presses", SETTINGS, "button", "Set up");
-    await hand("types", ASKS, "password text", "Password", password);
-    await hand("presses", ASKS, "button", "OK");
-    await hand("types", ASKS, "password text", "New PIN", pin);
-    await hand("types", ASKS, "password text", "Confirm PIN", pin);
-    await hand("presses", ASKS, "button", "OK");
-    await hand("sees", SETTINGS, "Change PIN");
-    await desk.picture("a-pin-is-set-up");
-  }
+  await hand("presses", SETTINGS, "text", "PIN (Windows Hello)");
+  await hand("presses", SETTINGS, "button", "Set up");
+  await hand("types", ASKS, "password text", "Password", password);
+  await hand("presses", ASKS, "button", "OK");
+  await hand("types", ASKS, "password text", "New PIN", pin);
+  await hand("types", ASKS, "password text", "Confirm PIN", pin);
+  await hand("presses", ASKS, "button", "OK");
+  await hand("sees", SETTINGS, "Change PIN");
+  await desk.picture("a-pin-is-set-up");
   await hand("presses", SETTINGS, "button", "Close Settings");
-  if (!offered) return {};
   const isAsked = async () => (await hand("shows", ASKS)) !== "";
   return {
     isAsked,
@@ -183,7 +178,8 @@ const WINDOWS = {
     await run("taskkill", ["/f", "/im", "SystemPropertiesPerformance.exe"], { check: false });
     await run("taskkill", ["/f", "/im", "OneDrive.exe"], { check: false });
     await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"]);
-    return Object.assign(its, await hello({ desk, hand, password }));
+    const kind = await shell("(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion').InstallationType");
+    return Object.assign(its, kind === "Server" ? {} : await hello({ desk, hand, password }));
   },
 };
 
