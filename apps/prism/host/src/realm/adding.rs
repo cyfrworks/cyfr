@@ -391,6 +391,7 @@ impl Homes {
         if !self.is_signed_in() {
             return;
         }
+        self.lets_go_of_press(now, acts);
         // The page is not that of another home any more, whose person went on.
         if let Some(page) = self.switcher_page() {
             self.adds_no_more(page, now, acts);
@@ -589,7 +590,7 @@ impl Homes {
         let (note, lasts) = match door {
             Door::Admitted(client) => {
                 (self.homes[at].note, self.homes[at].unanswered) = (None, None);
-                self.is_answered(at);
+                self.waits_for_nothing(at);
                 let client = self.key().map(|key| Client { id: client, key });
                 let adding = self.adding.take_if(|it| it.is_of(home));
                 let twin = self.twin_of(home);
@@ -629,11 +630,13 @@ impl Homes {
                     adding.told = Some(note);
                 }
                 self.keeps_home(home, |it| it.client = None, acts);
+                // The line may have been lost since they pressed.
+                self.asks_what_they_sign(home, now, acts);
                 return self.show_rows(now, acts);
             }
             Door::NotConfirmed(message) => {
                 let says = said(&message);
-                self.is_answered(at);
+                self.waits_for_nothing(at);
                 return self.passkey_came_to(home, Some(Passkey::Refused { says }), now, acts);
             }
             Door::Unreached => (Note::Unreached {}, false),
@@ -658,6 +661,9 @@ impl Homes {
                 (Note::Refused { says, code }, true)
             }
         };
+        if lasts {
+            self.waits_for_nothing(at);
+        }
         let enrolled = &mut self.homes[at];
         // What keeps the two apart until somebody does something about it is
         // told once where its person is at that home.
@@ -771,17 +777,22 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let Some(at) = self.at(home) else {
-            return;
-        };
+        if self.at(home).is_some() {
+            self.passkey_is(home, came.as_ref());
+            self.show_rows(now, acts);
+        }
+    }
+
+    /// The same, where the list is shown anew for something else.
+    pub(super) fn passkey_is(&mut self, home: &Home, came: Option<&Passkey>) {
+        let note = self.at(home).and_then(|at| self.homes[at].note.as_mut());
         let adding = self.adding.as_mut().filter(|it| it.is_of(home));
         let told = adding.and_then(|it| it.told.as_mut());
-        for note in self.homes[at].note.iter_mut().chain(told) {
+        for note in note.into_iter().chain(told) {
             if let Note::Waits { passkey, .. } = note {
-                passkey.clone_from(&came);
+                *passkey = came.cloned();
             }
         }
-        self.show_rows(now, acts);
     }
 
     /// The homes that are the person's: not one that is gone to for the first

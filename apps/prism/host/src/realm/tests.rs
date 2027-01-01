@@ -2644,7 +2644,13 @@ fn a_sign_in_that_no_browser_opened_for_says_so() {
     app.submits(&start);
     assert_eq!(app.shown["page"]["step"], "waiting");
     let now = app.now();
-    let acts = app.homes.not_opened(now);
+    let opened = app.pages.pop().expect("a page is opened");
+    // Another page than this one is nothing to it.
+    let acts = app
+        .homes
+        .not_opened("https://account.example/account/sign", now);
+    assert!(acts.is_empty());
+    let acts = app.homes.not_opened(&opened, now);
     app.done(acts);
     let page = &app.shown["page"];
     assert_eq!(
@@ -2654,7 +2660,7 @@ fn a_sign_in_that_no_browser_opened_for_says_so() {
     assert_eq!(page["account"]["name"], "alice");
     assert_eq!(app.homes.sign_in.attempt(), None);
     // Said once more, where nothing waits, it changes nothing.
-    let acts = app.homes.not_opened(now);
+    let acts = app.homes.not_opened(&opened, now);
     assert!(acts.is_empty());
     // The account's log is read as after any attempt that ended, and then
     // another begins.
@@ -2670,7 +2676,10 @@ fn a_sign_in_that_no_browser_opened_for_says_so() {
     app.submits(&start);
     assert_eq!(app.shown["page"]["step"], "waiting");
     let now = app.now();
-    let acts = app.homes.not_returned(now);
+    let acts = app.homes.not_returned(&opened, now);
+    assert!(acts.is_empty(), "the one before");
+    let opened = app.pages.pop().expect("a page is opened");
+    let acts = app.homes.not_returned(&opened, now);
     app.done(acts);
     assert_eq!(app.shown["page"]["step"], "start");
 }

@@ -5,24 +5,31 @@
 //! theirs: on their account's page, or in the system's own window where that
 //! gives this app the passkeys of that page (`passkeys`).
 //!
-//! **Nothing is opened but by a press, and by the last one alone.** A home says
-//! what its person is to sign only once they pressed for it, and may take its
-//! time. So one home is waited for at a time (`Pressed`), by either way, for as
-//! long as its person is at the page that they pressed on, and for half a minute
-//! at most. What another home says meanwhile, or this one later, is let fall.
+//! **A home waits for one thing at a time (`Waits`), and its page says for which.**
+//! Each ends by what it waits for, as its time is over, and as its home is left,
+//! begun with anew, lets the device in by itself or shuts its door for good.
+//! Beside that:
 //!
-//! **The page that the system asks over says which home it is,** that it lets in
-//! this device, and its code (`LetsIn`, `asking.rs`).
+//! | It waits for | for | what ends it too |
+//! |---|---|---|
+//! | `Pressed`: what the home has them sign | half a minute | whatever else they do at that page, a link that comes, the page's own end |
+//! | `Asked`: the system's window | the request's time | that is closed, or the page that it stands over goes (`asking.rs`) |
+//! | `Opened`: the account's page | the request's time | no browser opened, or its window was closed |
+//! | `Signed`: what the home says to it | the request's time | |
+//!
+//! **Nothing is opened but by a press, and by the last one alone.** A home may
+//! take its time to say what its person is to sign. So one home is `Pressed` for
+//! at a time, and what any other says to sign is let fall. A press on a home that
+//! waits already asks it nothing anew, since that would end what it asked before:
+//! the same request is taken to where they pressed for.
 //!
 //! **What comes back is held to what was asked before anybody hears of it.** The
 //! page lets its person pick any passkey, and a link may come from anywhere. So
 //! the host keeps the request itself: it brings a home nothing but what was
 //! signed for that one's own request, by this app's account. Whether a passkey
-//! did sign it is the home's to find.
-//!
-//! **A request is waited for once:** until it came back or was called off, or its
-//! time is over. A page that is still open may hand the same over again, which is
-//! passed over. Anything else is told of as a sign-in that nobody asked for is.
+//! did sign it is the home's to find. A page that is still open may hand over what
+//! came before, or was called off, which is passed over. Anything else is told of
+//! as a sign-in that nobody asked for is.
 
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment};
@@ -46,32 +53,64 @@ const MAX_CONFIRMED: usize = 16;
 /// on.
 pub(super) const PRESS_MS: Millis = 30_000;
 
-/// The last press by which a person lets this device in at `home`, until that one
-/// said what they sign.
-pub(super) struct Pressed {
-    home: Home,
-    /// Whether they asked for the browser, and not for whichever way is first.
-    in_browser: bool,
-    until: Steady,
-}
-
-/// A request that its person is to sign.
+/// What a home waits for, until its person let this device in there.
 pub(super) struct Confirming {
-    request: Request,
+    waits: Waits,
     /// By this device's own clock, whatever the home's says.
     until: Steady,
-    stage: Stage,
 }
 
-/// How far a request has come.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Stage {
-    /// The system asks for a passkey, in its own window.
-    Asked,
-    /// The account's page is open for it.
-    Opened,
+#[derive(Clone)]
+enum Waits {
+    /// Its person pressed, and it is to say what they sign.
+    Pressed { in_browser: bool },
+    /// The system asks for their passkey, in its own window.
+    Asked(Request),
+    /// The account's page is open for it, `instead` of what the system asks.
+    Opened { request: Request, instead: bool },
     /// It is signed, and on its way to the home, which has not answered yet.
-    Signed,
+    Signed(Request),
+}
+
+impl Waits {
+    fn request(&self) -> Option<&Request> {
+        match self {
+            Self::Pressed { .. } => None,
+            Self::Asked(request) | Self::Opened { request, .. } | Self::Signed(request) => {
+                Some(request)
+            }
+        }
+    }
+
+    /// What its page says of that. Over the system's window that is a page of its
+    /// own (`LetsIn`).
+    fn says(&self) -> Option<Passkey> {
+        match self {
+            Self::Pressed { .. } => Some(Passkey::Pressed {}),
+            Self::Asked(_) => None,
+            Self::Opened { instead, .. } => Some(Passkey::Opened { instead: *instead }),
+            Self::Signed(_) => Some(Passkey::Signed {}),
+        }
+    }
+}
+
+impl Confirming {
+    /// The request that the account's page is open for.
+    fn opened(&self) -> Option<&Request> {
+        match &self.waits {
+            Waits::Opened { request, .. } => Some(request),
+            Waits::Pressed { .. } | Waits::Asked(_) | Waits::Signed(_) => None,
+        }
+    }
+
+    fn is_pressed(&self) -> bool {
+        matches!(self.waits, Waits::Pressed { .. })
+    }
+}
+
+/// The account's page for `request`, where the account's pages are at `pages`.
+fn page_of(pages: &str, request: &Request) -> String {
+    format!("{pages}{SIGN_PATH}#{}", fragment(&request.to_json()))
 }
 
 impl Enrolled {
@@ -83,15 +122,94 @@ impl Enrolled {
             return self.routes.shown().clone();
         }
         // A page that is open already goes by what it was opened with.
-        let asked = self.confirms.as_ref().map(|it| it.request.audience.clone());
-        asked.unwrap_or_else(|| self.routes.by().home())
+        let asked = self.confirms.as_ref().and_then(|it| it.waits.request());
+        asked.map_or_else(|| self.routes.by().home(), |it| it.audience.clone())
     }
 }
 
 impl Homes {
+    // ----- What a home waits for, and the end of that.
+
+    fn what_waits_at(&self, home: &Home) -> Option<(Waits, Steady)> {
+        let confirms = self.homes[self.at(home)?].confirms.as_ref()?;
+        Some((confirms.waits.clone(), confirms.until))
+    }
+
+    /// `home` waits for `waits` from here on, and its page says so.
+    fn waits_for(
+        &mut self,
+        home: &Home,
+        waits: Waits,
+        until: Steady,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        if let Some(at) = self.at(home) {
+            let says = waits.says();
+            self.homes[at].confirms = Some(Confirming { waits, until });
+            self.passkey_came_to(home, says, now, acts);
+        }
+    }
+
+    /// Takes what `is_it` from the home that waits for it. What its person signs
+    /// for that all the same is known here, for a while.
+    fn takes(&mut self, is_it: impl Fn(&Home, &Confirming) -> bool) -> Option<Home> {
+        let mut homes = self.homes.iter_mut();
+        let (home, taken) = homes.find_map(|it| {
+            let taken = it.confirms.take_if(|confirms| is_it(&it.home, confirms))?;
+            Some((it.home.clone(), taken))
+        })?;
+        if let Some(request) = taken.waits.request() {
+            if self.confirmed.len() >= MAX_CONFIRMED {
+                self.confirmed.pop_front();
+            }
+            self.confirmed.push_back(request.clone());
+        }
+        Some(home)
+    }
+
+    /// The same, and its page says what it `came` to. Answers whether any was.
+    fn ends_waiting(
+        &mut self,
+        is_it: impl Fn(&Home, &Confirming) -> bool,
+        came: Option<Passkey>,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) -> bool {
+        let home = self.takes(is_it);
+        if let Some(home) = &home {
+            self.passkey_came_to(home, came, now, acts);
+        }
+        home.is_some()
+    }
+
+    /// The home at `at` waits for nothing more: it let the device in or did not
+    /// take what was signed, its door is shut for good, or it is left or begun with
+    /// anew. Whoever asks for that says what there is to say.
+    pub(super) fn waits_for_nothing(&mut self, at: usize) {
+        let home = self.homes[at].home.clone();
+        drop(self.takes(|it, _| *it == home));
+        self.passkey_is(&home, None);
+    }
+
+    /// When the next of them is over.
+    pub(super) fn confirming_is_due(&self) -> Option<Steady> {
+        let confirms = self.homes.iter().filter_map(|it| it.confirms.as_ref());
+        confirms.map(|it| it.until).min()
+    }
+
+    /// The ones whose time is over are waited for no more. It is looked at before
+    /// anything that came for one, too: that may be here before the clock was
+    /// looked at, as after a sleep.
+    pub(super) fn confirming_is_over(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let is_over = |_: &Home, it: &Confirming| now.steady >= it.until;
+        while self.ends_waiting(is_over, Some(Passkey::Over {}), now, acts) {}
+    }
+
+    // ----- The press.
+
     /// The person presses to let this device in at `home`, `in_browser` or by
-    /// whichever way comes first here. What the system asks for it goes on in the
-    /// browser as it is, and else the home is asked for a request.
+    /// whichever way comes first here.
     pub(super) fn presses_confirm(
         &mut self,
         home: &Home,
@@ -99,42 +217,57 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let Some(at) = self.at(home) else {
-            return;
-        };
-        let confirms = &mut self.homes[at].confirms;
-        if let Some(asked) = confirms.take_if(|it| in_browser && it.stage == Stage::Asked) {
-            return self.opens_page(home, asked, false, now, acts);
+        self.confirming_is_over(now, acts);
+        self.ends_waiting(
+            |it, confirms| it != home && confirms.is_pressed(),
+            None,
+            now,
+            acts,
+        );
+        match self.what_waits_at(home) {
+            Some((Waits::Asked(request) | Waits::Opened { request, .. }, until)) => {
+                self.has_them_sign(home, request, in_browser, until, now, acts);
+            }
+            // They have done their part.
+            Some((Waits::Signed(_), _)) => self.show_rows(now, acts),
+            Some((Waits::Pressed { .. }, _)) | None => {
+                let until = now.steady + PRESS_MS;
+                self.waits_for(home, Waits::Pressed { in_browser }, until, now, acts);
+                self.asks_what_they_sign(home, now, acts);
+            }
         }
-        self.pressed = Some(Pressed {
-            home: home.clone(),
-            in_browser,
-            until: now.steady + PRESS_MS,
-        });
-        acts.extend(self.at_the_door(home, now, |channel, device| {
-            channel.asks_to_confirm(device, now.steady)
-        }));
-        self.show_rows(now, acts);
     }
 
-    /// Their last press is over, whether its home said anything or not. Answers
-    /// which that was.
-    pub(super) fn waits_for_no_request(&mut self) -> Option<Home> {
-        self.pressed.take().map(|it| it.home)
+    /// Asks `home` what its person is to sign, where they pressed for that and it
+    /// is not asked on this channel yet.
+    pub(super) fn asks_what_they_sign(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
+        if let Some((Waits::Pressed { .. }, _)) = self.what_waits_at(home) {
+            acts.extend(self.at_the_door(home, now, |channel, device| {
+                channel.asks_to_confirm(device, now.steady)
+            }));
+        }
+    }
+
+    /// Their last press is over: they did something else, or a link came.
+    pub(super) fn lets_go_of_press(&mut self, now: Now, acts: &mut Vec<Act>) {
+        self.ends_waiting(|_, it| it.is_pressed(), None, now, acts);
     }
 
     /// It is over with the page that they pressed on. It is looked at as anything
     /// is shown or taken away.
-    pub(super) fn waits_while_they_do(&mut self) {
-        let is_list = |page: &Page| matches!(page, Page::Homes { .. });
-        if !self.surface.shows(is_list) {
-            self.waits_for_no_request();
+    pub(super) fn presses_while_they_look(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if !self
+            .surface
+            .shows(|page| matches!(page, Page::Homes { .. }))
+        {
+            self.lets_go_of_press(now, acts);
         }
     }
 
-    /// `home` said what its person is to sign to let this device in: the system
-    /// asks for it, or the account's page is opened with it. Neither is for one
-    /// that is over, or that the account's page would not take.
+    // ----- What they sign.
+
+    /// `home` said what its person is to sign to let this device in. Nobody is
+    /// asked for what is over, or what the account's page would not take.
     pub(super) fn is_to_confirm(
         &mut self,
         home: &Home,
@@ -142,80 +275,83 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let (Some(at), Some(pressed)) =
-            (self.at(home), self.pressed.take_if(|it| it.home == *home))
-        else {
+        self.confirming_is_over(now, acts);
+        let Some((Waits::Pressed { in_browser }, _)) = self.what_waits_at(home) else {
             return;
         };
         if !is_in_time(request.expires_at, now.wall) {
-            return self.passkey_came_to(home, Some(Passkey::Over {}), now, acts);
+            self.ends_waiting(|it, _| it == home, Some(Passkey::Clock {}), now, acts);
+            return;
         }
-        let challenge = request.digest();
-        let confirming = Confirming {
-            request,
-            until: now.steady + LIFETIME_MS,
-            stage: Stage::Asked,
-        };
-        if pressed.in_browser || !self.sign_in.has_passkeys() {
-            return self.opens_page(home, confirming, false, now, acts);
-        }
-        self.homes[at].confirms = Some(confirming);
-        // What it is for stands there before it is asked.
-        self.passkey_came_to(home, None, now, acts);
-        let ask = Ask {
-            site: self.sign_in.directory().home().host().to_owned(),
-            challenge,
-            by: None,
-        };
-        self.has_asked(ask, acts);
+        let until = now.steady + LIFETIME_MS;
+        self.has_them_sign(home, request, in_browser, until, now, acts);
     }
 
-    /// Opens the account's page for what `home` has its person sign, `instead` of
-    /// what the system had no passkey for.
-    fn opens_page(
+    /// The system asks for their passkey over `request`, or the account's page is
+    /// opened with it.
+    fn has_them_sign(
         &mut self,
         home: &Home,
-        confirming: Confirming,
-        instead: bool,
+        request: Request,
+        in_browser: bool,
+        until: Steady,
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let Some(at) = self.at(home) else {
-            return;
+        if in_browser || !self.sign_in.has_passkeys() {
+            return self.opens_page(home, request, false, until, now, acts);
+        }
+        let ask = Ask {
+            site: self.sign_in.directory().home().host().to_owned(),
+            challenge: request.digest(),
+            by: None,
         };
+        // What it is for stands there before it is asked.
+        self.waits_for(home, Waits::Asked(request), until, now, acts);
+        self.has_asked(ask, acts);
+    }
+
+    /// Opens the account's page with `request`, `instead` of what the system had no
+    /// passkey for.
+    fn opens_page(
+        &mut self,
+        home: &Home,
+        request: Request,
+        instead: bool,
+        until: Steady,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
         if self.asks.is_some() {
             self.has_unasked(acts);
         }
-        let pages = self.sign_in.directory().home();
-        let carried = fragment(&confirming.request.to_json());
-        let address = format!("{}{SIGN_PATH}#{carried}", pages.as_str());
+        let address = page_of(self.sign_in.directory().home().as_str(), &request);
         acts.push(Act::Open(Text(address)));
-        self.homes[at].confirms = Some(Confirming {
-            stage: Stage::Opened,
-            ..confirming
-        });
-        self.passkey_came_to(home, Some(Passkey::Opened { instead }), now, acts);
+        self.waits_for(home, Waits::Opened { request, instead }, until, now, acts);
     }
 
     /// The home that the system asks a passkey for, and what is asked.
-    fn asked(&self) -> Option<(&Home, &Request)> {
-        self.homes.iter().find_map(|it| {
-            let confirms = it.confirms.as_ref().filter(|it| it.stage == Stage::Asked)?;
-            Some((&it.home, &confirms.request))
+    fn asked(&self) -> Option<(&Enrolled, &Request)> {
+        self.homes.iter().find_map(|it| match &it.confirms {
+            Some(Confirming {
+                waits: Waits::Asked(request),
+                ..
+            }) => Some((it, request)),
+            _ => None,
         })
+    }
+
+    pub(super) fn asks_for(&self) -> Option<Home> {
+        self.asked().map(|(it, _)| it.home.clone())
     }
 
     /// What the page says of that, over the system's window.
     pub(super) fn lets_in(&self) -> Option<Box<LetsIn>> {
-        let (home, request) = self.asked()?;
-        let enrolled = &self.homes[self.at(home)?];
-        // One that let this device in by itself meanwhile, or shut its door for
-        // good, waits for nobody.
-        matches!(enrolled.note, Some(Note::Waits { .. })).then_some(())?;
+        let (enrolled, request) = self.asked()?;
         // As it is signed, whatever way leads there.
         let origin = &request.audience;
         Some(Box::new(LetsIn {
-            home: home.as_str().to_owned(),
+            home: enrolled.home.as_str().to_owned(),
             name: enrolled.name.clone(),
             origin: origin.as_str().to_owned(),
             by_link: is_private_host(origin.host()),
@@ -224,10 +360,7 @@ impl Homes {
         }))
     }
 
-    /// The home that the system asks for, where it is for one.
-    pub(super) fn asks_for(&self) -> Option<Home> {
-        self.asked().map(|(home, _)| home.clone())
-    }
+    // ----- What came of it.
 
     /// What came of the system's asking for `home`.
     pub(super) fn given_for(
@@ -237,24 +370,22 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let confirms = self.at(home).map(|at| &mut self.homes[at].confirms);
-        let Some(asked) = confirms.and_then(Option::take) else {
+        self.confirming_is_over(now, acts);
+        let Some((Waits::Asked(request), until)) = self.what_waits_at(home) else {
             return;
         };
-        match came {
-            Ok(given) => match given.answers(asked.request.challenge) {
-                Some(answer) => {
-                    if let Some(at) = self.at(home) {
-                        self.homes[at].confirms = Some(asked);
-                    }
-                    self.confirmed(answer, now, acts);
-                }
+        let came = match came {
+            Ok(given) => match given.answers(request.challenge) {
+                Some(answer) => return self.confirmed(answer, now, acts),
                 // It names no account of CYFR's.
-                None => self.passkey_came_to(home, Some(Passkey::OtherAccount {}), now, acts),
+                None => Some(Passkey::OtherAccount {}),
             },
-            Err(Ungiven::Closed) => self.passkey_came_to(home, None, now, acts),
-            Err(Ungiven::Nothing) => self.opens_page(home, asked, true, now, acts),
-        }
+            Err(Ungiven::Closed) => None,
+            Err(Ungiven::Nothing) => {
+                return self.opens_page(home, request, true, until, now, acts);
+            }
+        };
+        self.ends_waiting(|it, _| it == home, came, now, acts);
     }
 
     /// The person lets go of what the system asks for a home, and says whether it
@@ -268,67 +399,45 @@ impl Homes {
         home.is_some()
     }
 
-    /// The home whose request this is, which is waited for no more.
-    fn takes(&mut self, is_it: impl Fn(&Confirming) -> bool) -> Option<Home> {
-        self.takes_of(|_, it| is_it(it))
-    }
-
-    fn takes_of(&mut self, is_it: impl Fn(&Home, &Confirming) -> bool) -> Option<Home> {
-        let mut homes = self.homes.iter_mut();
-        let (home, taken) = homes.find_map(|it| {
-            let taken = it.confirms.take_if(|confirms| is_it(&it.home, confirms))?;
-            Some((it.home.clone(), taken))
-        })?;
-        if self.confirmed.len() >= MAX_CONFIRMED {
-            self.confirmed.pop_front();
-        }
-        self.confirmed.push_back(taken.request);
-        Some(home)
-    }
-
     /// Whether the account's page that `back` comes from is open for a home here.
-    pub(super) fn awaits_confirmed(&self, back: &Return) -> bool {
+    pub(super) fn awaits_confirmed(&self, back: &Return, now: Steady) -> bool {
         let confirms = self.homes.iter().filter_map(|it| it.confirms.as_ref());
-        let mut open = confirms.filter(|it| it.stage == Stage::Opened);
-        open.any(|it| match back {
-            Return::LetIn(answer) => answer.is_to(&it.request),
-            Return::None { attempt } => attempt.is(&it.request.challenge),
-            Return::Done { .. } | Return::Grant { .. } => false,
-        })
+        let in_time = confirms.filter(|it| now < it.until);
+        in_time
+            .filter_map(Confirming::opened)
+            .any(|request| match back {
+                Return::LetIn(answer) => answer.is_to(request),
+                Return::None { attempt } => attempt.is(&request.challenge),
+                Return::Done { .. } | Return::Grant { .. } => false,
+            })
     }
 
     /// What a passkey signed to let this device in is here, by either way, and is
-    /// brought to the home whose request it is. Its person has done their part
-    /// then, and is told so until that home has answered.
+    /// brought to the home whose request it is.
     pub(super) fn confirmed(&mut self, answer: PasskeyAnswer, now: Now, acts: &mut Vec<Act>) {
-        let found = self.homes.iter_mut().find_map(|it| {
-            let confirms = it.confirms.as_mut();
-            let confirms = confirms.filter(|it| answer.is_to(&it.request))?;
-            confirms.stage = Stage::Signed;
-            Some(it.home.clone())
+        self.confirming_is_over(now, acts);
+        let found = self.homes.iter().find_map(|it| {
+            let confirms = it.confirms.as_ref()?;
+            let request = confirms.waits.request();
+            let request = request.filter(|it| answer.is_to(it))?.clone();
+            Some((it.home.clone(), request, confirms.until))
         });
-        let Some(home) = found else {
-            let is_known = self.confirmed.iter().any(|it| answer.is_to(it));
-            if !is_known {
+        let Some((home, request, until)) = found else {
+            if !self.confirmed.iter().any(|it| answer.is_to(it)) {
                 self.says_unasked(now, acts);
             }
             return;
         };
         let account = self.sign_in.account().map(|it| it.identifier);
         if account != Some(answer.identifier) {
-            drop(self.takes(|it| answer.is_to(&it.request)));
-            return self.passkey_came_to(&home, Some(Passkey::OtherAccount {}), now, acts);
+            let other = Some(Passkey::OtherAccount {});
+            self.ends_waiting(|it, _| *it == home, other, now, acts);
+            return;
         }
-        self.passkey_came_to(&home, Some(Passkey::Signed {}), now, acts);
+        self.waits_for(&home, Waits::Signed(request), until, now, acts);
         acts.extend(self.at_the_door(&home, now, |channel, device| {
             channel.confirmed(answer, device, now.steady)
         }));
-    }
-
-    /// The home at `at` answered what was signed for it.
-    pub(super) fn is_answered(&mut self, at: usize) {
-        let home = self.homes[at].home.clone();
-        drop(self.takes_of(|it, confirms| *it == home && confirms.stage == Stage::Signed));
     }
 
     /// Whether the page of a request here hands nothing over, which it does once
@@ -339,42 +448,25 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) -> bool {
+        self.confirming_is_over(now, acts);
         let is_its =
-            |it: &Confirming| it.stage == Stage::Opened && attempt.is(&it.request.challenge);
-        let home = self.takes(is_its);
-        if let Some(home) = &home {
-            self.passkey_came_to(home, Some(Passkey::Over {}), now, acts);
-        }
-        home.is_some()
+            |_: &Home, it: &Confirming| it.opened().is_some_and(|it| attempt.is(&it.challenge));
+        self.ends_waiting(is_its, Some(Passkey::Over {}), now, acts)
     }
 
-    /// Nobody is at the browser for any of them any more, for this.
-    pub(super) fn confirms_no_more(&mut self, why: Option<Passkey>, now: Now, acts: &mut Vec<Act>) {
-        while let Some(home) = self.takes(|it| it.stage == Stage::Opened) {
-            self.passkey_came_to(&home, why.clone(), now, acts);
-        }
-    }
-
-    /// When the next of them is over.
-    pub(super) fn confirming_is_due(&self) -> Option<Steady> {
-        let homes = self.homes.iter();
-        let asked = homes.filter_map(|it| Some(it.confirms.as_ref()?.until));
-        asked.chain(self.pressed.as_ref().map(|it| it.until)).min()
-    }
-
-    /// The ones whose time is over are waited for no more, whether their person
-    /// closed the page or left it open.
-    pub(super) fn confirming_is_over(&mut self, now: Now, acts: &mut Vec<Act>) {
-        if self
-            .pressed
-            .as_ref()
-            .is_some_and(|it| now.steady >= it.until)
-            && let Some(home) = self.waits_for_no_request()
-        {
-            self.passkey_came_to(&home, Some(Passkey::Over {}), now, acts);
-        }
-        while let Some(home) = self.takes(|it| now.steady >= it.until) {
-            self.passkey_came_to(&home, Some(Passkey::Over {}), now, acts);
-        }
+    /// Nobody is at the account's page at `address` any more, which is told of the
+    /// home that it was opened for.
+    pub(super) fn page_is_gone(
+        &mut self,
+        address: &str,
+        came: Option<Passkey>,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        let pages = self.sign_in.directory().home().as_str().to_owned();
+        let is_its = |_: &Home, it: &Confirming| {
+            it.opened().is_some_and(|it| page_of(&pages, it) == address)
+        };
+        self.ends_waiting(is_its, came, now, acts);
     }
 }

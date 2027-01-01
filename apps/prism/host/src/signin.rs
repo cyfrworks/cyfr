@@ -456,8 +456,9 @@ impl Signs {
 /// Where the person signs for an attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum By {
-    /// On the account pages, which are open.
-    Pages,
+    /// On the account pages, which are open where that was done since the app
+    /// started.
+    Pages(Option<Text>),
     /// In the system's own window.
     Passkey(Here, Signs),
 }
@@ -623,7 +624,7 @@ impl SignIn {
         let Some(pending) = kept else {
             return Vec::new();
         };
-        self.phase = Phase::Waiting(pending, By::Pages);
+        self.phase = Phase::Waiting(pending, By::Pages(None));
         if let Some(back) = link.and_then(Return::parse) {
             let acts = self.returned(&back, now);
             if !acts.is_empty() {
@@ -755,7 +756,7 @@ impl SignIn {
                 self.asks(pending, here, Signs::Use, touch)
             }
             None => {
-                self.phase = Phase::Waiting(pending, By::Pages);
+                self.phase = Phase::Waiting(pending, By::Pages(Some(pages.clone())));
                 let shown = Act::Show(Step::Waiting { instead: false });
                 vec![shown, Act::Open(pages)]
             }
@@ -783,13 +784,15 @@ impl SignIn {
         let Phase::Waiting(_, by) = &mut self.phase else {
             return Vec::new();
         };
-        let By::Passkey(here, _) = std::mem::replace(by, By::Pages) else {
+        let By::Passkey(Here { pages, .. }, _) = by else {
             return Vec::new();
         };
+        let pages = pages.clone();
+        *by = By::Pages(Some(pages.clone()));
         vec![
             Act::Unask,
             Act::Show(Step::Waiting { instead }),
-            Act::Open(here.pages),
+            Act::Open(pages),
         ]
     }
 
@@ -999,15 +1002,27 @@ impl SignIn {
         vec![Act::Forget]
     }
 
-    /// The system says that it opened no browser: an attempt that waits for
-    /// one is over, and its person is told why.
-    pub fn unopened(&mut self, now: Wall) -> Vec<Act> {
-        match self.phase {
-            Phase::Waiting(_, By::Pages) => self.ends(Step::Failed(Failure::NoBrowser), now),
-            Phase::Idle | Phase::Waiting(..) | Phase::Checking { .. } | Phase::Reading { .. } => {
-                Vec::new()
-            }
+    /// Whether its person is at the page that was opened at `address`.
+    fn is_at(&self, address: &str) -> bool {
+        matches!(&self.phase, Phase::Waiting(_, By::Pages(Some(at))) if at.0 == address)
+    }
+
+    /// The system says that it opened no browser at `address`: an attempt that
+    /// waits for that is over, and its person is told why.
+    pub fn unopened(&mut self, address: &str, now: Wall) -> Vec<Act> {
+        if !self.is_at(address) {
+            return Vec::new();
         }
+        self.ends(Step::Failed(Failure::NoBrowser), now)
+    }
+
+    /// The page at `address` was put away, and nothing came of it: an attempt
+    /// that waits for that is over.
+    pub fn unreturned(&mut self, address: &str, now: Wall) -> Vec<Act> {
+        if !self.is_at(address) {
+            return Vec::new();
+        }
+        self.ends(Step::Start, now)
     }
 
     /// The person cancels.

@@ -1508,7 +1508,12 @@ fn a_passkey_that_the_account_does_not_list_signs_nobody_in() {
 fn each_question_has_its_own_answer() {
     let mut device = Device::new().with_passkeys();
     let (_, first) = device.asks(Touch::First, 0);
-    assert!(device.sign_in.unopened(1).is_empty());
+    assert!(
+        device
+            .sign_in
+            .unopened("https://account.example", 1)
+            .is_empty()
+    );
     let came = gives(&device.log, &first);
     device.sign_in.given(&first.challenge, came.clone(), 1);
     let acts = device.read(2);

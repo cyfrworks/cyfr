@@ -174,6 +174,8 @@ async function run(keep, pictures) {
     "homes-waiting": of("one whose home has the device wait for its person: it is theirs by now"),
     "homes-confirming": of("one whose person is at their account's page for that"),
     "homes-not-confirmed": of("one that did not take what they signed"),
+    "homes-pressed": of("the list, where a home is to say what its person signs"),
+    "homes-pressed-waiting": of("one that is to say what its person signs, as they pressed for it"),
     "homes-waiting-here": of("the same where the system asks for the passkey itself"),
     "homes-confirming-instead": of("one whose person is at their account's page, as the system had no passkey to give"),
     "homes-asks": asking,

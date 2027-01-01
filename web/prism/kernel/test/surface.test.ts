@@ -696,6 +696,23 @@ test("over the system's own window the page says which CYFR lets in which comput
     assert.equal(document.activeElement, form(), why);
   }
   await does(asks, [["Use your browser instead", { confirm: { home, in_browser: true } }], ["Cancel", { stop: {} }]]);
+  // In the list, letting go of a press is a key of its own, which no press on the row comes to.
+  const list = of("the list, where a home is to say what its person signs");
+  shows({ t: "page", page: list }, null);
+  const [cyfr] = form().all.filter((made) => made.getAttribute("class") === "cyfr") as [FakeElement];
+  assert.match(cyfr.textContent, /Waiting for its answer\.Code 7f3a 09c4 e1b2 55d8/);
+  assert.ok(!cyfr.all.some((made) => made.tagName === "button" && made.getAttribute("class") === "opens"));
+  await does(list, [["Cancel", { stop: {} }]]);
+  // What the system asks for is said at once, over whatever its person was at: a menu that stands open, or a name that they type.
+  for (const label of [undefined, "Rename"]) {
+    shows({ t: "page", page: list }, null);
+    wait(GUARD_MS);
+    const [menu] = form().all.filter((made) => made.getAttribute("class") === "manage") as [FakeElement];
+    menu.setAttribute("open", "");
+    if (label) button(label).click();
+    shows({ t: "page", page: { ...list, confirms: asks.confirms } as HostPage }, null);
+    assert.match(form().textContent, /^Let this computer in\?/, label);
+  }
   // It stands over the system's window whatever else there is to say: also of a keyring that is locked meanwhile.
   const [row] = asks.homes as [Extract<HostPage, { page: "homes" }>["homes"][number]];
   const { adding: _, ...listed } = asks;
@@ -787,9 +804,11 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   // What came of it is said in its place, and the key asks for it again.
   for (const [why, says] of [
     ["one whose person is at their account's page for that", /55d8Confirm in your browser\. It opens here by itself\.Open the page againCancel/],
-    // Whoever signed is asked for nothing more: there is only the way out.
+    // Whoever pressed, and whoever signed, is asked for nothing more: there is only the way out.
+    ["one that is to say what its person signs, as they pressed for it", /55d8Waiting for its answer\.CancelClose/],
     ["one whose person signed it, and which has not answered yet", /55d8Confirmed with your passkey\. Waiting for its answer\.CancelClose/],
     ["one that no browser was opened for", /55d8No browser opened\. Set a default browser, then try again\.Confirm with your passkeyCancel/],
+    ["one whose clock is too far from this device's", /55d8This computer’s clock may be wrong\. Set it, then try again\.Confirm with your passkeyCancel/],
     ["one whose person took too long", /55d8That took too long\. Try again\.Confirm with your passkeyCancel/],
     ["one whose person used a passkey of another account", /55d8That passkey is for another account\. Use one of the account you’re signed in to here\.Confirm with your passkeyCancel/],
     ["one that did not take what they signed", /55d8It wasn’t confirmed\. Try again\.DetailsIt says: “That took too long, or was asked again meanwhile\. Confirm with your passkey once more\.”Confirm with your passkeyCancel/],

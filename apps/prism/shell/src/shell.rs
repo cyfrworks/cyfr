@@ -101,6 +101,14 @@ impl Program for Told {
     }
 }
 
+/// What the system has open for its person, in a window of its own.
+struct Session {
+    /// It is closed as this is ended.
+    opened: JoinHandle<()>,
+    /// The page that it shows, where it is one.
+    address: Option<String>,
+}
+
 pub struct Shell {
     app: AppHandle,
     presence: Arc<dyn Presence>,
@@ -109,9 +117,7 @@ pub struct Shell {
     prompts: Mutex<BTreeMap<u64, JoinHandle<()>>>,
     sessions: Option<Arc<dyn Sessions>>,
     passkeys: Option<Arc<dyn Passkeys>>,
-    /// What a sign-in has open in a window of the system's own: a page, or its
-    /// question for a passkey.
-    session: Mutex<Option<JoinHandle<()>>>,
+    session: Mutex<Option<Session>>,
     network: Network,
     store: Store,
     updates: Updates,
@@ -227,23 +233,36 @@ impl Shell {
         let Some(sessions) = self.sessions.clone() else {
             return false;
         };
-        let (app, address) = (self.app.clone(), address.to_owned());
+        let (app, at) = (self.app.clone(), address.to_owned());
         let opened = tauri::async_runtime::spawn(async move {
             let shell = app.state::<Self>();
-            match sessions.open(&address).await {
+            match sessions.open(&at).await {
                 Some(link) => shell.returned(&link, true),
-                None => shell.with(Homes::not_returned),
+                None => shell.with(|homes, now| homes.not_returned(&at, now)),
             }
         });
-        self.holds(Some(opened));
+        self.holds(Some(Session {
+            opened,
+            address: Some(address.to_owned()),
+        }));
         true
     }
 
-    /// What a sign-in has open is this from now on, and what it had before is
-    /// taken away.
-    fn holds(&self, opened: Option<JoinHandle<()>>) {
-        if let Some(before) = std::mem::replace(&mut *held(&self.session), opened) {
-            before.abort();
+    /// What the system has open for its person is this from now on. What it had
+    /// before is taken away, and whoever waited for that page is told, unless this
+    /// is the same one.
+    fn holds(&self, session: Option<Session>) {
+        let at = session.as_ref().and_then(|it| it.address.clone());
+        let Some(before) = std::mem::replace(&mut *held(&self.session), session) else {
+            return;
+        };
+        before.opened.abort();
+        if let Some(gone) = before.address.filter(|it| Some(it) != at.as_ref()) {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn(async move {
+                let shell = app.state::<Self>();
+                shell.with(|homes, now| homes.not_returned(&gone, now));
+            });
         }
     }
 
@@ -253,11 +272,15 @@ impl Shell {
             return;
         };
         let app = self.app.clone();
-        self.holds(Some(tauri::async_runtime::spawn(async move {
+        let opened = tauri::async_runtime::spawn(async move {
             let came = passkeys.ask(&ask).await;
             app.state::<Self>()
                 .with(|homes, now| homes.given(&ask.challenge, came, now));
-        })));
+        });
+        self.holds(Some(Session {
+            opened,
+            address: None,
+        }));
     }
 
     /// `link` came back. Whoever is behind it by a press counts as being here,

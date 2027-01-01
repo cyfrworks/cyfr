@@ -34,7 +34,7 @@ use zeroize::Zeroizing;
 
 use self::account::Trial;
 use self::adding::Adding;
-use self::confirming::{Confirming, Pressed};
+use self::confirming::Confirming;
 use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -666,9 +666,6 @@ pub struct Homes {
     /// What homes had signed to let this device in, and is waited for no more: a
     /// page that is still open may hand it over once more.
     confirmed: VecDeque<Request>,
-    /// The press by which its person lets this device in at a home, until that
-    /// one said what they sign.
-    pressed: Option<Pressed>,
     /// Whether its person asked for the page that adds one, and not the list.
     adds: bool,
     /// Whoever asked for the menu at the name of the home, while that is open.
@@ -782,7 +779,6 @@ impl Homes {
             adding: None,
             offered: None,
             confirmed: VecDeque::new(),
-            pressed: None,
             adds: false,
             offering: None,
             step: Step::Start,
@@ -2179,7 +2175,7 @@ impl Homes {
                 }
             }
         }
-        self.waits_while_they_do();
+        self.presses_while_they_look(now, acts);
         self.asks_while_it_is_said(now, acts);
     }
 
@@ -2201,6 +2197,10 @@ impl Homes {
     }
 
     fn submitted(&mut self, number: u64, submit: Submit, now: Now, acts: &mut Vec<Act>) {
+        // Whatever else they do at that page, they go on to.
+        if matches!(&submit, Submit::Homes(act) if !matches!(act, HomesAct::Confirm { .. })) {
+            self.lets_go_of_press(now, acts);
+        }
         match submit {
             Submit::Homes(HomesAct::Show { home }) => {
                 self.close_page(number, FormEnd::Done, now, acts);
@@ -2227,7 +2227,6 @@ impl Homes {
                 self.show_rows(now, acts);
             }
             Submit::Homes(HomesAct::Stop) => {
-                self.waits_for_no_request();
                 if !self.stops_asking(now, acts) {
                     self.stops_adding(number, now, acts);
                 }

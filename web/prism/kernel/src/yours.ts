@@ -52,7 +52,7 @@ interface Said {
   says: string;
   tries?: true;
   more?: string;
-  does?: ("again" | "browser" | "confirm" | "open")[];
+  does?: ("again" | "browser" | "confirm" | "open" | "stop")[];
   /** It is only out of reach: one that let this computer in before is opened all the same, and says so itself. */
   away?: true;
   /** The home said no: its row is marked as what is not well, and no other as that. */
@@ -87,8 +87,10 @@ function noted(note: Note): [is: string, says: string | undefined, code: string 
 function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
   const { says: why, passkey } = "waits" in note ? note.waits : { says: undefined, passkey: undefined };
   if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here by itself." : "Confirm in your browser. It opens here by itself." };
+  if (passkey && "pressed" in passkey) return { says: "Waiting for its answer." };
   if (passkey && "signed" in passkey) return { says: "Confirmed with your passkey. Waiting for its answer." };
   if (passkey && "no_browser" in passkey) return { says: NO_BROWSER };
+  if (passkey && "clock" in passkey) return { says: "This computer’s clock may be wrong. Set it, then try again." };
   if (passkey && "over" in passkey) return { says: "That took too long. Try again." };
   if (passkey && "other_account" in passkey) return { says: "That passkey is for another account. Use one of the account you’re signed in to here." };
   if (passkey && "refused" in passkey) return { says: "It wasn’t confirmed. Try again.", more: own(passkey.refused.says) };
@@ -105,8 +107,8 @@ const found = (said: Said | undefined, code: string | undefined): Said | undefin
 function ofRow(note: Note, byLink?: true): Said | undefined {
   const [is, says, code] = noted(note);
   const rows: Record<string, Said> = {
-    // Whoever signed has done their part, and is asked for nothing more.
-    waits: { ...passkeyOf(note, "Waiting for you to let this computer in."), does: cameOf(note) === "signed" ? [] : ["confirm"] },
+    // Whoever pressed may let go of it, and whoever signed has done their part.
+    waits: { ...passkeyOf(note, "Waiting for you to let this computer in."), does: { pressed: ["stop" as const], signed: [] }[cameOf(note) ?? ""] ?? ["confirm"] },
     later: { says: "Can’t let you in right now.", tries: true, more: own(says) },
     unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING, away: true },
     unrelayed: { says: "Couldn’t connect.", tries: true, more: NO_RELAY, away: true },
@@ -284,10 +286,10 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const { home = "", name = "", origin = home, by_link: byLink } = going;
     // The code is of this computer's own key, and what the account's page names it by: its person compares the two before they use their passkey.
     const [, , code] = noted(going.note as Note);
-    // While the account's page is open nothing more is to be pressed here, unless it was put away, and nothing at all once it is signed.
+    // While the account's page is open nothing more is to be pressed here, unless it was put away, and nothing at all while the CYFR is to answer.
     const came = cameOf(going.note as Note);
     const browser: Act = { confirm: { home, ...(page.passkey ? { in_browser: true } : {}) } };
-    const confirm = came === "signed" ? [] : came === "opened" ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [key("Use your browser instead", browser, "quiet wide")] : [])];
+    const confirm = came === "pressed" || came === "signed" ? [] : came === "opened" ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [key("Use your browser instead", browser, "quiet wide")] : [])];
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), spin("Waiting"));
     void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), ...confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
@@ -315,10 +317,12 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
 
   const row = ({ home, name, origin, by_link: byLink, state, note, waiting, shown }: HomeRow) => {
     const said = note && ofRow(note, byLink);
-    const acts: Record<"again" | "browser" | "confirm" | "open", [label: string, act: Act]> = { again: ["Ask again", { add: { address: home } }], browser: ["Open in browser", { browse: { home } }], confirm: ["Confirm", { confirm: { home } }], open: ["Open again", { show: { home } }] };
+    const acts: Record<"again" | "browser" | "confirm" | "open" | "stop", [label: string, act: Act]> = { stop: ["Cancel", { stop: {} }], again: ["Ask again", { add: { address: home } }], browser: ["Open in browser", { browse: { home } }], confirm: ["Confirm", { confirm: { home } }], open: ["Open again", { show: { home } }] };
     const open: [label: string, act: Act] = [shown ? "Open now" : "Open", { show: { home } }];
     const opens = said?.does ? said.does.map((it) => acts[it]) : !said || (said.away && state === "lost") ? [open] : [];
-    const [press, ...others] = opens;
+    // What lets go of something is a key of its own, and never the whole row.
+    const press = said?.does?.includes("stop") ? undefined : opens[0];
+    const others = press ? opens.slice(1) : opens;
     const called = line({ required: "", maxlength: "80", value: name, "aria-label": "Name" });
     const dots = el("summary", { "aria-label": `More for ${name}` }, stroke(DOTS, "2.8"));
     if (before?.dots === home) back = dots;

@@ -360,14 +360,16 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       holds(showing, now);
       return guard.arm();
     }
-    if (page.page === "homes" && now?.form?.open && now.page !== undefined && menuOpen(now.form.dialog)) {
+    // What the system asks for is said at once, over whatever its person was at: its own window says nothing of it.
+    const isList = page.page === "homes" && !page.confirms;
+    if (isList && now?.form?.open && now.page !== undefined && menuOpen(now.form.dialog)) {
       // What is done with one CYFR stands open over the list: nothing is drawn under it, so that no press meant for it falls on another row. The page is the new one all the same, and answers by its token.
       const [mine, form] = [holds(showing, now), now.form];
       mine.page = told;
       held = () => void (pasted = yours(draws, mine, form, page, pasted, shut));
       return guard.arm();
     }
-    if (page.page === "homes" && now?.form?.open && listed(now.under) && !now.taken) {
+    if (isList && now?.form?.open && listed(now.under) && !now.taken) {
       // Its person is asked for more about one CYFR, and may be typing its name: that stands while any CYFR comes to stand otherwise. What they send goes by the page the host has now, and whoever goes back has the list as it was told last.
       const [mine, form] = [holds(showing, now), now.form];
       mine.under = told;

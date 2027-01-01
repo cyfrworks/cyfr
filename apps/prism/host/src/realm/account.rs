@@ -326,7 +326,7 @@ impl Homes {
         Return::parse(link).is_some_and(|back| {
             self.grants.awaits(&back, now.wall)
                 || self.sign_in.awaits(&back, now.wall)
-                || self.awaits_confirmed(&back)
+                || self.awaits_confirmed(&back, now.steady)
         })
     }
 
@@ -411,26 +411,26 @@ impl Homes {
         acts
     }
 
-    /// The system opened no browser for the account pages: a sign-in that
-    /// waits for one ends, and says so, as a home does that has this device wait.
-    pub fn not_opened(&mut self, now: Now) -> Vec<Act> {
-        let done = self.sign_in.unopened(now.wall);
+    /// The system opened no browser at `address`, which is of the account pages:
+    /// the sign-in that waits for that one ends, and says so, or the home does
+    /// that has this device wait. Any other page is open still.
+    pub fn not_opened(&mut self, address: &str, now: Now) -> Vec<Act> {
+        let done = self.sign_in.unopened(address, now.wall);
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
-        self.confirms_no_more(Some(Passkey::NoBrowser {}), now, &mut acts);
+        self.page_is_gone(address, Some(Passkey::NoBrowser {}), now, &mut acts);
         acts
     }
 
-    /// Their person closed the window that the system had open for the
-    /// account pages: a sign-in that waits is cancelled, and a device that waits
-    /// to be let in waits on.
-    pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
+    /// The window that the system had open at `address`, for the account pages,
+    /// is gone: its person closed it, or another took its place. The sign-in that
+    /// waited for that is cancelled, and a device that waits to be let in waits
+    /// on.
+    pub fn not_returned(&mut self, address: &str, now: Now) -> Vec<Act> {
+        let done = self.sign_in.unreturned(address, now.wall);
         let mut acts = Vec::new();
-        if self.sign_in.is_under_way() {
-            let done = self.sign_in.cancel(now.wall);
-            self.signed(done, now, &mut acts);
-        }
-        self.confirms_no_more(None, now, &mut acts);
+        self.signed(done, now, &mut acts);
+        self.page_is_gone(address, None, now, &mut acts);
         acts
     }
 

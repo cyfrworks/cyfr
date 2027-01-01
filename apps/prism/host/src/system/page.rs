@@ -51,10 +51,15 @@ pub enum Passkey {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         instead: bool,
     },
+    /// They pressed for it, and the home has not said yet what they sign.
+    Pressed {},
     /// They signed it, by either way, and the home has not answered yet.
     Signed {},
     /// The system opened no browser.
     NoBrowser {},
+    /// What they are to sign was out of time as the home said it: this device's
+    /// clock and that one's are too far apart.
+    Clock {},
     /// They did not in time.
     Over {},
     /// They used a passkey of another account than this app's, which the home was
@@ -165,6 +170,17 @@ pub struct HomeRow {
     pub waiting: usize,
     /// Whether it is the one the application shows.
     pub shown: bool,
+}
+
+impl HomeRow {
+    /// Whether its person pressed to let the device in there, and it has not said
+    /// yet what they sign.
+    fn is_pressed(&self) -> bool {
+        let Some(Note::Waits { passkey, .. }) = &self.note else {
+            return false;
+        };
+        matches!(passkey, Some(Passkey::Pressed {}))
+    }
 }
 
 /// The home that is gone to for the page that adds one: what it is called,
@@ -542,7 +558,7 @@ impl Submit {
                     is_signed_in: account.is_some(),
                     adds: *adds || adding.is_some() || offered.is_some(),
                     passkey: *passkey,
-                    asks: confirms.is_some(),
+                    waits: confirms.is_some() || homes.iter().any(HomeRow::is_pressed),
                 };
                 Ok(Self::Homes(homes_act(act, homes, &offers)?))
             }
@@ -585,8 +601,8 @@ struct Offers {
     adds: bool,
     /// The system asks for a passkey itself, and the browser is the other way.
     passkey: bool,
-    /// It asks now.
-    asks: bool,
+    /// It asks now, or a home is to say what for: either can be let go of.
+    waits: bool,
 }
 
 fn homes_act(
@@ -663,7 +679,7 @@ fn homes_act(
             own(&[])?;
             HomesAct::Unlock
         }
-        "stop" if offers.adds || offers.asks => {
+        "stop" if offers.adds || offers.waits => {
             own(&[])?;
             HomesAct::Stop
         }
