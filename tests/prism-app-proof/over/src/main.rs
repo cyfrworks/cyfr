@@ -43,6 +43,9 @@ fn asks() {
         let _ = UserConsentVerifier::CheckAvailabilityAsync().and_then(|it| it.join());
         let prompt: windows_future::IAsyncOperation<UserConsentVerificationResult> = unsafe { verifier.RequestVerificationForWindowAsync(HWND(it as *mut _), &HSTRING::from("Sign “Store this credential” in CYFR")) }.unwrap();
         if kind("again") { println!("asked: {}", now()); let was = unsafe { EnableWindow(at(&S), true) }; println!("enabled again, and was {}: {}", if was.as_bool() { "off" } else { "on" }, now()); }
+        if kind("taken") { let it = prompt.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(6000)); println!("taken back: {:?} at {}", it.Cancel(), now()); std::thread::sleep(Duration::from_millis(1500)); println!("then {:?}: {}", it.Status(), now()); }); }
+        if kind("closed") { std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(6000)); unsafe { let w = FindWindowW(w!("Credential Dialog Xaml Host"), None).unwrap_or_default(); println!("told to close {}: {:?}", called(w), PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0))); } std::thread::sleep(Duration::from_millis(1500)); println!("then: {}", now()); }); }
+        if kind("gone") { std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(6000)); println!("its window goes"); unsafe { let _ = PostMessageW(Some(at(&S)), WM_CLOSE, WPARAM(0), LPARAM(0)); } std::thread::sleep(Duration::from_millis(1500)); println!("then: {}", now()); }); }
         if kind("on") { std::thread::sleep(Duration::from_millis(1500)); unsafe { let _ = EnableWindow(at(&M), true); } println!("MAIN is enabled"); }
         let came = prompt.join();
         println!("{:?} at that moment: {}", came, now());
@@ -84,7 +87,7 @@ fn main() {
         let _ = SetForegroundWindow(system);
         // Over whatever is there, as what its person has just been at; their press has it in front.
         for after in [HWND_TOPMOST, HWND_NOTOPMOST] { for it in [main, system] { if !it.is_invalid() { SetWindowPos(it, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap(); } } }
-        std::thread::spawn(|| { let (begun, mut before) = (Instant::now(), String::new()); while begun.elapsed() < Duration::from_secs(25) { let it = now(); if it != before { println!("{:>6} ms {it}", begun.elapsed().as_millis()); before = it; } std::thread::sleep(Duration::from_millis(2)); } std::process::exit(0) });
+        std::thread::spawn(|| { let (begun, mut before) = (Instant::now(), String::new()); while begun.elapsed() < Duration::from_secs(40) { let it = now(); if it != before { println!("{:>6} ms {it}", begun.elapsed().as_millis()); before = it; } std::thread::sleep(Duration::from_millis(2)); } std::process::exit(0) });
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() { let _ = TranslateMessage(&message); DispatchMessageW(&message); }
     }
