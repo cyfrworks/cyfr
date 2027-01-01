@@ -75,8 +75,10 @@ Var Tries
 !macroend
 
 ; What the app needs is asked as its person leaves the installer's first page,
-; before the one that may remove an older CYFR (`webview.nsh`).
+; or as the installer starts without pages: before the page that may remove an
+; older CYFR (`webview.nsh`).
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE NeedsWebView
+!define MUI_CUSTOMFUNCTION_GUIINIT NeedsWebViewWithoutPages
 !define WEBVIEW "${__FILEDIR__}\webview.nsh"
 
 ; Where the installer asks, its last page offers the one on the desktop.

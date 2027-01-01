@@ -153,12 +153,16 @@ Add-Type -Namespace Of -Name Windows -UsingNamespace System.Text, System.Collect
   }
   public static void Press(IntPtr window, int button) { PostMessage(window, 0x111, (IntPtr)button, GetDlgItem(window, button)); }
 "@
-$pressed = [IntPtr]::Zero
+$pressed = ""
 function Presses($run, $says, $button) {
-  # The one that was pressed last may still be there.
-  Until "the installer did not say: $says" 30 { [Of.Windows]::That($run.Id, $says) -notin [IntPtr]::Zero, $script:pressed }
-  $script:pressed = [Of.Windows]::That($run.Id, $says)
-  [Of.Windows]::Press($pressed, $button)
+  # The box that was pressed last may still be there. One that says the same again
+  # is another.
+  Until "the installer did not say: $says" 30 {
+    $script:window = [Of.Windows]::That($run.Id, $says)
+    $window -ne [IntPtr]::Zero -and "$window $says" -ne $pressed
+  }
+  $script:pressed = "$window $says"
+  [Of.Windows]::Press($window, $button)
 }
 
 # This very program reads a file, and lets nobody take it away.
@@ -259,6 +263,17 @@ Without "given up later" "" {
   Presses $run $waits 4
   Presses $run $waits 2
 }
+# It comes to its next page, and is given up there.
+function GivesUp($run) {
+  Presses $run "Destination Folder" 2
+  if (-not $run.WaitForExit(10000)) { $run.Kill(); throw "the installer did not end" }
+  if (Test-Path $entry) { throw "the installer went on by itself" }
+}
+function GoesOn {
+  $run = Start-Process $Installer -PassThru
+  Presses $run $first 1
+  GivesUp $run
+}
 "goes on once WebView2 is there"
 $run = Start-Process $Installer -PassThru
 Presses $run $first 1
@@ -266,14 +281,26 @@ Presses $run $missing 1
 Until "the installer did not wait" 30 { [Of.Windows]::That($run.Id, $waits) -ne [IntPtr]::Zero }
 New-Item "HKCU:\SOFTWARE\$webview" -Force | New-ItemProperty -Name pv -Value "1.0.0.0" | Out-Null
 Presses $run $waits 4
-Presses $run "Destination Folder" 2
-if (-not $run.WaitForExit(10000)) { $run.Kill(); throw "the installer did not end" }
-if (Test-Path $entry) { throw "the installer went on by itself" }
+GivesUp $run
 Get-Process $script:browser.Name.Replace(".exe", "") -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+Remove-Item "HKCU:\SOFTWARE\$webview"
 
-"installs on a computer without it, while its shortcuts cannot be written yet"
+"goes on where a company has said which WebView2 its programs take"
+$policy = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder"
+$env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = "C:\of a company"
+GoesOn
+$env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $null
+foreach ($name in "run.cyfr.app", "prism.exe", "*") {
+  New-ItemProperty -LiteralPath $policy -Name $name -Value "C:\of a company" | Out-Null
+  GoesOn
+  [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($policy.Substring(6), $true).DeleteValue($name)
+}
+New-ItemProperty -LiteralPath $policy -Name "another.exe" -Value "C:\of a company" | Out-Null
+Without "for another program" "/S"
+
+"installs on a computer without it where it is told to, while its shortcuts cannot be written yet"
 $held = Held "Read" "Read"
-$code = Run $Installer "/S" {
+$code = Run $Installer "/S /NOWEBVIEW" {
   param($run)
   Until "nothing was installed" 60 { Test-Path $entry }
   # It waits for them, or has ended without them.
@@ -296,6 +323,12 @@ $says = (Get-Item -LiteralPath $app).VersionInfo.ProductVersion
 if ($says -ne $Version) { throw "the app says it is $says" }
 $command = (Get-Item "$scheme\shell\open\command").GetValue("")
 if ($command -ne "`"$app`" `"%1`"") { throw "a link is opened by $command" }
+
+"takes away nothing of what is installed before it asks for WebView2, without pages too"
+$code = Run $Installer "/P" { param($run) Presses $run $missing 2 }
+if ($code -ne 3) { throw "the installer ended with $code" }
+Installed $Version
+New-Item "HKCU:\SOFTWARE\$webview" -Force | New-ItemProperty -Name pv -Value "1.0.0.0" | Out-Null
 
 "opens"
 Opens $app | Out-Null
