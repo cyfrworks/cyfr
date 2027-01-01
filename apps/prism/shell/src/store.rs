@@ -6,12 +6,13 @@
 //! written whole or not at all: a program that ends in the middle leaves the
 //! one that was there.
 
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs;
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use prism_host::kept::{Kept, Unread};
+use prism_platform::own;
 
 const FILE: &str = "kept.json";
 /// Written beside it, and then put in its place.
@@ -66,22 +67,11 @@ impl Store {
 
 /// Puts `bytes` in the file's place, once all of them are on the disk.
 fn put(folder: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut made = DirBuilder::new();
-    made.recursive(true);
-    let mut opened = OpenOptions::new();
-    opened.write(true).create_new(true);
-    // On Windows what a person's local data holds is for them alone already.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
-        made.mode(0o700);
-        opened.mode(0o600);
-    }
-    made.create(folder)?;
+    own::folder(folder)?;
     let next = folder.join(NEXT);
     // One that a program before this left half written.
     gone(&next)?;
-    let mut file = opened.open(&next)?;
+    let mut file = own::file(&next)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);

@@ -174,22 +174,45 @@ impl Homes {
         self.keys.key().map(|key| key.kid())
     }
 
-    /// The person is signed in: the homes that were kept for their account
-    /// are gone to, and the one they were at last is shown.
-    pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
+    /// The code of this device's key, by which a home lists it.
+    fn code(&self) -> String {
+        self.key().as_ref().map(shown_code).unwrap_or_default()
+    }
+
+    /// The person signed in to an account that this app was not of. The list
+    /// says whose it is before anything else, and no home that is kept here of
+    /// that account is gone to before its person opens one (`switch`).
+    pub(super) fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
+        self.enrolls(&mut Vec::new());
+        self.unopened = !self.homes.is_empty();
+        acts.extend(self.open_switcher(now));
+    }
+
+    /// The homes that were kept for the account are here, each once and no more
+    /// of them than there may be. `into` is told which.
+    fn enrolls(&mut self, into: &mut Vec<Home>) {
         let Some(account) = self.sign_in.account().map(|it| it.identifier) else {
             return;
         };
         let key = self.key();
         let kept: Vec<_> = self.kept.homes_of(&account).cloned().collect();
         for it in kept {
-            // Each is kept once, and no more of them than there may be. One
-            // that knows the device by another key is said hello to.
+            // One that knows the device by another key is said hello to.
             let client = it.client_by(key).cloned();
             let enrolled = self.enroll(it.home.clone(), it.by, &it.name, client);
             if enrolled.is_ok() {
-                acts.extend(self.connect(&it.home, None, now).unwrap_or_default());
+                into.push(it.home);
             }
+        }
+    }
+
+    /// The person is signed in to the account this app is of: the homes that
+    /// were kept for it are gone to, and the one they were at last is shown.
+    pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let mut here = Vec::new();
+        self.enrolls(&mut here);
+        for home in here {
+            acts.extend(self.connect(&home, None, now).unwrap_or_default());
         }
         let last = self.kept.shown.clone().filter(|it| self.at(it).is_some());
         let first = self.homes.first().map(|it| it.home.clone());
@@ -490,8 +513,7 @@ impl Homes {
             }
             // The page that went to it stands, and waits with it.
             Door::Waits(says) => {
-                let code = self.key().as_ref().map(shown_code).unwrap_or_default();
-                let says = said(&says);
+                let (says, code) = (said(&says), self.code());
                 let note = Note::Waits { says, code };
                 (self.homes[at].note, self.homes[at].unanswered) = (Some(note.clone()), None);
                 if let Some(adding) = self.adding.as_mut().filter(|it| it.is_of(home)) {
@@ -515,8 +537,8 @@ impl Homes {
             Door::NoHome => (Note::NoHome {}, true),
             Door::OtherDirectory => (Note::OtherDirectory {}, true),
             Door::Refused { message, .. } => {
-                let says = said(&message);
-                (Note::Refused { says }, true)
+                let (says, code) = (said(&message), self.code());
+                (Note::Refused { says, code }, true)
             }
         };
         let enrolled = &mut self.homes[at];
@@ -629,7 +651,7 @@ impl Homes {
     /// The home lets this device in no more.
     pub(super) fn ended_by(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home).filter(|_| self.sign_in.account().is_some()) {
-            self.homes[at].note = Some(Note::Ended {});
+            self.homes[at].note = Some(Note::Ended { code: self.code() });
             self.keeps_home(home, |it| it.client = None, acts);
         }
         self.tells_of(home, now, acts);
@@ -667,7 +689,7 @@ impl Homes {
             name: it.name.clone(),
             origin: it.home.as_str().to_owned(),
             by_link: it.by.is_some(),
-            state: self.state_of(at),
+            state: (!self.unopened).then(|| self.state_of(at)),
             note: it.note.clone().or_else(|| {
                 let is_given_up = self.is_given_up(&it.home);
                 is_given_up.then_some(Note::Stopped {})
@@ -679,14 +701,14 @@ impl Homes {
         let going = |it: &Adding| {
             let at = it.home().and_then(|home| self.at(home));
             let enrolled = at.map(|at| &self.homes[at]);
-            Going {
+            Box::new(Going {
                 home: it.home().map(|home| home.as_str().to_owned()),
                 name: enrolled
                     .map(|it| it.name.clone())
                     .or_else(|| it.home().map(called)),
                 by_link: it.home().is_none_or(|it| is_private_host(it.host())),
                 note: it.told.clone(),
-            }
+            })
         };
         Page::Homes {
             homes: self.listed().map(row).collect(),

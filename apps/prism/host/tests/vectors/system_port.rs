@@ -18,8 +18,8 @@ use prism_host::sync::State;
 use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, Going, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice,
-    Over, Page, SignInAct, SignInPage, Submit, UpdatePage,
+    Fact, Going, HomeRow, HomesAct, Leaving, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note,
+    Notice, Over, Page, SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
@@ -86,19 +86,23 @@ fn state(json: &Json) -> State {
 fn note(json: &Json) -> Note {
     let (name, of) = json.as_object().unwrap().iter().next().unwrap();
     let says = || string(&of["says"]);
+    let code = || string(&of["code"]);
     match name.as_str() {
         "waits" => Note::Waits {
             says: says(),
-            code: string(&of["code"]),
+            code: code(),
         },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
         "elsewhere" => Note::Elsewhere { says: says() },
-        "refused" => Note::Refused { says: says() },
+        "refused" => Note::Refused {
+            says: says(),
+            code: code(),
+        },
         "unreached" => Note::Unreached {},
         "unrelayed" => Note::Unrelayed {},
         "not_this_time" => Note::NotThisTime {},
-        "ended" => Note::Ended {},
+        "ended" => Note::Ended { code: code() },
         "no_home" => Note::NoHome {},
         "other_directory" => Note::OtherDirectory {},
         "app_older" => Note::AppOlder {},
@@ -118,17 +122,19 @@ fn page_of(json: &Json) -> Page {
                 name: string(&it["name"]),
                 origin: string(&it["origin"]),
                 by_link: it.get("by_link").is_some(),
-                state: state(&it["state"]),
+                state: it.get("state").map(state),
                 note: it.get("note").map(note),
                 waiting: spelled(&it["waiting"]),
                 shown: it["shown"].as_bool().unwrap(),
             }),
             account: json.get("account").map(account),
-            adding: json.get("adding").map(|it| Going {
-                home: it.get("home").map(string),
-                name: it.get("name").map(string),
-                by_link: it.get("by_link").is_some(),
-                note: it.get("note").map(note),
+            adding: json.get("adding").map(|it| {
+                Box::new(Going {
+                    home: it.get("home").map(string),
+                    name: it.get("name").map(string),
+                    by_link: it.get("by_link").is_some(),
+                    note: it.get("note").map(note),
+                })
             }),
         },
         "update" => {
@@ -140,6 +146,7 @@ fn page_of(json: &Json) -> Page {
                     newer,
                     older: names("older"),
                     unknown: names("unknown"),
+                    unsent: names("unsent"),
                     why: json["why"].as_str().map(str::to_owned),
                     notes: string(&json["notes"]),
                 },
@@ -161,11 +168,10 @@ fn page_of(json: &Json) -> Page {
             },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
-                name: string(&json["name"]),
-                code: string(&json["code"]),
             },
-            "confirm_account" => SignInPage::ConfirmAccount {
-                account: account(&json["account"]),
+            "signing_in" => SignInPage::SigningIn {
+                accounts: string(&json["accounts"]),
+                waits: json.get("waits").map(string),
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
@@ -176,6 +182,14 @@ fn page_of(json: &Json) -> Page {
         }),
         "works" => Page::Works {
             later: json.get("later").is_some_and(|it| it == true),
+        },
+        "unsent" => Page::Unsent {
+            leaving: [Leaving::Quit, Leaving::SignOut]
+                .into_iter()
+                .find(|it| serde_json::to_value(it).unwrap() == json["leaving"])
+                .expect("a person leaves so"),
+            homes: cases(&json["homes"]).iter().map(string).collect(),
+            deadline: json["deadline"].as_u64(),
         },
         "notice" => Page::Notice(match text(&json["notice"]) {
             "card" => Notice::Card(Box::new(Over {
@@ -215,6 +229,9 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
+            "unasked" => Notice::Unasked {
+                accounts: string(&json["accounts"]),
+            },
             "updated" => Notice::Updated {
                 version: string(&json["version"]),
             },
@@ -273,13 +290,13 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::SignOut => json!({"sign_out": {}}),
         }}),
         Submit::LetGo => json!({"page": "works", "act": {"let_go": {}}}),
+        Submit::Leave { .. } => json!({"page": "unsent"}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Another => json!({"another": {}}),
             SignInAct::Forget => json!({"forget": {}}),
             SignInAct::ForgetOthers => json!({"forget_others": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
-            SignInAct::Confirm => json!({"confirm": {}}),
         }}),
     }
 }
@@ -329,7 +346,7 @@ fn a_page_takes_its_own_submission_and_no_other() {
             assert_eq!(field, case["field"].as_str(), "{why}: {case}");
         }
     }
-    assert_eq!(pages.len(), 6, "every page there is");
+    assert_eq!(pages.len(), 7, "every page there is");
 }
 
 #[test]
