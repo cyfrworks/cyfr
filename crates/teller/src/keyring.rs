@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The home's keys: the master keys envelopes are wrapped under, and the
-//! key pair browsers seal new secrets to. They are made for a folder that
-//! was never used, and never leave this process.
+//! The home's keys: the master keys envelopes are wrapped under, the key pair
+//! browsers seal new secrets to, and the key the home is known by for life.
+//! They are made for a folder that was never used, the last of them the first
+//! time it is asked for, and never leave this process.
 //!
 //! The intake pair is replaced after `INTAKE_LASTS`, and the one before it
 //! still opens what a form sealed to it for `PREVIOUS_LASTS`.
@@ -53,6 +54,8 @@ pub(crate) struct Keyring {
     since: u64,
     /// The intake key before it.
     previous: Option<Intake>,
+    /// The seed of the key the home is known by (`vouch`), once one was made.
+    home_key: Option<mac::Key>,
 }
 
 /// A key pair others seal to: new secrets, or a teller's files on their way
@@ -77,6 +80,8 @@ struct Stored<'a> {
     since: u64,
     #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
     previous: Option<BTreeMap<&'a str, &'a str>>,
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    home_key: Option<&'a str>,
 }
 
 /// Why there is no keyring to use. None of them says what the file holds.
@@ -182,6 +187,7 @@ impl Keyring {
             intake: Intake::drawn(),
             since: now(),
             previous: None,
+            home_key: None,
         }
     }
 
@@ -212,12 +218,17 @@ impl Keyring {
             Some(stored) => Some(Intake::read(stored)?),
             None => None,
         };
+        let home_key = match stored.home_key {
+            Some(text) => Some(key(text)?),
+            None => None,
+        };
         keys.contains_key(stored.primary).then_some(Self {
             primary: stored.primary.to_owned(),
             keys,
             intake: Intake::read(&stored.intake)?,
             since: stored.since,
             previous,
+            home_key,
         })
     }
 
@@ -233,6 +244,7 @@ impl Keyring {
             .previous
             .as_ref()
             .map(|it| (it.kid.as_str(), it.write()));
+        let home_key = self.home_key.as_ref().map(|key| text(key.expose_secret()));
         let stored = Stored {
             primary: &self.primary,
             keys: keys
@@ -244,6 +256,7 @@ impl Keyring {
             previous: previous
                 .as_ref()
                 .map(|(kid, private)| BTreeMap::from([(*kid, private.as_str())])),
+            home_key: home_key.as_ref().map(|key| key.as_str()),
         };
         written(&stored, usize::MAX).expect("a keyring is written to memory")
     }
@@ -269,6 +282,19 @@ impl Keyring {
             .into_iter()
             .flatten()
             .find(|intake| intake.kid == kid)
+    }
+
+    /// The seed of the key the home is known by, which is made the first time
+    /// and is the same for life. One the folder does not take is not used: who
+    /// was told of it would take the home for another one later.
+    pub(crate) fn home_key(&mut self, folder: &Folder) -> Result<&mac::Key, NoKeyring> {
+        if self.home_key.is_none() {
+            self.home_key = Some(Secret::new(*random::<32>()));
+            if folder.replace(FILE, &self.write(), 0o400).is_err() {
+                self.home_key = None;
+            }
+        }
+        self.home_key.as_ref().ok_or(NoKeyring::Io)
     }
 
     /// Whether the previous intake key opens nothing any more.
@@ -443,6 +469,33 @@ mod tests {
         assert_ne!(keyring.intake().kid, second);
     }
 
+    /// By this one the home's devices know it, for life.
+    #[test]
+    fn the_homes_own_key_is_made_once_and_kept_with_the_others() {
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let mut keyring = Keyring::load(&folder, true).unwrap();
+        let text = || std::fs::read_to_string(scratch.path().join(FILE)).unwrap();
+        assert!(!text().contains("home_key"));
+        let made = *keyring.home_key(&folder).unwrap().expose_secret();
+        assert_eq!(keyring.home_key(&folder).unwrap().expose_secret(), &made);
+
+        let mut again = Keyring::load(&folder, false).unwrap();
+        assert_eq!(again.home_key(&folder).unwrap().expose_secret(), &made);
+        // Another intake key takes nothing of it.
+        again
+            .tend(&folder, again.since + INTAKE_LASTS.as_secs())
+            .unwrap();
+        let mut again = Keyring::load(&folder, false).unwrap();
+        assert_eq!(again.home_key(&folder).unwrap().expose_secret(), &made);
+
+        // One that reads as no key is none to make another for.
+        let broken = text().replacen(&b64::encode_url(&made), "AA", 1);
+        folder.replace(FILE, broken.as_bytes(), 0o400).unwrap();
+        let read = Keyring::load(&folder, false);
+        assert_eq!(read.err(), Some(NoKeyring::Unreadable));
+    }
+
     /// A key is given out only once it is on disk.
     #[test]
     fn a_key_the_folder_does_not_take_is_not_given_out() {
@@ -459,5 +512,7 @@ mod tests {
             (first.as_str(), made)
         );
         assert!(keyring.previous.is_none());
+        assert_eq!(keyring.home_key(&folder).err(), Some(NoKeyring::Io));
+        assert!(keyring.home_key.is_none());
     }
 }

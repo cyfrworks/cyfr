@@ -52,9 +52,9 @@ const MAX_SESSIONS: usize = 256;
 
 /// What the first job reads from the folder. Until then no key is in
 /// memory.
-struct Warm {
-    keyring: Keyring,
-    floor: Floor,
+pub(crate) struct Warm {
+    pub(crate) keyring: Keyring,
+    pub(crate) floor: Floor,
 }
 
 pub(crate) struct Teller {
@@ -176,7 +176,7 @@ impl Teller {
     /// Does `job` with the keys, which the first one reads. A folder whose
     /// files do not read answers every job `Internal` and is changed by
     /// none.
-    fn with_keys<T>(
+    pub(crate) fn with_keys<T>(
         &self,
         job: impl FnOnce(&Folder, &mut Warm) -> Result<T, TellerRefusal>,
     ) -> Result<T, TellerRefusal> {
@@ -485,6 +485,14 @@ impl Teller {
                 };
                 let valid = self.verify(home, &job, entry).await?;
                 home.say(Answer::Verified { valid })?;
+                Ok(())
+            }
+            Job::Vouch {
+                generation,
+                home: id,
+                key,
+            } => {
+                home.say(self.vouch(id, generation, &key)?)?;
                 Ok(())
             }
             Job::Socket {
