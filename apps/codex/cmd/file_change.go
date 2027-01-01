@@ -17,8 +17,8 @@ import (
 // made. Going back undoes those changes and nothing else, by replace again, each
 // while the file is still what was made. Whatever else is there is the person's.
 
-// fileChange is a change that was made of a file: what was there before it, and the
-// file it put there or that there is none.
+// fileChange is a change that was made of a file, or that may have been (unclear):
+// what was there before it, and the file it put there or that there is none.
 type fileChange struct{ before, left folderFile }
 
 // looking is called with the file's name right before replace looks at it a last
@@ -62,9 +62,10 @@ func isThere(err error) bool { return err == nil || errors.As(err, new(unkept)) 
 // replace makes the file what f is, durably, where it is still held, by its bytes
 // and its permissions, and answers the change: nil where none was made, since the
 // file is so already or an error came first. One that was made, and that the disk did
-// not confirm, is answered with that (unkept). A system may fail the very step that
-// gives the file its name after it has done it, so what an error came to is read from
-// the file that is there.
+// not confirm, is answered with that (unkept), and so is one that cannot be told from
+// none (unclear): who goes back has to see to it too. A system may fail the very step
+// that gives the file its name after it has done it, so what an error came to is read
+// from the file that is there.
 //
 // Its own file is whole and on the disk before it looks a last time (lay), and it
 // takes nobody's place where held is none. Between that look and the rename or the
@@ -79,18 +80,18 @@ func (f folderFile) replace(held folderFile) (*fileChange, error) {
 	if !held.same(now) {
 		return nil, f.another()
 	}
-	left := f
+	change := &fileChange{before: now, left: f}
 	if f.gone {
 		err = f.remove(held)
 	} else {
-		left, err = f.lay(held)
+		change.left, err = f.lay(held)
 	}
 	if err != nil && !errors.Is(err, errAnother) {
 		there, unreads := f.read()
 		switch {
 		case unreads != nil:
-			return nil, unclear{f.says(), err, unreads}
-		case left.is(there), left.same(there) && !left.same(now):
+			return change, unclear{f.says(), err, unreads}
+		case change.left.is(there), change.left.same(there) && !change.left.same(now):
 			err = nil
 		case !held.same(there):
 			err = f.another()
@@ -99,7 +100,6 @@ func (f folderFile) replace(held folderFile) (*fileChange, error) {
 	if err != nil {
 		return nil, err
 	}
-	change := &fileChange{before: now, left: left}
 	if err := f.sync(); err != nil {
 		return change, unkept{f.says(), err}
 	}
@@ -107,7 +107,9 @@ func (f folderFile) replace(held folderFile) (*fileChange, error) {
 }
 
 // undo puts back what was there before the change, and answers whether that is
-// there: not where the file is no longer what the change left, which stays.
+// there: not where the file is no longer what the change left, which stays. Of a
+// change that could not be told it settles which it was, or fails where the file
+// still does not read.
 func (c *fileChange) undo() (bool, error) {
 	_, err := c.before.replace(c.left)
 	if errors.Is(err, errAnother) {

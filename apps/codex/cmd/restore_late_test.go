@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -149,7 +150,8 @@ func TestCertificatesSomebodyChangedAreNotTakenAway(t *testing.T) {
 
 // What a write came to is read from the file that is there, whatever the step that
 // failed: as it was, as it was to be, as somebody made it meanwhile, or not to be told.
-// One in its place that the disk did not confirm is that, and is a change all the same.
+// One in its place that the disk did not confirm is that, and is a change all the same,
+// as one is that cannot be told.
 func TestWhatAFailedWriteCameTo(t *testing.T) {
 	failed := errors.New("no such disk")
 	places := func(then func(to string) error) func(from, to string) error {
@@ -169,7 +171,7 @@ func TestWhatAFailedWriteCameTo(t *testing.T) {
 		"done, and failed":          {places(func(string) error { return nil }), nil, true, "after\n", func(err error) bool { return err == nil }},
 		"done, the disk unsure":     {nil, func(string) error { return failed }, true, "after\n", func(err error) bool { return isThere(err) && errors.As(err, new(unkept)) && errors.Is(err, failed) }},
 		"somebody's":                {places(func(to string) error { return os.WriteFile(to, []byte("theirs\n"), 0o600) }), nil, false, "theirs\n", func(err error) bool { return errors.Is(err, errAnother) }},
-		"no more a file that reads": {places(func(to string) error { return errors.Join(os.Remove(to), os.Mkdir(to, 0o700)) }), nil, false, "", func(err error) bool { return !isThere(err) && errors.As(err, new(unclear)) }},
+		"no more a file that reads": {places(func(to string) error { return errors.Join(os.Remove(to), os.Mkdir(to, 0o700)) }), nil, true, "", func(err error) bool { return !isThere(err) && errors.As(err, new(unclear)) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -195,6 +197,132 @@ func TestWhatAFailedWriteCameTo(t *testing.T) {
 			}
 			if c.left != "" && read(t, ".env") != c.left {
 				t.Errorf("the file is %q", read(t, ".env"))
+			}
+		})
+	}
+}
+
+// untold has the next write of the file called name fail, once it is done or before
+// that, and the file not read from then on, until what it answers is called. Only a
+// person's own file that is there already is given another so that it can be done.
+func untold(t *testing.T, name string, done bool) (reads func()) {
+	t.Helper()
+	at, aside := "", filepath.Join(t.TempDir(), "aside")
+	// hide puts a folder in the file's place.
+	hide := func(file string) error {
+		at = file
+		if err := os.Rename(at, aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return os.Mkdir(at, 0o700)
+	}
+	t.Cleanup(func() { looking, replaceFile = func(string) {}, access.ReplaceFile })
+	if done {
+		replaceFile = func(from, to string) error {
+			if at != "" || filepath.Base(to) != name {
+				return access.ReplaceFile(from, to)
+			}
+			return errors.Join(access.ReplaceFile(from, to), hide(to), errors.New("no such disk"))
+		}
+	} else {
+		looking = func(file string) {
+			if at != "" || file != name {
+				return
+			}
+			if err := hide(file); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	return func() {
+		t.Helper()
+		if at == "" {
+			t.Fatalf("%s was not written", name)
+		}
+		err := os.Remove(at)
+		if fileExists(aside) {
+			err = errors.Join(err, os.Rename(aside, at))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Going back sees to a write that could not be told from none: it fails while the
+// file does not read, and once it does, the file is what it was before, whether the
+// write was done or not.
+func TestAWriteThatCannotBeToldIsSettledAsItIsUndone(t *testing.T) {
+	for _, before := range []string{"before\n", "<absent>"} {
+		for _, done := range []bool{true, false} {
+			if done && before == "<absent>" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%q, done: %t", before, done), func(t *testing.T) {
+				t.Chdir(t.TempDir())
+				if before != "<absent>" {
+					if err := os.WriteFile(caddyfile, []byte(before), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				held := theFile(t, folderFile{name: caddyfile, linked: true})
+				reads := untold(t, caddyfile, done)
+				change, err := folderFile{name: caddyfile, data: []byte("after\n"), mode: 0o600, linked: true}.replace(held)
+				if change == nil || !errors.As(err, new(unclear)) {
+					t.Fatalf("it answered a change, %v, and %v", change != nil, err)
+				}
+				if undone, err := change.undo(); undone || err == nil {
+					t.Errorf("while it does not read, going back answered %v, %v", undone, err)
+				}
+				reads()
+				if undone, err := change.undo(); !undone || err != nil || read(t, caddyfile) != before {
+					t.Errorf("going back answered %v, %v, and left %q", undone, err, read(t, caddyfile))
+				}
+			})
+		}
+	}
+}
+
+// A restore that cannot tell whether a file is the backup's does not say that every
+// file is as it was: CYFR stays blocked from starting, every other file is as it was,
+// and the restore run again, as it says, goes through.
+func TestARestoreIsBarredByAWriteThatCannotBeTold(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the scenario's docker is a shell script")
+	}
+	_, files := lateScenario(t, false)
+	for _, name := range files {
+		t.Run(filepath.ToSlash(name), func(t *testing.T) {
+			r, _ := lateScenario(t, false)
+			before := treeOf(t, r.project)
+			reads := untold(t, name, name == ".env" || name == composeName)
+			out, err := r.restore(true)
+			if err == nil {
+				t.Fatalf("it went through\n%s", out)
+			}
+			for _, want := range []string{"cyfr cannot tell whether ", "Not all files in CYFR's folder could be put back as they were (", "so some may be the backup's", "Run `" + restoreCommand(r.dir) + "` again"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("it does not say %q:\n%v", want, err)
+				}
+			}
+			if strings.Contains(err.Error(), "is as it was") {
+				t.Errorf("it says of files that they are as they were:\n%v", err)
+			}
+			if _, barred := restoreBarred(".env"); !barred {
+				t.Error("nothing bars the start")
+			}
+			if r.hasCall("ENGINE start") {
+				t.Errorf("CYFR was started:\n%s", strings.Join(r.log(), "\n"))
+			}
+			reads()
+			after := treeOf(t, r.project)
+			for _, other := range files {
+				if at := filepath.Join(r.project, other); other != name && other != ".env" && before[at] != after[at] {
+					t.Errorf("%s was %q and is %q", other, before[at], after[at])
+				}
+			}
+			if out, err := r.restore(true); err != nil {
+				t.Errorf("run again it answered %v\n%s", err, out)
 			}
 		})
 	}

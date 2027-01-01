@@ -487,6 +487,26 @@ func TestTheSiteOfAProxyThatIsNoMoreGoes(t *testing.T) {
 	}
 }
 
+// A site that cyfr cannot tell to be gone is not said to be.
+func TestASiteThatMayBeThereIsNotSaidToBeRemoved(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(nginxSiteFile, []byte("a site\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held := theFile(t, folderFile{name: nginxSiteFile})
+	t.Cleanup(func() { looking = func(string) {} })
+	looking = func(name string) {
+		if err := errors.Join(os.Remove(name), os.Mkdir(name, 0o700)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out strings.Builder
+	dropNginxSite(&out, held, true)
+	if !strings.Contains(out.String(), "is still in CYFR's folder") || strings.Contains(out.String(), "Removed") {
+		t.Errorf("it said\n%s", out.String())
+	}
+}
+
 // The site in CYFR's folder is for the CYFR that a proxy serves now, whichever way
 // it came there: by the change, by a change that is finished later, and by the same
 // change again. What the person changed in it stays, and the site is printed beside.

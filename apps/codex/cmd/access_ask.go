@@ -383,7 +383,7 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 func dropNginxSite(out io.Writer, held folderFile, isOwn bool) {
 	const own = "Remove the copy in nginx's own folder yourself."
 	if isOwn {
-		if change, _ := (folderFile{name: held.name, gone: true}).replace(held); change != nil {
+		if _, err := (folderFile{name: held.name, gone: true}).replace(held); isThere(err) {
 			fmt.Fprintln(out, "Removed "+nginxSiteFile+", nginx's site for the address CYFR had. "+own)
 			return
 		}

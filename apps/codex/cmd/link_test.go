@@ -887,6 +887,40 @@ func TestARotateWhoseStartFailsSaysWhoWasTold(t *testing.T) {
 	}
 }
 
+// What the disk did not confirm is said whether or not CYFR starts again, also where
+// the link is off and nobody was told anything.
+func TestAKeyTheDiskDidNotConfirmIsSaidWhateverTheStartCameTo(t *testing.T) {
+	const unsure = "The disk did not confirm that it keeps the new tunnel key (no such disk). If this computer loses its power now, CYFR may have its former link again: `cyfr access link show` prints the one it has.\n"
+	for name, c := range map[string]struct {
+		isOn  bool
+		start error
+		ends  string
+	}{
+		"off, it starts":   {false, nil, "Done. CYFR's private link is new." + linkOffToldNone + "\n" + unsure},
+		"off, it does not": {false, errors.New("no"), "\n" + unsure},
+		"on, it does not":  {true, errors.New("no"), "\nThe new link leads to CYFR once CYFR runs.\n" + unsure},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, l := linkScenario(t, ""), serverLink(t)
+			s.answer("rpc.out", linkText(l)+toldMarker+`{"told":1,"later":0,"by_hand":2}`+"\n")
+			if !c.isOn {
+				turnLinkOff(s)
+			}
+			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+			s.engine.startErr = c.start
+			t.Cleanup(func() { syncDir = access.SyncDir })
+			syncDir = func(string) error { return errors.New("no such disk") }
+			var out strings.Builder
+			if err := runLink(t.Context(), "rotate", true, "", &out); (err == nil) != (c.start == nil) {
+				t.Errorf("it answered %v", err)
+			}
+			if !strings.HasSuffix(out.String(), c.ends) || strings.Count(out.String(), unsure) != 1 {
+				t.Errorf("it printed\n%s\nwant it to end\n%s", out.String(), c.ends)
+			}
+		})
+	}
+}
+
 // A link that was turned on or off is said to be so also where Tailscale does not
 // serve CYFR, which is a sentence of its own, after it, and claims nothing of what
 // was changed.
