@@ -104,12 +104,12 @@ pub(super) async fn over(brain: &mut Brain) -> (String, BrainLeft) {
 }
 
 impl Home {
-    async fn with_brain() -> (Self, FakeBrain) {
+    pub(super) async fn with_brain() -> (Self, FakeBrain) {
         Self::thinking(|_| None).await
     }
 
     /// One whose program answers what it is told as `script` says.
-    async fn thinking(
+    pub(super) async fn thinking(
         script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
     ) -> (Self, FakeBrain) {
         let home = Self::open().await;
@@ -1168,7 +1168,6 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
         ("nothing", true, 0),
         ("typing", false, 1),
         ("forgetting", false, 1),
-        ("updating", false, 1),
         ("nothing", true, 0),
         // What was typed before it began can do its work only now.
         ("showing", false, 1),
@@ -1184,7 +1183,6 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
                     let forgot = programs.forgets(&by, "thinker", "session-1").await;
                     assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
                 }
-                "updating" => assert!(programs.updates(&by, "thinker", 1).await.is_ok()),
                 "showing" => {
                     let mut shown = home.watches("thinker", terminal, None).await.unwrap();
                     assert!(shows(&mut shown).await.contains("hello"));
@@ -1230,6 +1228,9 @@ async fn a_program_is_asked_its_models_its_status_and_to_forget() {
         panic!("it says how it stands");
     };
     assert!(status.updates && !status.installs);
+    // Neither prints anything of what the program said.
+    let printed = format!("{models:?} {status:?}");
+    assert_eq!(printed, "BrainModels BrainStatus");
     let forgot = programs.forgets(&op, "thinker", "session-1").await;
     assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
     assert_eq!(program.heard("forget")[0]["session"], "session-1");
@@ -1265,7 +1266,7 @@ async fn an_update_ends_what_rests_of_the_program() {
 }
 
 impl Home {
-    async fn installs(&self, program: &str, seen: u64) -> Result<Value, GateRejection> {
+    pub(super) async fn installs(&self, program: &str, seen: u64) -> Result<Value, GateRejection> {
         let (first, again) = (self.opus.clone(), self.opus.clone());
         let answered = self.sanctum.gate().answer::<ProgramInstall>(
             &self.who,

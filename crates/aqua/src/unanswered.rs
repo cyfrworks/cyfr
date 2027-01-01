@@ -71,6 +71,7 @@ fn of(why: &Refusal) -> Unanswered {
         "program_not_ready" | "program_outdated" | "program_unrunnable" => {
             Unanswered::ProgramNotReady
         }
+        "program_being_installed" => Unanswered::ProgramInstalling,
         "program_permission_denied" => Unanswered::ProgramDenied,
         "program_folder_full" => Unanswered::FolderFull,
         "program_post_uncertain" | "program_uncertain" => Unanswered::ProgramUnsure,
