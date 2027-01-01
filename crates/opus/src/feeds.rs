@@ -87,6 +87,8 @@ pub(crate) struct Feed {
     last: Option<Last>,
     /// Whether a run began that time, though it is kept no more.
     has_begun: bool,
+    /// What it keeps is of its last run.
+    is_kept: bool,
     /// When it last kept a result, as it is set now.
     kept_at: Option<u64>,
     /// What it was written from: every scope that a turn which set it had
@@ -112,6 +114,7 @@ impl Record for Feed {
             when,
             last: triggers::last(row)?,
             has_begun: triggers::number(row, "has_begun")? == Some(1),
+            is_kept: triggers::number(row, "is_kept")? == Some(1),
             kept_at: triggers::number(row, "result_at")?,
             binding,
             version: EntryRef::parse(row.text("version")?).map_err(|_| triggers::CORRUPT)?,
@@ -141,12 +144,11 @@ impl Feed {
         };
         let ran = run.map(|run| rows::view(rows, run)).transpose()?.flatten();
         let read = ran.as_ref().map(|ran| ran.read_scopes.clone());
-        let is_kept = self.kept_at.is_some_and(|kept| kept >= at);
         let came_to = match ran.map(|ran| ran.state) {
             // One that asks its person ends with that: nobody watches it.
             Some(RunState::Admitted | RunState::Running | RunState::Parked(_)) => CameTo::Running,
             // A run is kept only for so long, and what it returned for longer.
-            Some(RunState::Ended(RunEnd::Completed(_))) | None if is_kept => CameTo::Kept,
+            Some(RunState::Ended(RunEnd::Completed(_))) | None if self.is_kept => CameTo::Kept,
             Some(RunState::Ended(RunEnd::Completed(_))) => CameTo::Unfit,
             Some(RunState::Ended(RunEnd::Failed(_))) => CameTo::Failed,
             Some(RunState::Ended(RunEnd::Stopped)) => CameTo::Stopped,
@@ -314,18 +316,23 @@ fn document(result: &json::Value) -> Option<String> {
     Document::parse(&text).ok().map(|_| text)
 }
 
-/// Keeps `result` as the last of the feed `id`, at a place of its own among
-/// all its athanor's feeds have kept.
-fn keep(rows: &AthanorTx<'_, '_>, id: StandingId, result: &str) -> Result<(), Refusal> {
+/// Keeps `result`, which `run` returned, as the last of the feed `id`, at a
+/// place of its own among all its athanor's feeds have kept.
+fn keep(
+    rows: &AthanorTx<'_, '_>,
+    (id, run): (StandingId, RunId),
+    result: &str,
+) -> Result<(), Refusal> {
     let last: Option<Count> = ScopedRead::one(rows, LAST_RESULT, ())?;
     let revision = ("revision", stored(last.map_or(0, |last| last.0) + 1));
     ScopedTx::run(rows, ADD_RESULT, [revision])?;
     ScopedTx::run(rows, FORGET_RESULTS, [revision])?;
-    let id = id.to_string();
+    let (id, run) = (id.to_string(), run.to_string());
     let kept = [
         ("result", Value::Text(result)),
         revision,
         ("result_at", stored(rows.now().0)),
+        ("result_run", Value::Text(&run)),
         ("standing_id", Value::Text(&id)),
     ];
     ScopedTx::run(rows, KEEP_RESULT, kept)?;
@@ -348,7 +355,7 @@ pub(crate) fn ended(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd) -> Resul
     let takes = |feed: Feed| feed.binding.takes(result).is_ok();
     let feed = find(rows, id)?;
     match document(result).filter(|_| feed.is_some_and(takes)) {
-        Some(result) => keep(rows, id, &result),
+        Some(result) => keep(rows, (id, run), &result),
         None => Ok(()),
     }
 }
@@ -521,7 +528,7 @@ impl Feeds<'_> {
                 }
             };
             if let Some(by) = opus.sanctum.standings().acting(tx, id)? {
-                triggers::due_at(&rows, (id, by), Kind::Feed, Some(rows.now().0))?;
+                triggers::at_once(&rows, (id, by), rows.now().0)?;
             }
             Ok(FeedSetAnswer::Set {
                 feed: id,
@@ -586,7 +593,7 @@ impl Feeds<'_> {
             }
             it.turned(&rows, op.read_scopes(tx)?)?;
             let by = triggers::given_back(&opus, tx, &grant, it.id)?;
-            triggers::due_at(&rows, (it.id, by), Kind::Feed, Some(rows.now().0))?;
+            triggers::at_once(&rows, (it.id, by), rows.now().0)?;
             Ok(FeedResumeAnswer::Resumed { name })
         });
         resumed.await

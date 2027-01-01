@@ -4,7 +4,7 @@
 #
 # Makes one release's multi-arch manifest of the digests its own run pushed,
 # never of what a tag names, and pushes it by its digest alone: nothing names
-# it until scripts/ci/tag-image.sh does.
+# it until its release is out (scripts/release/publish.py names).
 #
 # Usage: scripts/ci/merge-image.sh IMAGE DIGEST DIGEST
 #

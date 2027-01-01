@@ -33,7 +33,7 @@ use crate::tables::{
     SCHEDULE_CALLED, SCHEDULE_CAME_DUE, SCHEDULE_FAILED, SCHEDULE_MOVED, SCHEDULE_TURNED,
     SCHEDULES, SET_SCHEDULE, STANDINGS,
 };
-use crate::triggers::{self, Acts, First, Kind, Last, Named, Stands, keyed, text};
+use crate::triggers::{self, Acts, First, Kind, Last, Named, OVER, Stands, keyed, text};
 use crate::{Opus, canvas};
 
 /// Owed when a schedule that starts a note is due, in its athanor's scope.
@@ -352,7 +352,7 @@ pub(crate) fn standings<'x>(
         let stands = triggers::stands(opus, tx, rows, schedule.id)?;
         schedule.next = schedule.next(stands);
         Ok(Standing {
-            status: match state(rows, &schedule, stands)? {
+            status: match state(&schedule, stands) {
                 ScheduleState::Active => "active",
                 ScheduleState::Paused => "paused",
                 ScheduleState::Over => "over",
@@ -369,20 +369,15 @@ pub(crate) fn standings<'x>(
 
 /// Whether a schedule that `stands` so goes on, waits for its person, though
 /// its time has passed, or has no time ahead.
-fn state(
-    rows: &impl ScopedRead,
-    schedule: &Schedule,
-    stands: Stands,
-) -> Result<ScheduleState, arca::StoreError> {
-    let next = match stands {
-        Stands::Paused => return Ok(ScheduleState::Paused),
-        Stands::Decided => schedule.next,
-        Stands::GivenBack => triggers::later(rows, schedule.id, &schedule.due, rows.now().0)?,
-    };
-    Ok(match next {
-        Some(_) => ScheduleState::Active,
-        None => ScheduleState::Over,
-    })
+fn state(schedule: &Schedule, stands: Stands) -> ScheduleState {
+    match stands {
+        Stands::Paused => ScheduleState::Paused,
+        // It had a time ahead as it was given back, and is due at that, though
+        // it has passed since.
+        Stands::GivenBack => ScheduleState::Active,
+        Stands::Decided if schedule.next.is_some() => ScheduleState::Active,
+        Stands::Decided => ScheduleState::Over,
+    }
 }
 
 /// The time as a schedule's `revision` counts it.
@@ -602,9 +597,7 @@ impl Schedules<'_> {
             if before.is_none() {
                 triggers::has_room(&rows)?;
             }
-            let was = before
-                .as_ref()
-                .map(|(it, stands)| Ok::<_, arca::StoreError>((it, state(&rows, it, *stands)?)));
+            let was = before.as_ref().map(|(it, stands)| (it, state(it, *stands)));
             let own = tx.read_athanor(&grant);
             let is_as_it_was = before
                 .as_ref()
@@ -612,7 +605,7 @@ impl Schedules<'_> {
             if !is_as_it_was && triggers::is_of_a_day(&opus, &own, &args.starts) {
                 return Err(OF_A_DAY);
             }
-            let about = setting((&opus, &own), args, was.transpose()?)?;
+            let about = setting((&opus, &own), args, was)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleSetAnswer::Asked { card });
             }
@@ -730,6 +723,9 @@ impl Schedules<'_> {
                 return Ok(ScheduleResumeAnswer::Resumed { schedule: id, next });
             }
             startable(&op, &opus, &rows, &it.starts)?;
+            if triggers::later(&rows, id, &it.due, rows.now().0)?.is_none() {
+                return Err(OVER);
+            }
             let about = it.resuming(&opus, tx, &tx.read_athanor(&grant))?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleResumeAnswer::Asked { card });
@@ -797,7 +793,7 @@ impl Schedules<'_> {
                 Ok(schedule::Schedule {
                     schedule: it.id,
                     revision: it.revision,
-                    state: state(&rows, &it, stands)?,
+                    state: state(&it, stands),
                     next: it.next(stands),
                     title: it.title,
                     starts: started(&it.starts),
@@ -826,7 +822,7 @@ impl Schedules<'_> {
             has_read(&op, &it.drew_on);
             let stands = triggers::stands(&opus, tx, &rows, it.id)?;
             Ok(ScheduleInspectAnswer::Schedule {
-                state: state(&rows, &it, stands)?,
+                state: state(&it, stands),
                 exact: match &it.starts {
                     Starts::Reagent(reagent) => reagent.input.value().is_exact_in_doubles(),
                     Starts::Thread(_) => true,

@@ -462,7 +462,7 @@ test("the list of sign-ins is read anew as the host says that it moved, and said
   const read = () => calls.filter(({ op }) => op === "session.list").length;
   const before = read();
   says({ t: "changes", token, lost: true });
-  assert.match(form().textContent, /This list may be out of date\./);
+  assert.match(form().textContent, /This page may be out of date\./);
   says({ t: "changes", token, lost: false });
   await settle();
   // For the devices and for the sign-ins, as the page was read at first.

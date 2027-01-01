@@ -536,7 +536,7 @@ pub mod feed {
             ),
             title: "Set up this feed",
             sentence: Some(
-                "It runs in your name until you end it, also while you are away.",
+                "While active, it runs in your name until you end it, also while you are away.",
             ),
         };
         type Args = FeedSetArgs;

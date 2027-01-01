@@ -25,7 +25,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-proved-against.XXXXX
 trap 'rm -rf "$work"' EXIT
 published=$("$(dirname "$0")/published-releases.sh") || { echo '::error::the published releases could not be read' >&2; exit 1; }
 if grep -qxF -- "$1" <<<"$published"; then
-  echo "::error::$1 is published already and is not made again: run the failed jobs of its run alone (gh run rerun --failed), which go on from what is published" >&2
+  echo "::error::$1 is published already and is not made again. What its images are called, and :latest, is given again by: gh workflow run names.yml -f version=$1" >&2
   exit 1
 fi
 proved=$(cat "$2")

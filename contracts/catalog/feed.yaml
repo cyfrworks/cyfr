@@ -63,7 +63,7 @@ operations:
     comes_to: { set: done, asked: asked }
     words:
       title: Set up this feed
-      sentence: It runs in your name until you end it, also while you are away.
+      sentence: While active, it runs in your name until you end it, also while you are away.
       labels:
         name: Name
         seen: Changed from revision

@@ -532,7 +532,7 @@ pub mod schedule {
             ),
             title: "Schedule this",
             sentence: Some(
-                "It keeps running in your name until you end it, also while you are away.",
+                "While active, it runs in your name until you end it, also while you are away.",
             ),
         };
         type Args = ScheduleSetArgs;

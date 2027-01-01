@@ -178,7 +178,7 @@ export const operations = {
         "title": "Name",
         "when": "When"
       },
-      "sentence": "It keeps running in your name until you end it, also while you are away.",
+      "sentence": "While active, it runs in your name until you end it, also while you are away.",
       "title": "Schedule this"
     }
   }

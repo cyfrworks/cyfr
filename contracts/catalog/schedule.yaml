@@ -55,7 +55,7 @@ operations:
     comes_to: { set: done, asked: asked }
     words:
       title: Schedule this
-      sentence: It keeps running in your name until you end it, also while you are away.
+      sentence: While active, it runs in your name until you end it, also while you are away.
       labels: { schedule: Schedule, seen: Changed from revision, seen_paused: Was paused, title: Name, when: When, starts: Starts }
 
   # What a change replaces, whole and in its own words: `revision` goes back as
