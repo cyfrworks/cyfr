@@ -28,8 +28,8 @@ export interface Answers {
   shown(): void;
   /** Whether a call of this tab's own waits for `card`: such a card is not set aside. */
   own(card: Card): boolean;
-  /** Whether `card` was answered here. */
-  answered(card: Card): boolean;
+  /** Whether `card` is signed by what its person brought here for it. */
+  signed(card: Card): boolean;
   /** `card`, which its person was looking at, is over, and not by their answer here. */
   over(card: Card): void;
   /** How many cards its person set aside, and the soonest any of them runs out, where one does. */
@@ -45,6 +45,10 @@ export class SystemLayer {
   readonly #answers: Answers;
   /** The cards its person set aside, for as long as this page lives: each waits, and none is shown until they are taken up again. */
   readonly #aside = new Set<string>();
+  /** The cards whose answer here is on its way to the home, each with how it ended, once that was told meanwhile. */
+  readonly #pressed = new Map<string, Card | undefined>();
+  /** The cards whose answer here the home took. */
+  readonly #taken = new Set<string>();
 
   constructor(answers: Answers) {
     this.#answers = answers;
@@ -94,13 +98,20 @@ export class SystemLayer {
       this.#waiting.set(card.card, card);
     }
     else {
-      if (this.#asked.card?.card === card.card && !this.#answers.answered(card)) this.#answers.over(card);
+      if (this.#asked.card?.card === card.card) this.#ends(card);
+      this.#taken.delete(card.card);
       this.#waiting.delete(card.card);
       // A card that is over is set aside no more.
       this.#aside.delete(card.card);
     }
     this.#draw();
     return card;
+  }
+
+  /** Says how `card` ended, which its person was looking at, where that was not by their answer here: whether it was is known once the home has said what became of it. */
+  #ends(card: Card): void {
+    if (this.#pressed.has(card.card)) this.#pressed.set(card.card, card);
+    else if (!this.#taken.has(card.card) && !this.#answers.signed(card)) this.#answers.over(card);
   }
 
   /** Puts an open card over what the kernel itself opened since. */
@@ -118,6 +129,7 @@ export class SystemLayer {
   /** Nothing is asked any more: the cards are read anew from their start, where the session goes on. What was set aside stays so for the card that is told again; with the session `over`, that is forgotten too. */
   clear(over = false): void {
     this.#waiting.clear();
+    for (const held of [this.#pressed, this.#taken]) held.clear();
     if (over) this.#aside.clear();
     this.#draw();
   }
@@ -156,7 +168,14 @@ export class SystemLayer {
       this.#answers.guard.arm();
       return this.#asked.says(this.#answers.sign(card) ?? "");
     }
+    this.#pressed.set(card.card, undefined);
     const outcome = await this.#answers.settle(card, verdict);
+    const end = this.#pressed.get(card.card);
+    this.#pressed.delete(card.card);
+    if (!("refusal" in outcome)) {
+      if (!end) this.#taken.add(card.card);
+    // Where the home's word was lost on its way, a card that was answered so is taken to be answered by this.
+    } else if (end && (end.verdict !== verdict || outcome.refusal.class === "conflict")) this.#answers.over(end);
     if (this.#asked.card !== card) return;
     if ("refusal" in outcome) return this.#asked.says(outcome.refusal.message);
     this.#asked.says("");
