@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+name: The whole app on a Mac, tried
+# A trial of this branch alone: no key, signed by nobody, and never merged.
+on:
+  push:
+    branches: [try/whole-mac]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      OF: "53116776458"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: unsigned-macos-arm64, run-id: "${{ env.OF }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: beside-macos-arm64-test, path: beside, run-id: "${{ env.OF }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: homes-arm64, path: homes, run-id: "${{ env.OF }}", github-token: "${{ github.token }}" }
+      - name: Pack it as mac/package.sh does, signed by nobody
+        run: |
+          set -euo pipefail
+          mkdir shown package; tar -xf CYFR.app.tar -C shown; app=shown/CYFR.app; xattr -cr $app
+          codesign --sign - --force --options runtime --identifier run.cyfr.app.dial $app/Contents/MacOS/cyfr-dial
+          codesign --sign - --force --options runtime $app
+          codesign --verify --deep --strict --verbose=2 $app
+          name=$(python3 -I scripts/release/app.py names macos-arm64 | head -1); echo "called $name"
+          ls $app/Contents/MacOS $app/Contents/Resources
+          for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do grep "^$of.*: " $app/Contents/Resources/licences.txt; done
+          plutil -extract CFBundleURLTypes json -o - $app/Contents/Info.plist; echo
+          codesign -d --verbose=2 $app/Contents/MacOS/cyfr-dial 2>&1 | grep -i "identifier\|flags"
+          echo '{}' | $app/Contents/MacOS/cyfr-dial || echo "ends with $?"
+          image=package/${name%.dmg}.dmg
+          tar --no-mac-metadata --no-xattrs -czf "${image%.dmg}.app.tar.gz" -C shown CYFR.app
+          ln -s /Applications shown/Applications
+          hdiutil create -quiet -ov -volname CYFR -srcfolder shown -format UDZO "$image"; ls -la package beside
+      - name: Set up what the proof is driven by
+        run: |
+          set -euo pipefail
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+          tests/prism-app-proof/machine/emulator.sh
+      - env:
+          PROOF_MACHINE: homes/machine
+        run: node tests/prism-app-proof/proof.mjs package/*.dmg beside pictures
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: pictures-mac, path: pictures, retention-days: 2 }
