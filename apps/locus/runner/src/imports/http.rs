@@ -117,7 +117,7 @@ use crate::host::{Outcome, Reading};
 use crate::relay::{
     Connection, Ended, Fetch, Header, Headers, Opener, Outgoing, Taken, Unfetched, Watch,
 };
-use crate::wire::{bounded, is_text};
+use crate::wire::{Json, bounded, is_text};
 use crate::words;
 
 /// How much longer than the node's timeout a fetch waits for the relay's
@@ -828,7 +828,7 @@ async fn pinned(
     let (places, outcome, _opening) = guarded_over(
         &run.host,
         Callback::EgressPin,
-        &args(members),
+        args(members),
         ask_no,
         ticket,
         Some(secured),
@@ -1050,12 +1050,7 @@ fn attached(
 /// The args the service posts an attached request to CYFR with, for their
 /// size alone:
 /// the body's base64 text is measured, never written.
-fn attached_args(
-    asked: &Asked,
-    ask_no: u64,
-    connection: &str,
-    call_id: &str,
-) -> serde_json::Map<String, Value> {
+fn attached_args(asked: &Asked, ask_no: u64, connection: &str, call_id: &str) -> Json {
     let headers = asked
         .headers
         .0

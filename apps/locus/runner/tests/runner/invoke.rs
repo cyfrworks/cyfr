@@ -1246,12 +1246,9 @@ fn args_of_exactly_the_nodes_max_request_size_are_sent_and_one_byte_more_refused
 
 /// The largest run of `A`s, as the args `{"a":"AAA…"}`, that `op`'s call
 /// made of `call` carries within the host's bound on a call's body.
-fn largest_args(
-    op: Callback,
-    call: impl Fn(serde_json::Map<String, Value>) -> serde_json::Map<String, Value>,
-) -> usize {
+fn largest_args(op: Callback, call: impl Fn(Value) -> cyfr_runner::wire::Json) -> usize {
     let sealed = |length: usize| {
-        let args = cyfr_runner::imports::args([("a", Value::String("A".repeat(length)))]);
+        let args = cyfr_runner::imports::object([("a", Value::String("A".repeat(length)))]);
         cyfr_runner::host::sealed_len(op, &call(args))
     };
     let (mut low, mut high) = (0, prima::locus::envelope::MAX_BODY_BYTES);
@@ -1274,13 +1271,13 @@ fn args_on_each_side_of_one_host_calls_room_are_sent_or_refused_at_the_import() 
     let tool_fits = largest_args(Callback::ToolCall, |args| {
         cyfr_runner::imports::args([
             ("action", json!("search")),
-            ("args", Value::Object(args)),
+            ("args", args),
             ("name", json!("entry")),
         ])
     });
     let child_fits = largest_args(Callback::AdmitChild, |args| {
         cyfr_runner::imports::args([
-            ("args", Value::Object(args)),
+            ("args", args),
             // A child key's length: 18 bytes in unpadded base64url.
             ("child_key", json!("k".repeat(24))),
             ("function", json!(function("echo"))),

@@ -67,6 +67,7 @@ use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqA
 use wasmtime::Engine;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, Flags, OptionType, Tuple, Type};
 use wasmtime::component::{Component, ComponentExportIndex, Val};
+use zeroize::Zeroizing;
 
 /// The bytes a value's slot takes: `size_of::<Val>()`.
 pub const VAL_BYTES: u64 = 48;
@@ -1207,7 +1208,7 @@ impl<'c, 'a> Value<'_, 'c, 'a> {
 
     /// A `list<u8>` from its base64 text, of which only each byte string's
     /// canonical spelling reads: the decoded bytes are held while they become
-    /// values, and the values' `Vec` is made at their length.
+    /// values, and cleared then, and the values' `Vec` is made at their length.
     fn bytes<E: de::Error>(self, text: &str) -> Result<Val, E> {
         let (ty, cx) = (self.ty, self.cx);
         if !text.len().is_multiple_of(4) {
@@ -1217,7 +1218,7 @@ impl<'c, 'a> Value<'_, 'c, 'a> {
         let n = (text.len() / 4 * 3).saturating_sub(padding);
         let n_bytes = n as u64;
         cx.hold_temp(n_bytes)?;
-        let mut bytes = vec![0u8; n];
+        let mut bytes = Zeroizing::new(vec![0u8; n]);
         if b64::decode_slice(text, &mut bytes) != Some(n) {
             return Err(cx.refuse(rule(ty)));
         }

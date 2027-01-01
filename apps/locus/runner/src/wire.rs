@@ -89,6 +89,19 @@ impl Json {
     pub fn from_value(value: Value) -> Json {
         Json(value)
     }
+
+    /// Adds the member `name` to an object.
+    pub fn insert(&mut self, name: &str, value: Value) {
+        if let Value::Object(members) = &mut self.0 {
+            members.insert(name.to_owned(), value);
+        }
+    }
+}
+
+impl Serialize for Json {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
 }
 
 impl std::fmt::Debug for Json {

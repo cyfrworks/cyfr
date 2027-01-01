@@ -174,16 +174,21 @@ fn asks(
 }
 
 /// A child call's body, the key it is admitted under and its ticket, made in
-/// the call's first poll. The guest's lineage keys never reach CYFR: the
+/// the call's first poll, past which its args are held cleared in that body
+/// alone. The guest's lineage keys never reach CYFR: the
 /// child's parent and root are the attempt's, and its input only the call's
 /// own function and args, with its defaults where the child has any.
-fn first_poll_child(run: &Run, child: Child) -> Result<(Zeroizing<String>, String, Ticket), Error> {
+fn first_poll_child(
+    run: &Run,
+    mut child: Child,
+) -> Result<(Zeroizing<String>, String, Ticket), Error> {
     let lifted = (child.reference.len()
         + child.function.len()
         + child.args.len()
         + child.need.as_ref().map_or(0, String::len)
         + child.connection.as_ref().map_or(0, String::len)) as u64;
-    if child.args.len() as u64 > run.limits.max_request_size {
+    let args_json = Zeroizing::new(std::mem::take(&mut child.args));
+    if args_json.len() as u64 > run.limits.max_request_size {
         return Err(refused(
             words::TOO_LARGE_KIND,
             words::INVOKE_TOO_LARGE.to_owned(),
@@ -194,7 +199,7 @@ fn first_poll_child(run: &Run, child: Child) -> Result<(Zeroizing<String>, Strin
     }
     let key = nonce();
     let args = ChildArgs {
-        args: object(&child.args, "args")?,
+        args: object(&args_json, "args")?,
         child_key: &key,
         connection: child.connection.as_deref(),
         function: &child.function,
@@ -214,6 +219,7 @@ fn first_poll_tool(
     args_json: String,
 ) -> Result<(Zeroizing<String>, Ticket), Error> {
     let lifted = (name.len() + action.len() + args_json.len()) as u64;
+    let args_json = Zeroizing::new(args_json);
     if args_json.len() as u64 > run.limits.max_request_size {
         return Err(refused(
             words::TOO_LARGE_KIND,
