@@ -142,9 +142,15 @@ export function automation(ground: Ground): View {
   /** What was filled in of a feed, as the home takes it: a control's choice is a text. */
   const fed = ({ every_minutes, reagent, ...filled }: Record<string, any>) => ({ ...filled, ...reagent, every_minutes: Number(every_minutes) }) as never;
   const refreshing = page.detail();
+  /** The feeds of each page of the list as it was read last, each by its name and its revision. */
+  const stood = new Map<string, string>();
   feeds = page.list(
     async (after) => {
       const { feeds } = await kernel.call("feed.list", after ? { after } : {});
+      // One that was changed or is gone has nothing of before to show, whoever did that and wherever: what is kept is read anew.
+      const [from, stands] = [after ?? "", JSON.stringify(feeds.feeds.map(({ name, revision }) => [name, revision]))];
+      if (stood.has(from) && stood.get(from) !== stands) results.again();
+      stood.set(from, stands);
       return { items: feeds.feeds, next: feeds.next };
     },
     (is, again, called) => {

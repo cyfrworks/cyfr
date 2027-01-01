@@ -1552,6 +1552,29 @@ test("a feed that brings nothing new says so in its row, since when and why, and
   assert.deepEqual([(await says({ state: "paused", last: last("lapsed") })).pill, (await says({ state: "paused", last: last("lapsed") })).why], ["Paused", undefined]);
 });
 
+test("what a feed returned before it was changed on another screen is not shown any more, and all else stays", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const feed: Json = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000, last: { at: 900, run: RUN, came_to: "kept" } };
+  const { made, kernel } = await automated({ feed });
+  const values = () => made.classed("feed-values")[0]?.textContent ?? "";
+  kernel.says("feed.values", { feed: STD, name: "weather", label: "Weather", revision: 1, at: 1_000, result: { value: "Oslo" } }, 1);
+  assert.match(values(), /Oslo/);
+  // Another page changes the city. No new value comes because the new run fails.
+  Object.assign(feed, { revision: 8, label: "London", last: { at: 2_000, run: RUN, came_to: "failed" } });
+  delete feed["kept_at"];
+  kernel.says("runs.changes", { item: { refresh: false } }, 1);
+  at.mock.timers.tick(1_000);
+  for (let turn = 0; turn < 5; turn++) await turns();
+  assert.match(rowOf(made, "London").textContent, /Nothing from it yet/);
+  assert.doesNotMatch(values(), /Oslo/);
+  // Of one that stands as it did nothing is read anew.
+  kernel.says("feed.values", { feed: STD, name: "weather", label: "London", revision: 2, at: 3_000, result: { value: "Fog" } }, 1);
+  kernel.says("runs.changes", { item: { refresh: false } }, 2);
+  at.mock.timers.tick(1_000);
+  for (let turn = 0; turn < 5; turn++) await turns();
+  assert.match(values(), /Fog/);
+});
+
 test("the row of a feed follows its runs while the page is open", async (at) => {
   at.mock.timers.enable({ apis: ["setTimeout"] });
   const feed: Json = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 3_000, last: { at: 2_000, run: RUN, came_to: "kept" } };
