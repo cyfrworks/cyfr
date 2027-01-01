@@ -139,14 +139,6 @@ func TestTheHomesOwnNodeSaysWhatIsLeftAtTheOther(t *testing.T) {
 	}
 	b.again()
 	keeps(t, a, b, home)
-	a.Standbys.Answers = 2 * time.Second
-	told, err := a.Standbys.Clear(t.Context(), home)
-	if err != nil || !strings.Contains(told, "its groups are there still") || !strings.Contains(told, "standby list") {
-		t.Errorf("it is told %q, %v", told, err)
-	}
-	// Nobody has said that it has the home by now.
-	nobody.Store(true)
-	fails.Store(false)
 	says := func(what ...string) {
 		t.Helper()
 		eventually(t, "it is said where the home is", func() bool {
@@ -154,7 +146,17 @@ func TestTheHomesOwnNodeSaysWhatIsLeftAtTheOther(t *testing.T) {
 			return !slices.ContainsFunc(what, func(what string) bool { return !strings.Contains(why, what) })
 		}, a, b)
 	}
+	a.Standbys.Answers = 100 * time.Millisecond
+	told, err := a.Standbys.Clear(t.Context(), home)
+	if err != nil || !strings.Contains(told, "has not deleted its copy") || !strings.Contains(told, "standby list` says so here") {
+		t.Errorf("it is told %q, %v", told, err)
+	}
+	says("its groups are there still")
+	// Nobody says that it has the home from now on. A try that was answered before this deletes nothing
+	// either: it is refused as the one before it, and the next is not answered.
+	nobody.Store(true)
 	says("nobody says so", "standby clear "+home+"`, typed there")
+	fails.Store(false)
 	if told, err := b.Standbys.Clear(t.Context(), home); err != nil || !strings.Contains(told, "is barred here") {
 		t.Errorf("it is told %q, %v", told, err)
 	}
