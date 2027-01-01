@@ -1465,9 +1465,10 @@ async fn a_program_that_hangs_is_ended_and_begun_anew() {
     )
     .unwrap();
     let count = |it: &AtomicU64| it.load(Ordering::SeqCst);
-    assert!(dialer.dials().await.is_err());
+    // Whoever asks gives up before it is missed, and nobody asks it again.
+    let asked = timeout(Duration::from_secs(12), dialer.dials()).await;
+    assert!(asked.is_err());
     assert_eq!((count(&starts.0), count(&starts.1)), (1, 1));
-    // Nobody asks anything of it meanwhile.
     sleep(Duration::from_secs(40)).await;
     assert_eq!((count(&starts.0), count(&starts.1)), (0, 1));
     assert!(dialer.dials().await.is_err());
