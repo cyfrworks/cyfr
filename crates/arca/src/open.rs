@@ -893,6 +893,8 @@ fn given(
         workers,
         alarms: Alarms::default(),
         closed,
+        #[cfg(feature = "testkit")]
+        runs_over: crate::testkit::RunsOver::default(),
     });
     Opening {
         lease: LeaseKeeper {

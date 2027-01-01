@@ -12,9 +12,9 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-/// How long one counts: what its page asks for it comes at once, but a person
-/// may hold a button down before they let it go.
-const COUNTS: Duration = Duration::from_secs(2);
+/// How long one counts, from when it began: what its page asks for it comes as
+/// the button is let go of, and a slow hand holds one down for seconds.
+const COUNTS: Duration = Duration::from_secs(10);
 
 /// What the system says of one. GTK has a menu come up for that.
 #[cfg(target_os = "linux")]

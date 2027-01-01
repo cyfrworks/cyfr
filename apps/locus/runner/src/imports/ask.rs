@@ -34,6 +34,7 @@ use wasmtime::component::{Accessor, HasSelf};
 
 use super::bindings::cyfr::host::ask::{self, Answer, Request, Unanswered};
 use super::{Ended, Guest, Ticket, args, ended, run_of};
+use crate::attempt::written;
 use crate::budget;
 use crate::host::{Outcome, Reading};
 
@@ -59,10 +60,10 @@ impl<U: Send + 'static> ask::HostWithStore<U> for HasSelf<Guest> {
         if ticket.admit(budget::SMALL_ANSWER_BYTES).await.is_err() {
             return Ok(Answer::None(Unanswered::Unavailable));
         }
-        let host = &run.host;
+        let (host, body) = (&run.host, written(Callback::QuestionAsk, call));
         loop {
             let (outcome, opening) = host
-                .post(Callback::QuestionAsk, call.clone(), &ticket)
+                .post_written(Callback::QuestionAsk, &body, &ticket)
                 .await;
             // A question's answer is small and read at once: the opening
             // goes before any wait the answer asks for.

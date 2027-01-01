@@ -13,6 +13,7 @@ use crate::Platform;
 use crate::sealed::Files;
 
 mod clipboard;
+mod drawn;
 mod ended;
 mod front;
 mod later;
@@ -26,6 +27,7 @@ mod tie;
 mod zone;
 
 pub use clipboard::copy;
+pub use drawn::drawn;
 pub use ended::page_ends;
 pub use front::front;
 pub(crate) use later::calls_back;
