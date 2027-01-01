@@ -29,8 +29,8 @@ use crate::devices::{Devices, NOT_LET_IN, UNREAD_SINCE, Waits, admit, key_of};
 use crate::entropy;
 use crate::people::{Signed, held_of, make_athanor, signed_by};
 use crate::rates::{Counted, Kind, Tried};
-use crate::rows::{AthanorRow, DecisionRow, DeviceRow, DeviceState, Kept, Through};
-use crate::tables::RowsMut;
+use crate::rows::{AthanorRow, DecisionRow, DeviceRow, DeviceState, Kept, PersonRow, Through};
+use crate::tables::{Rows, RowsMut};
 
 /// What its person is told a let-in is, in the list of what was done as them: no
 /// operation is called so, since nobody calls it.
@@ -87,15 +87,29 @@ impl Letting {
     }
 }
 
+/// The device `kid` of `of`'s with its person, who is let in and whose account, as
+/// the home read it last, has its key still.
+fn still_theirs(
+    rows: &Rows<'_, '_>,
+    of: PersonId,
+    kid: &Digest,
+) -> Result<(PersonRow, DeviceRow), Refusal> {
+    let person = rows.person(of)?.filter(|person| person.admitted);
+    let person = person.ok_or(NOT_LET_IN)?;
+    let device = rows.device(kid)?.filter(|row| row.person == of);
+    let device = device.ok_or(NOT_LET_IN)?;
+    key_of(&held_of(&person)?, kid).ok_or(NOT_LET_IN)?;
+    Ok((person, device))
+}
+
 impl Devices {
     /// What the person of a device that waits signs to let it in there.
     pub async fn asked(&self, waits: &Waits) -> Result<Request, Refusal> {
         self.counts(waits.kid)?;
         let (core, kid, of) = (self.core.clone(), waits.kid, waits.person);
         let found = self.core.store.read(move |tx| {
-            let rows = core.rows(tx);
-            let device = rows.device(&kid)?.filter(|row| row.person == of);
-            device.ok_or(NOT_LET_IN)
+            let (_, device) = still_theirs(&core.rows(tx), of, &kid)?;
+            Ok::<_, Refusal>(device.is_out())
         });
         let now = self.core.store.now().0;
         let request = Request {
@@ -105,7 +119,7 @@ impl Devices {
             return_to: None,
             purpose: Purpose::LetIn {
                 kid,
-                removed: found.await?.is_out(),
+                removed: found.await?,
             },
         };
         self.core.letting.asks(kid, request.clone(), now);
@@ -131,14 +145,10 @@ impl Devices {
         let (held, home, drawn) = (core.clone(), home.clone(), entropy::bytes()?);
         let let_in = core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (held.rows_mut(tx), tx.now().0);
-            let person = rows.person(of)?.filter(|person| person.admitted);
-            let person = person.ok_or(NOT_LET_IN)?;
-            let device = rows.device(&kid)?.filter(|row| row.person == of);
-            let mut device = device.ok_or(NOT_LET_IN)?;
-            if device.unread {
+            let (person, mut device) = still_theirs(&rows, of, &kid)?;
+            if person.unread {
                 return Err(UNREAD_SINCE);
             }
-            key_of(&held_of(&person)?, &kid).ok_or(NOT_LET_IN)?;
             // It was asked as the device stood then. What lets in a new one says
             // nothing of one that its person sent away since.
             let removed = device.is_out();

@@ -11,7 +11,8 @@ import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
-import {$, only, refusedPasskey} from "../view.js"
+import {ASKS_WITH_SIGNED} from "../browser_asks.js"
+import {$, only, refusedPasskey, say} from "../view.js"
 import MAKERS from "../passkey_makers.json" with {type: "json"}
 
 /**
@@ -83,7 +84,7 @@ export function endsAt(doc, env, own, section, link) {
   const back = $(doc, "return")
   back.addEventListener("click", () => env.navigate(link))
   back.hidden = false
-  $(doc, "opens").hidden = section !== "signed"
+  say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "")
   only(doc, section)
   back.focus()
 }

@@ -32,7 +32,7 @@ RUN apt-get update \
 
 COPY session@.service /etc/systemd/system/session@.service
 COPY sleep.conf /etc/systemd/system/systemd-suspend.service.d/sleep.conf
-COPY start.sh seated.sh /
+COPY start.sh seated.sh x11.sh /
 
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/start.sh"]

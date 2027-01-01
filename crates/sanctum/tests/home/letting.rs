@@ -180,7 +180,8 @@ async fn what_was_signed_before_a_device_was_sent_away_is_good_no_more() {
 }
 
 /// What was signed is good where the device asked it, and its key has to be on the
-/// account still as the answer comes.
+/// account still as the answer comes. One whose key is not asks nothing any more,
+/// so it waits on no longer than it may.
 #[tokio::test]
 async fn an_answer_is_good_at_the_address_it_names_and_for_a_key_that_is_listed() {
     let home = home();
@@ -199,6 +200,10 @@ async fn an_answer_is_good_at_the_address_it_names_and_for_a_key_that_is_listed(
     home.directory.serve(&alice.identifier, without);
     let refused = home.refused(&here, answer).await;
     assert_eq!(refused.as_deref(), Some("signature_refused"));
+    testing::follow_all(&home.sanctum).await;
+    let asks = home.sanctum.devices().asked(&here).await;
+    let why = asks.map(drop).unwrap_err();
+    assert_eq!(why.reason.as_str(), "device_not_let_in");
 }
 
 /// Whoever is signed in elsewhere is told that a device was let in, which it was
