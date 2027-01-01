@@ -505,11 +505,18 @@ func TestAccessConfirmsTheJoinBeforeItStarts(t *testing.T) {
 		askInput = answers("no")
 		var out bytes.Buffer
 		err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{hostname: "home"}, false, &out)
-		if err != nil || !strings.HasSuffix(out.String(), tailnetNamePublic+"\nJoin it? (yes/no) [no]: Nothing changed.\n") || len(s.joins) != 0 {
+		if err != nil || !strings.HasSuffix(out.String(), tailnetNamePublic+"\n"+tailnetNeeds+"\nJoin it? (yes/no) [no]: Nothing changed.\n") || len(s.joins) != 0 {
 			t.Fatalf("a declined join answered %v and joined %v:\n%s", err, s.joins, out.String())
 		}
 		if !strings.Contains(out.String(), "This joins this machine to your tailnet as `home`") {
 			t.Errorf("the join was not described before it was asked:\n%s", out.String())
+		}
+		// What the change does to a CYFR in use is said of one alone.
+		bootedHere(t)
+		askInput = answers("no")
+		out.Reset()
+		if err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{}, false, &out); err != nil || !strings.HasSuffix(out.String(), tailnetNeeds+"\nThe CYFR app stays as it is.\nJoin it? (yes/no) [no]: Nothing changed.\n") {
+			t.Errorf("a CYFR in use is asked about the join, which answered %v, with\n%s", err, out.String())
 		}
 	})
 	t.Run("joined, then the change declined", func(t *testing.T) {
@@ -947,6 +954,46 @@ func TestNoOpenIsAnAccessFlag(t *testing.T) {
 		if !accessFlags(c).noOpen {
 			t.Errorf("%s --no-open is not read into its options", c.Name())
 		}
+	}
+}
+
+// Before the join each part of what its change means is said where it is so: that CYFR
+// stops and starts where it runs, that browsers sign in again where they had an
+// address, and of the app what becomes of one that uses that address. Of a CYFR that
+// never started, which nobody uses, nothing is.
+func TestWhatTheJoinsChangeMeansIsSaidWhereItIsSo(t *testing.T) {
+	const (
+		starts   = "For the change, CYFR stops and starts again."
+		browsers = "Browsers sign in again at the new address."
+		stays    = "The CYFR app stays as it is."
+		needs    = "A CYFR app that uses the old address needs the new one."
+		local    = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + testHomeLine + scenarioKeys
+		linked   = "CYFR_LINK=on\nCYFR_LINK_SECRET=" + linkSecret + "\n"
+	)
+	for name, c := range map[string]struct {
+		env, state, want string
+		fresh            bool
+	}{
+		"a domain, running, its link on":  {env: scenarioEnv + linked, state: "running", want: starts + " " + browsers + " " + stays},
+		"a domain, running, its link off": {env: scenarioEnv, state: "running", want: starts + " " + browsers + " " + needs},
+		"a domain, stopped, its link on":  {env: scenarioEnv + linked, state: "exited", want: browsers + " " + stays},
+		"a domain, stopped, its link off": {env: scenarioEnv, state: "exited", want: browsers + " " + needs},
+		"no address, running":             {env: local, state: "running", want: starts + " " + stays},
+		"no address, stopped":             {env: local, state: "exited", want: stays},
+		"never started":                   {env: scenarioEnv, state: "exited", fresh: true},
+		"an address .env does not say":    {env: "CYFR_BROWSER=domain\n", state: "running", want: starts},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.edit(".env", c.env)
+			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: c.state}}}
+			if c.fresh {
+				s.fresh()
+			}
+			if got := tailnetMeans(t.Context(), &fakeEngine{s: s.engine, dir: s.project}); got != c.want {
+				t.Errorf("it says %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 

@@ -19,7 +19,7 @@ var (
 THE FIRST START
 It puts the release's files in the folder, each of them verified, and writes .env with new keys. At a terminal it turns on the private link, by which the CYFR app reaches your CYFR from anywhere, and asks how you want to open CYFR in a browser on your other devices. Without a terminal it asks nothing and turns nothing on: CYFR is reached from this computer only. 'cyfr access' asks again at any time.
 
-Then it pulls the images, starts CYFR and prints the setup link. Open it in your browser on this computer to become the administrator. It works until it is used. Over SSH it also prints the ssh command that brings the link to your own computer. With the private link on, it prints a second link, for the CYFR app on any computer, good for an hour. The links are shown once and not saved; 'cyfr setup-link' makes new ones.
+Then it pulls the images, starts CYFR and prints the setup link, which makes you its administrator and works once. First comes the way you chose: a browser at your address, or the CYFR app on any computer, where the link is good for an hour. The other ways to use it follow, a browser on this computer among them; over SSH with the ssh command that brings the link to your own computer. The link is shown once and not saved; 'cyfr setup-link' makes a new one.
 
 One computer holds one CYFR. If Docker already has one from another folder, cyfr up names that folder and writes nothing.
 
@@ -122,7 +122,7 @@ const setupLinkLong = `Make a new setup link for the CYFR in CYFR's folder, ~/cy
 
 Whoever opens it signs in with their account and becomes an administrator of this CYFR. So it is also the way back in if no administrator is left. The setup link before it stops working.
 
-It opens in a browser on this computer until it is used. With the private link on, a second link opens the CYFR app on any computer, good for an hour. Neither is saved anywhere.
+It opens in a browser, at CYFR's address if it has one and on this computer, and, with the private link on, in the CYFR app on any computer, where it is good for an hour. The way you chose is printed first. It works once and is not saved anywhere.
 
 A running CYFR is stopped for a few seconds and started again. At a terminal it asks first; --yes does not ask.`
 

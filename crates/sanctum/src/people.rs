@@ -212,12 +212,15 @@ const REMOVED_AND_ERASED: Refusal = Refusal::new(
 /// Said after that to one of them who brings an invitation.
 const NO_WAY_BACK: &str = "An invitation can't change that, and yours wasn't used. An \
     administrator can allow you again under Settings → People.";
-/// Said to whoever signs in at a home that nobody set up yet.
+/// Said to whoever signs in at a home that nobody set up yet. It ends on what
+/// the sign-in page tells whoever installed it, word for word (`OPENS`,
+/// web/prism/kernel/src/shell.ts).
 const NOT_SET_UP: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("not_set_up"),
     "This CYFR isn't set up yet. The person who installed it does that first, and can then \
-     invite you.",
+     invite you. Just installed it? Open the setup link that cyfr up printed, or make a new \
+     one with cyfr setup-link.",
 );
 /// Every reason a setup token opens nothing, said alike: it is not the
 /// home's one, it was spent, the home has none, or it is spelled as none.
