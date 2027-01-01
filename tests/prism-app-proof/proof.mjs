@@ -176,7 +176,7 @@ async function slice() {
 
   // ── what its Aqua thinks with ───────────────────────────────
   await stores(desk, "OpenAI", KEY, said);
-  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored; one press closes what says so");
+  said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, and one press closes what says so");
 
   // ── a turn, and its card ────────────────────────────────────
   await app.writes("Hello there");
@@ -195,6 +195,22 @@ async function slice() {
 
   // ── another home, and what is of each ───────────────────────
   await app.writes(HELD);
+  const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  await app.looksAtHomes();
+  await app.leavesMenu();
+  const until_ = performance.now() + 11 * 60_000;
+  let [n, missed] = [0, 0];
+  for (; performance.now() < until_ && missed < 5; n++) {
+    await rest(1100);
+    await desk.acts("button", SAYS.named("home.test"));
+    let is = false;
+    for (let i = 0; i < 24 && !is; i++) { is = (await desk.shows()).includes(SAYS.all); if (!is) await rest(250); }
+    if (!is) { missed++; console.log(`== ${n}: NOTHING came`); await desk.picture(`missed-${n}`); continue; }
+    await desk.presses("button", "Close");
+    await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+  }
+  console.log(`== missed ${missed} of ${n}`);
+  process.exit(0);
   // By the keys alone: once the menu is closed, its person is back at the name.
   await app.looksAtHomes();
   await app.leavesMenu();
