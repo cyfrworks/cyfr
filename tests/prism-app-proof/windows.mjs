@@ -52,6 +52,8 @@ async function hello({ desk, hand, password }) {
   const isAsked = async () => (await hand("shows", ASKS)) !== "";
   return {
     isAsked,
+    /** Calls the system's own question off. */
+    callsOff: () => hand("presses", ASKS, "button", "Cancel"),
     /** Says to the system's own question that it is them. Windows takes a PIN with its last figure. */
     async isThere() {
       await until("the system's question", isAsked);
