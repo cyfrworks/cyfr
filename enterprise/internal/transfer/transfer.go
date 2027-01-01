@@ -1064,6 +1064,9 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 			return e.box.Delete(e.ctx, row.ID, refused) // It was put back once, and has the home again.
 		}
 		if has(handedOff) && !has(routed) && row.Claimed > 0 {
+			if asks, err := e.box.Asks(e.ctx, row.ID, routed, handedOff); err != nil || !asks {
+				return err
+			}
 			return e.says(e.ctx, row, routed, said{Generation: row.Claimed})
 		}
 		return nil // The node the home left takes it away once it has heard.
@@ -1072,11 +1075,17 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 			return nil // The other node does once it has heard.
 		}
 	case sent && !has(refused) && (has(prepare) || has(importKey)):
+		if asks, err := e.box.Asks(e.ctx, row.ID, abandon, prepare, importKey); err != nil || !asks {
+			return err
+		}
 		return e.says(e.ctx, row, abandon, e.has(e.ctx, row))
 	case !sent && has(refused):
 		return nil // That node does once it has heard why.
 	case !sent && (has(prepare) || has(bundle) || has(handedOff)):
-		// It asks still: it was not told, or that did not arrive, or it asks late.
+		// It was not told, or that did not arrive, or it asks late.
+		if asks, err := e.box.Asks(e.ctx, row.ID, abandon, prepare, bundle, handedOff); err != nil || !asks {
+			return err
+		}
 		return e.refuses(e.ctx, row)
 	}
 	return e.box.Delete(e.ctx, row.ID, kinds...)

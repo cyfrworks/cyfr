@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -322,6 +323,75 @@ func stays(t *testing.T, a, b *side, home, id string) {
 	b.comes(id, store.TransferAbandoned)
 	a.is(host)
 	b.gone(home)
+}
+
+// A node looks at what the two have said, and by the time that it goes on by that the transfer is over and
+// all of it was taken away. Nobody asks it anything then, and it says nothing more of that.
+func TestWhatWasTakenAwayWhileItWasListedIsNotAnswered(t *testing.T) {
+	t.Parallel()
+	type does = func(method, key string, text []byte) bool
+	tellsItsKey := func(*replicatest.Bucket) does { return puts(importKey) }
+	// What begins a transfer goes first, and whoever fails at that has all of it stay.
+	isTakenAway := func(bucket *replicatest.Bucket) does {
+		return func(method, key string, _ []byte) bool {
+			return method == http.MethodDelete && strings.HasSuffix(key, "/"+prepare) && bucket.Get("group/"+key) != nil
+		}
+	}
+	begins := func(a, b *side, id string) {
+		a.comes(id, store.TransferPreparing)
+		b.comes(id, store.TransferPreparing)
+	}
+	leaves := func(a, b *side, id string) {
+		b.comes(id, store.TransferDone)
+		eventually(a.T, "the home is gone where it was", func() bool {
+			all, err := a.rows.Homes()
+			return err == nil && len(all) == 0
+		}, a, b)
+	}
+	for name, test := range map[string]struct {
+		// waits is what the storage does not do until the look has listed a message of the kind, and comes
+		// how far the transfer comes before that.
+		waits  func(*replicatest.Bucket) does
+		sender bool
+		comes  func(a, b *side, id string)
+		kind   string
+		// ends has the transfer be over, beside what waited.
+		ends func(a, b *side, id string) error
+	}{
+		"no by the other node, which the sender gave up": {tellsItsKey, false, begins, prepare, func(a, _ *side, id string) error { return a.givesUp(a.Context(), id) }},
+		"no by the other node, which said so already":    {tellsItsKey, false, begins, prepare, func(_, b *side, id string) error { return b.givesUp(b.Context(), id) }},
+		"that nothing comes of it, by the sender":        {tellsItsKey, true, begins, prepare, func(a, _ *side, id string) error { return a.givesUp(a.Context(), id) }},
+		"that it is open, by the other node":             {isTakenAway, false, leaves, handedOff, func(_, _ *side, _ string) error { return nil }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			looks, other := b, a
+			if test.sender {
+				looks, other = a, b
+			}
+			free := holds(bucket, test.waits(bucket))
+			id, err := a.Begin(t.Context(), home, b.key.ID(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.comes(a, b, id)
+			came, passes := looks.lists(test.kind)
+			<-came
+			if err := test.ends(a, b, id); err != nil {
+				t.Fatal(err)
+			}
+			free()
+			eventually(t, "nothing is left of what was said", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+			other.stops() // It would take away what is said again.
+			looked := looks.looked.Load()
+			passes()
+			eventually(t, "that node has looked, and looked again", func() bool { return looks.looked.Load() >= looked+2 }, looks)
+			if left := lettersIn(bucket); len(left) > 0 {
+				t.Errorf("there is %v", left)
+			}
+		})
+	}
 }
 
 // The other node said no and did not hear that this arrived. It is no all the same:

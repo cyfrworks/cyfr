@@ -95,7 +95,7 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 			return e.reads(row, there)
 		}
 		if row.Primary == e.self && !has(refused) {
-			if asks, err := e.unended(row, there); err != nil || !asks {
+			if asks, err := e.box.Asks(e.ctx, row.ID, dismiss, there...); err != nil || !asks {
 				return err
 			}
 			// Of a home that is this node's no more there is nothing to say but that.
@@ -113,8 +113,7 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 				return nil // That node does once it has heard why.
 			}
 			if has(appoint) {
-				// This node may have taken it all away since, as it heard that it is over.
-				if asks, err := e.unended(row, there); err != nil || !asks {
+				if asks, err := e.box.Asks(e.ctx, row.ID, dismiss, appoint); err != nil || !asks {
 					return err
 				}
 				return e.refuses(e.ctx, row)
@@ -122,21 +121,6 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 		}
 	}
 	return e.box.Delete(e.ctx, row.ID, kinds...)
-}
-
-// unended is whether something of what was listed asks still, and nobody has said that it is over. A
-// list is of no one moment, and may have some of what is taken away meanwhile. But that it is over is
-// taken away last (kinds): where it is not there, and another is that is looked at after, it was not said.
-func (e *Standbys) unended(row store.Stand, there []string) (bool, error) {
-	if over, err := e.box.Kept.Read(e.ctx, row.ID, dismiss); err != nil || over != nil {
-		return false, err
-	}
-	for _, kind := range there {
-		if text, err := e.box.Kept.Read(e.ctx, row.ID, kind); err != nil || text != nil {
-			return err == nil, err
-		}
-	}
-	return false, nil
 }
 
 // reads has it be known what the other node has yet of a home that it stands by for no more, by what
