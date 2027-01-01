@@ -3,8 +3,8 @@
 
 // Aqua as a whole in a real browser: in its bath on each page that holds
 // nothing yet, clear of the words beside it and of what is pressed there, and
-// over the edge of what it asks, in room of its own. Where somebody wants
-// less motion it is still.
+// over the edge of what it asks, in room of its own, and nowhere so small that
+// its eyes are lost. Where somebody wants less motion it is still.
 //
 //   node build.mjs && node test/scenes.mjs [folder for pictures]
 
@@ -49,6 +49,9 @@ const stands = () => {
   };
 };
 
+/** In the application: each of Aqua's faces on the screen that is too small for its eyes. */
+const small = () => [...document.querySelectorAll(".aqua-face")].filter((face) => face.checkVisibility()).map((face) => face.getBoundingClientRect()).filter(({ width, height }) => width < 24 || height < 24).map(({ width, height }) => [width, height]);
+
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true }));
   /** A browser in which its person came in. */
@@ -80,6 +83,7 @@ await proof(async (keep) => {
       await page.resize(width, height);
       await sleep(80);
       assert.deepEqual(await page.call(APP, stands), { baths: 1, title, clear: true, held: true, whole: true, wide: true }, `${name}, ${size}`);
+      assert.deepEqual(await page.call(APP, small), [], `${name}, ${size}`);
       await shoot(`${name}-${size}`);
     }
     await page.resize(1440, 900);
@@ -131,6 +135,7 @@ await proof(async (keep) => {
     await page.resize(width, height);
     await sleep(100);
     assert.deepEqual(await page.call(APP, peeks), { on: true, clear: true, within: true }, size);
+    assert.deepEqual(await page.call(APP, small), [], size);
     await shoot(`question-${size}`);
   }
   await page.resize(1440, 900);

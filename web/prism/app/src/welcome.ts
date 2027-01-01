@@ -7,4 +7,4 @@ import { aquaFace } from "../../shared/src/aqua.ts";
 import { el } from "./dom.ts";
 
 export const welcome = (): HTMLElement =>
-  el("header", { class: "welcome" }, aquaFace("welcome-face"), el("p", {}, "Dear Alchemist…"), el("h2", {}, "Welcome to CYFR,", el("br"), "your secure personal foundry."));
+  el("header", { class: "welcome" }, aquaFace(), el("p", {}, "Dear Alchemist…"), el("h2", {}, "Welcome to CYFR,", el("br"), "your secure personal foundry."));
