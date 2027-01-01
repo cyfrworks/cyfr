@@ -57,7 +57,10 @@ export type Waits = "all" | "guard" | "nothing";
  * page alike. There is one press at a time: one key or one pointer that
  * goes down on a control once it is armed and comes up on it. A second
  * thing that goes down ends it and begins none, and so does whatever comes,
- * goes or moves in between. The guard keeps nothing of what was ended: a
+ * goes or moves in between. A menu or a list that the system shows takes the
+ * end of the press that opened it, and nobody hears of that: such a press is
+ * over once the same pointer moves with nothing held, or goes down again.
+ * The guard keeps nothing of what was ended: a
  * pointer's click that is no press is known by itself, and Enter and Space
  * click nothing, since the guard presses for them as they come up. A click
  * that says no pointer made it is what reads the page to its person, and
@@ -74,6 +77,10 @@ export class Guard {
   #press: Press | undefined;
   /** The pointer's press that came up where it went down, until its browser clicks. */
   #up: Press | undefined;
+  /** The mouse, as what a press is by. */
+  #mouse: string | undefined;
+  /** The browser said of a pointer that it went down, and its word of the mouse for that is still to come: at once, or as a finger comes up. */
+  #told = false;
   /** What a key presses, by the control or by what the control's press may begin in. */
   readonly #pressed = new WeakMap<object, Pressed>();
   /** What a key presses now, as it comes up: the one click that is taken whole. */
@@ -173,12 +180,15 @@ export class Guard {
       for (let at = target as Node | null; at; at = at.parentNode) if (this.#pressed.has(at)) return this.#pressed.get(at);
       return undefined;
     };
-    /** Whether what is kept of Enter is kept for a list to choose from. */
-    const listed = () => (this.#writing as Element | null | undefined)?.tagName?.toLowerCase() === "select";
-    /** Begins the press of `by` on `presses`, or ends the one there is: a second thing that goes down is none itself. */
+    /** Whether `on` is a list to choose from. */
+    const isList = (on: EventTarget | null | undefined) => (on as Element | null | undefined)?.tagName?.toLowerCase() === "select";
+    /** Whether what is kept of Enter is kept for such a list. */
+    const listed = () => isList(this.#writing);
+    /** Begins the press of `by` on `presses`, or ends the one there is: a second thing that goes down is none itself. A pointer that goes down again is no second thing: it came up since, and nobody heard. */
     const begins = (by: string, on: EventTarget | null, { control, waits }: Pressed, button?: number) => {
       this.#up = undefined;
-      this.#press = this.#press ? undefined : { by, on, presses: control, armed: waits === "nothing" || !this.holds, whole: true, ...(button === undefined ? {} : { button }) };
+      const isOther = this.#press && (button === undefined || this.#press.by !== by);
+      this.#press = isOther ? undefined : { by, on, presses: control, armed: waits === "nothing" || !this.holds, whole: true, ...(button === undefined ? {} : { button }) };
     };
     page.addEventListener("keydown", (event) => {
       const { key, code, repeat, target, isComposing, keyCode, metaKey } = event as KeyboardEvent;
@@ -225,15 +235,29 @@ export class Guard {
       this.#pressing = undefined;
     }, true);
     page.addEventListener("pointerdown", (event) => {
-      const { pointerId, button, target } = event as PointerEvent;
+      const { pointerId, pointerType, button, target } = event as PointerEvent;
       if (listed()) this.#writing = undefined;
+      this.#told = pointerType !== "touch";
       begins(`pointer ${pointerId}`, target, { control: target as HTMLElement, waits: "all" }, button);
     }, true);
-    // A mouse tells of its second button by no pointer of its own: it ends the press as any second thing does.
+    page.addEventListener("pointermove", (event) => {
+      const { pointerId, pointerType, buttons } = event as PointerEvent;
+      if (pointerType !== "mouse") return;
+      this.#mouse = `pointer ${pointerId}`;
+      // The list has closed, and took the end of the press that opened it.
+      if (buttons === 0 && this.#press?.by === this.#mouse && isList(this.#press.on)) this.#press = undefined;
+    }, true);
     page.addEventListener("mousedown", (event) => {
-      if ((event as MouseEvent).button !== (this.#press ?? this.#up)?.button) this.#press = this.#up = undefined;
+      const { button, buttons, target } = event as MouseEvent;
+      const told = this.#told;
+      this.#told = false;
+      // WebKit takes a mouse whose end a list took for one that is still down, and tells of no pointer as it goes down again, here or after a list in the application's frame. It is no second button: no other is held.
+      if (!told && this.#mouse && [1, 2, 4].includes(buttons)) return begins(this.#mouse, target, { control: target as HTMLElement, waits: "all" }, button);
+      // A mouse tells of its second button by no pointer of its own: it ends the press as any second thing does.
+      if (button !== (this.#press ?? this.#up)?.button) this.#press = this.#up = undefined;
     }, true);
     const lifts = (event: Event) => {
+      if ((event as PointerEvent).pointerType === "touch") this.#told = event.type === "pointerup";
       const press = this.#press;
       if (press?.by !== `pointer ${(event as PointerEvent).pointerId}`) return;
       this.#press = undefined;
