@@ -7,7 +7,7 @@
 use prism_host::commands::MAIN;
 use prism_host::system::menu::{Choice, Offer};
 use tauri::menu::{
-    CheckMenuItem, ContextMenu as _, IsMenuItem, Menu, MenuItem, PredefinedMenuItem,
+    CheckMenuItem, ContextMenu as _, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu,
 };
 use tauri::{AppHandle, LogicalPosition, Manager as _, Wry};
 
@@ -69,4 +69,9 @@ fn shows(app: &AppHandle, offers: Vec<Offer>) -> tauri::Result<()> {
 pub(super) fn line(app: &AppHandle, id: &str) -> Option<Choice> {
     let nth: usize = id.strip_prefix(LINE)?.parse().ok()?;
     held(&app.state::<Waiting>().choices).get(nth).cloned()
+}
+
+/// Has the program's menu, which is `head`, be called `name`.
+pub(super) fn names(_: &AppHandle, head: &Submenu<Wry>, name: String) {
+    let _ = head.set_text(name);
 }

@@ -217,9 +217,9 @@ async function slice() {
   await presses("button", "This is me");
 
   // ── a home ──────────────────────────────────────────────────
-  await sees("Your CYFRs");
-  await picture("your-cyfrs");
-  await types("entry", "A link to it, or its address", home.setup);
+  await sees("Paste the link you were given.");
+  await picture("add-a-cyfr");
+  await types("entry", "Link", home.setup);
   await presses("button", "Add");
   await sees("Live · home.test");
   await sees("Add a model key so your Aqua can reply");
@@ -262,7 +262,7 @@ async function slice() {
   // ── another home, and what is of each ───────────────────────
   await types("entry", "Message", HELD);
   await chooses("home.test", "Add a CYFR…");
-  await types("entry", "A link to it, or its address", work.setup);
+  await types("entry", "Link", work.setup);
   await presses("button", "Add");
   await sees("Live · work.test");
   await sees("Add a model key so your Aqua can reply");

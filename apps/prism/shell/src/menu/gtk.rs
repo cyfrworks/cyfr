@@ -12,10 +12,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{CheckMenuItem, Menu, MenuItem, SeparatorMenuItem, gdk};
+use gtk::{
+    CheckMenuItem, Container, Label, Menu, MenuBar, MenuItem, SeparatorMenuItem, Widget, gdk,
+};
 use prism_host::commands::MAIN;
 use prism_host::system::menu::{Choice, Offer};
-use tauri::{AppHandle, Manager as _};
+use tauri::menu::Submenu;
+use tauri::{AppHandle, Manager as _, Wry};
 
 use super::{UNDER_THE_NAME, chose};
 use crate::windows;
@@ -94,4 +97,28 @@ fn shows(app: &AppHandle, offers: Vec<Offer>) -> Option<()> {
     menu.popup_at_rect(&over, &place, corner, corner, None);
     OPEN.set(Some((menu, is_over)));
     Some(())
+}
+
+/// Has the program's menu be called `name`. The framework gives the new name to
+/// an item that has no label itself, but a box with one in it, and nothing comes
+/// of that.
+pub(super) fn names(app: &AppHandle, _: &Submenu<Wry>, name: String) {
+    let its = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let bar = its
+            .get_webview_window(MAIN)
+            .and_then(|main| main.default_vbox().ok())
+            .and_then(|window| of_kind::<MenuBar>(&window));
+        let head = bar.and_then(|bar| of_kind::<MenuItem>(&bar));
+        let within = head.and_then(|head| head.child()?.downcast::<gtk::Box>().ok());
+        if let Some(label) = within.and_then(|within| of_kind::<Label>(&within)) {
+            label.set_text(&name);
+        }
+    });
+}
+
+/// The first of what `within` holds that is of this kind.
+fn of_kind<Kind: IsA<Widget>>(within: &impl IsA<Container>) -> Option<Kind> {
+    let held = within.children().into_iter();
+    held.filter_map(|it| it.downcast().ok()).next()
 }

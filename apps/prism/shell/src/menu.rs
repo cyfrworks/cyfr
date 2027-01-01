@@ -126,7 +126,7 @@ pub(crate) fn says(app: &AppHandle, waits: Waits) {
         return;
     };
     if before.head() != waits.head() {
-        let _ = head.set_text(waits.head());
+        at::names(app, &head, waits.head());
     }
     for (entry, its) in Entry::ALL.into_iter().zip(entries) {
         if entry.label(&before) != entry.label(&waits) {
