@@ -227,8 +227,8 @@ export class Kernel {
   }
 
   /** Tells the host which page its person is on: where they come back to when the application is loaded anew. */
-  page(page: Page): void {
-    this.#bridge.page(page);
+  page(page: Page, thread?: string): void {
+    this.#bridge.page(page, thread);
   }
 
   /** Tells the host whether something is there that its person has not seen. */

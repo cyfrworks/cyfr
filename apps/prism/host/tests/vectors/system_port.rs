@@ -128,11 +128,13 @@ fn page_of(json: &Json) -> Page {
                 shown: it["shown"].as_bool().unwrap(),
             }),
             account: json.get("account").map(account),
+            adds: json.get("adds").is_some(),
             adding: json.get("adding").map(|it| {
                 Box::new(Going {
                     home: it.get("home").map(string),
                     name: it.get("name").map(string),
                     by_link: it.get("by_link").is_some(),
+                    invited: it.get("invited").is_some(),
                     note: it.get("note").map(note),
                 })
             }),

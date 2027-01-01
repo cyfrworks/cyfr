@@ -12,9 +12,13 @@ import type { People } from "./people.ts";
 /** What their Aqua lacks before it has a key. */
 export const KEYLESS = "Add a model key so your Aqua can reply, or choose another model under Your Aqua.";
 
-/** Greets them by the name that everyone here reads, once the home has one. `stands` says how it is with their Aqua, and `ways` lead on from there. */
-export function welcome(people: People, stands: HTMLElement, ...ways: HTMLElement[]): HTMLElement {
+/** Greets its person by the name that everyone here reads, once the home has one. */
+export function greeting(people: People): HTMLElement {
   const greets = el("h2", {});
   people.says(greets, () => void (greets.textContent = people.mine === undefined ? "Welcome." : `Welcome, ${people.mine}.`));
-  return el("div", { class: "first welcome" }, aquaFace(), greets, el("p", {}, TAGLINE), stands, el("div", { class: "acts" }, ...ways));
+  return greets;
 }
+
+/** `stands` says how it is with their Aqua, and `ways` lead on from there. */
+export const welcome = (people: People, stands: HTMLElement, ...ways: HTMLElement[]): HTMLElement =>
+  el("div", { class: "first welcome" }, aquaFace(), greeting(people), el("p", {}, TAGLINE), stands, el("div", { class: "acts" }, ...ways));

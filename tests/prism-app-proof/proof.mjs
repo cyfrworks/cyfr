@@ -61,6 +61,8 @@ async function pressed(page, where, id) {
 }
 
 const app = pages(desk);
+/** Whether the app has a window before its person that is called `title`. */
+const isCalled = async (title) => (await desk.shows()).split("\n").includes(`frame: ${title}`);
 
 /** Closes the app and opens it again, where it is at `host` by itself. */
 async function opensAgain(host) {
@@ -107,8 +109,8 @@ async function slice() {
   await desk.comesBack(signs, DEVICE);
   await desk.sees(SAYS.first);
   assert.match(await desk.shows(), SAYS.signedIn(NAME));
-  await desk.picture("signed-in");
-  said("one touch later the browser hands what was signed to the app, which writes it and says whose account it is, over the page where the first home is added");
+  await desk.picture("add-a-cyfr");
+  said("one touch later the browser hands what was signed to the app, which writes it and says whose account it is, over the page that adds a home");
 
   // ── a home ──────────────────────────────────────────────────
   await app.addsFirst("home.test", home.setup);
@@ -136,14 +138,20 @@ async function slice() {
   await desk.sees("You said: Hello there");
   await desk.picture("the-run-goes-on");
   // The application has the keyboard back as the card's window goes: what comes is before its person, and the title says of nothing that it is new.
-  assert.ok((await desk.shows()).split("\n").includes(`frame: ${SAYS.title}`), "what its person reads counts as read");
+  assert.ok(await isCalled(SAYS.title("home.test")), "what its person reads counts as read, and the window says at which home they are");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
   said("allowed once, the run goes on: the model was asked once, and its answer is in the thread, where it counts as read");
 
   // ── another home, and what is of each ───────────────────────
   await app.writes(HELD);
+  // By the keys alone: once the menu is closed, its person is back at the name.
   await app.looksAtHomes();
+  await app.leavesMenu();
+  await desk.keys("Return");
+  await desk.sees(SAYS.another);
+  await desk.picture("the-menu-at-the-name");
+  await app.leavesMenu();
   await app.adds("work.test", work.setup);
   assert.doesNotMatch(await desk.shows(), /Hello there|weather/, "nothing of the one home is at the other");
   await desk.picture("another-home");
@@ -159,17 +167,27 @@ async function slice() {
   await app.allowsAlways();
   await until("the model holding its answer", async () => (await home.asked()).at(-1)?.held);
   await app.goes("work.test");
+  await app.looksAtHomes();
   await home.release();
   await desk.sees(SAYS.request);
-  assert.ok((await desk.shows()).includes(SAYS.live("work.test")));
+  const shown = await desk.shows();
+  assert.ok(shown.includes(SAYS.live("work.test")));
+  assert.ok(!shown.includes(SAYS.another), "the card waits for no menu, and comes in its place");
   await desk.sees("https://home.test");
   await desk.picture("a-card-of-the-other-home");
+  // Set aside, it is said where the program is named, and by no application.
+  await app.setsAside();
+  await until("the title saying that it waits", () => isCalled(`work.test · ${SAYS.elsewhere}`));
+  await desk.picture("a-card-waits-elsewhere");
+  assert.doesNotMatch(await desk.shows(), /^button: 1 card waiting$/m);
+  await app.takesUp();
+  await desk.sees("https://home.test");
   await app.allows();
   await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
   await home.release();
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
-  said("a card of the home that is not shown says whose it is, and its answer goes there");
+  said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
   await app.goes("home.test");
   await desk.sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
@@ -177,6 +195,16 @@ async function slice() {
     assert.ok(!folder.includes(other), `no home is told of ${other}`);
   }
   said("neither home holds a word of the other");
+
+  // ── back where one was ──────────────────────────────────────
+  await app.begins("Errands");
+  await app.goes("work.test");
+  await app.isIn("Today");
+  await app.goes("home.test");
+  await app.isIn("Errands");
+  await desk.picture("back-in-the-thread");
+  await app.goesToToday();
+  said("whoever goes to the other home and comes back is in the thread they left");
 
   // ── a picture ───────────────────────────────────────────────
   await sendsPicture(desk, said);

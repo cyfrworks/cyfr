@@ -42,7 +42,7 @@ RUN apt-get update \
 COPY browser.desktop /usr/share/applications/
 COPY mimeapps.list /etc/xdg/mimeapps.list
 COPY sway.conf /etc/
-COPY browser.sh hand.py wayland.sh /
+COPY browser.sh hand.py wall.sh wayland.sh /
 
 # As in the machine it is made of: whoever starts it says that systemd is root.
 USER ada

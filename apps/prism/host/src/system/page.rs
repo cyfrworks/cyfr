@@ -152,6 +152,9 @@ pub struct Going {
     /// As in a home's row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_link: bool,
+    /// Whether an invitation goes with what was given.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub invited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
 }
@@ -287,6 +290,10 @@ pub enum Page {
         homes: Vec<HomeRow>,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
+        /// Its person asked to add one: it is no list, until they let go of
+        /// that.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        adds: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         adding: Option<Box<Going>>,
     },
@@ -422,12 +429,13 @@ impl Submit {
             Page::Homes {
                 homes,
                 account,
+                adds,
                 adding,
             } => {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
                 let act = fields.need("act", case)?;
-                let (is_signed_in, adds) = (account.is_some(), adding.is_some());
+                let (is_signed_in, adds) = (account.is_some(), *adds || adding.is_some());
                 Ok(Self::Homes(homes_act(act, homes, is_signed_in, adds)?))
             }
             Page::SignIn(step) => {

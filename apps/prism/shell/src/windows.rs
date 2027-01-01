@@ -21,7 +21,7 @@ use tauri::{
 #[cfg(target_os = "linux")]
 use crate::popups;
 use crate::shell::held;
-use crate::{Shell, refuse};
+use crate::{Shell, presses, refuse};
 
 /// Where the keyboard is, by what CYFR's own windows tell: each says when it
 /// has it and when it has it no more, and none says where it went then.
@@ -65,6 +65,25 @@ static IS_LEFT: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "linux")]
 const LEFT: &str = "Press here to go on.";
 
+/// Whether the menu at the name is open. It has the keyboard then, which is
+/// CYFR's though none of its windows says so.
+#[cfg(target_os = "linux")]
+static IN_MENU: AtomicBool = AtomicBool::new(false);
+
+/// The menu at the name comes up, or it is gone.
+#[cfg(target_os = "linux")]
+pub(crate) fn has_menu(is_open: bool) {
+    IN_MENU.store(is_open, Ordering::Release);
+}
+
+/// The menu at the name is gone, and nothing was chosen of it: its person is
+/// back at the application, or went to another program past it.
+#[cfg(target_os = "linux")]
+pub(crate) fn left_menu(app: &AppHandle) {
+    has_menu(false);
+    looks(app, MAIN);
+}
+
 /// The program was started by nobody's press: its person is elsewhere.
 #[cfg(target_os = "linux")]
 pub(crate) fn starts_unasked() {
@@ -81,6 +100,11 @@ fn keyboard(app: &AppHandle) -> Keyboard {
         *keyboard = Keyboard::Ours;
     }
     *keyboard
+}
+
+/// Whether the window of `label` has the keyboard.
+pub(crate) fn is_at(app: &AppHandle, label: &'static str) -> bool {
+    keyboard(app) == Keyboard::In(label)
 }
 
 /// Its person presses to quit by the close of a window, wherever they are: a
@@ -131,18 +155,26 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
         }
     } else if *keyboard == Keyboard::In(label) {
         *keyboard = Keyboard::Left(label);
-        // Asked from another thread, it is looked at after whatever the
-        // windows have to say now.
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = app.clone().run_on_main_thread(move || stays(&app, label));
-        });
+        looks(app, label);
     }
+}
+
+/// Has it looked at where the keyboard went from the window of `label`. Asked
+/// from another thread, that is after whatever the windows have to say now.
+fn looks(app: &AppHandle, label: &'static str) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = app.clone().run_on_main_thread(move || stays(&app, label));
+    });
 }
 
 /// The window of `label` lost the keyboard and is there still: its person is
 /// at another program.
 fn stays(app: &AppHandle, label: &'static str) {
+    #[cfg(target_os = "linux")]
+    if IN_MENU.load(Ordering::Acquire) {
+        return;
+    }
     let mut keyboard = held(&KEYBOARD);
     if *keyboard == Keyboard::Left(label) && app.get_webview_window(label).is_some() {
         *keyboard = Keyboard::Elsewhere;
@@ -278,10 +310,22 @@ pub(crate) fn calls_from(app: &AppHandle) {
 /// nobody tells before the window is there.
 const FRAME: f64 = 48.0;
 
+/// What the window is called in which CYFR asks.
 const TITLE: &str = "CYFR";
-/// The title while something is there that the person has not seen, or waits
-/// for them. It stands where others see it, and says no more.
-const UNREAD: &str = "• CYFR";
+
+/// What the application's window is called, by the host's word.
+static TITLED: Mutex<String> = Mutex::new(String::new());
+
+/// What it says in its title now. A mark before that says that something is
+/// there that the person has not seen, or waits for them, and no more, since it
+/// stands where others see it.
+fn title(app: &AppHandle) -> String {
+    let is_marked = [&IS_UNREAD, &IS_LEFT]
+        .iter()
+        .any(|it| it.load(Ordering::Acquire));
+    let mark = if is_marked || waits(app) { "• " } else { "" };
+    format!("{mark}{}", held(&TITLED))
+}
 
 /// Both WebViews reach no network: the documents and the port to the host are
 /// the program's own schemes. All else of WebKitGTK's goes by a proxy where
@@ -380,6 +424,7 @@ pub fn make<R: Resource>(
     if label == MAIN {
         IS_LEFT.store(false, Ordering::Release);
         IS_UNREAD.store(false, Ordering::Release);
+        window = window.title(title(app));
     }
     if label == SYSTEM {
         WAS_HANDED_ON.store(false, Ordering::Release);
@@ -418,6 +463,13 @@ pub fn make<R: Resource>(
             focused(&its, label, *has);
         }
     });
+    // Where none is seen, no menu comes up at the name, and the program's own
+    // leads to the same.
+    if label == MAIN
+        && let Err(why) = presses::sees(&window)
+    {
+        eprintln!("what is pressed in the application's window is not seen: {why}");
+    }
     let is_told = refuse::every_window(&window);
     #[cfg(not(target_os = "macos"))]
     let is_told = is_told.and_then(|()| dying(&window));
@@ -550,7 +602,9 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
     for signal in ["visibility-notify-event", "window-state-event"] {
         let app = app.clone();
         window.connect_local(signal, false, move |_| {
-            disturbed(&app.state::<Shell>());
+            if let Some(shell) = app.try_state::<Shell>() {
+                disturbed(&shell);
+            }
             // It is for whoever else hears it too.
             Some(false.to_value())
         });
@@ -565,13 +619,17 @@ pub(crate) fn marks(app: &AppHandle, unread: bool) {
     names(app);
 }
 
-/// Says in the title of the application's window whether something is there for
-/// its person.
+/// The application's window is called `title` from now.
+pub(crate) fn titled(app: &AppHandle, title: String) {
+    if std::mem::replace(&mut *held(&TITLED), title.clone()) != title {
+        names(app);
+    }
+}
+
+/// Has the application's window say its title as it is now.
 fn names(app: &AppHandle) {
-    let is_left = IS_LEFT.load(Ordering::Acquire);
-    let is_marked = IS_UNREAD.load(Ordering::Acquire) || is_left || waits(app);
     if let Some(main) = app.get_webview_window(MAIN) {
-        let _ = main.set_title(if is_marked { UNREAD } else { TITLE });
+        let _ = main.set_title(&title(app));
     }
 }
 
@@ -654,6 +712,8 @@ pub fn arrange(app: &AppHandle) {
         asking.set_modal(true);
     }
     let Some(main) = main else {
+        #[cfg(target_os = "linux")]
+        crate::menu::at::goes();
         return;
     };
     #[cfg(windows)]

@@ -538,8 +538,20 @@ fn what_is_told_is_in_the_envelope() {
         ..Beside::default()
     };
     assert_eq!(json_of(&bridge.home(&says, beside)), home);
+    let shares = Whereabouts {
+        page: PageName::parse("settings.registries").unwrap(),
+        thread: None,
+    };
     home["page"] = "settings.registries".into();
-    beside.page = PageName::parse("settings.registries");
+    beside.place = Some(&shares);
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
+    let thread = Whereabouts {
+        page: PageName::parse("thread").unwrap(),
+        thread: ThreadRef::parse(THREAD).ok(),
+    };
+    home["page"] = "thread".into();
+    home["thread"] = THREAD.into();
+    beside.place = Some(&thread);
     assert_eq!(json_of(&bridge.home(&says, beside)), home);
     home["signed"] = true.into();
     beside.signed = true;
