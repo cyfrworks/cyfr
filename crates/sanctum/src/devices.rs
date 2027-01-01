@@ -44,7 +44,7 @@ use crate::cards::{Also, Arguments};
 use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
 use crate::handlers::elsewhere;
-use crate::letting::{asks_no_more, tells_no_more};
+use crate::letting::{asks_no_more, still_theirs, tells_no_more};
 use crate::link;
 use crate::live::whose;
 use crate::ops::PairingRemove;
@@ -458,10 +458,14 @@ pub(crate) fn end_where(
     ends: impl Fn(&DeviceRow) -> bool,
     by: Option<&EndedBy>,
 ) -> Result<(), Refusal> {
-    let rows = core.rows(tx);
+    let rows = core.rows_mut(tx);
     for device in rows.devices_of(person)? {
         match ends(&device) {
-            true if device.is_out() => asks_no_more(core, tx, device.kid),
+            // It may wait to be let back in, and hears that nobody can.
+            true if device.is_out() => {
+                asks_no_more(core, tx, device.kid);
+                rows.signal(DEVICES);
+            }
             true => end(core, tx, device, by.cloned())?,
             false => {}
         }
@@ -1222,23 +1226,20 @@ impl Devices {
     }
 
     /// How a device that `waits` stands by now. One that its person refused
-    /// meanwhile waits on, as one that is out, and is told that.
+    /// meanwhile waits on, as one that is out, and is told that. One that they
+    /// could not let in any more is refused, and told why.
     pub async fn settled(&self, waits: &mut Waits) -> Result<Settled, Refusal> {
         let (core, was_out) = (self.core.clone(), waits.is_out);
         let (kid, of, peer) = (waits.kid, waits.person, waits.peer);
         let (home, ingress) = (waits.home.clone(), waits.ingress);
         let settled = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
-            if let Some(row) = rows.device(&kid)?.filter(|row| row.person == of)
-                && row.state != DeviceState::Admitted
-            {
+            let (_, row) = still_theirs(&rows, of, &kid)?;
+            if row.state != DeviceState::Admitted {
                 let refused = (row.is_out() && !was_out).then(|| let_out(row.ended_by.as_ref()));
                 return Ok((None, refused));
             }
             let (person, mut device) = let_in(&rows, kid)?;
-            if person.id != of {
-                return Err(NOT_LET_IN);
-            }
             // The one its person's answer issued is good where they were.
             let issued = match good_at(&core, &device, &home, now.0)? {
                 Some(certificate) => certificate,
@@ -1549,8 +1550,7 @@ impl Devices {
             if core.connections.close(&device) {
                 core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
                 let home = device.home.clone();
-                core.unlocking
-                    .end(tx, device.kid, move |_, at| *at == home);
+                core.unlocking.end(tx, device.kid, move |_, at| *at == home);
                 end_sessions_where(&core, tx, person, |it| device.unlocked(it))?;
             }
             Ok(())

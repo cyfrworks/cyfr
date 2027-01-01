@@ -27,7 +27,7 @@ use crate::cards::FactKind;
 use crate::deck::{self, ShownFact};
 use crate::devices::{Devices, NOT_LET_IN, Waits, admit, key_of};
 use crate::entropy;
-use crate::people::{Signed, held_of, make_athanor, signed_by};
+use crate::people::{Signed, held_of, make_athanor, removed, signed_by};
 use crate::rates::{Counted, Kind, Tried};
 use crate::rows::{AthanorRow, DecisionRow, DeviceRow, DeviceState, Kept, PersonRow, Through};
 use crate::tables::{Rows, RowsMut};
@@ -88,14 +88,17 @@ impl Letting {
 }
 
 /// The device `kid` of `of`'s with its person, who is let in and whose account, as
-/// the home read it last, has its key still.
-fn still_theirs(
+/// the home read it last, has its key still. It is refused otherwise as it would
+/// be if it said hello again.
+pub(crate) fn still_theirs(
     rows: &Rows<'_, '_>,
     of: PersonId,
     kid: &Digest,
 ) -> Result<(PersonRow, DeviceRow), Refusal> {
-    let person = rows.person(of)?.filter(|person| person.admitted);
-    let person = person.ok_or(NOT_LET_IN)?;
+    let person = rows.person(of)?.ok_or(NOT_LET_IN)?;
+    if !person.admitted {
+        return Err(removed(rows, &person, false)?);
+    }
     let device = rows.device(kid)?.filter(|row| row.person == of);
     let device = device.ok_or(NOT_LET_IN)?;
     key_of(&held_of(&person)?, kid).ok_or(NOT_LET_IN)?;

@@ -7,7 +7,7 @@
 use prima::device::shown_code;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request};
 use sanctum::ops::{DecisionHandlers, DecisionList};
-use sanctum::{Greeted, Settled, Waits};
+use sanctum::{DEVICES, Greeted, Settled, Waits};
 
 use super::sessions::{bob_and_device, home_of_both};
 use super::*;
@@ -204,6 +204,47 @@ async fn an_answer_is_good_at_the_address_it_names_and_for_a_key_that_is_listed(
     let asks = home.sanctum.devices().asked(&here).await;
     let why = asks.map(drop).unwrap_err();
     assert_eq!(why.reason.as_str(), "device_not_let_in");
+}
+
+/// A device waits for as long as its person could let it in there, new or removed
+/// before. Once the home lets them in no more, or its own key is off their
+/// account, it is told at once what it hears as it says hello again.
+#[tokio::test]
+async fn a_device_that_nobody_can_let_in_any_more_waits_no_longer() {
+    for was_in in [false, true] {
+        for (of, ends_by) in [
+            (bob_and_device(), "removed"),
+            (alice(), "device_not_let_in"),
+        ] {
+            let home = home_of_both();
+            let me = home.alice().await;
+            let his = home.bob_comes(&me).await;
+            if was_in {
+                let person = if ends_by == "removed" { &his } else { &me };
+                drop(home.lets_device_in(&of).await);
+                home.removes_device(person, &of).await;
+            }
+            let mut waits = home.waits(&of).await;
+            let devices = home.sanctum.devices();
+            let stands = devices.settled(&mut waits).await;
+            assert!(matches!(stands, Ok(Settled::Waits)));
+            let mut heard = home.sanctum.store().signal(DEVICES);
+            heard.borrow_and_update();
+            if ends_by == "removed" {
+                super::door::keeps_out(&home, &me, &of).await;
+            } else {
+                let without = of.without_its_device("alice-recovery");
+                home.directory.serve(&of.identifier, without);
+                testing::follow_all(&home.sanctum).await;
+            }
+            assert!(heard.has_changed().unwrap(), "{ends_by}");
+            let told = devices.settled(&mut waits).await.err().unwrap();
+            assert_eq!(told.reason.as_str(), ends_by);
+            let asked = devices.asked(&waits).await.map(drop).unwrap_err();
+            let again = home.says_hello(&of, ORIGIN, None).await.err().unwrap();
+            assert_eq!([asked, again], [told.clone(), told]);
+        }
+    }
 }
 
 /// Whoever is signed in elsewhere is told that a device was let in, which it was
