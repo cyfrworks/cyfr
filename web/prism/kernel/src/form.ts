@@ -15,7 +15,7 @@ import { refused } from "./wire/rejection.ts";
 export const RECONNECTS = "Reconnecting…";
 
 /** What is said while something that was asked for is being done, and the page it was asked from is gone. */
-export const AT_WORK = "Your CYFR is doing what you asked for";
+export const AT_WORK = "Your CYFR is working on it…";
 
 /** What is said, after how, before a form is closed with what its person typed in it. */
 const GOES = "again to throw away what you typed.";
@@ -24,6 +24,8 @@ const GOES = "again to throw away what you typed.";
 export type Filled = { state: "done" | "signing" | "closed" };
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
+/** How a page that stands is dressed: which of the desktop app's own it is, and what is over its title and under its words. */
+type Dressed = { face: string; above: () => HTMLElement[]; below: () => HTMLElement[] };
 
 let count = 0;
 /** `control` under what it is called. */
@@ -59,6 +61,8 @@ export class FormDialog {
   #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true; /** What its person closes it by, and what they typed in it. */ closes: string; typed: Set<HTMLInputElement | HTMLTextAreaElement> } | undefined;
   /** What stands there of something that goes on and that its person closes by nothing, as it is said: it stays until whoever shows it has it go. */
   #stays: [title: string, ...sentences: string[]] | undefined;
+  /** How a page of the desktop app's own that stands so is dressed: which it is, and what is over its title and under its words, made anew each time it is shown. */
+  #dressed: Dressed | undefined;
 
   /** Hears that its person is done with what stands there, where that goes by another's word. */
   readonly #leaves: (() => void) | undefined;
@@ -75,7 +79,7 @@ export class FormDialog {
     // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
     this.dialog.addEventListener("close", () => {
       if (this.dialog.open) return;
-      if (this.#stays) return this.stands(...this.#stays);
+      if (this.#stays) return this.#standsAs(this.#dressed, ...this.#stays);
       const keeps = this.#keeps() || this.#tells();
       if (keeps || this.#left || (this.#leaves && this.#open)) this.dialog.showModal();
       if (!keeps && !this.#left) this.end();
@@ -167,11 +171,20 @@ export class FormDialog {
 
   /** Says something that goes on and that its person cannot call off. It has no key, a second Escape brings it straight back, and it stays until something else is shown or it is ended. */
   stands(title: string, ...sentences: string[]): void {
+    this.#standsAs(undefined, title, ...sentences);
+  }
+
+  /** The same, as a page of the desktop app's own: `face` says which, and what is drawn over its title and under its words says nothing and takes no press. */
+  standsAs(dressed: Dressed, title: string, ...sentences: string[]): void {
+    this.#standsAs(dressed, title, ...sentences);
+  }
+
+  #standsAs(dressed: Dressed | undefined, title: string, ...sentences: string[]): void {
     this.end("closed", false);
-    this.#faces(undefined);
-    this.#stays = [title, ...sentences];
+    this.#faces(dressed?.face);
+    [this.#stays, this.#dressed] = [[title, ...sentences], dressed];
     this.dialog.setAttribute("aria-busy", "true");
-    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...sentences.map((sentence) => el("p", { class: "lead" }, sentence)), this.notice);
+    this.dialog.replaceChildren(this.whose, ...(dressed?.above() ?? []), el("h2", { id: "form-title" }, title), ...sentences.map((sentence) => el("p", { class: "lead" }, sentence)), ...(dressed?.below() ?? []), this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#shown();
   }
@@ -180,11 +193,6 @@ export class FormDialog {
   #faces(face: string | undefined): void {
     if (face) this.dialog.setAttribute("data-face", face);
     else this.dialog.removeAttribute("data-face");
-  }
-
-  /** The same, for what stands by `stands`. */
-  faces(face: string): void {
-    this.#faces(face);
   }
 
   /** What was signed for is at work no longer, and nothing is said of how it ended. */
@@ -273,7 +281,7 @@ export class FormDialog {
     this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
-    this.#stays = undefined;
+    [this.#stays, this.#dressed] = [undefined, undefined];
     this.dialog.removeAttribute("aria-busy");
     for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
     if (shut && this.#leaves && this.dialog.open) {

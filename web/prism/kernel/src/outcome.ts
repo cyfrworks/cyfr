@@ -22,6 +22,8 @@ export const AT_WORK = "call_in_progress";
 export const OVER = "card_settled";
 /** Why the home answers nothing more to a call it did already, whose answer it gives once: that was lost on its way here. */
 export const DONE_BEFORE = "already_answered";
+/** Why the desktop app shows no more what the home gave to be shown once: the computer was locked since. */
+export const SHOWN_NO_MORE = "shown_no_more";
 /** What a window says whose call another window of its person's carried out, under the one signature there was. */
 export const DONE_ELSEWHERE = "done_elsewhere";
 

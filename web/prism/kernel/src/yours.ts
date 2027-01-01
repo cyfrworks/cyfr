@@ -7,7 +7,7 @@
 // how all stands in one page (`homes`), and which of these it is follows
 // from that. What a press does is the host's to decide, as of every page.
 
-import { drawing, shape } from "../../shared/src/aqua.ts";
+import { aquaFace, drawing, shape } from "../../shared/src/aqua.ts";
 import { account, quoted } from "../../shared/src/names.ts";
 import { tile } from "../../shared/src/tile.ts";
 import { el } from "./dom.ts";
@@ -26,7 +26,7 @@ export interface Pasted {
 }
 
 /** How a CYFR stands, in words. */
-const STANDS: Record<HomeRow["state"], string> = {
+const STANDS: Record<NonNullable<HomeRow["state"]>, string> = {
   live: "Connected",
   lost: "Reconnecting…",
   locked: "Locked",
@@ -41,6 +41,10 @@ interface Said {
   tries?: true;
   more?: string;
   does?: ("again" | "browser" | "open")[];
+  /** It is only out of reach: one that let this computer in before is opened all the same, and says so itself. */
+  away?: true;
+  /** The home said no: its row is marked as what is not well, and no other as that. */
+  no?: true;
 }
 
 /** The way back for a computer that a CYFR lets in no more, which it says of no device: so it is asked, and not told. */
@@ -63,12 +67,12 @@ function ofRow(note: Note): Said | undefined {
   const rows: Record<string, Said> = {
     waits: { says: "Waiting for you to let this computer in.", more: own(says), does: ["browser"] },
     later: { says: "Can’t let you in right now.", tries: true, more: own(says) },
-    unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING },
-    not_this_time: { says: "Couldn’t get in.", tries: true, more: NOT_IN },
+    unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING, away: true },
+    not_this_time: { says: "Couldn’t get in.", tries: true, more: NOT_IN, away: true },
     untrusted: { says: "Certificate not trusted. Nothing is sent there.", tries: true },
     elsewhere: { says: "Says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer does not sign in there. Whoever runs it can put that right.` },
-    refused: { says: "Didn’t let this computer in.", more: both(own(says), LET_BACK_IN), does: ["again"] },
-    ended: { says: "No longer lets this computer in. To come back: in a browser, open its Security and press Let back in.", does: ["browser", "again"] },
+    refused: { says: "Didn’t let this computer in.", more: both(own(says), LET_BACK_IN), does: ["again"], no: true },
+    ended: { says: "No longer lets this computer in. To come back: in a browser, open its Security and press Let back in.", does: ["browser", "again"], no: true },
     no_home: { says: "No CYFR at this address.", does: ["again"] },
     other_directory: { says: "This app can’t sign in there.", more: OTHER_ACCOUNTS, does: ["browser"] },
     app_older: { says: "Newer than this app. Update the app.", does: ["browser"] },
@@ -108,6 +112,10 @@ const hostOf = (origin: string) => {
 export const spin = (says?: string) => el("span", says ? { class: "spin", role: "img", "aria-label": says } : { class: "spin", "aria-hidden": "true" });
 /** A line that moves for as long as something goes on. */
 export const moving = () => el("div", { class: "moving", "aria-hidden": "true" });
+/** What says that the app goes on by itself, in the place of a sentence that would: it turns, and says what goes on. */
+export const goesOn = (says = "Trying again…") => el("p", { class: "goes-on", role: "status" }, spin(), says);
+/** Aqua over the title of a page that begins something: the whole of it, as its logo has it. */
+const aqua = () => el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: "bust" }, aquaFace("whole")));
 /** What there is more to say, closed until its person opens it. */
 export const more = (...said: string[]) => el("details", { class: "more" }, el("summary", {}, "Details"), ...said.filter(Boolean).map((it) => el("p", {}, it)));
 
@@ -120,27 +128,27 @@ function stroke(d: string, width = "1.9"): SVGSVGElement {
 const ALERT = "M10 4.5C6.2 5.3 3.9 8.8 4.3 12.5C4.7 16.6 8 19.7 12.1 19.7C16.4 19.7 19.8 16.2 19.7 12C19.6 8.3 17.1 5.2 13.5 4.5M12 8.2V12.9M12 16H12.01";
 const DOTS = "M6 12H6.01M12 12H12.01M18 12H18.01";
 const LOCK = "M7.6 10.5V8.2C7.6 5.7 9.4 4 12 4C14.6 4 16.4 5.7 16.4 8.2V10.5M9 10.6H16.8C18.1 10.6 18.9 11.4 18.9 12.7V17.9C18.9 19.2 18.1 20 16.8 20H7.2C5.9 20 5.1 19.2 5.1 17.9V12.7C5.1 11.7 5.6 11 6.4 10.7M12 14.2V16.4";
-const ARROW = "M12 15.8V5.2M7.6 9.6L12 5.2L16.4 9.6M5.5 15.4V17.1C5.5 18.3 6.4 19.2 7.6 19.2H16.4C17.6 19.2 18.5 18.3 18.5 17.1V15.4";
+const ARROW = "M12 4.8V14.6M7.6 10.2L12 14.6L16.4 10.2M5.5 15.4V17.1C5.5 18.3 6.4 19.2 7.6 19.2H16.4C17.6 19.2 18.5 18.3 18.5 17.1V15.4";
 
 /** A round mark over a page's title, of what the page is about. */
 export const medal = (of: "lock" | "update") => el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: `medal ${of}` }, stroke(of === "lock" ? LOCK : ARROW)));
 
 /** What went wrong, in one shape wherever it is said: one sentence, something that turns while the app tries again by itself, and the rest under Details. */
 export function trouble({ says, tries, more: rest }: Said): HTMLElement {
-  return el("div", { class: "trouble", role: "status" }, el("div", { class: "head" }, stroke(ALERT), el("span", { class: "msg" }, says), ...(tries ? [spin("Trying again")] : [])), ...(rest ? [more(rest)] : []));
+  return el("div", { class: "trouble", role: "status" }, el("div", { class: "head" }, stroke(ALERT), el("span", { class: "msg" }, says)), ...(tries ? [goesOn()] : []), ...(rest ? [more(rest)] : []));
 }
 
-/** The tile of the CYFR at `origin` that is called `name`. */
-function tiled(name: string, origin: string): HTMLElement {
+/** The tile of the CYFR at `origin` that is called `name`. Where it stands in a line of words its letters are `drawn` and no text of that line. */
+export function tiled(name: string, origin: string, drawn = false): HTMLElement {
   const { letters, ground } = tile(name, origin);
-  const made = el("span", { class: "tile", "aria-hidden": "true" }, letters);
+  const made = drawn ? el("span", { class: "tile", "aria-hidden": "true", "data-letters": letters }) : el("span", { class: "tile", "aria-hidden": "true" }, letters);
   // The document's policy takes no style that is written as text: the colour is set on the element itself.
   made.style.backgroundColor = ground;
   return made;
 }
 
 /** What is called `name` and is at `origin`, as every page names a CYFR. */
-const named = (name: string, origin: string) => [tiled(name, origin), el("div", { class: "meta" }, el("strong", {}, name), el("span", { class: "host" }, hostOf(origin)))];
+const named = (name: string, origin: string) => [tiled(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("span", { class: "host" }, hostOf(origin))]))];
 
 /**
  * Draws the page of a person's CYFRs in `form`, for the presentation `mine`, and answers what is typed where a link
@@ -157,11 +165,18 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   };
   const going = page.adding;
   const [waits] = going?.note ? noted(going.note) : [];
+  const signedIn = page.account && `Signed in as ${account(page.account.id, page.account.name)}`;
+  /** Whoever signed in to an account that this app was not of sees the list before any of its CYFRs is gone to: none says how it stands yet. */
+  const first = page.homes.some(({ state }) => state === undefined);
   /** What was typed stays while the page becomes another one, but for a CYFR that came of it. */
   const typed = before && (going || page.homes.length <= before.homes) && waits !== "waits" ? before.address?.value || before.typed : "";
   const kept: Pasted = { homes: page.homes.length, typed };
-  /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. It is the last of the page, so that nothing stands between a link and the key that sends it. */
-  const foot = page.account ? [el("p", { class: "foot" }, el("span", {}, `Signed in as ${account(page.account.id, page.account.name)}`), key("Sign out", { sign_out: {} }, "plain"))] : [];
+  /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. It is the last of the page, so that nothing stands between a link and the key that sends it. That line is there where nobody is signed in too: what closes the page stands at its end. */
+  const last = (...parts: HTMLElement[]) => [el("p", { class: "foot" }, ...parts)];
+  const foot = signedIn ? last(el("span", {}, signedIn), key("Sign out", { sign_out: {} }, "plain")) : last();
+  /** The same where the page says as whom before anything else: a CYFR is added to that account, and the first list of an account that is new here is that account's. The way out stays last. */
+  const whom = signedIn ? [el("p", { class: "whom" }, signedIn)] : [];
+  const out = signedIn ? last(key("Sign out", { sign_out: {} }, "plain")) : last();
   /** The way to a CYFR of one's own: the page that says how is the host's to name. */
   const ways = el("p", { class: "ways" }, "Don’t have one? ", key("Set up your own", { guide: {} }, "plain"));
   const address = (attributes: Record<string, string>, label: string) => {
@@ -181,7 +196,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const [, says] = noted(going.note as Note);
     const chip = el("div", { class: "chip", role: "status" }, ...named(going.name, going.home), spin("Waiting"));
     const where = el("p", { class: "lead" }, "In a browser or on another device, open this CYFR’s ", el("strong", {}, "Security"), " and press ", el("strong", {}, "Let in"), ". It opens here by itself.");
-    void form.ask("Waiting to be let in", "", [chip, where, ...(says ? [more(own(says))] : []), key("Open in browser", { browse: { home: going.home } }, "approve wide"), moving(), key("Cancel", { stop: {} }, "plain")], undefined, { face: "waits", callsOff: true, below: foot });
+    void form.ask("Waiting to be let in", "", [chip, where, ...(says ? [more(own(says))] : []), key("Open in browser", { browse: { home: going.home } }, "approve wide"), key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
     return kept;
   }
 
@@ -195,29 +210,41 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       sent.value ||= going.home;
       const busy = el("button", { type: "button", class: "approve", "aria-busy": "true", "aria-label": "Adding" }, spin());
       sent.disabled = busy.disabled = true;
-      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), moving(), key("Cancel", { stop: {} }, "plain")], undefined, { face: "add", callsOff: true, below: [ways, ...foot] });
+      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua(), ...whom], below: [ways, ...out] });
       return { ...kept, address: sent };
     }
     const link = address({ required: "", placeholder: "https://…", ...(said ? { "aria-invalid": "true" } : {}) }, "Link");
-    void form.ask("Add a CYFR", "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", below: [...(said ? [trouble(said)] : []), ...back, ways, ...foot] });
+    void form.ask("Add a CYFR", "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : []), ...back, ways, ...out] });
     return { ...kept, address: link };
   }
 
   const row = ({ home, name, origin, state, note, waiting, shown }: HomeRow) => {
     const said = note && ofRow(note);
-    const acts = { again: () => key("Ask again", { add: { address: origin } }, "quiet"), browser: () => key("Open in browser", { browse: { home } }, "quiet"), open: () => key("Open again", { show: { home } }, "quiet") };
-    const opens = said ? (said.does ?? []).map((it) => acts[it]()) : [shown ? el("p", { class: "now" }, "Open now") : key("Open", { show: { home } }, "quiet")];
+    const acts: Record<"again" | "browser" | "open", [label: string, act: Act]> = { again: ["Ask again", { add: { address: origin } }], browser: ["Open in browser", { browse: { home } }], open: ["Open again", { show: { home } }] };
+    const open: [label: string, act: Act] = [shown ? "Open now" : "Open", { show: { home } }];
+    const opens = said?.does ? said.does.map((it) => acts[it]) : !said || (said.away && state === "lost") ? [open] : [];
+    const [press, ...others] = opens;
     const called = line({ required: "", maxlength: "80", value: name, "aria-label": "Name" });
     const dots = el("summary", { "aria-label": `More for ${name}` }, stroke(DOTS, "2.8"));
     const manage = el("details", { class: "manage" }, dots, el("div", {},
       guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [called], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
       guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes.", [more("It still lists this computer under Security. Remove it there too if you want it gone.")], () => does({ remove: { home } }), "Remove", "Keep"))));
+    // What waits for its person is marked as that, and what the home refused as not well. What the app goes on trying turns, and says so in words.
     const stands = said
-      ? [el("span", { class: `dot ${said.tries ? "" : "waits"}`, "aria-hidden": "true" }), el("span", {}, said.says), ...(said.tries ? [spin("Trying again")] : [])]
-      : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el("span", {}, STANDS[state]), ...(waiting > 0 ? [el("span", { class: "badge" }, `${waiting} waiting for you`)] : [])];
-    return el("div", { class: "cyfr" }, el("div", { class: "top" }, ...named(name, origin), el("div", { class: "beside" }, ...opens, manage)), el("p", { class: "stands" }, ...stands), ...(said?.more ? [more(said.more)] : []));
+      ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el("span", {}, said.says), ...(said.tries ? [el("span", { class: "tries" }, "Trying again…")] : [])]
+      : state === undefined
+        ? []
+        : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el("span", {}, STANDS[state]), ...(waiting > 0 ? [el("span", { class: "badge" }, `${waiting} waiting for you`)] : [])];
+    const whole = [el("span", { class: "top" }, ...named(name, origin), ...(press ? [el("span", { class: press[0] === "Open now" ? "now" : "does" }, press[0])] : [])), ...(stands.length > 0 ? [el("span", { class: "stands" }, ...stands)] : [])];
+    // The whole row is the key that opens its CYFR, or does the one thing there is to do about it: what else there is stands under it.
+    let head: HTMLElement = el("div", { class: "opens" }, ...whole);
+    if (press) {
+      head = key("", press[1], "opens");
+      head.replaceChildren(...whole);
+    }
+    return el("div", { class: "cyfr" }, head, manage, ...(others.length > 0 ? [el("div", { class: "beside" }, ...others.map(([label, act]) => key(label, act, "quiet")))] : []), ...(said?.more ? [more(said.more)] : []));
   };
   const link = address({ required: "", placeholder: "Paste a link to add a CYFR" }, "Add a CYFR");
-  void form.ask("Your CYFRs", "", [el("div", { class: "cyfrs" }, ...page.homes.map(row)), link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, below: foot });
+  void form.ask("Your CYFRs", "", [el("div", { class: "cyfrs" }, ...page.homes.map(row)), link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, above: first ? whom : [], below: first ? out : foot });
   return { ...kept, address: link };
 }

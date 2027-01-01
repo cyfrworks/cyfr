@@ -182,6 +182,9 @@ pub enum Notice {
     NotFinished,
     /// What the next start is to find could not be written. It is tried again.
     NotKept,
+    /// The program is this release since this start, and was an older one
+    /// before.
+    Updated { version: String },
 }
 
 /// What the host says of a newer release of the app.
@@ -245,6 +248,21 @@ pub enum Page {
     },
     Notice(Notice),
     Update(UpdatePage),
+}
+
+impl Page {
+    /// Whether it says how something ended that its person had asked for, and
+    /// so is theirs to close (`system`).
+    pub(crate) fn says_an_end(&self) -> bool {
+        match self {
+            // What could not be written is this computer's, whoever is signed in.
+            // A card whose home is out of reach is not over: it is asked again,
+            // and says itself that nobody answered.
+            Self::Notice(notice) => !matches!(notice, Notice::NotKept | Notice::Lost { .. }),
+            Self::Form(form) => form.says_an_end(),
+            Self::Homes { .. } | Self::SignIn(_) | Self::Works { .. } | Self::Update(_) => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

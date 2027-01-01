@@ -194,6 +194,9 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
+            "updated" => Notice::Updated {
+                version: string(&json["version"]),
+            },
             other => panic!("{other}"),
         }),
         "form" => Page::Form(Box::new(form::Shown {
@@ -717,7 +720,9 @@ impl Desk {
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(true, now)
+                let mut acts = self.surface.locked(true, now);
+                acts.extend(self.surface.undecided(now));
+                acts
             }
             ("leaves", stays) => {
                 let told = self.surface.leaves(self.instance, now);

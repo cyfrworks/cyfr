@@ -2,9 +2,6 @@
 /* Copyright 2026 CYFR Works Inc. */
 
 :root {
-  /* What a button looks like that does not count yet: read, and plainly not to be pressed. */
-  --unread: light-dark(#e3e7f0, #2c313b);
-  --unread-ink: light-dark(#3f4553, #c5cad4);
   /* The shade over the page behind a card. */
   --behind: rgb(0 0 0 / 0.55);
   /* The letters on a CYFR's tile, whose ground is a colour of that CYFR's own, by its address, and dark by day as by night. */
@@ -35,7 +32,7 @@ aside q, dd, pre, .row p { white-space: pre-wrap; }
 .own, .beside { display: flex; gap: 8px; }
 .beside { flex-wrap: wrap; }
 /* The cards that were set aside, counted. */
-.aside { white-space: nowrap; }
+.aside { padding-inline: 10px; font-size: 0.9rem; white-space: nowrap; }
 /* What counts down is one line at one moment and two at the next on a narrow page. The longest it says stands behind it unseen, so that it has the room of that from the first and moves nothing. */
 .aside, .time { display: grid; font-variant-numeric: tabular-nums; }
 .time { margin: 8px 0 0; color: var(--ink-muted); }
@@ -95,14 +92,30 @@ aside a, main a, button.approve { background: var(--action-bg); color: var(--act
 button.approve { border-color: var(--action-bg); }
 button.approve:disabled:not([aria-busy]) { border-color: var(--border-default); background: var(--surface-subtle); color: var(--ink-muted); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* A field that has the keyboard has one frame, in the colour of the focus, and a soft ring around it: no second frame inside the first. One that is wrong stays marked as that. */
+:is(input, select, textarea):focus-visible { outline: 2px solid transparent; outline-offset: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
+input[aria-invalid="true"]:focus-visible { border-color: var(--status-bad); }
 .status { min-height: 1.45em; margin: 8px 0 0; }
 .answers .status { flex-basis: 100%; margin: 0; }
 /* While it says nothing it has no room and leaves no gap among the answers, and is there for whoever hears it speak. */
 .answers .status:empty { position: absolute; min-height: 0; }
 p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left: 8px; }
 /* The desktop app asks in a window of its own, which the dialog fills. */
-.surface dialog { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
+.surface dialog { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; box-shadow: none; background: var(--surface-ground); }
 .surface dialog::backdrop { background: var(--surface-ground); }
+/* There the line above has the CYFR's tile, as the list has it, with its name and its whole origin beside it and who is signed in under them. */
+.surface .whose:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, auto) minmax(0, 1fr); align-items: baseline; gap: 0 8px; background: var(--surface-ground); }
+.surface .whose .tile { grid-row: 1 / span 2; align-self: start; width: 34px; height: 34px; margin-right: 4px; font-size: 14px; }
+.surface .whose .tile::before { content: attr(data-letters); }
+.surface .whose .name { color: var(--ink-primary); font-size: 0.95rem; font-weight: var(--weight-semibold); }
+.surface .whose .who { grid-column: 2 / -1; }
+.surface .answers { background: var(--surface-ground); }
+/* What is signed for stands in a box of its own, raised from the ground. */
+.surface dialog :is(dl, pre) { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
+/* While the computer asks whether its person is there, and while the CYFR is waited for, something moves over the answers, and moves none of them. */
+[data-goes-on] .answers::before { content: ""; position: absolute; inset: -2px 0 auto; height: 3px; background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat 0 0 / 38% 100%, var(--status-good-soft); animation: slides 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+@keyframes slides { from { background-position: -60% 0, 0 0; } to { background-position: 160% 0, 0 0; } }
+@media (prefers-reduced-motion: reduce) { [data-goes-on] .answers::before { animation: none; background: var(--accent); opacity: 0.5; } }
 .code, .account { font-size: 1.2rem; font-weight: 600; }
 .code { font-family: var(--font-mono); }
 /* The answers stay in sight while what is above them scrolls: there is always something to press, and what is agreed to is read above it. */
@@ -110,6 +123,10 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
   position: sticky; bottom: -20px; z-index: 1; justify-content: flex-end; gap: 8px; margin: 12px -20px -20px; padding: 8px 20px 20px;
   border-top: 1px solid var(--border-default); background: var(--surface-raised);
 }
+/* What scrolls under the answers fades into the ground before their line, and no line of it is cut through there. */
+.answers { box-shadow: 0 -14px 12px -8px var(--surface-raised); }
+.surface .answers { box-shadow: 0 -14px 12px -8px var(--surface-ground); }
+[data-face] .answers { box-shadow: none; }
 /* A card that was not read to its end says so over its answers, and what approves is plainly not to be pressed yet, and still read. */
 .answers .more { display: none; order: -1; flex-basis: 100%; min-height: 1.45em; margin: 0; text-align: right; color: var(--ink-muted); font-size: 0.85rem; }
 /* A card that began longer than its window keeps the line for it, so that no answer moves as the word goes. */
@@ -120,7 +137,8 @@ dialog.system pre { max-height: none; }
 @media (max-height: 32rem) {
   .whose, .answers { position: static; }
 }
-[data-unread] .approve { border-color: var(--border-default); background: var(--unread); color: var(--unread-ink); cursor: default; }
+/* What a key looks like that does not count yet: read as well as any text, and plainly not to be pressed. */
+[data-unread] .approve { border-color: var(--border-default); background: var(--surface-overlay); color: var(--ink-secondary); cursor: default; }
 
 /* Something that turns while the app is at work, and a line that moves for as long as something goes on. */
 .spin { display: inline-block; flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid var(--status-good-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.85s linear infinite; }
@@ -149,12 +167,20 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .trouble .head { display: flex; align-items: center; gap: 10px; }
 .trouble .glyph { color: var(--status-bad); }
 .trouble .msg { flex: 1; min-width: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.trouble .goes-on { margin-top: 6px; padding-left: 28px; color: var(--ink-muted); font-size: 0.9rem; }
 .trouble details.more { margin-top: 8px; padding-left: 28px; }
 /* A CYFR, as every page of the app's own names one: a tile in its colour with its letters, its name, and where it is. */
 .tile { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-md); color: var(--on-tile); font-size: 16px; font-weight: var(--weight-semibold); user-select: none; }
-.meta { display: grid; flex: 1; min-width: 0; }
+.meta { display: grid; flex: 1; min-width: 0; text-align: start; }
 .meta strong, .meta .host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta .host { color: var(--ink-muted); font-size: 0.87rem; }
+/* Aqua over the title of a page that begins something. */
+.bust { display: grid; place-items: end center; width: 72px; height: 72px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 20px; background: var(--surface-raised); }
+.bust svg { display: block; width: 74px; height: 74px; }
+/* As whom a page is, said before anything else on it. */
+.whom { margin: 0 0 6px; color: var(--ink-muted); font-size: 0.87rem; }
+/* What says that the app goes on by itself. */
+.goes-on { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--ink-secondary); }
 .medal { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 20px; }
 .mark { margin-bottom: 20px; }
 .medal .glyph { width: 28px; height: 28px; }
@@ -173,7 +199,7 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 [data-face] :is(input, button.approve, button.quiet) { min-height: 44px; }
 [data-face] input { padding-inline: 15px; border-radius: var(--radius-lg); }
 [data-face] button.wide { width: 100%; }
-[data-face] form > button.plain { align-self: flex-end; }
+[data-face] form > button.plain, [data-face] form > button.quiet:not(.wide) { align-self: flex-end; }
 /* What closes the page stands at the end of its last line, small: the window closes it too. */
 [data-face] button.safe { position: absolute; inset-block-end: 0; inset-inline-end: 0; min-height: 0; padding: 2px 4px; border: 0; background: none; color: var(--ink-secondary); font-size: 0.87rem; font-weight: var(--weight-medium); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2.5px; }
 .foot, .ways { margin: 0; color: var(--ink-muted); font-size: 0.87rem; }
@@ -192,7 +218,7 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .pasted input { flex: 1; min-width: 0; }
 [data-face="add"] .status { grid-row: 2; margin-top: 8px; }
 [data-face="add"] :is(.trouble, .moving) { grid-row: 3; margin-top: 8px; }
-[data-face="add"] form > button.plain { grid-row: 4; justify-self: end; margin-top: 10px; }
+[data-face="add"] form > :is(button.plain, button.quiet) { grid-row: 4; justify-self: end; width: auto; margin-top: 10px; }
 [data-face="add"] .ways { grid-row: 5; margin-top: 24px; }
 [data-face="add"] .foot { grid-row: 8; }
 /* The list: each CYFR on a card of its own, and under them the line that adds one. */
@@ -200,20 +226,29 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 [data-face="list"] form { grid-template-rows: minmax(0, 1fr) repeat(3, auto); min-height: 0; }
 [data-face="list"] h2 { font-size: 24px; }
 .cyfrs { display: flex; flex-direction: column; gap: 12px; min-height: 0; margin-bottom: 14px; padding: 2px; overflow-y: auto; }
-.cyfr { display: flex; flex-direction: column; gap: 8px; padding: 14px 15px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
+.cyfr { position: relative; display: flex; flex-direction: column; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
+/* The whole row is the key that opens its CYFR: it looks as the row does, and answers the pointer and the keyboard as a key. */
+.cyfr .opens { display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: 100%; min-height: 0; padding: 14px 56px 14px 15px; border: 0; border-radius: inherit; background: none; font-weight: inherit; text-align: start; white-space: normal; }
+/* The whole box answers the pointer that is at its key, and no part of it alone. */
+.cyfr:has(> button.opens:hover) { background: var(--surface-subtle); }
 .cyfr .top, .chip { display: flex; align-items: center; gap: 12px; }
-.cyfr .beside { flex: none; flex-wrap: nowrap; align-items: center; gap: 6px; }
+.cyfr .does { flex: none; padding: 6px 15px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-raised); font-size: 0.9rem; font-weight: var(--weight-semibold); white-space: nowrap; }
+.cyfr .now { flex: none; padding: 0 6px; color: var(--ink-muted); font-size: 0.87rem; font-weight: var(--weight-medium); white-space: nowrap; }
+.cyfr .stands { display: flex; align-items: flex-start; gap: 8px; padding-left: 52px; color: var(--ink-secondary); font-size: 0.9rem; overflow-wrap: anywhere; }
+.cyfr .stands > .dot { margin-top: 0.42em; }
+.cyfr .stands > .spin { margin-top: 0.12em; }
+.cyfr .stands > .badge { margin-top: -1px; }
+.cyfr .beside { flex-wrap: wrap; gap: 6px; padding: 0 15px 12px 67px; }
 .cyfr button.quiet { min-height: 36px; padding: 6px 15px; font-size: 0.9rem; }
-.cyfr .now { margin: 0; padding: 0 6px; color: var(--ink-muted); font-size: 0.87rem; font-weight: var(--weight-medium); white-space: nowrap; }
-.cyfr .stands { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding-left: 52px; color: var(--ink-secondary); font-size: 0.9rem; overflow-wrap: anywhere; }
-.cyfr details.more { padding-left: 52px; }
-.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--status-bad); }
+.cyfr details.more { padding: 0 15px 12px 67px; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); }
 .dot.live { background: var(--accent); }
-.dot.rests { background: var(--border-strong); }
+.dot.bad { background: var(--status-bad); }
 .dot.waits { background: var(--wait-mark); }
+.tries { color: var(--ink-muted); white-space: nowrap; }
 .badge { padding: 2px 10px; border-radius: var(--radius-pill); background: var(--wait-surface); color: var(--wait-accent); font-size: 0.83rem; font-weight: var(--weight-semibold); white-space: nowrap; }
 /* What is done with a CYFR beside opening it stands behind three dots. */
-.manage { position: relative; }
+.manage { position: absolute; inset-block-start: 16px; inset-inline-end: 12px; }
 .manage summary { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--ink-muted); list-style: none; cursor: pointer; }
 .manage summary::-webkit-details-marker { display: none; }
 .manage summary:hover, .manage[open] summary { background: var(--surface-subtle); color: var(--ink-primary); }

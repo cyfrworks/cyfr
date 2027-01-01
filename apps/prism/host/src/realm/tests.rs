@@ -113,8 +113,18 @@ struct App {
 
 impl App {
     fn new() -> Self {
+        Self::on(DeviceState::Unlocked)
+    }
+
+    /// The program starts while the device is locked.
+    fn behind_a_lock() -> Self {
+        Self::on(DeviceState::Locked)
+    }
+
+    fn on(state: DeviceState) -> Self {
         let clock = Arc::new(FakeClock::at(1_000));
         let watch = Arc::new(FakeLockWatch::unlocked());
+        watch.set(state);
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_of(keys, following(&holder, true));
@@ -2315,24 +2325,33 @@ fn a_locked_device_cancels_what_was_to_be_signed() {
 }
 
 /// The lock ends the prompt, and with it every session. The card that is asked
-/// again after it says that nobody answered, and comes back by itself.
+/// again after it says that nobody answered, and comes back by itself. It alone
+/// says so, also where its home was out of reach by then and a page said that.
 #[test]
 fn a_card_whose_prompt_a_lock_took_away_says_so_after_it() {
-    let mut app = App::live();
-    app.card("alice", &confirmation("alice", 1));
-    app.takes_up();
-    app.verdict("sign");
-    for state in [DeviceState::Suspended, DeviceState::Unlocked] {
-        app.watch.enter(state);
-        let now = app.now();
-        let acts = app.homes.device(state, now);
-        app.done(acts);
+    for is_lost in [false, true] {
+        let mut app = App::live();
+        app.card("alice", &confirmation("alice", 1));
+        app.takes_up();
+        app.verdict("sign");
+        if is_lost {
+            app.loses("alice");
+            assert_eq!(app.shown["page"]["notice"], "lost");
+        }
+        for state in [DeviceState::Suspended, DeviceState::Unlocked] {
+            app.watch.enter(state);
+            let now = app.now();
+            let acts = app.homes.device(state, now);
+            app.done(acts);
+            assert!(!app.homes.surface.is_open(), "{state:?}: {}", app.shown);
+        }
+        app.connects("alice", ACT, 2);
+        assert!(!app.homes.surface.is_open(), "{}", app.shown);
+        app.did();
+        app.card("alice", &confirmation("alice", 1));
+        assert_eq!(app.shown["card"]["title"], "Store this credential");
+        assert_eq!(app.did(), ["say \"not_answered\""]);
     }
-    app.connects("alice", ACT, 2);
-    app.did();
-    app.card("alice", &confirmation("alice", 1));
-    assert_eq!(app.shown["card"]["title"], "Store this credential");
-    assert_eq!(app.did(), ["say \"not_answered\""]);
 }
 
 /// The home ends the session, or starts again and is there with another. What
@@ -2371,7 +2390,38 @@ fn a_session_that_ends_during_a_prompt_leaves_its_window_there() {
         let acts = app.homes.remove(&origin("alice"), now);
         app.done(acts);
         assert_eq!(app.shown["page"], lost(false));
+        // It is said to nobody who comes after them.
+        app.pass(system::TYPES_ON_MS);
+        assert!(!app.homes.surface.is_open(), "{}", app.shown);
     }
+}
+
+/// A keyring that locks ends the prompt and the session, and is no screen of
+/// its own to type to: the window stands, and nothing of the card comes before
+/// its person closes it.
+#[test]
+fn a_keyring_that_locks_during_a_prompt_leaves_its_window_there() {
+    let mut app = App::live();
+    app.card("alice", &confirmation("alice", 1));
+    app.takes_up();
+    app.verdict("sign");
+    app.did();
+    for state in [DeviceState::KeyLocked, DeviceState::Unlocked] {
+        app.watch.enter(state);
+        let now = app.now();
+        let acts = app.homes.device(state, now);
+        app.done(acts);
+        assert!(app.homes.surface.is_open());
+        assert_eq!(app.shown["page"]["notice"], "lost", "{state:?}");
+        assert_eq!(app.shown["showing"]["rests"], true);
+    }
+    app.connects("alice", ACT, 2);
+    app.did();
+    app.card("alice", &confirmation("alice", 1));
+    assert_eq!(app.shown["page"]["notice"], "lost");
+    app.closes();
+    assert_eq!(app.shown["card"]["title"], "Store this credential");
+    assert_eq!(app.did(), ["say \"not_answered\""]);
 }
 
 /// Something that is typed in a window is said before that is closed itself.
@@ -3299,6 +3349,38 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         app.shown["page"], not_finished,
         "the session that asked is over"
     );
+    app.closes();
+    assert!(!app.homes.surface.is_open(), "it is said once");
+    // Nor does the page lead anywhere then that was to be opened yet.
+    let mut app = signed(&page);
+    app.reconnects("alice", ACT, 2);
+    assert_eq!(app.shown["page"], not_finished);
+    app.closes();
+    assert!(!app.homes.surface.is_open());
+    // Behind a lock it is the same, and nothing else is said of that page.
+    let mut app = signed(&page);
+    for state in [DeviceState::Locked, DeviceState::Unlocked] {
+        app.watch.enter(state);
+        let acts = app.homes.device(state, app.now());
+        app.done(acts);
+    }
+    app.sent.get_mut("alice").unwrap().clear();
+    app.connects("alice", ACT, 2);
+    assert_eq!(app.shown["page"], not_finished);
+    app.closes();
+    assert!(!app.homes.surface.is_open(), "{}", app.shown);
+    // Of a session that ends for good nobody is told: another may be there next.
+    let goes: [fn(&mut App) -> Vec<Act>; 2] = [
+        |app| app.homes.sign_out(app.now()),
+        |app| app.homes.remove(&origin("alice"), app.now()),
+    ];
+    for goes in goes {
+        let mut app = signed(&page);
+        let acts = goes(&mut app);
+        app.done(acts);
+        let says_it = |page: &Page| *page == Page::Notice(Notice::NotFinished);
+        assert!(app.homes.surface.page(says_it).is_none(), "{}", app.shown);
+    }
     // One that names no page a person is sent to is said so, and leads nowhere.
     let mut app = signed("http://provider.example/a");
     assert_eq!(
