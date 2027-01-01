@@ -1309,7 +1309,7 @@ func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Wr
 		return appWay{}
 	case setupMinted != "":
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		return setupInApp(l, err, "set up its first administrator")
+		return setupInApp(l, err, firstPerson)
 	}
 	l, err := readyLink(ctx, e, head, linkGrace, io.Discard)
 	fmt.Fprintln(out)

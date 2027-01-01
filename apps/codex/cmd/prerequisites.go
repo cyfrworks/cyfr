@@ -29,7 +29,6 @@ import (
 	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"golang.org/x/term"
 )
 
 // dockerPackages are the packages the first run installs.
@@ -906,7 +905,7 @@ func continueWithGroup(ctx context.Context, c continuation, account string, out,
 		return true, fmt.Errorf("%s. %s", why, again)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, errOut
-	if term.IsTerminal(int(os.Stdin.Fd())) {
+	if askTerminal() {
 		its := func() bool { return true }
 		takesCtrlC.Store(&its)
 		defer takesCtrlC.CompareAndSwap(&its, nil)

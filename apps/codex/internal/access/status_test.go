@@ -210,7 +210,8 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 	// With no browser address any more there is no new one to speak of.
 	for _, link := range []string{LinkOff, LinkOn} {
 		closed := h.preview(Target{Browser: BrowserNone, Link: link}, "")
-		if len(closed.AddressChanges) != map[string]int{LinkOff: 2, LinkOn: 3}[link] {
+		app := map[string]string{LinkOff: LinkStaysOff, LinkOn: "The CYFR app stays as it is: it uses the private link."}[link]
+		if len(closed.AddressChanges) != 3 || closed.AddressChanges[2] != app {
 			t.Errorf("with the link %s, no browser address changes %q", link, closed.AddressChanges)
 		}
 		for _, change := range closed.AddressChanges {

@@ -64,10 +64,6 @@ func defaultLink() string {
 	return access.LinkOn
 }
 
-// linkStaysOff is said before CYFR is left to the CYFR app alone while its private
-// link is off.
-const linkStaysOff = "CYFR's private link is off, so the CYFR app reaches CYFR only on this computer. `cyfr access link on` turns it on."
-
 // askWay asks for one of the answers of waysAsked, asked already, until it is
 // given one: def for Enter, and 0 for none, as where the input ends or where
 // def is none.
@@ -152,7 +148,7 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		if err := stillUnchosen(e, was); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, linkStaysOff)
+		fmt.Fprintln(out, access.LinkStaysOff)
 		return nil
 	}
 	for {

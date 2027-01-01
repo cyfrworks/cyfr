@@ -132,7 +132,7 @@ func sayUnusedSetup(out io.Writer, head access.Head, words access.Words, app app
 		return
 	}
 	if local := (startedLocally{}); errors.As(failed, &local) {
-		fmt.Fprintln(out, "\n"+setupHereAlone(out, head, words, app))
+		fmt.Fprintln(out, "\n"+setupWays(head, app, setupHereAlone(out, words, firstPerson))+"\n\n"+setupLost)
 		return
 	}
 	fmt.Fprintln(out, "\nThis CYFR has no administrator yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.")

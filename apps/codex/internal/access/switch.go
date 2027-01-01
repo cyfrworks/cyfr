@@ -25,17 +25,20 @@ func addressChanges(h Head) []string {
 	if h.Browser != BrowserNone {
 		return slices.Clone(otherAddress)
 	}
-	closed := slices.Clone(noAddress)
 	if h.Link() {
-		closed = append(closed, "The CYFR app stays as it is: it uses the private link.")
+		return append(slices.Clone(noAddress), "The CYFR app stays as it is: it uses the private link.")
 	}
-	return closed
+	return append(slices.Clone(noAddress), LinkStaysOff)
 }
+
+// LinkStaysOff is said where CYFR is left to the CYFR app alone while its private
+// link is off.
+const LinkStaysOff = "CYFR's private link is off, so the CYFR app reaches CYFR only on this computer. `cyfr access link on` turns it on."
 
 // noAddress is what changes where CYFR no longer has an address for a browser on
 // another device, and otherAddress where it has another.
 var noAddress = []string{
-	"Browsers on other devices no longer open CYFR. A browser on this computer still does.",
+	"Browsers on other devices no longer open CYFR. Their sign-ins at the old address end for good once CYFR starts without it. A browser on this computer stays signed in.",
 	"Whatever you gave the old address to no longer reaches CYFR: OAuth apps you registered with it, whoever calls your webhooks, and MCP clients.",
 }
 

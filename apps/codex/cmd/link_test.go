@@ -269,7 +269,7 @@ func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 	}{
 		"a first start":   {true, up, here + appAfter(l, madeToken) + lostLink},
 		"a later start":   {false, up, "\n" + linkPasted(linkLine, l.String())},
-		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, "\nOpen " + testPrivate + "/setup#" + madeToken + " on this computer to become an administrator of this CYFR.\n" + setupAgain(l, madeToken)},
+		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, "\nOpen " + testPrivate + "/setup#" + madeToken + " to become an administrator of this CYFR.\n" + hereAlone + setupAgain(l, madeToken)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := linkScenario(t, "")

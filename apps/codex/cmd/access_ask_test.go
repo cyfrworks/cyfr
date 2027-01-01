@@ -338,7 +338,7 @@ func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	}{
 		{"", []string{"3", "cyfr.example.com", "no"}, access.BrowserNone, "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com"},
 		{"", []string{"3", "cyfr.example.com", "yes"}, access.BrowserDomain, "Make this change? (yes/no) [no]: "},
-		{"", []string{"1", "yes"}, access.BrowserNone, linkIsOff + "CYFR will be reached from this computer at "},
+		{"", []string{"1", "yes"}, access.BrowserNone, "  1. " + linkIsOff},
 		{"on", []string{"3", "cyfr.example.com", "yes"}, access.BrowserDomain, "CYFR will be reached by the CYFR app, through its private link, and by anyone on the internet, who still has to sign in, at https://cyfr.example.com"},
 		{"on", []string{"1", "yes"}, access.BrowserNone, "CYFR will be reached by the CYFR app, through its private link, and from this computer at "},
 	} {
@@ -347,8 +347,13 @@ func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// What the engine lists of an address that goes has that sentence of the link, which is not said before it too.
+		s.addressChanges = nil
+		if strings.Contains(c.shown, linkIsOff) {
+			s.addressChanges = []string{access.LinkStaysOff}
+		}
 		out := at(c.answers...)
-		if on, _ := projectEnv(t).value("CYFR_LINK"); accessOf(t) != c.browser || on != c.link || !strings.Contains(out, c.shown) || strings.Contains(out, "CYFR's private link: ") || strings.Contains(out, linkIsOff) != strings.Contains(c.shown, linkIsOff) {
+		if on, _ := projectEnv(t).value("CYFR_LINK"); accessOf(t) != c.browser || on != c.link || !strings.Contains(out, c.shown) || strings.Contains(out, "CYFR's private link: ") || strings.Count(out, linkIsOff) != strings.Count(c.shown, linkIsOff) {
 			t.Errorf("answered %q, CYFR is at %s with its link %q, want %s and %q, and it to show %q:\n%s", c.answers, accessOf(t), on, c.browser, c.link, c.shown, out)
 		}
 	}

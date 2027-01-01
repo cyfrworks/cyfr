@@ -45,7 +45,11 @@ expect "" "a link at another address" token_of "Open http://h-abcdefghijklmnop.l
 expect "" "a link in another sentence" token_of "The link is made, and it opens once CYFR runs: $HOME_AT/setup#$TOKEN"
 expect "" "two links" token_of "$OPEN" "Open $HOME_AT/setup#$OTHER to set up its first administrator."
 expect "" "the one link twice" token_of "$OPEN" "$OPEN"
-expect "" "an address before the link" token_of "  Open on this computer: $HOME_AT/" "$OPEN"
+expect "$TOKEN" "the link, whatever comes before it" token_of "  Open on this computer: $HOME_AT/" "$OPEN"
+first() { said "$@" | link_first "$HOME_AT" && echo first; }
+expect first "the link before CYFR's address" first "$OPEN"
+expect "" "an address before the link" first "  Open on this computer: $HOME_AT/" "$OPEN"
+expect "" "an address and no link" first
 expect "" "a token cut short" token_of "Open $HOME_AT/setup#${TOKEN:1} to set up its first administrator."
 expect "" "a token too long" token_of "Open $HOME_AT/setup#0$TOKEN to set up its first administrator."
 
