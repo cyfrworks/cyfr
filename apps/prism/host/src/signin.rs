@@ -806,9 +806,23 @@ impl SignIn {
         matches!(self.phase, Phase::Checking { again: None, .. })
     }
 
-    fn checks(&mut self, forgets: bool) -> Vec<Act> {
+    /// Whoever has asked to have the account forgotten has asked until the log is
+    /// read, whatever else it is read for.
+    fn checks(&mut self, mut forgets: bool) -> Vec<Act> {
+        if let Phase::Checking {
+            forgets: asked,
+            again,
+            ..
+        } = &mut self.phase
+        {
+            *asked |= forgets;
+            forgets = *asked;
+            if again.is_none() {
+                return Vec::new();
+            }
+        }
         match (&self.phase, &self.account) {
-            (Phase::Idle | Phase::Checking { again: Some(_), .. }, Some(account)) => {
+            (Phase::Idle | Phase::Checking { .. }, Some(account)) => {
                 self.phase = Phase::Checking {
                     forgets,
                     again: None,

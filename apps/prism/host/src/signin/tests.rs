@@ -927,6 +927,34 @@ fn a_log_is_read_for_whoever_presses_for_it_and_holds_up_no_sign_in() {
     }
 }
 
+/// Their word stands until the log is read, whatever else has that read before or
+/// after.
+#[test]
+fn whoever_presses_to_have_their_account_forgotten_has_it_forgotten() {
+    let signed_in = || {
+        let mut device = Device::signed_out();
+        device.sign_in.account.as_mut().unwrap().signed_in = true;
+        device
+    };
+    let is_forgotten = |mut device: Device| {
+        device.log.remove(device.holder.key().kid());
+        assert_eq!(device.read(1), [Act::Forget, Act::Show(Step::Start)]);
+        assert_eq!(device.sign_in.account(), None);
+    };
+    // Pressed while it is read for a home.
+    let mut device = signed_in();
+    device.sign_in.check();
+    assert!(device.sign_in.check_to_forget().is_empty());
+    is_forgotten(device);
+    // Read for a home once it did not answer whoever pressed.
+    let mut device = signed_in();
+    device.sign_in.check_to_forget();
+    let (account, nothing) = (device.log.account(), Directory::Unreachable);
+    assert!(device.sign_in.read(&account, &nothing, 1).is_empty());
+    assert_eq!(device.sign_in.check(), [Act::Read(account)]);
+    is_forgotten(device);
+}
+
 /// That an account is closed is signed by nobody, and it may be open again: it
 /// signs its person out, and what the device has stays.
 #[test]
