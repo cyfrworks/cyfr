@@ -1657,7 +1657,7 @@ async fn a_key_that_is_gone_at_the_directory_ends_what_it_opened_though_nobody_s
     let home = home();
     let admin = home.alice().await;
     let again = home.alice().await;
-    let let_in = home.lets_device_in(&admin, &alice()).await;
+    let let_in = home.lets_device_in(&alice()).await;
     let device = sessions::device_of(&let_in);
     let bob_here = bob_joins(&home, &admin).await;
     let hers = [&admin, &again, &device];
@@ -1706,7 +1706,7 @@ async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
         let origin = if by_device { LOCAL } else { ORIGIN };
         let admin = comes_at(&home, &alice(), origin, None).await;
         if by_device {
-            home.lets_device_in(&admin, &alice()).await;
+            home.lets_device_in(&alice()).await;
         }
         let (_, code) = invites(&home, &admin).await;
         let local = comes_at(&home, &bob(), LOCAL, Some(code)).await;
@@ -1761,7 +1761,7 @@ async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
 async fn a_device_is_taken_away_while_nobody_can_read_its_person_s_account() {
     let home = home();
     let admin = home.alice().await;
-    home.lets_device_in(&admin, &alice()).await;
+    home.lets_device_in(&alice()).await;
     home.directory.reachable(false);
     home.clock.advance_ms(24 * 60 * MINUTE_MS);
     testing::follow_all(&home.sanctum).await;

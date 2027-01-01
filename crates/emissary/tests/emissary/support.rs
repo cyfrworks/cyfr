@@ -39,7 +39,7 @@ use sanctum::cards::{Checked, Code, Fact, FactKind, Line, LineKind};
 use sanctum::ops::{
     AthanorGet, ChannelCreate, ChannelHandlers, ChannelList, ChannelPair, ChannelRevoke,
     ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
-    PairingSettle, PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock,
+    PairingRefuse, PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock,
     SessionUnlock, SettingsGet, ShareList, SharedThreadCreate, SystemAnswers, SystemCards,
     SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut, VaultRevoke,
 };
@@ -479,15 +479,15 @@ impl Handlers for Roster {
                 "invitation.create" => {
                     answers!(InvitationCreate, of.sanctum, InvitationHandlers::create)
                 }
-                "pairing.settle" => {
+                "pairing.refuse" => {
                     let (owner, again) = (of.sanctum.clone(), of.sanctum.clone());
-                    let first = move |call: Admitted<PairingSettle>| -> Answered<_> {
-                        Box::pin(async move { PairingHandlers::settle(&*owner, call).await })
+                    let first = move |call: Admitted<PairingRefuse>| -> Answered<_> {
+                        Box::pin(async move { PairingHandlers::refuse(&*owner, call).await })
                     };
-                    let again = move |call: Repeat<PairingSettle>| -> Answered<_> {
-                        Box::pin(async move { PairingHandlers::settle_repeat(&*again, call).await })
+                    let again = move |call: Repeat<PairingRefuse>| -> Answered<_> {
+                        Box::pin(async move { PairingHandlers::refuse_repeat(&*again, call).await })
                     };
-                    gate.answer::<PairingSettle>(&caller, raw, first, again)
+                    gate.answer::<PairingRefuse>(&caller, raw, first, again)
                         .await
                 }
                 "session.end" => answers!(SessionEnd, of.sanctum, SessionHandlers::end),

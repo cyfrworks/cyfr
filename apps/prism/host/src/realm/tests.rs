@@ -1409,14 +1409,10 @@ fn an_answer_is_told_to_the_presentation_that_asked() {
     let mut app = App::live();
     // It says what became of a signature, so nobody's request opened it.
     opens(&mut app, "security");
-    app.calls(1, "pairing.readmit", &json!({"device": "x"}));
-    app.answers("alice", "pairing.readmit", &needs(1));
+    app.calls(1, "pairing.remove", &json!({"device": "x"}));
+    app.answers("alice", "pairing.remove", &needs(1));
     app.signs(1);
-    app.answers(
-        "alice",
-        "pairing.readmit",
-        &json!({"ok": {"readmitted": {}}}),
-    );
+    app.answers("alice", "pairing.remove", &json!({"ok": {"removed": {}}}));
     app.calls(1, "vault.list", &json!({}));
     let first = app.frame("alice", "call");
     let (generation, now) = (app.homes.generation, app.now());
@@ -1464,6 +1460,36 @@ fn a_form_whose_call_is_signed_for_says_what_became_of_it() {
     app.closes();
     assert_eq!(form_state(&mut app), None, "whoever opened it was answered");
     assert!(app.homes.opened.is_empty() && !app.homes.surface.is_open());
+}
+
+/// From the card that tells of a device that one is removed: the host calls for
+/// it, the card to sign comes next, and how it ends is said. The one that told of
+/// it waits, set aside, until its home takes it back.
+#[test]
+fn a_device_is_removed_from_the_card_that_tells_of_it() {
+    let mut app = App::live();
+    let device = json!({"device": "sha256:x"});
+    let news = json!({"card": card_id(7).to_string(), "revision": 0, "kind": "news",
+        "state": "open", "title": "A computer was let in with your passkey", "facts": [],
+        "verdicts": ["dismiss"], "device": "sha256:x"});
+    app.card("alice", &news);
+    app.responds(Command::SystemCall, json!({"t": "removes"}));
+    let asked = app.answers("alice", "pairing.remove", &needs(1));
+    assert_eq!(asked["args"], device);
+    assert_eq!(app.homes.what_waits().aside, 1, "it waits still");
+    app.signs(1);
+    let again = app.answers(
+        "alice",
+        "pairing.remove",
+        &json!({"ok": {"removed": device}}),
+    );
+    assert_eq!(again["confirmation"], card_id(1).to_string());
+    assert_eq!(
+        app.shown["page"]["done"],
+        json!({"op": "pairing.remove", "args": device, "title": "Store this credential",
+            "ok": {"removed": device}})
+    );
+    assert!(is_told_signed(&mut app));
 }
 
 /// A call that asks for another card as it is made again has that one asked
@@ -3290,11 +3316,11 @@ fn a_person_who_is_signed_out_reaches_no_home() {
 fn a_change_on_the_security_page_is_told_to_the_application() {
     let mut app = App::live();
     opens(&mut app, "security");
-    let device = json!({"device": "dev_1", "verdict": "admit"});
-    app.calls(1, "pairing.settle", &device);
-    let call = app.answers("alice", "pairing.settle", &json!({"ok": {"admitted": {}}}));
+    let device = json!({"device": "dev_1"});
+    app.calls(1, "pairing.refuse", &device);
+    let call = app.answers("alice", "pairing.refuse", &json!({"ok": {"refused": {}}}));
     assert_eq!(call["args"], device);
-    assert_eq!(app.heard.pop().unwrap()["ok"], json!({"admitted": {}}));
+    assert_eq!(app.heard.pop().unwrap()["ok"], json!({"refused": {}}));
     assert!(is_told_signed(&mut app));
     // One that only reads changes nothing.
     app.calls(2, "session.list", &json!({}));

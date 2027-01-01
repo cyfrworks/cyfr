@@ -28,14 +28,14 @@ use sanctum::ops::{
     AthanorErase, AthanorGet, AthanorHandlers, ChannelCreate, ChannelList, ChannelRevoke,
     ChannelUpdate, DecisionHandlers, DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorExpect,
     DoorHandlers, DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke,
-    PairingExpect, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle, PairingWaiting,
-    SessionChanges, SessionEnd, SessionHandlers, SessionList, SessionLock, SessionRevoke,
-    SessionRevokeOthers, SessionUnlock, SessionWhose, SettingsGet, SettingsHandlers,
-    SettingsUpdate, SettingsWays, ShareAudience, ShareCreate, ShareHandlers, ShareList,
-    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
-    SharedThreadList, SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
-    SystemAnswers, SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize,
-    VaultList, VaultProviders, VaultRevoke, VaultUpdate,
+    PairingExpect, PairingHandlers, PairingRefuse, PairingRemove, PairingWaiting, SessionChanges,
+    SessionEnd, SessionHandlers, SessionList, SessionLock, SessionRevoke, SessionRevokeOthers,
+    SessionUnlock, SessionWhose, SettingsGet, SettingsHandlers, SettingsUpdate, SettingsWays,
+    ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
+    SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers, SharedThreadList,
+    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
+    SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList,
+    VaultProviders, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -143,11 +143,11 @@ impl Declared {
             scope: word_of(decl.scope),
             effect: word_of(decl.effect),
             fresh: decl.fresh.is_some(),
-            // Of those whose arguments or whose card decide, `args` has a
-            // device refused and a card denied, which take away.
+            // Of those whose card decides, `args` has one denied, which takes
+            // away.
             let_in: decl.recorded
                 && decl.reduces_authority != Reduces::Yes
-                && !["pairing.settle", "system.settle"].contains(&decl.name.as_str()),
+                && decl.name.as_str() != "system.settle",
             only_takes: decl.reduces_authority == Reduces::Yes,
         }
     }
@@ -358,9 +358,8 @@ fn answered() -> Vec<Bound> {
         InvitationCreate: InvitationHandlers::create;
         InvitationRevoke: InvitationHandlers::revoke;
         PairingExpect: PairingHandlers::expect;
-        PairingReadmit: PairingHandlers::readmit / readmit_repeat;
+        PairingRefuse: PairingHandlers::refuse / refuse_repeat;
         PairingRemove: PairingHandlers::remove / remove_repeat;
-        PairingSettle: PairingHandlers::settle / settle_repeat;
         PairingWaiting: PairingHandlers::waiting;
         SessionEnd: SessionHandlers::end;
         SessionList: SessionHandlers::list;
@@ -438,10 +437,9 @@ struct Things {
 }
 
 /// The operations on a device, each with how the one it is done with stands.
-const OF_A_DEVICE: [(&str, &str); 3] = [
-    ("pairing.readmit", "removed"),
+const OF_A_DEVICE: [(&str, &str); 2] = [
+    ("pairing.refuse", "waiting"),
     ("pairing.remove", "admitted"),
-    ("pairing.settle", "waiting"),
 ];
 
 /// How the device the operation `name` is done with stands. None for one
@@ -490,8 +488,7 @@ fn args(name: &str, of: &Things) -> Value {
         "invitation.create" => json!({ "label": format!("Guest {number}") }),
         "invitation.revoke" => json!({ "invitation": of.invitation }),
         "pairing.expect" => json!({ "open": true }),
-        "pairing.readmit" | "pairing.remove" => json!({ "device": of.devices[name] }),
-        "pairing.settle" => json!({ "device": of.devices[name], "verdict": "refuse" }),
+        "pairing.refuse" | "pairing.remove" => json!({ "device": of.devices[name] }),
         // One that no device signed: `Home::asker` has one that was.
         "session.lock" => json!({ "proof": { "of": number } }),
         "settings.update" => json!({ "revision": 0, "caps": { "pairs_per_person": 900 } }),
@@ -953,11 +950,8 @@ impl Home {
             testing::unhurried(&self.sanctum);
             let device = self.adds_device(alice(), "alice-recovery");
             match stands {
-                "admitted" => drop(self.lets_device_in(caller, &device).await),
+                "admitted" => drop(self.lets_device_in(&device).await),
                 _ => drop(self.waits(&device).await),
-            }
-            if stands == "removed" {
-                answer(self.settles(caller, &device, "refuse").await);
             }
             device
         } else {
@@ -990,7 +984,7 @@ impl Home {
             "session.lock" | "session.unlock" => {
                 testing::unhurried(&self.sanctum);
                 let hers = self.adds_device(alice(), "alice-recovery");
-                let device = device_of(&self.lets_device_in(me, &hers).await);
+                let device = device_of(&self.lets_device_in(&hers).await);
                 if name == "session.unlock" {
                     return (device, args);
                 }
@@ -1050,11 +1044,11 @@ async fn callers(home: &Home, thread: SharedThreadId) -> Vec<Who> {
     let member = bob_joins(home, &admin).await;
     let tablet = home.adds_device(bob(), "bob-recovery");
     let phone = home.adds_device(bob(), "bob-recovery");
-    let hers = device_of(&home.lets_device_in(&admin, &alice()).await);
-    let theirs = device_of(&home.lets_device_in(&member, &laptop).await);
-    let removed = device_of(&home.lets_device_in(&member, &tablet).await);
+    let hers = device_of(&home.lets_device_in(&alice()).await);
+    let theirs = device_of(&home.lets_device_in(&laptop).await);
+    let removed = device_of(&home.lets_device_in(&tablet).await);
     home.removes_device(&member, &tablet).await;
-    let closed = home.lets_device_in(&member, &phone).await;
+    let closed = home.lets_device_in(&phone).await;
     sanctum.devices().closed(&closed.caller).await.unwrap();
     let (a, b) = (person_of(&admin), person_of(&member));
     testing::seat(sanctum, thread, b).await;
@@ -1771,13 +1765,12 @@ async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
     for (decl, caller, args, card, other) in all {
         let name = decl.name.as_str();
         // A denial is one of what a card's own answer decides. Of those
-        // whose arguments decide, `args` has a device refused, which takes
-        // away, a chat let allow once and a credential renamed, which give.
+        // whose arguments decide, `args` has a chat let allow once and a
+        // credential renamed, which give.
         let takes = match decl.reduces_authority {
             _ if decl.effect == Effect::Read => true,
             Reduces::Yes | Reduces::ByCard => true,
-            Reduces::ByArguments => name == "pairing.settle",
-            Reduces::No => false,
+            Reduces::ByArguments | Reduces::No => false,
         };
         if card.is_some() {
             let asks = home.asks(&me, name, raw(other)).await;
@@ -2075,15 +2068,14 @@ macro_rules! let_on {
 }
 
 /// Bob in a home of Alice's that is kept in a file, with a device in each
-/// state one can be in for him to change, and what he signed for it.
+/// state one can be in for him to change.
 struct Bobs {
     home: Home,
     /// Two devices of his that are let in and connected.
     laptop: (Account, Caller),
     phone: (Account, Caller),
-    removed: (Value, CardId),
     admitted: Value,
-    waiting: [Value; 2],
+    waiting: Value,
 }
 
 impl Bobs {
@@ -2095,31 +2087,19 @@ impl Bobs {
         home.directory.serve(&laptop.identifier, served);
         let me = bob_joins(&home, &home.alice().await).await;
         let mut others = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..2 {
             others.push(home.adds_device(bob(), "bob-recovery"));
         }
-        let [phone, removed, admits, refuses] = others.try_into().ok().unwrap();
-        let by_laptop = device_of(&home.lets_device_in(&me, &laptop).await);
-        let by_phone = device_of(&home.lets_device_in(&me, &phone).await);
-        drop(home.lets_device_in(&me, &removed).await);
-        home.removes_device(&me, &removed).await;
-        for device in [&admits, &refuses] {
-            drop(home.waits(device).await);
-        }
-        let removed = json!({ "device": removed.device_kid() });
-        let signer = Signer(bob());
-        let card = home.signed_for(&signer, &me, "pairing.readmit", &removed);
-        let removed = (removed.clone(), card.await.unwrap());
+        let [phone, waiting] = others.try_into().ok().unwrap();
+        let by_laptop = device_of(&home.lets_device_in(&laptop).await);
+        let by_phone = device_of(&home.lets_device_in(&phone).await);
+        drop(home.waits(&waiting).await);
         let admitted = json!({ "device": phone.device_kid() });
-        let waiting = [
-            json!({ "device": admits.device_kid(), "verdict": "admit" }),
-            json!({ "device": refuses.device_kid(), "verdict": "refuse" }),
-        ];
+        let waiting = json!({ "device": waiting.device_kid() });
         let bob = Self {
             home,
             laptop: (laptop, by_laptop),
             phone: (phone, by_phone),
-            removed,
             admitted,
             waiting,
         };
@@ -2132,20 +2112,11 @@ impl Bobs {
     async fn asks_by(&self, caller: &Caller) -> Vec<LetOn> {
         let home = &self.home;
         testing::unhurried(&home.sanctum);
-        let (args, card) = &self.removed;
-        let removed = with(*card, args.clone());
         let signer = Signer(bob());
         let card = home.signed_for(&signer, caller, "pairing.remove", &self.admitted);
         let admitted = with(card.await.unwrap(), self.admitted.clone());
-        let [admit, refuse] = self.waiting.clone().map(raw);
+        let refused = raw(self.waiting.clone());
         let mut all = vec![
-            let_on!(
-                home,
-                caller,
-                PairingReadmit,
-                PairingHandlers::readmit,
-                removed
-            ),
             let_on!(
                 home,
                 caller,
@@ -2153,8 +2124,13 @@ impl Bobs {
                 PairingHandlers::remove,
                 admitted
             ),
-            let_on!(home, caller, PairingSettle, PairingHandlers::settle, admit),
-            let_on!(home, caller, PairingSettle, PairingHandlers::settle, refuse),
+            let_on!(
+                home,
+                caller,
+                PairingRefuse,
+                PairingHandlers::refuse,
+                refused
+            ),
         ];
         if let Some(session) = caller.session() {
             all.push(let_on!(
@@ -2210,7 +2186,7 @@ impl Bobs {
     /// home's file says not one thing more or less.
     async fn is_refused(&self, all: Vec<LetOn>, once: &str) {
         let before = self.says();
-        assert_eq!(before["sanctum_devices"].len(), 5);
+        assert_eq!(before["sanctum_devices"].len(), 3);
         let ended = at(Class::Unauthenticated, "right_ended", Stage::Whose);
         for (name, answers) in all {
             let why = answers.await.unwrap_err();
@@ -2242,7 +2218,7 @@ async fn nothing_of_a_device_is_written_once_the_right_it_was_asked_by_is_gone()
         assert_eq!(bob.says() != before, writes, "{name}");
         did.insert(name);
     }
-    assert_eq!(did.len(), 6);
+    assert_eq!(did.len(), 5);
 
     // Nothing is done below, so what is asked for is there to do each time.
     let (mut bob, me) = Bobs::here().await;
@@ -2397,9 +2373,8 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
         "channel.pair",
         "channel.revoke",
         "channel.update",
-        "pairing.readmit",
+        "pairing.refuse",
         "pairing.remove",
-        "pairing.settle",
         "session.revoke",
         "share.audience",
         "share.create",
@@ -2959,7 +2934,7 @@ async fn a_device_is_asked_to_sign_as_a_session_is() {
     let me = home.alice().await;
     let mut things = home.things(&me, &me, 1).await;
     // A device its person let in, connected under its certificate.
-    let device = device_of(&home.lets_device_in(&me, &alice()).await);
+    let device = device_of(&home.lets_device_in(&alice()).await);
     let mut wrong = Vec::new();
     for decl in each(&home).into_iter().filter(|it| it.fresh.is_some()) {
         let name = decl.name.as_str();

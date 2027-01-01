@@ -454,6 +454,7 @@ mod tests {
             deadline: Some(9),
             seq: 1,
             asked_of: None,
+            kept_from: None,
             answered_on: None,
         };
         for verdict in [Verdict::AllowOnce, Verdict::Sign] {

@@ -52,7 +52,7 @@
 #                (cyfr access link expect) and the second by its person's page
 #                (pairing.expect), the home shows by the link which one it is, and
 #                a device that says hello by its installation, and that its
-#                person lets in (pairing.settle), is served whatever
+#                person lets in there, is served whatever
 #                peer headers it sends; cyfrd answers two headers 400 and another
 #                key 403, so each answer it served carried exactly one header,
 #                the installation's own
@@ -62,7 +62,7 @@
 #                stranger's are; its device, which says hello, is told that it
 #                was removed, where, and how it comes back; and the tunnel is cut
 #                within a minute or so, and opens again as far as that hello
-#   back         on each computer: let in again (pairing.readmit), the device
+#   back         on each computer: its person lets it back in there, and the device
 #                stands as it says hello by the same installation, with no
 #                invitation open; the installation reaches the CYFR from then on
 #   restarted    cyfrd, the teller and the link started again: cyfrd holds the
@@ -659,7 +659,7 @@ while read -r who at where; do
   ok "the home showed $who's device which one it is, and it said hello by their cyfr-dial and stands once they let it in"
   its_own "$at" "$who"
 
-  step "removed: $who's device, once removed, hears so by the link and nothing else"
+  step "removed: $who's device, once removed, hears so by the link, waits there, and hears nothing else"
   ask "$at" open "name=$who"
   theirs "$at" "$who" remove
   ok "$who removed the device via pairing.remove"
@@ -674,7 +674,7 @@ while read -r who at where; do
   ok "$who's device is told so as it comes again"
 
   step "back: let in again, $who's computer reaches the CYFR by the same installation, with no invitation open"
-  theirs "$at" "$who" readmit
+  theirs "$at" "$who" back
   theirs "$at" "$who" use
   ok "$who's device stands again, and nobody had to answer for it"
   ask "$at" reaches "name=$who" within=30

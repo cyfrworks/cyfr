@@ -49,7 +49,7 @@
     {"card": "line_secret", "kind": "line", "raised_by": ["opus"]},
     {"card": "ask", "kind": "ask", "raised_by": ["opus"]},
     {"card": "fresh_confirmation", "kind": "fresh_confirmation", "raised_by": ["sanctum"]},
-    {"card": "restore_checklist", "kind": "restore_checklist", "raised_by": ["sanctum"]}
+    {"card": "news", "kind": "news", "raised_by": ["sanctum"]}
   ],
   "surfaces": ["kernel", "channel"],
   "verdicts": ["allow_always", "allow_once", "cancel", "deny", "dismiss", "sign"],
@@ -73,7 +73,7 @@
     {"card": "fresh_confirmation", "surface": "kernel", "verdict": "cancel", "when": null, "depleted": "always"},
     {"card": "fresh_confirmation", "surface": "kernel", "verdict": "sign", "when": null, "depleted": "reducing"},
     {"card": "fresh_confirmation", "surface": "channel", "verdict": "cancel", "when": null, "depleted": "always"},
-    {"card": "restore_checklist", "surface": "kernel", "verdict": "dismiss", "when": null, "depleted": "never"}
+    {"card": "news", "surface": "kernel", "verdict": "dismiss", "when": null, "depleted": "never"}
   ],
   "fresh": [
     {"row": "channel_pairing", "guards": "Pairing a chat, or making the token another chat app calls with.", "operations": [
@@ -93,9 +93,6 @@
     ]},
     {"row": "disk_removal", "guards": "Erasing an archived athanor or its disk storage.", "operations": [
       {"name": "athanor.erase", "kernel_only": false}
-    ]},
-    {"row": "pairing_readmission", "guards": "Readmitting a device.", "operations": [
-      {"name": "pairing.readmit", "kernel_only": true}
     ]},
     {"row": "pairing_revocation", "guards": "Removing a device.", "operations": [
       {"name": "pairing.remove", "kernel_only": false}
@@ -128,9 +125,9 @@
     ]}
   ],
   "kernel_only": {
-    "operations": ["channel.update", "pairing.settle", "session.end", "session.lock", "session.unlock", "session.whose", "system.answers", "system.card", "system.forget", "system.settle", "vault.intake"],
+    "operations": ["channel.update", "pairing.refuse", "session.end", "session.lock", "session.unlock", "session.whose", "system.answers", "system.card", "system.forget", "system.settle", "vault.intake"],
     "streams": ["session.changes", "system.cards"],
-    "admitting": {"families": ["channel", "door", "invitation", "pairing"], "verbs": ["create", "expect", "pair", "readmit"]}
+    "admitting": {"families": ["channel", "door", "invitation", "pairing"], "verbs": ["create", "expect", "pair"]}
   },
   "machines": {
     "standing": {

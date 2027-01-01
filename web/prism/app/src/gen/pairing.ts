@@ -42,7 +42,7 @@ export const operations = {
       "labels": {
         "device": "Device"
       },
-      "sentence": "It is signed out here, with every browser it opened, and can confirm nothing for you until you let it back in.",
+      "sentence": "It is signed out here, with every browser it opened, and can confirm nothing for you until you let it back in there with your passkey.",
       "title": "Remove this device"
     }
   },

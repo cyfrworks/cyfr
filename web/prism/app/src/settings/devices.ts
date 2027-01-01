@@ -22,14 +22,14 @@ export function devices(ground: Ground, page: Page): void {
       sessions.replaceChildren(...(rows.length > 0 ? rows : [empty("No active sessions.")]));
       return { items: listed.devices, next: listed.more ? listed.devices.at(-1)?.device : undefined };
     },
-    ({ device, calls_itself, state, at }, again, called) => row(called, el("span", { class: "setting-meta" }, pill(STANDS[state]), [state === "suspended" && "Let it back in under Security", calls_itself && titled(calls_itself) && `Calls itself ${quoted(calls_itself)} now`, when(at)].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
+    ({ device, calls_itself, state, at }, again, called) => row(called, el("span", { class: "setting-meta" }, pill(STANDS[state]), [state === "suspended" && "Let it back in with your passkey, in the CYFR app there", calls_itself && titled(calls_itself) && `Calls itself ${quoted(calls_itself)} now`, when(at)].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
     "No device of yours is paired.",
     ({ device, name }) => [device, name],
   );
   const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ at }, _, called) => row(called, `asked ${when(at)}`), "No devices are waiting to be paired.", ({ device, name }) => [device, name]);
   page.add(
     part("Paired devices", list.element),
-    part("Pairing requests", el("p", { class: "quiet" }, `Open ${security(ground)} to answer a pairing request.`), waiting.element),
+    part("Pairing requests", el("p", { class: "quiet" }, `To let one in, confirm with your passkey in the CYFR app there, which shows the same code. To refuse one, open ${security(ground)}.`), waiting.element),
     part("Active sessions", el("p", { class: "quiet" }, `To sign a browser out, open ${security(ground)}. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.`), sessions),
   );
 }

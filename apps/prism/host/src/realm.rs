@@ -2006,6 +2006,14 @@ impl Homes {
                     self.close_page(asked.page, FormEnd::Done, now, acts);
                     acts.extend(self.sign_out(now));
                 }
+                system::Act::Remove { home, device } => {
+                    let args = Raw::of(&object([("device", device.as_str().into())]));
+                    let call = self.fresh("pairing.remove", args);
+                    // As one that the Security page made and is gone: its card
+                    // comes next, and how it ends is said.
+                    let of = By::Form(Form::Security).into();
+                    self.run(&home, Errands::Again(of), call, now, acts);
+                }
                 system::Act::Answered { number, yes } => {
                     if let Some(Opened::Question { asker, link }) = self.opened.remove(&number) {
                         let saves = self.saving(asker).and_then(|it| it.name());

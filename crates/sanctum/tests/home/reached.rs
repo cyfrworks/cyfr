@@ -246,8 +246,8 @@ async fn a_device_says_by_which_installation_it_comes_through_the_link() {
         let home = home_with_ways(None);
         let me = home.alice().await;
         let him = home.bob_comes(&me).await;
-        let hers = device_of(&home.lets_device_in(&me, &alice()).await);
-        let his = device_of(&home.lets_device_in(&him, &bob_and_device()).await);
+        let hers = device_of(&home.lets_device_in(&alice()).await);
+        let his = device_of(&home.lets_device_in(&bob_and_device()).await);
         let says = async |device: &Caller, key: &str| {
             let Caller::Person(device) = device else {
                 panic!("a device is its person's")
@@ -392,8 +392,11 @@ async fn a_computer_that_is_expected_knocks_once_and_waits_for_its_person() {
     let invited = Some(Admission::Invitation(Secret::new(code)));
     not_let_in(home.greets_through(peer(1), &alice(), invited).await);
     takes_back(&home, &me, &invitation).await;
-    let let_in = home.settles(&him, &bob_and_device(), "admit").await;
-    answer(let_in);
+    let here = home.greets_through(peer(1), &bob_and_device(), None).await;
+    let Ok(Greeted::Waits(here)) = here else {
+        panic!("it waits for him")
+    };
+    home.confirms(&here, &bob_and_device()).await.unwrap();
     let back = home.greets_through(peer(1), &bob_and_device(), None).await;
     assert!(matches!(back, Ok(Greeted::LetIn(_))));
     assert_eq!(home.reach(&peer(1)).await, Reach::Standing(person_of(&him)));
@@ -412,8 +415,8 @@ async fn an_administrator_has_a_computer_of_anybodys_here_knock_and_lets_none_in
     let expected = answer(expects(&me, &his, true).await);
     assert_eq!(expected["expected"]["account"], json!(his));
     waits(home.greets_through(peer(1), &bob_and_device(), None).await);
-    // She lets it in by nothing: it is no device of hers.
-    let by_her = home.settles(&me, &bob_and_device(), "admit").await;
+    // She answers for it by nothing: it is no device of hers.
+    let by_her = home.refuses_device(&me, &bob_and_device()).await;
     assert_eq!(why(by_her).1, "device_not_found");
     let off = answer(expects(&me, &his, false).await);
     assert_eq!(off, json!({ "called_off": { "account": his } }));
@@ -529,13 +532,13 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
             ..parts
         });
         let me = home.alice().await;
-        let him = home.bob_comes(&me).await;
+        home.bob_comes(&me).await;
         let link = home.sanctum.link();
         // There is no link yet that could lead anywhere.
         assert_eq!(link.moves("tcnew").await, Ok(None));
         let old = opens(&link, "tcold").await;
-        let hers = home.lets_device_in(&me, &alice()).await;
-        let his = home.lets_device_in(&him, &bob_and_device()).await;
+        let hers = home.lets_device_in(&alice()).await;
+        let his = home.lets_device_in(&bob_and_device()).await;
         home.sanctum.devices().closed(&his.caller).await.unwrap();
         let another = home.adds_device(alice(), "alice-recovery");
         drop(home.waits(&another).await);
@@ -648,7 +651,7 @@ async fn each_who_opens_the_door_closes_their_own_and_its_person_all() {
 async fn a_device_that_was_removed_lists_no_installation() {
     let home = home_with_ways(None);
     let me = home.alice().await;
-    let let_in = home.lets_device_in(&me, &alice()).await;
+    let let_in = home.lets_device_in(&alice()).await;
     let Caller::Person(device) = device_of(&let_in) else {
         panic!("it is hers")
     };
@@ -666,8 +669,11 @@ async fn a_computer_that_waits_under_a_new_key_leaves_the_door_open_too() {
     let me = home.alice().await;
     let him = home.bob_comes(&me).await;
     expects_his(&home, &him).await;
-    waits(home.greets_through(peer(1), &bob_and_device(), None).await);
-    answer(home.settles(&him, &bob_and_device(), "admit").await);
+    let here = home.greets_through(peer(1), &bob_and_device(), None).await;
+    let Ok(Greeted::Waits(here)) = here else {
+        panic!("it waits for him")
+    };
+    home.confirms(&here, &bob_and_device()).await.unwrap();
     let let_in = home.greets_through(peer(1), &bob_and_device(), None).await;
     assert!(matches!(let_in, Ok(Greeted::LetIn(_))));
     home.removes_device(&him, &bob_and_device()).await;

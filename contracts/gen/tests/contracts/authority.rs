@@ -228,7 +228,7 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog_and_nothing_else_is
     );
     assert_eq!(
         words(&kernels["admitting"]["verbs"]),
-        ["create", "expect", "pair", "readmit"]
+        ["create", "expect", "pair"]
     );
     for (_, op, _) in suite.operations() {
         if op.replay == "never" {
@@ -556,7 +556,7 @@ fn the_cards_stream_speaks_of_the_cards_the_tables_answer() {
             let answers = settlements
                 .iter()
                 .any(|it| it["card"] == card["card"] && it["surface"] == surface);
-            let afar = card["card"] == "restore_checklist" && surface != "kernel";
+            let afar = card["card"] == "news" && surface != "kernel";
             assert_eq!(answers, !afar, "{} from {surface}", card["card"]);
         }
     }
@@ -577,7 +577,7 @@ fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
         ("line_secret", &["opus"]),
         ("ask", &["opus"]),
         ("fresh_confirmation", &["sanctum"]),
-        ("restore_checklist", &["sanctum"]),
+        ("news", &["sanctum"]),
     ];
     assert_eq!(tables["cards"].as_array().unwrap().len(), raised.len());
     for (card, by) in raised {

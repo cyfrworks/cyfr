@@ -10,20 +10,21 @@
 // brings one, the setup token,
 // as a software-held device (an honest client's
 // report: the CYFR cannot see where a key is held); it answers the CYFR's
-// sign-in request with Ed25519 over the request and how it came, takes the client and certificate it is
-// admitted with, and connects under them on the same connection. It
-// says in each first message how far it reads, and signs that with the tunnel
-// key it came by where it came by a CYFR's link (`peer`). It renews the certificate when the CYFR will not take it, or on an open
+// sign-in request with Ed25519 over the request and how it came, takes the
+// client and certificate it is admitted with, and connects under them on the
+// same connection. It says in each first message how far it reads, and signs
+// that with the tunnel key it came by where it came by a CYFR's link (`peer`).
+// It renews the certificate when the CYFR will not take it, or on an open
 // connection when asked, and sends intents. Every frame either way, and the close with its code, is logged
 // by type; no signature, nonce, token, code or argument is kept in the
 // log. A proof reaches the CYFR as the browsers do: an HTTP CONNECT through
 // the run's proxy to the CYFR's name, TLS under the run's authority
 // (/authority/authority.pem), then the request or the WebSocket upgrade.
 //
-// A device its person has not answered for waits on its channel
-// (`greetDevice`) until they settle it in a session of theirs
-// (`settleDevice`), one they removed is let back in by a change they sign for
-// (`readmitDevice`), and a change of theirs is signed by a device on its card
+// A device that is new to a CYFR, was removed there or was put out by a restore
+// waits on its channel (`greetDevice`) until its person signs there, with a
+// passkey, that it is let in (`letsIn`), or refuses it in a session of theirs
+// (`refuseDevice`). A change of theirs is signed by a device on its card
 // (`confirmCard`), which it reads by the reference its person was handed.
 //
 // The proof uses it where a device's channel is what is proven (an intent's
@@ -41,6 +42,7 @@ const PROOF_PROTOCOL = "cyfr-device-proof/v1";
 const HELLO_PROTOCOL = "cyfr-device-hello/v1";
 /** How far this device reads (contracts/vectors/home_proof.json). */
 const READS = 1;
+const WITHIN_MS = 30_000;
 const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
 
 // The JCS bytes of a JSON value (RFC 8785) for the values a challenge
@@ -172,7 +174,10 @@ function frame(opcode, payload) {
 // key is listed in and the setup token it brings, as `{setup: token}`, or
 // none) the connection opens
 // with the device's hello instead, answers the sign-in request, keeps the
-// client and certificate `admitted` names, and connects under them.
+// client and certificate `admitted` names, and connects under them. One that
+// waits for its person says what it is told (`waits`), asks what they sign to let
+// it in (`asks`), held to this device and the home, and says what they signed
+// (`brings`).
 // `intent` sends one and answers `{ok, result, error, ms}`, the error of the
 // class `closed` for one the channel ended before; `asleep` stops
 // reading frames, so nothing is answered, until `wake`. `peer` is the tunnel key
@@ -197,6 +202,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
   // `renew` once the device asks to renew on it.
   let expecting = purpose;
   let renewed = null;
+  const [told, requested] = [Promise.withResolvers(), Promise.withResolvers()];
   let settle;
   const opened = new Promise((resolve) => { settle = resolve; });
   let closedWith;
@@ -240,6 +246,12 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
           socket.end();
           closedWith("request refused");
         }
+        break;
+      case "waits":
+        told.resolve(m.message);
+        break;
+      case "let_in_request":
+        requested.resolve(m.request);
         break;
       case "admitted":
         device.clientId = m.client_id;
@@ -331,6 +343,14 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
     get standing() { return standing; },
     get refused() { return refused; },
     get ways() { return ways; },
+    waits: told.promise,
+    async asks() {
+      send({ type: "let_in" });
+      const request = await requested.promise;
+      if (request.purpose !== "let_in" || request.audience !== home || request.kid !== device.kid) throw new Error("the CYFR asks for another device to be let in, or at another address");
+      return request;
+    },
+    brings(answer) { send({ type: "let_in_answer", answer }); },
     // `confirmation` names the card its person signed for this very call.
     intent(operation, args = {}, { confirmation } = {}) {
       const id = `int_${++next}`;
@@ -380,8 +400,6 @@ export async function connectDevice(device, options) {
 // A device of an account
 // ---------------------------------------------------------------------------
 
-const WITHIN_MS = 30_000;
-
 // The device whose key the account `account` (tests/lib/accounts.mjs) lists from
 // its beginning, as `newDevice` makes one.
 export function deviceOf(account, { name = "proof test device" } = {}) {
@@ -402,22 +420,33 @@ export function greetDevice(device, { identifier, admission = null, ...options }
   return { channel: ch, outcome };
 }
 
-// Has the person of `session` (tests/lib/home.mjs) answer `device`, which waits
-// for them: `admit` or `refuse`. What they are shown of it, `{device, name, at}`,
-// is `waited`. No stream says who waits, so it is asked for until it is there.
-export async function settleDevice(session, device, verdict, { timeoutMs = WITHIN_MS } = {}) {
+// Has the person of the device that waits on `ch` let it in there: `signs`
+// answers the home's request with a passkey of theirs, as `passkeyAnswers` of
+// tests/lib/home.mjs does, or a browser at their account's page (`letsInHere`,
+// account.mjs). Answers what the device was told as it waited and the `request`.
+export async function letsIn(ch, signs, { timeoutMs = WITHIN_MS } = {}) {
+  const waits = await Promise.race([
+    ch.waits,
+    ch.closed.then((code) => { throw new Error(`the device does not wait: ${code} ${JSON.stringify(ch.refused)}`); }),
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`the device did not come to wait within ${timeoutMs} ms`)), timeoutMs).unref()),
+  ]);
+  const request = await ch.asks();
+  ch.brings(await signs(request));
+  return { waits, request };
+}
+
+// Has the person of `session` (tests/lib/home.mjs) refuse `device`, which waits
+// for them. What they are shown of it, `{device, name, at}`, is `waited`. No
+// stream says who waits, so it is asked for until it is there.
+export async function refuseDevice(session, device, { timeoutMs = WITHIN_MS } = {}) {
   for (const until = Date.now() + timeoutMs; ;) {
     const { waiting } = await session.call("pairing.waiting", {});
     const waited = waiting.devices.find((one) => one.device === device.kid);
-    if (waited) return { waited, ...(await session.call("pairing.settle", { device: device.kid, verdict })) };
+    if (waited) return { waited, ...(await session.call("pairing.refuse", { device: device.kid })) };
     if (Date.now() > until) throw new Error(`the device ${device.name} did not come to wait within ${timeoutMs} ms`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
-
-// Has the person of `session` let `device`, which they removed or refused, back
-// in: a change they sign for. The device says hello again after.
-export const readmitDevice = (session, device) => session.confirmed("pairing.readmit", { device: device.kid });
 
 // What a person is handed to sign a card by (`prima::confirm::Reference`). It
 // finds the card for a device of theirs, and is no leave to answer it.
