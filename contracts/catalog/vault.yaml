@@ -328,7 +328,15 @@ $defs:
   # with, the login of a registry that releases are pulled from, a chat's bot,
   # and the secret that signs what a webhook or a chat platform delivers.
   CredentialKind:
-    { type: string, enum: [api_key, bundle, oauth_client, registry, chat, signing] }
+    type: string
+    enum: [api_key, bundle, oauth_client, registry, chat, signing]
+    x-words:
+      api_key: API key
+      bundle: Bundle of secrets
+      oauth_client: Client at a provider, for everyone here
+      registry: Registry login
+      chat: Chat bot token
+      signing: Signing secret
   Provider: { type: string, minLength: 1, maxLength: 80 }
   # What an account may do, each in the provider's own word.
   Scopes:

@@ -61,6 +61,7 @@ pub mod system {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What you always allow.",
             args_schema: None,
@@ -126,6 +127,7 @@ pub mod system {
             }),
             labels: &[("answer", "Answer")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Have something you allowed a reagent for good hold for any that asks it.",
             args_schema: None,
@@ -195,6 +197,7 @@ pub mod system {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "A change of yours that waits for your signature.",
             args_schema: None,
@@ -260,6 +263,7 @@ pub mod system {
             }),
             labels: &[("answer", "Answer")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Take back something you always allow.",
             args_schema: None,
@@ -326,6 +330,7 @@ pub mod system {
             resource: None,
             labels: &[("item", "What")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Have something of yours that was suspended be in use again.",
             args_schema: None,
@@ -413,6 +418,7 @@ pub mod system {
             }),
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Answer a card.",
             args_schema: None,
@@ -848,6 +854,19 @@ pub mod system {
         Dismiss,
     }
     ::prima::name_only!(Verdict);
+    impl Verdict {
+        /// What a person is shown for it.
+        pub const fn said(self) -> &'static str {
+            match self {
+                Self::AllowAlways => "always allowed",
+                Self::AllowOnce => "allowed once",
+                Self::Cancel => "cancelled",
+                Self::Deny => "denied",
+                Self::Dismiss => "dismissed",
+                Self::Sign => "confirmed",
+            }
+        }
+    }
     /// What answers for `system`. `cyfrd` binds each method to its name.
     pub trait SystemHandlers: Send + Sync + 'static {
         /// What you always allow.

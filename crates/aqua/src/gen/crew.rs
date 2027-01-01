@@ -57,6 +57,7 @@ pub mod crew {
             }),
             labels: &[("name", "Who")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "One of your crew, or the rules they are all told, whole.",
             args_schema: None,
@@ -134,6 +135,7 @@ pub mod crew {
             resource: None,
             labels: &[("after", "After")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Your crew, and what each is told and may use.",
             args_schema: Some(
@@ -293,6 +295,7 @@ pub mod crew {
                 ("tools", "May use"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &["text"],
             summary: "Add one to your crew, or change what one of them is told and may use.",
             args_schema: None,

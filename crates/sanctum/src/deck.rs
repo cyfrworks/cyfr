@@ -3341,23 +3341,12 @@ impl Settlement {
     }
 }
 
-const fn verdict_word(verdict: Verdict) -> &'static str {
-    match verdict {
-        Verdict::Deny => "deny",
-        Verdict::AllowOnce => "allow_once",
-        Verdict::AllowAlways => "allow_always",
-        Verdict::Cancel => "cancel",
-        Verdict::Sign => "sign",
-        Verdict::Dismiss => "dismiss",
-    }
-}
-
 /// What a card that waits no more answers whoever answers it again: what
 /// became of it, by the verdict it was given.
 fn answered(row: &CardRow) -> Refusal {
     let message = match (row.state, row.verdict) {
         (CardState::Settled | CardState::Spent, Some(verdict)) => {
-            format!("This card was already answered: {}.", verdict_word(verdict)).into()
+            format!("This card was already answered: {}.", verdict.said()).into()
         }
         (CardState::Withdrawn, _) => "This card was withdrawn.".into(),
         (CardState::Expired, _) => "This card has expired.".into(),

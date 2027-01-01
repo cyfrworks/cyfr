@@ -42,6 +42,7 @@ const fn of_a_canvas(name: &'static str, effect: Effect, replay: Replay) -> OpDe
         recorded: true,
         resource: None,
         labels: &[],
+        worded: &[],
         as_written: &[],
         whether: &[],
         summary: "Draw on a thread's canvas.",

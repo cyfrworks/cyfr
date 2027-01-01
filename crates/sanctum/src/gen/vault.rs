@@ -101,6 +101,7 @@ pub mod vault {
                 ("scopes", "What it asks the provider for"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Connect an account that you sign in to at its provider.",
             args_schema: None,
@@ -171,6 +172,7 @@ pub mod vault {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "The key a new secret is sealed to, and whose vault it goes in.",
             args_schema: None,
@@ -251,6 +253,7 @@ pub mod vault {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Your credentials, and where each may be sent.",
             args_schema: None,
@@ -320,6 +323,7 @@ pub mod vault {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "The providers you can connect an account at.",
             args_schema: None,
@@ -450,6 +454,19 @@ pub mod vault {
                 ("provider", "Provider"),
             ],
             whether: &[],
+            worded: &[
+                (
+                    "kind",
+                    &[
+                        ("api_key", "API key"),
+                        ("bundle", "Bundle of secrets"),
+                        ("chat", "Chat bot token"),
+                        ("oauth_client", "Client at a provider, for everyone here"),
+                        ("registry", "Registry login"),
+                        ("signing", "Signing secret"),
+                    ],
+                ),
+            ],
             as_written: &[],
             summary: "Store a credential, or replace what one holds.",
             args_schema: None,
@@ -520,6 +537,7 @@ pub mod vault {
             }),
             labels: &[("entry", "Credential")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "End a credential for good.",
             args_schema: None,
@@ -627,6 +645,7 @@ pub mod vault {
                 ("name", "Name"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.",
             args_schema: None,
@@ -689,6 +708,19 @@ pub mod vault {
         Signing,
     }
     ::prima::name_only!(CredentialKind);
+    impl CredentialKind {
+        /// What a person is shown for it.
+        pub const fn said(self) -> &'static str {
+            match self {
+                Self::ApiKey => "API key",
+                Self::Bundle => "Bundle of secrets",
+                Self::Chat => "Chat bot token",
+                Self::OauthClient => "Client at a provider, for everyone here",
+                Self::Registry => "Registry login",
+                Self::Signing => "Signing secret",
+            }
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Entry {

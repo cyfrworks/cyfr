@@ -68,6 +68,7 @@ pub mod memory {
             }),
             labels: &[("memory", "Memory"), ("thread", "Thread")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Forget one thing that is remembered.",
             args_schema: None,
@@ -170,6 +171,7 @@ pub mod memory {
             resource: None,
             labels: &[("before", "Before"), ("thread", "Thread")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What is remembered, the newest first.",
             args_schema: None,
@@ -241,6 +243,7 @@ pub mod memory {
             resource: None,
             labels: &[("about", "About"), ("limit", "At most")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Find what you and your Aqua remember, by what it is about.",
             args_schema: Some(

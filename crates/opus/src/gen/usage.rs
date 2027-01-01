@@ -84,6 +84,7 @@ pub mod usage {
             resource: None,
             labels: &[("days", "Days"), ("until", "Until")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "How much memory what you ran took, day by day.",
             args_schema: None,

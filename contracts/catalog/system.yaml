@@ -226,6 +226,13 @@ $defs:
   Verdict:
     type: string
     enum: [deny, allow_once, allow_always, cancel, sign, dismiss]
+    x-words:
+      deny: denied
+      allow_once: allowed once
+      allow_always: always allowed
+      cancel: cancelled
+      sign: confirmed
+      dismiss: dismissed
   # No card is longer than a frame of `/sync` carries, whatever it shows:
   # with every character of every text written in six bytes, the most JSON
   # writes one in, a card is under 262,144 bytes.

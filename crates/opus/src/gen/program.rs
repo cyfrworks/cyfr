@@ -121,6 +121,20 @@ pub mod program {
                 ("way", "Used as"),
             ],
             whether: &[],
+            worded: &[
+                (
+                    "keys.provider",
+                    &[("anthropic", "Anthropic"), ("openai", "OpenAI"), ("xai", "xAI")],
+                ),
+                (
+                    "way",
+                    &[
+                        ("brain", "The program your Aqua uses"),
+                        ("mcp", "A tool server"),
+                        ("terminal", "A terminal you open"),
+                    ],
+                ),
+            ],
             as_written: &[],
             summary: "Add a program that runs for you, apart from this CYFR.",
             args_schema: None,
@@ -193,6 +207,7 @@ pub mod program {
             }),
             labels: &[("program", "Program")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Remove a program, with the folder it kept.",
             args_schema: None,
@@ -266,6 +281,7 @@ pub mod program {
             }),
             labels: &[("program", "Program")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Empty the folder a program of yours keeps.",
             args_schema: None,
@@ -343,6 +359,7 @@ pub mod program {
             }),
             labels: &[("program", "Program")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What a server of tools of yours wrote of its errors as it last ended by itself.",
             args_schema: None,
@@ -418,6 +435,7 @@ pub mod program {
             }),
             labels: &[("program", "Program")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "How full the folder is that a program of yours keeps.",
             args_schema: None,
@@ -497,6 +515,7 @@ pub mod program {
             }),
             labels: &[("program", "Program")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What a program of yours runs, what it is given and where it may reach.",
             args_schema: None,
@@ -630,6 +649,7 @@ pub mod program {
             }),
             labels: &[("program", "Program")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Install a program your Aqua thinks with, or bring it up to date.",
             args_schema: None,
@@ -698,6 +718,7 @@ pub mod program {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Your programs, and the sessions they have open.",
             args_schema: Some(
@@ -765,6 +786,7 @@ pub mod program {
             }),
             labels: &[("program", "Program")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "The hosts a program of yours asked for by name and did not reach.",
             args_schema: None,
@@ -842,6 +864,7 @@ pub mod program {
             }),
             labels: &[("act", "Do"), ("program", "Program")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Open a program's terminal, type there, or end a session of the program.",
             args_schema: None,
@@ -981,6 +1004,12 @@ pub mod program {
                 ("program", "Called"),
             ],
             whether: &[],
+            worded: &[
+                (
+                    "keys.provider",
+                    &[("anthropic", "Anthropic"), ("openai", "OpenAI"), ("xai", "xAI")],
+                ),
+            ],
             as_written: &[],
             summary: "Change what a program of yours runs and what it is given.",
             args_schema: None,
@@ -1398,6 +1427,16 @@ pub mod program {
         Xai,
     }
     ::prima::name_only!(Provider);
+    impl Provider {
+        /// What a person is shown for it.
+        pub const fn said(self) -> &'static str {
+            match self {
+                Self::Anthropic => "Anthropic",
+                Self::Openai => "OpenAI",
+                Self::Xai => "xAI",
+            }
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Refusal {
@@ -1590,6 +1629,16 @@ pub mod program {
         Brain,
     }
     ::prima::name_only!(Way);
+    impl Way {
+        /// What a person is shown for it.
+        pub const fn said(self) -> &'static str {
+            match self {
+                Self::Brain => "The program your Aqua uses",
+                Self::Mcp => "A tool server",
+                Self::Terminal => "A terminal you open",
+            }
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Write {

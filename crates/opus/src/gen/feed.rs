@@ -66,6 +66,7 @@ pub mod feed {
             }),
             labels: &[("name", "Feed"), ("seen", "The revision it is at")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "End a feed for good.",
             args_schema: Some(
@@ -154,6 +155,7 @@ pub mod feed {
             }),
             labels: &[("name", "Feed")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What a feed of yours runs, what that is given, and what its result has to be.",
             args_schema: None,
@@ -231,6 +233,7 @@ pub mod feed {
             resource: None,
             labels: &[("after", "After")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What is kept fresh for your pages.",
             args_schema: Some(
@@ -307,6 +310,7 @@ pub mod feed {
             }),
             labels: &[("name", "Feed"), ("seen", "The revision it is at")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Have a feed run no more until it is resumed.",
             args_schema: Some(
@@ -394,6 +398,7 @@ pub mod feed {
             }),
             labels: &[("name", "Feed"), ("seen", "The revision it is at")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Have a feed that is paused go on.",
             args_schema: Some(
@@ -521,6 +526,7 @@ pub mod feed {
                 ("shape", "Holds to"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &["input", "shape"],
             summary: "Keep what a reagent's function returns fresh, for a page to read by name.",
             args_schema: Some(

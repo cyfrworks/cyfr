@@ -192,7 +192,10 @@ operations:
 
 $defs:
   # Those this CYFR has a bridge to.
-  Platform: { type: string, enum: [telegram, slack, discord, whatsapp] }
+  Platform:
+    type: string
+    enum: [telegram, slack, discord, whatsapp]
+    x-words: { telegram: Telegram, slack: Slack, discord: Discord, whatsapp: WhatsApp }
   # What its person calls a chat app: WeChat.
   Label: { type: string, minLength: 1, maxLength: 80 }
   EntryId:

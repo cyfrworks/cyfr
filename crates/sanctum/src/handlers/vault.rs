@@ -81,29 +81,18 @@ const fn kind_said(kind: CredentialKind) -> EntryKind {
     }
 }
 
-/// What a kind of credential is called where a call names it.
-pub(crate) const fn kind_word(kind: CredentialKind) -> &'static str {
-    match kind {
-        CredentialKind::ApiKey => "api_key",
-        CredentialKind::Bundle => "bundle",
-        CredentialKind::Oauth => "oauth",
-        CredentialKind::OauthClient => "oauth_client",
-        CredentialKind::Registry => "registry",
-        CredentialKind::Chat => "chat",
-        CredentialKind::Signing => "signing",
-    }
-}
-
-/// The same as a card says it: the words the form of a credential has.
+/// What a card calls a kind of credential: as where one is stored, which an
+/// account is not.
 pub(crate) const fn kind_named(kind: CredentialKind) -> &'static str {
+    use ops::vault::CredentialKind as Stored;
     match kind {
-        CredentialKind::ApiKey => "API key",
-        CredentialKind::Bundle => "Bundle of secrets for code",
         CredentialKind::Oauth => "Account you sign in to",
-        CredentialKind::OauthClient => "Client at a provider, for everyone here",
-        CredentialKind::Registry => "Registry login",
-        CredentialKind::Chat => "Chat bot token",
-        CredentialKind::Signing => "Signing secret",
+        CredentialKind::ApiKey => Stored::ApiKey.said(),
+        CredentialKind::Bundle => Stored::Bundle.said(),
+        CredentialKind::OauthClient => Stored::OauthClient.said(),
+        CredentialKind::Registry => Stored::Registry.said(),
+        CredentialKind::Chat => Stored::Chat.said(),
+        CredentialKind::Signing => Stored::Signing.said(),
     }
 }
 
@@ -402,31 +391,17 @@ pub(crate) fn called(
     Ok(called)
 }
 
-/// What a card of `decl` says of the credential it stores in words, where its
-/// argument is one of the wire's, or is empty and means something: its kind,
-/// and any path.
+/// The paths that the credential `decl` stores may go to, as its card says them,
+/// where none was named too.
 pub(crate) fn plainly(decl: &OpDecl, asked: Arguments<'_>) -> Called {
     if ![VaultPut::NAME, VaultAuthorize::NAME].contains(&decl.name) {
         return Called::new();
     }
-    let kind = asked.get("kind").and_then(json::Value::as_text);
-    let kind = KINDS.into_iter().find(|it| Some(kind_word(*it)) == kind);
     let to = asked.get("destination").map(json::write);
     let to = to.and_then(|to| serde_json::from_str::<Destination>(&to).ok());
-    let kind = kind.map(|it| ("kind", Says::Name(kind_named(it).to_owned())));
     let paths = to.map(|to| ("destination.paths", Says::Each(paths_said(&to))));
-    kind.into_iter().chain(paths).collect()
+    paths.into_iter().collect()
 }
-
-const KINDS: [CredentialKind; 7] = [
-    CredentialKind::ApiKey,
-    CredentialKind::Bundle,
-    CredentialKind::Oauth,
-    CredentialKind::OauthClient,
-    CredentialKind::Registry,
-    CredentialKind::Chat,
-    CredentialKind::Signing,
-];
 
 /// The paths a credential that is bound to `to` goes to, as its card says them:
 /// each as it is matched, however it was spelled, and all of them as soon as

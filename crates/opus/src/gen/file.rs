@@ -61,6 +61,7 @@ pub mod file {
             }),
             labels: &[("folder", "Into"), ("offer", "Offer"), ("thread", "In")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Take the files someone offered you into your own.",
             args_schema: None,
@@ -132,6 +133,7 @@ pub mod file {
             }),
             labels: &[("offer", "Offer"), ("thread", "In")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Turn down files someone offered you.",
             args_schema: None,
@@ -232,6 +234,7 @@ pub mod file {
                 ("whole", "All of it"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Delete a file or a folder of yours.",
             args_schema: Some(
@@ -334,6 +337,7 @@ pub mod file {
             resource: None,
             labels: &[("after", "After"), ("folder", "Folder"), ("whole", "All of it")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What is in a folder of your files.",
             args_schema: Some(
@@ -422,6 +426,7 @@ pub mod file {
             }),
             labels: &[("path", "Picture"), ("seen", "Version")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What a picture in your files is.",
             args_schema: Some(
@@ -493,6 +498,7 @@ pub mod file {
             }),
             labels: &[("path", "From"), ("to", "To")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Move or rename a file or a folder of yours.",
             args_schema: Some(
@@ -580,6 +586,7 @@ pub mod file {
             resource: None,
             labels: &[("files", "Files"), ("thread", "In"), ("to", "To")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Offer copies of files of yours to someone in a shared thread.",
             args_schema: Some(
@@ -673,6 +680,7 @@ pub mod file {
             resource: None,
             labels: &[("before", "Before"), ("thread", "In")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "The files offered to you and by you in a shared thread.",
             args_schema: Some(
@@ -764,6 +772,7 @@ pub mod file {
             }),
             labels: &[("from", "From"), ("path", "File")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "A file of yours, a piece at a time.",
             args_schema: Some(
@@ -833,6 +842,7 @@ pub mod file {
             }),
             labels: &[("offer", "Offer"), ("thread", "In")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Take back files you offered.",
             args_schema: Some(
@@ -954,6 +964,7 @@ pub mod file {
                 ("seen", "Changed from"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &["content.text", "content.base64"],
             summary: "Write a file of yours.",
             args_schema: Some(

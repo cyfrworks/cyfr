@@ -61,6 +61,7 @@ impl ScriptedRoster {
             recorded: true,
             resource: None,
             labels: &[],
+            worded: &[],
             as_written: &[],
             whether: &[],
             summary: "",

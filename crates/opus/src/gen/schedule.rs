@@ -59,6 +59,7 @@ pub mod schedule {
             }),
             labels: &[("schedule", "Schedule")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "End a schedule for good.",
             args_schema: Some(
@@ -145,6 +146,7 @@ pub mod schedule {
             }),
             labels: &[("schedule", "Schedule")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "When a schedule of yours starts something, what, and what that is given.",
             args_schema: None,
@@ -222,6 +224,7 @@ pub mod schedule {
             resource: None,
             labels: &[("after", "After")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What starts at a time for you.",
             args_schema: Some(
@@ -298,6 +301,7 @@ pub mod schedule {
             }),
             labels: &[("schedule", "Schedule"), ("seen", "The revision it is at")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Have a schedule start nothing until it is resumed.",
             args_schema: Some(
@@ -393,6 +397,7 @@ pub mod schedule {
             }),
             labels: &[("schedule", "Schedule"), ("seen", "The revision it is at")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Have a schedule that is paused go on.",
             args_schema: Some(
@@ -519,6 +524,7 @@ pub mod schedule {
                 ("when", "When"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &["starts.reagent.input"],
             summary: "Start something at a time, or change when and what.",
             args_schema: Some(

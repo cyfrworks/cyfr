@@ -76,6 +76,7 @@ pub mod build {
             }),
             labels: &[("entry", "Entry"), ("libraries", "Built in")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Build a version of an entry from its source.",
             args_schema: Some(
@@ -151,6 +152,7 @@ pub mod build {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What this CYFR can build with, where that is known yet. A build waits for no such word.",
             args_schema: Some(
@@ -220,6 +222,7 @@ pub mod build {
             }),
             labels: &[("entry", "Entry")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Whether an entry's cyfr-manifest.json and the names in it are in order, and the version it would make. Only a build shows whether the code is right.",
             args_schema: Some(

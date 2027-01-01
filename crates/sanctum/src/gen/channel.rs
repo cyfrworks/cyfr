@@ -54,6 +54,7 @@ pub mod channel {
             resource: None,
             labels: &[("label", "Name")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Let a script or an app of your own reach your Aqua.",
             args_schema: None,
@@ -129,6 +130,7 @@ pub mod channel {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "The chats that reach your Aqua.",
             args_schema: None,
@@ -228,6 +230,17 @@ pub mod channel {
                 ("signed_with", "Signed with"),
             ],
             whether: &[],
+            worded: &[
+                (
+                    "platform",
+                    &[
+                        ("discord", "Discord"),
+                        ("slack", "Slack"),
+                        ("telegram", "Telegram"),
+                        ("whatsapp", "WhatsApp"),
+                    ],
+                ),
+            ],
             as_written: &[],
             summary: "Let a chat reach your Aqua.",
             args_schema: None,
@@ -299,6 +312,7 @@ pub mod channel {
             }),
             labels: &[("channel", "Chat")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "End a chat for good.",
             args_schema: None,
@@ -386,6 +400,7 @@ pub mod channel {
                 ("paused", "Paused"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Set whether a chat may allow something once, and pause it or have it go on.",
             args_schema: None,
@@ -550,6 +565,17 @@ pub mod channel {
         Whatsapp,
     }
     ::prima::name_only!(Platform);
+    impl Platform {
+        /// What a person is shown for it.
+        pub const fn said(self) -> &'static str {
+            match self {
+                Self::Discord => "Discord",
+                Self::Slack => "Slack",
+                Self::Telegram => "Telegram",
+                Self::Whatsapp => "WhatsApp",
+            }
+        }
+    }
     /// What answers for `channel`. `cyfrd` binds each method to its name.
     pub trait ChannelHandlers: Send + Sync + 'static {
         /// Let a script or an app of your own reach your Aqua.

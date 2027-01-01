@@ -68,6 +68,7 @@ pub mod entry {
             }),
             labels: &[("changes", "Changed defaults"), ("entry", "Entry")],
             whether: &[],
+            worded: &[],
             as_written: &["changes"],
             summary: "Choose the version of a reagent, a tincture or a scroll that is used.",
             args_schema: Some(
@@ -148,6 +149,7 @@ pub mod entry {
             }),
             labels: &[("entry", "Entry")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Switch a reagent, a tincture or a scroll off and keep every version of it.",
             args_schema: Some(
@@ -240,6 +242,7 @@ pub mod entry {
             }),
             labels: &[("entry", "From"), ("into", "Yours")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Make a reagent, a tincture or a scroll of your own from one you have.",
             args_schema: Some(
@@ -560,6 +563,7 @@ pub mod entry {
                 ("webhook", "Webhook"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "One reagent, tincture or scroll, its versions, its source and its last build.",
             args_schema: Some(
@@ -651,6 +655,7 @@ pub mod entry {
                 ("registry", "Registry"),
             ],
             whether: &[("signed", "signature", "Signed")],
+            worded: &[],
             as_written: &[],
             summary: "Make a version you built public in a registry.",
             args_schema: Some(
@@ -746,6 +751,7 @@ pub mod entry {
             }),
             labels: &[("entry", "Entry"), ("registry", "Registry")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Get a version of a reagent, a tincture or a scroll from a registry.",
             args_schema: Some(
@@ -824,6 +830,7 @@ pub mod entry {
             }),
             labels: &[("entry", "Entry")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Remove a reagent, a tincture or a scroll and every version of it.",
             args_schema: Some(
@@ -921,6 +928,7 @@ pub mod entry {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "The reagents, tinctures and scrolls you have.",
             args_schema: Some(

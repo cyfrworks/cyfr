@@ -81,6 +81,7 @@ pub mod tile {
             resource: None,
             labels: &[("acts", "What to do"), ("thread", "Thread")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Answer, dismiss or change tiles of a thread.",
             args_schema: None,
@@ -206,6 +207,7 @@ pub mod tile {
                 ("tile", "Tile"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "The tiles of a thread, in the order they were put there.",
             args_schema: Some(
@@ -305,6 +307,7 @@ pub mod tile {
                 ("url", "Address"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Whether a tile holds a link, before you are sent to it.",
             args_schema: None,

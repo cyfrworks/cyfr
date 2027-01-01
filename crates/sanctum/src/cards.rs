@@ -1017,6 +1017,7 @@ pub(crate) fn preview(
     let mut labels = Vec::new();
     let words = Words {
         labels: decl.labels,
+        worded: decl.worded,
         as_written: decl.as_written,
         called,
         said: first.iter().map(|it| it.name).collect(),
@@ -1075,11 +1076,22 @@ fn said(value: &Value) -> Option<String> {
     }
 }
 
+/// `value`, which is one of a few or a list of some, in the `words` for each.
+fn in_words(words: &[(&str, &str)], value: &Value) -> Value {
+    if let Some(items) = value.as_list() {
+        return Value::List(items.iter().map(|it| in_words(words, it)).collect());
+    }
+    let said = words.iter().find(|(of, _)| value.as_text() == Some(of));
+    said.map_or_else(|| value.clone(), |(_, said)| (*said).into())
+}
+
 /// What a card says the arguments of its call in.
 struct Words<'a> {
     /// The catalog's label of each argument, and of what one holds by its path:
     /// `destination.paths`.
     labels: &'a [(&'static str, &'static str)],
+    /// The words for each value of what is one of a few, by its path.
+    worded: &'a [(&'static str, &'static [(&'static str, &'static str)])],
     /// What is said as JSON writes it, by its path.
     as_written: &'a [&'static str],
     called: &'a Called,
@@ -1103,7 +1115,10 @@ impl Words<'_> {
             Some(Says::Each(each)) => {
                 Value::List(each.iter().map(|it| it.as_str().into()).collect())
             }
-            None => value.clone(),
+            None => match self.worded.iter().find(|(of, _)| *of == path) {
+                Some((_, words)) => in_words(words, value),
+                None => value.clone(),
+            },
         })
     }
 

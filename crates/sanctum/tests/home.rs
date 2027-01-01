@@ -171,6 +171,7 @@ const fn declared(
         recorded: true,
         resource,
         labels: &[],
+        worded: &[],
         as_written: &[],
         whether: &[],
         summary: "",

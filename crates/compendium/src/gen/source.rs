@@ -85,6 +85,7 @@ pub mod source {
                 ("remove", "Remove"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &["content.text", "content.base64"],
             summary: "Write or remove a file an entry of yours is built from.",
             args_schema: Some(

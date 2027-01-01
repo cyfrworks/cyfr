@@ -472,7 +472,13 @@ $defs:
     examples: [ent_01a09fee-07cc-791f-a598-e7f90608c9e2]
   # At its terminal alone, as a server of tools, or as what your Aqua thinks
   # with.
-  Way: { type: string, enum: [terminal, mcp, brain] }
+  Way:
+    type: string
+    enum: [terminal, mcp, brain]
+    x-words:
+      terminal: A terminal you open
+      mcp: A tool server
+      brain: The program your Aqua uses
   # For a shell. No credential goes here: whatever else the program starts
   # can read it. Whoever adds a program signs for it, so what it runs and is
   # given is short enough to be shown to them.
@@ -539,7 +545,10 @@ $defs:
     maxItems: 3
     items: { $ref: "#/$defs/Key" }
   # Another is another way to ask, and to attach a key.
-  Provider: { type: string, enum: [anthropic, openai, xai] }
+  Provider:
+    type: string
+    enum: [anthropic, openai, xai]
+    x-words: { anthropic: Anthropic, openai: OpenAI, xai: xAI }
   Key:
     type: object
     additionalProperties: false

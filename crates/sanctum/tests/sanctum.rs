@@ -220,6 +220,7 @@ impl Operation for Titled {
         name: Self::NAME,
         planes: &[Plane::External, Plane::Turn],
         labels: &[("title", "Called"), ("tags", "Tags")],
+        worded: &[],
         as_written: &[],
         whether: &[],
         ..*Posing::DECL
@@ -656,7 +657,8 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
     let card = asked(gate.admit::<ChannelPair>(&me, raw(pair())).await);
     let shown = signatures.preview(card).unwrap();
     assert_eq!(shown.resource.as_deref(), Some(BOT));
-    assert_eq!(shown.details["platform"], text("telegram"));
+    // What is one of a few is said in words, and never by its code.
+    assert_eq!(shown.details["platform"], text("Telegram"));
 
     // What is written down of either is that it was asked, and how it ended.
     let written = format!("{:?}", decisions.written());
