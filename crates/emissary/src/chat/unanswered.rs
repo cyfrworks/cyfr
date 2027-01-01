@@ -7,6 +7,8 @@
 //! guest, a chat has words of its own that hold for both: it cannot tell
 //! which of them reads it, nor what is shared with them.
 
+use prima::words::quoted;
+
 /// What a chat is told of a turn that gave no answer, for the reason `why`
 /// where one is known, and of `program` where it is of one that is named.
 /// Where nothing is at fault, as Prism has it of a missing key, it is not said
@@ -14,7 +16,7 @@
 pub(super) fn told(why: Option<&str>, program: Option<&str>) -> String {
     let failed = "Your Aqua could not answer.";
     let says = why.and_then(says).map(|says| {
-        let program = program.map(|named| format!("“{named}”"));
+        let program = program.map(quoted);
         says.replace(PROGRAM, program.as_deref().unwrap_or("The program it uses"))
     });
     match says {
