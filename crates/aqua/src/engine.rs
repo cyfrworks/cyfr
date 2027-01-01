@@ -999,7 +999,7 @@ impl Engine {
                 return Ok(Some(came.clone()));
             }
             let mut said = mind.brain.next().await;
-            if let Some(told @ BrainSaid::Rests { from: Some(_), .. }) = &said {
+            if let Some(told @ (BrainSaid::Woke | BrainSaid::Written)) = &said {
                 // Nobody has heard it until what the turn has read by it is
                 // written down, however it is left before that.
                 mind.brain.unhears(told.clone());

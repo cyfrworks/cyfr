@@ -103,6 +103,7 @@ type sdkMessage struct {
 	Subtype         string          `json:"subtype"`
 	UUID            string          `json:"uuid"`
 	ParentToolUseID string          `json:"parent_tool_use_id"`
+	IsReplay        bool            `json:"isReplay"`
 	UserMessageIDs  []string        `json:"user_message_uuids"`
 	Event           json.RawMessage `json:"event"`
 	Message         json.RawMessage `json:"message"`
@@ -133,13 +134,28 @@ type backgroundTask struct {
 	Description string `json:"description"`
 }
 
-// origin is what a turn answered (SDKMessageOrigin): a `peer` is a message of
-// another session of Claude Code's, by the name and in the words it sent.
+// origin is where a message to the session came from (SDKMessageOrigin).
 type origin struct {
 	Kind string `json:"kind"`
-	Name string `json:"name"`
-	From string `json:"from"`
-	Body string `json:"body"`
+	// Subkind is whose word a `task-notification` is, where it is not that of
+	// something the session left running.
+	Subkind string `json:"subkind"`
+	// SenderTaskID is the subagent's of this very session that sent it.
+	SenderTaskID string `json:"senderTaskId"`
+}
+
+// another says that the message is of another session of Claude Code's, or may
+// be: one of a kind this does not know may.
+func (o origin) another() bool {
+	switch o.Kind {
+	case "", "human", "channel", "auto-continuation":
+		return false
+	case "peer":
+		return o.SenderTaskID == ""
+	case "task-notification":
+		return !slices.Contains([]string{"", "scheduled-trigger", "external-event"}, o.Subkind)
+	}
+	return true
 }
 
 // main is a message of the main session, not of a subagent's.

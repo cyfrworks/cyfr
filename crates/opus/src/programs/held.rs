@@ -77,6 +77,9 @@ pub(crate) struct Live {
     pub(super) apart: bool,
     /// whether the process that ran under its key before it was not heard out,
     pub(super) unheard: bool,
+    /// whether its program was asked to begin: nothing comes to its session by
+    /// this process before that,
+    pub(super) has_begun: AtomicBool,
     /// and the providers it asks with a key it is shown nothing of. A program
     /// that is given others is another version, which ends this.
     pub(super) asks: Vec<Key>,
@@ -104,6 +107,9 @@ pub(crate) struct Live {
     /// How it ended, once somebody found that it did, and whether it was heard
     /// out by then. What its rows say is written after.
     over: OnceLock<(Over, bool)>,
+    /// Whether its program began something by itself that nobody has heard to
+    /// its end, as far as its lines are read.
+    stirs: AtomicBool,
     ends: Canceller,
     pub(super) ended: Token,
     /// Cancelled once what it was opened by may act no more.
@@ -156,6 +162,7 @@ impl Live {
             loads_packs: new.loads_packs,
             apart: new.apart,
             unheard: new.unheard,
+            has_begun: AtomicBool::new(false),
             kept: (!new.asks.is_empty()).then(Kept::default),
             asks: new.asks,
             folder: new.folder,
@@ -170,6 +177,7 @@ impl Live {
             used_at: AtomicU64::new(new.now),
             refused: AtomicUsize::new(0),
             over: OnceLock::new(),
+            stirs: AtomicBool::new(false),
             ends,
             ended,
             right: new.right,
@@ -237,11 +245,20 @@ impl Live {
         self.over.get().map(|(over, _)| over)
     }
 
-    /// Whether it ended with nothing left to hear of it.
+    /// Whether it ended with nothing left to hear of it. One whose program was
+    /// never asked to begin has in its session what was there before it.
     pub(super) fn is_heard_out(&self) -> bool {
-        self.over
-            .get()
-            .is_some_and(|(_, is_heard_out)| *is_heard_out)
+        let Some((_, is_heard_out)) = self.over.get() else {
+            return false;
+        };
+        if !self.has_begun.load(Ordering::Relaxed) {
+            return !self.unheard;
+        }
+        *is_heard_out && !self.stirs.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn stirs(&self, stirs: bool) {
+        self.stirs.store(stirs, Ordering::Relaxed);
     }
 
     /// How it ended, once it did or what it was opened by may act no more.

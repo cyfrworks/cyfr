@@ -10,6 +10,7 @@
 //! any later answer of its is to.
 
 use std::collections::VecDeque;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use prima::task::BoxFuture;
@@ -22,7 +23,7 @@ use crate::core::session::Over;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::{Asked, Undone};
 use crate::locus::brain::command::{Command, Post, Tool};
-use crate::locus::brain::event::{Ending, Event};
+use crate::locus::brain::event::{Ending, Event, Native};
 use crate::locus::brain::session::{NotWritten, Session, Waits};
 use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
@@ -287,17 +288,20 @@ impl Mind {
         self.said.has_again(said);
     }
 
+    /// Its program is about to be asked to begin: from here on another session
+    /// may write to the one it goes on with.
+    pub(super) fn begins(&self) {
+        self.live.has_begun.store(true, Ordering::Relaxed);
+    }
+
     /// Whether nothing of it is left to hear: its program waits for the home,
     /// began nothing by itself since, and said nothing that is still to be read
-    /// but what it used and what runs on. One whose program never began has in
-    /// its session what was there before it.
+    /// but what it used and what runs on.
     fn is_heard_out(&self) -> bool {
-        if self.began.is_none() {
-            return !self.live.unheard;
-        }
         let says_nothing =
             |said: &BrainSaid| matches!(said, BrainSaid::Background(_) | BrainSaid::Used(_));
-        self.sending.is_none()
+        self.began.is_some()
+            && self.sending.is_none()
             && self.session.is_waiting()
             && !self.session.woke()
             && self.said.kept.iter().all(says_nothing)
@@ -312,6 +316,7 @@ impl Mind {
     /// end was heard too or is the home's own to say.
     async fn stops(&mut self, opus: &Opus, ended: Over, is_heard_out: bool) {
         if is_heard_out {
+            self.live.stirs(false);
             self.live.finds_heard_out(ended.clone());
         } else {
             self.live.finds(ended.clone());
@@ -379,7 +384,13 @@ impl Mind {
                     // Nobody asked it anything, and nobody says how it did.
                     Ok(Some(Event::Ending(Ending::Ended))) if is_at_rest => Over::GONE,
                     Ok(Some(Event::Ending(why))) => Over::driver(why.word()),
-                    Ok(Some(event)) => return self.takes(event),
+                    Ok(Some(event)) => {
+                        // Whoever ends it at rest may do so before this is kept.
+                        if self.session.woke() {
+                            self.live.stirs(true);
+                        }
+                        return self.takes(event);
+                    }
                     Ok(None) => Over::driver(self.session.exited().word()),
                     Err(end) => {
                         is_heard_out = false;
@@ -429,8 +440,19 @@ impl Mind {
         }
     }
 
-    /// Keeps what the program said for whoever asks for it next.
+    /// Keeps what the program said for whoever asks for it next. What it calls
+    /// before it took a post of its work it may do for another session.
     pub(super) async fn keeps(&mut self, opus: &Opus, event: Event) {
+        let is_call = matches!(
+            &event,
+            Event::Native {
+                what: Native::Ask(_),
+                ..
+            }
+        );
+        if is_call && !self.session.is_posted() {
+            self.holds(opus, Some(BrainSaid::Written)).await;
+        }
         let said = self.says(opus, event).await;
         self.holds(opus, said).await;
     }

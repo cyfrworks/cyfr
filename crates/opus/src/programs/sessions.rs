@@ -253,7 +253,8 @@ pub(super) fn settle(
     } else {
         rows::end_attached(rows, id, over, true)?;
     }
-    if let Some(live) = held.live(id).filter(|live| live.is_heard_out()) {
+    let is_heard_out = |live: &Arc<Live>| live.way == Way::Brain && live.is_heard_out();
+    if let Some(live) = held.live(id).filter(is_heard_out) {
         rows::heard_out(rows, (&live.server, &live.process_key), id)?;
     }
     ended(rows, id)?;

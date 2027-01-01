@@ -273,6 +273,7 @@ impl Opus {
                 tools: Some(mind.tools.clone()),
                 keys: words::providers(&mind.live.asks),
             });
+            mind.begins();
             mind.writes(self, &command, enter).await?;
             loop {
                 match mind.hears(self).await {

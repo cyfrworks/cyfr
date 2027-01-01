@@ -222,6 +222,9 @@ impl Rests {
             loop {
                 mind.rests_no_more(opus).await;
                 let is_busy = mind.is_busy();
+                if !is_busy {
+                    rest.live.stirs(false);
+                }
                 let heard_out = async {
                     if !is_busy && self.notes(&key, &rest, true) {
                         opus.held.idles.notify_waiters();
@@ -261,6 +264,8 @@ impl Rests {
 
 #[cfg(test)]
 pub(in crate::programs) mod tests {
+    use std::sync::atomic::Ordering;
+
     use prima::PersonId;
 
     use super::super::words::BrainStart;
@@ -354,5 +359,20 @@ pub(in crate::programs) mod tests {
         last.finds(Over::GONE);
         assert_eq!(lets_go(9), None);
         assert!(rests.with_idle("prg_5", |idle| idle.is_empty()));
+    }
+
+    /// One that was at nothing begins something, and is let go of before whoever
+    /// listens has noted that: it was not heard out.
+    #[tokio::test]
+    async fn one_that_begins_something_as_it_is_let_go_of_was_not_heard_out() {
+        for stirs in [false, true] {
+            let (held, rests) = (Arc::new(Held::default()), Rests::default());
+            let live = rests.has_one(&held, 1, person(1));
+            live.has_begun.store(true, Ordering::Relaxed);
+            assert!(rests.hears_of(1, true));
+            live.stirs(stirs);
+            rests.lets_go(|_| true).unwrap();
+            assert_eq!(live.is_heard_out(), !stirs);
+        }
     }
 }

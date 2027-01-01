@@ -84,6 +84,7 @@ fn told(said: &BrainSaid) -> String {
         BrainSaid::NotTaken { post, why } => format!("not taken {post}: {}", why.says),
         BrainSaid::Background(on) => format!("goes on with {}", on.join(" ")),
         BrainSaid::Woke => "woke".to_owned(),
+        BrainSaid::Written => "written to".to_owned(),
         BrainSaid::Over(over) => format!("over: {}", over.reason),
     }
 }
@@ -786,6 +787,8 @@ enum Comes {
     /// and leaves it to rest, or ends it.
     Rests,
     Ends,
+    /// The next turn goes on with it there, in the process that rests.
+    GoesOn,
     /// It begins something by itself that nobody hears of,
     Wakes,
     /// says something that no turn is there for, and is over by that,
@@ -822,6 +825,12 @@ impl Comes {
                 return;
             }
             Self::Rests => return assert_eq!(brain.take().unwrap().rest().await, None),
+            Self::GoesOn => {
+                let turn = home.turn(9, 1);
+                let goes_on = home.thinks(&turn, going_on("session-1", &[])).await;
+                *brain = Some(goes_on.unwrap());
+                return assert_eq!(home.backends.running().len(), 1, "it is the same process");
+            }
             Self::Ends => drop(brain.take().unwrap().end().await),
             Self::Wakes => {
                 says(json!({ "t": "woke" }));
@@ -848,7 +857,7 @@ impl Comes {
 async fn whoever_goes_on_with_a_session_is_told_where_it_was_not_heard_out() {
     use Comes::*;
     const ANSWERED: Comes = Asks("Hi.", 2);
-    let cases: [(&[Comes], bool); 12] = [
+    let cases: [(&[Comes], bool); 16] = [
         (&[ANSWERED, Rests], false),
         (&[ANSWERED, Rests, Stops], false),
         (&[ANSWERED, Rests, Wakes], true),
@@ -861,6 +870,15 @@ async fn whoever_goes_on_with_a_session_is_told_where_it_was_not_heard_out() {
         // what a call came to.
         (&[Asks("Hi.", 1), Ends], true),
         (&[Asks("Look.", 1), Ends], false),
+        (&[ANSWERED, Rests, GoesOn, Asks("Look.", 1), Ends], false),
+        // What it calls there may be for another session, which wrote to it, or
+        // woke it as it rested.
+        (&[Asks("Told.", 2), Ends], true),
+        (
+            &[ANSWERED, Rests, Wakes, GoesOn, Asks("Look.", 2), Ends],
+            true,
+        ),
+        (&[ANSWERED, Rests, Wakes, GoesOn, ANSWERED, Ends], true),
         // It called for another then, of which its turn did not hear.
         (&[Asks("Look twice.", 2), Answers, Ends], false),
         (&[Asks("Look twice.", 1), Answers, Ends], true),
@@ -873,6 +891,7 @@ async fn whoever_goes_on_with_a_session_is_told_where_it_was_not_heard_out() {
             match told["content"][0]["text"].as_str() {
                 Some("Look.") => Some(vec![accepted, calls("k")]),
                 Some("Look twice.") => Some(vec![accepted, calls("k"), calls("l")]),
+                Some("Told.") => Some(vec![accepted, json!({ "t": "written" }), calls("k")]),
                 _ => None,
             }
         })
@@ -925,9 +944,69 @@ async fn what_is_given_back_to_a_brain_was_not_heard() {
     }
 }
 
-/// Whoever is told so and does not come to go on with it has changed nothing,
-/// nor has one whose program did not begin. A session that is new was written
-/// to by nobody.
+/// What a program calls before it took a word of the home's may be for another
+/// session: whoever has it hears that first, and one that is left at such a call
+/// was not heard out, whatever it took since.
+#[tokio::test]
+async fn a_call_before_a_post_was_taken_may_be_for_another_session() {
+    for is_early in [true, false] {
+        let (home, _) = Home::thinking(move |told| {
+            let accepted = json!({ "t": "accepted", "id": told["id"] });
+            let calls = json!({ "t": "ask", "ask": "k", "name": "files", "arguments": {} });
+            let by = if is_early { "work" } else { "post" };
+            (told["t"] == by).then(|| vec![accepted, calls])
+        })
+        .await;
+        let _speaks = home.speaks();
+        let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+        brain.post(saying("p1", "Hi.")).await.unwrap();
+        if is_early {
+            assert_eq!(hears(&mut brain).await, "written to");
+        }
+        assert_eq!(hears(&mut brain).await, "calls files as k");
+        brain.end().await;
+        let turn = home.turn(2, 1);
+        let next = home.thinks(&turn, going_on("session-1", &[])).await;
+        assert_eq!(next.unwrap().began().unheard, is_early);
+    }
+}
+
+/// One whose program was never asked to begin says nothing of the session: it is
+/// as it was before, heard out or not.
+#[tokio::test]
+async fn an_opening_that_comes_to_nothing_leaves_a_session_as_it_was() {
+    for code in [Code::Capacity, Code::GuardUnavailable, Code::Internal] {
+        for is_heard_out in [true, false] {
+            let (home, program) = Home::with_brain().await;
+            let _speaks = home.speaks();
+            let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+            brain.post(saying("p1", "Hi.")).await.unwrap();
+            while is_heard_out && hears(&mut brain).await != "rests after p1" {}
+            brain.end().await;
+            let mut opens = 0;
+            for n in 2.. {
+                if opens < 2 {
+                    home.backends.refuses(Operation::Open, code);
+                }
+                let turn = home.turn(n, 1);
+                let goes_on = home.thinks(&turn, going_on("session-1", &[])).await;
+                home.clock.advance_ms(600_000);
+                opens += 1;
+                let Ok(next) = goes_on else {
+                    assert_eq!(program.heard("start").len(), 1, "{code:?}: none began");
+                    continue;
+                };
+                assert!(opens > 1, "{code:?}: it was refused first");
+                assert_eq!(next.began().unheard, !is_heard_out, "{code:?}");
+                break;
+            }
+        }
+    }
+}
+
+/// Whoever is told so and does not come to go on with it has changed nothing. One
+/// whose program was asked to begin and did not may have gone on with the
+/// session all the same. A session that is new was written to by nobody.
 #[tokio::test]
 async fn a_session_that_was_not_heard_out_stays_so_until_it_is() {
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -959,7 +1038,6 @@ async fn a_session_that_was_not_heard_out_stays_so_until_it_is() {
     while hears(&mut brain).await != "rests after p1" {}
     brain.end().await;
     for (n, (begins, began)) in (2..).zip([
-        (Begins::Never, None),
         (Begins::GoesOn, Some(("session-1", false, false))),
         // That one was ended before it was asked anything.
         (Begins::GoesOn, Some(("session-1", false, true))),

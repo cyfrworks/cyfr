@@ -1623,8 +1623,8 @@ impl<'x> Turns<'_, '_, 'x> {
     }
 
     /// Writes down that another session of its program's wrote to the one that
-    /// thinks for the turn `id`. The program calls that one by a word of its
-    /// own, so the turn has read what every turn had that a program thought for.
+    /// thinks for the turn `id`, or may have. The home does not know which, so
+    /// the turn has read what every turn had that a program thought for.
     pub(crate) fn note_written_to(&self, id: TurnId) -> Result<(), Refusal> {
         self.has_read(id, &self.read_by_programs()?)
     }

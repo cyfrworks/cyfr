@@ -193,6 +193,12 @@ pub(crate) struct Session {
     own: BTreeSet<Id>,
     background: Vec<Id>,
     woke: bool,
+    /// Whether the program took a post of the work it has,
+    is_posted: bool,
+    /// and whether what it is at may be another session's doing, until that turn
+    /// of its is over: it began something by itself, was written to, or called
+    /// before it took one.
+    is_others: bool,
     /// Whether the program surely waits for its next work, so that it says
     /// nothing of any.
     waits: bool,
@@ -218,6 +224,8 @@ impl Session {
             own: BTreeSet::new(),
             background: Vec::new(),
             woke: false,
+            is_posted: false,
+            is_others: false,
             waits: false,
             turn: None,
             end: None,
@@ -254,11 +262,18 @@ impl Session {
         self.turn.filter(|_| nothing_owed)
     }
 
+    /// Whether the program took a post of the work it has. What it does before
+    /// that is no answer to the home.
+    pub(crate) fn is_posted(&self) -> bool {
+        self.is_posted
+    }
+
     /// Whether the program waits for the home, with nothing on its way to it:
-    /// for its next work, or for what a call of its came to.
+    /// for its next work, or for what a call of its came to that it made for the
+    /// home.
     pub(crate) fn is_waiting(&self) -> bool {
-        let asks = self.end.is_none() && self.out.is_none() && !self.asks.is_empty();
-        asks || self.over().is_some()
+        let is_asked = self.end.is_none() && self.out.is_none() && !self.asks.is_empty();
+        is_asked && !self.is_others || self.over().is_some()
     }
 
     /// The post to write again now, as it was: the one the program would
@@ -498,7 +513,7 @@ impl Session {
                 if let Event::Background(on) = event {
                     self.background.clone_from(on);
                 } else {
-                    self.woke = true;
+                    (self.woke, self.is_others) = (true, true);
                 }
                 if self.waits {
                     self.heard_at = now;
@@ -584,6 +599,7 @@ impl Session {
                 }
                 self.waits = false;
                 self.woke = false;
+                self.is_posted = false;
                 self.turn = None;
                 true
             }
@@ -592,6 +608,7 @@ impl Session {
                     self.owed.push(id);
                 }
                 self.woke = false;
+                self.is_posted = true;
                 true
             }
             Some(Out::Reply { question, .. }) => {
@@ -644,7 +661,10 @@ impl Session {
             return false;
         }
         let stands = match what {
-            Native::Ask(call) => work.is_some() && self.asks.insert(call.ask.clone()),
+            Native::Ask(call) => {
+                self.is_others |= !self.is_posted;
+                work.is_some() && self.asks.insert(call.ask.clone())
+            }
             Native::Question(question) => {
                 let open = self.questions.insert(question.id.clone(), question.clone());
                 work.is_some() && open.is_none()
@@ -664,6 +684,10 @@ impl Session {
                 self.idled(idle);
                 true
             }
+            Native::Written => {
+                self.is_others = true;
+                true
+            }
             Native::Text(_) | Native::Said(_) | Native::Usage(_) | Native::Error(_) => true,
         };
         if !(is_usage && work.is_none()) {
@@ -679,6 +703,7 @@ impl Session {
     /// A turn is over. What it asked its person is with it, and so is each
     /// run of the program's own tools.
     fn idled(&mut self, idle: &Idle) {
+        self.is_others = false;
         self.own.clear();
         self.questions.clear();
         self.owed.retain(|id| !idle.answered.contains(id));

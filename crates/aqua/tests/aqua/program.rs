@@ -1398,12 +1398,11 @@ fn is_written_to() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'sta
         }
         let rests =
             |answered: Value| json!({ "t": "idle", "answered": answered, "stop": "end_turn" });
-        let mut peer = rests(json!([]));
-        peer["from"] = json!({ "name": "Docs", "text": "The studio says it is." });
         Some(vec![
             json!({ "t": "accepted", "id": told["id"] }),
+            json!({ "t": "written" }),
             json!({ "t": "said", "message": "m1", "text": "Noted." }),
-            peer,
+            rests(json!([])),
             json!({ "t": "said", "message": "m2", "text": "It is." }),
             rests(json!([told["id"]])),
         ])
@@ -1528,16 +1527,16 @@ impl Waits {
         }
     }
 
-    /// The turn's program says what another session wrote to it, and has
+    /// The turn's program says that another session wrote to it, and has
     /// answered those posts with that.
     fn says_who_wrote(&self, answered: &[Value]) {
         let work = self.program.heard("work").last().unwrap()["work"].clone();
-        let peer = json!({
-            "t": "idle", "answered": answered, "stop": "end_turn",
-            "from": { "name": "Docs", "text": "The studio says it is." },
-        });
+        let lines = vec![
+            json!({ "t": "written" }),
+            json!({ "t": "idle", "answered": answered, "stop": "end_turn" }),
+        ];
         let work = work.as_str().unwrap();
-        FakeBrain::says(&self.service, &self.session, work, vec![peer]);
+        FakeBrain::says(&self.service, &self.session, work, lines);
     }
 
     /// Whoever carried the turn is gone, and nothing starts them again.
@@ -1618,6 +1617,87 @@ async fn what_another_session_wrote_to_a_program_at_rest_is_not_lost_with_its_pr
         }
         let started = program.heard("start");
         assert_eq!(started.last().unwrap()["session"], "session-1", "{woke}");
+    }
+}
+
+/// What a program calls for another session it calls with all that one may have
+/// read: whoever reads the call's answer, or its words in a shared thread, is
+/// asked about by that. So it is where the driver says that another wrote, where
+/// the program began something by itself as it rested, and where it calls before
+/// it took a word of the home's. A stop at that very call loses nothing of it,
+/// for the turn and for the next.
+#[tokio::test]
+async fn a_call_that_may_be_for_another_session_has_read_all_that_one_may_have() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Calls {
+        ForTheHome,
+        Written,
+        Woken,
+        Unasked,
+    }
+    for (calls, besides) in [
+        (Calls::ForTheHome, &[][..]),
+        (Calls::Written, &[studio()]),
+        (Calls::Woken, &[studio()]),
+        (Calls::Unasked, &[studio()]),
+    ] {
+        let (answers, is_early) = (listens(), Arc::new(AtomicBool::new(false)));
+        let early = is_early.clone();
+        let (home, program, service) = thinking(move |told| {
+            let accepted = json!({ "t": "accepted", "id": told["id"] });
+            let asks = json!({ "t": "ask", "ask": "k9", "name": "note-list", "arguments": {} });
+            if told["t"] == "work" && early.swap(false, Ordering::Relaxed) {
+                return Some(vec![accepted, asks]);
+            }
+            if told["content"][0]["text"] != "Is it green?" {
+                return answers(told);
+            }
+            Some(match calls {
+                Calls::Written => vec![accepted, json!({ "t": "written" }), asks],
+                Calls::ForTheHome | Calls::Woken => vec![accepted, asks],
+                Calls::Unasked => vec![accepted],
+            })
+        })
+        .await;
+        testing::resident(&home.sanctum, me()).await;
+        let thread = super::assistant::workspace(&home).await;
+        hears_of_the_studio(&home, &program, thread).await;
+        let other = home.say("k1", "Hello.").await;
+        home.carry().await;
+        if calls == Calls::Woken {
+            let process = service.until_running(1).await[0].0.clone();
+            FakeBrain::says(&service, &process, "", vec![json!({ "t": "woke" })]);
+            service.until_at_work(&process).await;
+        }
+        is_early.store(calls == Calls::Unasked, Ordering::Relaxed);
+
+        let made = home.calls_made().len();
+        let (goes_on, held) = super::turns::held_up();
+        home.before_the_answer(held.unwrap());
+        home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+        let said = json!({ "body": "Is it green?", "thread": other });
+        home.send(&person(me()), "green", said).await.unwrap();
+        let mut carried = home.carried().unwrap();
+        let is_called = async {
+            while home.calls_made().len() == made {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::select! {
+            left = &mut carried => panic!("{calls:?}: it has left already: {left:?}"),
+            () = is_called => {}
+        }
+        let turn = *turns_of(&home, other).await.last().unwrap();
+        let own = ScopeId::Athanor(athanor_of(me()));
+        let read: ScopeSet = besides.iter().copied().chain([own]).collect();
+        assert_eq!(home.drawn(turn, 1).await, read, "{calls:?}, as it is made");
+
+        home.stop(me(), other).await.unwrap();
+        drop(goes_on);
+        assert_eq!(carried.await, Exit::Done);
+        has_read(&home, turn, besides).await;
+        let next = asks_in(&home, other, "And now?").await;
+        has_read(&home, next, besides).await;
     }
 }
 
