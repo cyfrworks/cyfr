@@ -130,6 +130,12 @@ export class Guard {
     this.shows();
   }
 
+  /** They answered that window: nothing more is typed for it. */
+  answered(): void {
+    this.#lent = 0;
+    this.shows();
+  }
+
   /** Whether what is typed now is meant for a window of the system's. Nothing here that a key would press or fill in has the focus as it is shown then. */
   get lent(): boolean {
     return this.#now() < this.#lent;
