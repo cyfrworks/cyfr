@@ -10,8 +10,9 @@
 # true: tauri.conf.json therefore names neither. The command is the one the
 # lockfile beside this pins, there after `npm ci` in this folder.
 #
-# Where a package is made, DIAL is the folder that dial.py filled: the package
-# has cyfr-dial beside the app's own program, and its licences.
+# Where a package is made, DIAL is the folder that dial.py filled, and LICENCES
+# the list that licences.py wrote: the package has cyfr-dial beside the app's own
+# program, and the list where the app opens it from its menu.
 #
 # Whatever is compiled names its source files as they lie in this tree, and a
 # dependency's by its package: no path of the machine's own is in the program.
@@ -39,10 +40,10 @@ if command -v cygpath >/dev/null; then
 fi
 brings=()
 if [ -n "${DIAL:-}" ]; then
-  dial=$(cd "$DIAL" && { pwd -W 2>/dev/null || pwd; })
-  target=$(rustc --print host-tuple)
-  [ -f "$dial/cyfr-dial-$target.licences.txt" ] || { echo "$DIAL has no cyfr-dial for $target" >&2; exit 64; }
-  brings=(--config "{\"bundle\":{\"externalBin\":[\"$dial/cyfr-dial\"],\"resources\":{\"$dial/cyfr-dial-$target.licences.txt\":\"cyfr-dial.licences.txt\"}}}")
+  # A whole path, as the framework reads one on each system.
+  whole() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }); }
+  [ -s "${LICENCES:-}" ] || { echo "LICENCES names no list" >&2; exit 64; }
+  brings=(--config "{\"bundle\":{\"externalBin\":[\"$(whole "$DIAL")/cyfr-dial\"],\"resources\":{\"$(whole "$(dirname "$LICENCES")")/${LICENCES##*/}\":\"licences.txt\"}}}")
 fi
 cd "$root/apps/prism/shell"
 exec node "$root/apps/prism/package/node_modules/@tauri-apps/cli/tauri.js" \

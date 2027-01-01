@@ -82,7 +82,9 @@ done < <(files)
 
 programs=$(grep '/bin/' "$work/brought" | sort | paste -sd ' ')
 [ "$programs" = '/usr/bin/cyfr-dial /usr/bin/prism' ] || refuse "it brings these programs: $programs"
-files | grep -qx /usr/share/doc/cyfr/cyfr-dial.licences.txt || refuse "the licences of cyfr-dial are not there"
+for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do
+  grep -q "^$of.*: " /usr/share/cyfr/licences.txt || refuse "its licences do not name $of"
+done
 # It reads a line, and goes nowhere by this one.
 ended=0
 says=$(echo '{}' | runuser -u "$person" -- /usr/bin/cyfr-dial 2>"$work/said") || ended=$?

@@ -255,6 +255,15 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
         done`));
       return said.split("\n").filter(Boolean).map((its) => its.slice(0, -1).trim());
     },
+    /** They open the list of licences from the app's menu, in what their desktop opens a text with, and go back to the app. */
+    async opensLicences() {
+      await desk.presses("menu", "CYFR");
+      await desk.presses("menu item", "Licences");
+      const { page } = await desk.tab(/^file:\/\/\/usr\/share\/cyfr\/licences\.txt$/);
+      await page.waitFor(/^file:/, "the parts", () => /^tauri \S+: /m.test(document.body.innerText));
+      await desk.picture("licences");
+      await screen.activates();
+    },
     /** The files its person has, by name. */
     files: () => text(root("find /home/ada -type f -name 'taken*'")),
 

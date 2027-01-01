@@ -7,8 +7,8 @@
     python3 -I apps/prism/package/dial.py FOLDER [KIND]
 
 FOLDER then has `cyfr-dial-TARGET` for each, as Tauri calls a program that an
-app brings, and `cyfr-dial-TARGET.licences.txt`, which has the licence of
-everything that is linked into it and goes wherever it goes. A TARGET is Rust's
+app brings, and `cyfr-dial-TARGET.licences.json`, which has the terms of
+everything that is linked into it, for licences.py. A TARGET is Rust's
 name of a system. KIND is macos, windows or linux, and none is all of them.
 
 It has the build tags that the pinned tailcat ships, as the service at a
@@ -42,26 +42,24 @@ def objects(text):
         yield one
 
 
-def licences(listed):
-    """The terms of each module that is linked in, and of Go itself: those at
-    its root, and those of a folder that is linked in and has its own."""
-    terms = {("Go", go("env", "GOVERSION").strip()): {"LICENSE": Path(go("env", "GOROOT").strip(), "LICENSE")}}
+def parts(listed):
+    """Go itself, and each module that is linked in, with its terms: those at its
+    root, and those of a folder that is linked in and has its own."""
+    release = go("env", "GOVERSION").strip()
+    terms = {("Go", release.removeprefix("go"), "https://go.dev"): {"LICENSE": Path(go("env", "GOROOT").strip(), "LICENSE")}}
     for package in listed:
         module = package.get("Module")
         if not module or module.get("Main"):
             continue
         module = module.get("Replace", module)
         root, folder = Path(module["Dir"]), Path(package["Dir"])
-        its = terms.setdefault((module["Path"], module.get("Version", "")), {})
+        its = terms.setdefault((module["Path"], module.get("Version", ""), f"https://pkg.go.dev/{module['Path']}@{module.get('Version', '')}"), {})
         for at in [folder, *folder.parents]:
             its.update({str(one.relative_to(root)): one for one in at.iterdir() if one.is_file() and TERMS.match(one.name)})
             if at == root:
                 break
-    for (name, version), its in sorted(terms.items()):
-        if not its:
-            sys.exit(f"refused: {name} {version} says no terms")
-        for at, file in sorted(its.items()):
-            yield f"{'=' * 78}\n{name} {version}: {at}\n{'=' * 78}\n\n{file.read_text(errors='replace').strip()}\n"
+    return [{"name": name, "version": version, "licence": "", "from": at, "texts": [its[one].read_text(errors="replace") for one in sorted(its)]}
+            for (name, version, at), its in sorted(terms.items())]
 
 
 def main(argv):
@@ -77,8 +75,7 @@ def main(argv):
         program = folder / f"cyfr-dial-{target}{'.exe' if system == 'windows' else ''}"
         go("build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-tags", tags, "-o", str(program), "./cmd/cyfr-dial", **its)
         listed = objects(go("list", "-deps", "-json=Dir,Module", "-tags", tags, "./cmd/cyfr-dial", **its))
-        said = "cyfr-dial is CYFR's, under the Apache License 2.0. What follows is linked into it, each\nunder its own terms.\n\n" + "\n".join(licences(listed))
-        (folder / f"cyfr-dial-{target}.licences.txt").write_text(said)
+        (folder / f"cyfr-dial-{target}.licences.json").write_text(json.dumps(parts(listed), indent=1) + "\n")
         print(f"{program.name}: {program.stat().st_size} bytes")
     return 0
 

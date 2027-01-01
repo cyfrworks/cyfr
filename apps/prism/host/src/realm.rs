@@ -133,6 +133,9 @@ pub enum Act {
     Visit(Home),
     /// Opens `links::GUIDE` there, and nothing a page said.
     Guide,
+    /// Opens the list of whose everything in the package is, as the system
+    /// opens a text.
+    Licences,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
     /// Sends the entry to the account's directory, whatever that answers, and
@@ -2704,6 +2707,7 @@ impl Homes {
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
             Entry::Update => self.asks_update(now),
             Entry::SignOut => self.asks_to_sign_out(now),
+            Entry::Licences => vec![Act::Licences],
             Entry::Security => {
                 let mut acts = Vec::new();
                 if let Some(home) = self.shown().cloned() {

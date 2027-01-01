@@ -11,7 +11,8 @@
 # do. Each is FOLDER/<which>.deb and .rpm, .dmg or .exe, and `ours` on a Mac also
 # what an update is there. The app holds its documents and its version, so each
 # is a compile of its own. DIAL is the folder that apps/prism/package/dial.py
-# filled, which is filled here where it is not said.
+# filled, and LICENCES the list that licences.py wrote. Each is made here where
+# it is not said.
 #
 # The documents are there already (npm run build --prefix web/prism), and so is
 # what packs them (npm ci --prefix apps/prism/package). On Linux it needs what
@@ -46,7 +47,13 @@ if [ -z "${DIAL:-}" ]; then
   python3 -I "$package/dial.py" "$DIAL" "$system"
 fi
 DIAL=$(cd "$DIAL" && pwd)
-export DIAL
+LICENCES=${LICENCES:-$work/licences.txt}
+if [ ! -s "$LICENCES" ]; then
+  (cd "$root" && rustup component add rust-src)
+  python3 -I "$package/licences.py" "$LICENCES" "$root/web/prism/licences.json" "$DIAL"
+fi
+LICENCES=$(cd "$(dirname "$LICENCES")" && pwd)/${LICENCES##*/}
+export DIAL LICENCES
 
 for which in "$@"; do
   restores
@@ -62,7 +69,7 @@ for which in "$@"; do
     Linux)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --no-bundle -- --locked
       strip --strip-debug -o "$work/prism" "$made/prism"
-      "$package/linux/package.sh" "$work/prism" "$DIAL" "$folder/$which.deb" "$folder/$which.rpm"
+      "$package/linux/package.sh" "$work/prism" "$DIAL" "$LICENCES" "$folder/$which.deb" "$folder/$which.rpm"
       ;;
     Darwin)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --bundles app --no-sign -- --locked

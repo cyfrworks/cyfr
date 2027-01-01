@@ -260,7 +260,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-documents
-          path: web/prism/native
+          path: |
+            web/prism/native
+            web/prism/licences.json
           if-no-files-found: error
           retention-days: 1
 
@@ -342,7 +344,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: native-documents
-          path: web/prism/native
+          path: web/prism
 
       - name: Lint the host and the shell
         run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings

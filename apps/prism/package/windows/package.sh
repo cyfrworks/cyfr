@@ -5,9 +5,10 @@
 # Makes the installer a person installs CYFR with on Windows, of the app that
 # `tauri.sh build --no-bundle` compiled on a machine of the same processor, and
 # prints its path:
-#   apps/prism/package/windows/package.sh DIAL
+#   apps/prism/package/windows/package.sh DIAL LICENCES
 #
-# DIAL is the folder that ../dial.py filled, whose cyfr-dial goes beside the app.
+# DIAL is the folder that ../dial.py filled, whose cyfr-dial goes beside the app,
+# and so does LICENCES, the list that ../licences.py wrote.
 #
 # The app, cyfr-dial, the uninstaller, the installer and what that runs are each signed
 # and timestamped, the way SIGNING says: a certificateThumbprint or a
@@ -15,7 +16,7 @@
 # `nobody`, none of them is signed. It compiles nothing.
 set -euo pipefail
 
-[ "$#" -eq 1 ] || { echo "usage: $0 DIAL" >&2; exit 64; }
+[ "$#" -eq 2 ] || { echo "usage: $0 DIAL LICENCES" >&2; exit 64; }
 if [ "${SIGNING:-}" = nobody ]; then
   signed=(--no-sign)
 else
@@ -28,5 +29,5 @@ fi
 prism=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 installers=$prism/target/release/bundle/nsis
 rm -rf "$installers"
-DIAL=$1 "$prism/package/tauri.sh" bundle --bundles nsis --config ../package/links.json "${signed[@]}" >&2
+DIAL=$1 LICENCES=$2 "$prism/package/tauri.sh" bundle --bundles nsis --config ../package/links.json "${signed[@]}" >&2
 ls "$installers"/*.exe

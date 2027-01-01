@@ -91,7 +91,7 @@ function Shown {
 # The app is there, for this person alone, of the version it says.
 function Installed($version) {
   $there = @(Get-ChildItem -LiteralPath $folder -Force | ForEach-Object Name | Sort-Object)
-  if (($there -join " ") -ne "cyfr-dial.exe cyfr-dial.licences.txt prism.exe uninstall.exe") { throw "installed was: $there" }
+  if (($there -join " ") -ne "cyfr-dial.exe licences.txt prism.exe uninstall.exe") { throw "installed was: $there" }
   $says = (Get-ItemProperty $entry).DisplayVersion
   if ($says -ne $version) { throw "installed is $says, not $version" }
   foreach ($one in $shortcuts) {
@@ -311,6 +311,9 @@ if ($code) { throw "the installer ended with $code" }
 Installed $Version
 foreach ($file in $app, $dial, $uninstaller) { Signed $file }
 Refuses
+foreach ($of in "three ", "tauri ", "Rust's standard library ", "rustc-demangle ", "tailscale.com ", "NSIS, ") {
+  if (-not (Select-String -LiteralPath (Join-Path $folder "licences.txt") -Pattern "^$([regex]::Escape($of)).*: " -CaseSensitive -Quiet)) { throw "its licences do not name $of" }
+}
 $bytes = [IO.File]::ReadAllBytes($app)
 $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 4)
 if ($machine -ne @{ X64 = 0x8664; Arm64 = 0xaa64 }[$Architecture]) { throw ("the app is of machine {0:x}" -f $machine) }

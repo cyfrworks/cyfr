@@ -20,7 +20,7 @@
       StrCpy $Holder ""
       !insertmacro Frees "$INSTDIR\${MAINBINARYNAME}.exe"
       !insertmacro Frees "$INSTDIR\cyfr-dial.exe"
-      !insertmacro Frees "$INSTDIR\cyfr-dial.licences.txt"
+      !insertmacro Frees "$INSTDIR\licences.txt"
       !insertmacro Frees "$INSTDIR\uninstall.exe"
       ${If} $Held == ""
         ${Break}

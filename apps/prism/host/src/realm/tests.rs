@@ -297,6 +297,7 @@ impl App {
                 Act::Open(_) => "open".to_owned(),
                 Act::Visit(home) => format!("visit {}", home.host()),
                 Act::Guide => "guide".to_owned(),
+                Act::Licences => "licences".to_owned(),
                 Act::Read(_) => "read".to_owned(),
                 Act::Append(..) => "append".to_owned(),
                 Act::Update(version) => format!("update {version}"),
@@ -1294,6 +1295,14 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
     presses(&mut app, Entry::Cards);
     assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
     assert_eq!(app.homes.what_waits().aside, 0);
+    // Whose each part of the program is opens beside the app.
+    let before = app.shown.clone();
+    app.did.clear();
+    presses(&mut app, Entry::Licences);
+    assert_eq!(
+        (&app.did, &app.shown),
+        (&vec!["licences".to_owned()], &before)
+    );
     // Signing out takes it and everything else away.
     presses(&mut app, Entry::SignOut);
     assert!(!app.homes.is_signed_in());
