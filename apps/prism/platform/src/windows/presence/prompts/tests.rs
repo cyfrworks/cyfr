@@ -9,8 +9,8 @@ use std::thread;
 use std::time::Duration;
 
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DispatchMessageW, IsWindow, MSG, PM_REMOVE, PeekMessageW, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WS_CHILD, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DispatchMessageW, IsWindow, MSG, PM_REMOVE, PeekMessageW, WINDOW_STYLE,
+    WS_CHILD, WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::HSTRING;
 
@@ -20,7 +20,8 @@ const CYFRS: &str = "Sign “Store this credential” in CYFR";
 const ANOTHERS: &str = "Open the vault of another program";
 
 /// Puts up windows as prompts are: each called as all of them are, with what it
-/// says inside. They are of a thread that hears what they are told.
+/// says inside. They are of a thread that hears what they are told. None takes
+/// the front, which other tests are to find with another program.
 struct Desktop(Sender<&'static str>, Receiver<isize>);
 
 impl Desktop {
@@ -64,12 +65,12 @@ fn prompt(says: &str) -> isize {
 
 #[expect(unsafe_code, reason = "a window has no safe way in")]
 fn window(called: &str, style: WINDOW_STYLE, of: Option<HWND>) -> HWND {
-    let (plain, class) = (WINDOW_EX_STYLE::default(), w!("STATIC"));
+    let (behind, class) = (WS_EX_NOACTIVATE, w!("STATIC"));
     let (called, none) = (HSTRING::from(called), None);
     // SAFETY: the class is Windows' own, and nothing is handed on to it.
     unsafe {
         CreateWindowExW(
-            plain, class, &called, style, 0, 0, 200, 40, of, none, None, None,
+            behind, class, &called, style, 0, 0, 200, 40, of, none, None, None,
         )
     }
     .unwrap()
