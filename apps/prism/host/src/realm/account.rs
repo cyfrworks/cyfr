@@ -524,7 +524,7 @@ impl Homes {
         // They are called once for all of it, and for that.
         let mut goes = acts.split_off(before_any_window);
         goes.retain(|act| !matches!(act, Act::Calls(_)));
-        self.called = Some(Calls::SignedOut);
+        (self.called, self.is_ready) = (Some(Calls::SignedOut), false);
         acts.push(Act::Calls(self.called));
         acts.append(&mut goes);
         acts

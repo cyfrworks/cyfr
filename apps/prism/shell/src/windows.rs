@@ -62,6 +62,9 @@ static WAS_HANDED_ON: AtomicBool = AtomicBool::new(false);
 /// itself: the one made in its place does not come up by itself either.
 static WAS_PUT_AWAY: AtomicBool = AtomicBool::new(false);
 
+/// Whether a window of CYFR's has had the keyboard since the program was started.
+static WAS_HERE: AtomicBool = AtomicBool::new(false);
+
 /// Whether something is there that the person has not seen, by the word of the
 /// application.
 static IS_UNREAD: AtomicBool = AtomicBool::new(false);
@@ -209,6 +212,7 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
     if has {
         let came = std::mem::replace(&mut *keyboard, Keyboard::In(label));
         drop(keyboard);
+        WAS_HERE.store(true, Ordering::Release);
         attends(app, true);
         crate::notice::asks_no_more();
         // It came to the application while CYFR asks, by a press on that
@@ -542,11 +546,15 @@ pub fn make<R: Resource>(
     // Where CYFR is not the program in front, a window of its own opens
     // without the focus, and the system is asked to call for its person's
     // attention. One that stands for a window that was put away is put away.
-    let is_away = label == MAIN && WAS_PUT_AWAY.swap(false, Ordering::AcqRel);
-    let calls = is_away || keyboard(app) == Keyboard::Elsewhere;
-    window = window.focused(!calls);
+    // So is one that is held back with no other to wait behind, unless it is among
+    // the first of a program that nobody pressed for.
     let over = staying(app).filter(|_| label == SYSTEM);
     let is_behind = over.is_some() && is_held_back(app);
+    let is_late = !is_behind && is_held_back(app) && WAS_HERE.load(Ordering::Acquire);
+    let stands_for_one = label == MAIN && WAS_PUT_AWAY.swap(false, Ordering::AcqRel);
+    let is_away = is_late || stands_for_one;
+    let calls = is_away || keyboard(app) == Keyboard::Elsewhere;
+    window = window.focused(!calls);
     window = window.visible(!is_behind);
     if label == MAIN {
         IS_GOING.store(false, Ordering::Release);
@@ -576,6 +584,12 @@ pub fn make<R: Resource>(
             .prevent_overflow();
     }
     let window = window.center().build()?;
+    // In this same turn: on Wayland it has the front with its first picture.
+    #[cfg(target_os = "linux")]
+    if is_away && let Ok(window) = window.gtk_window() {
+        use gtk::prelude::GtkWindowExt as _;
+        window.iconify();
+    }
     window.resources_table().add(made);
     // Its page has the keyboard as soon as its person comes to the window, and
     // takes their first press. The framework sees to that where a window is
@@ -610,6 +624,7 @@ pub fn make<R: Resource>(
         // None stays open whose engine does as a page says.
         let _ = destroys(&window.as_ref().window());
     } else if is_away {
+        #[cfg(not(target_os = "linux"))]
         let _ = window.minimize();
     } else if is_behind {
         #[cfg(target_os = "linux")]

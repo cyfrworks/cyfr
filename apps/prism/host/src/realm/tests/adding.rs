@@ -859,6 +859,12 @@ fn whoever_signs_in_again_is_told_that_their_home_is_open() {
         let acts = app.homes.came_not(now);
         app.done(acts);
         assert_eq!(app.called, [ready]);
+        // Something asks of them meanwhile and is over, and they are in still.
+        app.called.clear();
+        let acts = app.homes.says(Notice::NotFinished, now);
+        app.done(acts);
+        app.closes();
+        assert_eq!(app.called, [Some(Calls::Word), ready]);
         // They came, and are called for it no more.
         app.called.clear();
         app.homes.attended(true);

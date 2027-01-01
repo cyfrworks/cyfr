@@ -705,6 +705,9 @@ pub struct Homes {
     waited: (usize, usize),
     /// What they were called for last, while that is so.
     called: Option<Calls>,
+    /// Whether their home opened by what they did elsewhere, and they have not come
+    /// to it yet: that is so still once something else is over that asked meanwhile.
+    is_ready: bool,
     /// Whose asking called them lately, each until when (`news.rs`). What is the
     /// host's own is no home's.
     callers: Vec<(Option<Home>, Steady)>,
@@ -806,6 +809,7 @@ impl Homes {
             leaving: None,
             waited: (0, 0),
             called: None,
+            is_ready: false,
             callers: Vec::new(),
             calls_later: false,
             is_attended: false,
@@ -2118,8 +2122,7 @@ impl Homes {
         let was = self.called;
         self.called = match was {
             _ if cards > 0 => Some(Calls::Card),
-            // It is so until they come, whatever else is over by then.
-            _ if pages == 0 => was.filter(|it| *it == Calls::Ready),
+            _ if pages == 0 => self.is_ready.then_some(Calls::Ready),
             Some(Calls::SignedOut) => was,
             Some(Calls::Card | Calls::Word | Calls::Ready) | None => Some(Calls::Word),
         };
