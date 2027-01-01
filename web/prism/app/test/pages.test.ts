@@ -2890,7 +2890,7 @@ test("a key is offered for the providers that the program's driver asks, and for
   }
   await sets(adding, "Command", "cyfr-codex codex");
   await says(row, "Provider", "OpenAI");
-  assert.deepEqual([offeredIn(row, "Provider"), offeredIn(row, "Credential"), partIn(row, "Credential").value], [["openai"], ["Choose one", "“openai”, sent to api.openai.com"], ""]);
+  assert.deepEqual([offeredIn(row, "Provider"), offeredIn(row, "Credential"), partIn(row, "Credential").value], [["OpenAI"], ["Choose one", "“openai”, sent to api.openai.com"], ""]);
   assert.match(await sendsOf(made, "Add this program"), /^Choose the credential for OpenAI, or remove the key/);
   assert.deepEqual(kernel.asked("program.create"), []);
   end();

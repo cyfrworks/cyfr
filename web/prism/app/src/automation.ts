@@ -24,7 +24,7 @@ const SHAPES = 'The shape a result must have to be kept. {"type": "json", "nulla
 
 /** Why the last run of a feed brought nothing new, by what it came to. */
 const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
-  unfit: `its result didn’t fit “${words("feed.set").labels.shape}”`,
+  unfit: `its result didn’t fit ${quoted(words("feed.set").labels.shape ?? "")}`,
   failed: "its last run failed",
   stopped: "its last run was stopped",
   lapsed: "its last run asked you something, and Always allow lets the next one through",
