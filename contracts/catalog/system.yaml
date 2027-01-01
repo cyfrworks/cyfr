@@ -41,7 +41,7 @@ operations:
           verdict: { $ref: "#/$defs/Verdict" }
     comes_to: { settled: done }
     words:
-      title: Answer
+      title: Answer a card
 
   # What a person is handed to sign names its card by this reference, and
   # never by the id, which alone would let its reader answer it. A card that
@@ -66,7 +66,7 @@ operations:
     answers:
       card: { $ref: "#/$defs/Card" }
     words:
-      title: Waits for your signature
+      title: Waiting for your signature
 
   # What a person always allows: each is one kind of call, by one caller or by
   # any, that is let on without asking again.
@@ -98,11 +98,11 @@ operations:
             items: { $ref: "#/$defs/Answer" }
           more: { type: boolean }
     words:
-      title: Standing answers
+      title: Always allowed
 
   # The next such call asks again.
   system.forget:
-    summary: Take back something you always allow.
+    summary: Stop always allowing something.
     effect: write
     planes: [external]
     caller: person
@@ -127,14 +127,14 @@ operations:
           answer: { $ref: "#/$defs/AnswerId" }
     comes_to: { forgotten: done }
     words:
-      title: Forget this answer
-      labels: { answer: Answer }
+      title: Stop always allowing this
+      labels: { answer: Always allowed }
 
   # The broadest standing delegation there is: an answer to what one reagent
   # asked holds for any other that asks the same. It is one answer still, and
   # is taken back as any is.
   system.broaden:
-    summary: Have something you allowed a reagent for good hold for any that asks it.
+    summary: Let every reagent do what you always allowed one of them.
     effect: write
     planes: [external]
     caller: person
@@ -161,14 +161,14 @@ operations:
     comes_to: { broadened: done }
     words:
       title: Allow this for any reagent
-      sentence: Any reagent that asks for this is then allowed, without asking you.
-      labels: { answer: Answer }
+      sentence: From now on, any reagent that asks for this is allowed, without asking you.
+      labels: { answer: ID }
 
   # What a restore suspended acts again only by its person's signature, one
   # thing at a time: something that acts for them, or a credential of
   # theirs. What was suspended when they left the home is given back so too.
   system.reenable:
-    summary: Have something of yours that was suspended be in use again.
+    summary: Use something of yours again that was suspended.
     effect: write
     planes: [external]
     caller: person
@@ -203,7 +203,7 @@ streams:
   # without a cursor: after that of the session before, the first card that is
   # its own may be missing.
   system.cards:
-    summary: The cards that wait for you, and what became of them.
+    summary: The cards waiting for you, and what became of them.
     subject: { type: object, additionalProperties: false, properties: {} }
     item: { $ref: "#/$defs/Card" }
     lane: system

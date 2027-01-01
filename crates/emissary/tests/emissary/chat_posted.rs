@@ -267,7 +267,7 @@ async fn the_address_of_a_chat_that_waits_takes_its_code_alone() {
     chats.paired_by_post().await;
     let (second, code) = chats.pairs().await;
     // The first is shown the card there was.
-    assert!(chats.hears().await.1.starts_with("Pair a chat\n"));
+    assert!(chats.hears().await.1.starts_with("Connect a chat\n"));
     assert!(is_later(&chats.posts(second, "77 m2 Hi").await));
     assert!(chats.sent().is_empty());
     let both = format!("78 m3 {code}\n77 m2 Hi");

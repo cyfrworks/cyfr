@@ -7,7 +7,7 @@ owner: opus
 operations:
   # It is a standing of its person's, and acts for them while they are away.
   feed.set:
-    summary: Keep what a reagent's function returns fresh, for a page to read by name.
+    summary: Run a function of a reagent at an interval, and keep its last result for a page to read by name.
     # It runs that function, as run.start does.
     effect: execute
     planes: [external, turn]
@@ -62,23 +62,23 @@ operations:
           card: { $ref: "#/$defs/CardId" }
     comes_to: { set: done, asked: asked }
     words:
-      title: Keep this fresh
-      sentence: It runs under your name until you end it, whether you are here or not.
+      title: Set up this feed
+      sentence: It runs in your name until you end it, also while you are away.
       labels:
-        name: Called
-        seen: The revision it is changed from
-        seen_paused: Seen paused
-        label: Shown as
+        name: Name
+        seen: Changed from revision
+        seen_paused: Was paused
+        label: Title
         entry: Reagent
         function: Function
-        input: With
-        shape: Holds to
-        every_minutes: Every so many minutes
+        input: Input
+        shape: Expected result
+        every_minutes: Every (minutes)
 
   # What a change replaces, whole and in its own words: `revision` goes back as
   # `seen`.
   feed.inspect:
-    summary: What a feed of yours runs, what that is given, and what its result has to be.
+    summary: What a feed of yours runs, its input, and what its result has to be.
     effect: read
     planes: [external]
     caller: person
@@ -117,7 +117,7 @@ operations:
       labels: { name: Feed }
 
   feed.list:
-    summary: What is kept fresh for your pages.
+    summary: Your feeds, which keep results up to date for your pages.
     effect: read
     planes: [external, turn]
     turn_card: none
@@ -151,7 +151,7 @@ operations:
 
   # It keeps its place and all it is set to. One that is paused stays so.
   feed.pause:
-    summary: Have a feed run no more until it is resumed.
+    summary: Pause a feed until it is resumed.
     effect: write
     planes: [external, turn]
     turn_card: scoped
@@ -189,12 +189,12 @@ operations:
     comes_to: { paused: done, asked: asked }
     words:
       title: Pause this feed
-      sentence: It runs no more until you resume it. What it last returned stays.
-      labels: { name: Feed, seen: The revision it is at }
+      sentence: It stops running until you resume it. Its last result stays.
+      labels: { name: Feed, seen: At revision }
 
   # It runs at once, and then at its times. One that goes on already does.
   feed.resume:
-    summary: Have a feed that is paused go on.
+    summary: Resume a paused feed.
     effect: execute
     planes: [external, turn]
     turn_card: scoped
@@ -232,8 +232,8 @@ operations:
     comes_to: { resumed: done, asked: asked }
     words:
       title: Resume this feed
-      sentence: It runs now, and goes on under your name until you pause or end it, whether you are here or not.
-      labels: { name: Feed, seen: The revision it is at }
+      sentence: It runs now, and keeps running in your name until you pause or end it, also while you are away.
+      labels: { name: Feed, seen: At revision }
 
   feed.delete:
     summary: End a feed for good.
@@ -274,8 +274,8 @@ operations:
     comes_to: { deleted: done, asked: asked }
     words:
       title: End this feed
-      sentence: It runs no more, and its pages have nothing of it to read.
-      labels: { name: Feed, seen: The revision it is at }
+      sentence: It stops running, and its result is no longer there for pages to read.
+      labels: { name: Feed, seen: At revision }
 
 streams:
   # The last result each feed kept, and each one after it.

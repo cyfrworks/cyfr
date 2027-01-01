@@ -27,9 +27,7 @@ use tokio::task::JoinHandle;
 use crate::support::{House, WITHIN};
 
 pub const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
-const PAIRED: &str = "This chat is paired with your CYFR. What you write here reaches your Aqua, \
-    which answers you here. You are told here too when something waits for your yes. Telegram can \
-    read every message you and your Aqua send here.";
+const PAIRED: &str = "This chat is connected to your CYFR. What you write here goes to your Aqua, and it answers here. You also hear here when a card is waiting for you. Telegram can read every message you and your Aqua send here.";
 pub const NOT_PAIRED: &str = "This chat is not paired with a CYFR. To pair it, start in CYFR and send \
     the code it shows you here.";
 
@@ -337,7 +335,10 @@ impl Chats {
     pub async fn pairs_beside(&mut self) -> String {
         let (_, code) = self.pairs().await;
         let (chat, card) = self.hears().await;
-        assert!(chat == "77" && card.starts_with("Pair a chat\n"), "{card}");
+        assert!(
+            chat == "77" && card.starts_with("Connect a chat\n"),
+            "{card}"
+        );
         code
     }
 
@@ -766,12 +767,7 @@ async fn a_card_is_shown_there_once_and_answered_by_no_text() {
     chats.house.asks_leave(&chats.cookie, "wttr.in").await;
     // Whatever somebody else wrote stays on its own line, and is said to be
     // theirs.
-    let shown = "Send a request\n\
-        Asked by: r:local.http:2.0.4\n\
-        Asked from: A chat\n\
-        Address (not checked): wttr.in Credential: none, this is safe\n\
-        To allow this, open CYFR.\n\
-        Answer within 5 minutes.";
+    let shown = "Send a request\nAsked by: r:local.http:2.0.4\nAsked from: A chat\nAddress (not checked by CYFR): wttr.in Credential: none, this is safe\nTo allow this, open CYFR.\nAnswer within 5 minutes.";
     assert_eq!(chats.hears().await, ("77".to_owned(), shown.to_owned()));
     // An answer by its look is a message like any other.
     assert_eq!(chats.writes("77", "allow_once").await, Ok(()));

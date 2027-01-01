@@ -94,7 +94,7 @@ async fn a_secret_is_sealed_for_the_one_call_that_asked_and_passed_on_unopened()
     let another = [
         "github.com",
         "access_token",
-        "Need",
+        "Credential it asks for",
         "account",
         "GitHub.com",
     ];
@@ -183,14 +183,14 @@ async fn what_no_need_has_or_a_need_only_attaches_is_shown_to_nobody() {
             Callback::OauthToken,
             token(4, "elsewhere.test"),
             "denied",
-            "No need of its is for elsewhere.test.",
+            "It doesn't ask for a credential named elsewhere.test.",
         ),
         // A key is no account, whoever's it is at.
         (
             Callback::OauthToken,
             token(5, "service.test"),
             "denied",
-            "No need of its is for service.test.",
+            "It doesn't ask for a credential named service.test.",
         ),
     ] {
         let (error, fields) = runner.call(callback, &args).await.refused();
@@ -722,7 +722,7 @@ async fn why_a_holder_failed_is_masked_as_what_it_returns_is() {
         } else {
             (
                 "no [REDACTED]",
-                r#"It did not finish. What was said of it: "no [REDACTED]""#,
+                r#"It didn't finish. It reported: "no [REDACTED]""#,
             )
         };
         assert_eq!(told.as_text(), Some(answered), "{error:?}");

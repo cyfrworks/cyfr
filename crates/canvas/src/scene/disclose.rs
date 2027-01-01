@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 
 use prima::Operation;
 use prima::canvas::NodeId;
+use prima::words::counted;
 use sanctum::cards::{Fact, FactKind};
 use serde_json::{Map, Value as Json};
 
@@ -276,7 +277,7 @@ fn brings(bring: &Bring, asset: Option<&Asset>) -> String {
         return line;
     };
     let (media, size, blob) = (media(asset.media), asset.size, asset.blob);
-    line.push_str(&format!(": {media} of {size} bytes, {blob}"));
+    line.push_str(&format!(": {media} of {}, {blob}", counted(size, "byte")));
     if let Some((width, height)) = asset.edges {
         line.push_str(&format!(", {width} by {height} pixels"));
     }

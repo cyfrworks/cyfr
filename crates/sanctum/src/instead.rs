@@ -30,7 +30,8 @@ use crate::tables::Rows;
 /// What the secret that is stored in a credential's place does to it.
 const REPLACED: &str = "CYFR no longer uses the old one once this is done.";
 /// The same of one that code may read: what it read is not CYFR's to take back.
-const WAS_READ: &str = "CYFR no longer uses the old one once this is done. Code that read it may still have it: end it where you got it, too.";
+const WAS_READ: &str = "CYFR no longer uses the old one once this is done. Reagents and programs \
+     that read it may still have it. Revoke it where you got it, too.";
 /// What an account that is connected again does to it.
 const STAYS: &str = "It stays as it is until you have signed in.";
 
@@ -56,7 +57,7 @@ impl Was {
         items: impl IntoIterator<Item = T>,
     ) -> Self {
         let items = items.into_iter().map(|item| item.to_string()).collect();
-        let none = "There was none";
+        let none = "None";
         Self {
             name,
             label,
@@ -88,31 +89,34 @@ fn known(row: &EntryRow) -> [Was; 13] {
     let mut scopes = row.scopes.clone();
     scopes.sort();
     if !grants::are_scopes(&scopes) {
-        scopes = vec![format!("{} things, more than a card names", scopes.len())];
+        scopes = vec![format!(
+            "{} permissions, more than fit on a card",
+            scopes.len()
+        )];
     }
     let paths = if is_sent { paths_said(to) } else { Vec::new() };
-    let held_back = "Held back since the restore. This puts it in use.";
+    let held_back = "Suspended since the restore. This puts it back in use.";
     [
         Was::of(
             "was_held_back",
-            "Until now: in use",
+            "Until now: state",
             (row.state == EntryState::Suspended).then_some(held_back),
         ),
         Was::of("was_kind", "Until now: kind", [kind_named(row.kind)]),
         Was::of("was_provider", "Until now: provider", &row.provider),
         Was::of(
             "was_client",
-            "Until now: known there as",
+            "Until now: client ID",
             oauth.map(|it| &it.client_id),
         ),
         Was::of(
             "was_sign_in_url",
-            "Until now: people sign in at",
+            "Until now: sign-in address",
             &row.sign_in_url,
         ),
         Was::of(
             "was_exchange_url",
-            "Until now: its tokens come from",
+            "Until now: token address",
             oauth.map(|it| &it.token_endpoint),
         ),
         Was {
@@ -121,31 +125,31 @@ fn known(row: &EntryRow) -> [Was; 13] {
         },
         Was::of(
             "was_port",
-            "Until now: sent over, and at port",
+            "Until now: protocol and port",
             is_sent.then(|| format!("{}, {}", to.scheme.word(), to.port)),
         ),
         Was::of(
             "was_methods",
-            "Until now: with these kinds of request",
+            "Until now: request methods",
             to.methods.iter().map(|method| method.word()),
         ),
         Was::of(
             "was_paths",
-            "Until now: at these paths, and all below them",
+            "Until now: paths, and everything below them",
             paths,
         ),
         Was {
-            none: "In no request",
+            none: "Not sent in any request",
             ..Was::of(
                 "was_placement",
                 "Until now: sent as, with {} for the secret",
                 &row.placement,
             )
         },
-        Was::of("was_scopes", "Until now: the access on file", scopes),
+        Was::of("was_scopes", "Until now: access it asked for", scopes),
         Was::of(
             "was_seen",
-            "Until now: code may see it",
+            "Until now: reagents and programs could read it",
             [if row.disclosable { "yes" } else { "no" }],
         ),
     ]
@@ -154,11 +158,11 @@ fn known(row: &EntryRow) -> [Was; 13] {
 /// What comes of a way that something has a credential, and what a card calls
 /// that.
 const WAYS: [(Goes, &str, &str); 3] = [
-    (Goes::On, "was_had_by", "Goes on with the new one"),
+    (Goes::On, "was_had_by", "Keeps working with the new one"),
     (
         Goes::Where,
         "was_had_where",
-        "Goes on only where the new one may be sent",
+        "Keeps working only where the new one may be sent",
     ),
     (Goes::No, "was_had", "Stops until you set it up again"),
 ];
@@ -248,7 +252,7 @@ const ACTS: [(Goes, &str, &str); 2] = [
     (
         Goes::On,
         "was_acting_on",
-        "Webhooks and chats that go on with it",
+        "Webhooks and chats that keep working",
     ),
     (
         Goes::No,
@@ -349,12 +353,12 @@ fn instead(
         .filter_map(|(was, will)| (was.items != will.items).then_some(was))
         .collect();
     if held.preferred && !now.preferred {
-        let no_more = "It is now, and is no more once this is done.";
-        was.push(Was::of("was_first", "Used first", [no_more]));
+        let no_more = "It is the default now, and no longer is once this is done.";
+        was.push(Was::of("was_first", "Default", [no_more]));
     }
     if shares::end_with(rows, held, now)? {
-        let end = "They end once this is done.";
-        was.push(Was::of("was_shared", "What you share of it", [end]));
+        let end = "All of them end once this is done.";
+        was.push(Was::of("was_shared", "Your shares of it", [end]));
     }
     was.extend(had_by(by, rows, held, now)?);
     let through = match cut_off(rows, held, now)? {
@@ -371,7 +375,7 @@ fn instead(
     let each = was.iter().chain(&acting);
     let kept: Vec<_> = each.map(|it| (it.name, it.items.clone())).collect();
     let of = format!("{}. {fate}", quoted(&held.name));
-    let mut shown = vec![Also::says("was_called", "Takes the place of", of)];
+    let mut shown = vec![Also::says("was_called", "Replaces", of)];
     shown.extend(was.into_iter().map(Was::shown));
     shown.extend(acting.into_iter().map(in_room));
     Stands::of(shown, &(held.id, &held.name, kept))

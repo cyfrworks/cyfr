@@ -367,7 +367,7 @@ export function aqua(ground: Ground, page: Page): void {
       return { items: memories, next: next === undefined ? undefined : String(next) };
     },
     ({ memory: named, kind, at, thread }, again, called) =>
-      row(called, [REMEMBERED[kind], when(at), thread && "from a shared thread"].filter(Boolean).join(", "), page.act("memory.forget", { memory: named, ...(thread ? { thread } : {}) }, again)),
+      row(called, [REMEMBERED[kind], when(at), thread && "from a shared thread"].filter(Boolean).join(", "), page.act("memory.forget", { memory: named, ...(thread ? { thread } : {}) }, again, "Delete")),
     () => (asked === "" ? "Your Aqua hasn’t kept any memories here." : "No memories match that."),
     ({ memory, text }) => [memory, text],
   );

@@ -554,13 +554,13 @@ pub(crate) fn given_back<'x>(
         };
         let stands = match entry.state {
             EntryState::Suspended => "suspended. Press Use again for it too",
-            _ => "not in use any more",
+            _ => "no longer in use",
         };
         let says = format!("{}, which is {stands}", quoted(&entry.name));
         needs.push(says);
     }
     let needs = needs.into_iter().zip(["needs", "needs_too", "needs_also"]);
-    let needs = needs.map(|(says, name)| Also::says(name, "Does nothing without", says));
+    let needs = needs.map(|(says, name)| Also::says(name, "Needs", says));
     let needs = needs.collect();
     let Some(name) = named(row)? else {
         return Ok((None, needs));

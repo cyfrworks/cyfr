@@ -67,7 +67,7 @@ pub mod schedule {
             ),
             title: "End this schedule",
             sentence: Some(
-                "It starts nothing more, and what it started that still runs is stopped.",
+                "It starts nothing from now on, and anything it started that is still running is stopped.",
             ),
         };
         type Args = ScheduleDeleteArgs;
@@ -85,7 +85,7 @@ pub mod schedule {
             None
         }
     }
-    /// When a schedule of yours starts something, what, and what that is given.
+    /// When a schedule of yours runs, what it starts, and with which input.
     pub struct ScheduleInspect;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -148,7 +148,7 @@ pub mod schedule {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "When a schedule of yours starts something, what, and what that is given.",
+            summary: "When a schedule of yours runs, what it starts, and with which input.",
             args_schema: None,
             title: "How this schedule is set up",
             sentence: None,
@@ -159,7 +159,7 @@ pub mod schedule {
             None
         }
     }
-    /// What starts at a time for you.
+    /// What is scheduled for you.
     pub struct ScheduleList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -226,7 +226,7 @@ pub mod schedule {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "What starts at a time for you.",
+            summary: "What is scheduled for you.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
             ),
@@ -239,7 +239,7 @@ pub mod schedule {
             None
         }
     }
-    /// Have a schedule start nothing until it is resumed.
+    /// Pause a schedule until it is resumed.
     pub struct SchedulePause;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -299,17 +299,17 @@ pub mod schedule {
                 arg: "schedule",
                 kind: "schedule",
             }),
-            labels: &[("schedule", "Schedule"), ("seen", "The revision it is at")],
+            labels: &[("schedule", "Schedule"), ("seen", "At revision")],
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Have a schedule start nothing until it is resumed.",
+            summary: "Pause a schedule until it is resumed.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"schedule\",\"seen\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"At revision\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"schedule\",\"seen\"],\"type\":\"object\"}",
             ),
             title: "Pause this schedule",
             sentence: Some(
-                "It starts nothing until you resume it, and what it started that still runs is stopped.",
+                "It starts nothing until you resume it, and anything it started that is still running is stopped.",
             ),
         };
         type Args = SchedulePauseArgs;
@@ -327,7 +327,7 @@ pub mod schedule {
             None
         }
     }
-    /// Have a schedule that is paused go on.
+    /// Resume a paused schedule.
     pub struct ScheduleResume;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -395,17 +395,17 @@ pub mod schedule {
                 arg: "schedule",
                 kind: "schedule",
             }),
-            labels: &[("schedule", "Schedule"), ("seen", "The revision it is at")],
+            labels: &[("schedule", "Schedule"), ("seen", "At revision")],
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Have a schedule that is paused go on.",
+            summary: "Resume a paused schedule.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"schedule\",\"seen\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"At revision\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"schedule\",\"seen\"],\"type\":\"object\"}",
             ),
             title: "Resume this schedule",
             sentence: Some(
-                "It goes on under your name until you pause or end it, whether you are here or not.",
+                "It keeps running in your name until you pause or end it, also while you are away.",
             ),
         };
         type Args = ScheduleResumeArgs;
@@ -517,10 +517,10 @@ pub mod schedule {
             resource: None,
             labels: &[
                 ("schedule", "Schedule"),
-                ("seen", "The revision it is changed from"),
-                ("seen_paused", "Seen paused"),
+                ("seen", "Changed from revision"),
+                ("seen_paused", "Was paused"),
                 ("starts", "Starts"),
-                ("title", "Called"),
+                ("title", "Name"),
                 ("when", "When"),
             ],
             whether: &[],
@@ -528,11 +528,11 @@ pub mod schedule {
             as_written: &["starts.reagent.input"],
             summary: "Start something at a time, or change when and what.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Seen paused\",\"type\":\"boolean\"},\"starts\":{\"description\":\"Starts\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"reagent\":{\"additionalProperties\":false,\"properties\":{\"entry\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}},\"required\":[\"reagent\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"thread\":{\"additionalProperties\":false,\"properties\":{\"note\":{\"maxLength\":4096,\"minLength\":1,\"type\":\"string\"},\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"note\"],\"type\":\"object\"}},\"required\":[\"thread\"],\"type\":\"object\"}]},\"title\":{\"description\":\"Called\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"when\":{\"description\":\"When\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"cron\":{\"additionalProperties\":false,\"properties\":{\"expression\":{\"maxLength\":120,\"minLength\":9,\"type\":\"string\"},\"zone\":{\"maximum\":840,\"minimum\":-840,\"type\":\"integer\"}},\"required\":[\"expression\",\"zone\"],\"type\":\"object\"}},\"required\":[\"cron\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"at\"],\"type\":\"object\"}]}},\"required\":[\"starts\",\"title\",\"when\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from revision\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Was paused\",\"type\":\"boolean\"},\"starts\":{\"description\":\"Starts\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"reagent\":{\"additionalProperties\":false,\"properties\":{\"entry\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}},\"required\":[\"reagent\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"thread\":{\"additionalProperties\":false,\"properties\":{\"note\":{\"maxLength\":4096,\"minLength\":1,\"type\":\"string\"},\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"note\"],\"type\":\"object\"}},\"required\":[\"thread\"],\"type\":\"object\"}]},\"title\":{\"description\":\"Name\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"when\":{\"description\":\"When\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"cron\":{\"additionalProperties\":false,\"properties\":{\"expression\":{\"maxLength\":120,\"minLength\":9,\"type\":\"string\"},\"zone\":{\"maximum\":840,\"minimum\":-840,\"type\":\"integer\"}},\"required\":[\"expression\",\"zone\"],\"type\":\"object\"}},\"required\":[\"cron\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"at\"],\"type\":\"object\"}]}},\"required\":[\"starts\",\"title\",\"when\"],\"type\":\"object\"}",
             ),
             title: "Schedule this",
             sentence: Some(
-                "It goes on under your name until you end it, whether you are here or not.",
+                "It keeps running in your name until you end it, also while you are away.",
             ),
         };
         type Args = ScheduleSetArgs;
@@ -831,7 +831,7 @@ pub mod schedule {
             '_,
             Result<ScheduleDeleteAnswer, ::prima::Refusal>,
         >;
-        /// When a schedule of yours starts something, what, and what that is given.
+        /// When a schedule of yours runs, what it starts, and with which input.
         fn inspect(
             &self,
             call: ::sanctum::Admitted<ScheduleInspect>,
@@ -839,17 +839,17 @@ pub mod schedule {
             '_,
             Result<ScheduleInspectAnswer, ::prima::Refusal>,
         >;
-        /// What starts at a time for you.
+        /// What is scheduled for you.
         fn list(
             &self,
             call: ::sanctum::Admitted<ScheduleList>,
         ) -> ::prima::task::BoxFuture<'_, Result<ScheduleListAnswer, ::prima::Refusal>>;
-        /// Have a schedule start nothing until it is resumed.
+        /// Pause a schedule until it is resumed.
         fn pause(
             &self,
             call: ::sanctum::Admitted<SchedulePause>,
         ) -> ::prima::task::BoxFuture<'_, Result<SchedulePauseAnswer, ::prima::Refusal>>;
-        /// Have a schedule that is paused go on.
+        /// Resume a paused schedule.
         fn resume(
             &self,
             call: ::sanctum::Admitted<ScheduleResume>,

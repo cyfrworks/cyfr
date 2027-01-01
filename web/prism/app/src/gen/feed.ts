@@ -10,33 +10,33 @@ export interface FeedDeleteArgs {
 }
 export type FeedDeleteAnswer = { asked: { card: CardId } } | { deleted: { name: Name } };
 
-/** What a feed of yours runs, what that is given, and what its result has to be. */
+/** What a feed of yours runs, its input, and what its result has to be. */
 export interface FeedInspectArgs {
   name: Name;
 }
 export type FeedInspectAnswer = { feed: { entry: Entry; every_minutes: Minutes; exact: Exact; feed: StandingId; function: Function; input: Input; label: Label; name: Name; revision: Revision; shape: Shape; state: FeedState } };
 
-/** What is kept fresh for your pages. */
+/** Your feeds, which keep results up to date for your pages. */
 export interface FeedListArgs {
   after?: Name;
 }
 export type FeedListAnswer = { feeds: { feeds: Array<Feed>; next?: Name } };
 
-/** Have a feed run no more until it is resumed. */
+/** Pause a feed until it is resumed. */
 export interface FeedPauseArgs {
   name: Name;
   seen: Revision;
 }
 export type FeedPauseAnswer = { asked: { card: CardId } } | { paused: { name: Name } };
 
-/** Have a feed that is paused go on. */
+/** Resume a paused feed. */
 export interface FeedResumeArgs {
   name: Name;
   seen: Revision;
 }
 export type FeedResumeAnswer = { asked: { card: CardId } } | { resumed: { name: Name } };
 
-/** Keep what a reagent's function returns fresh, for a page to read by name. */
+/** Run a function of a reagent at an interval, and keep its last result for a page to read by name. */
 export interface FeedSetArgs {
   entry: Entry;
   every_minutes: Minutes;
@@ -131,9 +131,9 @@ export const operations = {
     "words": {
       "labels": {
         "name": "Feed",
-        "seen": "The revision it is at"
+        "seen": "At revision"
       },
-      "sentence": "It runs no more, and its pages have nothing of it to read.",
+      "sentence": "It stops running, and its result is no longer there for pages to read.",
       "title": "End this feed"
     }
   },
@@ -160,9 +160,9 @@ export const operations = {
     "words": {
       "labels": {
         "name": "Feed",
-        "seen": "The revision it is at"
+        "seen": "At revision"
       },
-      "sentence": "It runs no more until you resume it. What it last returned stays.",
+      "sentence": "It stops running until you resume it. Its last result stays.",
       "title": "Pause this feed"
     }
   },
@@ -171,9 +171,9 @@ export const operations = {
     "words": {
       "labels": {
         "name": "Feed",
-        "seen": "The revision it is at"
+        "seen": "At revision"
       },
-      "sentence": "It runs now, and goes on under your name until you pause or end it, whether you are here or not.",
+      "sentence": "It runs now, and keeps running in your name until you pause or end it, also while you are away.",
       "title": "Resume this feed"
     }
   },
@@ -182,17 +182,17 @@ export const operations = {
     "words": {
       "labels": {
         "entry": "Reagent",
-        "every_minutes": "Every so many minutes",
+        "every_minutes": "Every (minutes)",
         "function": "Function",
-        "input": "With",
-        "label": "Shown as",
-        "name": "Called",
-        "seen": "The revision it is changed from",
-        "seen_paused": "Seen paused",
-        "shape": "Holds to"
+        "input": "Input",
+        "label": "Title",
+        "name": "Name",
+        "seen": "Changed from revision",
+        "seen_paused": "Was paused",
+        "shape": "Expected result"
       },
-      "sentence": "It runs under your name until you end it, whether you are here or not.",
-      "title": "Keep this fresh"
+      "sentence": "It runs in your name until you end it, also while you are away.",
+      "title": "Set up this feed"
     }
   }
 } as const;
@@ -215,25 +215,25 @@ export const turns = {
   "feed.list": {
     "card": "none",
     "effect": "read",
-    "summary": "What is kept fresh for your pages.",
+    "summary": "Your feeds, which keep results up to date for your pages.",
     "title": "Feeds"
   },
   "feed.pause": {
     "card": "scoped",
     "effect": "write",
-    "summary": "Have a feed run no more until it is resumed.",
+    "summary": "Pause a feed until it is resumed.",
     "title": "Pause this feed"
   },
   "feed.resume": {
     "card": "scoped",
     "effect": "execute",
-    "summary": "Have a feed that is paused go on.",
+    "summary": "Resume a paused feed.",
     "title": "Resume this feed"
   },
   "feed.set": {
     "card": "scoped",
     "effect": "execute",
-    "summary": "Keep what a reagent's function returns fresh, for a page to read by name.",
-    "title": "Keep this fresh"
+    "summary": "Run a function of a reagent at an interval, and keep its last result for a page to read by name.",
+    "title": "Set up this feed"
   }
 } as const;

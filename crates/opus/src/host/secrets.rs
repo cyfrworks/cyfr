@@ -94,7 +94,7 @@ impl Wanted {
                 addresses: runnable.addresses.clone(),
                 to: of.reader(),
             },
-            facts: vec![fact("Need", &need.name, false)],
+            facts: vec![fact("Credential it asks for", &need.name, false)],
             written: vec![named.clone()],
             stands: None,
             moved: None,

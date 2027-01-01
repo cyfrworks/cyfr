@@ -263,7 +263,7 @@ async fn a_turns_person_is_asked_in_the_operations_own_words() {
         ("Asked by", "Your Aqua"),
         ("Entry", "r:local.http"),
         ("Version", "2.0.4"),
-        ("Always allows", "Get this: r:local.http"),
+        ("Always allow covers", "Get this: r:local.http"),
     ];
     assert_eq!(facts(&shown), expected);
     assert_eq!(
@@ -377,7 +377,7 @@ async fn what_is_asked_each_time_is_never_allowed_for_good() {
             assert!(
                 facts(&shown)
                     .iter()
-                    .all(|(label, _)| *label != "Always allows")
+                    .all(|(label, _)| *label != "Always allow covers")
             );
             assert_eq!(why(home.says(by, card, "allow_always").await), *no);
         }
@@ -698,7 +698,7 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
         ("Version", "2.0.4"),
         ("Credential", "ghcr"),
         (
-            "Always allows",
+            "Always allow covers",
             "Get this with the credential “ghcr”: r:acme.http at https://registry.example",
         ),
     ];
@@ -847,17 +847,14 @@ async fn a_move_is_allowed_where_both_its_places_are() {
         ("Asked by", "Your Aqua"),
         ("From", "data/notes/a"),
         ("To", "data/b/a"),
-        ("Always allows", "Write anything under data/notes/"),
-        ("Always allows", "Write anything under data/b/"),
+        ("Always allow covers", "Write anything in data/notes/"),
+        ("Always allow covers", "Write anything in data/b/"),
     ];
     assert_eq!(facts(&shown), expected);
     answer(home.says(&me, card, "allow_always").await);
     assert_eq!(
         home.abouts(&me).await,
-        [
-            "Write anything under data/b/",
-            "Write anything under data/notes/"
-        ]
+        ["Write anything in data/b/", "Write anything in data/notes/"]
     );
     assert_eq!(out().await, Came::Done);
     let new = home.done_by::<Fetch>(&aqua, write("data/b/new", "data/b/"));
@@ -874,7 +871,7 @@ async fn a_move_is_allowed_where_both_its_places_are() {
     let stands = home.stands(&me).await;
     let of_b = stands
         .iter()
-        .find(|it| it["about"] == "Write anything under data/b/")
+        .find(|it| it["about"] == "Write anything in data/b/")
         .unwrap();
     answer(home.forget(&me, of_b["answer"].as_str().unwrap()).await);
     assert_eq!(within_notes(&home, &aqua).await, Came::Done);

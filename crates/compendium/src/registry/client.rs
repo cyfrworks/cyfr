@@ -65,7 +65,7 @@ const ADDRESS_REFUSED: Refusal = Refusal::new(
 pub(super) const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_credential_missing"),
-    "The registry needs a credential for this. Choose one for it in Settings.",
+    "The registry needs a credential for this. Choose one for it under Settings → Registries.",
 );
 const REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -1079,7 +1079,7 @@ pub(crate) async fn publish(
         Fact::said("Digest", digest),
     ];
     if signature.is_some() {
-        facts.push(Fact::said("Signature", "Good, and public beside it"));
+        facts.push(Fact::said("Signature", "Valid, and published with it"));
     }
     let said = (&version, digest, signature.as_deref().map(Digest::of));
     let asks = about(&entry, Some(place.asked()), said, facts)?;

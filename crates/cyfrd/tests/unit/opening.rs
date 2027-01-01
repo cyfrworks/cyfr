@@ -686,7 +686,7 @@ async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can
         let (opened, begun) = opens(&folder, &shipped).await;
         // Who, whose, and what it failed by.
         let said = format!(
-            "{consumer} could not bring this release to {theirs}: store_conflict: Something else \
+            "{consumer} couldn't bring this release to {theirs}: store_conflict: Something else \
              changed this first."
         );
         assert_eq!(opened, Err(Stop::Faulted(said)));

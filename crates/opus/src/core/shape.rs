@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use prima::json::{Members, Value};
+use prima::words::{counted, in_words, named};
 
 const MAX_DEPTH: usize = 8;
 const STRING_MAX: (u64, u64) = (256, 4_096);
@@ -218,6 +219,52 @@ impl Shape {
             _ => Is::Json,
         };
         Ok(Self { nullable, is })
+    }
+
+    /// What a result has to be, as a person reads it: every field, and all that
+    /// its schema holds it to.
+    pub(crate) fn said(&self) -> String {
+        let text = |text: &String| in_words(&text.as_str().into());
+        let is = match &self.is {
+            Is::Text(most) => format!("text of up to {}", counted(*most, "character")),
+            Is::Number => "a number".to_owned(),
+            Is::Integer => "a whole number".to_owned(),
+            Is::Boolean => "yes or no".to_owned(),
+            Is::Time => "a time".to_owned(),
+            Is::Enum(values, labels) => {
+                let called = |value: &String| labels.as_ref()?.get(value)?.as_text();
+                let each = values.iter().map(|value| match called(value) {
+                    None => text(value),
+                    Some(label) => {
+                        format!("{} (shown as {})", text(value), text(&label.to_owned()))
+                    }
+                });
+                format!("one of {}", each.collect::<Vec<_>>().join(", "))
+            }
+            Is::List(of, most) => format!("up to {} of ({})", counted(*most, "item"), of.said()),
+            Is::Object(fields, _) if fields.is_empty() => "an object without fields".to_owned(),
+            Is::Object(fields, required) => {
+                let each = fields.iter().map(|(name, of)| {
+                    let may_miss = if required.contains(name) {
+                        ""
+                    } else {
+                        " (may be missing)"
+                    };
+                    let of = match &of.is {
+                        Is::Object(held, _) if !held.is_empty() => format!("({})", of.said()),
+                        _ => of.said(),
+                    };
+                    format!("{}{may_miss}: {of}", named(name))
+                });
+                each.collect::<Vec<_>>().join("; ")
+            }
+            Is::Json => "anything".to_owned(),
+        };
+        if self.nullable {
+            format!("{is}, or nothing")
+        } else {
+            is
+        }
     }
 
     /// The one document that says it, with every default written.

@@ -1753,8 +1753,8 @@ mod tests {
                 on(AnsweredOnKind::Browser, &address),
                 "a.ends.example:65535.",
             ),
-            (Some(EndedBy::Key), "taken off your account."),
-            (None, "no more"),
+            (Some(EndedBy::Key), "removed from your account."),
+            (None, "no longer"),
         ] {
             let told = let_out(ended.as_ref());
             assert!(told.contains(says), "{told}");

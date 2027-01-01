@@ -48,7 +48,7 @@ pub(crate) const TOO_LARGE: Refusal = Refusal::new(
 pub(crate) const TOO_MUCH: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_answer_too_long"),
-    "The server answered more than CYFR reads.",
+    "The server answered in more bytes than CYFR reads.",
 );
 
 /// The most values of a message a server sends.

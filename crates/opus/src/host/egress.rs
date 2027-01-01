@@ -212,8 +212,8 @@ fn address(url: &Url) -> Fact {
 /// what must not be written down for good, and stands there while the card waits.
 fn page(url: &Url, holds: bool) -> Vec<Fact> {
     let label = match url.query() {
-        None | Some("") => "Page",
-        Some(_) => "Page, without what stands behind its ?",
+        None | Some("") => "Path",
+        Some(_) => "Path (the part after ? is not shown)",
     };
     if holds {
         return vec![Fact::hidden(label, "Not shown: it holds a credential.")];
@@ -556,14 +556,14 @@ impl Opus {
                 return answered(not_sent_to(why));
             }
             let mut facts = vec![
-                fact("Needed as", &need.name, false),
+                fact("Credential it asks for", &need.name, false),
                 fact("Sent as", placement.as_str(), false),
                 address(&asked),
             ];
             // A page that holds a credential goes on no card, and this one is
             // refused for it: what is attached goes in its own place.
             facts.extend(page(&asked, false));
-            facts.push(Fact::said("Kind of request", verb.word()));
+            facts.push(Fact::said("Request method", verb.word()));
             let guarded = Guarded {
                 ask_no,
                 digest,

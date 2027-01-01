@@ -76,7 +76,7 @@ pub mod entry {
             ),
             title: "Use this version",
             sentence: Some(
-                "What you always allowed it goes on with another version from the same maker. Where that version asks for something else, it asks you.",
+                "What you always allowed it still counts for another version from the same maker. If that version needs anything else, it asks you.",
             ),
         };
         type Args = EntryActivateArgs;
@@ -157,7 +157,7 @@ pub mod entry {
             ),
             title: "Switch this off",
             sentence: Some(
-                "It is not used until you choose a version again, unless something names one of its versions exactly. What you always allowed it is forgotten. Every version stays.",
+                "It isn't used until you choose a version again, except where something names an exact version. What you always allowed it is cleared. Every version stays.",
             ),
         };
         type Args = EntryDeactivateArgs;
@@ -240,15 +240,15 @@ pub mod entry {
                 arg: "into",
                 kind: "entry",
             }),
-            labels: &[("entry", "From"), ("into", "Yours")],
+            labels: &[("entry", "From"), ("into", "Your copy")],
             whether: &[],
             worded: &[],
             as_written: &[],
             summary: "Make a reagent, a tincture or a scroll of your own from one you have.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"From\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"into\":{\"description\":\"Yours\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\",\"into\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"From\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"into\":{\"description\":\"Your copy\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\",\"into\"],\"type\":\"object\"}",
             ),
-            title: "Make your own",
+            title: "Make your own copy",
             sentence: None,
         };
         type Args = EntryForkArgs;
@@ -663,7 +663,7 @@ pub mod entry {
             ),
             title: "Publish this",
             sentence: Some(
-                "Anyone can get it from the registry, and what they got cannot be taken back.",
+                "Anyone can get it from the registry, and copies they got can't be taken back.",
             ),
         };
         type Args = EntryPublishArgs;
@@ -758,7 +758,7 @@ pub mod entry {
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Get this",
-            sentence: Some("It is stored and does not run until you choose it."),
+            sentence: Some("It is stored. It isn't used until you choose it."),
         };
         type Args = EntryPullArgs;
         type Answer = EntryPullAnswer;
@@ -838,7 +838,7 @@ pub mod entry {
             ),
             title: "Remove this",
             sentence: Some(
-                "Its versions, its source and what it kept are gone for good.",
+                "Its versions, its source and everything it kept are deleted for good.",
             ),
         };
         type Args = EntryRemoveArgs;

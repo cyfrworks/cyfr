@@ -941,7 +941,7 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
     ["one whose clock is too far from this device's", /55d8This computer’s clock may be wrong\. Set it, then try again\.Confirm with your passkeyCancel/],
     ["one whose person took too long", /55d8That took too long\. Try again\.Confirm with your passkeyCancel/],
     ["one whose person used a passkey of another account", /55d8That passkey is for another account\. Use one for the account you’re signed in to here\.Confirm with your passkeyCancel/],
-    ["one that did not take what they signed", /55d8It wasn’t confirmed\. Try again\.DetailsIt says: “That took too long, or was asked again meanwhile\. Confirm with your passkey once more\.”Confirm with your passkeyCancel/],
+    ["one that did not take what they signed", /55d8It wasn’t confirmed\. Try again\.DetailsIt says: “That took too long, or was asked again in the meantime\. Confirm with your passkey again\.”Confirm with your passkeyCancel/],
   ] as const) {
     shows({ t: "page", page: vectors.pages.find((it: Json) => it.why === why).page }, null);
     assert.match(form().textContent, says, why);

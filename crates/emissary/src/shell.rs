@@ -260,7 +260,7 @@ mod tests {
         let why = ShellBundle::read(nowhere).map(drop).unwrap_err();
         assert_eq!(
             why.to_string(),
-            "/nowhere/at/all/manifest.json cannot be read"
+            "/nowhere/at/all/manifest.json can't be read"
         );
         for (from, to) in [
             ("_k/404fabe7b6d099cf.js", "_k/../manifest.json"),

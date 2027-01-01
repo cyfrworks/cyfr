@@ -7,7 +7,7 @@ owner: sanctum
 operations:
   # The kernel's secret form asks for this before it seals anything.
   vault.intake:
-    summary: The key a new secret is sealed to, and whose vault it goes in.
+    summary: The key that a new secret is encrypted to, and whose it will be.
     effect: read
     planes: [external]
     caller: person
@@ -34,7 +34,7 @@ operations:
   # The submit of that form. What the person signs is the digest of the
   # binding these arguments spell, and the secret opens under no other.
   vault.put:
-    summary: Store a credential, or replace what one holds.
+    summary: Store a credential, or replace its secret.
     effect: write
     planes: [external]
     caller: person
@@ -90,17 +90,17 @@ operations:
         kind: Kind
         provider: Provider
         client: Client
-        client.id: This CYFR is known there as
-        client.sign_in_url: People sign in at
-        client.exchange_url: Its tokens come from
+        client.id: Client ID
+        client.sign_in_url: Sign-in address
+        client.exchange_url: Token address
         destination: Where it may be sent
         destination.hosts: CYFR sends it only to
-        destination.scheme: Sent over
-        destination.port: At port
-        destination.methods: With these kinds of request
-        destination.paths: At these paths, and all below them
+        destination.scheme: Protocol
+        destination.port: Port
+        destination.methods: Request methods
+        destination.paths: Paths, and everything below them
         placement: Sent as, with {} for the secret
-        disclosable: Whether code may see it
+        disclosable: Reagents and programs can read it
 
   # Where an account can be connected: the providers this home has a client
   # at. Whose clients they are, and what they are, is not said.
@@ -182,12 +182,12 @@ operations:
         provider: Provider
         destination: Where it may be sent
         destination.hosts: CYFR sends it only to
-        destination.scheme: Sent over
-        destination.port: At port
-        destination.methods: With these kinds of request
-        destination.paths: At these paths, and all below them
+        destination.scheme: Protocol
+        destination.port: Port
+        destination.methods: Request methods
+        destination.paths: Paths, and everything below them
         placement: Sent as, with {} for the secret
-        scopes: What it asks the provider for
+        scopes: Access it asks for
 
   # What a secret is bound to is only ever narrowed. Sending it anywhere else,
   # or letting code see it, is entering it again.
@@ -195,7 +195,7 @@ operations:
   # code may see it no more, takes authority away; a new name and being offered
   # first give, and a call that narrows nothing takes nothing away.
   vault.update:
-    summary: Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.
+    summary: Rename a credential, make it the default, or narrow where it may be sent and whether reagents and programs can read it.
     effect: write
     planes: [external]
     caller: person
@@ -229,11 +229,11 @@ operations:
     comes_to: { updated: done }
     words:
       title: Change this credential
-      labels: { entry: Credential, name: Name, default: Used first, destination: Where it may be sent, disclosable: Whether code may see it }
+      labels: { entry: Credential, name: Name, default: Default, destination: Where it may be sent, disclosable: Reagents and programs can read it }
 
   # Ends the entry, its shares and every standing answer that names it.
   vault.revoke:
-    summary: End a credential for good.
+    summary: Delete a credential for good.
     effect: destructive
     planes: [external]
     caller: person
@@ -258,8 +258,8 @@ operations:
           entry: { $ref: "#/$defs/EntryId" }
     comes_to: { revoked: done }
     words:
-      title: End this credential
-      sentence: CYFR no longer uses it, and its shares end. What used it goes on only with another that fits. It stays good where you got it, until you end it there.
+      title: Delete this credential
+      sentence: CYFR no longer uses it, and its shares end. Whatever used it works only if another credential of yours fits. It still works where you got it, until you revoke it there.
       labels: { entry: Credential }
 
   # What is known of each credential, and never what it holds: nothing

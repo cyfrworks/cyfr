@@ -519,8 +519,8 @@ async fn two_tools_of_one_name_are_told_apart_by_whose_they_are() {
         home.allowed().await,
         [
             "r:local.beside".to_owned(),
-            format!("{TOOL}, from https://registry.example, by the key {key},"),
-            format!("{TOOL}, from https://registry.example, held to no key,"),
+            format!("{TOOL}, from https://registry.example, signature not checked,"),
+            format!("{TOOL}, from https://registry.example, signed by the key {key},"),
         ]
     );
 }

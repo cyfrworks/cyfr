@@ -499,7 +499,7 @@ async fn a_device_that_waits_is_told_as_it_is_refused_and_is_let_in_by_the_last_
             let FromHome::Refused { message, .. } = device.hears().await else {
                 panic!("it asked again since")
             };
-            assert!(message.ends_with("Confirm with your passkey once more."));
+            assert!(message.ends_with("Confirm with your passkey again."));
         }
     }
 }

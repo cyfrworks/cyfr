@@ -65,7 +65,7 @@ pub mod share {
             args_schema: None,
             title: "Change who this is shared with",
             sentence: Some(
-                "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. It stays yours, and you can stop sharing at any time.",
+                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.",
             ),
         };
         type Args = ShareAudienceArgs;
@@ -153,7 +153,7 @@ pub mod share {
             args_schema: None,
             title: "Share this",
             sentence: Some(
-                "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. It stays yours, and you can stop sharing at any time.",
+                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.",
             ),
         };
         type Args = ShareCreateArgs;
@@ -331,7 +331,7 @@ pub mod share {
             args_schema: None,
             title: "Stop sharing",
             sentence: Some(
-                "They use it no more, and what they always allowed with it is gone. A request that was sent already may still be answered.",
+                "They can no longer use it, and what they always allowed with it is cleared. A request that was already sent may still be answered.",
             ),
         };
         type Args = ShareRevokeArgs;

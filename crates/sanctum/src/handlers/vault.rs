@@ -418,7 +418,7 @@ pub(crate) const SERVES: &str = "serves";
 /// What a confirmation calls the digest of what a secret is bound to, and what
 /// its person is told that is.
 pub(crate) const BINDING: &str = "binding";
-pub(crate) const BOUND: &str = "Fingerprint of the limits sealed with this secret";
+pub(crate) const BOUND: &str = "Fingerprint of what this secret is limited to";
 
 /// A call's arguments as its operation has them.
 pub(crate) fn read<Args: DeserializeOwned>(asked: Arguments<'_>) -> Result<Args, Refusal> {
@@ -431,13 +431,15 @@ pub(crate) fn read<Args: DeserializeOwned>(asked: Arguments<'_>) -> Result<Args,
 const fn read_by(bound: &Binding) -> &'static str {
     match (bound.kind, bound.disclosable) {
         (CredentialKind::Bundle, _) => {
-            "Code that you allow on a card, which can send it anywhere it may reach. CYFR sends it nowhere itself."
+            "Reagents and programs that you allow on a card. They can send it anywhere they can \
+             connect to. CYFR itself sends it nowhere."
         }
         (_, true) => {
-            "Code that you allow on a card, which can send it anywhere it may reach. The addresses here hold for CYFR alone."
+            "Reagents and programs that you allow on a card. They can send it anywhere they can \
+             connect to. The addresses here only limit CYFR itself."
         }
         (CredentialKind::Signing, false) => {
-            "Nobody. CYFR compares signatures with it, and sends it nowhere."
+            "Nobody. CYFR checks signatures with it, and sends it nowhere."
         }
         (_, false) => "Nobody. CYFR sends it to the addresses here and nowhere else.",
     }
@@ -464,8 +466,8 @@ pub(crate) fn shown_too(
     let digest = digest.map_err(|_| crate::cards::unshowable(&Unconfirmable::PreviewMismatch))?;
     let mut shown = vec![Also::says("read_by", "Who can read it", read_by(&bound))];
     if bound.kind == CredentialKind::OauthClient {
-        let everyone = "Everyone in this CYFR connects their accounts at this provider with it.";
-        shown.push(Also::says(SERVES, "Whom it serves", everyone));
+        let everyone = "Everyone on this CYFR, to connect their accounts at this provider.";
+        shown.push(Also::says(SERVES, "Who uses it", everyone));
     }
     shown.push(Also::says(BINDING, BOUND, digest.to_string()));
     Ok(shown)

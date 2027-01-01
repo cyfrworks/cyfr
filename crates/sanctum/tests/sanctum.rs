@@ -177,7 +177,7 @@ async fn an_argument_that_is_refused_is_named_with_what_it_may_be() {
         (
             with("kind", json!("canary")),
             "arguments_malformed",
-            "“Kind” is not written as it has to be.",
+            "“Kind” isn't in the right form.",
         ),
         (
             with("canary", json!(1)),
@@ -219,7 +219,7 @@ impl Operation for Titled {
     const DECL: &'static OpDecl = &OpDecl {
         name: Self::NAME,
         planes: &[Plane::External, Plane::Turn],
-        labels: &[("title", "Called"), ("tags", "Tags")],
+        labels: &[("title", "Name"), ("tags", "Tags")],
         worded: &[],
         as_written: &[],
         whether: &[],
@@ -268,7 +268,7 @@ async fn a_turn_is_told_of_an_argument_by_its_own_name() {
     let turn = TurnId::mint(1, [1; 10]);
     let turn = Caller::Turn(TurnClaim::new(turn, Generation::FIRST, me, None));
     for (caller, message) in [
-        (testing::person(me), "“Called” is missing."),
+        (testing::person(me), "“Name” is missing."),
         (turn, "“title” is missing."),
     ] {
         let why = sanctum
@@ -639,7 +639,7 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
     };
     assert_eq!(
         label("binding"),
-        Some("Fingerprint of the limits sealed with this secret")
+        Some("Fingerprint of what this secret is limited to")
     );
     assert_eq!(label("name"), Some("Name"));
     assert_eq!(label("destination_hosts"), Some("CYFR sends it only to"));

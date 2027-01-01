@@ -71,7 +71,7 @@ pub mod invitation {
             None
         }
     }
-    /// Take back an invitation nobody has used.
+    /// Cancel an invitation nobody has used.
     pub struct InvitationRevoke;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -126,10 +126,10 @@ pub mod invitation {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Take back an invitation nobody has used.",
+            summary: "Cancel an invitation nobody has used.",
             args_schema: None,
-            title: "Take back this invitation",
-            sentence: Some("Its link lets nobody in any more."),
+            title: "Cancel this invitation",
+            sentence: Some("Its link stops working."),
         };
         type Args = InvitationRevokeArgs;
         type Answer = InvitationRevokeAnswer;
@@ -193,7 +193,7 @@ pub mod invitation {
             '_,
             Result<InvitationCreateAnswer, ::prima::Refusal>,
         >;
-        /// Take back an invitation nobody has used.
+        /// Cancel an invitation nobody has used.
         fn revoke(
             &self,
             call: ::sanctum::Admitted<InvitationRevoke>,

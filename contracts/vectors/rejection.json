@@ -24,7 +24,7 @@
   "rejections": [
     {"why": "a change that waits for its person's signature", "rejection": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": "card_01a09fee-045c-770b-b745-a62792bb8799"}, "card": "card_01a09fee-045c-770b-b745-a62792bb8799"},
     {"why": "a refusal of the operation's owner", "rejection": {"class": "conflict", "reason": "revision_moved", "message": "Someone changed this since you read it.", "stage": "handler"}, "card": null},
-    {"why": "a refusal before anyone was asked", "rejection": {"class": "not_found", "reason": "not_offered_here", "message": "There is no such operation here.", "stage": "known"}, "card": null}
+    {"why": "a refusal before anyone was asked", "rejection": {"class": "not_found", "reason": "not_offered_here", "message": "This CYFR can't do that.", "stage": "known"}, "card": null}
   ],
   "refused": [
     {"why": "a confirmation that names no card", "rejection": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh"}},

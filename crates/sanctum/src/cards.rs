@@ -452,7 +452,7 @@ impl Fact {
 }
 
 /// What is said behind a text that is spelled otherwise than it is shown.
-const OTHERWISE: &str = " (in another spelling, …";
+const OTHERWISE: &str = " (spelled differently than shown, …";
 
 /// `text` as a card shows it, whoever wrote it: in the usual spelling of its
 /// letters (NFC), with what nobody would see in it spelled out, as `\u{a}` for
@@ -1120,7 +1120,7 @@ struct Words<'a> {
     labels: &'a [(&'static str, &'static str)],
     /// The words for each value of what is one of a few, by its path.
     worded: &'a [(&'static str, &'static [(&'static str, &'static str)])],
-    /// What is said as JSON writes it, by its path.
+    /// What is its caller's own and said whole, by its path.
     as_written: &'a [&'static str],
     called: &'a Called,
     /// What the owner of the thing says itself, by what its detail is named.
@@ -1202,7 +1202,7 @@ impl Words<'_> {
             }
             // An item that is no line of its own is shown as it is written.
             Value::List(items) => {
-                let line = |item: &Value| said(item).unwrap_or_else(|| json::write(item));
+                let line = |item: &Value| said(item).unwrap_or_else(|| words::in_words(item));
                 Detail::List(items.iter().map(line).collect())
             }
             Value::Text(_) | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {
@@ -1215,7 +1215,7 @@ impl Words<'_> {
 }
 
 /// Shows `value`, which stands `at`, as it is written: every member under its name
-/// after what holds it, and whatever holds no other as JSON writes it, so that
+/// after what holds it, and whatever holds no other in words, so that
 /// nothing at all, an empty one, a yes and the text of one each read as what
 /// they are. Two that a card could not tell apart have one name in its preview,
 /// which does not read.
@@ -1228,19 +1228,13 @@ fn written(
     let members = value.as_object().map(|members| members.iter());
     let mut members = members.into_iter().flatten().peekable();
     if members.peek().is_none() {
-        details.insert(at.name(), Detail::Text(json::write(value)));
+        details.insert(at.name(), Detail::Text(words::in_words(value)));
         labels.push((at.name(), at.label.clone()));
     }
     for (member, value) in members {
-        let is_plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
-        let name = if !member.is_empty() && member.bytes().all(is_plain) {
-            member.to_owned()
-        } else {
-            json::write(&member.into())
-        };
         let held = At {
             path: format!("{}.{member}", at.path),
-            label: format!("{}: {name}", at.label),
+            label: format!("{}: {}", at.label, words::named(member)),
         };
         written(&held, value, details, labels);
     }
@@ -2159,7 +2153,10 @@ mod tests {
             assert_eq!(one, usual);
             let digest = Digest::of(other.as_bytes()).to_string();
             let end = &digest[digest.len() - 12..];
-            assert_eq!(two, format!("{usual} (in another spelling, …{end})"));
+            assert_eq!(
+                two,
+                format!("{usual} (spelled differently than shown, …{end})")
+            );
             // Whoever calls something as that reads is told from it.
             assert_ne!(spelled(&two), two);
         }

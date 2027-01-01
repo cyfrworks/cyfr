@@ -242,9 +242,9 @@ async function main(browser) {
     const row = app(page).locator(".row").filter({ hasText: `r:local.${name}` }).first();
     await row.waitFor({ timeout: 30_000 });
     await presses(row, "Details");
-    const copy = await formOf(app(page), "Make your own");
+    const copy = await formOf(app(page), "Make your own copy");
     await fills(copy, { Yours: `r:proof.${name}` });
-    await presses(copy, "Make your own");
+    await presses(copy, "Make your own copy");
     await keyOf(app(page), "Publish this").waitFor({ timeout: 30_000 });
     return (await app(page).locator("h1").first().innerText()).trim();
   };
@@ -338,7 +338,7 @@ async function main(browser) {
   await holds(there, others);
   const forged = await gets("openai", versionOf(sealed));
   assert.equal(forged.has, false, forged.says);
-  assert.match(forged.says, /This is not signed by the key its namespace is held to, and was not kept\./);
+  assert.match(forged.says, /This isn’t signed by its namespace’s key, so it wasn’t kept\./);
   // Held to the publisher's key: the signed release is let in, and the unsigned one is not.
   await holds(there, signer);
   const verified = await gets("openai", versionOf(sealed));
@@ -374,7 +374,7 @@ async function main(browser) {
   const late = await publishes("ended");
   assert.equal(late.ended[0], "That was not done", late.ended[1]);
   // The refusal of a key that is no more, and of nothing else that keeps a release from going out.
-  assert.match(late.ended[1], /^The registry did not let this credential publish this here\. A publishing key is for one namespace and may have been ended/);
+  assert.match(late.ended[1], /^The registry didn't allow this credential to publish here\. A publishing key is for one namespace and may have been revoked/);
   assert.equal(await released("openrouter", versionOf(late)), 404);
   step(`end: the key is ended at /account/publishing, and the next publication is refused: ${JSON.stringify(late.ended[1])}`);
 }

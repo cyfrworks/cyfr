@@ -6,7 +6,7 @@ owner: sanctum
 
 operations:
   channel.pair:
-    summary: Let a chat reach your Aqua.
+    summary: Connect a chat to your Aqua.
     effect: write
     planes: [external]
     caller: person
@@ -48,9 +48,9 @@ operations:
           verify_token: { type: string, minLength: 22, maxLength: 128 }
     comes_to: { unpaired: begun }
     words:
-      title: Pair a chat
+      title: Connect a chat
       # The card names the chat app where this says "the chat app".
-      sentence: Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there, and the names of people in this CYFR on what your Aqua asks you there.
+      sentence: Anyone who sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there, and the names of people on this CYFR that your Aqua's cards show there.
       labels: { platform: Chat app, bot: Bot, opened_with: Connects with, signed_with: Signed with }
 
   # For a script or an app of its person's own, and a chat app this CYFR has
@@ -84,12 +84,12 @@ operations:
           token: { type: string, minLength: 22, maxLength: 128 }
     comes_to: { created: done }
     words:
-      title: Connect a script or app of your own
-      sentence: Whoever holds the token writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. They can stop your Aqua, and refuse whatever waits for your answer.
+      title: Connect your own script or app
+      sentence: Anyone with the token can write as you, to your Aqua and in every thread you are in, and read the answers. They can also stop your Aqua and turn down any card waiting for you.
       labels: { label: Name }
 
   channel.list:
-    summary: The chats that reach your Aqua.
+    summary: The chats connected to your Aqua.
     effect: read
     planes: [external]
     caller: person
@@ -125,7 +125,7 @@ operations:
   # away; one that has it go on or lets it allow once gives some, and one
   # that says neither, or would leave the chat as it is, takes nothing away.
   channel.update:
-    summary: Set whether a chat may allow something once, and pause it or have it go on.
+    summary: Set whether a chat can allow things once, and pause or resume it.
     effect: write
     planes: [external]
     caller: person
@@ -158,10 +158,10 @@ operations:
     comes_to: { updated: done }
     words:
       title: Change this chat
-      labels: { channel: Chat, allow_once: May allow something once, paused: Paused }
+      labels: { channel: Chat, allow_once: Can allow a card once, paused: Paused }
 
   channel.revoke:
-    summary: End a chat for good.
+    summary: Disconnect a chat for good.
     effect: destructive
     planes: [external]
     caller: person
@@ -186,8 +186,8 @@ operations:
           channel: { $ref: "#/$defs/StandingId" }
     comes_to: { revoked: done }
     words:
-      title: End this chat
-      sentence: It reaches your Aqua no more, and what it asked for that still runs is stopped. To use it again, pair it anew.
+      title: Disconnect this chat
+      sentence: It no longer reaches your Aqua, and anything it started that is still running is stopped. To use it again, connect it again.
       labels: { channel: Chat }
 
 $defs:

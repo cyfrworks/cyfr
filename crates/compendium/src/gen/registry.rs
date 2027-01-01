@@ -72,7 +72,7 @@ pub mod registry {
             args_schema: None,
             title: "Use a registry",
             sentence: Some(
-                "What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.",
+                "What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and every namespace without a registry of its own comes from it. If you use this one already, its credential is replaced, or removed if you choose none.",
             ),
         };
         type Args = RegistryAddArgs;
@@ -185,7 +185,7 @@ pub mod registry {
             None
         }
     }
-    /// Which registries you use, and what holds where you chose none.
+    /// Which registries you use, and which ones apply where you chose none.
     pub struct RegistryInspect;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -234,7 +234,7 @@ pub mod registry {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Which registries you use, and what holds where you chose none.",
+            summary: "Which registries you use, and which ones apply where you chose none.",
             args_schema: None,
             title: "Your registries",
             sentence: None,
@@ -245,7 +245,7 @@ pub mod registry {
             None
         }
     }
-    /// Have everyone here who chooses no other use this registry.
+    /// Make everyone here who chose no other registry use this one.
     pub struct RegistryOffer;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -300,11 +300,11 @@ pub mod registry {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Have everyone here who chooses no other use this registry.",
+            summary: "Make everyone here who chose no other registry use this one.",
             args_schema: None,
             title: "Offer a registry to everyone",
             sentence: Some(
-                "What people here get and search for goes to this address, unless they choose another. The first is asked whenever they open Entries.",
+                "What people here get and search for goes to this address, unless they choose another. The first one is asked whenever they open Entries.",
             ),
         };
         type Args = RegistryOfferArgs;
@@ -742,7 +742,7 @@ pub mod registry {
             '_,
             Result<RegistryDefaultsAnswer, ::prima::Refusal>,
         >;
-        /// Which registries you use, and what holds where you chose none.
+        /// Which registries you use, and which ones apply where you chose none.
         fn inspect(
             &self,
             call: ::sanctum::Admitted<RegistryInspect>,
@@ -750,7 +750,7 @@ pub mod registry {
             '_,
             Result<RegistryInspectAnswer, ::prima::Refusal>,
         >;
-        /// Have everyone here who chooses no other use this registry.
+        /// Make everyone here who chose no other registry use this one.
         fn offer(
             &self,
             call: ::sanctum::Admitted<RegistryOffer>,

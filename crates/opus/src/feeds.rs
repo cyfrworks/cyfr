@@ -12,7 +12,7 @@ use std::sync::Arc;
 use arca::{AthanorTx, Head, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
-use prima::words::quoted;
+use prima::words::{counted, in_words, quoted};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, RunId, ScopeSet, Seq, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
@@ -163,7 +163,7 @@ impl Feed {
     fn ending(&self) -> Result<About, arca::StoreError> {
         let of = (self.id, (self.binding.name.clone(), None));
         let starts = self.binding.starts(&self.version);
-        triggers::ending(of, &self.binding.label, &starts, self.so())
+        triggers::ending(of, ("Title", &self.binding.label), &starts, self.so())
     }
 
     /// This feed and no other: one that is made anew has the name, and is
@@ -175,14 +175,14 @@ impl Feed {
 
     /// The same before it is paused in `tx`.
     pub(crate) fn pausing(&self, opus: &Opus, tx: &WriteTx<'_>) -> Result<About, Refusal> {
-        let mut facts = Fact::whole("Called", &self.binding.label);
+        let mut facts = Fact::whole("Title", &self.binding.label);
         facts.push(Fact::written("Starts", self.binding.starts(&self.version)));
         triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
 
     /// The same before it goes on: all that it then does.
     pub(crate) fn resuming(&self, opus: &Opus, tx: &WriteTx<'_>) -> Result<About, Refusal> {
-        let facts = does((&self.binding, &self.version), "At once");
+        let facts = does((&self.binding, &self.version), "Right away");
         triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
 
@@ -212,14 +212,13 @@ impl Feed {
 /// All that a feed does which is `binding` at `version` of its reagent, and
 /// when it first `runs`, as a card shows it.
 fn does((binding, version): (&Binding, &EntryRef), runs: &str) -> Vec<Fact> {
-    let args = json::write(&binding.args);
-    let shape = json::write(&binding.shape.write());
-    let mut facts = Fact::whole("Shown as", &binding.label);
+    let (args, result) = (in_words(&binding.args), binding.shape.said());
+    let mut facts = Fact::whole("Title", &binding.label);
     facts.push(Fact::written("Starts", binding.starts(version)));
-    facts.push(Fact::said("Every", format!("{} minutes", binding.minutes)));
-    facts.extend(Fact::whole("With", &args));
-    facts.extend(Fact::whole("Holds to", &shape));
-    facts.push(Fact::said("Runs", runs));
+    facts.push(Fact::said("Every", counted(binding.minutes, "minute")));
+    facts.extend(Fact::whole("Input", &args));
+    facts.extend(Fact::whole("Expected result", &result));
+    facts.push(Fact::said("First run", runs));
     facts
 }
 
@@ -236,12 +235,12 @@ fn setting(
     if let Some((before, _)) = before {
         facts.extend(Fact::whole("Replaces", &before.binding.label));
         let starts = before.binding.starts(&before.version);
-        facts.push(Fact::written("Starts now", starts));
-        facts.push(Fact::said("Its last result", "Cleared"));
+        facts.push(Fact::written("Until now: starts", starts));
+        facts.push(Fact::said("Last result", "Cleared"));
     }
     let runs = match is_paused {
-        true => "When it is resumed: it is paused, and stays so",
-        false => "At once",
+        true => "When you resume it: it stays paused",
+        false => "Right away",
     };
     facts.extend(does((binding, version), runs));
     let on = format!("{}, from {}", binding.name, binding.reference);

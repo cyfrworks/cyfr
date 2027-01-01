@@ -22,7 +22,7 @@ use opus::{BrainBegan, Opus};
 use prima::digest::Digest;
 use prima::json;
 use prima::op::Replay;
-use prima::words::{between_marks, quoted};
+use prima::words::{between_marks, in_words, quoted};
 use prima::{
     Actor, CardId, Class, Generation, OpName, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
     ScopeSet, Seq, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
@@ -353,8 +353,8 @@ fn shows(tiles: &[TileEdit], edit: &TileEdit) -> String {
             let is_it =
                 |it: &TileEdit| matches!(&it.of, TileOf::New { name: Some(its) } if its == name);
             match tiles.iter().position(is_it) {
-                Some(at) => format!("tile {} here", at + 1),
-                None => format!("a tile that is not here, {}", quoted(name)),
+                Some(at) => format!("tile {} on this card", at + 1),
+                None => format!("a tile that is not on this card, {}", quoted(name)),
             }
         }
     };
@@ -364,33 +364,30 @@ fn shows(tiles: &[TileEdit], edit: &TileEdit) -> String {
         ("Kind", edit.kind.as_ref().map(quoted)),
         ("Text", edit.text.as_ref().map(quoted)),
         ("Marked", edit.mark.map(|it| it.name().to_owned())),
-        ("Asks for", edit.asks.map(|it| it.name().to_owned())),
+        ("Asks for", edit.asks.map(|it| it.said().to_owned())),
         (
             "Choices",
-            edit.choices.as_ref().map(|it| {
-                let each = it.iter().map(|choice| choice.as_str().into());
-                json::write(&json::Value::List(each.collect()))
+            edit.choices.as_ref().map(|it| match &it[..] {
+                [] => "none".to_owned(),
+                choices => choices.iter().map(quoted).collect::<Vec<_>>().join(", "),
             }),
         ),
         (
             "Inside",
             match &edit.inside {
                 Inside::Keep => None,
-                Inside::Clear => Some("no tile any more".to_owned()),
+                Inside::Clear => Some("no tile".to_owned()),
                 Inside::Set(of) => Some(link(of)),
             },
         ),
         (
             "After",
             after.map(|it| match &it[..] {
-                [] => "no tile any more".to_owned(),
+                [] => "no tile".to_owned(),
                 links => links.iter().map(link).collect::<Vec<_>>().join(", "),
             }),
         ),
-        (
-            "Kept on it",
-            edit.params.as_ref().map(|it| json::write(it.value())),
-        ),
+        ("Data", edit.params.as_ref().map(|it| in_words(it.value()))),
     ];
     let set = set.into_iter();
     let set = set.filter_map(|(name, to)| Some(format!("{name}: {}", to?)));
@@ -401,9 +398,10 @@ fn shows(tiles: &[TileEdit], edit: &TileEdit) -> String {
 /// what is written, and what its person is shown of it.
 fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
     Ok(match write {
-        Decision::SayAloud { thread, line, .. } => {
-            (Aloud::said(*thread, line), Fact::whole("Words", &line.body))
-        }
+        Decision::SayAloud { thread, line, .. } => (
+            Aloud::said(*thread, line),
+            Fact::whole("Message", &line.body),
+        ),
         Decision::PutTiles(spec) => {
             let Place::Beside(thread) = spec.place else {
                 return Err(NOT_DECIDED);
@@ -412,12 +410,13 @@ fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
             for (at, edit) in spec.tiles.iter().enumerate() {
                 let nth = at + 1;
                 facts.push(match &edit.of {
-                    TileOf::New { .. } => Fact::said("Tile", format!("{nth}, a new one")),
-                    TileOf::Known { tile, base } => {
-                        Fact::said("Tile", format!("{nth}, {tile} as it was at {base}"))
-                    }
+                    TileOf::New { .. } => Fact::said("Tile", format!("{nth}, a new tile")),
+                    TileOf::Known { tile, base } => Fact::said(
+                        "Tile",
+                        format!("{nth}, a change of {tile} as it was at revision {base}"),
+                    ),
                 });
-                facts.extend(Fact::whole("Shows", &shows(&spec.tiles, edit)));
+                facts.extend(Fact::whole("Content", &shows(&spec.tiles, edit)));
             }
             (Aloud::put(thread, &spec.tiles)?, facts)
         }

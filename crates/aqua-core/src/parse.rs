@@ -41,8 +41,8 @@ pub(crate) const THREAD: &str = "thread";
 const BESIDE: &str = "beside";
 /// What a brain is told of that: of what everyone there reads, of an offer, which
 /// is told to its two alone, and of what is listed.
-const BESIDE_FORM: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside, where everyone seated there reads it"}"#;
-const BESIDE_OFFER: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside. Of those seated there only your person and whoever an offer is to are told of it"}"#;
+const BESIDE_FORM: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside, where everyone in it reads it"}"#;
+const BESIDE_OFFER: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside. Of the people in it, only your person and the one an offer is to are told of it"}"#;
 const BESIDE_LIST: &str = r#"{"type":"boolean","description":"true: those of the shared thread this was asked beside, with no thread named"}"#;
 
 /// The most bytes a call's name, and the arguments of a call, may be.
@@ -657,11 +657,11 @@ mod tests {
             let beside = told.value().get("properties").unwrap().get(BESIDE);
             json::write(beside.unwrap())
         };
-        let everyone = "everyone seated there reads it";
+        let everyone = "everyone in it reads it";
         assert!(said(CANVAS_APPLY).contains(everyone));
         for offer in [FILE_OFFER, FILE_WITHDRAW] {
             let said = said(offer);
-            assert!(!said.contains(everyone) && said.contains("whoever an offer is to"));
+            assert!(!said.contains(everyone) && said.contains("the one an offer is to"));
         }
     }
 }

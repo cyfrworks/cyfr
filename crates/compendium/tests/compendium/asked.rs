@@ -950,8 +950,8 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
         ("skills/a/broken.json", b"{"),
     ];
     let bytes: usize = runs.iter().map(|(_, bytes)| bytes.len()).sum();
-    let all = format!("8, {bytes} bytes in all");
-    let one = format!("1, {} bytes in all", skill.1.len());
+    let all = format!("8, {bytes} bytes in total");
+    let one = format!("1, {} bytes in total", skill.1.len());
     let cases = [
         (
             &runs[..],
@@ -962,9 +962,9 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
                     "Hooks?",
                     ".claude-plugin/plugin.json, hooks/hooks.json, hooks/pre.sh",
                 ),
-                ("Files that may bring a server", "3"),
+                ("Files that may start a tool server", "3"),
                 (
-                    "Files that may bring a server?",
+                    "Files that may start a tool server?",
                     ".claude-plugin/plugin.json, .mcp.json, skills/a/agents/openai.yaml",
                 ),
                 ("Scripts", "2"),
@@ -978,7 +978,7 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
             vec![
                 ("Files", one.as_str()),
                 ("Hooks", "None"),
-                ("Files that may bring a server", "None"),
+                ("Files that may start a tool server", "None"),
                 ("Scripts", "None"),
             ],
         ),
@@ -1006,7 +1006,7 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
             ("Entry?", "s:local.pack"),
             ("Version?", "1.1.0"),
             ("From", "CYFR's own release"),
-            ("Runs now?", "1.0.0"),
+            ("Until now: version?", "1.0.0"),
             ("Digest", digest.as_str()),
         ];
         assert_eq!(facts, [of_any, expected].concat());
@@ -1028,14 +1028,12 @@ async fn a_card_says_whose_a_version_is_and_whether_what_was_allowed_goes_on() {
         signer: key.map(Digest::of),
     };
     let (open, held) = (pulled(None), pulled(Some(b"a key")));
-    let by_none = "https://registry.example, held to no key".to_owned();
+    let by_none = "https://registry.example, signature not checked".to_owned();
     let key = &Digest::of(b"a key").hex()[..16];
-    let by_key = format!("https://registry.example, by the key {key}");
-    let goes_on = "Goes on: the version you use now is from the same maker.";
-    let ends = "Does not go on: the version you use now is from another maker. This one asks you \
-                for everything.";
-    let holds_again = "What you allowed the version you use now does not go on: it is from another \
-                       maker. What you allowed those from this one before holds again.";
+    let by_key = format!("https://registry.example, signed by the key {key}");
+    let goes_on = "Still counts: the version you use now is from the same maker.";
+    let ends = "No longer counts: the version you use now is from another maker. This one asks you for everything.";
+    let holds_again = "No longer counts: the version you use now is from another maker. What you always allowed this maker's versions before counts again.";
     for (versions, whose, said) in [
         (vec![&open, &open], &by_none, goes_on),
         (vec![&held, &held], &by_key, goes_on),
@@ -1075,7 +1073,7 @@ async fn a_card_says_whose_a_version_is_and_whether_what_was_allowed_goes_on() {
 /// that there is none only of a pack whose settings all read.
 #[tokio::test]
 async fn a_card_says_no_more_of_a_scroll_than_was_read() {
-    let servers = "Files that may bring a server";
+    let servers = "Files that may start a tool server";
     let untold = "None found, and some settings could not be read";
     let two = "tools:\n  - {type: mcp, value: a}\n  - {type: mcp, value: b}\n";
     let cases = [
@@ -1140,7 +1138,7 @@ async fn a_scroll_with_more_that_runs_than_a_card_shows_is_asked_about() {
         let named = facts.iter().filter(|(it, _)| it == label);
         named.map(|(_, value)| value.as_str()).collect::<Vec<_>>()
     };
-    for label in ["Hooks", "Files that may bring a server", "Scripts"] {
+    for label in ["Hooks", "Files that may start a tool server", "Scripts"] {
         assert_eq!(of(label), ["200"], "{label}");
         assert!(!of(&format!("{label}?")).is_empty(), "{label}");
     }
@@ -1181,7 +1179,7 @@ impl Turned {
         (
             of(&["Sends requests to?"]),
             of(&["Instead of?", "No longer sends to?"]),
-            !of(&["Your key"]).is_empty(),
+            !of(&["Your credential"]).is_empty(),
         )
     }
 }
@@ -1386,7 +1384,7 @@ async fn a_card_says_what_stays_of_a_pattern_that_is_narrowed() {
     let card = home.asked("entry.activate", &sends("2.0.0", None)).await;
     let (_, _, facts) = home.shown(card).await;
     let said: Vec<_> = facts.iter().filter(|(it, _)| it == stays).collect();
-    let more = "and 62 more that it could send to before";
+    let more = "and 62 more it could send to before";
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].1, format!("{}, {}, {more}", many[0], many[1]));
 }
@@ -1417,7 +1415,10 @@ async fn a_card_with_no_room_for_what_stays_is_put_without_it() {
         };
         assert_eq!(facts.len(), 32);
         assert_eq!(of("Changed defaults?").len(), pieces);
-        assert_eq!(of("Changed defaults?").concat(), memo.to_string());
+        assert_eq!(
+            of("Changed defaults?").concat(),
+            format!("memo: {}", memo["memo"])
+        );
         assert_eq!(of("No longer sends to?"), ["*.fam.example"]);
         assert_eq!(of("Still sends to?"), vec!["x.fam.example"; stays]);
         // The same asked again is the same question.
@@ -1545,8 +1546,8 @@ async fn a_version_of_an_entry_that_is_switched_off_is_run_once_it_is_chosen() {
     let why = runs().await.unwrap_err();
     assert_eq!(why.reason.as_str(), "changes_do_not_fit");
     // Its page has no form for the changes until a version is in use.
-    let helps = "Choose that version on its page under Entries, and it can be run. If a version \
-                 is in use, saving the changes there again does the same.";
+    let helps = "Choose that version on its page under Entries to run it. If a version is in use, \
+                 you can also save the changes there again.";
     assert!(why.message.ends_with(helps), "{}", why.message);
     home.does("entry.activate", sends("2.0.0", None)).await;
     assert_eq!(runs().await.unwrap(), [changed]);
@@ -1798,15 +1799,15 @@ async fn a_card_says_what_becomes_of_a_secret_that_is_read_and_of_what_is_unused
         let mut facts = facts.iter().filter(|(it, _)| it == label);
         facts.next().map(|(_, value)| value.clone())
     };
-    assert_eq!(of(&facts, "Your key"), None);
-    let secret = "May be sent there too: nothing holds it to a host";
-    assert_eq!(of(&facts, "A secret it reads").as_deref(), Some(secret));
+    assert_eq!(of(&facts, "Your credential"), None);
+    let secret = "Could be sent there too: nothing limits where it goes";
+    assert_eq!(of(&facts, "A secret it can read").as_deref(), Some(secret));
     assert_eq!(of(&facts, "Changed, and unused by this version"), None);
     home.says(card, "deny").await.unwrap();
 
     let card = home.asked("entry.activate", &sends("1.0.0", None)).await;
     let (_, _, facts) = home.shown(card).await;
-    assert_eq!(of(&facts, "A secret it reads"), None);
+    assert_eq!(of(&facts, "A secret it can read"), None);
     let unused = facts
         .iter()
         .filter(|(it, _)| it.starts_with("Changed, and unused"));
@@ -2119,7 +2120,7 @@ async fn whoever_is_asked_to_remove_a_file_of_a_source_is_told_what_is_left_to_r
     let card = home.asked("source.write", &removes).await;
     let (_, said, facts) = home.shown(card).await;
     assert!(
-        facts.contains(&("Removes?".to_owned(), "a.txt".to_owned())),
+        facts.contains(&("Removes the file?".to_owned(), "a.txt".to_owned())),
         "{facts:?}"
     );
     let said = said.unwrap();
@@ -2132,7 +2133,7 @@ async fn whoever_is_asked_to_remove_a_file_of_a_source_is_told_what_is_left_to_r
 #[tokio::test]
 async fn nothing_that_was_allowed_before_switches_an_entry_on_again() {
     const NOTHING_RUNS: &str =
-        "Nothing runs by this. Read the source under Entries before you let it be used.";
+        "This runs nothing. Read the source under Entries before you let it be used.";
     let off = json!({ "entry": "r:local.kept" });
     let next = activates("r:local.kept:1.1.0");
     for verdict in ["allow_always", "allow_once"] {
@@ -2637,7 +2638,7 @@ async fn changed_defaults_are_shown_whole_or_nobody_is_asked() {
         .iter()
         .filter(|(label, _)| label.replace(", continued", "") == "Changed defaults?");
     let changed: String = changed.map(|(_, value)| value.as_str()).collect();
-    assert_eq!(changed, long["changes"].to_string());
+    assert_eq!(changed, format!("to: {}", long["changes"]["to"]));
     let longer = goes(20_000);
     let why = home.refused("entry.activate", &longer).await;
     assert_eq!(why, "line_not_shown");
@@ -2683,7 +2684,7 @@ async fn what_is_copied_of_a_built_tincture_is_part_of_what_was_allowed() {
     );
     for (is_edited, says, holds) in [
         (false, "The source it was built from", source),
-        (true, "Its pages, which nothing builds", pages),
+        (true, "Its pages, which are not built from a source", pages),
     ] {
         let home = built().await;
         if is_edited {
@@ -2756,7 +2757,7 @@ async fn a_card_shows_what_would_be_done() {
     let home = Turned::new().await;
     let publishes = home.publishes("r:alice.sky:1.0.0").await;
     let release = digest(&publishes);
-    let whole = "Always allows";
+    let whole = "Always allow covers";
     let hidden = "src/a\\u{202e}b.rs";
     let cases = [
         (
@@ -2767,11 +2768,11 @@ async fn a_card_shows_what_would_be_done() {
                 ("Entry?", "r:local.kept"),
                 ("Version?", "1.1.0"),
                 ("From", "CYFR's own release"),
-                ("Runs now?", "1.0.0"),
-                ("Changed defaults?", r#"{"days":5}"#),
+                ("Until now: version?", "1.0.0"),
+                ("Changed defaults?", "days: 5"),
                 (
                     "What you always allowed",
-                    "Goes on: the version you use now is from the same maker.",
+                    "Still counts: the version you use now is from the same maker.",
                 ),
                 (whole, "Use this version: r:local.kept"),
             ],
@@ -2782,18 +2783,18 @@ async fn a_card_shows_what_would_be_done() {
             "Switch this off",
             vec![
                 ("Entry?", "r:local.kept"),
-                ("Runs now?", "1.0.0"),
+                ("Version in use?", "1.0.0"),
                 (whole, "Switch this off: r:local.kept"),
             ],
         ),
         (
             "entry.fork",
             json!({ "entry": "r:local.kept", "into": "r:local.mine" }),
-            "Make your own",
+            "Make your own copy",
             vec![
-                ("Yours?", "r:local.mine"),
-                ("Made from?", "r:local.kept:1.0.0"),
-                (whole, "Make your own: r:local.mine"),
+                ("Your copy?", "r:local.mine"),
+                ("Copied from?", "r:local.kept:1.0.0"),
+                (whole, "Make your own copy: r:local.mine"),
             ],
         ),
         (
@@ -2803,7 +2804,7 @@ async fn a_card_shows_what_would_be_done() {
             vec![
                 ("Entry?", "r:local.kept"),
                 ("Versions", "3"),
-                ("Runs now?", "1.0.0"),
+                ("Version in use?", "1.0.0"),
             ],
         ),
         (
@@ -2838,7 +2839,7 @@ async fn a_card_shows_what_would_be_done() {
             "Write this source",
             vec![
                 ("Entry?", "r:local.made"),
-                ("Removes?", "cyfr-manifest.json"),
+                ("Removes the file?", "cyfr-manifest.json"),
                 (whole, "Write this source: r:local.made"),
             ],
         ),
@@ -2848,9 +2849,9 @@ async fn a_card_shows_what_would_be_done() {
             "Build this",
             vec![
                 ("Entry?", "r:local.made"),
-                ("Makes version?", "1.0.0"),
+                ("New version?", "1.0.0"),
                 ("Source", "At revision 1"),
-                ("Built in?", "r:local.kept:1.0.0"),
+                ("Library?", "r:local.kept:1.0.0"),
                 (whole, "Build this: r:local.made"),
             ],
         ),
@@ -3320,7 +3321,7 @@ async fn a_turn_publishes_a_signed_release_under_the_key_its_namespace_is_held_t
     let (_, _, facts) = home.shown(card).await;
     let signed = (
         "Signature".to_owned(),
-        "Good, and public beside it".to_owned(),
+        "Valid, and published with it".to_owned(),
     );
     assert!(facts.contains(&signed), "{facts:?}");
     assert!(home.custody.asked().is_empty());

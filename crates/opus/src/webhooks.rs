@@ -151,7 +151,7 @@ impl Webhook {
         let called = triggers::titled(&self.title, self.id);
         let of = (self.id, (self.id.to_string(), Some(called)));
         let starts = triggers::named(opus, rows, &self.starts);
-        triggers::ending(of, &self.title, &starts, ())
+        triggers::ending(of, ("Name", &self.title), &starts, ())
     }
 }
 

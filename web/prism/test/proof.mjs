@@ -529,9 +529,9 @@ async function slice() {
   // ── a card with long names for its facts ───────────────────
   const entry = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
   const given = [
-    ["New in its environment", '{"is":{"text":"CET"},"name":"TZ"}'],
-    ["Given again in its environment, after you took it back or changed it", `{"is":{"credential":{"entry":"${entry}"}},"name":"API_TOKEN"}`],
-    ["Provider keys given again, after you took them back or changed them", `{"entry":"${entry}","provider":"anthropic","url":"https://gateway.example/v1"}`],
+    ["New environment variables", 'TZ: "CET"'],
+    ["Environment variables given again, after you took them back or changed them", `API_TOKEN: credential “Work” (${entry})`],
+    ["Provider keys given again, after you took them back or changed them", `Anthropic: credential “Work” (${entry}), sent to https://gateway.example/v1`],
     ["Command", "cyfr-claude-code claude"],
   ];
   const named = home.raise({ kind: "line", title: "Change this program?", facts: given.map(([label, value]) => ({ label, value, untrusted: false })), verdicts: ["deny", "allow_once"] });

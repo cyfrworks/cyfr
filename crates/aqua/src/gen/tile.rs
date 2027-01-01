@@ -79,7 +79,7 @@ pub mod tile {
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             resource: None,
-            labels: &[("acts", "What to do"), ("thread", "Thread")],
+            labels: &[("acts", "Changes"), ("thread", "Thread")],
             whether: &[],
             worded: &[],
             as_written: &[],
@@ -301,7 +301,7 @@ pub mod tile {
             recorded: false,
             resource: None,
             labels: &[
-                ("revision", "As read"),
+                ("revision", "Seen at revision"),
                 ("thread", "Thread"),
                 ("tile", "Tile"),
                 ("url", "Address"),

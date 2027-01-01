@@ -9,7 +9,7 @@ export interface AthanorEraseArgs {
 }
 export type AthanorEraseAnswer = { erasing: { account: Account } };
 
-/** Who you are here, and how your athanor stands. */
+/** Who you are on this CYFR, and how your athanor stands. */
 export type AthanorGetArgs = Record<string, never>;
 export type AthanorGetAnswer = { athanor: { administrator: boolean; athanor: AthanorId; bytes: number; invited_by?: PersonId; name?: string; name_read: boolean; person: PersonId; state: "live" | "archived" | "purging" } };
 
@@ -34,15 +34,15 @@ export const operations = {
       "labels": {
         "account": "Account"
       },
-      "sentence": "Everything they kept here is deleted for good, unread. What they said in shared threads stays.",
-      "title": "Erase this athanor"
+      "sentence": "Everything they kept here is deleted for good, and nobody reads it first. What they said in shared threads stays.",
+      "title": "Erase everything they kept"
     }
   },
   "athanor.get": {
     "replay": "safe",
     "words": {
       "labels": {},
-      "title": "Your athanor"
+      "title": "Your account here"
     }
   }
 } as const;

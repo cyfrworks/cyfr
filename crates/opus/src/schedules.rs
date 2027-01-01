@@ -8,8 +8,8 @@ use arca::{
     AthanorRead, AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead,
     ScopedTx, Tx, Value, WallTime, WriteTx,
 };
-use prima::json;
 use prima::op::Operation;
+use prima::words::in_words;
 use prima::{Class, Reason, Refusal, Revision, RunId, ScopeSet, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
@@ -134,7 +134,7 @@ impl Schedule {
         let of = self.itself();
         let set = (&self.title, &self.when, &self.starts);
         let starts = triggers::named(opus, rows, &self.starts);
-        triggers::ending(of, &self.title, &starts, set)
+        triggers::ending(of, ("Name", &self.title), &starts, set)
     }
 
     /// The same before it is paused in `tx`.
@@ -145,7 +145,7 @@ impl Schedule {
         rows: &AthanorRead<'_, '_>,
     ) -> Result<About, Refusal> {
         let starts = triggers::named(opus, rows, &self.starts);
-        let mut facts = Fact::whole("Called", &self.title);
+        let mut facts = Fact::whole("Name", &self.title);
         facts.extend(Fact::whole("Starts", &starts));
         triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
@@ -232,11 +232,11 @@ pub(crate) fn said(when: &When) -> String {
 /// All that a schedule called `title` does, as a card shows it: what it starts
 /// is `named` so.
 fn does(title: &str, when: &When, (starts, named): (&Starts, &str)) -> Vec<Fact> {
-    let mut facts = Fact::whole("Called", title);
+    let mut facts = Fact::whole("Name", title);
     facts.push(Fact::written("When", said(when)));
     facts.extend(Fact::whole("Starts", named));
     facts.extend(match starts {
-        Starts::Reagent(reagent) => Fact::whole("With", &json::write(reagent.input.value())),
+        Starts::Reagent(reagent) => Fact::whole("Input", &in_words(reagent.input.value())),
         Starts::Thread(note) => Fact::whole("Says", &note.note),
     });
     facts
@@ -280,13 +280,13 @@ fn setting(
     };
     let mut facts = Vec::new();
     if let Some((before, state)) = before {
-        facts.extend(Fact::whole("Changes", &before.title));
-        facts.extend(Fact::whole("Starts now", &named(&before.starts)));
-        facts.push(Fact::written("Runs now", said(&before.when)));
+        facts.extend(Fact::whole("Changes the schedule", &before.title));
+        facts.extend(Fact::whole("Until now: starts", &named(&before.starts)));
+        facts.push(Fact::written("Until now: when", said(&before.when)));
         match state {
             ScheduleState::Active => {}
-            ScheduleState::Paused => facts.push(Fact::said("Is now", "Paused, and stays so")),
-            ScheduleState::Over => facts.push(Fact::said("Is now", "Over")),
+            ScheduleState::Paused => facts.push(Fact::said("State", "Paused, and stays paused")),
+            ScheduleState::Over => facts.push(Fact::said("State", "Over: its time has passed")),
         }
     }
     facts.extend(does(

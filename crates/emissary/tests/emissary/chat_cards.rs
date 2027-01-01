@@ -299,7 +299,7 @@ async fn a_button_works_in_the_chat_it_was_shown_in_alone() {
     // The first is paired anew, and is shown what waits as another chat.
     let (_, code) = chats.pairs().await;
     for _ in 0..2 {
-        assert!(chats.hears().await.1.starts_with("Pair a chat\n"));
+        assert!(chats.hears().await.1.starts_with("Connect a chat\n"));
     }
     assert_eq!(chats.writes("77", &code).await, Ok(()));
     let shown = loop {
@@ -355,7 +355,7 @@ async fn a_restore_silences_every_chat_at_once() {
     let code = {
         let (_, code) = chats.pairs().await;
         let (chat, card) = chats.hears().await;
-        assert!(chat == "77" && card.starts_with("Pair a chat\n"));
+        assert!(chat == "77" && card.starts_with("Connect a chat\n"));
         code
     };
     assert_eq!(chats.writes("78", &code).await, Ok(()));

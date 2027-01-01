@@ -850,10 +850,10 @@ impl Planned {
         let said = (makes, tree.revision.0, tree.files.digest, &self.libraries);
         let version = makes.version().unwrap_or_default();
         let mut facts = vec![
-            Fact::written("Makes version", version),
+            Fact::written("New version", version),
             Fact::said("Source", format!("At revision {}", tree.revision.0)),
         ];
-        let library = |it: &Embedded| Fact::written("Built in", &it.entry);
+        let library = |it: &Embedded| Fact::written("Library", &it.entry);
         facts.extend(self.libraries.iter().map(library));
         about(makes, None, said, facts)
     }

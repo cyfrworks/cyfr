@@ -1825,9 +1825,9 @@ mod tests {
         assert_eq!(reason, "model_key_elsewhere");
         assert_eq!(
             message,
-            "No key fitted where this model was asked, at the address you set for it. If \
-             somebody shared a key with you, they may have ended that. Add one for that address, \
-             or undo the change on the reagent’s page under Entries."
+            "No key fitted where this model was asked, at the address you set for it. If somebody \
+         shared a key with you, they may have ended that. Add one for that address, or undo the \
+         change on the reagent’s page under Entries."
         );
         assert_eq!(said("secret-denied", false).0, NO_KEY);
         assert_eq!(said("overloaded", true).0, "model_unavailable");

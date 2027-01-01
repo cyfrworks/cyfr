@@ -220,7 +220,7 @@ async fn a_run_does_what_was_said_of_its_reagent_and_ends_so() {
                     panic!("{other}: {ended:?}")
                 };
                 let error = text(&case["outcome"]["error"]);
-                let said = format!("It did not finish. What was said of it: \"{error}\"");
+                let said = format!("It didn't finish. It reported: \"{error}\"");
                 assert_eq!(why.message, said, "{other}");
             }
         }

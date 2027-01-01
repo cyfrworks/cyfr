@@ -15,7 +15,7 @@ use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::identity::grammar::{self, Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
-use prima::json::{self, Members, Value};
+use prima::json::{self, Value};
 use prima::link::is_private_host;
 use prima::op::{Fresh, Reduces, Resource, TurnCard};
 use prima::placement::Placement;
@@ -249,7 +249,8 @@ const NOT_FOR_SERVER: Refusal = Refusal::new(
 const REGISTRY_CREDENTIAL_GONE: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_credential_gone"),
-    "The credential chosen for this registry can no longer be used. Choose another for it in Settings.",
+    "The credential chosen for this registry can no longer be used. Choose another for it under \
+     Settings → Registries.",
 );
 const NOT_FOR_REGISTRY: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -619,10 +620,10 @@ fn sentence_of(catalog: &Catalog, record: &Record) -> Option<String> {
     let decl = catalog.operation(&record.operation)?;
     let sentence = decl.sentence?;
     let app = match record.preview.details.get("platform") {
-        Some(Detail::Text(word)) => Platform::of(word).map(Platform::name),
-        Some(Detail::List(_)) | None => None,
+        Some(Detail::Text(name)) => name,
+        Some(Detail::List(_)) | None => THE_APP,
     };
-    Some(sentence.replacen(THE_APP, app.unwrap_or(THE_APP), 1))
+    Some(sentence.replacen(THE_APP, app, 1))
 }
 
 /// Which of the lines a line is, by the word its row begins with.
@@ -1093,9 +1094,13 @@ pub(crate) fn item(
             // Said where it can be answered so, and nowhere else.
             if let Some(always) = shown.always.filter(|_| may.contains(&Verdict::AllowAlways)) {
                 let about = always.about.iter();
-                let about = about.flat_map(|it| pieces("Always allows", it));
+                let about = about.flat_map(|it| pieces("Always allow covers", it));
                 facts.extend(about.map(|(label, it)| fact(&label, it)));
-                facts.extend(always.versions.map(|it| fact("Always means", it)));
+                facts.extend(
+                    always
+                        .versions
+                        .map(|it| fact("Always allow counts for", it)),
+                );
             }
             payload = shown.payload.filter(|_| waiting);
             let kind = match row.kind {
@@ -1198,19 +1203,21 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     } else {
         match card {
             authority::Card::Ask => Some("The reagent asks to do this."),
-            authority::Card::LineSecret => Some("The code that asks reads the secret itself."),
+            authority::Card::LineSecret => {
+                Some("The reagent that asks can read the secret itself.")
+            }
             authority::Card::Line
             | authority::Card::LineOnce
             | authority::Card::FreshConfirmation
             | authority::Card::News => None,
         }
     };
-    let over = "The run that asked has ended, so this was not done.";
+    let over = "The run that asked has ended, so this wasn't done.";
     let over = asker_is_over(row).then_some(over);
     let always = match card {
-        authority::Card::LineOnce => over.map(|_| "It is never allowed for good."),
+        authority::Card::LineOnce => over.map(|_| "This can't be always allowed."),
         _ if is_of_unchosen(row) => Some(ONCE_CHOSEN),
-        _ => over.map(|_| "What you always allow holds for the next one."),
+        _ => over.map(|_| "If you always allow it, that counts from the next time."),
     };
     let said: Vec<_> = asks.into_iter().chain(over).chain(always).collect();
     (!said.is_empty()).then(|| said.join(" "))
@@ -2076,7 +2083,7 @@ fn storing(action: StorageAction, path: &str, declared: &str) -> Result<(String,
     let act = acts(action).1;
     let named = spelled(declared);
     let about = if declared.ends_with('/') {
-        format!("{act} anything under {named}")
+        format!("{act} anything in {named}")
     } else {
         format!("{act} {named}")
     };
@@ -2141,9 +2148,9 @@ fn named(
             one(
                 format!("http:{}:{}:{host}", schemes.join(","), methods.join(",")),
                 format!(
-                    "Reach {host} over {}, for {} requests",
-                    joined(&schemes),
-                    joined(&methods)
+                    "Send {} requests to {host} over {}",
+                    joined(&methods),
+                    joined(&schemes)
                 ),
             )
         }
@@ -2737,7 +2744,7 @@ fn broadening(
     let answer = narrow(rows, found.athanor, id.unwrap_or_default(), now)
         .map_err(|why| why.at(Stage::Fresh))?;
     Ok(vec![
-        Also::says("allows", "Always allows", answer.about),
+        Also::says("allows", "Always allow covers", answer.about),
         Also::says("until_now", "Until now for", answer.named),
         Also::says("from_now", "From now on for", ANYONE),
     ])
@@ -2958,7 +2965,7 @@ fn shown(
     if let Some(AskedFrom { what, called }) = from {
         facts.push(fact(ASKED_FROM, what, false));
         // Its person or a model wrote it.
-        facts.extend(called.map(|called| fact("Called", &inert(&called), true)));
+        facts.extend(called.map(|called| fact("Name", &inert(&called), true)));
     }
     // What somebody else wrote, whole: of two that differ, no two read alike.
     let whole = |label: &str, text: &str| {
@@ -2967,7 +2974,7 @@ fn shown(
     };
     let mut payload = None;
     let title = match &line.kind {
-        LineKind::Aloud { .. } => "Say this where others read",
+        LineKind::Aloud { .. } => "Share this in a shared thread",
         LineKind::Http { .. } => "Send a request",
         LineKind::Credential { .. } => "Use a credential",
         LineKind::Storage { path, action, .. } => {
@@ -3020,7 +3027,7 @@ fn shown(
             facts.push(fact("Field", field, true));
             let to = addresses.iter();
             facts.extend(to.flat_map(|it| whole("It may send it to", it)));
-            "Show a secret to code"
+            "Show a secret to a reagent"
         }
         LineKind::Ask {
             action,
@@ -3034,7 +3041,7 @@ fn shown(
                 return Err(MORE_THAN_A_CARD);
             }
             payload = Some(exactly);
-            "Allow what a reagent asks"
+            "Allow what a reagent asks for"
         }
         LineKind::Tool { server, tool } => {
             // Its server named the tool, and its person the server.
@@ -3060,7 +3067,7 @@ fn shown(
     let others: Vec<_> = others.map(|offer| quoted(&offer.entry.name)).collect();
     if !others.is_empty() {
         let others = shortened(&others.join(", "), MAX_VALUE_CHARS);
-        facts.push(fact("Not used, and would fit", &others, false));
+        facts.push(fact("Other credentials that fit", &others, false));
     }
     let bounded = |fact: &ShownFact| {
         let label = fact.label.chars().count();
@@ -3070,14 +3077,14 @@ fn shown(
     let about = best.about.iter().map(|it| pieces("", it).count());
     // An Aqua makes versions of what was made here, and of nobody else's.
     let aquas = if line.code.is_own {
-        ", also one that your Aqua makes"
+        ", also ones your Aqua makes"
     } else {
         ""
     };
     let versions = line
         .entry
         .as_ref()
-        .map(|_| format!("In every version of {tool} that you use from the same maker{aquas}"));
+        .map(|_| format!("Every version of {tool} you use from the same maker{aquas}"));
     let takes = facts.len() + about.sum::<usize>() + usize::from(versions.is_some());
     if takes > MAX_FACTS || !facts.iter().all(bounded) {
         // Where it is mostly for how many read there, that is said.

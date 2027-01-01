@@ -144,7 +144,10 @@ async fn an_account_that_a_device_changed_is_told_what_mends_it_and_comes_in_onc
         };
         let why = refused(&home, alice().changed_by_its_device()).await;
         assert_eq!(why.reason.as_str(), "account_spoiled", "{is_known}");
-        assert!(why.message.contains("Use your recovery code"), "{is_known}");
+        assert!(
+            why.message.contains("with your recovery code"),
+            "{is_known}"
+        );
         let why = refused(&home, broken.clone()).await;
         assert_eq!(why.reason.as_str(), "account_unfollowed", "{is_known}");
         assert!(!why.message.contains("recovery code"), "{is_known}");

@@ -61,9 +61,9 @@ pub mod athanor {
             as_written: &[],
             summary: "Erase the athanor of someone who was removed from this CYFR.",
             args_schema: None,
-            title: "Erase this athanor",
+            title: "Erase everything they kept",
             sentence: Some(
-                "Everything they kept here is deleted for good, unread. What they said in shared threads stays.",
+                "Everything they kept here is deleted for good, and nobody reads it first. What they said in shared threads stays.",
             ),
         };
         type Args = AthanorEraseArgs;
@@ -77,7 +77,7 @@ pub mod athanor {
         }
     }
     impl ::prima::op::Keyed for AthanorErase {}
-    /// Who you are here, and how your athanor stands.
+    /// Who you are on this CYFR, and how your athanor stands.
     pub struct AthanorGet;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -164,9 +164,9 @@ pub mod athanor {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Who you are here, and how your athanor stands.",
+            summary: "Who you are on this CYFR, and how your athanor stands.",
             args_schema: None,
-            title: "Your athanor",
+            title: "Your account here",
             sentence: None,
         };
         type Args = AthanorGetArgs;
@@ -187,7 +187,7 @@ pub mod athanor {
             &self,
             call: ::sanctum::Repeat<AthanorErase>,
         ) -> ::prima::task::BoxFuture<'_, Result<AthanorEraseAnswer, ::prima::Refusal>>;
-        /// Who you are here, and how your athanor stands.
+        /// Who you are on this CYFR, and how your athanor stands.
         fn get(
             &self,
             call: ::sanctum::Admitted<AthanorGet>,

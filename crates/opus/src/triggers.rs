@@ -22,6 +22,7 @@ use compendium::Start;
 use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
+use prima::words::{counted, in_words};
 use prima::{
     AthanorId, Class, EntryRef, OpName, Operation, Reason, Refusal, Revision, RunId, ScopeSet, Seq,
     StandingId, ThreadId,
@@ -34,6 +35,7 @@ use sanctum::{CallKey, StandingLive};
 
 use crate::card::{self, MAX_LINE_CHARS, cut, said};
 use crate::core::fire::{self, Cron, Due, Fired};
+use crate::core::shape::Shape;
 use crate::ops::schedule::{Note, Reagent, Starts, When};
 use crate::ports::{Called, RunReaders};
 use crate::rows::{self, HomeRows};
@@ -569,7 +571,7 @@ impl Long {
     fn writes(note: &str) -> Self {
         Self {
             names: ["writes", "writes_more"],
-            labels: ["What it writes there", "Not shown of what it writes"],
+            labels: ["What it writes", "Rest of what it writes"],
             text: spelled(note),
         }
     }
@@ -579,16 +581,16 @@ impl Long {
         let is_any = input.as_object().is_none_or(|input| !input.is_empty());
         is_any.then(|| Self {
             names: ["with", "with_more"],
-            labels: ["With", "Not shown of what it is given"],
-            text: spelled(&json::write(input)),
+            labels: ["Input", "Rest of the input"],
+            text: spelled(&in_words(input)),
         })
     }
 
-    fn holds_to(shape: &json::Value) -> Self {
+    fn holds_to(shape: &Shape) -> Self {
         Self {
             names: ["holds_to", "holds_to_more"],
-            labels: ["Holds to", "Not shown of what it holds to"],
-            text: spelled(&json::write(shape)),
+            labels: ["Expected result", "Rest of the expected result"],
+            text: spelled(&shape.said()),
         }
     }
 
@@ -614,7 +616,8 @@ impl Long {
         let (told, rest) = self.text.split_at(ends);
         let mut shown = vec![card::text(self.names[0], self.labels[0], told)];
         if !rest.is_empty() {
-            let more = format!("{} more characters", rest.chars().count());
+            let more = counted(rest.chars().count() as u64, "more character");
+            let more = format!("{more}, not shown here");
             shown.push(card::text(self.names[1], self.labels[1], &more));
         }
         shown
@@ -707,11 +710,12 @@ pub(crate) fn goes_on(
         let when = format!("Whenever something signed is sent to {path}");
         (when, doing(readers, rows, &it.starts)?, None)
     } else if let Some(it) = feeds::find(rows, id)? {
-        let when = format!("At once, and then every {} minutes", it.binding.minutes);
+        let every = counted(it.binding.minutes, "minute");
+        let when = format!("Right away, and then every {every}");
         function(rows, &it.version, &it.binding.function)?;
         let what = it.binding.starts(&it.version.unversioned());
         let mut given = Vec::from_iter(Long::with(&it.binding.args));
-        given.push(Long::holds_to(&it.binding.shape.write()));
+        given.push(Long::holds_to(&it.binding.shape));
         let does = running(rows, (&what, &it.version), &given)?;
         (when, does, Some(it.revision))
     } else {
@@ -771,15 +775,15 @@ pub(crate) fn about(
     })
 }
 
-/// The same of whether `id` is ended, which its person calls `called` and has
-/// start `starts`. What that is given is not shown.
+/// The same of whether `id` is ended, which its person has given a name or a title,
+/// as `called` says, and has start `starts`. What that is given is not shown.
 pub(crate) fn ending(
     (id, on): (StandingId, (String, Option<String>)),
-    called: &str,
+    called: (&'static str, &str),
     starts: &str,
     set: impl serde::Serialize,
 ) -> Read<About> {
-    let mut facts = Fact::whole("Called", called);
+    let mut facts = Fact::whole(called.0, called.1);
     facts.extend(Fact::whole("Starts", starts));
     about(on, None, (id, set), facts)
 }

@@ -74,17 +74,17 @@ pub mod build {
                 arg: "entry",
                 kind: "entry",
             }),
-            labels: &[("entry", "Entry"), ("libraries", "Built in")],
+            labels: &[("entry", "Entry"), ("libraries", "Libraries")],
             whether: &[],
             worded: &[],
             as_written: &[],
             summary: "Build a version of an entry from its source.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"libraries\":{\"description\":\"Built in\",\"items\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"maxItems\":2,\"minItems\":0,\"type\":\"array\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"libraries\":{\"description\":\"Libraries\",\"items\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"maxItems\":2,\"minItems\":0,\"type\":\"array\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Build this",
             sentence: Some(
-                "The new version is stored and does not run until you choose it.",
+                "The new version is stored. It isn't used until you choose it.",
             ),
         };
         type Args = BuildCompileArgs;
@@ -103,7 +103,7 @@ pub mod build {
         }
     }
     impl ::prima::op::Keyed for BuildCompile {}
-    /// What this CYFR can build with, where that is known yet. A build waits for no such word.
+    /// What this CYFR can build with, as far as it knows yet. A build doesn't wait for this.
     pub struct BuildToolchains;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -154,11 +154,11 @@ pub mod build {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "What this CYFR can build with, where that is known yet. A build waits for no such word.",
+            summary: "What this CYFR can build with, as far as it knows yet. A build doesn't wait for this.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{},\"required\":[],\"type\":\"object\"}",
             ),
-            title: "Toolchains",
+            title: "Build tools",
             sentence: None,
         };
         type Args = BuildToolchainsArgs;
@@ -380,7 +380,7 @@ pub mod build {
             &self,
             call: ::sanctum::Repeat<BuildCompile>,
         ) -> ::prima::task::BoxFuture<'_, Result<BuildCompileAnswer, ::prima::Refusal>>;
-        /// What this CYFR can build with, where that is known yet. A build waits for no such word.
+        /// What this CYFR can build with, as far as it knows yet. A build doesn't wait for this.
         fn toolchains(
             &self,
             call: ::sanctum::Admitted<BuildToolchains>,

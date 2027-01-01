@@ -762,7 +762,7 @@ await proof(async (keep) => {
   const connects = (called, address) => {
     const form = [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server");
     form.open = true;
-    for (const [label, value] of [["Called", called], ["Address", address]]) {
+    for (const [label, value] of [["Name", called], ["Address", address]]) {
       const field = [...form.querySelectorAll("label")].find((made) => made.querySelector("span")?.textContent === label).querySelector("input");
       field.value = value;
       for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, { bubbles: true }));
@@ -776,7 +776,7 @@ await proof(async (keep) => {
   const connecting = (wanted) => {
     const form = [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server");
     const typed = (label) => [...(form?.querySelectorAll("label") ?? [])].find((made) => made.querySelector("span")?.textContent === label)?.querySelector("input")?.value;
-    const stands = [Boolean(form?.open), typed("Called"), typed("Address")].join(" ");
+    const stands = [Boolean(form?.open), typed("Name"), typed("Address")].join(" ");
     return wanted === undefined ? stands : stands === wanted;
   };
   /** What the page says at its top of a change that was not made, once all six servers of its list are there and it is all on the screen with nothing scrolled. */

@@ -1132,7 +1132,7 @@ mod tests {
         assert_eq!(words[..], ["What is she called?"]);
         let since = before(&told, Past::Unheard);
         let unheard = [
-            "The home said:\nGood morning",
+            "CYFR said:\nGood morning",
             "Your person said:\nMy sister is called Ada.",
         ];
         assert_eq!(since, unheard);

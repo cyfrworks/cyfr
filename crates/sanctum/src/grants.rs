@@ -579,9 +579,9 @@ fn shown(athanor: AthanorId, client: &Through) -> Vec<Also> {
     let id = client.oauth.client_id.as_str();
     vec![
         Also::says("sign_in_url", "You sign in at", client.sign_in_url.as_str()),
-        Also::says("exchange_url", "Its tokens come from", tokens),
-        Also::says("set_by", "Who set those two addresses", by),
-        Also::says("client_id", "This CYFR is known there as", id),
+        Also::says("exchange_url", "Token address", tokens),
+        Also::says("set_by", "Who set these two addresses", by),
+        Also::says("client_id", "Client ID", id),
         Also::says(BINDING, "Fingerprint of that client", client.bound()),
     ]
 }

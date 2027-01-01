@@ -1034,8 +1034,8 @@ async fn a_client_is_shown_whole_before_it_is_signed_for() {
         assert!(values.contains(&said), "{said} in {values:?}");
     }
     // Whoever stores it is told whom it serves.
-    let serves = shown.facts.iter().find(|it| it.label == "Whom it serves");
-    assert!(serves.unwrap().value.starts_with("Everyone in this CYFR"));
+    let serves = shown.facts.iter().find(|it| it.label == "Who uses it");
+    assert!(serves.unwrap().value.starts_with("Everyone on this CYFR"));
 }
 
 /// Whoever connects an account is shown where they sign in, where its tokens
@@ -1053,8 +1053,8 @@ async fn an_account_is_connected_through_the_client_its_person_was_shown() {
         let shown = home.card(caller, asked(asks)).await;
         [
             "You sign in at",
-            "Its tokens come from",
-            "Who set those two addresses",
+            "Token address",
+            "Who set these two addresses",
         ]
         .map(|label| {
             let fact = shown.facts.iter().find(|it| it.label == label);
@@ -1093,7 +1093,7 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
         "“{}”. It stays as it is until you have signed in.",
         name.as_str().unwrap()
     );
-    let stays = ("Takes the place of".to_owned(), stays);
+    let stays = ("Replaces".to_owned(), stays);
     let same = an_account(ACCOUNT, 2);
     assert_eq!(says(same.clone()).await, std::slice::from_ref(&stays));
 
@@ -1109,16 +1109,16 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
         let card = asked(home.authorize(&me, raw(other.clone())).await);
         home.card(&me, card).await.facts.into_iter()
     };
-    let known_as = facts.find(|it| it.label == "This CYFR is known there as");
+    let known_as = facts.find(|it| it.label == "Client ID");
     assert_eq!(known_as.unwrap().value, "client-2");
     let expected = [
         stays,
-        of("Until now: known there as", "client-1"),
+        of("Until now: client ID", "client-1"),
         of(
             "Until now: CYFR sent it only to",
             hosts[0].as_str().unwrap(),
         ),
-        of("Until now: the access on file", "mail.read, mail.send"),
+        of("Until now: access it asked for", "mail.read, mail.send"),
     ];
     assert_eq!(says(other).await, expected);
 }
@@ -1141,9 +1141,9 @@ async fn an_account_connected_again_shows_what_it_was_allowed_and_not_what_was_a
         let fact = facts.iter().find(|fact| fact.label == label);
         fact.map(|fact| fact.value.as_str())
     };
-    let asks = "What it asks the provider for";
+    let asks = "Access it asks for";
     assert_eq!(said(asks), Some("mail.read, mail.send"));
-    assert_eq!(said("Until now: the access on file"), Some("mail.read"));
+    assert_eq!(said("Until now: access it asked for"), Some("mail.read"));
 }
 
 /// When an account is called otherwise, of its person's way to the provider's
@@ -1247,7 +1247,7 @@ async fn an_account_connected_again_is_used_first_only_where_it_was() {
     let says = async |args: &Value| {
         let card = asked(home.authorize(&me, raw(args.clone())).await);
         let facts = home.card(&me, card).await.facts;
-        facts.into_iter().any(|it| it.label == "Used first")
+        facts.into_iter().any(|it| it.label == "Default")
     };
     second["revision"] = json!(2);
     assert!(!says(&second).await);
@@ -1390,8 +1390,8 @@ async fn an_account_may_be_asked_for_with_any_other_scopes() {
             each.collect::<BTreeSet<_>>()
         };
         let all = |scopes: Vec<String>| scopes.into_iter().collect::<BTreeSet<_>>();
-        assert_eq!(said("What it asks the provider for"), all(asks), "{nth}");
-        assert_eq!(said("Until now: the access on file"), all(had), "{nth}");
+        assert_eq!(said("Access it asks for"), all(asks), "{nth}");
+        assert_eq!(said("Until now: access it asked for"), all(had), "{nth}");
     }
 }
 
@@ -1507,7 +1507,7 @@ async fn an_account_held_back_is_said_to_be_put_in_use() {
     let says = async || {
         let card = asked(home.authorize(&me, raw(an_account(ACCOUNT, 2))).await);
         let facts = home.card(&me, card).await.facts;
-        facts.iter().any(|it| it.label == "Until now: in use")
+        facts.iter().any(|it| it.label == "Until now: state")
     };
     holds_back(&home.sanctum, EntryId::parse(ACCOUNT).unwrap()).await;
     assert!(says().await);
@@ -1534,7 +1534,7 @@ async fn an_account_is_connected_through_no_other_client_of_the_same_addresses()
         let card = asked(asks);
         let shown = home.card(&me, card).await;
         let mut facts = shown.facts.into_iter();
-        let by = facts.find(|it| it.label == "Who set those two addresses");
+        let by = facts.find(|it| it.label == "Who set these two addresses");
         (card, by.unwrap().value)
     };
     let (card, whose) = by().await;
@@ -2154,8 +2154,8 @@ async fn an_account_says_when_its_person_last_authorized_it() {
 /// whose place it takes.
 fn paths_on(facts: Vec<system::Fact>) -> [Vec<String>; 2] {
     [
-        "At these paths, and all below them",
-        "Until now: at these paths, and all below them",
+        "Paths, and everything below them",
+        "Until now: paths, and everything below them",
     ]
     .map(|label| {
         let of = facts.iter().filter(|fact| fact.label == label);
@@ -2236,8 +2236,8 @@ async fn the_fingerprint_on_a_card_is_of_what_is_sealed_with_the_secret() {
             let fact = shown.iter().find(|fact| fact.label == label);
             fact.unwrap().value.clone()
         };
-        assert_eq!(of("People sign in at"), page);
-        facts.push(of("Fingerprint of the limits sealed with this secret"));
+        assert_eq!(of("Sign-in address"), page);
+        facts.push(of("Fingerprint of what this secret is limited to"));
         answer(home.says(&me, card, "cancel").await);
     }
     assert_eq!(facts[0], facts[1]);

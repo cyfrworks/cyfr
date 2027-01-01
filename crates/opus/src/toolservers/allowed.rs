@@ -19,7 +19,7 @@
 use std::sync::{Arc, OnceLock};
 
 use arca::{AthanorGrant, Lane, ScopedRead, StoreError, Tx as _, WriteTx};
-use prima::json;
+use prima::words::in_words;
 use prima::{CardId, Class, Reason, Refusal};
 use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
@@ -182,7 +182,7 @@ impl Using {
                 tool: args.tool.clone(),
             },
             // Beside its server and its tool, which are Sanctum's to show.
-            facts: Fact::whole("With", &json::write(arguments)),
+            facts: Fact::whole("Input", &in_words(arguments)),
             until,
         };
         let unwatched = run.filter(|run| !run.origin.is_watched());

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use arca::{BlobRef, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
 use prima::digest::Digest;
+use prima::words::counted;
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, Revision, ScopeId, ScopeSet, b64};
 use sanctum::Admitted;
 use sanctum::asking::{About, Leave};
@@ -407,10 +408,10 @@ fn writing(
     let facts = match content {
         Some((_, bytes)) => {
             let mut facts = Fact::whole("File", path);
-            facts.push(Fact::said("Size", format!("{bytes} bytes")));
+            facts.push(Fact::said("Size", counted(bytes as u64, "byte")));
             facts
         }
-        None => Fact::whole("Removes", path),
+        None => Fact::whole("Removes the file", path),
     };
     about(entry, None, said, facts)
 }

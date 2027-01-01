@@ -65,7 +65,7 @@ pub mod system {
             as_written: &[],
             summary: "What you always allow.",
             args_schema: None,
-            title: "Standing answers",
+            title: "Always allowed",
             sentence: None,
         };
         type Args = SystemAnswersArgs;
@@ -74,7 +74,7 @@ pub mod system {
             None
         }
     }
-    /// Have something you allowed a reagent for good hold for any that asks it.
+    /// Let every reagent do what you always allowed one of them.
     pub struct SystemBroaden;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -125,15 +125,15 @@ pub mod system {
                 arg: "answer",
                 kind: "standing_answer",
             }),
-            labels: &[("answer", "Answer")],
+            labels: &[("answer", "ID")],
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Have something you allowed a reagent for good hold for any that asks it.",
+            summary: "Let every reagent do what you always allowed one of them.",
             args_schema: None,
             title: "Allow this for any reagent",
             sentence: Some(
-                "Any reagent that asks for this is then allowed, without asking you.",
+                "From now on, any reagent that asks for this is allowed, without asking you.",
             ),
         };
         type Args = SystemBroadenArgs;
@@ -201,7 +201,7 @@ pub mod system {
             as_written: &[],
             summary: "A change of yours that waits for your signature.",
             args_schema: None,
-            title: "Waits for your signature",
+            title: "Waiting for your signature",
             sentence: None,
         };
         type Args = SystemCardArgs;
@@ -210,7 +210,7 @@ pub mod system {
             None
         }
     }
-    /// Take back something you always allow.
+    /// Stop always allowing something.
     pub struct SystemForget;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -261,13 +261,13 @@ pub mod system {
                 arg: "answer",
                 kind: "standing_answer",
             }),
-            labels: &[("answer", "Answer")],
+            labels: &[("answer", "Always allowed")],
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Take back something you always allow.",
+            summary: "Stop always allowing something.",
             args_schema: None,
-            title: "Forget this answer",
+            title: "Stop always allowing this",
             sentence: None,
         };
         type Args = SystemForgetArgs;
@@ -280,7 +280,7 @@ pub mod system {
             None
         }
     }
-    /// Have something of yours that was suspended be in use again.
+    /// Use something of yours again that was suspended.
     pub struct SystemReenable;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -332,7 +332,7 @@ pub mod system {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Have something of yours that was suspended be in use again.",
+            summary: "Use something of yours again that was suspended.",
             args_schema: None,
             title: "Use this again",
             sentence: Some("It is in use again, as it was before it was suspended."),
@@ -422,7 +422,7 @@ pub mod system {
             as_written: &[],
             summary: "Answer a card.",
             args_schema: None,
-            title: "Answer",
+            title: "Answer a card",
             sentence: None,
         };
         type Args = SystemSettleArgs;
@@ -436,7 +436,7 @@ pub mod system {
         }
     }
     impl ::prima::op::Keyed for SystemSettle {}
-    /// The cards that wait for you, and what became of them.
+    /// The cards waiting for you, and what became of them.
     pub struct SystemCards;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -874,7 +874,7 @@ pub mod system {
             &self,
             call: ::sanctum::Admitted<SystemAnswers>,
         ) -> ::prima::task::BoxFuture<'_, Result<SystemAnswersAnswer, ::prima::Refusal>>;
-        /// Have something you allowed a reagent for good hold for any that asks it.
+        /// Let every reagent do what you always allowed one of them.
         fn broaden(
             &self,
             call: ::sanctum::Admitted<SystemBroaden>,
@@ -889,12 +889,12 @@ pub mod system {
             &self,
             call: ::sanctum::Admitted<SystemCard>,
         ) -> ::prima::task::BoxFuture<'_, Result<SystemCardAnswer, ::prima::Refusal>>;
-        /// Take back something you always allow.
+        /// Stop always allowing something.
         fn forget(
             &self,
             call: ::sanctum::Admitted<SystemForget>,
         ) -> ::prima::task::BoxFuture<'_, Result<SystemForgetAnswer, ::prima::Refusal>>;
-        /// Have something of yours that was suspended be in use again.
+        /// Use something of yours again that was suspended.
         fn reenable(
             &self,
             call: ::sanctum::Admitted<SystemReenable>,
@@ -920,7 +920,7 @@ pub mod system {
             &self,
             call: ::sanctum::Repeat<SystemSettle>,
         ) -> ::prima::task::BoxFuture<'_, Result<SystemSettleAnswer, ::prima::Refusal>>;
-        /// The cards that wait for you, and what became of them.
+        /// The cards waiting for you, and what became of them.
         fn cards(
             &self,
             grant: ::sanctum::Grant<SystemCards>,

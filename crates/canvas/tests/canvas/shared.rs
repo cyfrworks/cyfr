@@ -224,7 +224,7 @@ async fn what_a_card_shows_is_every_word_that_would_be_drawn() {
         "{shown}"
     );
     let labels: Vec<_> = facts.iter().map(|it| it.0.as_str()).collect();
-    assert_eq!(labels[..4], ["Asked by", "In", "Read by", "Draws on"]);
+    assert_eq!(labels[..4], ["Asked by", "In", "Read by", "Based on"]);
 }
 
 /// What the card `card` shows, by its labels and values.
