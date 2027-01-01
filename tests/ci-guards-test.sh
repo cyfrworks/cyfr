@@ -2169,6 +2169,11 @@ plant_unit "vocabulary.sh refuses a retired function name in exported camel case
 plant_unit "vocabulary.sh refuses a retired field name in exported camel case" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "var Comp""onentMembers = map[string]bool{}"
 
+plant_unit "vocabulary.sh refuses another name of the CYFR app" \
+  crates/prima/src/vocabulary_plant.rs "const APP: &str = \"run.cy""fr.another\";"
+plant_unit "vocabulary.sh refuses the app's name where its own tree reads it from one place" \
+  apps/prism/shell/src/vocabulary_plant.rs "const NAME: &str = $(sed -n 's/^  "identifier": \(.*\),$/\1/p' apps/prism/shell/tauri.conf.json);"
+
 plant_unit "vocabulary.sh refuses a path that is gone, in a file no other word of it is read in" \
   crates/cyfrd/src/vocabulary_plant.rs "//! As apps/cy""fr/lib has it."
 plant_unit "vocabulary.sh refuses a path that is gone, spelled in parts" \

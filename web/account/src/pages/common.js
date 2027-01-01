@@ -73,20 +73,61 @@ export async function namedByPasskey(env, dir, own = null, asked = env.random(32
 }
 
 /**
- * End the page at `section`, which is one of its own: what there was to sign for
- * the app is signed, or its time is over. `link` leads back to the app, by a
- * button, over which no browser shows where it leads. The page's address, `own`,
- * holds the request no more: loaded again, or found in the browser's history, it
- * asks nobody anything.
+ * Run `ends` once, as soon as the time `expiresAt` of what the app asked is
+ * over: also while somebody only looks at the page, or comes back to it after
+ * the computer slept. Answers whether it is over, which it stays.
  */
-export function endsAt(doc, env, own, section, link) {
-  env.readdress(own)
+export function untilOver(doc, env, expiresAt, ends) {
+  let over = false
+  const isOver = () => {
+    if (!over && env.now() >= expiresAt) {
+      over = true
+      ends()
+    }
+    return over
+  }
+  const waits = () => isOver() || env.after(expiresAt - env.now(), waits)
+  doc.addEventListener("visibilitychange", isOver)
+  waits()
+  return isOver
+}
+
+/**
+ * The end of a page that signs what the app asked. It shows `signed` once
+ * `hands` was given the link that hands the app what was signed, which the app
+ * takes until `expiresAt`. From then on a prompt that is still open gives
+ * nothing any more, and the page shows `over` where it handed nothing over, and
+ * `handed` where it did: only the app knows whether it took that, so the words
+ * there are true either way. Return leads back to the app, by that link or by
+ * `none`, and is a button, over which no browser shows where it leads. The
+ * page's address, `own`, holds the request no more: loaded again, or found in
+ * the browser's history, it asks nobody anything.
+ */
+export function endsForApp(doc, env, own, {expiresAt, none}) {
   const back = $(doc, "return")
-  back.addEventListener("click", () => env.navigate(link))
-  back.hidden = false
-  say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "")
-  only(doc, section)
-  back.focus()
+  let link
+  const ends = (section, leads) => {
+    link = leads
+    env.readdress(own)
+    say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "")
+    back.hidden = false
+    // An open prompt holds the page's other buttons.
+    back.disabled = false
+    only(doc, section)
+  }
+  const isOver = untilOver(doc, env, expiresAt, () => ends(link === undefined ? "over" : "handed", none))
+  back.addEventListener("click", () => {
+    isOver()
+    env.navigate(link)
+  })
+  return {
+    isOver,
+    hands(signed) {
+      if (isOver()) return
+      ends("signed", signed)
+      env.navigate(signed)
+    }
+  }
 }
 
 /** The raw credential id of the session's passkey. */
@@ -151,6 +192,9 @@ export async function newPasskey(env, identifier, name, exclude = []) {
   return passkeyAdded(await env.passkeys.create({userId: userId(identifier), name, challenge: env.random(32), exclude}))
 }
 
+/** The passkeys that `state` lists, by their raw credential ids: none that an authenticator is to replace with a new one. */
+export const listedPasskeys = ({keys}) => keys.filter(({kind}) => kind === "passkey").map(({credential_id}) => unb64(credential_id, 1, 1023))
+
 /**
  * Append `entry` and answer the log read after it. A `retry` of an entry
  * whose response or read was lost reads first: when the log already holds
@@ -187,16 +231,20 @@ export function removing(env, place, session, kid) {
   return async () => {
     const retry = kept !== null
     if (!retry) {
-      const read = await place.directory.read(session.identifier)
-      const lists = (own) => read.state.keys.some((key) => key.kid === own)
-      if (!lists(session.passkey.kid)) refuse("unknown_passkey")
-      if (!lists(kid)) return read
+      const read = await stillListed(place, session)
+      if (!read.state.keys.some((key) => key.kid === kid)) return read
       kept = await signedByPasskey(env, session, next(read.state, "remove_key", {kid}, {at: env.now(), signer: session.passkey.kid}))
     }
     const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
     kept = null
     return read
   }
+}
+
+/** The log of the session's account as it is now, which must still list the passkey in use: throws `unknown_passkey`. */
+export async function stillListed(place, {identifier, passkey}) {
+  const read = await place.directory.read(identifier)
+  return read.state.keys.some(({kid}) => kid === passkey.kid) ? read : refuse("unknown_passkey")
 }
 
 /** A key's short code, by which people tell two keys apart: the first 16 hex digits of its kid, in groups of four. */

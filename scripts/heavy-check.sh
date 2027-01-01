@@ -192,20 +192,23 @@ redacted() {
   printf '%s' "$out" | sed -E 's#([A-Za-z][A-Za-z0-9+.-]*://)[^/[:space:]]*@#\1[redacted]@#g'
 }
 
-# The process state of pid $1: empty when there is no such process.
+# The process state of pid $1: empty when there is no such process. Linux
+# says that of its first thread: where that one has ended and others have
+# not, the state is Zl, as ps has it, and the process has not exited.
 state_of() {
   local s
   if [ -r "/proc/$1/stat" ]; then
     read -r s 2>/dev/null <"/proc/$1/stat" || return 0
-    s=${s##*) }
-    printf '%s' "${s%% *}"
+    set -- ${s##*) }
+    [ "$1" != Z ] || [ "${18:-1}" -le 1 ] || set -- Zl
+    printf '%s' "$1"
   else
     s=$(ps -o stat= -p "$1" 2>/dev/null) || return 0
     printf '%s' "${s// /}"
   fi
 }
 alive() {
-  case "$(state_of "$1")" in ''|Z*|X*|x*) return 1 ;; esac
+  case "$(state_of "$1")" in Zl) ;; ''|Z*|X*|x*) return 1 ;; esac
 }
 # Whether pid $1 is stopped: state T (or t, traced).
 stopped() {

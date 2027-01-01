@@ -8,6 +8,7 @@ use std::env;
 use std::process::Command;
 use std::sync::Arc;
 
+use prism_host::app::NAME;
 use prism_host::keys::{HolderError, PresenceKind};
 use prism_host::lock::DeviceState;
 use prism_host::outside::SystemClock;
@@ -30,7 +31,7 @@ pub fn proof() {
 }
 
 pub fn holds() {
-    let folder = env::temp_dir().join("run.cyfr.app");
+    let folder = env::temp_dir().join(NAME);
     let platform = prism_platform::open(&folder, Arc::new(SystemClock::start()));
     let refused = platform.watch.watch(Box::new(|_| ())).unwrap_err();
     assert!(refused.0.contains("login manager"), "{refused}");

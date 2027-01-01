@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 
 import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
 import { GITHUB } from "../slice-proof/stack.mjs";
+import { APP } from "./app.mjs";
 import { machine } from "./machine.mjs";
 import { SAYS } from "./pages.mjs";
 import { HAND_MS, byHand, noted, until } from "./waits.mjs";
@@ -176,6 +177,8 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         pressed = [of, role, called];
         return hand("presses", ...pressed);
       },
+      /** Has it pressed by no hand, as a screen reader has it. */
+      acts: (role, called) => hand("acts", "prism", role, called),
       types: (role, called, words) => hand("types", "prism", role, called, words),
       /** Answers the card that stands with `label`, once its end has been read. */
       async answers(label) {
@@ -230,7 +233,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       /** What came of it goes back to the system's browser, which hands it to the app. */
       async comesBack(page) {
         // The page writes down nowhere what was signed, and has its browser go to the app with it.
-        relay.answers(await until("the way back to the app", async () => page.went.find((address) => address.startsWith("run.cyfr.app:"))));
+        relay.answers(await until("the way back to the app", async () => page.went.find((address) => address.startsWith(`${APP}:`))));
         relay.begins();
         await system.handsOver?.(desk);
       },
