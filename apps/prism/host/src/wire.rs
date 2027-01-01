@@ -7,7 +7,7 @@
 use prima::json::{self, Members, Unreadable, Value};
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
-use zeroize::Zeroize as _;
+use zeroize::{Zeroize as _, Zeroizing};
 
 /// A document that is none of its seam's: the member at fault, and never
 /// what it holds.
@@ -142,18 +142,19 @@ impl std::fmt::Debug for Text {
     }
 }
 
-/// JSON the host passes on and does not judge, in the text it came in.
+/// JSON the host passes on and does not judge, in the text it came in. It may
+/// hold what is shown once: each copy is overwritten as it is let go of.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Raw(String);
+pub struct Raw(Zeroizing<String>);
 
 impl Raw {
     pub fn parse(text: &str) -> Result<Self, Unreadable> {
         json::read(text.as_bytes())?;
-        Ok(Self(text.to_owned()))
+        Ok(Self(text.to_owned().into()))
     }
 
     pub fn of(value: &Value) -> Self {
-        Self(json::write(value))
+        Self(json::write(value).into())
     }
 
     pub fn as_str(&self) -> &str {
@@ -174,7 +175,7 @@ impl std::fmt::Debug for Raw {
 
 impl Serialize for Raw {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        RawValue::from_string(self.0.clone())
+        serde_json::from_str::<&RawValue>(&self.0)
             .map_err(serde::ser::Error::custom)?
             .serialize(serializer)
     }
@@ -184,4 +185,18 @@ impl Serialize for Raw {
 /// writes itself always has one.
 pub(crate) fn written(value: &impl Serialize) -> String {
     serde_json::to_string(value).expect("what the host writes is JSON")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_carried_on_is_overwritten_as_it_goes() {
+        fn is_overwritten<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        let raw = Raw::parse(r#"{"token": "t0ken"}"#).unwrap();
+        is_overwritten(&raw.0);
+        is_overwritten(&Raw::of(&raw.value()).0);
+        assert_eq!(written(&raw), raw.as_str());
+    }
 }

@@ -6,6 +6,7 @@
 // the answers it offers and no others. Which card is asked, and what becomes
 // of an answer, is for whoever shows it.
 
+import { quoted } from "../../shared/src/names.ts";
 import { el, trapFocus } from "./dom.ts";
 import { kinds } from "./gen/cards.ts";
 import type { Guard } from "./guard.ts";
@@ -22,6 +23,12 @@ export interface Fact {
   untrusted: boolean;
 }
 
+/** Where a card was answered: on a device or in a chat by its name, or in a browser by the address it was at. */
+export interface AnsweredOn {
+  kind: "device" | "browser" | "chat";
+  name: string;
+}
+
 /** One item of `system.cards`. A restore's checklist lists what was suspended as its facts. */
 export interface Card {
   card: string;
@@ -36,8 +43,11 @@ export interface Card {
   deadline?: number;
   /** When it was asked, of one that was left for its person: they were not there. */
   asked_at?: number;
-  /** What it was answered with, once it was. */
+  /** What it was answered with, once it was, and where. */
   verdict?: Verdict;
+  answered_on?: AnsweredOn;
+  /** What is so still, of a change that nobody signed for. */
+  undone?: string;
   /** What the account's pages sign, with `sign` among the verdicts. */
   signing?: string;
   /** Which of the lines a line is: one of `secret` asks to disclose one. */
@@ -72,13 +82,24 @@ const OVER = "Its time is over. Waiting for this CYFR to say what came of it.";
 /** What a card longer than its window says until its person has had its end before them. */
 const MORE = "More below. Read to the end first.";
 
+/** What is said of a card that is over, which its person was looking at and did not answer here: what became of it and where, and what is so still. */
+export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card, "state" | "verdict" | "answered_on" | "undone">): [title: string, sentence: string] {
+  if (state === "expired") return ["Too late to answer", undone ?? "Nothing was allowed."];
+  if (state === "withdrawn") return ["No longer asked", undone ?? ""];
+  const where = on === undefined ? "somewhere else" : on.kind === "device" ? `on ${quoted(on.name)}` : on.kind === "browser" ? `in a browser at ${on.name}` : `in ${on.name}`;
+  if (verdict === "cancel" || verdict === "deny") return [`${verdict === "deny" ? "Denied" : "Called off"} ${where}`, undone ?? "It was not done."];
+  return [`${verdict === "sign" ? "Signed" : "Answered"} ${where}`, "Nothing more to do here."];
+}
+/** What is said once before a card is cancelled that goes with what its person filled in to a form. */
+const GOES = "Press Cancel again to throw away what you filled in.";
+
 /** What is said of a card that is asked in the place of one that was signed. */
-const CHANGED = "Nothing was done: something changed since you signed, or too long passed. This shows how it stands now.";
+const CHANGED = "Nothing was done: this request changed since you signed, or timed out. Here is how it stands now.";
 
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, asked_at } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, asked_at, answered_on: on, undone } = value;
   const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
@@ -88,7 +109,8 @@ export function readCard(value: unknown): Card | undefined {
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
     said(title) &&
     (asked_at === undefined || (Number.isSafeInteger(asked_at) && (asked_at as number) >= 0)) &&
-    [sentence, line, payload].every((text) => text === undefined || typeof text === "string") &&
+    [sentence, line, payload, undone].every((text) => text === undefined || typeof text === "string") &&
+    (on === undefined || (isObject(on) && ["device", "browser", "chat"].includes(on.kind as string) && said(on.name))) &&
     (deadline === undefined || Number.isSafeInteger(deadline)) &&
     Array.isArray(offered) &&
     offered.every((verdict) => may.includes(verdict)) &&
@@ -133,6 +155,10 @@ export class CardDialog {
   /** How often the card was shown this moment: what scrolls it now is its browser, on the way to what has the focus. */
   #settling = 0;
   #busy = false;
+  /** What its person filled in to a form goes with the card. */
+  #filled = false;
+  /** They were told so by the last press, which was the one that says no. */
+  #told = false;
   /** Whether the end of the card has been before its person. Until it has, nothing that approves is taken: the answers stay in sight while the card scrolls, and what is agreed to is read first. */
   #read = true;
   /** Says that there is more to read, in the row of the answers. */
@@ -159,10 +185,12 @@ export class CardDialog {
     return this.#card;
   }
 
-  /** Asks `card`, from its beginning. `again` says that it is asked in the place of one its person signed, and `aside` that it may be set aside. */
-  show(card: Card, { again, aside }: { again: boolean; aside: boolean }): void {
+  /** Asks `card`, from its beginning. `again` says that it is asked in the place of one its person signed, `aside` that it may be set aside, and `filled` that what they filled in to a form goes with it. */
+  show(card: Card, { again, aside, filled }: { again: boolean; aside: boolean; filled: boolean }): void {
     this.#card = card;
     this.#busy = false;
+    this.#filled = filled;
+    this.#told = false;
     this.#read = false;
     this.dialog.removeAttribute("data-long");
     this.passes();
@@ -185,9 +213,8 @@ export class CardDialog {
       el("dl", {}, ...facts),
       // What would be sent is read in the card's own length, down to its end, and a line too wide for the card is broken.
       ...(card.payload ? [el("pre", { class: "untrusted" }, card.payload)] : []),
-      this.#status,
       ...(runsOut(card) === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
-      el("div", { class: "answers" }, ...buttons, ...later, this.#more),
+      el("div", { class: "answers" }, this.#status, ...buttons, ...later, this.#more),
       this.notice,
     ];
     // A card longer than its window is read from its beginning.
@@ -238,8 +265,9 @@ export class CardDialog {
     this.dialog.replaceChildren(...this.#made);
     this.#asker.shown();
     this.#asker.guard.arm();
-    // A card with no safe answer has none of its approving ones under the focus: the dialog has it.
-    ([...this.dialog.querySelectorAll("button")].find((made) => made.getAttribute("class") === "safe") ?? this.dialog).focus({ preventScroll: true });
+    // A card with no safe answer has none of its approving ones under the focus: the dialog has it. So it has while what is typed is meant for the system's own window: the safe one would throw away what was asked for.
+    const safest = this.#asker.guard.lent ? undefined : [...this.dialog.querySelectorAll("button")].find((made) => made.getAttribute("class") === "safe");
+    (safest ?? this.dialog).focus({ preventScroll: true });
     const put = () => void (this.dialog.scrollTop = this.#at);
     this.#at = at;
     this.#settling++;
@@ -276,6 +304,12 @@ export class CardDialog {
       // The press is answered by why it did not count, said anew for whoever hears the page.
       this.#more.textContent = "";
       return void setTimeout(() => this.#reads());
+    }
+    const isTold = this.#told;
+    this.#told = verdict === "cancel";
+    if (verdict === "cancel" && this.#filled && !isTold) {
+      this.#status.textContent = GOES;
+      return this.#asker.guard.arm();
     }
     this.#busy = true;
     this.#asker.answered(card, verdict);

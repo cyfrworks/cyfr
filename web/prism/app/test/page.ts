@@ -183,11 +183,25 @@ export class Page {
     this.children = [];
     this.append(...children);
   }
-  replaceWith(other: Page): void {
+  get firstElementChild(): Page | null {
+    return this.children.find((child): child is Page => typeof child !== "string") ?? null;
+  }
+  get nextElementSibling(): Page | null {
+    const among = this.parentElement?.children.filter((child): child is Page => typeof child !== "string") ?? [];
+    return among[among.indexOf(this) + 1] ?? null;
+  }
+  insertBefore(child: Page, next: Page | null): Page {
+    child.remove();
+    this.children = next === null ? [...this.children, child] : this.children.flatMap((one) => (one === next ? [child, one] : [one]));
+    child.parentElement = this;
+    child.#isOut = false;
+    return child;
+  }
+  replaceWith(...others: Page[]): void {
     const { parentElement } = this;
     if (!parentElement) return;
-    parentElement.children = parentElement.children.map((child) => (child === this ? other : child));
-    other.parentElement = parentElement;
+    parentElement.children = parentElement.children.flatMap((child) => (child === this ? others : [child]));
+    for (const other of others) other.parentElement = parentElement;
     this.#leaves();
   }
   remove(): void {
@@ -283,15 +297,37 @@ export class Page {
   }
 }
 
+/** What waits for the screen to be drawn next. */
+let frames: ((at: number) => void)[] = [];
+/** The screen is drawn: what waited for it runs. It is drawn by itself a moment after something waits. */
+export function painted(): void {
+  const due = frames;
+  frames = [];
+  for (const run of due) run(performance.now());
+}
+
 /** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */
 export function page(): Page {
   const [body, defaultView, itself] = [new Page("body"), new Page("window"), new Page("document")];
   Object.assign(globalThis, {
     innerWidth: 1280,
     innerHeight: 800,
-    requestAnimationFrame: (run: (at: number) => void) => void setImmediate(() => run(performance.now())),
+    requestAnimationFrame: (run: (at: number) => void) => {
+      if (frames.push(run) === 1) setImmediate(painted);
+    },
     ResizeObserver: class {
-      observe(): void {}
+      // What has another size says none: nothing here is laid out.
+      readonly #hears = () => this.told([]);
+      readonly told: (changed: never[]) => void;
+      constructor(told: (changed: never[]) => void) {
+        this.told = told;
+      }
+      observe(on: Page): void {
+        on.addEventListener("resized", this.#hears);
+      }
+      unobserve(on: Page): void {
+        on.removeEventListener("resized", this.#hears);
+      }
       disconnect(): void {}
     },
     addEventListener: defaultView.addEventListener.bind(defaultView),

@@ -75,6 +75,7 @@ impl Acting for Allow {
             person: held.person,
             athanor: athanor_of(held.person),
             via: Some(id),
+            through: None,
             standing: REV,
         };
         Ok((found, held.kind))

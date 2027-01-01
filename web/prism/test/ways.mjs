@@ -11,8 +11,7 @@
 //   node build.mjs && node test/ways.mjs [folder for pictures]
 
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,8 +97,7 @@ await proof(async (keep) => {
   step("Security opens the host's own page");
 
   // ── a file is attached, and its person types on ───────────
-  const folder = keep({ close: () => rm(folder.at, { recursive: true, force: true }), at: await mkdtemp(join(tmpdir(), "prism-ways-")) });
-  const file = join(folder.at, "expenses december.txt");
+  const file = join(page.folder, "expenses december.txt");
   await writeFile(file, "rent 900\n");
   /** The message box: what is in it, where its caret is, and whether what is typed goes to it. */
   const box = () => page.call(APP, () => {
@@ -220,9 +218,9 @@ await proof(async (keep) => {
   // ── nothing was said yet, and its Aqua has no key ─────────
   const LENT = "It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   const FIRST = {
-    runs: ["This CYFR is yours to run", "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."],
-    guest: ["Welcome", "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own."],
-    lent: ["Welcome", `${LENT} Then write below.`],
+    runs: ["Welcome, @me.", "Add a model key so your Aqua can reply, or choose another model under Your Aqua.", "Add a key"],
+    guest: ["Welcome", "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.", "Add a credential"],
+    lent: ["Welcome", `${LENT} Then write below.`, "Add a credential"],
   };
   const UNANSWERED = {
     runs: ["Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again.", "Add a credential"],
@@ -242,10 +240,10 @@ await proof(async (keep) => {
     const first = () => {
       const told = document.querySelector(".message-empty .first");
       const seen = (made) => made.checkVisibility();
-      return told?.checkVisibility() ? [told.querySelector("strong").textContent, [...told.querySelectorAll("p")].filter(seen).map((made) => made.textContent)[1], [...told.querySelectorAll("button")].filter(seen).map((made) => made.textContent).slice(0, 2)] : undefined;
+      return told?.checkVisibility() ? [told.querySelector("strong, h2").textContent, [...told.querySelectorAll("p")].filter(seen).map((made) => made.textContent)[1], [...told.querySelectorAll("button")].filter(seen).map((made) => made.textContent).slice(0, 2)] : undefined;
     };
     await at.waitFor(APP, "what stands first", (says) => document.querySelector(".message-empty .first")?.textContent.includes(says), FIRST[who][1]);
-    assert.deepEqual(await at.call(APP, first), [...FIRST[who], ["Add a credential", "Open Your Aqua"]], who);
+    assert.deepEqual(await at.call(APP, first), [...FIRST[who].slice(0, 2), [FIRST[who][2], "Open Your Aqua"]], who);
     await shoot(`first-${who}`, at);
     await at.call(APP, say, "Hello, where do I find Mira?");
     const turn = () => {

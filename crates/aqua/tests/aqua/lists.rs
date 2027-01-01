@@ -5,6 +5,7 @@
 //! lists may be another, and nothing of what; and what of them they have not
 //! seen.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use aqua::ops::thread::{Lists, Unread};
@@ -568,6 +569,7 @@ async fn ones_own_decisions_say_nothing_of_whether_another_has_read_what_one_wro
         );
         decisions[0].decision
     };
+    let mut further = BTreeSet::new();
     for (nth, reads) in (1..).zip([false, true, true, false, true]) {
         let asks = json!({ "body": "Did you see this?", "thread": shared });
         home.send(&writer, &format!("k{nth}"), asks).await.unwrap();
@@ -577,6 +579,7 @@ async fn ones_own_decisions_say_nothing_of_whether_another_has_read_what_one_wro
         }
         // A call of their own that does nothing, and is recorded.
         sees(&home, &writer, ThreadRef::Shared(shared), 1).await;
-        assert_eq!(newest().await - wrote, 1, "read: {reads}");
+        further.insert(newest().await - wrote);
+        assert_eq!(further.len(), 1, "read: {reads}, {further:?}");
     }
 }

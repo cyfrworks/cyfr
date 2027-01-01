@@ -106,7 +106,7 @@ pub use gate::{
     Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
 };
 pub use grants::{Addresses, CameBack};
-pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};
+pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Tracked};
 pub use outward::{OutwardHttp, Unattached, Unheard};
 pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken,

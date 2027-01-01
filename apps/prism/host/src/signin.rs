@@ -22,6 +22,7 @@
 use std::sync::Arc;
 
 use prima::device::wire::is_name;
+use prima::device::{code, shown_code};
 use prima::digest::Digest;
 use prima::identity::grammar::Address;
 use prima::identity::sign_in::fragment;
@@ -229,6 +230,8 @@ pub enum Failure {
     /// The device does not say when it is locked, so its key would sign
     /// nothing.
     LockUnwatched,
+    /// The system opened no browser for the account pages.
+    NoBrowser,
 }
 
 impl From<HolderError> for Failure {
@@ -309,20 +312,6 @@ pub struct SignIn {
     phase: Phase,
     /// Whether the device's key does not open.
     is_shut: bool,
-}
-
-/// The first 16 digits of a key's name, by which people compare it.
-pub fn code_of(kid: &Digest) -> String {
-    kid.hex()[..16].to_owned()
-}
-
-/// A code as it is shown: in groups of four.
-fn grouped(code: &str) -> String {
-    let groups: Vec<&str> = (0..code.len())
-        .step_by(4)
-        .map(|at| &code[at..at + 4])
-        .collect();
-    groups.join(" ")
 }
 
 /// What a computer that its system says is called `written` calls itself: on
@@ -504,7 +493,7 @@ impl SignIn {
             kid: key.kid(),
             account,
         };
-        let code = code_of(&pending.kid);
+        let (code, shown) = (code(&pending.kid), shown_code(&pending.kid));
         let mut request = Members::from([
             ("v".to_owned(), VERSION.into()),
             ("attempt".to_owned(), attempt.id.encoded().as_str().into()),
@@ -538,7 +527,7 @@ impl SignIn {
             Act::Keep(pending),
             Act::Show(Step::Waiting {
                 name: name.to_owned(),
-                code: grouped(&code),
+                code: shown,
             }),
             Act::Open(Text(url)),
         ]);
@@ -638,6 +627,18 @@ impl SignIn {
     fn destroys(&self) -> Vec<Act> {
         let _ = self.holder.destroy_pending();
         vec![Act::Forget]
+    }
+
+    /// The system says that it opened no browser: an attempt that waits for
+    /// one is over, and its person is told why.
+    pub fn unopened(&mut self, now: Wall) -> Vec<Act> {
+        match self.phase {
+            Phase::Waiting(_) => self.ends(Step::Failed(Failure::NoBrowser), now),
+            Phase::Idle
+            | Phase::Checking { .. }
+            | Phase::Reading { .. }
+            | Phase::Confirming { .. } => Vec::new(),
+        }
     }
 
     /// The person cancels.

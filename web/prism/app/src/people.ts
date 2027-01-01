@@ -13,6 +13,7 @@ import { el } from "./dom.ts";
 import type { AthanorGetAnswer } from "./gen/athanor.ts";
 import type { Author } from "./gen/thread.ts";
 import type { Kernel } from "./kernel.ts";
+import { SOUL } from "./settings/aqua.ts";
 import { type Choice, among, called } from "../../shared/src/names.ts";
 
 export type Me = AthanorGetAnswer["athanor"];
@@ -210,5 +211,11 @@ export class People {
     if (!author || "person" in author) return author ? this.name(author.person) : "You";
     if ("home" in author) return "Your CYFR";
     return author.aqua === this.me?.person ? (member ?? "Your Aqua") : `${this.name(author.aqua)}’s Aqua`;
+  }
+
+  /** Whose face stands beside what `by` says who said: the name of the one of this person's crew, or Aqua's, whosever it is. No person has one, nor has the CYFR. */
+  faced(author: Author | undefined, member?: string): string | undefined {
+    if (!author || !("aqua" in author)) return undefined;
+    return author.aqua === this.me?.person ? (member ?? SOUL) : SOUL;
   }
 }

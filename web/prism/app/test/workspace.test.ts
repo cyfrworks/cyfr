@@ -5,11 +5,12 @@
 // what it shows as its home changes.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { checkedCall } from "../../test/checked-calls.ts";
 import { type TestContext, test } from "node:test";
 import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
-import { type Home, portTransport } from "../src/bridge.ts";
+import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { threadView } from "../src/thread-view.ts";
@@ -19,7 +20,7 @@ import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, given, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { type Page, comesToFront, happens, page, settle } from "./page.ts";
+import { type Page, comesToFront, happens, page, settle, painted } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -29,7 +30,7 @@ const day = Math.floor(Date.now() / 86_400_000);
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
 async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json, first: Json = {}, stands: Home["state"] = "live") {
   const body = page();
-  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
+  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
   const posted: Json[] = [];
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
   let epoch = 1;
@@ -45,7 +46,11 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     },
   };
   const tells = (data: Json) => port.onmessage?.({ data } as MessageEvent);
-  const says = (msg: Json) => tells({ epoch, msg });
+  /** The screen is drawn with what the home says. */
+  const says = (msg: Json) => {
+    tells({ epoch, msg });
+    painted();
+  };
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
     tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
@@ -251,6 +256,21 @@ test("a token that was made and whose answer was lost with the connection is on 
   assert.ok(on.body.textContent.includes("my script"));
 });
 
+test("what is put in Files from a thread is put there once, however often that page is read anew", async () => {
+  const large = { name: "large.jpg", media: "image/jpeg", size: 344_065, bytes: new ArrayBuffer(344_065) };
+  const on = await opened(1200, { "file.list": { files: { files: [] } }, "file.write": { written: { revision: 1 } }, pick: { picked: [large] } });
+  await on.press("Attach files");
+  await on.press("Put it in Files");
+  await on.turns();
+  const written = () => on.posted.filter(({ op }) => op === "file.write").length;
+  assert.deepEqual([on.heading(), written()], ["Files", 2], "in two pieces");
+  on.home("lost");
+  await on.turns();
+  on.home("live");
+  await on.turns();
+  assert.deepEqual([on.heading(), written()], ["Files", 2]);
+});
+
 test("a page that is read anew keeps its person where they had scrolled to, and where the keyboard is it is not made anew", async () => {
   const on = await opened(1200, {}, undefined, undefined, { page: "settings.credentials" });
   const main = on.body.classed("page")[0] as Page;
@@ -270,14 +290,28 @@ test("a page that is read anew keeps its person where they had scrolled to, and 
   assert.equal(main.children[0], second);
 });
 
-test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
+test("the first of a list is there as soon as it was signed for, though the button that it was begun by has the keyboard, which is on the page then", async () => {
   let entries: Json[] = [];
   const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
-  assert.ok(on.body.textContent.includes("You stored none."));
+  const button = on.body.classed("nothing-yet")[0]?.button("Add a credential") as Page;
+  button.focus();
+  button.click();
+  await on.turns();
   entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
   on.home("live", { signed: true });
   await on.turns();
-  assert.deepEqual([on.heading(), on.body.textContent.includes("You stored none."), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
+  assert.deepEqual([on.body.classed("nothing-yet").length, on.body.textContent.includes("cyfr.run key")], [0, true]);
+  assert.equal((document.activeElement as unknown as Page) === on.body.classed("page")[0], true, "the keyboard is on the page");
+});
+
+test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
+  let entries: Json[] = [];
+  const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
+  assert.ok(on.body.textContent.includes("No credentials yet"));
+  entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.deepEqual([on.heading(), on.body.textContent.includes("No credentials yet"), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
   // Where something is typed the page stays, and what it lists is read anew where it stands.
   const types = async (label: string, field: number) => {
     await on.press(label);
@@ -433,7 +467,7 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
   // That the lists changed is heard of first. The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["tiles.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["thread.events", { thread: THREAD }], ["tiles.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
@@ -493,7 +527,7 @@ test("each page is a press away, and what one read is read no more once another 
   assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["thread.changes", undefined], ["thread.events", shown], ["tiles.changes", shown]]);
 });
 
-test("whoever has said nothing here yet is told whose CYFR it is, what today's thread is, and the first thing to do, whatever else is there", async () => {
+test("whoever has said nothing here yet is welcomed, and told what their Aqua lacks and the first thing to do, whatever else is there", async () => {
   const none = { threads: { threads: [] } };
   const me = (administrator: boolean) => ({ athanor: { ...reads("athanor.get", {})?.athanor, administrator } });
   const github = { entry: fixtureId("ent", 1), name: "GitHub", kind: "api_key", state: "live", hosts: ["api.github.com"], default: true, disclosable: false };
@@ -510,17 +544,16 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       const lent = offered !== undefined && offered.length > 0;
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;
-      assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", [
-        "Today is your thread with your Aqua, a new one each day.",
+      assert.deepEqual([blank().hidden, told.tagged("strong", "h2")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "Welcome, @me." : "Welcome", [
+        runs ? "A secure alchemy lab for your circle — human and agent" : "Today is your thread with your Aqua, a new one each day.",
         // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
         lent
           ? `${LENT} Then write below.`
           : runs
-            ? "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."
+            ? "Add a model key so your Aqua can reply, or choose another model under Your Aqua."
             : "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.",
-        ...(runs ? ["You let people in, and set what each may take up."] : []),
       ]]);
-      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
+      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), [runs ? "Add a key" : "Add a credential", "Open Your Aqua"]);
       // Once something was said none of it is there: whether a key fits is said by what comes of that.
       composer(at).type("hello");
       await at.press("Send");
@@ -544,7 +577,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
   const model = (hosts: string[]) => ({ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts, default: true, disclosable: false });
   const manifest = { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } };
   const release = { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } };
-  const NEEDS = /needs a key for that/;
+  const NEEDS = /^Add a model key/;
   const READY = "It is set up, with a key for its model. Write below.";
   for (const [entries, offered, changes, brain, says] of [
     [[model(["api.openai.com"])], [], undefined, undefined, READY],
@@ -570,7 +603,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     const told = at.body.classed("first")[0] as Page;
     const said = told.tagged("p")[1]?.textContent ?? "";
     assert.ok(typeof says === "string" ? said === says : says.test(said), said);
-    assert.equal(told.button("Add a credential").hidden, says !== NEEDS);
+    assert.equal(told.button("Add a key").hidden, says !== NEEDS);
   }
 });
 
@@ -748,6 +781,32 @@ test("the composer restores the host draft, writes edits and clears a sent draft
   assert.equal(composer.value, "a longer draft");
   await press("Send");
   assert.deepEqual([composer.value, drafts().at(-1), asked("message.send")], ["", "", [{ thread: THREAD, body: "a longer draft" }]]);
+});
+
+test("on a computer that is let in no more nothing its person wrote or read is shown or kept, and let in again they are where they were", async () => {
+  const at = await opened(1200, { "message.send": refusal("slow_down", "Not now.") }, held([THREAD, "kept by the host"]));
+  const [main, strip, list] = [at.body.classed("page")[0] as Page, at.body.classed("strip")[0] as Page, at.body.classed("threads")[0] as Page];
+  const composer = () => at.body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  const drafts = () => at.posted.filter(({ t }) => t === "draft").map(({ draft }) => draft);
+  // One that did not go is in the box again, and is written on.
+  await at.press("Send");
+  await at.turns();
+  assert.equal(composer().value, "kept by the host");
+  composer().value = "kept by the host, and half a line";
+  composer().dispatch("input");
+  assert.equal(drafts().at(-1), held([THREAD, "kept by the host, and half a line"]));
+  at.home("signed_out");
+  await at.turns();
+  assert.deepEqual([main.children, drafts().at(-1), list.inert, (globalThis.document.body as unknown as Page).hasAttribute("data-out")], [[], "", true, true]);
+  assert.doesNotMatch(at.body.textContent.replace(strip.textContent, ""), /kept by the host|half a line|Today/);
+  // What a host hands over of before is not taken up there, and is let go of at the host too.
+  at.home("signed_out", { draft: held([THREAD, "of before"]) });
+  assert.deepEqual([main.children, drafts().at(-1)], [[], ""]);
+  // Let in again, they are on the page they were on, which is as new.
+  at.home("live", { epoch: 2 });
+  await at.turns();
+  assert.deepEqual([at.heading(), composer().value, list.inert, (globalThis.document.body as unknown as Page).hasAttribute("data-out")], ["Today", "", false, false]);
+  assert.doesNotMatch(at.body.textContent, /kept by the host|half a line|of before/);
 });
 
 test("an acknowledgement clears the sent draft after the composer was closed", async () => {
@@ -1525,12 +1584,19 @@ test("a thread that was read is shown as it was by a page that opens it out of r
   at.home("live");
   await at.turns();
   message(THREAD, "for whoever is let in");
-  for (const [state, shown] of [["locked", 1], ["signed_out", 0], ["lost", 0]] as const) {
-    await open("Move the blog");
-    at.home(state);
-    await open("Today");
-    assert.deepEqual(shows("for whoever is let in"), [shown], state);
-  }
+  await open("Move the blog");
+  at.home("locked");
+  await open("Today");
+  assert.deepEqual(shows("for whoever is let in"), [1]);
+  // Let in no more, there is no page at all, and none is opened. Out of reach after that, what was read before is not shown either.
+  at.home("signed_out");
+  assert.deepEqual([at.body.classed("said"), (at.body.classed("page")[0] as Page).children], [[], []]);
+  at.home("live", { epoch: 3 });
+  await at.turns();
+  await open("Move the blog");
+  at.home("lost");
+  await open("Today");
+  assert.deepEqual(shows("for whoever is let in"), [0]);
 });
 
 test("a shared thread says how it goes with what was asked there of one's Aqua alone, and is the way to where that is answered, until its person goes there or sends another thing", async (t) => {
@@ -2025,8 +2091,21 @@ test("one of the crew to begin a thread with is chosen of those there are, witho
   assert.deepEqual(await opens(), ["Choose one", "scout"]);
   await press("New thread", folded);
   assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
+  const [facing] = folded.classed("facing") as [Page];
+  assert.equal(facing.hidden, true);
   whom.value = "scout";
   whom.dispatch("change");
+  assert.deepEqual([facing.hidden, facing.classed("face").length], [false, 1]);
+  // While the list is read anew nobody is chosen of it: their face is there again once they are.
+  const read = crew;
+  let whole = () => {};
+  crew = (args) => new Promise((answers) => (whole = () => answers(read(args))));
+  await opens();
+  assert.equal(facing.hidden, true);
+  crew = read;
+  whole();
+  await turns();
+  assert.deepEqual([facing.hidden, whom.value], [false, "scout"]);
   await press("New thread", folded);
   assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Give it a title first."]);
   (folded.tagged("input")[0] as Page).value = "Finds";
@@ -3143,4 +3222,12 @@ test("an unread thread makes no claim about history, and a newly created thread 
   await turns();
   assert.equal(empty()?.hidden, true);
   assert.match(body.classed("said")[0]?.textContent ?? "", /Hello/);
+});
+
+test("a browser is offered for every home but one that only its private link leads to", () => {
+  const { names } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/link.json", import.meta.url), "utf8")) as { names: { address: string }[] };
+  assert.ok(names.length > 0);
+  for (const { address } of names) assert.equal(isBrowsed(address), false, address);
+  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-xeypbemm44chehc5.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
+  assert.equal(isBrowsed(""), false, "before the host has said it");
 });

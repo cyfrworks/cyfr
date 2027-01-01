@@ -281,8 +281,18 @@ fn visits<T: Send>(does: impl FnOnce(&Ring) -> Result<T, Shut> + Send) -> Result
 struct Ring(Connection);
 
 impl Ring {
+    /// GNOME's keyring writes down whoever is new to it beside their first
+    /// question, and now and then answers that before it has: with an error, or
+    /// as if there were nothing. So the first is one whose answer says nothing.
     fn visited() -> Result<Self, Shut> {
-        Ok(Self(connected(Builder::session(), ANSWERS_WITHIN)?))
+        let ring = Self(connected(Builder::session(), ANSWERS_WITHIN)?);
+        let greets = ring
+            .at(SERVICE.under, KEEPER)?
+            .call_method("ReadAlias", &("default",));
+        match greets {
+            Ok(_) | Err(zbus::Error::MethodError(..)) => Ok(ring),
+            Err(why) => Err(why.into()),
+        }
     }
 
     fn at<'a>(

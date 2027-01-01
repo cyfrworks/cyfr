@@ -23,6 +23,11 @@ func (p place) home() string   { return filepath.Join(string(p), "home") }
 func (p place) teller() string { return filepath.Join(string(p), "teller") }
 func (p place) run() string    { return filepath.Join(string(p), "run") }
 
+// bundle is what the teller of a home keeps as it came here, sealed to the key in that one's folder, for as
+// long as it has not said that all of it is in its place there. It opens by that key alone, and is beside the
+// folder, whose files are the teller's own: a backup that has the one has the other.
+func (p place) bundle() string { return filepath.Join(string(p), "import.bundle") }
+
 // incoming is where what the teller of a home that this node stands by for keeps
 // comes to, and takes the place of the teller's folder from, once all of it is there.
 func (p place) incoming() string { return filepath.Join(string(p), "incoming") }
@@ -162,6 +167,22 @@ func (f folder) check() error {
 		return fmt.Errorf("%s is of user %d and group %d, and not of %d and %d", f.path, is.Uid, is.Gid, f.uid, f.group)
 	}
 	return nil
+}
+
+// writes has the file be what the text is, whole or not at all, and survive a power cut.
+func writes(path string, text []byte) error {
+	file, err := os.OpenFile(path+".new", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(text)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		return err
+	}
+	return syncFolder(filepath.Dir(path))
 }
 
 func syncFolder(path string) error {

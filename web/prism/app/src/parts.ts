@@ -29,6 +29,8 @@ export interface Ground {
   go(place: Place): void;
   /** What its person filled in for `op` and signed for, where the home then refused it, and why: kept until it is `taken`, by being opened again or let go. */
   handed<Name extends Operation>(op: Name): { args: Args<Name>; why: string; taken(): void } | undefined;
+  /** Opens Security, which is the host's own. As that is done with, the keyboard is back at `way`. */
+  secures(way: HTMLElement): void;
   /** How the screen is held: a desk's, or one in a hand. */
   posture(): Posture;
   /** Whether the host has a bar of its own over this page, with the way to Security, as a browser's has. */
@@ -37,15 +39,16 @@ export interface Ground {
   elsewhere(): (() => void) | undefined;
 }
 
-/** What Security is called to whoever is sent there, with where it is where that is not this page. */
-export const security = ({ bar }: Pick<Ground, "bar">): string => (bar ? "Security in the CYFR bar" : "Security");
+/** What Security is called to whoever is sent there, with where it is. */
+export const security = ({ bar }: Pick<Ground, "bar">): string => (bar ? "Security in the CYFR bar" : "Security in Settings");
 
 /** What an operation does that is not undone: it is asked for twice. */
 const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget|deactivate|empty)$/;
 
 const failure = (error: unknown, otherwise: string): string =>
   error instanceof Refused && error.refusal.class === "confirmation_required"
-    ? "Your CYFR asks you to sign for this. It is done once you do."
+    ? // The host keeps a call for as long as its card waits: one that comes back so was not signed.
+      "This was not signed, so nothing was done."
     : why(error, otherwise);
 
 type Value = unknown;
@@ -116,11 +119,14 @@ export class Choices {
   #reading = 0;
   /** Whether it is of people. One is chosen only from a list that is whole and has them; anything else that a page began with stays what it is. */
   readonly isOfPeople: boolean;
+  /** Whether the one there is, where there is no other, is chosen without its person choosing it. */
+  readonly takesOnly: boolean;
 
   /** `none` is said where there is nothing to choose. */
-  constructor(none: string, { ofPeople = false } = {}) {
+  constructor(none: string, { ofPeople = false, takesOnly = false } = {}) {
     this.none = none;
     this.isOfPeople = ofPeople;
+    this.takesOnly = takesOnly;
   }
 
   /** Has what `reads` comes to be what there is to choose from. It is another list than the one there was, and none is chosen of it yet. */
@@ -326,6 +332,13 @@ export class Page implements View {
     if (sentence !== "") this.#feedback.scrollIntoView?.({ block: "nearest" });
   }
 
+
+  /** Says that the host asks its person to sign for what they filled in, for as long as it does: what came of it is said there. */
+  signs(): void {
+    const sentence = "Your CYFR asks you to sign for this. It is done once you do.";
+    const isAsked = this.ground.kernel.asksNow(() => void (this.#feedback.textContent === sentence && this.feedback("")));
+    if (isAsked) this.feedback(sentence);
+  }
 
   /** Acknowledges what its person asked for and is there now, with the way `on` to it, in sight as any other. */
   arrived(sentence: string, on: HTMLElement): void {
@@ -683,11 +696,11 @@ export class Page implements View {
   /**
    * A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before; one that is `anew` is of another list than the pieces before it, and stands in their place.
    * Where two of its things may have one name, `named` says the key and the name of each, and a row is made with what its thing is called among them (`Rows`).
-   * `none` is said where there is nothing of the list there is by then.
+   * `none` is said where there is nothing of the list there is by then: a sentence, or on a page that holds nothing yet what it says of that (`nothingYet`).
    * Whoever turned to a row since it was asked for keeps it until they leave it: only then what was read takes its place, which `shown` is told of.
    * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined; shown?: () => void }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string), named?: (item: Item) => Choice): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined; shown?: () => void }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string | HTMLElement), named?: (item: Item) => Choice): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const there = new Rows<Item>(rows, (item, name) => row(item, () => read(), name), named);
@@ -707,9 +720,13 @@ export class Page implements View {
       /** Has `draw` stand in the place of all the rows. */
       const replaces = (draw: () => void) => {
         waits = true;
-        onceFree(() => mine === reading && isAt(rows, at), () => {
+        // What a page says that holds nothing yet is no row that somebody turned to. Whoever pressed its button is on the page then, where the button is gone.
+        const isBare = () => rows.querySelector(".nothing-yet") !== null;
+        onceFree(() => mine === reading && !isBare() && isAt(rows, at), () => {
           if (mine !== reading) return;
+          const isGoing = isBare() && isAt(rows);
           draw();
+          if (isGoing) focuses(rows.closest<HTMLElement>(".page"), { preventScroll: true });
           waits = false;
           more.disabled = retry.disabled = false;
         });
@@ -730,7 +747,10 @@ export class Page implements View {
         const draw = () => {
           if (isAnew) there.set(page.items);
           else there.add(page.items);
-          if (rows.children.length === 0 && page.says === undefined) rows.append(empty(typeof none === "string" ? none : none()));
+          if (rows.children.length === 0 && page.says === undefined) {
+            const said = typeof none === "string" ? none : none();
+            rows.append(typeof said === "string" ? empty(said) : said);
+          }
           from = page.next;
           failed = undefined;
           asks = page.asks;
@@ -805,7 +825,7 @@ export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret
 /** Has the kernel's own form that `opens` filled in, says where it waits for a signature, and goes on with `then` once it is done. Resolves to how it ended. */
 export async function fills(page: Page, opens: () => ReturnType<Kernel["form"]>, then: () => unknown): Promise<Awaited<ReturnType<Kernel["form"]>>["state"] | undefined> {
   const filled = await page.does(opens);
-  if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
+  if (filled?.state === "signing") page.signs();
   if (filled?.state === "done") await then();
   return filled?.state;
 }
@@ -868,7 +888,7 @@ export class Rows<Item> {
 }
 
 /** A compact label for metadata or a state, in sentence case. */
-export const pill = (label: string, tone?: "good" | "warn" | "bad"): HTMLElement =>
+export const pill = (label: string, tone?: "good" | "warn" | "wait" | "bad"): HTMLElement =>
   el("span", { class: "pill", "data-tone": tone }, label.charAt(0).toUpperCase() + label.slice(1));
 
 /** How a run, or what starts one, stands. */
@@ -947,9 +967,22 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
     value = select.value;
     chose();
   });
+  /** What stands there by no choice of its person's. */
+  let taken = first === "" ? "" : undefined;
+  /** Has the only one there is stand there, for as long as it is that and its person chose nothing. */
+  const takes = () => {
+    if (!choices.takesOnly || choices.state !== "whole" || value !== taken) return;
+    const [only, other] = choices.now;
+    value = taken = only && !other ? only[0] : "";
+  };
+  const begins = () => {
+    value = first;
+    taken = first === "" ? "" : undefined;
+  };
   choices.watch((isAnother) => {
     // What was chosen from another list is chosen no more. What the page itself began with stays until its person chooses.
-    if (isAnother) value = first;
+    if (isAnother) begins();
+    takes();
     show();
   });
   show();
@@ -959,8 +992,9 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
     read: () => (wants() === undefined ? value || undefined : undefined),
     wants: () => (wants() === "gone" ? "Whoever you chose cannot be chosen any more. Choose again." : wants()),
     clear() {
-      value = first;
+      begins();
       find.value = "";
+      takes();
       show();
     },
     /** Nothing is chosen any more, not even what it began with. */
@@ -996,21 +1030,24 @@ export function object(typed: string, label: string): object {
 }
 
 /** A choice of several among `choices`: each is chosen as one is, stands under the list by what it is called, and can be taken off again. */
-export function pickers(label: string, choices: Choices): Omit<Control, "read" | "wants"> & { read(): string[]; wants(): string | undefined } {
+export function pickers(label: string, choices: Choices): Omit<Control, "read" | "wants"> & { read(): string[]; wants(): string | undefined; choose(of: string): void } {
   let chosen: string[] = [];
   const held = el("span", { class: "chosen" });
   const one = picker(label, choices, {
     chose() {
       const of = one.read();
       one.clear();
-      if (of !== undefined && !chosen.includes(of)) chosen.push(of);
-      show();
+      if (of !== undefined) choose(of);
     },
   });
+  const choose = (of: string) => {
+    if (!chosen.includes(of)) chosen.push(of);
+    show();
+  };
   const show = () => {
     held.hidden = chosen.length === 0;
     held.replaceChildren(...chosen.map((of) => {
-      const words = choices.now.find(([value]) => value === of)?.[1] ?? SAYS.gone;
+      const words = choices.now.find(([value]) => value === of)?.[1] ?? (choices.state === "whole" ? SAYS.gone : SAYS[choices.state]);
       return button(`${words} ×`, () => {
         chosen = chosen.filter((other) => other !== of);
         show();
@@ -1025,6 +1062,8 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read" |
   show();
   return {
     element: el("span", { class: "picker" }, one.element, held),
+    /** Chooses `of` for its person, beside what they chose. */
+    choose,
     read: () => [...chosen],
     // Fewer than were chosen are never taken for them without a word.
     wants: () => {

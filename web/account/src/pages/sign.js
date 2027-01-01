@@ -16,21 +16,20 @@
 import {refuse} from "../encoding.js"
 import {answeredBy} from "./common.js"
 import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, cyfrAt, factRow, only, saidOnWays, showWays, tell} from "../view.js"
-
-/** What the person is asked to sign, in words. */
-export const describe = ({purpose, audience}) => (purpose === "sign_in" ? `Sign in to ${cyfrAt(audience)}` : "Confirm a change to your CYFR")
+import {$, attempt, factRow, only, saidOnWays, showWays, tell} from "../view.js"
 
 /**
  * Draw `request` where a person decides on it: what it asks in the element
- * `id`, the facts of the change it signs (`change`, `named`'s answer) in
- * `<id>-facts`, and under them, in `<id>-by`, the CYFR that asks and gets
- * the answer.
+ * `id`, a sign-in or the change it signs (`change`, `named`'s answer), whose
+ * facts are in `<id>-facts`, and under them, in `<id>-by`, the CYFR that asks
+ * and gets the answer. A CYFR is called by its address here and everywhere on
+ * these pages: whoever wrote the request wrote that, and whose it is, or where,
+ * no page can know.
  */
 export function showAsked(doc, id, request, change) {
-  $(doc, id).textContent = change ? change.what : describe(request)
+  $(doc, id).textContent = change ? change.what : `Sign in to ${request.audience}`
   $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)))
-  $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
+  $(doc, `${id}-by`).textContent = `Asked by ${request.audience}, where your answer goes. Close this page if you did not expect that.`
 }
 
 /** Whether the time of `request` has passed at `now`. */
@@ -66,7 +65,7 @@ export async function goBack(request, env, answered) {
  * its account.
  */
 export async function sign(request, env, made = null) {
-  // A record that is not the one the request signs is never signed.
+  // A change that is not said, or is not the one the request signs, is never signed.
   await named(request)
   const challenge = await digest(request)
   const assertion = await answeredBy(env, challenge, made)
@@ -82,7 +81,7 @@ export async function run(doc, env) {
     // refuses the request, once it is found to be the one it signs or not.
     showAsked(doc, "what", request, await named(request))
   } catch (error) {
-    tell(doc, "refused-text", error)
+    tell(doc, "refused-text", error, request)
     only(doc, "refused")
     return
   }

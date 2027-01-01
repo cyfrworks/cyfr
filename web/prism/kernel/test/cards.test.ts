@@ -6,7 +6,7 @@ import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Card, readCard } from "../src/card.ts";
+import { type Card, howEnded, readCard } from "../src/card.ts";
 import { SystemLayer } from "../src/cards.ts";
 import { GUARD_MS, Guard } from "../src/guard.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
@@ -68,6 +68,14 @@ const checklist: Card = {
   verdicts: ["dismiss"],
 };
 
+/** Cancels the card that is asked, which goes with what was filled in to a form: that is said at the first press, and done at the next. */
+function cancels({ button, wait }: { button(label: string): FakeElement; wait(ms: number): void }): void {
+  button("Cancel").click();
+  assert.match((button("Cancel").parent as FakeElement).parent!.textContent, /Press Cancel again to throw away what you filled in\./);
+  wait(GUARD_MS);
+  button("Cancel").click();
+}
+
 /** The System Layer over a fake home, as the kernel document wires it. */
 function layered(...malformedCalls: string[]) {
   const document = fakeDocument();
@@ -79,6 +87,8 @@ function layered(...malformedCalls: string[]) {
   const states: [boolean, number][] = [];
   /** How many cards were set aside, and the soonest any runs out, each time the layer said so. */
   const asides: [number, number | undefined][] = [];
+  /** What was said of each card that went as it was asked. */
+  const over: string[] = [];
   let now = 1000;
   /** The time of day by this browser's clock, which the home's is not held to. */
   const day = { now: MINTED };
@@ -93,7 +103,10 @@ function layered(...malformedCalls: string[]) {
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
+    answered: ({ card }) => confirmations.answers(card),
+    over: (card) => void over.push(howEnded(card).join(" ")),
     shown() {},
     later: (count, until) => void asides.push([count, until]),
     state: (open, waiting) => void states.push([open, waiting]),
@@ -101,7 +114,7 @@ function layered(...malformedCalls: string[]) {
   });
   const dialog = layer.dialog as unknown as FakeElement;
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { layer, guard, dialog, button, home, store, left, states, asides, confirmations, sync, document, page, window, day, hand: hand(page), wait: (ms: number) => void (now += ms) };
+  return { layer, guard, dialog, button, home, store, left, states, asides, over, confirmations, sync, document, page, window, day, hand: hand(page), wait: (ms: number) => void (now += ms) };
 }
 
 test("a card is shown as the home stored it, in plain text, with the answers it offers", () => {
@@ -109,7 +122,7 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
   layer.take(line);
   assert.equal(dialog.open, true);
   assert.deepEqual([dialog.getAttribute("aria-labelledby"), dialog.getAttribute("aria-describedby")], ["card-title", "card-whose card-sentence"]);
-  const [whose, title, sentence, facts, , answers] = dialog.elements as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  const [whose, title, sentence, facts, answers] = dialog.elements as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
   // The kernel's own line stands above all a card says.
   assert.equal(whose, layer.whose as unknown as FakeElement);
   assert.deepEqual([title.getAttribute("id"), title.textContent], ["card-title", "Send your OpenAI key?"]);
@@ -124,7 +137,7 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
 
   // The safe answer is first and has the focus.
   assert.deepEqual(answers.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Always allow", "Allow once", "Later"]);
-  assert.equal(document.activeElement, answers.elements[0]);
+  assert.equal(document.activeElement, answers.querySelectorAll("button")[0]);
 });
 
 /** What a shown card is made of: each part's tag, class and text, down to its answers. */
@@ -157,7 +170,6 @@ test("each of the four kinds is shown as what it is, with its own answers and no
     ["h2", null, "Send an email"],
     ["p", null, "Tell Sam the build is green"],
     ["pre", "untrusted", ask.payload],
-    ["p", "status", ""],
   ]);
   assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [ask.payload]);
   assert.equal(dialog.all.some(({ tagName }) => tagName === "a"), false);
@@ -211,7 +223,7 @@ test("a card left to be signed is held to nothing: come back to, or its leaving 
   button("Cancel").click();
   assert.equal(home.sent.some(({ op }) => op === "system.settle"), false);
   wait(GUARD_MS);
-  button("Cancel").click();
+  cancels({ button, wait });
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
 });
 
@@ -341,6 +353,49 @@ test("a card that offers this screen no answer is not asked: nobody is held at a
   layer.take(line);
   layer.take({ ...line, revision: 2, verdicts: [] });
   assert.equal(dialog.open, false);
+});
+
+test("a card that ends elsewhere as it is asked is said to have, with where and what is so still", async () => {
+  const { layer, over, button, home, wait } = layered();
+  const on = { kind: "device", name: "home-pc" } as const;
+  const undone = "“tomas-pc” is still let in here.";
+  for (const [ends, says] of [
+    [{ state: "settled", verdict: "cancel", answered_on: on, undone }, `Called off on “home-pc” ${undone}`],
+    [{ state: "settled", verdict: "deny", answered_on: { kind: "chat", name: "Telegram “42”" } }, "Denied in Telegram “42” It was not done."],
+    [{ state: "settled", verdict: "sign", answered_on: { kind: "browser", name: "https://home.example" } }, "Signed in a browser at https://home.example Nothing more to do here."],
+    [{ state: "settled", verdict: "allow_once" }, "Answered somewhere else Nothing more to do here."],
+    [{ state: "expired", undone }, `Too late to answer ${undone}`],
+    [{ state: "expired" }, "Too late to answer Nothing was allowed."],
+    [{ state: "withdrawn" }, "No longer asked "],
+  ] as const) {
+    layer.take(line);
+    layer.take({ ...line, revision: 2, verdicts: [], ...ends });
+    assert.equal(over.pop(), says);
+  }
+  // Nothing is said of one that only waited, nor of one that was answered here.
+  layer.take(line);
+  layer.take(ask);
+  layer.take({ ...ask, state: "expired", verdicts: [] });
+  wait(GUARD_MS);
+  button("Deny").click();
+  layer.take({ ...line, revision: 2, state: "settled", verdict: "deny", verdicts: [], answered_on: on });
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ...{ ok: { settled: {} } } });
+  await settle();
+  assert.deepEqual(over, []);
+});
+
+test("what its person asked for here is asked before whatever else is at work asks, however much that is", async () => {
+  const { layer, dialog, home, confirmations } = layered("vault.put");
+  const title = () => dialog.querySelectorAll("h2")[0]?.textContent;
+  for (let nth = 0; nth < 40; nth++) layer.take({ ...line, card: `card_01a09fee-045d-770b-b745-a627920000${String(10 + nth)}`, title: `Flood ${nth}` });
+  assert.equal(title(), "Flood 0");
+  const asked = confirmations.call("vault.put", {});
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ...{ refusal: { class: "confirmation_required", reason: "confirmation_required", message: "", stage: "fresh", card: fresh.card } } });
+  await asked;
+  layer.take(fresh);
+  assert.equal(title(), fresh.title);
+  layer.take({ ...fresh, state: "settled", verdict: "sign", verdicts: [], signing: undefined });
+  assert.equal(title(), "Flood 0");
 });
 
 test("a card is set aside for later: it answers nothing, the next is asked, and all of them come back when they are taken up", async () => {
@@ -1337,7 +1392,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
   wait(GUARD_MS);
   button("Sign").click();
   assert.deepEqual(left, []);
-  assert.equal(dialog.querySelectorAll("p")[1]?.textContent, elsewhere().message);
+  assert.equal(dialog.querySelectorAll("p").find((made) => made.getAttribute("class") === "status")?.textContent, elsewhere().message);
   assert.equal(store.getItem("cyfr.handoff"), null);
 
   // Even handed a signature, it sends none: the card stays open for the tab that asked.
@@ -1374,7 +1429,7 @@ test("a card that did not settle, or was cancelled, makes no call", async () => 
 
   layer.take(fresh);
   wait(GUARD_MS);
-  button("Cancel").click();
+  cancels({ button, wait });
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
   assert.equal(store.getItem("cyfr.waiting"), "{}");
 });
@@ -1401,7 +1456,7 @@ test("a call that another card is asked for is signed for again in the tab that 
     // What it says of the change came under the pointer: its approving answer waits anew.
     button("Sign").click();
     assert.equal(left.length, 0);
-    assert.equal(dialog.textContent.includes("something changed since you signed"), isKept);
+    assert.equal(dialog.textContent.includes("this request changed since you signed"), isKept);
     wait(GUARD_MS);
     button("Sign").click();
     assert.equal(left.length, isKept ? 1 : 0);
@@ -1463,7 +1518,7 @@ test("a card that is signed for where the tab has room for nothing more is not l
   assert.match(dialog.textContent, /This browser could not keep what you are about to sign for\./);
   store.setItem = (key, value) => void store.held.set(key, value);
   wait(GUARD_MS);
-  button("Cancel").click();
+  cancels({ button, wait });
   await settle();
   assert.deepEqual([home.sent.at(-1)?.op, home.sent.at(-1)?.args.verdict], ["system.settle", "cancel"]);
 });
