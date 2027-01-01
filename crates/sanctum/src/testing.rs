@@ -1383,8 +1383,8 @@ pub async fn reading_of(sanctum: &Sanctum, person: PersonId, log: &[String], at:
     arrived.expect("the log is one of the account's")
 }
 
-/// Reads `account`, `person`'s, for whoever is at `origin`, and keeps what
-/// that comes to.
+/// Reads `account`, `person`'s, for whoever came to `origin` by a listener for a
+/// proxy, and keeps what that comes to.
 pub async fn reads(
     sanctum: &Sanctum,
     person: PersonId,
@@ -1392,7 +1392,7 @@ pub async fn reads(
     origin: &str,
 ) -> Result<(), Refusal> {
     let home = Home::parse(origin).expect("the address of a home");
-    crate::people::reads(&sanctum.core, person, account, &home).await
+    crate::people::reads(&sanctum.core, person, account, (&home, Ingress::Proxy)).await
 }
 
 /// Closes `account` in `tx`, as its directory says it is.

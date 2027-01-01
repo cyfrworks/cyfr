@@ -8,6 +8,7 @@ use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::identity::directory::Name;
+use prima::identity::grammar::Home;
 use prima::link::PeerKey;
 use prima::op::CameTo;
 use prima::placement::Placement;
@@ -226,6 +227,14 @@ pub(crate) struct SessionRow {
     pub(crate) ended: bool,
 }
 
+impl SessionRow {
+    /// Where its person came in: the address, and the listener. None where
+    /// the address is none.
+    pub(crate) fn at(&self) -> Option<(Home, Ingress)> {
+        Some((Home::parse(&self.address)?, self.ingress))
+    }
+}
+
 /// Where a device stands with its person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeviceState {
@@ -248,6 +257,9 @@ pub(crate) struct DeviceRow {
     pub(crate) certificate: Option<String>,
     /// The account key that let it in, or had until a restore put it out.
     pub(crate) signer: Option<Digest>,
+    /// The listener it last came by, or its person did who let it in, until it
+    /// comes. None where nobody kept it.
+    pub(crate) ingress: Option<Ingress>,
     pub(crate) state: DeviceState,
     /// Whether a declared restore put it out, and its person has not let it
     /// back in since: they do that with their passkey alone.

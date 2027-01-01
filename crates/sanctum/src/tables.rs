@@ -154,10 +154,10 @@ arca::statements! { SanctumTables;
     ADD_SESSION = insert sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended);
     SET_SESSION = update sanctum_sessions set "expires_at = :expires_at, ended = :ended" where "session_id = :session_id";
 
-    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at FROM sanctum_devices WHERE device_kid = :device_kid";
-    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
-    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at);
-    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, put_out = :put_out, suspended = :suspended, unread = :unread, at = :at" where "device_kid = :device_kid";
+    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, ingress, state, put_out, suspended, unread, at FROM sanctum_devices WHERE device_kid = :device_kid";
+    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, ingress, state, put_out, suspended, unread, at FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
+    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, ingress, state, put_out, suspended, unread, at);
+    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, ingress = :ingress, state = :state, put_out = :put_out, suspended = :suspended, unread = :unread, at = :at" where "device_kid = :device_kid";
 
     STANDING = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE standing_id = :standing_id";
     STANDINGS_OF = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE athanor_id = :athanor_id ORDER BY standing_id";
@@ -1234,6 +1234,7 @@ impl Record for DeviceRow {
             calls_itself: read.maybe_text("calls_itself")?.map(str::to_owned),
             certificate: read.maybe_text("certificate")?.map(str::to_owned),
             signer: read.maybe_parsed("signing_kid", Digest::parse)?,
+            ingress: read.maybe_parsed("ingress", ingress_of)?,
             state: read.parsed("state", device_state_of)?,
             put_out: read.flag("put_out")?,
             suspended: read.flag("suspended")?,
@@ -1251,6 +1252,7 @@ fn device(row: &DeviceRow) -> Binds {
         ("calls_itself", maybe(row.calls_itself.as_ref(), text)),
         ("certificate", maybe(row.certificate.as_ref(), text)),
         ("signing_kid", maybe(row.signer, text)),
+        ("ingress", maybe(row.ingress.map(ingress_word), text)),
         ("state", text(device_state_word(row.state))),
         ("put_out", flag(row.put_out)),
         ("suspended", flag(row.suspended)),
@@ -2269,6 +2271,7 @@ impl RowsMut<'_, '_> {
             "calls_itself",
             "certificate",
             "signing_kid",
+            "ingress",
             "state",
             "put_out",
             "suspended",

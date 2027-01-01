@@ -448,6 +448,7 @@ fn things(
             calls_itself: None,
             certificate: admitted.then(|| "a certificate".to_owned()),
             signer: admitted.then(|| digest("an account's key")),
+            ingress: admitted.then_some(Ingress::Loopback),
             state,
             put_out: at == 4,
             suspended: at == 4,

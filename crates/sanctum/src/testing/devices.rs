@@ -56,6 +56,7 @@ pub async fn has_device(
             calls_itself: None,
             certificate: None,
             signer: None,
+            ingress: None,
             state,
             put_out: false,
             suspended: false,
@@ -81,7 +82,7 @@ pub fn connected(person: PersonId, account: &Account) -> PersonCaller {
         person,
         ingress: Ingress::Loopback,
         session: None,
-        device: Some(Connection::of(key, home, until)),
+        device: Some(Connection::of(key, (&home, Ingress::Loopback), until)),
     }
 }
 

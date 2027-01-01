@@ -26,6 +26,7 @@ use prima::identity::sign_in::{DeviceAnswer, Request};
 use prima::identity::{Key, State};
 use prima::json;
 use prima::link::PeerKey;
+use prima::net::is_at_the_machine;
 use prima::secret::Secret;
 use prima::task::Token;
 use prima::{
@@ -182,19 +183,21 @@ impl Installation {
 pub struct Connection {
     pub(crate) kid: Digest,
     key: [u8; 32],
-    /// Where the device reached the home.
+    /// Where the device reached the home, and by which listener.
     home: Home,
+    ingress: Ingress,
     pub(crate) going: Arc<Going>,
 }
 
 impl Connection {
-    /// A connection of the device whose key is `key` at `home`, which ends by
-    /// itself at `until`.
-    pub(crate) fn of(key: [u8; 32], home: Home, until: WallTime) -> Self {
+    /// A connection of the device whose key is `key`, which came to `home` by
+    /// `ingress`. It ends by itself at `until`.
+    pub(crate) fn of(key: [u8; 32], (home, ingress): (&Home, Ingress), until: WallTime) -> Self {
         Self {
             kid: Key::Device { public: key }.kid(),
             key,
-            home,
+            home: home.clone(),
+            ingress,
             going: Arc::new(Going::until(until)),
         }
     }
@@ -217,6 +220,11 @@ impl Connection {
     /// Where the device reached the home: what it signs is signed there.
     pub(crate) fn home(&self) -> &Home {
         &self.home
+    }
+
+    /// The same, and the listener it came by.
+    pub(crate) fn at(&self) -> (Home, Ingress) {
+        (self.home.clone(), self.ingress)
     }
 
     fn binding(&self, athanor: AthanorId) -> Result<Binding, Refusal> {
@@ -424,24 +432,25 @@ fn admit(
     rows: &RowsMut<'_, '_>,
     person: &PersonRow,
     device: &mut DeviceRow,
-    (signer, home): (Digest, &Home),
+    (signer, at): (Digest, (&Home, Ingress)),
     now: u64,
 ) -> Result<Certificate, Refusal> {
     device.signer = Some(signer);
     (device.state, device.at) = (DeviceState::Admitted, now);
     (device.put_out, device.suspended) = (false, false);
     rows.signal(DEVICES);
-    certify(core, rows, person, device, home, now)
+    certify(core, rows, person, device, at, now)
 }
 
-/// Issues `device`, which is let in, a certificate good at `home`, in the
-/// place of the one it had. A key its account does not list has none.
+/// Issues `device`, which is let in, a certificate good at `home`, where it or
+/// who lets it in came by `ingress`, in the place of the one it had. A key its
+/// account does not list has none.
 fn certify(
     core: &Core,
     rows: &RowsMut<'_, '_>,
     person: &PersonRow,
     device: &mut DeviceRow,
-    home: &Home,
+    (home, ingress): (&Home, Ingress),
     now: u64,
 ) -> Result<Certificate, Refusal> {
     let account = held_of(person)?;
@@ -460,6 +469,7 @@ fn certify(
     let issued = terms.issue(&Signs(core.installation.key()?));
     let certificate = issued.map_err(|_| UNWRITABLE)?;
     device.certificate = Some(json::write(&certificate.to_json()));
+    device.ingress = Some(ingress);
     rows.set_device(device)?;
     Ok(certificate)
 }
@@ -477,9 +487,14 @@ fn issued(device: &DeviceRow) -> Result<Option<Certificate>, Refusal> {
     Ok(Some(certificate.ok_or(corrupt)?))
 }
 
-/// Where `device` last reached the home, if it is let in.
-pub(crate) fn last_at(device: &DeviceRow) -> Result<Option<Home>, Refusal> {
-    Ok(issued(device)?.map(|certificate| certificate.terms().audience.clone()))
+/// Whether `device` is let in and was anywhere but at the home's own machine as
+/// it last came. One that nobody knows that of is.
+pub(crate) fn is_elsewhere(device: &DeviceRow) -> Result<bool, Refusal> {
+    let Some(certificate) = issued(device)? else {
+        return Ok(false);
+    };
+    let is_here = |by| is_at_the_machine(certificate.terms().audience.host(), by);
+    Ok(!device.ingress.is_some_and(is_here))
 }
 
 /// The certificate `device` has, if it is good at `home` now.
@@ -503,19 +518,18 @@ fn good_at(
     Ok(is_good.then_some(certificate))
 }
 
-/// The key that signs for whoever makes `call`, and the address they are at:
-/// the one that opened their session, or their device's own.
+/// The key that signs for whoever makes `call`, and where they came in: the one
+/// that opened their session, or their device's own.
 fn signs_for<O: Operation>(
     rows: &Rows<'_, '_>,
     call: &Admitted<O>,
-) -> Result<(Digest, Home), Refusal> {
+) -> Result<(Digest, (Home, Ingress)), Refusal> {
     if let Some(device) = call.device() {
-        return Ok((device.kid, device.home.clone()));
+        return Ok((device.kid, device.at()));
     }
     let session = call.session().ok_or(NO_SIGNER)?;
     let session = rows.session(session.id())?.ok_or(NO_SIGNER)?;
-    let home = Home::parse(&session.address).ok_or(NO_SIGNER)?;
-    Ok((session.signer, home))
+    Ok((session.signer, session.at().ok_or(NO_SIGNER)?))
 }
 
 /// `person`'s device that they name `named`, however it stands. One that is
@@ -576,9 +590,9 @@ pub(crate) fn lets_in<O: Operation>(
     from: DeviceState,
 ) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
-    let (signer, home) = signs_for(&rows, call)?;
+    let (signer, (home, ingress)) = signs_for(&rows, call)?;
     let (person, mut device) = listed(&rows, call.person(), device, from)?;
-    let signed = (signer, &home);
+    let signed = (signer, (&home, ingress));
     admit(core, &rows, &person, &mut device, signed, tx.now().0).map(drop)
 }
 
@@ -839,23 +853,29 @@ pub enum Greeted {
 }
 
 /// Begins the connection of `device`, which `tx` lets in, until
-/// `certificate` ends.
+/// `certificate` ends, and keeps how it came: one certificate is good at its
+/// home's address by any way there.
 fn connected(
     core: &Core,
     tx: &WriteTx<'_>,
-    device: &DeviceRow,
+    mut device: DeviceRow,
     (certificate, is_new): (Certificate, bool),
     (home, ingress): (&Home, Ingress),
 ) -> Result<LetIn, Refusal> {
-    let person = core.rows(tx).person(device.person)?.ok_or(NOT_LET_IN)?;
+    let rows = core.rows_mut(tx);
+    let person = rows.person(device.person)?.ok_or(NOT_LET_IN)?;
     let key = key_of(&held_of(&person)?, &device.kid).ok_or(NOT_LET_IN)?;
+    if device.ingress != Some(ingress) {
+        device.ingress = Some(ingress);
+        rows.set_device(&device)?;
+    }
     let terms = certificate.terms();
     let standing = Standing {
         client_id: terms.client_id.clone(),
         athanor: terms.athanor.clone(),
         expires_at: terms.expires_at,
     };
-    let connection = Connection::of(key, home.clone(), WallTime(terms.expires_at));
+    let connection = Connection::of(key, (home, ingress), WallTime(terms.expires_at));
     core.connections.begin(tx, connection.clone());
     Ok(LetIn {
         caller: PersonCaller {
@@ -892,7 +912,8 @@ fn stood(
             (good.ok_or(RENEW)?, false)
         }
         None => {
-            let issued = certify(core, &rows, &person, &mut device, home, now.0)?;
+            let at = (home, proving.ingress);
+            let issued = certify(core, &rows, &person, &mut device, at, now.0)?;
             (issued, true)
         }
     };
@@ -1005,7 +1026,7 @@ impl Devices {
         let tries = [Some(Kind::Device), brought].into_iter().flatten();
         let tries = tries.map(|kind| Tried::from(self.client, kind));
         core.count(&Vec::from_iter(tries))?;
-        let reading = reading(core, &asking.account, &asking.home).await?;
+        let reading = reading(core, &asking.account, (&asking.home, asking.ingress)).await?;
         let now = core.store.now().0;
         let (request, home) = (&asking.request, &asking.home);
         let signer = answer.verify(request, &reading.state, home, now, &Curves);
@@ -1053,6 +1074,7 @@ impl Devices {
                 calls_itself: None,
                 certificate: None,
                 signer: None,
+                ingress: None,
                 state: DeviceState::Waiting,
                 put_out: false,
                 suspended: false,
@@ -1073,9 +1095,9 @@ impl Devices {
                 rows.add_device(&device)?;
             }
             let issued = match device.state {
-                DeviceState::Admitted => certify(&held, &rows, &person, &mut device, at.0, now.0)?,
+                DeviceState::Admitted => certify(&held, &rows, &person, &mut device, at, now.0)?,
                 DeviceState::Waiting if begins => {
-                    let signed = (device.kid, at.0);
+                    let signed = (device.kid, at);
                     admit(&held, &rows, &person, &mut device, signed, now.0)?
                 }
                 DeviceState::Waiting | DeviceState::Removed => {
@@ -1094,7 +1116,7 @@ impl Devices {
             if let Some(peer) = &asking.peer {
                 link::came_through(&held, tx, peer, id, Some(device.kid))?;
             }
-            let let_in = connected(&held, tx, &device, (issued, true), at)?;
+            let let_in = connected(&held, tx, device, (issued, true), at)?;
             Ok(Greeted::LetIn(Box::new(let_in)))
         });
         greeted.await
@@ -1118,16 +1140,16 @@ impl Devices {
             if person.id != of {
                 return Err(NOT_LET_IN);
             }
+            let at = (&home, ingress);
             // The one its person's answer issued is good where they were.
             let issued = match good_at(&core, &device, &home, now.0)? {
                 Some(certificate) => certificate,
-                None => certify(&core, &rows, &person, &mut device, &home, now.0)?,
+                None => certify(&core, &rows, &person, &mut device, at, now.0)?,
             };
             if let Some(peer) = &peer {
                 link::came_through(&core, tx, peer, of, Some(kid))?;
             }
-            let at = (&home, ingress);
-            connected(&core, tx, &device, (issued, true), at).map(Some)
+            connected(&core, tx, device, (issued, true), at).map(Some)
         });
         settled.await
     }
@@ -1174,7 +1196,7 @@ impl Devices {
             by: Counted::Device(device.kid),
             kind: Kind::Device,
         };
-        let at = (device.home().clone(), held.ingress);
+        let at = device.at();
         let client = client_of(&device.kid)?;
         self.asks(at, &client, certificate.map(Box::new), tried)
             .await
@@ -1230,7 +1252,7 @@ impl Devices {
         let now = core.store.now().0;
         let proven = proof.verify(Some(&proving.challenge), now, &Curves);
         proven.map_err(|_| NOT_LET_IN)?;
-        let reading = reading(core, &proving.account, &proving.home).await?;
+        let reading = reading(core, &proving.account, (&proving.home, proving.ingress)).await?;
         let held = core.clone();
         // It takes nothing on: the reading and a certificate replace the
         // ones before them. So a depleted home lets a device in too, by
@@ -1238,7 +1260,7 @@ impl Devices {
         let let_in = core.store.write(Lane::Control, move |tx| {
             let (device, certificate) = stood(&held, tx, &proving, &reading)?;
             let at = (&proving.home, proving.ingress);
-            connected(&held, tx, &device, certificate, at)
+            connected(&held, tx, device, certificate, at)
         });
         let_in.await
     }
@@ -1262,7 +1284,7 @@ impl Devices {
         let now = core.store.now().0;
         let proven = proof.verify(Some(&proving.challenge), now, &Curves);
         proven.map_err(|_| NOT_LET_IN)?;
-        let reading = reading(core, &proving.account, &proving.home).await?;
+        let reading = reading(core, &proving.account, (&proving.home, proving.ingress)).await?;
         let held = core.clone();
         let stands = core.store.write(Lane::Control, move |tx| {
             if connection.going.is_over(tx.now()) {

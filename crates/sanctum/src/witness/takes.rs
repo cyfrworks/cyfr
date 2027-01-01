@@ -265,6 +265,7 @@ mod tests {
             calls_itself: None,
             certificate: None,
             signer: None,
+            ingress: None,
             state: DeviceState::Waiting,
             put_out: false,
             suspended: false,

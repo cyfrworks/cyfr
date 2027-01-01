@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::custody::Reader;
 use crate::deck::{self, Settlement};
-use crate::devices::is_by_passkey;
+use crate::devices::{Connection, is_by_passkey};
 use crate::gate::Admission;
 use crate::live::Live;
 use crate::ops::system::Verdict;
@@ -1283,7 +1283,7 @@ impl Cards {
         let found = call.found();
         if args.verdict == Verdict::Sign {
             let session = call.session().map(|session| session.id());
-            let device = call.device().map(|device| device.home().clone());
+            let device = call.device().map(Connection::at);
             // Whether its surface may sign this card at all is asked before
             // anything of the card or of what was sent with the answer.
             let looked = self.core.store.read({
@@ -1291,20 +1291,17 @@ impl Cards {
                 move |tx| {
                     let rows = core.rows(tx);
                     let row = deck::waiting(&core, &rows, &found, &settlement, tx.now().0);
-                    // It is signed where its caller reached the home: at a
-                    // session's address, or the one a device connected to.
-                    let home = match session {
-                        Some(session) => {
-                            let address = rows.session(session)?.map(|row| row.address);
-                            address.as_deref().and_then(Home::parse)
-                        }
+                    // It is signed where its caller came in: as their session
+                    // was opened, or as their device connected.
+                    let at = match session {
+                        Some(session) => rows.session(session)?.and_then(|row| row.at()),
                         None => device,
                     };
-                    Ok::<_, Refusal>((row, home))
+                    Ok::<_, Refusal>((row, at))
                 }
             });
-            let (row, home) = match looked.await? {
-                (Ok(row), home) => (row, home),
+            let (row, at) = match looked.await? {
+                (Ok(row), at) => (row, at),
                 // Nothing is verified for a card that waits no more. One
                 // whose time is up ends here, and the answer is refused.
                 (Err(why), _) => {
@@ -1318,7 +1315,7 @@ impl Cards {
                 }
             };
             let signed = args.signed.clone().ok_or(UNSIGNED)?;
-            let home = home.ok_or(NO_SESSION)?;
+            let (home, ingress) = at.ok_or(NO_SESSION)?;
             if row.kind != CardKind::Fresh {
                 return Err(UNSIGNED);
             }
@@ -1330,7 +1327,8 @@ impl Cards {
             } else {
                 SignedWith::AnyKey
             };
-            signed_by(&core, found.person, &home, &request, (&signed, by)).await?;
+            let at = (&home, ingress);
+            signed_by(&core, found.person, at, &request, (&signed, by)).await?;
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
         // While the home's storage is depleted any answer is taken where what
