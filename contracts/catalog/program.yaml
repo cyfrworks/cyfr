@@ -288,8 +288,10 @@ operations:
   # in the folder it keeps and with nothing else of its person's. It is of the
   # program at the revision `seen`, and of none that keeps no folder. It takes
   # as long as it does, whoever waits for it or has gone, until the program or its
-  # person is. Meanwhile another starts nothing and is refused. One whose answer
-  # was lost may have been done, and is not done again.
+  # person is. Meanwhile another starts nothing and is refused. So is this while
+  # the program's terminal is open or an Aqua answers with it
+  # (`program_in_use`), and the refusal says which and what helps. One whose
+  # answer was lost may have been done, and is not done again.
   program.install:
     summary: Install a program your Aqua thinks with, or bring it up to date.
     effect: execute

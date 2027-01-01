@@ -167,8 +167,11 @@ fn headers(text: &str) -> String {
         if colon < kept {
             continue;
         }
-        // It is quoted where a request is told as JSON.
-        let name = low[kept..colon].trim_end_matches([' ', '\t', '"', '\'']);
+        // It is quoted where a request is told as JSON, which has any blank and any
+        // line break around the colon.
+        let before = &low[kept..colon];
+        let quoted = before.trim_end().strip_suffix(['"', '\'']);
+        let name = quoted.unwrap_or_else(|| before.trim_end_matches([' ', '\t']));
         let is_one = HEADERS.iter().any(|header| {
             let begins = name.strip_suffix(header).map(|before| kept + before.len());
             begins.is_some_and(|begins| begins_word(bytes, begins))
@@ -178,8 +181,10 @@ fn headers(text: &str) -> String {
         if !is_one && !is_credential(word) {
             continue;
         }
-        let end = unit_end(bytes, colon + 1);
-        if end > colon + 1 {
+        let blank = |b: u8| b.is_ascii_whitespace() && quoted.is_some();
+        let value = colon + 1 + run(bytes, colon + 1, usize::MAX, blank);
+        let end = unit_end(bytes, value);
+        if end > value {
             out.push_str(&text[kept..=colon]);
             out.push(' ');
             out.push_str(MASK);
@@ -408,6 +413,9 @@ mod tests {
                 format!("It sent {name}: fixture-only and failed"),
                 format!("curl -H '{name}: fixture-only'"),
                 format!(r#"{{"{name}": "fixture-only"}}"#),
+                format!("{{\n\"{name}\":\n\"fixture-only\"\n}}"),
+                format!("{{\r\n\"{name}\"\r\n :\r\n\r\n\t\"fixture-only\",\r\n\"model\": \"m\"}}"),
+                format!("'{name}' :\n\n'fixture-only'"),
                 format!("{name}:\n  fixture-only"),
             ] {
                 let masked = masked(&line);
