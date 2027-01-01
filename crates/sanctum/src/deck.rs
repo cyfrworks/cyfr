@@ -862,7 +862,7 @@ pub(crate) fn signing(row: &CardRow) -> Result<(Request, Box<Record>), Refusal> 
             let record = record.clone();
             Ok((request, record))
         }
-        Purpose::Confirm { record: None, .. } | Purpose::SignIn => {
+        Purpose::Confirm { record: None, .. } | Purpose::SignIn | Purpose::LetIn { .. } => {
             Err(StoreError::Corrupt { statement: "CARD" }.into())
         }
     }
@@ -1066,7 +1066,9 @@ pub(crate) fn item(
                 Purpose::Confirm {
                     title: Some(title), ..
                 } => title.clone(),
-                Purpose::Confirm { title: None, .. } | Purpose::SignIn => String::new(),
+                Purpose::Confirm { title: None, .. } | Purpose::SignIn | Purpose::LetIn { .. } => {
+                    String::new()
+                }
             };
             let is_signed = row.verdict == Some(Verdict::Sign);
             if !waits(row) && !is_signed {
@@ -1261,7 +1263,7 @@ impl Signing<'_> {
             audience: self.home,
             challenge: self.challenge,
             expires_at: self.expires_at,
-            return_to: return_to.ok_or(NO_SESSION)?,
+            return_to: Some(return_to.ok_or(NO_SESSION)?),
             purpose: Purpose::Confirm {
                 subject: record.digest(),
                 record: Some(Box::new(record)),
