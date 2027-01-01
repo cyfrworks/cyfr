@@ -39,13 +39,12 @@
 // claimed in another tab, is done with that one. The recovery key stays in page memory until the name is
 // reconciled; a resume in a new tab asks for the code to re-derive it.
 // The account never depends on the name. A tab closed before "I saved it"
-// sent nothing, and its account can never be: what it was made with is gone. So
-// the browser asks before it leaves the page then. The passkey stays in the
-// browser's passkey store, on no account, and this browser noted it: the page
-// opened again says so, and has the browser delete it where it can
-// (`unfinished.js`).
+// sent nothing and kept nothing, so the browser asks before it leaves the page
+// then. The passkey it made stays in the browser's passkey store, on no account.
+// No page deletes one or has its person delete it: a second one for the same
+// @name looks the same, and a good one that is gone is gone for good.
 
-import {Refusal, b64, refuse} from "../encoding.js"
+import {Refusal, refuse} from "../encoding.js"
 import {genesis, identifier as identifierOf, next, passkeyAdded, signWith, userId, walk} from "../identity.js"
 import {attempts} from "../attempts.js"
 import {remembered} from "../remembered.js"
@@ -57,7 +56,6 @@ import {goBack, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readConfig, readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
-import {unfinished} from "../unfinished.js"
 import {$, attempt, copiesCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only, say, showWayBack, stillWaits, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
@@ -115,11 +113,8 @@ export class Creation {
     this.directory = directory
     this.registry = registry
     this.attempts = attempts(env.storage, env.now)
-    this.unfinished = unfinished(env)
     this.key = null
     this.attempt = null
-    /** Tells this browser's other pages that this one goes on with the account no more (`begins`). */
-    this.ends = () => {}
     /** Whether a passkey is made whose code nobody said they saved. */
     this.isUnsaved = false
   }
@@ -138,8 +133,7 @@ export class Creation {
    * its key, create the passkey and sign its `add_key` and the two registry
    * requests, all held in memory, and resolve to the code to show. A
    * passkey the browser cannot make, or hands over without its key, rejects
-   * here, before the code exists on screen, and leaves nothing behind. One
-   * that is made is noted at once.
+   * here, before the code exists on screen, and leaves nothing behind.
    */
   async begin(name) {
     const {secret, key} = await drawRecovery(this.env.random)
@@ -147,9 +141,7 @@ export class Creation {
       const first = await signWith(genesis({directory: this.config.directory, recovery: [key.pubText], at: this.env.now(), signer: key.signer}), key)
       const identifier = await identifierOf(first)
       const accepted = this.config.policy?.version ?? null
-      this.ends = this.unfinished.begins(identifier)
       const {credentialId, pub, aaguid} = await this.env.passkeys.create({userId: userId(identifier), name: `@${name}`, challenge: this.env.random(32)})
-      this.attempts.note({identifier, credential_id: b64(credentialId), name})
       const {state} = await walk([first])
       const entry = next(state, "add_key", await passkeyAdded({pub, credentialId, aaguid}), {at: this.env.now(), signer: key.signer})
       this.key = key
@@ -176,21 +168,17 @@ export class Creation {
   savedCode() {
     this.isUnsaved = false
     this.attempts.save(this.attempt)
-    this.attempts.forget(this.attempt.identifier)
   }
 
   /** Nobody goes on with the account here: what it is made with is gone from this page. */
   leave() {
     Object.assign(this, {key: null, attempt: null, isUnsaved: false})
-    this.ends()
   }
 
   /** Continue the first of the attempts `kept` in this browser whose code the person typed. */
   async resume(kept, text) {
     const {identifier, key} = await readCode(text)
     const attempt = kept.find((one) => one.identifier === identifier) ?? refuse("other_code")
-    this.ends()
-    this.ends = this.unfinished.begins(identifier)
     this.key = key
     this.attempt = attempt
   }
@@ -415,12 +403,6 @@ export async function run(doc, env) {
     }
   }
 
-  // One that was made here before for nothing is told of beside what makes the next.
-  creation.unfinished.untold(creation.directory).then((names) => {
-    if (names.length === 0) return
-    const called = [...new Set(names)].map((name) => `@${name}`).join(" and ")
-    say(doc, "unfinished-note", `You did not finish getting ${called}, so the passkey made for it opens nothing. If your password manager still has it, delete it there first.`)
-  })
   const kept = creation.attempts.list()
   if (kept.length > 0) {
     $(doc, "resume-name").textContent = kept.map(({name}) => `@${name}`).join(" or ")
@@ -453,6 +435,7 @@ export async function run(doc, env) {
   env.leaving(() => {
     if (!creation.isUnsaved) return
     creation.leave()
+    env.asksToLeave(false)
     $(doc, "code").replaceChildren()
     copiesCode($(doc, "copy"))
     env.anewAfter()
@@ -464,6 +447,7 @@ export async function run(doc, env) {
       creation.savedCode()
       env.asksToLeave(false)
       $(doc, "code").replaceChildren()
+      copiesCode($(doc, "copy"))
       await proceed()
     })
   )

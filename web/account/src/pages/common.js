@@ -12,7 +12,6 @@ import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
 import {ASKS_WITH_SIGNED} from "../browser_asks.js"
-import {unfinished} from "../unfinished.js"
 import {$, only, refusedPasskey, say} from "../view.js"
 import MAKERS from "../passkey_makers.json" with {type: "json"}
 
@@ -50,16 +49,10 @@ export async function pickedPasskey(env, challenge) {
 /**
  * An assertion over `challenge` by the passkey that is known beforehand
  * (`own`, its account's `identifier` and `key`), that one alone and for that
- * account, or, with none, by whichever the person picks. One of those that this
- * browser made for an account that is not there is refused, as what it is
- * (`unfinished.js`): of that one alone the account service is asked here.
+ * account, or, with none, by whichever the person picks.
  */
 export async function answeredBy(env, challenge, own = null) {
-  if (!own) {
-    const picked = await pickedPasskey(env, challenge)
-    const why = await unfinished(env).why(picked, async () => (await here(env)).directory)
-    return why ? refuse(why) : picked
-  }
+  if (!own) return pickedPasskey(env, challenge)
   const answer = await env.passkeys.assert({challenge, allow: [unb64(own.key.credential_id, 1, 1023)]})
   return {...answer, identifier: own.identifier}
 }

@@ -4,9 +4,7 @@
 // /account/sign#<request>: a CYFR's request signed with the
 // passkey the person picks, and the answer sent to the request's
 // `return`. The page names no account (the browser's passkey picker does)
-// and sends nothing to its own server, but for a passkey that this browser made
-// for an account it did not finish: then it asks whether that is there
-// (`answeredBy`). It signs in, confirms a change and lets
+// and sends nothing to its own server. It signs in, confirms a change and lets
 // a computer in, whose answer goes to the app there (`let_in.js`), and
 // signs nothing for a registry: whoever gets such a signature can use it, so
 // the account's own pages alone ask for one (`publishing.js`). Once the

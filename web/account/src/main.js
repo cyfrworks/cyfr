@@ -32,7 +32,6 @@ const env = {
   origin: window.location.origin,
   location: window.location,
   passkeys: passkeys(navigator.credentials, window.location.hostname),
-  locks: navigator.locks,
   fetch: (url, init) => window.fetch(url, init),
   storage: storage(),
   now: () => Date.now(),
