@@ -29,6 +29,8 @@ const SUSPENDED = new Map<unknown, string>([
   ["athanor_archived", "suspended while its athanor was archived"],
 ]);
 
+/** The code of a device by its key's id, as the device shows it itself and its person's account lists it. */
+const codeOf = (kid: string): string => kid.replace(/^sha256:/, "").slice(0, 16).match(/.{1,4}/g)?.join(" ") ?? "";
 /** What the row of a sign-in says that a paired device opened, in the place of a key that signs it out. */
 const COMES_BACK = ". It signs in again by itself: to shut it out, remove it under Devices.";
 /** What stands beneath the sign-ins where a device is paired, or may be: one that is off or locked has no row there. */
@@ -115,7 +117,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     return seen === undefined ? "" : `, which calls itself ${quoted(seen)} now,`;
   };
   const devices = [
-    ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), " asks to sign in as you", [["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }]])),
+    ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), ` asks to sign in as you, with the code ${codeOf(String(device))}`, [["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }]])),
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]])),
     ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} is paired, and opens this CYFR as you`, [["Remove", "pairing.remove", { device }, "takes"]])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
@@ -198,6 +200,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const filled = forms.ask("Security", "What may act for you here.", [
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
     ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
+    ...(waiting?.length ? [el("p", {}, "A device that asks shows its code itself, in its list of your CYFRs. Let it in only where both are the same.")] : []),
     signIns,
     old,
     el("p", {}, `Each is one browser at one address, or a paired device. Signing out a browser closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${home.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),

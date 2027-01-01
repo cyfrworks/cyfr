@@ -33,6 +33,7 @@ use crate::links::is_this_computer;
 use crate::lock::DeviceState;
 use crate::outside::{Millis, Now};
 use crate::refusals::refused;
+use crate::signin::shown_code;
 use crate::sync::{Older, frame};
 use crate::system::page::{HomeRow, Note, Notice, Page};
 use crate::way::{Astray, Way};
@@ -289,7 +290,8 @@ impl Homes {
             }
             Door::Waits(says) => {
                 let says = said(&says);
-                self.homes[at].note = Some(Note::Waits { says });
+                let code = self.key().as_ref().map(shown_code).unwrap_or_default();
+                self.homes[at].note = Some(Note::Waits { says, code });
                 self.adding.take_if(is_added);
                 self.keeps(|kept| kept.put(account, home, &name, None), acts);
                 return self.show_rows(now, acts);

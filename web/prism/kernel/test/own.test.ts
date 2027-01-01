@@ -85,7 +85,7 @@ test("the page says who acts for its person and how each stands, every page of i
   assert.deepEqual(
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
-      ["“<b>Phone” asks to sign in as you", ["Refuse", "Let in"]],
+      ["“<b>Phone” asks to sign in as you, with the code k1", ["Refuse", "Let in"]],
       ["“Tablet”, which calls itself “Kitchen” now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
       ["“Laptop” is paired, and opens this CYFR as you", ["Remove"]],
       ["“Old laptop” removed", ["Let back in"]],
@@ -155,6 +155,16 @@ test("beside where its person is signed in stands what signing out ends, what it
   assert.ok(texts.includes("Signing out another place, or removing a device, takes your passkey. Without one here, do it in the CYFR app, or use your recovery code at accounts.example."), texts.join("\n"));
   // Sign-ins that the home does not tell of are not shown as none.
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
+});
+
+test("a device that asks to be let in stands there with the code that it shows itself", async () => {
+  const device = "sha256:7f3a09c4e1b255d86b1f0e2d4c8a7b3f5e9d1c2b3a4f5e6d7c8b9a0f1e2d3c4b";
+  const waits = (devices: Json[]) => shown({ "pairing.waiting": { ok: { waiting: { devices } } } });
+  const { rows, page } = await waits([{ at: 1, device, name: "wren-pc" }]);
+  const how = "A device that asks shows its code itself, in its list of your CYFRs. Let it in only where both are the same.";
+  assert.equal(rows()[0]?.querySelectorAll("p")[0]?.textContent, "“wren-pc” asks to sign in as you, with the code 7f3a 09c4 e1b2 55d8");
+  assert.ok(page.textContent.includes(how));
+  assert.equal((await waits([])).page.textContent.includes(how), false);
 });
 
 test("whoever is signed in in another browser too signs out of every other place at once", async () => {
@@ -352,7 +362,7 @@ test("what a device calls itself ends no sentence of the page's", async () => {
 
 test("whoever is not let in yet says nothing in the page's own words", async () => {
   const { rows } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [{ device: "k1", name: "Nothing waits here. Your laptop" }, { device: "k2", name: "Laptop’’ is paired. ‘‘Phone" }] } } } });
-  assert.deepEqual(rows().slice(0, 2).map((row) => row.querySelectorAll("p")[0]?.textContent), ["“Nothing waits here. Your laptop” asks to sign in as you", "“Laptop' is paired. 'Phone” asks to sign in as you"]);
+  assert.deepEqual(rows().slice(0, 2).map((row) => row.querySelectorAll("p")[0]?.textContent), ["“Nothing waits here. Your laptop” asks to sign in as you, with the code k1", "“Laptop' is paired. 'Phone” asks to sign in as you, with the code k2"]);
 });
 
 test("a list of sign-ins that is as long as one may be says that there may be older ones, and how to come to them", async () => {

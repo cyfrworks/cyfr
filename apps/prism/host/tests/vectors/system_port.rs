@@ -87,7 +87,10 @@ fn note(json: &Json) -> Note {
     let (name, of) = json.as_object().unwrap().iter().next().unwrap();
     let says = || string(&of["says"]);
     match name.as_str() {
-        "waits" => Note::Waits { says: says() },
+        "waits" => Note::Waits {
+            says: says(),
+            code: string(&of["code"]),
+        },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
         "elsewhere" => Note::Elsewhere { says: says() },

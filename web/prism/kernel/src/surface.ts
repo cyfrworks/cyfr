@@ -288,13 +288,13 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const row = ({ home, name, origin, state, note, waiting, shown }: HomeRow) => {
       const [is, of] = Object.entries(note ?? {})[0] ?? [];
       const [said, may] = NOTES[is ?? ""] ?? [];
-      const says = (of as { says?: string } | undefined)?.says;
+      const { says, code } = (of ?? {}) as { says?: string; code?: string };
       const key = (label: string, act: Act) => goes(mine, form, label, does(act));
       const browser = () => key("Open in browser", { browse: { home } });
       const opens = may === "open" ? [key("Open again", { show: { home } }), browser()] : [may === "browser" ? browser() : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("p", { class: "now" }, "Open now") : key("Open", { show: { home } })];
       const called = line({ required: "", maxlength: "80", value: name });
       return el("div", { class: "row" },
-        el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [` It says: ${quoted(says, says.length)}`] : [])] : [])),
+        el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(code ? [` This computer's code is ${code}.`] : []), ...(says ? [` It says: ${quoted(says, says.length)}`] : [])] : [])),
         el("div", { class: "beside" },
           ...opens,
           guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),

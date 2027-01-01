@@ -43,8 +43,10 @@ fn state_name<S: serde::Serializer>(state: &State, serializer: S) -> Result<S::O
 #[serde(rename_all = "snake_case")]
 pub enum Note {
     /// It waits for its person to let this device in, and says where they do.
+    /// There it is listed with `code`, which is the one of this device's key.
     Waits {
         says: String,
+        code: String,
     },
     /// It cannot let this device in for now, and is asked again.
     Later {
