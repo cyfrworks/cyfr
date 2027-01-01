@@ -133,15 +133,18 @@ static class Hand
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char letter);
 
+    [StructLayout(LayoutKind.Sequential)] struct Gui { public int Size, Flags; public nint Active, Focus, Capture, Menu, Move, Caret; public int L, T, R, B; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Gui into);
     static void Press(int x, int y)
     {
-        GetCursorPos(out var was);
         var did = SetCursorPos(x, y);
-        GetCursorPos(out var now);
         mouse_event(1, 0, 0, 0, 0);
+        string At() { GetCursorPos(out var now); var on = WindowFromPoint(now); var kind = new StringBuilder(100); GetClassNameW(on, kind, 100); var info = new Gui { Size = Marshal.SizeOf<Gui>() }; GetWindowThreadProcessId(GetForegroundWindow(), out var id); var thread = GetWindowThreadProcessId(GetForegroundWindow(), out id); GetGUIThreadInfo(thread, ref info); return $"{now.X},{now.Y} on {kind} {on:x}, flags {info.Flags:x} capture {info.Capture:x} menu {info.Menu:x}"; }
+        var (one, two) = (At(), "");
+        if (Things("prism").Exists(it => it.Role == "menu item")) { Pictured(Path.Combine(Path.GetTempPath(), $"own-menu-{Environment.TickCount64}.png")); }
         Thread.Sleep(100);
-        GetCursorPos(out var then);
-        Console.Error.WriteLine($"TRIAL press at {x},{y}: was {was.X},{was.Y}, set {did} {now.X},{now.Y}, then {then.X},{then.Y}");
+        two = At();
+        Console.Error.WriteLine($"TRIAL press at {x},{y}: {did} {one}; then {two}");
         mouse_event(2, 0, 0, 0, 0);
         Thread.Sleep(60);
         mouse_event(4, 0, 0, 0, 0);
