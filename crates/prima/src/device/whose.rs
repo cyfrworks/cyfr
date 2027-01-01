@@ -21,7 +21,7 @@
 use crate::b64;
 use crate::identity::Verifier;
 use crate::identity::grammar::{Home, Invalid};
-use crate::json::{Value, object};
+use crate::json::{Members, Value, object};
 use crate::link::{PeerKey, is_private_host};
 
 use super::Signer;
@@ -66,15 +66,15 @@ impl Question {
 
     /// The bytes the home's key signs: the question in its canonical form.
     pub fn signing_bytes(&self) -> String {
-        let mut members = vec![
-            ("protocol", PROTOCOL.into()),
-            ("home", self.home.as_str().into()),
-            ("nonce", encoded(&self.nonce)),
-        ];
+        let mut members = Members::from([
+            ("protocol".to_owned(), PROTOCOL.into()),
+            ("home".to_owned(), self.home.as_str().into()),
+            ("nonce".to_owned(), encoded(&self.nonce)),
+        ]);
         if let Some(peer) = &self.peer {
-            members.push(("peer", text(peer)));
+            members.insert("peer".to_owned(), text(peer));
         }
-        written(&object(members))
+        written(&Value::Object(members))
     }
 
     /// The answer of the home whose key is `home`.

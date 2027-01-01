@@ -1272,7 +1272,8 @@
           "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
           "expires_at": 1790003600000
         },
-        "type": "admitted"
+        "type": "admitted",
+        "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
       },
       "name": "an admission reply sent by a glass",
       "sender": "glass"
@@ -1295,7 +1296,8 @@
         },
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
         "protocol": "cyfr-device/v1",
-        "type": "admitted"
+        "type": "admitted",
+        "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
       },
       "name": "an admission reply naming no standing",
       "sender": "home"
@@ -1322,7 +1324,8 @@
           "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
           "expires_at": 1790003600000
         },
-        "type": "admitted"
+        "type": "admitted",
+        "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
       },
       "name": "an admission reply whose standing names no athanor",
       "sender": "home"
@@ -1351,7 +1354,8 @@
           "expires_at": 1790003600000,
           "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a"
         },
-        "type": "admitted"
+        "type": "admitted",
+        "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
       },
       "name": "an admission reply whose standing carries a field the standing does not",
       "sender": "home"

@@ -245,10 +245,15 @@ fn a_first_connection_is_one_devices() {
         client_id,
         certificate,
         standing,
+        home_key,
     }) = FromHome::read(&first("admitted"))
     else {
         panic!("an admission");
     };
+    // It is the key that home_proof.json's home shows itself by.
+    let proof = crate::testkit::vectors("home_proof");
+    let home = key(&proof.section("keys")["home_1"]);
+    assert_eq!(home_key, home.verifying_key().to_bytes());
     // The certificate is device_cert.json's own.
     let issued = crate::testkit::vectors("device_cert").section("certificates");
     assert_eq!(

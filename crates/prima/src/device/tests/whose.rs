@@ -37,7 +37,7 @@ fn a_question_and_its_answer_are_written_one_way() {
             "no_nonces",
             "answer_refusals",
         ],
-        &["comment"],
+        &[],
     );
     assert_eq!(vectors.section("protocol"), PROTOCOL);
     assert_eq!(vectors.section("path"), PATH);
