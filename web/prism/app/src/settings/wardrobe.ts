@@ -62,6 +62,8 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
   const element = el("section", { class: "wardrobe", "aria-label": `The face of ${name}` });
   /** Which of the things to choose is open: the colours of the character, a slot, or the light. */
   let open = "fur";
+  /** The keys as they are drawn now, by what each is. */
+  let keys = new Map<string, HTMLElement>();
   /** Nothing is sent while the last is on its way. */
   let isBusy = false;
 
@@ -147,6 +149,10 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
   }
 
   function draw(at?: string): void {
+    // Where the keyboard is as this is drawn: at one of these keys, lost to the page by an earlier drawing, or somewhere its person went.
+    const focused = document.activeElement;
+    const stood = [...keys].find(([, one]) => one === focused)?.[0];
+    const isElsewhere = stood === undefined && focused !== null && focused !== document.body && !element.contains(focused);
     const made = new Map<string, HTMLElement>();
     const key = (id: string, label: string, run: () => unknown, attributes: Record<string, string | undefined> = {}) => {
       const one = button(label, run, attributes);
@@ -188,9 +194,13 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
       })),
       ...tones(made),
     );
-    // What was pressed is drawn anew, and may be nothing to press now.
-    const pressed = at === undefined ? undefined : made.get(at);
-    if (at !== undefined) focuses(pressed && !pressed.hasAttribute("disabled") ? pressed : made.get("done"));
+    keys = made;
+    // Whoever went on meanwhile keeps the keyboard where they went: on another page's field, or at another key here, as it is drawn anew.
+    if (at === undefined || isElsewhere) return;
+    // What was pressed is drawn anew, and may be nothing to press now. After Start over that is the way back to the face, and else what changes nothing by itself.
+    const stays = made.get(stood ?? at);
+    const next = stays && !stays.hasAttribute("disabled") ? stays : at === "over" && !made.get("was")?.hasAttribute("disabled") ? made.get("was") : made.get(`thing ${open}`);
+    focuses(next);
   }
 
   // A key that is held presses nothing here: each press is a choice the home keeps.
