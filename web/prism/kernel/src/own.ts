@@ -53,6 +53,13 @@ function paused(kind: string, listed: readonly Record<string, unknown>[] | undef
   return (listed ?? []).filter((one) => one.state === "paused" && !isOver(one)).map((one) => row(one[kind], quoted(String(one.title ?? one.label)), ` ${kind}, paused`, [["Use again", "system.reenable", { item: one[kind] }]]));
 }
 
+/** What is read of the devices: who waits to be let in, whether a door stands open for one (`expected`), and those that were let in or put out. What could not be read is none of it. */
+interface Read {
+  waiting: Record<string, unknown>[] | undefined;
+  expected: unknown;
+  known: Record<string, unknown>[] | undefined;
+}
+
 /** One thing of the page: its id, its name, and what makes its row with what it is called among those beside it. */
 type Row = { of: unknown; name: unknown; made: (called: string) => HTMLElement };
 
@@ -102,6 +109,8 @@ function part(title: string, rows: readonly Row[], none: string, unread: readonl
 /** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
 export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSignal): Promise<Filled> {
   const { home } = forms;
+  /** What the key of a row does, and to what: a row that is drawn anew has others for the same. */
+  const does = new WeakMap<Element, string>();
   /** A button that changes something: a press that was on its way before the page was there changes nothing, and neither does one before the kernel's line says who is signed in, but where it only takes something away. */
   const gives = (label: string, run: () => unknown, takes?: "takes") => forms.guard.button(label, () => void run(), {}, takes ? "guard" : "all");
   /** One thing, how it stands, and what its person can do about it. What somebody called it is `quoted`, since what is said of it goes on in the same sentence. Of its name the first `most` letters are the ones it is found by, or all of them. Where it is found by a `code`, that is first and apart: its name is its own to choose, and may hold another. */
@@ -110,27 +119,27 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     const line = (says: string) => el("p", {}, ...(code === undefined ? [el("strong", {}, called.slice(0, most)), called.slice(most)] : [el("strong", {}, `Code ${code}`), `, called ${called}`]), says);
     const made = el("div", { class: "row" }, line(stands), keys);
     for (const [label, op, args, takes] of acts) {
-      const does = gives(label, async () => {
-        does.disabled = true;
+      const key = gives(label, async () => {
+        key.disabled = true;
         const page = forms.open;
         const live = () => forms.open === page;
         const outcome = await forms.does(op, args, live);
         // Its page was closed meanwhile, and what stands there now is another.
         if (!live()) return;
-        does.disabled = false;
+        key.disabled = false;
         // What it says now moves the rows beneath it under the pointer.
         forms.guard.arm();
         if (!("refusal" in outcome)) made.replaceChildren(line(": done."));
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
       }, takes);
-      keys.append(does);
+      does.set(key, JSON.stringify([op, args]));
+      keys.append(key);
     }
     return made;
   } });
 
-  /** Who waits to be let in, whether a door stands open for one (`expected`), and the devices that were let in or put out. What could not be read is none of it. */
-  const readDevices = async () => {
+  const readDevices = async (): Promise<Read> => {
     const [asking, known] = await Promise.all([home.call("pairing.waiting", {}), readList(home, "session.list", "listed", "device", "devices")]);
     const asks = "ok" in asking && isObject(asking.ok) && isObject(asking.ok.waiting) ? asking.ok.waiting : undefined;
     return { waiting: Array.isArray(asks?.devices) ? asks.devices.filter(isObject) : undefined, expected: asks?.expected, known };
@@ -149,7 +158,13 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
   const isWhole = read.waiting !== undefined && read.known !== undefined;
-  let { waiting, expected, known } = read;
+  /** What was `read` of the devices now, and of what was not what was read `before`. One that waited and is listed since, or the other way round, is what the newer list says, and never both. */
+  const joined = (read: Read, before: Read): Read => {
+    const without = (list: Read["known"], others: Read["known"]) => list?.filter(({ device }) => !others?.some((other) => other.device === device));
+    const { waiting, expected } = read.waiting ? read : before;
+    return read.known ? { waiting: without(waiting, read.known), expected, known: read.known } : { waiting, expected, known: without(before.known, waiting) };
+  };
+  let { waiting, expected, known } = joined(read, read);
   /** What a device calls itself since its person let it in by the name it has here. */
   const since = (now: unknown) => {
     const seen = typeof now === "string" ? titled(now) : undefined;
@@ -187,9 +202,10 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const signIns = el("div", {}, ...places(listed));
   const adds = another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives);
   /** Who waits and who is paired. Whoever waits to be let in is first: it is what this page is mostly opened for. */
+  const callsOff = gives("Call it off", () => forms.callsOff(), "takes");
   const shownNow = () => [
     ...part("Devices", devices(), "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
-    ...opened(expected, gives("Call it off", () => forms.callsOff(), "takes")),
+    ...opened(expected, callsOff),
     ...adds,
     ...(waiting?.length || known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app there, which shows the same code.")] : []),
   ];
@@ -207,13 +223,16 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   let reads = 0;
   /** Said beneath them while it is not known whether they are so now. */
   const old = el("div", { role: "status" });
-  /** Has `change` move what stands beneath it, under the pointer or the keyboard that is in it. */
+  /** Has `change` move what stands beneath it, under the pointer. The keyboard stays at the key it was at, or at the one that does the same now, and is the page's where there is none. */
   const moves = (change: () => void) => {
-    const isIn = (one: HTMLElement) => one.contains(document.activeElement);
-    const isThere = isIn(computers) || isIn(signIns) || isIn(old);
+    const { dialog } = forms;
+    const at = document.activeElement as HTMLElement | null;
+    const isThere = at !== null && at !== dialog && dialog.contains(at);
     change();
-    // The keyboard was at something that is gone.
-    if (isThere) forms.dialog.focus({ preventScroll: true });
+    if (isThere) {
+      const same = dialog.contains(at) ? at : [...dialog.querySelectorAll("button")].find((key) => does.has(at) && does.get(key) === does.get(at));
+      if (same !== document.activeElement) (same ?? dialog).focus({ preventScroll: true });
+    }
     forms.guard.arm();
   };
   const isOld = (is: boolean) => {
@@ -228,8 +247,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
       if (mine !== reads) return;
       isOld(!now || !read.waiting || !read.known);
       const before = says();
-      if (read.waiting) ({ waiting, expected } = read);
-      if (read.known) ({ known } = read);
+      ({ waiting, expected, known } = joined(read, { waiting, expected, known }));
       if (says() !== before) moves(() => computers.replaceChildren(...shownNow()));
       if (!now || idsOf(now) === stand) return;
       stand = idsOf(now);
