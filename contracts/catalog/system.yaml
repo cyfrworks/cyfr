@@ -238,7 +238,7 @@ $defs:
       revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
       kind:
         type: string
-        enum: [line, ask, fresh_confirmation, restore_checklist]
+        enum: [line, ask, fresh_confirmation, news]
       state: { type: string, enum: [open, left, settled, expired, withdrawn] }
       title: { type: string, minLength: 1, maxLength: 300 }
       sentence: { type: string, maxLength: 400 }
@@ -272,6 +272,9 @@ $defs:
       # long as it waits. An outsider's text, of 4,096 characters at most, with
       # what nobody would see in it spelled out.
       payload: { type: string, minLength: 1, maxLength: 6144 }
+      # The device that news is of, by its key, where its person is who may
+      # answer it: they may have it removed from there, by `pairing.remove`.
+      device: { type: string, minLength: 1, maxLength: 71 }
   # A device by the name its person let it in by, a browser by the address it
   # was at, a chat by what it is called.
   AnsweredOn:

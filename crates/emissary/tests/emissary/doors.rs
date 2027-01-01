@@ -9,12 +9,13 @@
 use std::collections::BTreeSet;
 
 use ::emissary::routes::{Admission, Door, ROUTES, Route, Verb};
+use prima::link::CONTROL_HOST;
 use prima::testkit::{own_vectors, text};
 use prima::{AdmissionEntry, Ingress, OriginRule};
 use sanctum::testing::{Account, alice, carol};
 use serde_json::{Value, json};
 
-use crate::support::{Ask, House, Kernel, LINK_SECRET, LINKED, ORIGIN, Reply, THREAD};
+use crate::support::{Ask, House, Kernel, LINK_SECRET, ORIGIN, Reply, THREAD};
 
 const ELSEWHERE: &str = "http://evil.example";
 
@@ -216,7 +217,7 @@ fn asks(route: &Route) -> Ask {
     let ask = Kernel::asks_at(&path);
     if route.path == "/link/control" {
         return ask
-            .host(LINKED)
+            .host(CONTROL_HOST)
             .header("x-cyfr-link-secret", LINK_SECRET)
             .header("sec-websocket-protocol", "cyfr-link-control/v1");
     }
@@ -238,7 +239,7 @@ async fn each_route_is_held_to_where_its_request_says_it_was_made() {
     for route in &ROUTES {
         let by = route.listener().unwrap_or(Ingress::Loopback);
         let own = if by == Ingress::Tunnel {
-            format!("http://{LINKED}")
+            format!("http://{CONTROL_HOST}")
         } else {
             ORIGIN.to_owned()
         };

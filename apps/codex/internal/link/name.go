@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package link owns a server's tunnel key as cyfr keeps it: the key pair
-// the first run (`cyfr up`) mints, and the private name and address its public half
-// gives the server, which contracts/vectors/link.json holds. It also holds the link service, cyfr-link
-// (Serve), and the grammar of the link and of an installation's request.
+// Package link owns a server's tunnel key as cyfr keeps it, which the first
+// run (`cyfr up`) mints, and the private name and address a server has by the
+// key that lasts, which contracts/vectors/link.json holds. It also holds the
+// link service, cyfr-link (Serve), and the grammar of the link and of an
+// installation's request.
 //
 // The link service's outbound calls, the whole of the pinned tailcat
 // library's network use, are its own inventory:
 //   - at every start, a GET of https://tailcat.dev/derpmap.json, Tailscale's
 //     relay regions, with the header Tailcat-Mode: server (a DNS lookup;
 //     HTTPS_PROXY is honoured); where it gives none, or one that names no relay,
-//     the start runs by the map it last gave;
+//     the start runs by the map it last gave; none where the operator has a
+//     relay of their own (RelayVar), which is then the chosen region below and
+//     the only one;
 //   - at a start with no region kept (RegionFile), STUN over IPv4 and
 //     IPv6 to every region, falling back to an HTTPS /derp/latency-check
 //     and an ICMP echo per region;
-//   - while it runs, the chosen region alone: its relay on 443, STUN every
-//     20 to 26 seconds while a peer is connected, and a network check every
-//     5 minutes and on a network change;
+//   - while it runs, the chosen region alone: its relay on 443 or the port it
+//     gives, STUN every 20 to 26 seconds while a peer is connected, and a
+//     network check every 5 minutes and on a network change;
 //   - after a failed DNS lookup alone, a cloud resolver fallback that can
 //     ask 169.254.169.254 on Azure, Hyper-V or old GCP.
 //
@@ -36,24 +39,19 @@
 package link
 
 import (
-	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"regexp"
 	"strconv"
-	"strings"
 )
 
-// The .env names of the tunnel key: its private half and pre-shared key,
-// read by the link service alone, and its public half, which names the
-// server's private address.
-const (
-	KeyVar    = "CYFR_LINK_KEY"
-	PublicVar = "CYFR_LINK_PUBLIC"
-)
+// KeyVar is the .env name of the tunnel key: its private half and pre-shared
+// key, read by the link service alone.
+const KeyVar = "CYFR_LINK_KEY"
 
 // Public is a tunnel public key, the X25519 public half.
 type Public [32]byte
@@ -64,8 +62,8 @@ var (
 	base32Lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 )
 
-// ParsePublic reads CYFR_LINK_PUBLIC's text: exactly 64 lowercase
-// hexadecimal digits, the form the first run writes and the boot reads.
+// ParsePublic reads a tunnel public key as the home and cyfr-dial name one:
+// exactly 64 lowercase hexadecimal digits.
 func ParsePublic(text string) (Public, bool) {
 	var p Public
 	if !publicText.MatchString(text) {
@@ -75,15 +73,36 @@ func ParsePublic(text string) (Public, bool) {
 	return p, err == nil
 }
 
-// String is p as CYFR_LINK_PUBLIC holds it.
+// String is p as ParsePublic reads it.
 func (p Public) String() string { return hex.EncodeToString(p[:]) }
 
-// Name is the server's private name: `h-` and the first 16 characters of
+// HomeKey is the public half of the key a server lasts by, which every device
+// of it knows it by and which its teller alone uses.
+type HomeKey [32]byte
+
+// ParseHomeKey reads a key as String spells it: 32 bytes in unpadded
+// base64url, in their one spelling.
+func ParseHomeKey(text string) (HomeKey, bool) {
+	var k HomeKey
+	b, err := base64.RawURLEncoding.Strict().DecodeString(text)
+	// The decoder passes over line ends.
+	if err != nil || len(b) != len(k) || len(text) != base64.RawURLEncoding.EncodedLen(len(k)) {
+		return k, false
+	}
+	copy(k[:], b)
+	return k, true
+}
+
+// String is k as a link has it.
+func (k HomeKey) String() string { return base64.RawURLEncoding.EncodeToString(k[:]) }
+
+// Name is the server's private name: `h-` and the first 26 characters of
 // the lowercase, unpadded base32 (RFC 4648) of the SHA-256 of the key's
-// 32 bytes, 80 bits in 18 characters.
-func (p Public) Name() string {
-	sum := sha256.Sum256(p[:])
-	return "h-" + base32Lower.EncodeToString(sum[:])[:16]
+// 32 bytes, 130 bits in 28 characters. It stays when the tunnel's key is
+// another.
+func (k HomeKey) Name() string {
+	sum := sha256.Sum256(k[:])
+	return "h-" + base32Lower.EncodeToString(sum[:])[:26]
 }
 
 // Address is the server's address by its link on port:
@@ -91,37 +110,31 @@ func (p Public) Name() string {
 // whichever computer has the link. On its own machine it is at localhost. It is
 // the origin as a browser serialises it, so on port 80, http's default, it has
 // no port.
-func (p Public) Address(port int) string {
+func (k HomeKey) Address(port int) string {
 	if port == 80 {
-		return "http://" + p.Name() + ".localhost"
+		return "http://" + k.Name() + ".localhost"
 	}
-	return "http://" + p.Name() + ".localhost:" + strconv.Itoa(port)
+	return "http://" + k.Name() + ".localhost:" + strconv.Itoa(port)
 }
 
 // Mint is a new tunnel key: CYFR_LINK_KEY's text, the private key and the
 // pre-shared key in the text forms the link service reads
-// (`privkey:<hex>,psk:<hex>`), and the public half. The private key is 32
+// (`privkey:<hex>,psk:<hex>`). The private key is 32
 // random bytes clamped as an X25519 node key is; the pre-shared key is 32
 // random bytes, never all zero.
-func Mint() (string, Public, error) {
+func Mint() (string, error) {
 	var private, psk [32]byte
 	if _, err := rand.Read(private[:]); err != nil {
-		return "", Public{}, err
+		return "", err
 	}
 	private[0] &= 248
 	private[31] = (private[31] & 127) | 64
 	for psk == ([32]byte{}) {
 		if _, err := rand.Read(psk[:]); err != nil {
-			return "", Public{}, err
+			return "", err
 		}
 	}
-	k, err := ecdh.X25519().NewPrivateKey(private[:])
-	if err != nil {
-		return "", Public{}, err
-	}
-	var public Public
-	copy(public[:], k.PublicKey().Bytes())
-	return strings.Join([]string{"privkey:" + hex.EncodeToString(private[:]), "psk:" + hex.EncodeToString(psk[:])}, ","), public, nil
+	return "privkey:" + hex.EncodeToString(private[:]) + ",psk:" + hex.EncodeToString(psk[:]), nil
 }
 
 // errKeyText is ParseKey's one refusal. It names the variable and its

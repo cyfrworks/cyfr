@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, forgetsCanvases, threadView } from "./thread-view.ts";
 import { type Handed, type Home, isBrowsed, type Page as PageName, type Transport } from "./bridge.ts";
-import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
+import { type View, button, el, focused, focuses, sayings, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { dressed, forgetsFaces } from "./faces.ts";
@@ -144,7 +144,12 @@ export function workspace(transport: Transport): void {
       // What the crew wears may have been chosen elsewhere meanwhile.
       if (live && (!wasLive || restarted) && people.me) void dressed(kernel).catch(() => {});
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
-      if (page) first = entry !== undefined ? { page: "entries", entry: unversioned(entry) } : thread !== undefined ? { page: "thread", thread } : placeOf(page);
+      if (page) {
+        const place: Place = entry !== undefined ? { page: "entries", entry: unversioned(entry) } : thread !== undefined ? { page: "thread", thread } : placeOf(page);
+        // Led to a thread later, as by a press on a notice of the host's, they are there at once.
+        if (!people.me || isOut) [first, at] = [place, undefined];
+        else if (threadHere !== thread) go(place, true);
+      }
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
       if (live && isOut && people.me) letIn(at ?? first);
@@ -245,9 +250,10 @@ export function workspace(transport: Transport): void {
   };
   const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
   // Where the host has no bar of its own, it has a menu of its person's CYFRs come up at the name of this one. What stands in it is the host's to know. It says of itself that it is a button and no more: WebKit calls one with a menu a list to choose from, on Linux.
-  const homes: HTMLElement = button("", () => leads(homes, "homes"), { class: "home-way", "aria-describedby": "homes-too" });
-  // That menu comes for a press of the pointer or of a key alone, so an assistive program tells whoever presses by it of another way. WebKit hands on no `aria-description` on Linux.
-  const homesToo = el("p", { id: "homes-too", hidden: "" }, "The app’s own menu leads to your CYFRs too.");
+  const homes: HTMLElement = button("", () => leads(homes, "homes"), { class: "home-way" });
+  // That menu comes for a press of the pointer or of a key alone, so an assistive program tells whoever presses by it of another way.
+  const homesToo = sayings();
+  homesToo.of(homes, "The app’s own menu leads to your CYFRs too.");
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
   const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail);
   heads();
@@ -305,7 +311,7 @@ export function workspace(transport: Transport): void {
   function heads(): void {
     const named = [homeTile, homeName];
     if (!hasBar) homes.replaceChildren(...named, symbol("down"));
-    brand.replaceChildren(hasBar ? el("div", { class: "home-way" }, ...named) : homes, status, ...(hasBar ? [] : [homesToo]));
+    brand.replaceChildren(hasBar ? el("div", { class: "home-way" }, ...named) : homes, status, ...(hasBar ? [] : [homesToo.element]));
   }
 
   /** Shows the cards that wait, once it is known that the host does not show them itself. */

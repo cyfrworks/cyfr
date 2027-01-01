@@ -251,7 +251,16 @@ export class FakeElement {
     this.attributes.delete(name);
   }
 
+  /** The desktop app's engine on Linux hands these words on to nobody (`test/told.json`), so no page is given them: by the attribute, however it is spelt, or by the property a browser writes into it. */
+  get ariaDescription(): string | null {
+    return null;
+  }
+  set ariaDescription(words: string | null) {
+    throw new Error(`"${words}" as an aria-description is told to nobody on Linux: an element that it is described by says it`);
+  }
+
   setAttribute(name: string, value: string): void {
+    if (name.toLowerCase() === "aria-description") this.ariaDescription = value;
     this.attributes.set(name, value);
   }
 

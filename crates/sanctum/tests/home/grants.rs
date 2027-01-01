@@ -7,14 +7,16 @@
 use std::net::SocketAddr;
 
 use arca::testkit::by_hand;
+use prima::identity::grammar::Home as Address;
 use prima::placement::Placement;
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
 use prima::testkit::{integer, own_vectors, text};
 use sanctum::ops::{VaultAuthorize, VaultProviders};
 use sanctum::testing::{answers_kept, enters_anew, holds_back, renames, renews, revokes};
-use sanctum::{Addresses, CameBack};
+use sanctum::{Addresses, CameBack, Opened};
 
 use super::accounts::goes_and_is_back;
+use super::door::comes_at;
 use super::*;
 
 /// This CYFR's client at the provider, and an account there.
@@ -296,6 +298,47 @@ fn no_grant() -> Refusal {
         prima::Reason::new("grant_not_found"),
         "This sign-in is no longer waited for. Connect the account again.",
     )
+}
+
+/// Whoever is signed in by the home's link is sent back to an address of the
+/// home's that a browser opens, and is sent nowhere where it has none: on their
+/// own computer nothing of the home's answers at the name it has by its link.
+#[tokio::test]
+async fn a_provider_sends_nobody_back_to_the_name_a_home_has_by_its_link() {
+    let by_link = prima::link::private_address(&testing::home_key(), 4000.try_into().unwrap());
+    let ways = ["https://home.example", "https://cyfr.tail1a2b3c.ts.net"];
+    for (browser, network, back) in [
+        (Some(ways[0]), Some(ways[1]), Some(ways[0])),
+        (None, Some(ways[1]), Some(ways[1])),
+        (None, None, None),
+    ] {
+        let directory = Directory::holding(&[&alice()]);
+        let parse = |way: Option<&str>| way.and_then(Address::parse);
+        let home = home_of_parts(None, directory, |parts| Parts {
+            ways: Opened {
+                browser: parse(browser),
+                network: parse(network),
+                app: Address::parse("https://cyfr.run"),
+            },
+            ..parts
+        });
+        let me = home.alice().await;
+        home.stores(&me, a_client(1)).await;
+        let there = comes_at(&home, &alice(), &by_link, None).await;
+        let Some(back) = back else {
+            let refused = home.authorize(&there, raw(an_account(ACCOUNT, 1))).await;
+            assert_eq!(why(refused).1, "no_browser_address");
+            continue;
+        };
+        let begun = answer(
+            home.asks_for(&there, &alice(), an_account(ACCOUNT, 1))
+                .await,
+        );
+        let url = begun["authorizing"]["url"].as_str().unwrap();
+        let back = back.replace(':', "%3A").replace('/', "%2F");
+        let want = format!("{back}%2Fauth%2Foauth%2Fcallback");
+        assert_eq!(said(url, "redirect_uri"), want);
+    }
 }
 
 /// The whole of it: a person signs for an account, is sent to the provider's

@@ -7,6 +7,7 @@
 // browser's host hands over one port; a native host offers one command and
 // one channel (`host/tauri.ts`). The messages are the same on both.
 
+import { isByLink } from "../../shared/src/address.ts";
 import type { Refusal, Saved } from "./kernel.ts";
 import { SECTIONS } from "./places.ts";
 
@@ -23,8 +24,8 @@ export interface Home {
   state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out";
 }
 
-/** Whether a browser has a way to the home at `origin`: not to one under the name that only its private link leads to (`prima::link::is_private_host`). */
-export const isBrowsed = (origin: string): boolean => origin !== "" && !/^h-[a-z2-7]{16}\.localhost$/.test(new URL(origin).hostname);
+/** Whether a browser has a way to the home at `origin`: not to one under the name that only its private link leads to. */
+export const isBrowsed = (origin: string): boolean => origin !== "" && !isByLink(origin);
 
 export type ToHost =
   | { t: "op"; id: number; op: string; args: object; idem: string }
@@ -81,7 +82,7 @@ export interface Handed {
 
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
-  /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the thread they had open, or the entry they signed to publish from there. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
+  /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the thread they had open, or the entry they signed to publish from there. A later one says the page `thread` with a thread where the host leads them there, as by a press on a notice. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
   home(home: Home, more: { bar?: boolean; draft?: string; page?: Page; thread?: string; entry?: string; signed?: true; refused?: Handed; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
@@ -205,7 +206,7 @@ export class HostBridge {
         for (const msg of waiting) this.post(msg);
       }
       if (restarted && this.#unread) this.post({ t: "unread", unread: true });
-      const page = first ? PAGES.find((name) => name === message.page) : undefined;
+      const page = first || (message.page === "thread" && typeof message.thread === "string") ? PAGES.find((name) => name === message.page) : undefined;
       const { refused } = message;
       const handed = isHeld(refused) && typeof refused.op === "string" && isHeld(refused.args) ? { refused: { op: refused.op, args: refused.args as Record<string, unknown>, why: typeof refused.why === "string" ? refused.why : "" } } : {};
       this.#to.home(home, { ...(first ? { bar: message.bar === true } : {}), ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), ...(page === "thread" && typeof message.thread === "string" ? { thread: message.thread } : {}), ...(page === "entries" && typeof message.entry === "string" ? { entry: message.entry } : {}), ...(message.signed === true ? { signed: true } : {}), ...handed, restarted });

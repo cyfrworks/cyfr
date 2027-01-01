@@ -18,6 +18,7 @@ mod ended;
 mod front;
 mod later;
 mod lock;
+pub mod notices;
 mod presence;
 mod presses;
 mod publish;

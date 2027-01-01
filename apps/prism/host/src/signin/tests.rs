@@ -379,12 +379,15 @@ fn a_return_that_is_not_the_open_attempts_changes_nothing() {
         ("none of another", Return::None { attempt: other }, 1, false),
         ("none too late", Return::None { attempt }, ATTEMPT_MS, false),
     ] {
+        assert!(!device.sign_in.awaits(&back, now), "{why}");
         assert!(device.sign_in.returned(&back, now).is_empty(), "{why}");
         assert_eq!(device.sign_in.is_unasked(&back, now), is_unasked, "{why}");
     }
     // It is open still, and taken once.
     let back = device.done(&pending);
+    assert!(device.sign_in.awaits(&back, 2));
     assert!(!device.sign_in.returned(&back, 2).is_empty());
+    assert!(!device.sign_in.awaits(&back, 2));
     assert!(device.sign_in.returned(&back, 2).is_empty());
 }
 

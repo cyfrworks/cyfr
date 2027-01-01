@@ -103,12 +103,16 @@ if [ "$1" = compose ]; then
   sub="$1"
   shift
   case "$sub" in
-    exec) answer rpc ;;
+    exec)
+      # What is told by standard input is kept, a line for each call.
+      case "$*" in *" link-moves "*) IFS= read -r told; printf '%s\n' "$told" >> "$d/told" ;; esac
+      answer rpc ;;
     stop) answer "stop-${1:-all}" ;;
     up) case "$*" in *--no-deps*) answer up-no-deps ;; *) answer up ;; esac ;;
     ps) case "$*" in *--format*) answer stack ;; *) answer ps ;; esac ;;
     config) case "$*" in *--services*) answer services ;; *) answer config ;; esac ;;
     run)
+      case "$*" in *" link region") answer link-region ;; esac
       n="$(cat "$d/eval.live" 2>/dev/null || echo 0)"
       if [ "$n" -gt 0 ]; then
         echo $((n - 1)) > "$d/eval.live"

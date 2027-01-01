@@ -97,9 +97,9 @@ func TestAFirstUpThatMakesNoSetupLinkStartsNothing(t *testing.T) {
 // computer, and the browser's beside it: a proxy that is set may serve nothing
 // yet. Any later start says the start and Prism's addresses alone.
 func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
-	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testLinkLine + scenarioKeys
-	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
-	const proxy = "CYFR_BROWSER=proxy\nCYFR_HOST=cyfr.example.com\nCYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PROXY_PUBLISH=127.0.0.1:4001\nCYFR_TRUSTED_PROXY_HOPS=1\nCYFR_PORT=4123\n" + testLinkLine + scenarioKeys
+	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testHomeLine + scenarioKeys
+	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testHomeLine + scenarioKeys
+	const proxy = "CYFR_BROWSER=proxy\nCYFR_HOST=cyfr.example.com\nCYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PROXY_PUBLISH=127.0.0.1:4001\nCYFR_TRUSTED_PROXY_HOPS=1\nCYFR_PORT=4123\n" + testHomeLine + scenarioKeys
 	overSSH(t)
 	for _, c := range []struct {
 		name, env     string
@@ -197,6 +197,30 @@ func TestSetupLinkMakesOneOfAStoppedCYFR(t *testing.T) {
 			}
 			if holder := s.engine.held(); holder != "" {
 				t.Errorf("the lock is still held, by %s", holder)
+			}
+		})
+	}
+}
+
+// With the private link on, the link made is said for the CYFR app first, by
+// that link and as the key it is; where the link is not ready yet it says what
+// makes one.
+func TestSetupLinkIsSaidForTheAppToo(t *testing.T) {
+	for name, ready := range map[string]bool{"ready": true, "not ready": false} {
+		t.Run(name, func(t *testing.T) {
+			s := setupLinkScenario(t, "running")
+			s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+			l := serverLink(t)
+			want := strings.Replace(strings.TrimPrefix(appSetup(l, madeToken), "\n"), "set up its first person", "administer this CYFR", 1)
+			if ready {
+				s.answer("rpc.out", linkText(l))
+			} else {
+				s.answer("rpc.out", linkMarker+"\n")
+				want = "CYFR's private link is not ready yet (the link service has not given the server its link), so there is no setup link for the CYFR app. `cyfr setup-link` makes one once `cyfr access link show` prints the link.\n\nOr, in a browser:\n"
+			}
+			var out bytes.Buffer
+			if err := runSetupLink(t.Context(), true, &out); err != nil || !strings.HasSuffix(out.String(), "Starting CYFR...\n"+want+madeLink) {
+				t.Errorf("cyfr setup-link answered %v and printed\n%s\nwant it to end\n%s", err, out.String(), want+madeLink)
 			}
 		})
 	}
@@ -311,7 +335,7 @@ func TestTheSetupLinkCommand(t *testing.T) {
 // the start's own sentence and exit status. Whoever is here over SSH is told
 // how to bring that address to their own computer.
 func TestASetupLinkOfACYFROnThisMachineAloneOpensHere(t *testing.T) {
-	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
+	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testHomeLine + scenarioKeys
 	refusal := access.Refuse("tailnet_node_mismatch", mismatch()).Message()
 	here := "http://localhost:4000/setup#" + madeToken + " on this computer to "
 	runs := map[string]func(s *updateScenario, out *bytes.Buffer) error{
@@ -407,7 +431,7 @@ func TestTheFirstSetupLinkIsOneLineOfTheOutput(t *testing.T) {
 // A link at an address this computer alone answers at is said over SSH with
 // what brings it to the person's own; one at a browser address opens anywhere.
 func TestASetupLinkOverSSH(t *testing.T) {
-	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
+	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + testHomeLine + scenarioKeys
 	const tunnel = "http://localhost:4000 answers on this machine alone. On your own computer, run this and leave it open, with the name you reached this machine by:\n" + sshLine + "\n"
 	saved := machine.remote
 	t.Cleanup(func() { machine.remote = saved })

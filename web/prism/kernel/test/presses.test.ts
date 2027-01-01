@@ -46,6 +46,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["card.ts", '"Later"', '"guard"'],
     // An answer of a card's own: a safe one says no, and waits as a no does.
     ["card.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
+    // Has the device removed that a card tells of: it only takes something away, and is signed for next.
+    ["card.ts", '"Remove"', '"guard"'],
     // Closes a form: one with nothing to send is the word of how something ended, and that is read first.
     ["form.ts", "closes", 'submit ? "nothing" : "guard"'],
     // What there is to do after a form is over: it opens another form, copies or leaves for a provider's page, and sends nothing itself. It has the focus as its page comes.
@@ -101,12 +103,9 @@ test("on the Security page only what takes something away is done before the lin
     ["Use again", "system.reenable", false],
     ["Go on", "channel.update", false],
     ["Use again", "system.reenable", false],
-    ["Refuse", "pairing.settle", true],
-    ["Let in", "pairing.settle", false],
+    ["Refuse", "pairing.refuse", true],
     ["Remove", "pairing.remove", true],
-    ["Let back in", "pairing.readmit", false],
     ["Remove", "pairing.remove", true],
-    ["Let back in", "pairing.readmit", false],
     ["Sign out", "session.end", true],
     ["Sign out", "session.revoke", true],
     ["Sign out everywhere else", "session.revoke_others", true],

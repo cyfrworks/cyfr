@@ -7,9 +7,18 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,9 +69,9 @@ func linkSaid(t *testing.T, line, text string) string {
 }
 
 const (
-	linkLine   = "CYFR's link, which no browser opens (`cyfr access browser` gives CYFR an address that one does):"
+	linkLine   = "CYFR's private link, which the CYFR app opens and no browser does (`cyfr access browser` gives CYFR an address that one does):"
 	linkSecret = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-	waitLine   = "Waiting up to a minute for CYFR's link; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.\n"
+	waitLine   = "Waiting up to a minute for CYFR's private link; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.\n"
 	// upRest is what follows the link in the ending of cyfr up in
 	// linkScenario, on this machine's own terminal: CYFR's two addresses.
 	upRest = "\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n"
@@ -72,7 +81,7 @@ const (
 
 // notReady is what is said of a link that is not ready yet, for why.
 func notReady(why string) string {
-	return "CYFR's link is not ready yet (" + why + "). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n"
+	return "CYFR's private link is not ready yet (" + why + "). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n"
 }
 
 // setHere is how a first start with no browser address says its setup link, at
@@ -104,7 +113,7 @@ func (s *updateScenario) linkLog(text string) {
 // `cyfr access status` says why the link is not connected in the link service's
 // own last words, and what turns it off; of one that serves it says nothing.
 func TestStatusSaysWhyTheLinkIsNotConnected(t *testing.T) {
-	const down = "CYFR's link is not connected; the link service last said: cannot start: no relay answers. It goes on trying by itself, and `cyfr access link off` turns it off.\n"
+	const down = "CYFR's private link is not connected; the link service last said: cannot start: no relay answers. It goes on trying by itself, and `cyfr access link off` turns it off.\n"
 	for name, c := range map[string]struct {
 		log  string
 		down bool
@@ -144,33 +153,35 @@ func headSelection(t *testing.T, s *updateScenario) string {
 // With the link on, `cyfr up` reads the link the endpoint holds under the
 // lock, and nothing of the link service itself (it keeps its own relay
 // region), and prints it with its QR code, then CYFR's addresses. A first
-// start, no one set up, still ends on the setup link in a browser, whether
-// the link is ready or not: over SSH with the command that brings CYFR's
-// address to the person's own computer, and at its browser address where it
-// has one.
+// start, no one set up, says the setup link for the CYFR app in the link's
+// place, after CYFR's addresses, and waits for it as long as a change does; then
+// it in a browser, whether the link is ready or not: over SSH with the command
+// that brings CYFR's address to the person's own computer, and at its browser
+// address where it has one.
 func TestUpPrintsTheLink(t *testing.T) {
 	const none = "the link service has not given the server its link"
 	overSSH(t)
 	l := serverLink(t)
-	first := "\nOpen https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink
+	first := "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink
+	here, there := strings.TrimPrefix(setHere(testPrivate, madeToken), "\n"), strings.TrimPrefix(tunnelledTo(testPrivate, madeToken), "\n")
 	for _, c := range []struct {
 		name          string
 		local, remote bool
 		later         bool
 		ready         bool
-		rest          string
+		where, rest   string
 	}{
-		{name: "a first start", ready: true, rest: upRest + first},
-		{name: "a first start, the link not ready", rest: upRest + first},
-		{name: "a first start on this computer alone", local: true, ready: true, rest: "\n  Prism on this computer: " + testPrivate + "/\n" + setHere(testPrivate, madeToken)},
-		{name: "a first start on this computer alone, over SSH", local: true, remote: true, ready: true, rest: tunnelledTo(testPrivate, madeToken)},
-		{name: "a first start on this computer alone, over SSH, the link not ready", local: true, remote: true, rest: tunnelledTo(testPrivate, madeToken)},
-		{name: "a later start", later: true, ready: true, rest: upRest},
+		{name: "a first start", ready: true, where: upRest, rest: first},
+		{name: "a first start, the link not ready", where: upRest, rest: first},
+		{name: "a first start on this computer alone", local: true, ready: true, where: "\n  Prism on this computer: " + testPrivate + "/\n", rest: here},
+		{name: "a first start on this computer alone, over SSH", local: true, remote: true, ready: true, rest: there},
+		{name: "a first start on this computer alone, over SSH, the link not ready", local: true, remote: true, rest: there},
+		{name: "a later start", later: true, ready: true, where: upRest},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := linkScenario(t, "")
 			if c.local {
-				s.edit(".env", "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+testLinkLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+				s.edit(".env", "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+testHomeLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			}
 			terminal := !c.local
 			askTerminal = func() bool { return terminal }
@@ -193,7 +204,18 @@ func TestUpPrintsTheLink(t *testing.T) {
 			if err := runUp(context.Background(), &out, false); err != nil {
 				t.Fatalf("cyfr up: %v", err)
 			}
-			if want := "CYFR is running.\n\n" + said + c.rest; out.String() != want {
+			want := "CYFR is running.\n\n" + said + c.where
+			switch {
+			case !c.later && c.ready:
+				want = "CYFR is running.\n" + c.where + appSetup(l, madeToken) + c.rest
+			case !c.later:
+				wait := waitLine
+				if !terminal {
+					wait = strings.Replace(wait, " Ctrl-C stops the wait, and", "", 1)
+				}
+				want = "CYFR is running.\n" + wait + c.where + "\nCYFR's private link is not ready yet (" + none + "), so there is no setup link for the CYFR app. `cyfr setup-link` makes one once `cyfr access link show` prints the link.\n\nOr, in a browser:\n" + c.rest
+			}
+			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 			}
 			if c.ready {
@@ -209,6 +231,51 @@ func TestUpPrintsTheLink(t *testing.T) {
 			}
 			if holder := s.engine.held(); holder != "" {
 				t.Errorf("the lock is still held, by %s", holder)
+			}
+		})
+	}
+}
+
+// A CYFR whose tailnet cannot serve it yet runs on this computer alone, and the
+// private link leads to it all the same. So each start, and `cyfr setup-link`,
+// says the link where it is on, first and as it does of any other CYFR; the
+// start keeps its own sentence and exit status.
+func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
+	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n"
+	refusal := access.Refuse("tailnet_https_off", httpsOff()).Message()
+	l := serverLink(t)
+	here := strings.TrimPrefix(setHere(testPrivate, madeToken), "\n") + hereAlone
+	up := func(out *bytes.Buffer) error { return runUp(t.Context(), out, false) }
+	for name, c := range map[string]struct {
+		first bool
+		run   func(out *bytes.Buffer) error
+		want  string
+	}{
+		"a first start":   {true, up, appSetup(l, madeToken) + here},
+		"a later start":   {false, up, "\n" + linkPasted(linkLine, l.String())},
+		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, strings.Replace(appSetup(l, madeToken), "set up its first person", "administer this CYFR", 1) + "Open " + testPrivate + "/setup#" + madeToken + " on this computer to administer this CYFR.\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := linkScenario(t, "")
+			s.edit(".env", tailnet+testHomeLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "running"}}}
+			s.engine.startReceipt = startedLocalFor("start", "tailnet_https_off", httpsOff())
+			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
+			s.answer("rpc.out", linkText(l))
+			askTerminal = func() bool { return false }
+			saved := machine.remote
+			t.Cleanup(func() { machine.remote = saved })
+			machine.remote = func() bool { return false }
+			if c.first {
+				s.fresh()
+			}
+			var out bytes.Buffer
+			err := c.run(&out)
+			if err == nil || err.Error() != refusal || ExitStatus(err) != exitStartedLocally {
+				t.Errorf("it answered %v (exit %d), want the start's own refusal and exit 3", err, ExitStatus(err))
+			}
+			if !strings.HasSuffix("\n"+out.String(), c.want) {
+				t.Errorf("it printed\n%s\nwant it to end\n%s", out.String(), c.want)
 			}
 		})
 	}
@@ -245,7 +312,7 @@ func TestUpWithNoTerminalPrintsTheLinkAlone(t *testing.T) {
 	if err := runLink(context.Background(), "on", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link on: %v", err)
 	}
-	if want := "\nWaiting up to a minute for CYFR's link; `cyfr access link show` prints the link later.\n" + notReady("the link service has not given the server its link"); !strings.HasSuffix(out.String(), want) {
+	if want := "\nWaiting up to a minute for CYFR's private link; `cyfr access link show` prints the link later.\n" + notReady("the link service has not given the server its link"); !strings.HasSuffix(out.String(), want) {
 		t.Errorf("cyfr access link on with no terminal and no link printed\n%s\nwant it to end\n%s", out.String(), want)
 	}
 }
@@ -382,15 +449,16 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+	const app = "by the CYFR app, through its private link, and "
 	reached := "by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine"
 
 	var out bytes.Buffer
 	if err := runLink(context.Background(), "off", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link off: %v\n%s", err, out.String())
 	}
-	want := "CYFR will be reached " + reached + ".\n  CYFR's link: on → off\n" +
+	want := "CYFR will be reached " + reached + ".\n  CYFR's private link: on → off\n" +
 		"Done. CYFR is reached " + reached + ".\n" +
-		"Nothing reaches this CYFR through its link any more.\n"
+		"Nothing reaches this CYFR through its private link any more.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access link off printed\n%s\nwant\n%s", out.String(), want)
 	}
@@ -406,8 +474,8 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 	if err := runLink(context.Background(), "on", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link on: %v\n%s", err, out.String())
 	}
-	want = "CYFR will be reached " + reached + ".\n  CYFR's link: off → on\n" +
-		"Done. CYFR is reached " + reached + ".\n" + linkSaid(t, linkLine, l.String())
+	want = "CYFR will be reached " + app + reached + ".\n  CYFR's private link: off → on\n" +
+		"Done. CYFR is reached " + app + reached + ".\n" + linkSaid(t, linkLine, l.String())
 	if out.String() != want {
 		t.Errorf("cyfr access link on printed\n%s\nwant\n%s", out.String(), want)
 	}
@@ -429,7 +497,7 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 func TestAccessLinkOnRefusesAMissingControlKey(t *testing.T) {
 	s := linkScenario(t, "")
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
-	const refused = "CYFR's link cannot be turned on: CYFR_LINK_SECRET in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again."
+	const refused = "CYFR's private link cannot be turned on: CYFR_LINK_SECRET in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again."
 	for _, env := range []string{scenarioEnv, scenarioEnv + "CYFR_LINK_SECRET=" + strings.ToUpper(linkSecret) + "\n"} {
 		s.edit(".env", env)
 		for _, yes := range []bool{true, false} {
@@ -456,13 +524,13 @@ func TestAccessLinkChangesNothingUnasked(t *testing.T) {
 	s := linkScenario(t, "")
 	before := read(t, ".env")
 	err := runLink(context.Background(), "on", true, "", &bytes.Buffer{})
-	if err == nil || err.Error() != "CYFR's link is on already. Nothing was changed." {
+	if err == nil || err.Error() != "CYFR's private link is on already. Nothing was changed." {
 		t.Errorf("a link on already answered %v", err)
 	}
 	var shown bytes.Buffer
 	locks := s.engine.locks
 	err = runLink(context.Background(), "off", false, "", &shown)
-	if !errors.Is(err, errNoTerminal) || s.engine.locks != locks || !strings.HasSuffix(shown.String(), "  CYFR's link: on → off\n") {
+	if !errors.Is(err, errNoTerminal) || s.engine.locks != locks || !strings.HasSuffix(shown.String(), "  CYFR's private link: on → off\n") {
 		t.Errorf("no terminal answered %v after\n%s", err, shown.String())
 	}
 	askTerminal = func() bool { return true }
@@ -489,7 +557,7 @@ func TestAccessLinkShow(t *testing.T) {
 	}
 	s.answer("rpc.out", linkMarker+"\n")
 	err := runLink(context.Background(), "show", false, "", &bytes.Buffer{})
-	if err == nil || err.Error() != "CYFR's link is not ready yet (the link service has not given the server its link). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off." {
+	if err == nil || err.Error() != "CYFR's private link is not ready yet (the link service has not given the server its link). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off." {
 		t.Errorf("show of a link not ready answered %v", err)
 	}
 	if n := strings.Count(strings.Join(s.log(), "\n"), linkReadLine); n != 2 {
@@ -497,7 +565,7 @@ func TestAccessLinkShow(t *testing.T) {
 	}
 	s.edit(".env", scenarioEnv)
 	err = runLink(context.Background(), "show", false, "", &bytes.Buffer{})
-	if err == nil || !strings.HasPrefix(err.Error(), "CYFR's link is off") {
+	if err == nil || !strings.HasPrefix(err.Error(), "CYFR's private link is off") {
 		t.Errorf("show of a link that is off answered %v", err)
 	}
 	if holder := s.engine.held(); holder != "" {
@@ -506,16 +574,15 @@ func TestAccessLinkShow(t *testing.T) {
 }
 
 // `cyfr access link rotate` mints a new tunnel key, as the first run does, and
-// writes both halves to .env under the lock: a new public half, 64
-// lowercase hex, beside the key it is the public half of, after what the
-// change says of itself (rotateSays), this CYFR having booted with someone
-// set up on it. A running CYFR is held
-// before the write and started again after it, which closes the hold, and
-// the new link is printed; a stopped one is left stopped.
+// writes it to .env under the lock, after what the change says of itself
+// (rotateSays). A running CYFR is held before the write. Once the key is kept it
+// tells its devices where its tunnel is about to be, by standard input, and is
+// started again, which closes the hold, and how many were told and the new link
+// are printed; a stopped one is left stopped.
 func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	s := linkScenario(t, "CYFR_LINK_KEY=privkey:"+strings.Repeat("1", 64)+",psk:"+strings.Repeat("2", 64)+"\n")
 	l := serverLink(t)
-	s.answer("rpc.out", linkText(l))
+	s.answer("rpc.out", linkText(l)+toldMarker+`{"told":3,"later":0,"by_hand":1}`+"\n")
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	oldKey := envAssignments(".env")[link.KeyVar]
 	before := read(t, ".env")
@@ -530,21 +597,27 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 		t.Fatalf("cyfr access link rotate: %v\n%s", err, out.String())
 	}
 	env := envAssignments(".env")
-	public := env[link.PublicVar]
-	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(public) || public == testLinkPublic {
-		t.Fatalf("rotate left CYFR_LINK_PUBLIC %q", public)
-	}
-	if _, _, err := link.ParseKey(env[link.KeyVar]); err != nil || env[link.KeyVar] == oldKey {
+	key := env[link.KeyVar]
+	if _, _, err := link.ParseKey(key); err != nil || key == oldKey {
 		t.Errorf("rotate left CYFR_LINK_KEY unread (%v) or unchanged", err)
 	}
-	want := rotateSays + rotateEnds + linkPasted(linkLine, l.String())
+	want := rotateSays + rotateEnds +
+		"3 computers have the new link.\n1 computer was off and has no other way to CYFR: open the new link in the CYFR app there.\n" +
+		linkPasted(linkLine, l.String())
 	if out.String() != want {
 		t.Errorf("rotate printed\n%s\nwant\n%s", out.String(), want)
 	}
+	if to, err := l.Moved(key); err != nil || s.told() != string(to)+"\n" {
+		t.Errorf("the devices were told %q, and the new key's is %q (%v)", s.told(), to, err)
+	}
 	log := s.log()
+	tell := slices.IndexFunc(log, func(line string) bool { return strings.Contains(line, " admin link-moves ") })
 	hold, start := slices.Index(log, "ENGINE hold "+rotateCause), slices.Index(log, "ENGINE start "+rotateCause)
-	if hold < 0 || start < hold {
-		t.Errorf("rotate did not hold the running stack before its start:\n%s", strings.Join(log, "\n"))
+	if hold < 0 || tell < hold || start < tell {
+		t.Errorf("rotate did not hold the running stack, then tell the devices, then start it:\n%s", strings.Join(log, "\n"))
+	}
+	if tell >= 0 && strings.Contains(log[tell], "tc") {
+		t.Errorf("the address is an argument: %s", log[tell])
 	}
 
 	// A stopped CYFR gets the key in .env and no start.
@@ -554,13 +627,13 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	if err := runLink(context.Background(), "rotate", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link rotate: %v", err)
 	}
-	if envAssignments(".env")[link.PublicVar] == public {
-		t.Error("a second rotate kept the public half")
+	if envAssignments(".env")[link.KeyVar] == key {
+		t.Error("a second rotate kept the key")
 	}
 	restarted := slices.ContainsFunc(s.log()[mark:], func(line string) bool {
 		return strings.HasPrefix(line, "ENGINE hold") || strings.HasPrefix(line, "ENGINE start")
 	})
-	if restarted || !strings.Contains(out.String(), "CYFR is not running; `cyfr up` starts it and prints the link.\n") {
+	if restarted || !strings.Contains(out.String(), "CYFR is not running, so no computer was told: open the new link in the CYFR app on every one that comes by it. `cyfr up` starts CYFR and prints the link.\n") {
 		t.Errorf("a rotate of a stopped CYFR ran\n%s\nand printed\n%s", strings.Join(s.log()[mark:], "\n"), out.String())
 	}
 	if holder := s.engine.held(); holder != "" {
@@ -568,17 +641,145 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	}
 }
 
-// `cyfr access status` says whether the link is on, and with it on no
-// longer says only this computer reaches CYFR.
+// told is what the scenario's CYFR was told of where its tunnel is about to be.
+func (s *updateScenario) told() string {
+	s.t.Helper()
+	told, err := os.ReadFile(filepath.Join(s.fake, "told"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.t.Fatal(err)
+	}
+	return string(told)
+}
+
+// A rotate whose devices cannot be told is made all the same and says so, since
+// the old key may be in somebody else's hands. One that cannot record its start
+// or keep the key tells them nothing: they would be left with a link that nothing
+// leads to.
+func TestARotateThatTellsNobody(t *testing.T) {
+	running := access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+	for name, answer := range map[string]string{
+		"no link yet": linkMarker + "\n",
+		"no numbers":  linkText(serverLink(t)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := linkScenario(t, "")
+			s.answer("rpc.out", answer)
+			s.engine.status = running
+			var out strings.Builder
+			if err := runLink(t.Context(), "rotate", true, "", &out); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := link.ParseKey(envAssignments(".env")[link.KeyVar]); err != nil || !strings.Contains(out.String(), "No computer could be told the new link (") {
+				t.Errorf("the rotate left the key unread (%v) and printed\n%s", err, out.String())
+			}
+		})
+	}
+	for name, fails := range map[string]func(*testing.T, *updateScenario){
+		"no hold": func(_ *testing.T, s *updateScenario) { s.engine.holdErr = errors.New("no room") },
+		"no key kept": func(t *testing.T, _ *updateScenario) {
+			// What .env is written by has its name taken.
+			if err := os.Chmod(".", 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(".", 0o700) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, l := linkScenario(t, ""), serverLink(t)
+			s.answer("rpc.out", linkText(l)+toldMarker+`{"told":1,"later":0,"by_hand":0}`+"\n")
+			s.engine.status = running
+			before := read(t, ".env")
+			fails(t, s)
+			err := runLink(t.Context(), "rotate", true, "", &strings.Builder{})
+			if err == nil || !strings.Contains(strings.ToLower(err.Error()), "nothing was changed") || read(t, ".env") != before {
+				t.Errorf("the rotate answered %v", err)
+			}
+			if told := s.told(); told != "" {
+				t.Errorf("its devices were told %q", told)
+			}
+		})
+	}
+}
+
+func TestWhatARotateSaysOfTheComputers(t *testing.T) {
+	for want, told := range map[string]linkTold{
+		"No computer is let in yet that would need it.": {},
+		"1 computer has the new link.":                  {Told: 1},
+		"3 computers have the new link.\n2 computers were off and get it when they next come by https://cyfr.example.com.": {Told: 3, Later: 2},
+		"1 computer was off and gets it when it next comes by https://cyfr.example.com.":                                   {Later: 1},
+		"2 computers were off and have no other way to CYFR: open the new link in the CYFR app on each.":                   {ByHand: 2},
+	} {
+		if says := told.says("https://cyfr.example.com"); says != want {
+			t.Errorf("%+v is said as %q, want %q", told, says, want)
+		}
+	}
+}
+
+// `cyfr access link expect` has whoever is named knock for ten minutes and ends
+// on the link; with nobody named it is of the one person there is, and else says
+// who is here. It lets nobody in and says so.
+func TestAccessLinkExpect(t *testing.T) {
+	s, l := linkScenario(t, ""), serverLink(t)
+	expect := func(args ...string) (string, error) {
+		t.Helper()
+		var out strings.Builder
+		if err := accessLinkCmd.Args(accessLinkCmd, append([]string{"expect"}, args...)); err != nil {
+			t.Fatal(err)
+		}
+		err := runLinkExpect(t.Context(), strings.Join(args, ""), &out)
+		return out.String(), err
+	}
+	s.answer("rpc.out", expectMarker+`{"whose":"alice","link":"`+l.String()+`","page":"https://cyfr.run/open#1/4000/tc","until":"2026-12-31T12:10:00Z"}`+"\n")
+	said := "For ten minutes a computer of alice's can ask to be let in by CYFR's private link. Nobody is let in by this: alice does that on that computer, with their passkey. Have them open this there, or add CYFR by it in the app:\nhttps://cyfr.run/open#1/4000/tc\n"
+	if out, err := expect("alice"); err != nil || out != said {
+		t.Errorf("expect alice answered %v and printed\n%s\nwant\n%s", err, out, said)
+	}
+	asked := func() bool {
+		return slices.ContainsFunc(s.log(), func(line string) bool {
+			return strings.Contains(line, " admin expect ") && strings.HasSuffix(line, " --whose alice")
+		})
+	}
+	if !asked() {
+		t.Errorf("CYFR was not asked for alice:\n%s", strings.Join(s.log(), "\n"))
+	}
+	for _, c := range []struct{ here, named, says string }{
+		{`["alice","bob"]`, "", "Say whose computer it is: `cyfr access link expect <name>`. Here are: alice, bob. Nobody is expected."},
+		{`["alice","bob"]`, "carol", "Nobody here is called \"carol\". Say whose computer it is: `cyfr access link expect <name>`. Here are: alice, bob. Nobody is expected."},
+		{`[]`, "", "Nobody is in this CYFR yet, so there is nobody whose computer it could be. `cyfr setup-link` makes the link that sets up its first person."},
+	} {
+		s.answer("rpc.out", expectMarker+`{"here":`+c.here+"}\n")
+		if out, err := expect(c.named); err == nil || err.Error() != c.says || out != "" {
+			t.Errorf("expect %q answered %v and printed %q", c.named, err, out)
+		}
+	}
+	s.answer("rpc.exit", "4")
+	if _, err := expect("alice"); err == nil || !strings.Contains(err.Error(), "Nobody is expected.") {
+		t.Errorf("a CYFR that does not answer: %v", err)
+	}
+	s.edit(".env", scenarioEnv)
+	mark := len(s.log())
+	if _, err := expect("alice"); err == nil || !strings.Contains(err.Error(), "`cyfr access link on` turns it on.") || strings.Contains(strings.Join(s.log()[mark:], "\n"), " admin expect ") {
+		t.Errorf("with the link off: %v", err)
+	}
+	for _, wrong := range [][]string{{"expect", "a", "b"}, {"rotate", "alice"}, {}} {
+		if accessLinkCmd.Args(accessLinkCmd, wrong) == nil {
+			t.Errorf("cyfr access link takes %q", wrong)
+		}
+	}
+	if holder := s.engine.held(); holder != "" {
+		t.Errorf("the lock is still held, by %s", holder)
+	}
+}
+
+// `cyfr access status` says whether the link is on, and whom it lets through.
 func TestAccessStatusSaysTheLink(t *testing.T) {
 	s := newAccessProject(t)
 	for _, c := range []struct {
 		profiles []string
-		who      string
-		link     string
+		says     string
 	}{
-		{[]string{access.ProfileLink}, "this computer, and the devices you approve through CYFR's link", "on"},
-		{[]string{}, "only this computer", "off"},
+		{[]string{access.ProfileLink}, "on. Only people who are let in get through."},
+		{[]string{}, "off."},
 	} {
 		head := access.Head{Browser: access.BrowserNone, Host: "localhost", Port: 4000, Profiles: c.profiles}
 		s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate)}
@@ -586,21 +787,20 @@ func TestAccessStatusSaysTheLink(t *testing.T) {
 		if err := runAccessStatus(context.Background(), &out); err != nil {
 			t.Fatal(err)
 		}
-		for _, line := range []string{"  Who can reach CYFR: " + c.who + "\n", "  CYFR's link: " + c.link + "\n"} {
-			if !strings.Contains(out.String(), line) {
-				t.Errorf("the status lacks %q:\n%s", line, out.String())
-			}
+		if line := "  The CYFR app, by a private link: " + c.says + "\n"; !strings.Contains(out.String(), line) {
+			t.Errorf("the status lacks %q:\n%s", line, out.String())
 		}
 	}
 }
 
 const (
 	// rotateSays is what a rotate prints before it is made: that the link
-	// changes, that whoever comes by the new one is let in anew, and that no
+	// changes, that whoever is let in stays so and who is told, and that no
 	// address a browser opens changes.
-	rotateSays = "This gives CYFR a new tunnel key, and with it a new link, so every installation that reaches it by its link must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + testPrivate + " on this computer among them.\n"
-	// rotateEnds is what it prints once made, before the new link.
-	rotateEnds = "Done. CYFR's link is new: give every installation that reaches it by its link the new link.\n"
+	rotateSays = "This gives CYFR a new tunnel key, and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in. Those that are connected are told the new link first; one that is off needs another address of CYFR's, or the new link by hand. The addresses a browser opens CYFR at stay as they are, " + testPrivate + " on this computer among them.\n"
+	// rotateEnds is what it prints once made, before how many were told and the
+	// new link.
+	rotateEnds = "Done. CYFR's private link is new.\n"
 )
 
 // The tunnel key names the link and no address: the one CYFR has on this
@@ -632,9 +832,258 @@ func TestARotateIsOfTheLinkAlone(t *testing.T) {
 			t.Errorf("cyfr access link says %q of itself", wrong)
 		}
 	}
-	for _, says := range []string{"rotate  gives CYFR a new tunnel key", "has to let in again before it opens"} {
+	for _, says := range []string{"rotate  gives CYFR a new tunnel key", "Every computer that is let in stays let in"} {
 		if !strings.Contains(accessLinkCmd.Long, says) {
 			t.Errorf("cyfr access link does not say %q of its rotate", says)
 		}
+	}
+}
+
+// ownRelays has each relay answer as fault says, which is nil at first, and its
+// name lead to at, and keeps whom was asked.
+type ownRelays struct {
+	at    []string
+	fault error
+	asked []string
+}
+
+func standInRelays(t *testing.T, at ...string) *ownRelays {
+	r := &ownRelays{at: at}
+	lookup, fault := lookupRelay, relayFault
+	t.Cleanup(func() { lookupRelay, relayFault = lookup, fault })
+	lookupRelay = func(context.Context, string) (all []netip.Addr, err error) {
+		for _, at := range r.at {
+			all = append(all, netip.MustParseAddr(at))
+		}
+		return all, nil
+	}
+	relayFault = func(_ context.Context, relay link.OwnRelay) error {
+		r.asked = append(r.asked, relay.String())
+		return r.fault
+	}
+	return r
+}
+
+// relayTo is `cyfr access link relay <to>`, and what it prints.
+func relayTo(t *testing.T, to string, yes bool) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	err := runLinkRelay(t.Context(), to, yes, "", &out)
+	return out.String(), err
+}
+
+// asText is region as the link service says it.
+func asText(t *testing.T, region *tailcfg.DERPRegion) []byte {
+	t.Helper()
+	text, err := json.Marshal(region)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
+// toldThrough is where the devices of the CYFR at l hear its tunnel is about to
+// be: on the relay that CYFR_LINK_RELAY names as relay.
+func toldThrough(t *testing.T, l link.Link, relay string) string {
+	t.Helper()
+	own, ok := link.ParseRelay(relay)
+	to, err := l.Through(own.Region())
+	if !ok || err != nil {
+		t.Fatalf("%s: %v", relay, err)
+	}
+	return string(to) + "\n"
+}
+
+// `cyfr access link relay` has the link go through a relay of one's own, once
+// that answers, and back through Tailscale's: shown first, in one line of .env,
+// a CYFR whose link is on held before it, its devices told where the tunnel is
+// about to be after it and before it is started again, and it ends on how many
+// were and the new link. Nobody is said to be let in again. What is already so,
+// and what is no relay, change nothing and tell nobody.
+func TestAccessLinkRelay(t *testing.T) {
+	relays := standInRelays(t, "10.0.0.5", "192.0.2.7")
+	s := linkScenario(t, "")
+	l := serverLink(t)
+	const told = "2 computers have the new link.\n1 computer was off and has no other way to CYFR: open the new link in the CYFR app there.\n"
+	s.answer("rpc.out", linkText(l)+toldMarker+`{"told":2,"later":0,"by_hand":1}`+"\n")
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+	before := read(t, ".env")
+
+	relays.fault = errors.New("no such host")
+	for relay, says := range map[string]string{
+		"relay.example.com":        "relay.example.com does not answer as a relay from this computer (no such host). Nothing was changed.",
+		"192.0.2.7":                "192.0.2.7 is not the name of a relay",
+		"derp.lan@100.100.100.200": "derp.lan@100.100.100.200 is not the name of a relay",
+		relayOfTailscale:           "goes through Tailscale's relays already. Nothing was changed.",
+	} {
+		if _, err := relayTo(t, relay, true); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s answered %v, want %q", relay, err, says)
+		}
+	}
+	relays.fault = nil
+	const shown = "CYFR's private link will go through relay.example.com alone, and asks tailcat.dev and Tailscale for nothing.\nThe link names its relay, so it is a new one: the old one leads nowhere any more. " + toldOfNew + "\n"
+	if out, err := relayTo(t, "relay.example.com", false); !errors.Is(err, errNoTerminal) || out != shown {
+		t.Errorf("with no terminal it answered %v:\n%s", err, out)
+	}
+	if read(t, ".env") != before || s.engine.starts != 0 || s.told() != "" {
+		t.Fatalf("nothing was to change, and .env is\n%s", read(t, ".env"))
+	}
+
+	out, err := relayTo(t, "RELAY.example.com:443", true)
+	if want := shown + "Done. CYFR's private link goes through relay.example.com.\n" + told + linkPasted(linkLine, l.String()); err != nil || out != want {
+		t.Errorf("it answered %v:\n%s\nwant\n%s", err, out, want)
+	}
+	if env := read(t, ".env"); !strings.Contains(env, "\nCYFR_LINK_RELAY=relay.example.com\n") {
+		t.Errorf(".env is\n%s", env)
+	}
+	heard := toldThrough(t, l, "relay.example.com")
+	if s.told() != heard {
+		t.Errorf("its devices were told %q, want %q", s.told(), heard)
+	}
+	inOrder(t, s.log(), "ENGINE lock access link relay", "ENGINE hold access link relay", "link-moves", "ENGINE start access link relay")
+	if !strings.Contains(ways(), "1. With the CYFR app, by a private link. There is nothing to set up. It goes through your own relay, relay.example.com.\n") || strings.Contains(ways(), "goes through relays that Tailscale") {
+		t.Errorf("the question is\n%s", ways())
+	}
+	if _, err := relayTo(t, "relay.example.com", true); err == nil || !strings.Contains(err.Error(), "goes through relay.example.com already") {
+		t.Errorf("the same again answered %v", err)
+	}
+	// One whose name leads into one's own network alone, a tailnet among them, is
+	// given with its address.
+	for _, at := range []string{"10.0.0.5", "100.64.0.7"} {
+		relays.at = []string{"127.0.0.1", at}
+		out, err = relayTo(t, "derp.lan:8443", true)
+		if err != nil || !strings.Contains(read(t, ".env"), "\nCYFR_LINK_RELAY=derp.lan:8443@"+at+"\n") || !strings.Contains(out, "That relay is at "+at+", in your own network, and the link says so: the CYFR app reaches it there and nowhere else.") || !strings.Contains(out, "goes through derp.lan:8443.\n"+told) {
+			t.Errorf("one in one's own network answered %v, with .env\n%s\n%s", err, read(t, ".env"), out)
+		}
+		heard += toldThrough(t, l, "derp.lan:8443@"+at)
+	}
+	// Back on Tailscale's it is on the region that its link service kept.
+	region := &tailcfg.DERPRegion{RegionID: 7, Nodes: []*tailcfg.DERPNode{{Name: "7a", RegionID: 7, HostName: "derp7.example.com"}}}
+	s.answer("link-region.out", link.RegionMarker+string(asText(t, region))+"\n")
+	if out, err := relayTo(t, relayOfTailscale, true); err != nil || read(t, ".env") != before || !strings.Contains(out, "one of Tailscale's relays, which see who connects") || !strings.Contains(out, "Tailscale's relays.\n"+told) {
+		t.Errorf("back to Tailscale's answered %v, .env as it was: %v\n%s", err, read(t, ".env") == before, out)
+	}
+	back, err := l.Through(region)
+	if heard += string(back) + "\n"; err != nil || s.told() != heard {
+		t.Errorf("its devices were told\n%s\nwant\n%s (%v)", s.told(), heard, err)
+	}
+	if len(relays.asked) != 5 {
+		t.Errorf("asked %q", relays.asked)
+	}
+}
+
+// A CYFR that was on none of Tailscale's relays before chooses one as it starts,
+// so its devices cannot be told where: each is given the new link by hand, and
+// that is said. Where a link is not ready on its new relays, it is said how the
+// one before is had again.
+func TestARelayThatTellsNobody(t *testing.T) {
+	standInRelays(t, "192.0.2.7")
+	s := linkScenario(t, "CYFR_LINK_RELAY=relay.example.com\n")
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+	s.answer("rpc.out", linkText(serverLink(t)))
+	s.answer("link-region.out", link.RegionMarker+"\n")
+	const byHand = "open it in the CYFR app on every one that comes by it.\n"
+	out, err := relayTo(t, relayOfTailscale, true)
+	if err != nil || !strings.Contains(out, "No computer could be told the new link (it was on none of Tailscale's relays before, and chooses one as it starts): "+byHand) || s.told() != "" {
+		t.Errorf("it answered %v, told %q and printed\n%s", err, s.told(), out)
+	}
+	if strings.Contains(out, "the link it had before") {
+		t.Errorf("of a link that is ready it says\n%s", out)
+	}
+	s.answer("rpc.out", linkMarker+"\n")
+	for to, back := range map[string]string{"other.example.com": "tailscale", "relay.example.com": "other.example.com"} {
+		if back != "tailscale" {
+			s.edit(".env", strings.Replace(read(t, ".env"), "CYFR_LINK_RELAY=", "WAS=", 1)+"CYFR_LINK_RELAY="+back+"\n")
+		} else {
+			s.edit(".env", regexp.MustCompile(`(?m)^CYFR_LINK_RELAY=.*\n`).ReplaceAllString(read(t, ".env"), ""))
+		}
+		out, err := relayTo(t, to, true)
+		if err != nil || !strings.Contains(out, "No computer could be told the new link (") || !strings.HasSuffix(out, "`cyfr access link relay "+back+"` gives CYFR the link it had before.\n") {
+			t.Errorf("%s answered %v and printed\n%s", to, err, out)
+		}
+	}
+}
+
+// With the link off a relay of one's own is written and nothing that runs is
+// touched, and a new key tells nobody: both say that nobody was told.
+func TestANewLinkWhileItIsOffTellsNobody(t *testing.T) {
+	standInRelays(t, "192.0.2.7")
+	s := linkScenario(t, "")
+	turnLinkOff(s)
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+	out, err := relayTo(t, "relay.example.com", true)
+	if err != nil || s.engine.starts != 0 || !strings.HasSuffix(out, "relay.example.com."+linkOffToldNone+"\n") {
+		t.Errorf("it answered %v and started %d times:\n%s", err, s.engine.starts, out)
+	}
+	if env := read(t, ".env"); !strings.Contains(env, "\nCYFR_LINK_RELAY=relay.example.com\n") {
+		t.Errorf(".env is\n%s", env)
+	}
+	var said bytes.Buffer
+	if err := runLink(t.Context(), "rotate", true, "", &said); err != nil || s.engine.starts != 1 || !strings.HasSuffix(said.String(), "is new."+linkOffToldNone+"\n") || s.told() != "" {
+		t.Errorf("a rotate answered %v, started %d times and told %q:\n%s", err, s.engine.starts, s.told(), said.String())
+	}
+}
+
+// The address the link is to give is none where the name leads the app to one,
+// else the first in one's own network, by the one rule of both (link.MayName,
+// link.MayLead). A name that leads nowhere the app goes is none of a relay's.
+func TestRelayAt(t *testing.T) {
+	for of, want := range map[string]string{
+		"192.0.2.7": "invalid IP", "10.0.0.5 2001:db8::7": "invalid IP", "198.18.0.1": "invalid IP",
+		"::ffff:10.0.0.5 10.0.0.6": "10.0.0.5", "127.0.0.1 fd00::5": "fd00::5", "100.64.0.7": "100.64.0.7",
+		"127.0.0.1": "refused", "169.254.169.254 fe80::1": "refused", "100.100.100.200": "refused", "192.0.0.192": "refused", "240.0.0.1": "refused", "fec0::1": "refused",
+	} {
+		standInRelays(t, strings.Fields(of)...)
+		if at, err := relayAt(t.Context(), "relay"); (err != nil) != (want == "refused") || err == nil && at.String() != want {
+			t.Errorf("%s: %v, %v; want %s", of, at, err, want)
+		}
+	}
+}
+
+// A relay says so to whoever asks for its service by no upgrade, by a certificate
+// this computer trusts. A site that answers everything, one that leads to where
+// one signs in, and one that wants an upgrade to something else are none.
+func TestRelayFault(t *testing.T) {
+	const asks = "DERP requires connection upgrade\n"
+	for name, c := range map[string]struct {
+		status        int
+		says, leadsTo string
+		fault         string
+	}{
+		"a relay":              {426, asks, "", ""},
+		"a site without it":    {404, "", "", "it answered 404 Not Found, as no relay does"},
+		"one that takes all":   {200, asks, "", "it answered 200 OK, as no relay does"},
+		"one to sign in at":    {302, "", "/", "it answered 302 Found, as no relay does"},
+		"one that wants HTTP2": {426, "Use HTTP/2", "", "it answered 426 Upgrade Required, as no relay does"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked []string
+			site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if asked = append(asked, r.URL.Path); r.URL.Path != "/derp" {
+					w.WriteHeader(426)
+					io.WriteString(w, asks)
+					return
+				}
+				if c.leadsTo != "" {
+					w.Header().Set("Location", c.leadsTo)
+				}
+				w.WriteHeader(c.status)
+				io.WriteString(w, c.says)
+			}))
+			defer site.Close()
+			at, _ := url.Parse(site.URL)
+			port, _ := strconv.Atoi(at.Port())
+			relay := link.OwnRelay{Host: at.Hostname(), Port: port}
+			if err := relayFault(t.Context(), relay); err == nil || !strings.Contains(err.Error(), "certificate") {
+				t.Errorf("a certificate nobody trusts answered %v", err)
+			}
+			saved := relayTransport
+			t.Cleanup(func() { relayTransport = saved })
+			relayTransport = site.Client().Transport
+			err := relayFault(t.Context(), relay)
+			if !slices.Equal(asked, []string{"/derp"}) || (err == nil) != (c.fault == "") || err != nil && err.Error() != c.fault {
+				t.Errorf("asked at %q it answered %v, want %q", asked, err, c.fault)
+			}
+		})
 	}
 }

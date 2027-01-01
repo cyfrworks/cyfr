@@ -39,7 +39,7 @@ const CREDENTIAL = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key"
 const LISTS = (args: Json) => (args.entry ? { entry: { entry: { ...CREDENTIAL, destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] }, placement: "authorization: Bearer {}" } } } : { entries: { more: false, entries: [CREDENTIAL, { ...CREDENTIAL, entry: fixtureId("ent", 2), name: "Bot", kind: "chat", shareable: undefined }] } });
 
 /** A form that is open over a home that answers all it reads, unless `answers` says otherwise. */
-async function opened(form: string, { more = {}, answers = {} }: { more?: Json; answers?: Record<string, (args: Json) => Json | undefined> } = {}) {
+async function opened(form: string, { more = {}, answers = {}, home = alice }: { more?: Json; answers?: Record<string, (args: Json) => Json | undefined>; home?: typeof alice } = {}) {
   const calls: Json[] = [];
   let silent = false;
   const surface = surfaced((said) => {
@@ -48,7 +48,7 @@ async function opened(form: string, { more = {}, answers = {} }: { more?: Json; 
     const came = answers[said.op] ? answers[said.op]!(said.args) : { ok: ANSWER[said.op]?.(said.args) ?? HELD[said.op] ?? { done: {} } };
     if (came && !silent) queueMicrotask(() => surface.says({ t: "ret", token: said.token, id: said.id, ...came }));
   });
-  const token = surface.shows({ t: "page", page: { page: "form", form, accounts: ACCOUNTS, ...more } });
+  const token = surface.shows({ t: "page", page: { page: "form", form, accounts: ACCOUNTS, ...more } }, home);
   await settle();
   // What was drawn once its home had answered waits anew.
   surface.wait(GUARD_MS);
@@ -79,7 +79,12 @@ async function opened(form: string, { more = {}, answers = {} }: { more?: Json; 
   const status = () => surface.form().all.find((made) => made.getAttribute("class") === "status")?.textContent;
   return { ...surface, token, calls, fields, choose, types, press, status, silence: () => void (silent = true) };
 }
+/** The home as the app reaches it by its private link. */
+const LINKED = { ...alice, origin: "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000" };
 const listing = { "vault.list": (args: Json) => ({ ok: LISTS(args) }) };
+
+/** What a script's token came to, which is shown once. */
+const TOKEN = { op: "channel.create", args: { label: "My script" }, title: "My script", ok: { created: { channel: "std_1", token: "a-token" } } };
 
 /** Every way there is through each form, which between them make every call it has. */
 const WAYS: Record<string, () => Promise<Json[]>> = {
@@ -96,7 +101,8 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
     await registry.choose("registry");
     const again = await opened("secret", { more: { entry: CREDENTIAL.entry }, answers: listing });
     assert.match(again.form().textContent, /Replace “OpenAI”/);
-    return [key, account, registry, again].flatMap(({ calls }) => calls);
+    const linked = await opened("secret", { home: LINKED });
+    return [key, account, registry, again, linked].flatMap(({ calls }) => calls);
   },
   async pair() {
     const own = await opened("pair", { answers: listing });
@@ -105,7 +111,8 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
     await own.press("Continue");
     const bot = await opened("pair", { answers: listing });
     await bot.press("Continue");
-    return [own, bot].flatMap(({ calls }) => calls);
+    const linked = await opened("pair", { home: LINKED, more: { done: TOKEN } });
+    return [own, bot, linked].flatMap(({ calls }) => calls);
   },
   async share() {
     const shared = await opened("share", { answers: listing });
@@ -120,7 +127,9 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
     await first.press("Invite someone");
     first.types({ "Who it is for": "Sam" });
     await first.press("Continue");
-    const calls = [...first.calls];
+    const linked = await opened("security", { home: LINKED });
+    await linked.press("Invite someone");
+    const calls = [...first.calls, ...linked.calls];
     for (let row = 0; row < rows; row++) {
       for (let nth = 0; nth < 2; nth++) {
         const page = await opened("security");
@@ -171,6 +180,35 @@ for (const { form, operations } of vectors.forms as { form: string; operations: 
 
 test("there is a way for every form of the table, and a form for every way", () => {
   assert.deepEqual(vectors.forms.map(({ form }: Json) => form).sort(), Object.keys(WAYS).sort());
+});
+
+test("an app that came by the private link names no address of its own to a provider, a script or whoever is invited", async () => {
+  const ways = (said: Json) => ({ "settings.ways": () => ({ ok: { ways: said } }) });
+  const invited = (links: Json) => ({ done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7), links } } } });
+  const page = "https://cyfr.run/open#1/4000/tcAA/key/invite/K7Q2M";
+  for (const [links, ...said] of [
+    [{ browser: `${alice.origin}/invite#K7Q2M`, app: page }, `${alice.origin}/invite#K7Q2M`],
+    [{ app: page, network: "https://cyfr.tail.ts.net/invite#K7Q2M" }, page, "It opens in the CYFR app. Whoever does not have that yet is told there where to get it."],
+    [{ network: "https://cyfr.tail.ts.net/invite#K7Q2M" }, "https://cyfr.tail.ts.net/invite#K7Q2M", "It opens only for people in the Tailscale network this CYFR is in."],
+  ] as const) {
+    const { form } = await opened("security", { home: LINKED, more: invited(links) });
+    const words = form().querySelectorAll("p").map((made) => made.textContent).join(" ");
+    for (const it of said) assert.ok(words.includes(it), `${it} in ${words}`);
+    assert.doesNotMatch(words, /\.localhost/);
+  }
+  const shown = (surface: Awaited<ReturnType<typeof opened>>) => surface.form().querySelectorAll("p, dd, small").filter((made) => !made.hidden).map((made) => made.textContent).join(" ");
+  for (const [said, script, provider] of [
+    [{ app: true, browser: alice.origin }, `${alice.origin}/api/v2/call/message.send`, `Give the provider this address to send people back to: ${alice.origin}/auth/oauth/callback`],
+    [{ app: true, network: "https://cyfr.tail.ts.net" }, "https://cyfr.tail.ts.net/api/v2/call/message.send", "https://cyfr.tail.ts.net/auth/oauth/callback"],
+    [{ app: true }, "This CYFR has no address that a script or a chat app reaches.", "A provider sends the browser back to this CYFR, which has no address that one opens."],
+  ] as const) {
+    const token = shown(await opened("pair", { home: LINKED, more: { done: TOKEN }, answers: ways(said) }));
+    assert.ok(token.includes(script), token);
+    const client = await opened("secret", { home: LINKED, answers: ways(said) });
+    await client.choose("oauth_client");
+    assert.ok(shown(client).includes(provider), shown(client));
+    for (const text of [token, shown(client)]) assert.doesNotMatch(text, /\.localhost/);
+  }
 });
 
 test("a secret is sealed in this window: the host is handed what is sealed and never what was typed, and nothing is left of it", async () => {

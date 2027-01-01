@@ -294,7 +294,7 @@ func (e *Engine) HeadForRestore() (Head, error) {
 	if strings.TrimSpace(values["CYFR_BROWSER"]) == "" {
 		return Head{}, nil
 	}
-	h, err := linkedHead(values)
+	h, err := ReadHead(values)
 	return h, r.err(err)
 }
 

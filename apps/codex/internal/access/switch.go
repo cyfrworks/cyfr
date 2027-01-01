@@ -28,15 +28,11 @@ var addressChanges = []string{
 }
 
 // envState is .env as an operation reads it: the head it holds, or the
-// boot refusal that says why it holds none, the tunnel key that names its
-// link, or the boot's refusal of the one it holds, and what a
-// new head keeps of it.
+// boot refusal that says why it holds none, and what a new head keeps of it.
 type envState struct {
 	env     *dotenv
 	head    Head
 	headErr error
-	link    link.Public
-	linkErr *Refusal
 	cur     Current
 	curErr  *Refusal
 }
@@ -55,7 +51,6 @@ func (e *Engine) readState() (envState, error) {
 	retired := e.updateRetirements
 	e.mu.Unlock()
 	st.head, st.headErr = headOf(values, env.singleAssignments(retired)...)
-	st.link, st.linkErr = linkOf(values[link.PublicVar])
 	if st.headErr == nil && st.head.Browser == BrowserProxy {
 		st.cur.Publish = st.head.Publish
 	}
@@ -88,25 +83,12 @@ func (e *Engine) readChangeState() (envState, error) {
 }
 
 // headOf is the head a .env's own read holds, as a start would take it: no
-// setting that nothing reads (checkSettings), its access settings, then the
-// tunnel key that names its link, whose refusal comes after any of theirs.
+// setting that nothing reads (checkSettings), then its access settings.
 func headOf(values map[string]string, retired ...string) (Head, error) {
 	if err := checkSettings(values, retired); err != nil {
 		return Head{}, err
 	}
-	return linkedHead(values)
-}
-
-// linkedHead is ReadHead with the tunnel key the head's link is named by.
-func linkedHead(values map[string]string) (Head, error) {
-	h, err := ReadHead(values)
-	if err != nil {
-		return Head{}, err
-	}
-	if _, err := linkOf(values[link.PublicVar]); err != nil {
-		return Head{}, err
-	}
-	return h, nil
+	return ReadHead(values)
 }
 
 func (e *Engine) envHead() (Head, error) {
@@ -143,6 +125,12 @@ func (st envState) describe(h Head) Words {
 	w := Describe(h, privateAddress(h.Port))
 	if h.Browser == BrowserDomain && st.env != nil {
 		w = w.on(st.env.values())
+	}
+	if h.Link() && st.env != nil {
+		// What is no relay is not said: it may be a key on the wrong line.
+		if relay, ok := link.ParseRelay(strings.TrimSpace(st.env.values()[link.RelayVar])); ok {
+			w.Relay = relay.Name()
+		}
 	}
 	return w
 }
@@ -275,14 +263,10 @@ func (e *Engine) servesHead(ctx context.Context, content []byte) bool {
 
 // derive is the head t makes from .env's settings and, for tailnet, the
 // machine: the one join joinID froze, or with no join id the machine
-// this home has now (machine). A .env without the tunnel key that names
-// its link boots on no head.
+// this home has now (machine).
 func (e *Engine) derive(ctx context.Context, st envState, t Target, joinID string) (Derivation, error) {
 	if st.curErr != nil {
 		return Derivation{}, st.curErr
-	}
-	if st.linkErr != nil {
-		return Derivation{}, st.linkErr
 	}
 	var join *Join
 	switch {

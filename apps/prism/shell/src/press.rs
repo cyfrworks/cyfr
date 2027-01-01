@@ -82,6 +82,13 @@ pub(crate) fn is_wayland() -> bool {
     gtk::gdk::Display::default().is_some_and(|it| it.type_().name() == "GdkWaylandDisplay")
 }
 
+/// A press of this moment, as X11 tells of one: for a desktop there whose own
+/// was told without a token. On Wayland there is none but the desktop's.
+pub(crate) fn now() -> Option<String> {
+    let at = gtk::glib::monotonic_time() / 1_000;
+    (!is_wayland()).then(|| format!("cyfr_TIME{}", at & i64::from(u32::MAX)))
+}
+
 /// Brings `window` to the front by `press`. Without one its person stays where
 /// they are, and the desktop tells them that it is there.
 pub(crate) fn front(window: &gtk::ApplicationWindow, press: Option<&str>) {
