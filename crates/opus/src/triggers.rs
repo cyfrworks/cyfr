@@ -79,7 +79,7 @@ const UNUSED: Refusal = Refusal::new(
     Reason::new("entry_not_active"),
     "No version of this reagent is in use. Choose one first.",
 );
-const OVER: Refusal = Refusal::new(
+pub(crate) const OVER: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_over"),
     "Its time has passed. Give it another first.",
@@ -405,6 +405,21 @@ pub(crate) fn due_at(
     Ok(())
 }
 
+/// Has the feed `id` be due at once, from `from` on: at the first moment that
+/// it was not fired for, as it may have been by what it was set to before, or
+/// by a clock that was ahead.
+pub(crate) fn at_once(
+    rows: &AthanorTx<'_, '_>,
+    (id, by): (StandingId, Revision),
+    from: u64,
+) -> Read<()> {
+    let mut at = from;
+    while fired(rows, id, at)? {
+        at += 1;
+    }
+    due_at(rows, (id, by), Kind::Feed, Some(at))
+}
+
 /// Has whoever sends to `slug` find the webhook `id`.
 pub(crate) fn reached_at(rows: &AthanorTx<'_, '_>, id: StandingId, slug: &str) -> Read<()> {
     let (named, athanor) = (id.to_string(), rows.scope().to_string());
@@ -545,7 +560,7 @@ pub(crate) fn wake<'x>(
             if is_decided {
                 return Ok(());
             }
-            return Ok(due_at(rows, (id, by), Kind::Feed, Some(after))?);
+            return Ok(at_once(rows, (id, by), after)?);
         }
     } else {
         return Ok(());

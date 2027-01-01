@@ -1204,3 +1204,87 @@ async fn each_kind_is_listed_and_ended_by_its_own_operations() {
     };
     assert_eq!(theirs, Ok::<_, Refusal>(expected));
 }
+
+#[tokio::test]
+async fn what_the_last_run_of_a_feed_returned_is_kept_whatever_the_clock_says() {
+    let mut worker = Worker::serve();
+    let home = home(&worker.runtime, FakeCustody::default()).await;
+    resident(&home.sanctum, home.me).await;
+    feeds(&home, counts("many")).await.unwrap();
+    let driver = drives(&home).await;
+    let started = loop {
+        home.tasks.settle().await;
+        tokio::select! {
+            biased;
+            started = worker.started.recv() => break started.unwrap(),
+            () = tokio::task::yield_now() => {}
+        }
+    };
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+    home.clock.set_back_ms(100);
+    let output = r#"{"n":7}"#;
+    let outcome = format!(
+        r#"{{"outcome":{{"attempt":"{}","execution_id":"{}","fence":1,"output":{output},
+        "status":"completed","uncertain":[]}}}}"#,
+        runner.attempt.attempt, runner.attempt.execution_id
+    );
+    assert_eq!(
+        runner.call(Callback::Complete, &outcome).await.ok(),
+        value(output)
+    );
+    driver.abort();
+    let feed = feeds_of(&home, json!({})).await.0.pop().unwrap();
+    assert_eq!(feed.kept_at, Some(home.clock.now().0));
+    assert_eq!(feed.last.unwrap().came_to, CameTo::Kept);
+}
+
+#[tokio::test]
+async fn a_feed_that_is_changed_runs_at_once_though_it_ran_at_that_very_moment() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    feeds(&home, counts("many")).await.unwrap();
+    let driver = drives(&home).await;
+    let read = async || feeds_of(&home, json!({})).await.0.pop().unwrap();
+    let advanced = async || {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while read().await.next == Some(home.clock.now().0) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    advanced().await;
+    let old = read().await.last.unwrap();
+    let mut args = inspected(&home, json!({"name":"many"})).await.unwrap();
+    args["every_minutes"] = json!(30);
+    feeds(&home, args).await.unwrap();
+    assert_eq!(read().await.next, Some(home.clock.now().0 + 1));
+    home.clock.advance_ms(1);
+    advanced().await;
+    driver.abort();
+    assert_eq!(read().await.last.unwrap().at, old.at + 1);
+}
+
+#[tokio::test]
+async fn a_schedule_whose_start_is_due_is_active_until_it_fired() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    let due = home.clock.now().0 + MINUTE;
+    let (id, _) = sets(&home, None, note(at(due))).await.unwrap();
+    suspends(&home, id, false).await;
+    suspends(&home, id, true).await;
+    home.clock.advance_ms(MINUTE + 1);
+    let before = answered(&home, json!({"schedule":id})).await.unwrap();
+    let listed = schedules_of(&home, json!({})).await.0.pop().unwrap();
+    // A repeated Resume on this already active schedule catches up with
+    // the change before returning the pending time.
+    let next = resumes(&home, json!({"schedule":id}), None).await.unwrap();
+    assert_eq!(next, Some(due));
+    let mut fired = home.sanctum.store().signal(Head::of(SCHEDULE_FIRED));
+    fired.mark_unchanged();
+    let driver = drives(&home).await;
+    fires(&mut fired).await;
+    driver.abort();
+    assert_eq!(before["state"], "active");
+    assert_eq!(listed.state, ScheduleState::Active);
+}
