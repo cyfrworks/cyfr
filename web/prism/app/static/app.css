@@ -1192,8 +1192,9 @@ button.link:disabled { background: transparent; color: var(--ink-muted); text-de
 .sections button { width: 100%; padding-inline: var(--space-2); }
 /* Beside a page all of them are in sight on a small laptop. */
 @media (min-width: 720px) {
-  .sections { gap: var(--space-3); }
+  .sections { gap: var(--space-2); }
   .section-group { gap: 2px; }
+  .sections button { min-height: 34px; padding-block: 0; }
 }
 .sections .secures { border-color: var(--border-default); background: var(--surface-raised); font-weight: var(--weight-semibold); }
 .secures > span { flex: 1; min-width: 0; text-align: start; }
