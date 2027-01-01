@@ -1713,8 +1713,9 @@ async fn a_computer_with_a_new_key_comes_by_the_installation_it_had() {
         home.removes_device(&me, &again).await;
         let (_, code) = invites(&home, &me).await;
         let code = Admission::Invitation(Secret::new(code));
-        let theirs = home.greets_through(peer(1), &bob_and_device(), Some(code));
-        let refused = theirs.await.err().unwrap();
+        let his = bob_and_device();
+        let refused = home.greets_through(peer(1), &his, Some(code)).await.err();
+        let refused = refused.expect("her installation is not his");
         assert_eq!(refused.reason.as_str(), "installation_anothers");
     }
 }
