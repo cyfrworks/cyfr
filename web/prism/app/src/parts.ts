@@ -724,9 +724,13 @@ export class Page implements View {
       /** Has `draw` stand in the place of all the rows. */
       const replaces = (draw: () => void) => {
         waits = true;
-        onceFree(() => mine === reading && isAt(rows, at), () => {
+        // What a page says that holds nothing yet is no row that somebody turned to. Whoever pressed its button is on the page then, where the button is gone.
+        const isBare = () => rows.querySelector(".nothing-yet") !== null;
+        onceFree(() => mine === reading && !isBare() && isAt(rows, at), () => {
           if (mine !== reading) return;
+          const isGoing = isBare() && isAt(rows);
           draw();
+          if (isGoing) focuses(rows.closest<HTMLElement>(".page"), { preventScroll: true });
           waits = false;
           more.disabled = retry.disabled = false;
         });

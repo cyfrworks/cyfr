@@ -755,6 +755,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const called = (name: string) => element.setAttribute("aria-label", name);
     /** An Aqua looks over the edge of what it asks, for as long as that waits. None of the crew does. */
     const above = peek();
+    // It comes up once. What is put into the thread anew, as each line is, would begin to move again.
+    above.classList.add("comes");
+    above.addEventListener("animationend", () => above.classList.remove("comes"));
     let asks = false;
     const looks = () => {
       if (asks && faced(item, tile.author) === "aqua") element.prepend(above);

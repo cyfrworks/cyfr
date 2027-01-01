@@ -10,7 +10,7 @@ import { keyed } from "./keyed.ts";
 import type { Ground } from "./parts.ts";
 import { why } from "./thread.ts";
 import { lent } from "./unanswered.ts";
-import { KEYLESS, welcome } from "./welcome.ts";
+import { KEYLESS, greeting, welcome } from "./welcome.ts";
 
 /** What today's thread is, for whoever asks at its title too. */
 export const TODAY = "Today is your thread with your Aqua, a new one each day.";
@@ -92,23 +92,22 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
     });
   };
   again();
-  if (runs) return { again, element: welcome(stands, add, opens) };
-  const invited = el("p", { hidden: "" });
+  if (runs) return { again, element: welcome(people, stands, add, opens) };
+  const where = el("p", {}, `This is ${ground.called}.`);
   void inviter(ground).then((found) => {
     if (found === undefined) return;
     by = found;
-    people.says(invited, () => {
+    people.says(where, () => {
       const name = people.name(found);
-      [invited.textContent, asks.textContent] = [`${name} invited you.`, `Ask ${name} for one`];
+      [where.textContent, asks.textContent] = [`This is ${ground.called}. ${name} invited you.`, `Ask ${name} for one`];
       needed = `Your Aqua needs a model key to reply. Ask ${name} for one, or add your own.`;
     });
-    invited.hidden = false;
     again();
   }, () => undefined);
   return {
     again,
     element: el("div", { class: "first" },
-      el("header", {}, aquaFace(), el("h2", {}, `Welcome to ${ground.called}`), invited),
+      el("header", {}, aquaFace(), greeting(people), where),
       others(ground),
       el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, add, opens), trouble),
     ),

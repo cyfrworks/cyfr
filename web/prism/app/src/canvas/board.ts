@@ -179,7 +179,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const alone = el("div", { class: "cv-alone", hidden: "" });
   const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
   const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "What Aqua put in this thread", hidden: "" });
-  /** What stands there while nothing lies on it. The board beneath it is moved all the same. */
+  /** What stands there while there is nothing on it, not hidden either. The board beneath it is moved all the same. */
   const bare = el("div", { class: "cv-bare", hidden: "" }, nothingYet("Nothing on the canvas yet", "Your Aqua can draw, write and build here. Ask it to, or press Add a note."));
   const body = el("div", { class: "cv-body" }, stage, stack, alone, bare, acts, opened);
   /** Which way the canvas is walked: as the board, or as a world. */
@@ -853,7 +853,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     alone.hidden = inspected === undefined || walks;
     stage.hidden = column || walks || !alone.hidden;
     stack.hidden = !column || !alone.hidden;
-    bare.hidden = walks || store.standing !== "live" || store.inside().some(({ hidden }) => !hidden);
+    bare.hidden = walks || store.standing !== "live" || store.inside().length > 0;
     zoomed.textContent = `${Math.round(camera.zoom * 100)}%`;
     plane.style.transform = `translate(${size.width / 2 - camera.x * camera.zoom}px, ${size.height / 2 - camera.y * camera.zoom}px) scale(${camera.zoom})`;
 

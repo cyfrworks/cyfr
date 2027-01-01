@@ -3359,6 +3359,9 @@ test("a canvas with nothing on it says so once it was read, and one with anythin
   assert.equal(bare(unread.root), false);
   const held = await canvas([view("plan", { box: {} }, at(0, 0, 200, 100))]);
   assert.equal(bare(held.root), false);
+  // What is hidden is there, and is found in the outline.
+  const hidden = await canvas([view("plan", { box: {} }, { ...at(0, 0, 200, 100), hidden: true })]);
+  assert.equal(bare(hidden.root), false);
   held.home.says("canvas.changes", batch(5, [], [{ node: "plan", at: 5 }]));
   await settle();
   assert.equal(bare(held.root), true);

@@ -293,6 +293,20 @@ test("a page that is read anew keeps its person where they had scrolled to, and 
   assert.equal(main.children[0], second);
 });
 
+test("the first of a list is there as soon as it was signed for, though the button that it was begun by has the keyboard, which is on the page then", async () => {
+  let entries: Json[] = [];
+  const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
+  const button = on.body.classed("nothing-yet")[0]?.button("Add a credential") as Page;
+  button.focus();
+  button.click();
+  await on.turns();
+  entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.deepEqual([on.body.classed("nothing-yet").length, on.body.textContent.includes("cyfr.run key")], [0, true]);
+  assert.equal((document.activeElement as unknown as Page) === on.body.classed("page")[0], true, "the keyboard is on the page");
+});
+
 test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
   let entries: Json[] = [];
   const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
@@ -536,8 +550,8 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;
       const its = runs ? told : (told.classed("its-aqua")[0] as Page);
-      assert.deepEqual([blank().hidden, told.tagged("h2")[0]?.textContent, its.tagged("p").filter((made) => !made.classList.contains("trouble")).map(({ textContent }) => textContent)], [false, runs ? "Welcome to CYFR,your secure personal foundry." : "Welcome to Home", [
-        runs ? "Dear Alchemist…" : "Today is your thread with your Aqua, a new one each day.",
+      assert.deepEqual([blank().hidden, told.tagged("h2")[0]?.textContent, its.tagged("p").filter((made) => !made.classList.contains("trouble")).map(({ textContent }) => textContent)], [false, "Welcome, @me.", [
+        runs ? "This is your own CYFR." : "Today is your thread with your Aqua, a new one each day.",
         // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
         lent
           ? `${LENT} Then write below.`
@@ -605,7 +619,7 @@ test("a guest is told who invited them, and asks them for a key with words they 
     return { at, told, welcome: () => told.tagged("header")[0]?.tagged("p").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), acts: () => told.classed("its-aqua")[0]?.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent) };
   };
   const by = await first("bob", ["bob", "eve"]);
-  assert.deepEqual([by.welcome(), by.acts()], [["@bob invited you."], ["Ask @bob for one", "Add a key"]]);
+  assert.deepEqual([by.welcome(), by.acts()], [["This is Home. @bob invited you."], ["Ask @bob for one", "Add a key"]]);
   assert.match(by.told.textContent, /needs a model key to reply\. Ask @bob for one, or add your own\./);
   await by.at.press("Ask @bob for one");
   await settle();
@@ -613,7 +627,7 @@ test("a guest is told who invited them, and asks them for a key with words they 
   // Nobody is named where the home names nobody, where they are here no more, and where it may be either of two.
   for (const [named, names] of [[undefined, ["bob", "eve"]], ["ann", ["bob", "eve"]], ["bob", ["bob", "bob"]]] as const) {
     const not = await first(named, [...names]);
-    assert.deepEqual([not.welcome(), not.acts()], [[], ["Add a key", "Open Your Aqua"]], `${named} of ${names}`);
+    assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Add a key", "Open Your Aqua"]], `${named} of ${names}`);
     assert.match(not.told.textContent, /Whoever runs this CYFR can share one with you/);
   }
   // One who has a key is told how that stands, and to ask nobody.
@@ -623,7 +637,7 @@ test("a guest is told who invited them, and asks them for a key with words they 
     "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
     "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["api.openai.com"] } } } } } },
   });
-  assert.deepEqual([lent.welcome(), lent.acts()], [["@bob invited you."], ["Open Your Aqua"]]);
+  assert.deepEqual([lent.welcome(), lent.acts()], [["This is Home. @bob invited you."], ["Open Your Aqua"]]);
 });
 
 test("whoever has said nothing here yet, and has set up what their Aqua thinks with, is asked for no key", async () => {

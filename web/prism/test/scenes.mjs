@@ -105,7 +105,7 @@ await proof(async (keep) => {
     await isBare(rail.toLowerCase(), title);
   }
   await press("Settings", ".rail button");
-  for (const [section, title] of [["Credentials", "No credentials yet"], ["Shares", "Nothing shared yet"], ["Chats", "No chats yet"], ["Tool servers", "No tool servers yet"], ["Usage", "Nothing used yet"]]) {
+  for (const [section, title] of [["Credentials", "No credentials yet"], ["Shares", "Nothing shared yet"], ["Chats", "No chats yet"], ["Tool servers", "No tool servers yet"], ["Usage", "Nothing used in the last 30 days"]]) {
     await page.waitFor(APP, "the settings", () => document.querySelectorAll(".sections button").length > 10);
     await press(section, ".sections button");
     await isBare(section.toLowerCase().replace(" ", "-"), title);
@@ -164,13 +164,29 @@ await proof(async (keep) => {
   }
   await page.resize(1440, 900);
   const moves = () => [...document.querySelectorAll(".peek > g, .bath, .bath *")].map((made) => getComputedStyle(made).animationName).filter((name) => name !== "none");
-  assert.deepEqual(await page.call(APP, moves), ["peeks"], "it comes up once, and nothing else moves");
+  assert.deepEqual(await page.call(APP, moves), [], "it has come up, and nothing else moves");
+  // Each thing that comes draws the thread: the head that is there stays as it is, and another that comes does so once.
+  await page.call(APP, () => {
+    globalThis.came = 0;
+    document.addEventListener("animationstart", ({ animationName }) => void (globalThis.came += animationName === "peeks" ? 1 : 0));
+  });
+  for (let nth = 0; nth < 5; nth++) home.say({ message: { at: Date.now(), author: { aqua: ME }, body: `And another thing, ${nth}.`, id: `msg_more${nth}` } });
+  await page.waitFor(APP, "what was said since", () => document.querySelectorAll(".said > li").length === 7);
+  await sleep(400);
+  assert.equal(await page.call(APP, () => globalThis.came), 0);
+  home.say({ tile: { tile_kind: "question", title: "And which one should it end with?", asks: "one", choices: ["March", "April"] } });
+  await page.waitFor(APP, "Aqua over the second question", () => document.querySelectorAll(".said > li.tile > .peek").length === 2);
+  await sleep(400);
+  home.say({ message: { at: Date.now(), author: { aqua: ME }, body: "Take your time.", id: "msg_last" } });
+  await page.waitFor(APP, "the last that was said", () => document.querySelectorAll(".said > li").length === 9);
+  await sleep(400);
+  assert.equal(await page.call(APP, () => globalThis.came), 1);
   const still = await enters({ flags: ["--force-prefers-reduced-motion"] });
   await still.waitFor(APP, "Aqua over what it asks", () => document.querySelector(".said > li.tile > .peek")?.checkVisibility() === true);
   assert.deepEqual(await still.call(APP, moves), []);
   await page.call(APP, () => document.querySelectorAll(".said li.tile .tile-choice input")[1].click());
   await press("Answer", ".said li.tile button");
-  await page.waitFor(APP, "what was answered", () => document.querySelector(".said li.tile .tile-answer") !== null && document.querySelector(".peek") === null);
+  await page.waitFor(APP, "what was answered", () => document.querySelector(".said li.tile .tile-answer") !== null && [...document.querySelectorAll(".said > li.tile")].map((made) => made.querySelector(".peek") !== null).join() === "false,true");
   step("Aqua looks over the edge of what it asks, in room of its own, is still for whoever wants that, and is gone once it is answered");
 
   const begun = await enters(undefined, keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), unused: true })));

@@ -71,7 +71,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
         button("Details", () => go({ page: "automation", run })),
       );
     },
-    () => (sought.named === undefined && !sought.open ? "Nothing has run yet. What your Aqua, a schedule or a webhook starts is listed here." : "No runs match this view."),
+    () => (sought.named === undefined && !sought.open ? "There are no runs. What your Aqua, a schedule or a webhook starts is listed here for up to 30 days." : "No runs match this view."),
     // A run has no name. When it started tells it from any other.
     ({ run, started_at }) => [run, when(started_at)],
   );
