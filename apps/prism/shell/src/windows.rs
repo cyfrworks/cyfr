@@ -273,7 +273,7 @@ pub fn shows_again(turn: &Turn<'_>) {
         Ordering::Release,
     );
     if sees.app == Stands::Shown {
-        to_the_front(&main);
+        to_the_front(turn, &main);
     } else {
         let _ = main.request_user_attention(Some(UserAttentionType::Informational));
     }
@@ -360,7 +360,7 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
                 !cfg!(windows) && is_from_it && WAS_HANDED_ON.load(Ordering::Acquire);
             if !is_given_back {
                 WAS_HANDED_ON.store(true, Ordering::Release);
-                to_the_front(&asking);
+                to_the_front(turn, &asking);
             }
         }
         #[cfg(target_os = "linux")]
@@ -382,23 +382,6 @@ fn asks_windows(turn: &Turn<'_>) {
     for (label, has) in whose::now().missed(in_front(turn.app())) {
         focused(turn, (label, last_of(label).load(Ordering::Acquire)), has);
     }
-}
-
-/// Has `window` come before its person, who was here as the turn began. It takes the
-/// engine a while to make a window, and a system may give the front to a program that
-/// has not heard yet that they went. So that is asked once more, and whoever went is
-/// called, as one is who was on their way and did not come.
-fn comes_before_them(turn: &Turn<'_>, window: &tauri::WebviewWindow) {
-    let gone = match whose::now() {
-        Keyboard::In(label) => prism_platform::is_another_in_front().then_some(label),
-        _ => None,
-    };
-    let Some(label) = gone else {
-        return to_the_front(window);
-    };
-    focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
-    whose::is_now(turn, |_| Keyboard::Coming(Instant::now()));
-    whose::settles(turn);
 }
 
 /// Which of the two is in front, by Windows' own word.
@@ -960,7 +943,7 @@ pub fn make<R: Resource>(
         is_on_screen(&window, false);
     } else if stands == Stands::Shown {
         #[cfg(windows)]
-        comes_before_them(turn, &window);
+        to_the_front(turn, &window);
     } else if stands == Stands::Unseen {
         if let Some(by) = sees.calls {
             calls_by(app, by);
@@ -1206,7 +1189,7 @@ pub fn brings(turn: &Turn<'_>, by: By) {
     // To Windows the start that was pressed for handed on its right to the front.
     #[cfg(not(target_os = "linux"))]
     if let Some(window) = asking.or(main) {
-        to_the_front(&window);
+        to_the_front(turn, &window);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = by;
@@ -1256,8 +1239,19 @@ fn comes_first(
     }
 }
 
-/// Gives `window` the keyboard, on Windows where that lets this program.
-fn to_the_front(window: &tauri::WebviewWindow) {
+/// Gives `window` the keyboard, on Windows where that lets this program. Whoever was
+/// here as the turn began may have gone since: it takes the engine a while to make a
+/// window, and a system gives the front to a program that has not heard of it. So the
+/// system is asked, and whoever went is called, as one is who was on their way and did
+/// not come.
+fn to_the_front(turn: &Turn<'_>, window: &tauri::WebviewWindow) {
+    if let Keyboard::In(label) = whose::now()
+        && prism_platform::is_another_in_front()
+    {
+        focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
+        whose::is_now(turn, |_| Keyboard::Coming(Instant::now()));
+        return whose::settles(turn);
+    }
     #[cfg(windows)]
     if let Ok(window) = window.hwnd() {
         prism_platform::front(window);
@@ -1387,8 +1381,8 @@ pub fn arrange(turn: &Turn<'_>) {
     // has it where the application had it, and the application where what
     // asked had it as it went.
     match (system, whose::now()) {
-        (Some(system), Keyboard::In(MAIN)) if !waits(app) => comes_before_them(turn, &system),
-        (None, Keyboard::Ours | Keyboard::Coming(_)) => to_the_front(&main),
+        (Some(system), Keyboard::In(MAIN)) if !waits(app) => to_the_front(turn, &system),
+        (None, Keyboard::Ours | Keyboard::Coming(_)) => to_the_front(turn, &main),
         _ => {}
     }
 }

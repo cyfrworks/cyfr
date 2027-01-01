@@ -294,7 +294,22 @@ impl World {
     /// or by having it already. A desktop may give it to every window that is `new`,
     /// also where they went a moment after what it is for.
     fn asks_for_the_front(&mut self, label: &'static str, press: usize, is_new: bool) {
+        // All but Wayland say whose window is in front where they are asked.
+        if let Keyboard::In(was_at) = self.keyboard
+            && self.front.is_none()
+            && !self.has_front()
+        {
+            let nth = self.of(was_at).map_or(0, |it| it.nth);
+            self.does(Does::Told((was_at, nth), false));
+            self.keyboard = Keyboard::Coming(self.now);
+            return self.settles_who();
+        }
         let is_theirs = self.front.is_some() || press > self.went;
+        // A system gives it to a program that has not heard yet that they went.
+        let is_unheard = matches!(self.keyboard, Keyboard::In(_)) && self.front.is_none();
+        if is_unheard && !self.has_front() {
+            self.wrongs.push("it takes the front from where they went");
+        }
         if is_theirs || (is_new && self.has_front()) {
             if !is_theirs && !self.were_here {
                 self.wrongs.push("it stands over another program");
@@ -459,7 +474,8 @@ impl World {
                 acts.into_iter().for_each(|it| self.comes(it));
             }
             Event::CardAsTheyGo => {
-                let is_made = self.page.is_none() && !self.is_out;
+                // On Wayland a window has the front as it begins, before they go.
+                let is_made = self.page.is_none() && !self.is_out && !self.has_front();
                 self.happens(Event::Card);
                 match is_made {
                     true => self.goes_within = true,
@@ -574,27 +590,7 @@ impl World {
             self.asking = Some(window);
         }
         if stands == Stands::Shown {
-            self.comes_before_them(label);
-        }
-    }
-
-    /// The shell brings a window to whoever was here as the turn began. A system that
-    /// is asked says that they went, and else gives the front to a program that has not
-    /// heard of it.
-    fn comes_before_them(&mut self, label: &'static str) {
-        let Keyboard::In(was_at) = self.keyboard else {
-            return self.asks_for_the_front(label, self.presses_known(), true);
-        };
-        if self.front.is_some() {
-            return self.asks_for_the_front(label, 0, true);
-        }
-        if self.desktop == Desktop::IsAsked {
-            let nth = self.of(was_at).map_or(0, |it| it.nth);
-            self.does(Does::Told((was_at, nth), false));
-            self.keyboard = Keyboard::Coming(self.now);
-            self.settles_who();
-        } else if !self.has_front() {
-            self.wrongs.push("it takes the front from where they went");
+            self.asks_for_the_front(label, self.presses_known(), true);
         }
     }
 
@@ -675,15 +671,10 @@ impl World {
                     MAIN => self.waits,
                     _ => stands == Stands::Unseen,
                 };
-                let goes = label == SYSTEM && std::mem::take(&mut self.goes_within);
-                // On Wayland a window has the front as it begins, and not later.
-                if goes && !self.has_front() {
+                if label == SYSTEM && std::mem::take(&mut self.goes_within) {
                     self.happens(Event::Leaves);
                 }
                 self.stand(label, stands, true);
-                if goes && self.has_front() {
-                    self.happens(Event::Leaves);
-                }
                 if sees.calls.is_some() {
                     self.unheard = false;
                 }
