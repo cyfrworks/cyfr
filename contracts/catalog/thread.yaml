@@ -439,6 +439,10 @@ $defs:
       # What its person calls the program that is being installed, where that is
       # why, and nowhere else.
       program: { $ref: "#/$defs/Name" }
+      # What kept the program from answering, in this home's own words, where
+      # `program_failed` is why, and nowhere else. Nothing that a program wrote
+      # is in it.
+      says: { type: string, minLength: 1, maxLength: 400 }
   # Why somebody's Aqua gave no answer. It thinks with a model, asked through
   # a reagent that sends a provider its key, or with a program.
   Unanswered:

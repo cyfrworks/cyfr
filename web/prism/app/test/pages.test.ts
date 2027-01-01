@@ -5893,6 +5893,9 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.equal(told(), "Your Aqua couldn’t answer.");
   ends("provider_silent", 3);
   assert.equal(told(), "Your Aqua couldn’t answer. The model’s provider didn’t answer. Ask again in a few minutes.");
+  // What kept a program from it is said as the home has it.
+  kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "program_failed", says: "The program didn't respond in time." } }, 3);
+  assert.equal(told(), "Your Aqua couldn’t answer. The program didn't respond in time. If asking again doesn’t help, check the program under Programs.Open Programs");
   ends("key_elsewhere", 4);
   assert.match(told(), /No key fits the address you set for this model\. If someone shared a key with you, they may have stopped\./);
   made.button("Add a credential").click();
