@@ -201,7 +201,7 @@ impl FromService {
         json::write(&match self {
             Self::Link { port, address } => object([
                 ("type", text("link")),
-                ("port", Value::Integer(port.get().into())),
+                ("port", Value::Integer(u64::from(port.get()).into())),
                 ("address", text(address)),
             ]),
             Self::Admit(key) => object([("type", text("admit")), ("key", text(&key.hex()))]),

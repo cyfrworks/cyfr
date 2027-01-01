@@ -103,7 +103,7 @@ fn the_protocol_its_types_and_its_closes() {
 fn a_message_reads_and_writes_back_to_itself() {
     let vectors = vectors("device");
     let cases = vectors.cases("messages");
-    assert_eq!(cases.len(), 33);
+    assert_eq!(cases.len(), 35);
     let mut seen = BTreeSet::new();
     for case in cases {
         let message = value(&case["message"]);
@@ -121,7 +121,7 @@ fn a_message_reads_and_writes_back_to_itself() {
 fn what_is_no_message_of_its_sender_is_refused() {
     let vectors = vectors("device");
     let cases = vectors.cases("refusals");
-    assert_eq!(cases.len(), 73);
+    assert_eq!(cases.len(), 82);
     let mut filled = 0;
     for case in cases {
         let (sender, message) = match case.get("args_filler_length") {

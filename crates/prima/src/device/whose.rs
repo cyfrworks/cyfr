@@ -5,8 +5,9 @@
 //!
 //! A home has one key that lasts, which its teller makes, keeps and uses, and
 //! which signs nothing but `Statement`s. With one, the teller says at each
-//! opening of the home, and about once a day, which key answers for the home
-//! for now. That one is drawn for the opening and kept nowhere.
+//! opening of the home, and again before the last one is over, which key
+//! answers for the home for now. That one is drawn for the opening and kept
+//! nowhere.
 //!
 //! Each connection that a device opens to a home begins with a `Question`,
 //! before the device says anything else there, its name among it. What comes
