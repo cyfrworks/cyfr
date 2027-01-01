@@ -53,6 +53,9 @@ test("nobody is shown more than seven steps, and each is a title and a few short
   }
 });
 
+/** What somebody is told whom Mira shares a key with that goes to a service, while nobody is their Aqua. */
+const SHARED = "Mira shares a key for OpenAI with you. Use it, and your Aqua can reply.";
+
 test("the first and the last step say how their Aqua stands: to whoever runs this CYFR, and to somebody who was invited, who is told whom to ask", () => {
   const ends = (told: Told) => {
     const shown = steps(told);
@@ -74,18 +77,17 @@ test("the first and the last step say how their Aqua stands: to whoever runs thi
   // One that is set up is said to be, to either, and the step points at what says whether it can answer.
   for (const runs of [true, false]) {
     const ready = ends({ runs, stands: "set_up", bar: true, canvas: true, invited: "Mira" });
-    assert.deepEqual([ready.first[1], ready.last, ready.at], ["Your assistant. Write to it here: it answers, remembers and makes things for you.", ["Your Aqua is set up", "Change what it uses here, and look here if it ever doesn’t answer. Write to it in Today."], ["#aqua-connect"]]);
+    assert.deepEqual([ready.first[1], ready.last, ready.at], ["Your assistant. Write to it here: it answers, remembers and makes things for you.", ["Your Aqua is set up", "It is one of your crew. Make another your Aqua here, or look here if it ever doesn’t answer."], ["#aqua-connect"]]);
   }
   // Where that is not known, what is so for everybody: no answer is promised, and nothing asked for.
   for (const runs of [true, false]) {
     const unread = ends({ runs, stands: "unread", bar: true, canvas: true, invited: "Mira" });
     assert.deepEqual([unread.first[1], unread.last[0], unread.at], ["Your assistant. You write to it here.", "Your Aqua’s own page", ["#aqua-ready"]]);
   }
-  // A key is shared with them that goes to another address: they are told what today's thread tells them, at the first step and where it is mended, and to ask nobody.
-  const LENT = "It has no key for api.example.com, the address of its model. “Studio”, which Mira shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.example.com.";
+  // A key is shared with them that goes to a service, and nobody is their Aqua: they are told what today's thread tells them, at the first step and where it is used, and to ask nobody.
   for (const runs of [true, false]) {
-    const shared = ends({ runs, stands: "unset", lent: LENT, bar: true, canvas: true, invited: "Mira" });
-    assert.deepEqual([shared.first[1], shared.last, shared.at, shared.places.slice(-2)], [LENT, ["Set up your Aqua", LENT], ["#aqua-connect"], ["settings", "settings"]]);
+    const shared = ends({ runs, stands: "unset", shared: SHARED, bar: true, canvas: true, invited: "Mira" });
+    assert.deepEqual([shared.first[1], shared.last, shared.at, shared.places.slice(-2)], [SHARED, ["Set up your Aqua", SHARED], ["#aqua-connect"], ["settings", "settings"]]);
   }
 });
 
@@ -126,15 +128,21 @@ test("a step stands beside what it points at and never over it, in the corner wh
   assert.equal(boxPlace({ ring: rail, width: 358, height, view: phone, hand: true }).side, "above");
 });
 
-/** A workspace of the parts the steps point at, with a home that keeps the one file and says how the person's Aqua stands. */
-function shown({ file, unset = false, keyed = false, lent = false, me = { administrator: true } as Json, bar = true, unreadable = false }: { file?: string; unset?: boolean; keyed?: boolean; lent?: boolean; me?: Json; bar?: boolean; unreadable?: boolean } = {}) {
+/**
+ * A workspace of the parts the steps point at, with a home that keeps the one file and says who of the person's crew is their Aqua. Nobody is where it is
+ * `unset`, and Mira shares a key with them then that goes to the address `shared`, where one is named. Else Tom Hagen is, who uses a program, or a model
+ * that a key of their own goes to where they are `keyed`.
+ */
+function shown({ file, unset = false, keyed = false, shared, me = { administrator: true } as Json, bar = true, unreadable = false }: { file?: string; unset?: boolean; keyed?: boolean; shared?: string; me?: Json; bar?: boolean; unreadable?: boolean } = {}) {
   const body = page();
   const kept = { text: file, revision: file === undefined ? 0 : 3 };
   /** What the home waits for before it says how their Aqua stands, where it is made to. */
   const slow: { waits?: Promise<void> } = {};
   /** The program that their Aqua uses where it uses one, which says that it is signed in to whoever asks it. */
   const program = { program: "claude-code", command: "cyfr-claude-code claude", way: "brain", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
-  const crew = unset || keyed || lent ? { brain: { model: { reagent: "r:local.model:1.0.0" } }, release: {} } : { brain: { program: { name: "claude-code" } }, release: {} };
+  const tom = { name: "tom", title: "Tom Hagen", brain: unset || keyed ? { model: { reagent: "r:local.model:1.0.0", model: "local" } } : { program: { name: "claude-code" } }, retired: false, revision: 1, text: "", tools: [] };
+  /** Who of their crew is their Aqua, by name. */
+  const aqua: { is?: string } = unset ? {} : { is: tom.name };
   const kernel = new FakeKernel({
     "file.list": ({ after }: Json) => (unreadable ? refusal("unavailable", "Not now.", "unavailable") : { files: { files: (kept.text === undefined ? [] : ["prism-appearance.json"]).filter((name) => name > after).map((name) => ({ file: { name, revision: kept.revision, size: 2, written_at: 1 } })) } }),
     "file.read": () => ({ piece: { content: { text: kept.text }, revision: kept.revision, size: Buffer.byteLength(kept.text ?? "") } }),
@@ -144,12 +152,13 @@ function shown({ file, unset = false, keyed = false, lent = false, me = { admini
       [kept.text, kept.revision] = [content.text, kept.revision + 1];
       return { written: { revision: kept.revision, size: content.text.length } };
     },
-    "crew.inspect": async () => (await slow.waits, { crew: { crew } }),
+    "crew.list": async () => (await slow.waits, { crew: { aqua: { text: "", tools: [], revision: 1, shipped: true, ...aqua }, members: aqua.is === undefined ? [] : [tom] } }),
+    "crew.inspect": ({ name }: Json) => (name === aqua.is ? { crew: { crew: { ...tom, offered: false, release: { revision: 1 } } } } : refusal("crew_member_not_found", "Nobody in your crew has that name.", "not_found")),
     "program.list": { programs: { programs: [program] } },
     "program.status": { status: { program: "claude-code", revision: 1, installs: false, updates: true, is: "available", account: { is: "signed_in" } } },
     "entry.inspect": { entry: { described: { manifest: { needs: { key: { hosts: ["api.example.com"] } } } }, changes: {} } },
     "vault.list": { entries: { entries: keyed ? [{ entry: "ent_01a09fee-045b-770b-b745-a62792bb8790", name: "Model", kind: "api_key", state: "live", hosts: ["api.example.com"], revision: 1, disclosable: false }] : [], more: false } },
-    "share.list": { shares: { offered: lent ? [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio", kind: "api_key", hosts: ["models.studio.test"], owner: "usr_mira" }] : [], given: [] } },
+    "share.list": { shares: { offered: shared === undefined ? [] : [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio", kind: "api_key", hosts: [shared], owner: "usr_mira" }], given: [] } },
   });
   const appearance = new Appearance(kernel.as);
   const went: Place[] = [];
@@ -189,6 +198,8 @@ function shown({ file, unset = false, keyed = false, lent = false, me = { admini
   };
   return {
     body, kernel, appearance, around, element, frame, ring, parts, asks, first, turn, main, went, reads, slow,
+    /** They add Tom Hagen to their crew, who is their Aqua as the first of it. */
+    adds: () => void (aqua.is = tom.name),
     /** A page of theirs asks the program how it stands, as its own page does. */
     asked: async () => {
       const standings = standingsOf(kernel.as);
@@ -439,10 +450,11 @@ test("a step that says how their Aqua stands is shown once that is read: the key
   // The way on is theirs from the first press: no page of Settings.
   for (let step = 1; step < 4; step++) await on.press("Next");
   assert.equal(on.title(), "Entries, Automation, Files");
-  // The last step says it too, and is read for anew: they were given a key meanwhile, and are on the way of whoever has one.
+  // The last step says it too, and is read for anew: they connected a key meanwhile and have an Aqua that uses it, and are on the way of whoever has one.
   gate = later<void>();
   on.slow.waits = gate.promise;
   on.kernel.answers["vault.list"] = { entries: { entries: [{ entry: "ent_01a09fee-045b-770b-b745-a62792bb8790", name: "Model", kind: "api_key", state: "live", hosts: ["api.example.com"], revision: 1, disclosable: false }], more: false } };
+  on.adds();
   await on.press("Next");
   assert.deepEqual([on.frame.button("Next").getAttribute("aria-busy"), on.title(), on.count()], ["true", "Entries, Automation, Files", "4 of 5"]);
   gate.resolve();
@@ -460,18 +472,21 @@ test("a step that says how their Aqua stands is shown once that is read: the key
 
 test("where it cannot be read how their Aqua stands, the first step says what is so for everybody", async () => {
   const on = shown({ unset: true, me: { administrator: false, invited_by: "usr_mira" } });
-  on.kernel.answers["crew.inspect"] = refusal("unavailable", "Not now.", "unavailable");
+  on.kernel.answers["crew.list"] = refusal("unavailable", "Not now.", "unavailable");
   await on.reads();
   assert.deepEqual([on.isDrawn(), on.words(), on.count()], [true, "Your assistant. You write to it here.", "1 of 6"]);
 });
 
-test("somebody with a key that is shared with them and goes elsewhere is told what today's thread tells them, and ends where that is mended", async () => {
-  const on = shown({ lent: true, me: { administrator: false, invited_by: "usr_mira" } });
+test("somebody with a key that is shared with them and goes to a service is told what today's thread tells them, and ends where it is used", async () => {
+  const on = shown({ unset: true, shared: "api.openai.com", me: { administrator: false, invited_by: "usr_mira" } });
   await on.reads();
-  const said = "It has no key for api.example.com, the address of its model. “Studio”, which Mira shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.example.com.";
-  assert.deepEqual([on.title(), on.words(), on.count()], ["This is your Aqua", said, "1 of 6"]);
+  assert.deepEqual([on.title(), on.words(), on.count()], ["This is your Aqua", SHARED, "1 of 6"]);
   for (let step = 1; step < 6; step++) await on.press("Next");
-  assert.deepEqual([on.title(), on.words(), on.went, on.ring.style.left], ["Set up your Aqua", said, [{ page: "settings", section: "devices" }, { page: "settings", section: "aqua" }], "475px"]);
+  assert.deepEqual([on.title(), on.words(), on.went, on.ring.style.left], ["Set up your Aqua", SHARED, [{ page: "settings", section: "devices" }, { page: "settings", section: "aqua" }], "475px"]);
+  // A key that goes to another address is none that one press uses: they are told whom to ask, as anybody without a key.
+  const elsewhere = shown({ unset: true, shared: "models.studio.test", me: { administrator: false, invited_by: "usr_mira" } });
+  await elsewhere.reads();
+  assert.deepEqual([elsewhere.words(), elsewhere.count()], ["Your assistant. Ask Mira to share a key, or connect one of your own, and it answers here.", "1 of 5"]);
 });
 
 test("done is for good: a step pressed in another window is never kept over it, the walk ends there too, and only Show me around begins it again", async () => {

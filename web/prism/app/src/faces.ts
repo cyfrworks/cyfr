@@ -163,10 +163,18 @@ let aqua: string | undefined;
 export const calledAs = (name: string): string => titles.get(name) ?? name;
 /** What whoever is the person's Aqua is called. Nothing while nobody is. */
 export const aquaCalled = (): string | undefined => (aqua === undefined ? undefined : calledAs(aqua));
+/** What says something of the crew by what they are called, each with the part of a page that it is said on. */
+let said: { on: { isConnected?: boolean }; say: () => void }[] = [];
+/** Has `say` be said once more whenever somebody of the crew is called another, or another is the Aqua, for as long as `on` is on a page. */
+export const crewSays = (on: { isConnected?: boolean }, say: () => void): void => void said.push({ on, say });
 /** The crew was read: `members` are called so, and the Aqua `is` that one of them. */
 export function crewed(members: readonly { name: string; title: string }[], is: string | undefined): void {
+  const isSame = aqua === is && members.every(({ name, title }) => titles.get(name) === title);
   for (const { name, title } of members) titles.set(name, title);
   aqua = is;
+  if (isSame) return;
+  said = said.filter(({ on }) => on.isConnected !== false);
+  for (const { say } of said) say();
 }
 
 /** Reads what each of the crew wears and is called, all of them, and who is the Aqua: a face that stands on a page before that is by its name until then. */

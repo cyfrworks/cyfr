@@ -8,7 +8,7 @@
 // phone's width; it is moved by keys, kept with its person, gone while a card
 // of CYFR's own is asked, and drawn without motion for whoever asked for less.
 // Every way through is walked: whoever runs the CYFR, somebody who was invited and
-// has no key, and somebody with a key that is shared with them and goes elsewhere. Who is
+// has no key, and somebody with a key that is shared with them and goes to a service. Who is
 // done with it starts it again where a page's help is, and is shown nothing before it is read
 // how their Aqua stands, on a home that answers late too. Done in one window, it is
 // gone in another, and no step is kept over that.
@@ -36,7 +36,7 @@ const THREADS = ["Today and your threads", [".thread-rows", ".drawer"]];
 const CANVAS = ["Every thread has a canvas", [".board", ".tabs", ".canvas-way"]];
 const PAGES = ["Entries, Automation, Files", [".rail"]];
 const SECURITY = ["Security", [".secures", ".settings-sections-toggle"]];
-const LENT = "It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
+const SHARED = "@bob shares a key for OpenAI with you. Use it, and your Aqua can reply.";
 /**
  * The ways through, by whom the stub home has there: the steps each is shown, what the first says and what the last says, on which page the walk
  * ends, and what is kept of each step that a press came to, by its place among all the steps there are. Neither has said anything yet, so the thread has
@@ -62,12 +62,12 @@ const WAYS = [
     kept: [1, 3, 7],
   },
   {
-    // They are told what today's thread tells them, at the first step and where it is mended, and to ask nobody.
-    name: "lent",
-    home: { bare: true, unused: true, lent: true, guest: true },
-    first: LENT,
+    // They are told what today's thread tells them, at the first step and where the one press for it stands, and to ask nobody.
+    name: "shared",
+    home: { bare: true, unused: true, shared: true, guest: true },
+    first: SHARED,
     steps: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-connect"]]],
-    last: LENT,
+    last: SHARED,
     ends: "settings",
     kept: [1, 3, 5, 6],
   },
@@ -181,7 +181,7 @@ await proof(async (keep) => {
       assert.equal(is.keyboard, "nowhere", "it took no keyboard");
       assert.equal(is.firstKey, "Skip", "whoever moves by the keyboard meets the step first");
       assert.equal(is.said, `${is.title}. ${is.words}`, "what it says is said by a status");
-      if (way.name === "lent") assert.equal(await page.call(APP, () => document.querySelector(".its-aqua p:nth-of-type(2)").textContent), `${LENT} Then write below.`, "as the page under it says it");
+      if (way.name === "shared") assert.equal(await page.call(APP, () => document.querySelector(".its-aqua p:nth-of-type(2)").textContent), SHARED, "as the page under it says it");
       assert.deepEqual(writes(), [], "nothing is kept of a step that nobody pressed");
       step(`${way.name}, ${size}: whoever is new is offered it beside the message box, and it takes no keyboard`);
       await shoot("1");
@@ -328,7 +328,7 @@ await proof(async (keep) => {
       assert.deepEqual([is.title, is.target !== null && is.ring !== null], [title, true], `step ${nth + 1}`);
       await shoot(`${nth + 1}`);
     }
-    assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["Change what it uses here, and look here if it ever doesn’t answer. Write to it in Today.", ["Back", "Done"], "Done", false]);
+    assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["It is one of your crew. Make another your Aqua here, or look here if it ever doesn’t answer.", ["Back", "Done"], "Done", false]);
     // Begun anew over “done”, which their file said, and each step kept once from there.
     assert.deepEqual(home.heard.map((text) => JSON.parse(text)).filter(({ t, op }) => t === "call" && op === "file.write").map(({ args }) => JSON.parse(args.content.text).around), [0, 1, 2, 3, 5, 6]);
     step("one whose Aqua is set up is told so, and has a step for the canvas of a thread that has one");

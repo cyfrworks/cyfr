@@ -31,7 +31,7 @@ import { nothingYet } from "./nothing.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, byOf, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { TODAY, first } from "./first.ts";
-import { aquaCalled, calledAs, face } from "./faces.ts";
+import { aquaCalled, calledAs, crewSays, face } from "./faces.ts";
 import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
@@ -958,7 +958,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       relisted = last.id;
       kept.stale?.();
     }
-    const instead = isKnown() && is.listed?.retired === true && `${is.listed.member} is retired. Your Aqua answers here instead.`;
+    const instead = isKnown() && is.listed?.retired === true && `${calledAs(is.listed.member ?? "")} is retired. Your Aqua answers here instead.`;
     const notice = [asked && says(asked), instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
@@ -1304,7 +1304,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // With whom of the crew it is, whether or not that one is there still.
     const member = is.listed?.member;
     crew.hidden = member === undefined;
-    if (member !== undefined) crew.replaceChildren(face(member, { retired: is.listed?.retired === true }), member);
+    if (member !== undefined) crew.replaceChildren(face(member, { retired: is.listed?.retired === true }), calledAs(member));
     kind.hidden = isOut || (is.kind === undefined && is.with === undefined);
     if (kind.hidden) return;
     kind.setAttribute("class", isOfTwo(is) ? "quiet with pair" : "quiet with");
@@ -1313,6 +1313,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     kind.setAttribute("title", kind.textContent);
   }
   people.says(heading, head);
+  crewSays(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
   const tools = ofDay() !== undefined || named === undefined ? undefined : manage(ground, kept, named, presence, live);
   const element = el(
@@ -1381,6 +1382,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   for (const seen of SEEN) addEventListener(seen, moved);
   // What the canvas says of who drew, used or spoke is said anew with their names.
   people.says(element, () => canvas?.named());
+  // Who answers is said by their name: what says so is said once more as that becomes another.
+  crewSays(element, () => draw(thread.state));
   return {
     element,
     adopt: (of) => thread.adopt(of),

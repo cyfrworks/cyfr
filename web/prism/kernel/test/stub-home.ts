@@ -640,6 +640,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const wears = (name: string) => (faces.has(name) ? { avatar: faces.get(name)?.avatar, revision: faces.get(name)?.revision } : {});
         const aqua = { text: "You are Aqua.", tools: [], revision: role.revision, shipped: true };
         if (programs) return { ok: { crew: { aqua: { ...aqua, ...(role.is !== undefined && { is: role.is }) }, members: [...crewed].map(([name, { text, tools = [], ...member }]) => ({ ...member, name, text, tools })) } } };
+        // Whoever has said nothing here yet has nobody in their crew, and so no Aqua.
+        if (options.unused) return { ok: { crew: { aqua, members: [] } } };
         return { ok: options.crew ? { crew: { aqua: { ...aqua, is: options.crew[0] }, members: options.crew.map((name, nth) => ({ ...one, name, retired: nth === (options.crew?.length ?? 0) - 1 && nth > 0, ...wears(name) })) } } : listed };
       }
       // A face that was chosen is kept, as a home keeps it: each choice is a revision.
@@ -850,7 +852,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     // In the thread of one of the crew it is they who answer.
     const { member } = threads.find((thread) => thread.id === of) ?? {};
     // Who of the crew answers: the one the thread is with, as themselves, or whoever is the Aqua, as that. Nobody, while nobody is the Aqua.
-    const is = programs ? role.is : "ada";
+    const is = programs ? role.is : options.unused ? undefined : "ada";
     const titleOf = (name: string) => (programs ? (crewed.get(name)?.title ?? name) : name === "ada" ? "Ada" : name);
     const who = member !== undefined ? { name: member, title: titleOf(member), as_aqua: false } : is !== undefined ? { name: is, title: titleOf(is), as_aqua: true } : undefined;
     const by = who ? { by: who } : {};
