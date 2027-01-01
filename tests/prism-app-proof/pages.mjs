@@ -139,9 +139,9 @@ export function pages(desk) {
     allowsAlways: () => desk.answers("Always allow"),
     cancels: () => desk.answers("Cancel"),
     setsAside: () => desk.answers("Later"),
-    /** Takes up again the one card that they set aside, by the program's menu. What that is called says where the card waits, unless a system calls it by the program's name alone. */
+    /** Takes up again the one card that they set aside, by the program's menu, which is called by what it says of it. */
     async takesUp() {
-      await desk.presses("menu", desk.menu ?? SAYS.elsewhere);
+      await desk.presses("menu", SAYS.elsewhere);
       await desk.presses("menu item", "1 card waiting");
     },
     /** Puts away what the app only tells them. */

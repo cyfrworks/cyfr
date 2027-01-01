@@ -53,8 +53,6 @@ const MAC = {
     await writeFile(own, await password(), { mode: 0o600 });
     const isRunning = async () => (await run("pgrep", ["-x", "prism"], { check: false })).code === 0;
     return {
-      /** The program's menu, in the system's own bar, which calls it by the program's name. */
-      menu: "CYFR",
       /** Installs the app from its image, over the one that is there. */
       async installs(file) {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
