@@ -11,7 +11,8 @@
 //   - at every start, a GET of https://tailcat.dev/derpmap.json, Tailscale's
 //     relay regions, with the header Tailcat-Mode: server (a DNS lookup;
 //     HTTPS_PROXY is honoured); where it gives none, the start runs by the
-//     map it last gave;
+//     map it last gave; none where the operator has a relay of their own
+//     (RelayVar), which is then the chosen region below and the only one;
 //   - at a start with no region kept (RegionFile), STUN over IPv4 and
 //     IPv6 to every region, falling back to an HTTPS /derp/latency-check
 //     and an ICMP echo per region;

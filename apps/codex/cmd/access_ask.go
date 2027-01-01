@@ -25,6 +25,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/loginpage"
 )
 
@@ -45,12 +46,26 @@ const (
 // waysAsked is that question, as the first start of a CYFR (askFirstWay) and
 // `cyfr access` (runAccessAsk) ask it.
 const waysAsked = `How do you want to reach this CYFR from other devices?
-  1. With the CYFR app, by a private link. There is nothing to set up. It goes through relays that Tailscale runs, which see who connects and from where, never what.
+  1. With the CYFR app, by a private link. There is nothing to set up. ` + throughTailscale + `
   2. The same, and in a browser on your own devices, with Tailscale
   3. The same, and in a browser for anyone who signs in, at your domain
   4. The same, and in a browser through a proxy you already run
   5. Not at all, only on this computer
 `
+
+// ways is waysAsked for the CYFR in the working directory: where it has a relay
+// of its operator's own, the private link goes through that.
+func ways() string {
+	values, _ := access.ReadEnvValues(".env")
+	relay := strings.TrimSpace(values[link.RelayVar])
+	if relay == "" {
+		return waysAsked
+	}
+	return strings.Replace(waysAsked, throughTailscale, "It goes through your own relay, "+relay+".", 1)
+}
+
+// throughTailscale is what waysAsked says of Tailscale's relays.
+const throughTailscale = "It goes through relays that Tailscale runs, which see who connects and from where, never what."
 
 // askWay asks for one of the answers of waysAsked, asked already, until it is
 // given one: def for Enter, and 0 for none, as where the input ends or where
@@ -128,7 +143,7 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		return nil
 	}
 	in := bufio.NewReader(askInput)
-	fmt.Fprint(out, waysAsked)
+	fmt.Fprint(out, ways())
 	for {
 		chosen, err := askWay(ctx, in, out, "Choose", strconv.Itoa(byLink))
 		if err != nil {

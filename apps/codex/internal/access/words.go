@@ -16,13 +16,14 @@ import (
 // address the server's own machine reaches it at, which every server has;
 // Browser is its browser address, "" with none, and said only when it has
 // one, as Forward is said with proxy alone; Link is "on" or "off", the
-// tunnel the devices a person approves reach the server through.
+// tunnel the devices a person approves reach the server through, and Relay the
+// operator's own relay it goes through, "" on Tailscale's.
 // CertificateEmail is the email a domain's certificates are asked for under,
 // "" with none, and said only when there is one. Certificate is what a domain's public
 // certificate needs of the ports, "" where the ports are the ones it is asked
 // for by.
 type Words struct {
-	Who, Opens, Private, Browser, Link, CertificateEmail, Ports, Certificate, Forward string
+	Who, Opens, Private, Browser, Link, Relay, CertificateEmail, Ports, Certificate, Forward string
 }
 
 // The settings that name the ports a domain is served on, on this machine.
@@ -124,6 +125,9 @@ func (w Words) Sentences() []string {
 	app, browser := "The CYFR app, by a private link: "+w.Link+".", "A browser on other devices: off."
 	if w.Link == LinkOn {
 		app += " Only people who are let in get through."
+		if w.Relay != "" {
+			app += " It goes through your own relay, " + w.Relay + "."
+		}
 	}
 	if w.Browser != "" {
 		browser = "A browser, at " + w.Browser + ": on. " + w.Opens

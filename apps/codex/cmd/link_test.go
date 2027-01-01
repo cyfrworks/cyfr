@@ -8,8 +8,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -646,5 +650,114 @@ func TestARotateIsOfTheLinkAlone(t *testing.T) {
 		if !strings.Contains(accessLinkCmd.Long, says) {
 			t.Errorf("cyfr access link does not say %q of its rotate", says)
 		}
+	}
+}
+
+// `cyfr access link relay` has the link go through a relay of one's own, once
+// that answers, and back through Tailscale's: shown first, in one line of .env,
+// a CYFR whose link is on held before it and started after it, and it ends on
+// the new link. What is already so, and what is no relay, change nothing.
+func TestAccessLinkRelay(t *testing.T) {
+	saved := relayFault
+	t.Cleanup(func() { relayFault = saved })
+	var fault error
+	var asked []string
+	relayFault = func(_ context.Context, relay link.OwnRelay) error {
+		asked = append(asked, relay.String())
+		return fault
+	}
+	s := linkScenario(t, "")
+	l := serverLink(t)
+	s.answer("rpc.out", linkText(l))
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
+	before := read(t, ".env")
+	to := func(relay string, yes bool) (string, error) {
+		var out bytes.Buffer
+		err := runLinkRelay(t.Context(), relay, yes, "", &out)
+		return out.String(), err
+	}
+
+	fault = errors.New("no such host")
+	for relay, says := range map[string]string{
+		"relay.example.com": "relay.example.com does not answer as a relay from this computer (no such host). Nothing was changed.",
+		"192.0.2.7":         "192.0.2.7 is not the name of a relay",
+		relayOfTailscale:    "goes through Tailscale's relays already. Nothing was changed.",
+	} {
+		if _, err := to(relay, true); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s answered %v, want %q", relay, err, says)
+		}
+	}
+	fault = nil
+	if out, err := to("relay.example.com", false); !errors.Is(err, errNoTerminal) || !strings.Contains(out, "will go through relay.example.com alone, and asks tailcat.dev and Tailscale for nothing.") {
+		t.Errorf("with no terminal it answered %v:\n%s", err, out)
+	}
+	if read(t, ".env") != before || s.engine.starts != 0 {
+		t.Fatalf("nothing was to change, and .env is\n%s", read(t, ".env"))
+	}
+
+	out, err := to("RELAY.example.com:443", true)
+	if err != nil || !strings.HasSuffix(out, "Done. CYFR's private link goes through relay.example.com: give every installation that reaches it by its link the new link.\n"+linkPasted(linkLine, l.String())) {
+		t.Errorf("it answered %v:\n%s", err, out)
+	}
+	if env := read(t, ".env"); !strings.Contains(env, "\nCYFR_LINK_RELAY=relay.example.com\n") {
+		t.Errorf(".env is\n%s", env)
+	}
+	inOrder(t, s.log(), "ENGINE lock access link relay", "ENGINE hold access link relay", "ENGINE start access link relay")
+	if !strings.Contains(ways(), "1. With the CYFR app, by a private link. There is nothing to set up. It goes through your own relay, relay.example.com.\n") || strings.Contains(ways(), "goes through relays that Tailscale") {
+		t.Errorf("the question is\n%s", ways())
+	}
+	if _, err := to("relay.example.com", true); err == nil || !strings.Contains(err.Error(), "goes through relay.example.com already") {
+		t.Errorf("the same again answered %v", err)
+	}
+	if out, err := to(relayOfTailscale, true); err != nil || read(t, ".env") != before || !strings.Contains(out, "one of Tailscale's relays, which see who connects") {
+		t.Errorf("back to Tailscale's answered %v, .env as it was: %v\n%s", err, read(t, ".env") == before, out)
+	}
+	if len(asked) != 3 {
+		t.Errorf("asked %q", asked)
+	}
+}
+
+// With the link off a relay of one's own is written and nothing that runs is
+// touched.
+func TestARelayForALinkThatIsOffRestartsNothing(t *testing.T) {
+	saved := relayFault
+	t.Cleanup(func() { relayFault = saved })
+	relayFault = func(context.Context, link.OwnRelay) error { return nil }
+	s := linkScenario(t, "")
+	turnLinkOff(s)
+	var out bytes.Buffer
+	if err := runLinkRelay(t.Context(), "relay.example.com", true, "", &out); err != nil || s.engine.starts != 0 || !strings.HasSuffix(out.String(), "The link is off; `cyfr access link on` turns it on and prints it.\n") {
+		t.Errorf("it answered %v and started %d times:\n%s", err, s.engine.starts, out.String())
+	}
+	if env := read(t, ".env"); !strings.Contains(env, "\nCYFR_LINK_RELAY=relay.example.com\n") {
+		t.Errorf(".env is\n%s", env)
+	}
+}
+
+// A relay answers where a program asks one whether it is there, by a
+// certificate this computer trusts.
+func TestRelayFault(t *testing.T) {
+	for name, c := range map[string]struct {
+		status int
+		fault  string
+	}{"a relay": {200, ""}, "another site": {404, "it answered 404 Not Found"}} {
+		t.Run(name, func(t *testing.T) {
+			var path string
+			site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { path = r.URL.Path; w.WriteHeader(c.status) }))
+			defer site.Close()
+			at, _ := url.Parse(site.URL)
+			port, _ := strconv.Atoi(at.Port())
+			relay := link.OwnRelay{Host: at.Hostname(), Port: port}
+			if err := relayFault(t.Context(), relay); err == nil || !strings.Contains(err.Error(), "certificate") {
+				t.Errorf("a certificate nobody trusts answered %v", err)
+			}
+			saved := http.DefaultClient
+			t.Cleanup(func() { http.DefaultClient = saved })
+			http.DefaultClient = site.Client()
+			err := relayFault(t.Context(), relay)
+			if path != "/derp/probe" || (err == nil) != (c.fault == "") || err != nil && err.Error() != c.fault {
+				t.Errorf("asked at %q it answered %v, want %q", path, err, c.fault)
+			}
+		})
 	}
 }

@@ -252,6 +252,7 @@ services:
       - CYFR_LINK_SECRET=${CYFR_LINK_SECRET:-}
       - CYFR_PORT=${CYFR_PORT:-4000}
       - CYFR_LINK_SOCKET=/run/cyfr-link/endpoint.sock
+      - CYFR_LINK_RELAY=${CYFR_LINK_RELAY:-}
       # An installation is told the address the relay sees, never a
       # container's own.
       - TS_DEBUG_OMIT_LOCAL_ADDRS=true

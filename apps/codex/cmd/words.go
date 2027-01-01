@@ -93,11 +93,13 @@ const (
   cyfr up --force`
 )
 
-// What `cyfr access link` says of its show and its rotate.
+// What `cyfr access link` says of its show, its rotate and its relay.
 const (
 	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
 `
 	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+`
+	linkRelayHow = `  relay   has the link go through a relay of your own, 'cyfr access link relay relay.example.com', and nobody else's: one that runs Tailscale's derper, with a certificate that computers trust (CYFR_LINK_RELAY). 'cyfr access link relay tailscale' takes Tailscale's again. The link names its relay, so it changes as by rotate
 `
 )
 

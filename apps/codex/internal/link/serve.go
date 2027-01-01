@@ -107,6 +107,11 @@ type Config struct {
 	// the link. The relay map is kept beside it (relayMap). Empty keeps
 	// neither.
 	RegionFile string
+	// Own is the one relay region the service runs on where the operator has a
+	// relay of their own (RelayVar): nothing is fetched, and neither RegionFile
+	// nor what is beside it is read or written, so that without it the service
+	// runs on the region it had.
+	Own *tailcfg.DERPRegion
 	// Region is the relay region's number while RegionFile keeps none;
 	// zero picks the nearest.
 	Region tailcfg.DERPRegionID
@@ -150,7 +155,7 @@ func Unprinted(getenv func(string) string) error {
 }
 
 // ConfigFromEnv reads the service's configuration from getenv. Every
-// value is required; a refusal names the variable and what it must be,
+// value but RelayVar's is required; a refusal names the variable and what it must be,
 // never its value.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	var c Config
@@ -177,6 +182,13 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		return Config{}, errors.New(PortVar + " is not a port from 1 to 65535")
 	}
 	c.Port = uint16(port)
+	if text := getenv(RelayVar); text != "" {
+		relay, ok := ParseRelay(text)
+		if !ok {
+			return Config{}, errors.New(RelayVar + " is not " + RelayRule)
+		}
+		c.Own = relay.region()
+	}
 	return c, nil
 }
 
@@ -248,7 +260,13 @@ type Service struct {
 // The relay map is the one tailcat.dev gives, which is then kept beside the
 // region's file. A start that is given none runs by the one kept, since its
 // relays serve without tailcat.dev.
+//
+// With a relay of the operator's own (cfg.Own) the service runs on that, and
+// none of this is done.
 func Start(ctx context.Context, cfg Config) (*Service, error) {
+	if cfg.Own != nil {
+		cfg.RegionFile = ""
+	}
 	kept := tailcfg.DERPRegionID(0)
 	if cfg.RegionFile != "" {
 		var err error
@@ -283,6 +301,10 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	s.gate.now = s.clock.Now
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	ci := tailcat.ConnInfo{RegionID: cmp.Or(kept, cfg.Region, -1)}
+	if cfg.Own != nil {
+		// A region that is there is taken as it is.
+		ci = tailcat.ConnInfo{Region: []*tailcfg.DERPRegion{cfg.Own}}
+	}
 	opts := []any{tailcat.ExpandForServer}
 	relays := keptRelayMap(cfg.RegionFile, s.logf)
 	switch {

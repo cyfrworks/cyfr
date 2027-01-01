@@ -6,8 +6,9 @@
 // and proxies their requests to the endpoint's tunnel listener, a Unix
 // socket, naming each request's peer (internal/link).
 //
-// It reads CYFR_LINK_KEY, CYFR_LINK_SECRET, CYFR_LINK_SOCKET and CYFR_PORT
-// from its environment, and keeps the relay region it runs on in its own
+// It reads CYFR_LINK_KEY, CYFR_LINK_SECRET, CYFR_LINK_SOCKET, CYFR_PORT and,
+// where the operator has a relay of their own, CYFR_LINK_RELAY from its
+// environment. On such a relay it asks nobody for another. Else it keeps the relay region it runs on in its own
 // file, link.RegionFile: the first start chooses the region and writes it
 // there, and every later one runs on it. The relay map it was last given is
 // beside it, for a start that is given none. It prints nothing to standard

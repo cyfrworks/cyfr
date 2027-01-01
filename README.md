@@ -377,7 +377,11 @@ Enter takes the first. On its own computer CYFR always answers, at `http://local
 
 Each asks before it makes the change; `--yes` does not ask. Without a terminal `cyfr up` asks nothing, and CYFR is reached from its own computer alone. `cyfr access status` shows how CYFR is reached and what runs, and changes nothing. After an interruption, `cyfr access --resume` finishes the change.
 
-**The private link.** `cyfr access link show` prints it. It begins with `cyfr://`, and you paste it in the CYFR app under **Add a CYFR**. It stays the same when CYFR restarts, updates, or moves to another machine. `cyfr access link rotate` makes a new one, and the old one opens nothing any more. At its start CYFR asks `tailcat.dev` for the list of Tailscale's relays, and keeps a connection to one of them. Where the link is the only way, an account at Google or GitHub cannot be connected, because those send a browser back to an address CYFR then does not have.
+**The private link.** `cyfr access link show` prints it. It begins with `cyfr://`, and you paste it in the CYFR app under **Add a CYFR**. It stays the same when CYFR restarts, updates, or moves to another machine. `cyfr access link rotate` makes a new one, and the old one opens nothing any more. At its start CYFR asks `tailcat.dev` for the list of Tailscale's relays, and keeps a connection to one of them.
+
+**A relay of your own** takes the place of Tailscale's: `cyfr access link relay relay.example.com`. Tailscale and `tailcat.dev` are then asked for nothing, and only your relay sees who connects. It has to run Tailscale's [`derper`](https://tailscale.com/docs/reference/derp-servers/custom-derp-servers), with a certificate that computers trust. That makes a new link, as `rotate` does. `cyfr access link relay tailscale` goes back.
+
+Where the private link is the only way, an account at Google or GitHub cannot be connected, because those send a browser back to an address CYFR then does not have.
 
 Choose a browser address once. Another one signs every browser out. Accounts and passkeys stay.
 

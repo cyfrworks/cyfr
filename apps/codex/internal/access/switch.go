@@ -144,6 +144,9 @@ func (st envState) describe(h Head) Words {
 	if h.Browser == BrowserDomain && st.env != nil {
 		w = w.on(st.env.values())
 	}
+	if h.Link() && st.env != nil {
+		w.Relay = strings.TrimSpace(st.env.values()[link.RelayVar])
+	}
 	return w
 }
 
