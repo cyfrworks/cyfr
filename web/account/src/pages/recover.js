@@ -12,9 +12,14 @@
 //   once the person presses for it, under what it signs. A request that
 //   runs out meanwhile leaves the passkey added;
 // - with `device=`, the CYFR app's request that the device page sent along: a
-//   passkey is made in this browser, which then goes back there with it;
+//   passkey is made in this browser, which then goes back there with it. Once
+//   the app's request is over the page says so, and a passkey is added all the
+//   same, and said to be, with the way back to begin the sign-in anew;
 // - by itself, the account's own page: add a passkey, remove a key, add
 //   another recovery code, or replace everything.
+//
+// Whoever has a passkey already gets from the request, either one, back to the
+// page that asks for it, with that request.
 //
 // An account that a device's key changed takes nothing but the last: the page
 // then offers that alone, whatever it was opened for, and the rest after it.
@@ -35,7 +40,7 @@ import {Unreachable} from "../network.js"
 import {MAX_RECOVERY, next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {remembered} from "../remembered.js"
-import {appendOnce, here, listedPasskeys, listing, newPasskey, shownName} from "./common.js"
+import {appendOnce, here, listedPasskeys, listing, newPasskey, shownName, untilOver} from "./common.js"
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
@@ -168,6 +173,14 @@ export async function run(doc, env) {
     return
   }
   only(doc, "enter")
+  // The app's request is over: what is done to the account here is not.
+  const isAppOver =
+    app &&
+    untilOver(doc, env, app.expiresAt, () => {
+      for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true
+      say(doc, "over-note", "The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.")
+      showWayToApp(doc, app)
+    })
   let recovery = null
   // What "I saved it" submits once a new code is shown.
   let afterSaved = null
@@ -249,6 +262,7 @@ export async function run(doc, env) {
     $(doc, "make-name").textContent = await recovery.name()
     if (device !== null) $(doc, "make-what").textContent = "Sign in to the CYFR app"
     else for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change)
+    $(doc, "have-link").setAttribute("href", request ? `sign#${params.get("request")}` : `device#${device}`)
     only(doc, "make")
   }
 
@@ -264,8 +278,10 @@ export async function run(doc, env) {
     await attempt(doc, make, "make-error", () => (recovery.pending ? recovery.submit() : recovery.addPasskey()))
     if (recovery.landed?.kind !== "add_key") return
     remembered(env.storage).keep({identifier: recovery.identifier, key: recovery.landed.key})
-    if (app) return goToDevice(env, device)
-    only(doc, "added")
+    if (app && !isAppOver()) return goToDevice(env, device)
+    say(doc, "over-note", "")
+    only(doc, app ? "added-late" : "added")
+    if (app) return
     if (request.purpose === "sign_in") await goOn()
   })
 

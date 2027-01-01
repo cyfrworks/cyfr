@@ -31,13 +31,16 @@
 </section>
 <section id="make" hidden>
 <h1>Welcome back, <span class="account" id="make-name"></span></h1>
+<div id="make-for">
 <p>Add a passkey to go on with this:</p>
 <p><strong class="account" id="make-what"></strong></p>
 <dl class="facts" id="make-what-facts"></dl>
 <p class="account" id="make-what-by"></p>
+</div>
 <p class="hint"><strong>Is a computer of yours lost or stolen?</strong> First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too.</p>
 <div class="actions"><button type="button" class="primary" id="make-passkey">Add a passkey</button></div>
 <p class="error" id="make-error" role="alert" hidden></p>
+<p id="have-way">Do you have a passkey already? <a href="sign" id="have-link" data-in-place>Use it instead</a>.</p>
 </section>
 <section id="added" hidden>
 <h1>Your passkey is added</h1>
@@ -48,6 +51,11 @@
 <p class="account" id="added-what-by"></p>
 <div class="actions"><button type="button" class="primary" id="continue">Use your passkey</button></div>
 <p class="error" id="return-error" role="alert" hidden></p>
+</section>
+<section id="added-late" hidden>
+<h1>Your passkey is added</h1>
+<p>Your recovery code still works.</p>
+<p>The sign-in ran out of time meanwhile. Start it again with your new passkey:</p>
 </section>
 <section id="account" hidden>
 <h1>Your account</h1>
@@ -94,6 +102,7 @@
 </div>
 <p class="error" id="code-error" role="alert" hidden></p>
 </section>
+<p id="over-note" role="status" hidden></p>
 <p class="actions"><a class="button primary" id="start-again" data-in-place hidden>Start again</a></p>
 </main>
 <footer>

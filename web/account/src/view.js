@@ -44,7 +44,7 @@ const WORDS = {
   made_not_added:
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
   already_held: "You have a passkey there already. Choose another password manager, device or security key. If you have none, use your recovery code.",
-  held_here: "This account has a passkey there already, which works: use that one. Or choose another device or a security key.",
+  held_here: "This account has a passkey there already. Try to use that one, or choose another device or a security key.",
   timed_out: "That took too long. Try again.",
   label_empty: "Give the key a name.",
   label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",

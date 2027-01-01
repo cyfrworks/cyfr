@@ -2327,7 +2327,56 @@ describe("the way back after a loss", () => {
     }
   })
 
-  test("a passkey that is added with the code replaces none that the account lists, and where there is one already it is said to work", async () => {
+  test("a passkey added for an app whose sign-in ran out of time is said to be added, with the way back to begin again", async (t) => {
+    t.mock.timers.enable({apis: ["setTimeout"]})
+    for (const when of ["before the code", "before the passkey", "while it is made"]) {
+      const net = world()
+      const account = await accountWithPasskey(net)
+      const passkeys = await holdingAndMaking(account.identifier)
+      const {create} = passkeys
+      const doc = documentFor("recover")
+      const at = (id) => doc.getElementById(id)
+      const shown = () => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+      const went = []
+      const over = () => {
+        account.env.clock.now += DAY
+        t.mock.timers.tick(DAY)
+        assert.deepEqual([at("over-note").textContent, at("start-again").hidden, at("start-again").href.split("?")[0]], ["The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.", false, "run.cyfr.app:/account/none"])
+        assert.deepEqual([at("make-for").hidden, at("have-way").hidden], [true, true], "nothing leads to the sign-in that is over")
+      }
+      passkeys.create = (options) => (when === "while it is made" && over(), create.call(passkeys, options))
+      await recoveryRun(doc, {...account.env, passkeys, location: {hash: `#device=${asks(identity.keys.device_1)}`}, navigate: (to) => went.push(to)})
+      if (when === "before the code") over()
+      at("code-input").value = account.code
+      await at("enter-code").click()
+      if (when === "before the passkey") over()
+      assert.deepEqual(shown(), ["make"])
+      await at("make-passkey").click()
+      assert.deepEqual([shown(), went, at("over-note").hidden, at("start-again").hidden, at("start-again").textContent], [["added-late"], [], true, false, "Return to the CYFR app"], when)
+      assert.equal(doc.activeElement, at("added-late").heading)
+      assert.ok((await walk(net.logs.get(account.identifier))).state.keys.some(({kid}) => kid === identity.keys.passkey_2.kid))
+      assert.ok(remembered(account.env.storage).account(), "and is asked for by itself the next time")
+    }
+  })
+
+  test("whoever has a passkey already gets back to where it is asked for, with the request that waits", async () => {
+    const account = await accountWithPasskey(world())
+    const app = asks(identity.keys.device_1)
+    const signs = signIn.fragments.requests.sign_in
+    for (const [hash, back, now] of [[`#device=${app}`, `device#${app}`, 1790000000000], [`#request=${signs}`, `sign#${signs}`, signIn.requests.sign_in.request.expires_at - 1]]) {
+      const doc = documentFor("recover")
+      const at = (id) => doc.getElementById(id)
+      account.env.clock.now = now
+      await recoveryRun(doc, {...account.env, passkeys: await holdingAndMaking(account.identifier, {holding: true}), location: {hash}})
+      at("code-input").value = account.code
+      await at("enter-code").click()
+      await at("make-passkey").click()
+      assert.match(at("make-error").textContent, /^This account has a passkey there already\./)
+      assert.deepEqual([at("make").hidden, at("have-way").hidden, at("have-link").href], [false, false, back])
+    }
+  })
+
+  test("a passkey that is added with the code replaces none that the account lists, and where there is one already it is said to be there", async () => {
     const net = world()
     const account = await accountWithPasskey(net)
     const passkeys = await holdingAndMaking(account.identifier, {holding: true})
@@ -2340,7 +2389,7 @@ describe("the way back after a loss", () => {
       await at("enter-code").click()
       await at(button).click()
       assert.deepEqual(passkeys.calls.at(-1).create.exclude.map(b64), [identity.keys.passkey_1.credential_id])
-      assert.equal(at(error).textContent, "This account has a passkey there already, which works: use that one. Or choose another device or a security key.")
+      assert.equal(at(error).textContent, "This account has a passkey there already. Try to use that one, or choose another device or a security key.")
       assert.equal(net.logs.get(account.identifier).length, before)
     }
     // Once the account lists it no more it is nobody's, and is replaced.
@@ -4249,7 +4298,7 @@ describe("ways on", () => {
   test("every link that goes on with a CYFR's request, or back to it, takes the page's place", () => {
     const inPlace = (page) =>
       [...readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").matchAll(/<a [^>]*\bdata-in-place\b[^>]*>/g)].map(([tag]) => tag.match(/id="([^"]+)"/)[1])
-    assert.deepEqual(["sign", "new", "recover"].map(inPlace), [["new-link", "recover-link", "start-again"], ["start-again"], ["start-again"]])
+    assert.deepEqual(["sign", "new", "recover"].map(inPlace), [["new-link", "recover-link", "start-again"], ["start-again"], ["have-link", "start-again"]])
   })
 
   test("the finished and recovery-code pages link on, and promise no code that cannot be had", () => {
