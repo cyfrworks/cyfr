@@ -469,6 +469,10 @@ fn a_long_line_that_stays_takes_the_place_of_none_that_changes() {
     let stays = "it stays, and takes more than its count";
     let (shown, beside) = over(&format!("{stays}\n"), &format!("{stays}\n{fills}\n"));
     assert!(shown == ["=1 unchanged line", &format!("+{fills}")] && beside.is_empty());
+    // One that takes less than its count makes room by standing there itself.
+    let fills = "n".repeat(ROOM - 2 * AROUND_A_PART - "stays".len());
+    let (shown, beside) = over("stays\n", &format!("stays\n{fills}\n"));
+    assert!(shown == [" stays", &format!("+{fills}")] && beside.is_empty());
 }
 
 /// So it is of any lines in any order: some of what changes is there, and nothing that

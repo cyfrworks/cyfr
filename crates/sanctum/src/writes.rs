@@ -591,7 +591,7 @@ fn shown(steps: &[Step], old: &[Line<'_>], new: &[Line<'_>]) -> Vec<bool> {
             let ahead = run.end.checked_sub(off + 1);
             let ahead = ahead.filter(|_| run.end < steps.len());
             for at in [behind, ahead].into_iter().flatten() {
-                if !taken.fits() || !run.contains(&at) || own.iter().any(|(it, _)| *it == at) {
+                if !run.contains(&at) || own.iter().any(|(it, _)| *it == at) {
                     continue;
                 }
                 let mut more = own.clone();
