@@ -493,7 +493,7 @@ await proof(async (keep) => {
   step("the model is drawn in the sandboxed application from the kernel's fetched GLB bytes");
 
   await home.reload();
-  await page.waitFor(APP, "the canvas is read-only during home loss", () => document.querySelector(".cv-readonly .cv-standing")?.textContent === "Out of reach. What you see is as it was.");
+  await page.waitFor(APP, "the canvas is read-only during home loss", () => document.querySelector(".cv-readonly .cv-standing")?.textContent === "Out of reach. You see what was here last.");
   await page.waitFor(APP, "the canvas is live after reconnecting", () => document.querySelector(".cv:not(.cv-readonly) .cv-standing")?.textContent === "");
   assert.deepEqual(home.heard.map((text) => JSON.parse(text)).filter(({ op, stream, t }) => t === "frame" || /^(frame|layout)\./.test(op ?? stream ?? "")), []);
   step("the same canvas becomes read-only while the socket is down and becomes live again after reconnecting");
@@ -700,9 +700,9 @@ await proof(async (keep) => {
   await page.call(APP, () => document.querySelector(".cv-world-panel .cv-press").click());
   await until("the press reached the home", () => acts().length === 1);
   assert.deepEqual(acts(), [["book", { pressed: {} }]]);
-  await press("Point in chat", ".cv-world-panel button");
+  await press("Point in thread", ".cv-world-panel button");
   assert.match(await page.call(APP, () => document.querySelector(".composer .pointing").textContent), /^Pointing · 1 Canvas item/);
-  const goes = () => [...document.querySelectorAll(".cv-world-panel .acts button")].find((made) => made.textContent === "Point in chat").getAttribute("aria-pressed") + document.querySelector(".cv-world-pointed").textContent;
+  const goes = () => [...document.querySelectorAll(".cv-world-panel .acts button")].find((made) => made.textContent === "Point in thread").getAttribute("aria-pressed") + document.querySelector(".cv-world-pointed").textContent;
   assert.equal(await page.call(APP, goes), "trueIt goes with your next message.");
   await press("Leave it out", ".composer .pointing button");
   assert.equal(await page.call(APP, goes), "false", "and the panel says so too");
@@ -725,7 +725,7 @@ await proof(async (keep) => {
   await page.waitFor(APP, "the panel of what the pointer pressed", () => document.querySelector(".cv-world-panel:not([hidden]) h3") !== null);
   step("a control in the world's panel is the node's own and acts in the home, an item is pointed at in the chat, and a press of the pointer opens what it meets");
 
-  const tooSlow = "This computer draws it too slowly, so this is a still picture.";
+  const tooSlow = "This computer draws this too slowly, so you see a still picture.";
   /** What stands over the world, and whether anything still draws it. */
   const still = () => {
     const [failed, pictures] = [document.querySelector(".cv-world-failed"), [...document.querySelectorAll(".cv-world-ground canvas")]];
@@ -733,7 +733,7 @@ await proof(async (keep) => {
   };
   await page.call(APP, () => void (globalThis.took = () => 120));
   const before = await page.call(APP, surface);
-  assert.deepEqual(await page.waitFor(APP, "the world as a still picture", still), { says: `${tooSlow} Everything here is on the board in Studio too.`, keys: ["Try 3D again", "Back to Studio"], drawn: [false] });
+  assert.deepEqual(await page.waitFor(APP, "the world as a still picture", still), { says: `${tooSlow} Everything here is in Studio too.`, keys: ["Try 3D again", "Back to Studio"], drawn: [false] });
   assert.deepEqual(await page.call(APP, surface), before, "the picture has the place of the world");
   const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
   assert.ok((await page.call(KERNEL, looksOf, (await page.screenshot()).toString("base64"), { ...before, y: Math.round(before.y + from) })).colours > 5_000, "and is what was last drawn");

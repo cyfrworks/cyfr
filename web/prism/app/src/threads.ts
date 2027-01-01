@@ -25,7 +25,7 @@ export const dayIn = (thread: string): number => Math.floor(givenAt(thread) / DA
 export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
-const NONE_OF_THEIRS: Answers = { unknown: "This thread is not among yours." };
+const NONE_OF_THEIRS: Answers = { unknown: "This thread is not one of yours." };
 /** How a thread stands, as its home last said. What was not said of it is left out. */
 export interface Stands {
   /** One of the person's own, as the home lists it. */
@@ -191,7 +191,7 @@ export class Threads {
   #isNew = false;
   /** Whether those that were put away are listed, in place of those that are not. */
   #archived = false;
-  readonly #put = button("Show those put away", () => {
+  readonly #put = button("Show archived", () => {
     this.#turn(!this.#archived);
     void this.read();
   }, { class: "thread-history" });
@@ -728,7 +728,7 @@ export class Threads {
     // What is unread in a thread that is not shown is said at the way to it: further down, or among the others.
     const hidden = [...this.#unread.values()].filter(({ thread }) => this.#isNews(thread) && thread !== today && !own.some(({ id }) => id === thread) && !sits.includes(thread));
     if (more) this.#marks(more, hidden.some(({ archived }) => archived === this.#archived));
-    const shows = this.#archived ? "Show those in use" : "Show those put away";
+    const shows = this.#archived ? "Show active" : "Show archived";
     this.#put.replaceChildren(symbol("stored"), shows);
     this.#put.setAttribute("title", shows);
     this.#marks(this.#put, hidden.some(({ archived }) => archived !== this.#archived));
@@ -788,9 +788,9 @@ export class Threads {
     };
     // While the list is read anew nobody counts as chosen, and whoever was does once it is whole.
     members.watch(faces);
-    const others = new Choices("Nobody else is here yet.", { ofPeople: true });
-    const [one, several] = [picker("With whom", others), pickers("People to seat", others)];
-    const titleField = el("label", {}, el("span", {}, "Title"), title, el("small", {}, "It needs one. You can change it later."));
+    const others = new Choices("Nobody else is on this CYFR yet.", { ofPeople: true });
+    const [one, several] = [picker("With whom", others), pickers("People to add", others)];
+    const titleField = el("label", {}, el("span", {}, "Title"), title, el("small", {}, "You can change it later."));
     const adds = button("Add one to your crew", () => go({ page: "settings", section: "aqua" }));
     members.watch(() => void (adds.hidden = members.state !== "whole" || members.now.length > 0));
     adds.hidden = true;
@@ -841,7 +841,7 @@ export class Threads {
         return open(created.thread, true);
       } catch (error) {
         // Of what was taken away since, as this computer was let in no more, nothing is said.
-        if (emptied === was) trouble.textContent = why(error, "That thread could not be begun.");
+        if (emptied === was) trouble.textContent = why(error, "That thread could not be started.");
       } finally {
         begin.disabled = false;
       }

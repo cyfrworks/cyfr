@@ -72,7 +72,7 @@ export class Outline {
       const asset = store.asset(propsOf(view, "model")?.asset);
       // A shape chosen here is picked by the geometry its view names, as one a ray met is.
       const shape = propsOf(view, "solid") ?? propsOf(view, "voxels");
-      lines.push({ key: view.node, node: view.node, made: view.made, depth, says: `${called(view)}, ${kindName(view)}${view.stale ? ", being made anew" : ""}`, ...(asset?.model ? { model: asset } : {}), ...(shape && view.geometry !== undefined ? { pick: chosen({ geometry: view.geometry }) } : {}) });
+      lines.push({ key: view.node, node: view.node, made: view.made, depth, says: `${called(view)}, ${kindName(view)}${view.stale ? ", being made again" : ""}`, ...(asset?.model ? { model: asset } : {}), ...(shape && view.geometry !== undefined ? { pick: chosen({ geometry: view.geometry }) } : {}) });
       const open = this.#open.get(view.node);
       if (!asset?.model || !open) continue;
       // The parts that were read are those of one file shown by one node: of another, they are read anew.

@@ -76,14 +76,14 @@ interface Reach {
 
 const BLANK: Draft = { text: "", aside: false, files: [] };
 const isBlank = ({ text, aside, files, pointing }: Draft): boolean => text === "" && !aside && files.length === 0 && pointing === undefined;
-const EARLIER = "You wrote this before, and did not send it.";
+const EARLIER = "You wrote this earlier and did not send it.";
 const TAKEN_BACK = "You took this back before it was sent.";
 /** How long the home's next word is waited for before an answer that was lost is said to be: its host tells of that first, and that the home is away right after. */
 const WORD_MS = 300;
 /** After how long one that the home said nothing of is asked again at first, and at the most: each wait is twice the one before. */
 const [AGAIN_MS, MOST_AGAIN_MS] = [1_000, 30_000];
 /** What is said of one whose answer was lost while the home stayed in reach: the home itself does not know. */
-export const UNKNOWN = "Your CYFR's answer was lost. Look whether it stands in the thread before you send it again.";
+export const UNKNOWN = "Your CYFR's answer was lost. Check whether it is in the thread before you send it again.";
 
 /** One of which nobody knows whether it was sent. */
 const unknown = (draft: Draft): Unsent => ({ draft, why: UNKNOWN, lost: true });

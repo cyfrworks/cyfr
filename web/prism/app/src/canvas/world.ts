@@ -105,7 +105,7 @@ export class WorldView {
   readonly #why = el("p", {});
   readonly #browses = button("Open in your browser", () => this.#to.elsewhere?.()?.(), { hidden: "" });
   readonly #failed: HTMLElement;
-  readonly #ground = el("div", { class: "cv-world-ground", tabindex: "0", role: "application", "aria-label": "This thread as a place. Tab or the arrow keys go from item to item, Enter opens one, Escape closes it." });
+  readonly #ground = el("div", { class: "cv-world-ground", tabindex: "0", role: "application", "aria-label": "This thread as a place. Tab or the arrow keys move from item to item, Enter opens one, Escape closes it." });
   readonly #panel = el("section", { class: "cv-world-panel", role: "dialog", tabindex: "-1", hidden: "" });
   readonly element: HTMLElement;
   /** Where the board puts the node that is open. */
@@ -323,7 +323,7 @@ export class WorldView {
     this.#failed.toggleAttribute("data-over", picture !== undefined);
     this.#browses.hidden = !picture || !this.#to.elsewhere?.();
     this.#note.textContent = "";
-    this.#why.textContent = `${why} Everything here is on the board in Studio too.`;
+    this.#why.textContent = `${why} Everything here is in Studio too.`;
     // Whoever asked for the world, or was in it, goes on from what is said of it. Nobody is taken away from what they are writing elsewhere.
     const focused = document.activeElement as HTMLElement | null;
     let inPanel = false;
@@ -541,7 +541,7 @@ export class WorldView {
       this.#panel.replaceChildren(top, shows, el("div", { class: "acts" }, message && button("Show in Messages", () => showMessage(message.id), { class: "primary" })));
       return;
     }
-    const points = button("Point in chat", () => point(node), { class: "primary", "aria-pressed": "false" });
+    const points = button("Point in thread", () => point(node), { class: "primary", "aria-pressed": "false" });
     const pointed = el("p", { class: "quiet cv-world-pointed", role: "status" });
     Object.assign(this.#parts, { point: points, pointed });
     const acts = el("div", { class: "acts" }, points, shared && button("Ask my Aqua", () => askAqua(node), { class: "cv-world-ask" }), form === "crystal" && button("Open in Studio", () => leave(node)));
@@ -585,7 +585,7 @@ export class WorldView {
           parts.push(copy);
         }
         if (shape?.text) parts.push(el("p", { class: "cv-text" }, shape.text));
-        if (isScene) parts.push(el("p", { class: "quiet" }, "A 3D scene of its own. It is looked at in Studio."));
+        if (isScene) parts.push(el("p", { class: "quiet" }, "A 3D scene. Open it in Studio."));
         return parts;
       },
     };

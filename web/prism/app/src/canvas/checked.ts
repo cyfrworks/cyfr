@@ -24,7 +24,7 @@ export function checked<Is>(read: () => Is): Checked<Is> {
   }
 }
 
-const whole = (value: number) => (Number.isSafeInteger(value) && value >= 0 ? value : unfit("It holds a count no screen can work with."));
+const whole = (value: number) => (Number.isSafeInteger(value) && value >= 0 ? value : unfit("It holds a count too large for any screen."));
 
 /** The sum of counts, each of them and the whole within what a number holds exactly. */
 export function plus(...counts: number[]): number {
@@ -44,4 +44,4 @@ export function times(...counts: number[]): number {
 export const own = <Is>(table: Readonly<Record<string, Is>>, name: string | number): Is | undefined => (Object.hasOwn(table, name) ? table[name] : undefined);
 
 /** A count read from a file: a whole number that is not negative. */
-export const count = (value: unknown): number => (typeof value === "number" ? whole(value) : unfit("It holds a count that is no number."));
+export const count = (value: unknown): number => (typeof value === "number" ? whole(value) : unfit("It holds a count that is not a number."));

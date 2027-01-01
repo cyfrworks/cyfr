@@ -327,9 +327,9 @@ test("a press on a landmark opens a panel with the node itself: its control acts
   panel.button("Book it").click();
   await settle();
   assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "go", seen: FACE, did: { pressed: {} } }]);
-  assert.equal(panel.classed("cv-status")[0]?.textContent, "Noted here for everyone. Nobody’s Aqua was started.");
+  assert.equal(panel.classed("cv-status")[0]?.textContent, "Saved for everyone. No Aqua was told.");
 
-  const point = panel.button("Point in chat");
+  const point = panel.button("Point in thread");
   assert.equal(point.getAttribute("aria-pressed"), "false");
   point.click();
   assert.deepEqual([pointed.at(-1), point.getAttribute("aria-pressed"), panel.classed("cv-world-pointed")[0]?.textContent], [{ revision: 4, nodes: ["go"] }, "true", "It goes with your next message."]);
@@ -392,7 +392,7 @@ test("nothing a world says speaks of roles, or of another place to be: its bar, 
     press(id);
     // The panel is the world's: its heading, what it says of the item, what can be done with it, and what became of that. In its slot is the board's own element, as the board has it.
     const slot = panel.classed("cv-world-slot")[0];
-    panel.tagged("button").find(({ textContent }) => textContent === "Point in chat")?.click();
+    panel.tagged("button").find(({ textContent }) => textContent === "Point in thread")?.click();
     holds(wordsIn(panel, slot), `the panel of ${id}`);
     panel.button("Close").click();
     world.picks = id;
@@ -435,7 +435,7 @@ test("a message is read in its panel, and shown among the others from there; a s
   assert.equal((panel.classed("cv-inspect-on")[0] as Page).textContent, "Inspect");
   panel.button("Open in Studio").click();
   assert.deepEqual([appearance.get().lens, part("cv-world").hidden, part("cv-alone").hidden], ["studio", true, false]);
-  assert.ok(root.button("Back to the board"));
+  assert.ok(root.button("Back to the canvas"));
   const again = await walked(NODES, { lens: "voxel" });
   again.press("square");
   const [inspect, open] = [again.panel.classed("cv-inspect-on")[0] as Page, again.panel.button("Open in Studio")];
@@ -482,8 +482,8 @@ test("an open panel says what its item says now, and leaves what is typed in it 
 test("what is left out of the next message, or went with the last, is no more said to go with it", async () => {
   const { press, panel, made } = await walked(NODES, { lens: "voxel" });
   press("go");
-  const says = () => [panel.button("Point in chat").getAttribute("aria-pressed"), panel.classed("cv-world-pointed")[0]?.textContent];
-  panel.button("Point in chat").click();
+  const says = () => [panel.button("Point in thread").getAttribute("aria-pressed"), panel.classed("cv-world-pointed")[0]?.textContent];
+  panel.button("Point in thread").click();
   assert.deepEqual(says(), ["true", "It goes with your next message."]);
   made.attached(false);
   assert.deepEqual(says(), ["false", ""]);
@@ -491,7 +491,7 @@ test("what is left out of the next message, or went with the last, is no more sa
   panel.button("Close").click();
   press("go");
   assert.deepEqual(says(), ["false", ""]);
-  panel.button("Point in chat").click();
+  panel.button("Point in thread").click();
   assert.deepEqual(says(), ["true", "It goes with your next message."]);
 });
 
@@ -622,7 +622,7 @@ test("a world this computer draws too slowly stands still as a picture, with why
   frame(60, 50);
   assert.deepEqual([dense(), failed.hidden, world.disposed], [1, true, 0], "twenty a second is a world to walk");
   frame(20, 120);
-  assert.deepEqual([failed.hidden, failed.tagged("p")[0]?.textContent, world.disposed], [false, `${TOO_SLOW} Everything here is on the board in Studio too.`, 1]);
+  assert.deepEqual([failed.hidden, failed.tagged("p")[0]?.textContent, world.disposed], [false, `${TOO_SLOW} Everything here is in Studio too.`, 1]);
   assert.deepEqual(seen(), ["Try 3D again", "Open in your browser", "Back to Studio"]);
   const picture = part("cv-world-ground").tagged("canvas");
   assert.deepEqual([picture.length, picture[0] === world.canvas, failed.getAttribute("data-over")], [1, false, ""], "what was on the screen stands there");
@@ -662,7 +662,7 @@ test("a screen with no 3D says so, with the way back to the board and to try aga
   await settle();
   const failed = part("cv-world-failed");
   assert.deepEqual([failed.hidden, failed.getAttribute("role")], [false, "alert"]);
-  assert.match(failed.textContent, /^3D cannot be drawn on this screen\. Everything here is on the board in Studio too\./);
+  assert.match(failed.textContent, /^3D cannot be drawn on this screen\. Everything here is in Studio too\./);
   // What lies under it is reached by no key and no pointer.
   const ground = part("cv-world-ground");
   const isOut = () => [ground.inert, ground.getAttribute("tabindex"), part("cv-world-panel").hidden];
