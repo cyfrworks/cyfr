@@ -11,6 +11,8 @@
 //                  it is and what it is called
 //   ["locked"]     whether Windows says that the session is locked
 //   ["locks"]      locks it, as the key for it does
+//   ["writes", TEXT]
+//                  types TEXT, wherever it goes
 //   ["picture", FILE]
 //                  has a picture of the screen in FILE
 //   ["unheld"]     of each page's process of the app's, what does not hold it
@@ -166,7 +168,7 @@ static class Hand
         foreach (var name in names)
         {
             var parts = name.Split('+');
-            byte key = parts[^1] switch { "Return" => 0x0D, "Tab" => 0x09, "Down" => 0x28, "Escape" => 0x1B, "F4" => 0x73, var one => (byte)VkKeyScanW(one[0]) };
+            byte key = parts[^1] switch { "Return" => 0x0D, "Escape" => 0x1B, "F4" => 0x73, var one => (byte)VkKeyScanW(one[0]) };
             Key(key, parts.Contains("alt") ? [0x12] : []);
         }
     }

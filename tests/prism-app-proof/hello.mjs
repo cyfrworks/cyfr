@@ -15,7 +15,7 @@ export const cmd = (...a) => text(run(a[0], a.slice(1), { check: false }));
 export const pictures = resolve("pictures"); await mkdir(pictures, { recursive: true });
 const scratch = await mkdtemp(join(tmpdir(), "hello-")); const out = join(scratch, "hand");
 const made = await run("dotnet", ["build", join(HERE, "hand"), "--configuration", "Release", "--output", out, "--nologo"], { check: false }); if (made.code) throw new Error(made.stdout.toString());
-const exe = join(out, "hand.exe"); const child = spawn(exe, { stdio: ["pipe", "pipe", "inherit"] }); const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+export const exe = join(out, "hand.exe"); const child = spawn(exe, { stdio: ["pipe", "pipe", "inherit"] }); const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
 export const hand = async (...does) => { child.stdin.write(`${JSON.stringify(does)}\n`); const { value } = await answers.next(); const { never, did } = JSON.parse(value); if (never) throw new Error(`${does[0]}: ${never}`); return did; };
 export const tried = async (what, f) => { try { const it = await f(); console.log(`== ${what}: ${typeof it === "string" ? it : JSON.stringify(it)}`); return it; } catch (why) { console.log(`== ${what} FAILED: ${String(why.message ?? why).slice(0, 400)}`); } };
 let n = 0; export const picture = (name) => hand("picture", join(pictures, `${String(++n).padStart(2, "0")}-${name}.png`)).catch((w) => console.log(`no picture ${name}: ${w.message}`));
