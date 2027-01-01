@@ -4,7 +4,7 @@
 //! The windows here are the test's own and are handed in. None is a prompt, and
 //! none of the desktop's is looked for.
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
@@ -38,8 +38,8 @@ impl Desktop {
             loop {
                 match asked.recv_timeout(Duration::from_millis(5)) {
                     Ok(says) => tells.send(prompt(says)).unwrap(),
-                    Err(why) if why == std::sync::mpsc::RecvTimeoutError::Disconnected => return,
-                    Err(_) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => {}
                 }
                 // SAFETY: `message` is written to.
                 while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
