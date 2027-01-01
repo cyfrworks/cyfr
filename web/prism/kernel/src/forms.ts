@@ -777,7 +777,8 @@ export class Forms extends FormDialog {
     // The page has the time: once that is up it says so by itself, and there is nothing left to call off.
     if (ends !== undefined) this.#lasts(ends, () => {
       stands.textContent = "The time you allowed for this is up.";
-      closes.hidden = sends.hidden = true;
+      closes.remove();
+      sends.remove();
     });
   }
 

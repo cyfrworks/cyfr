@@ -4,4 +4,4 @@
 // Keys as an engine tells of them, where that is not as the others do.
 
 /** Tab with Shift held, as WebKit says it on Linux: it was heard so of a real keyboard. */
-export const BACK_ON_LINUX = { key: "Unidentified", code: "Tab", shiftKey: true };
+export const BACK_ON_LINUX = { key: "Unidentified", code: "Tab", keyCode: 9, shiftKey: true };

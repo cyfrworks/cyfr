@@ -213,7 +213,7 @@ test("the door for a new computer is opened from Security where a private link i
   await own.press("Get a link");
   assert.deepEqual(own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), [{ open: true }]);
   assert.deepEqual(words(own), ["Open this link on the new computer", "It opens in the CYFR app there.", PLAIN, TO_YOURSELF, `A new computer of yours can ask to come in by this link until ${at}, or until one has come.`]);
-  assert.deepEqual(own.form().querySelectorAll("button").filter((made) => !made.hidden).map((made) => made.textContent), ["Call it off", "Close", "Copy"]);
+  assert.deepEqual(own.form().querySelectorAll("button").map((made) => made.textContent), ["Call it off", "Close", "Copy"]);
   await own.press("Call it off");
   assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Called off", "What was allowed for a new computer of yours is taken back. One that has asked already still waits."]]);
 
@@ -274,9 +274,9 @@ test("a door that stands open is said on Security with the way to call it off, w
   await over.press("Get a link");
   await new Promise((resolve) => setTimeout(resolve, 5));
   const shown = over.form().all.filter((made) => made.getAttribute("class") === "row").at(-1)!;
-  assert.deepEqual([shown.querySelectorAll("p")[0]?.textContent, shown.querySelectorAll("button").filter((made) => !made.hidden)], ["The time you allowed for this is up.", []]);
+  assert.deepEqual([shown.querySelectorAll("p")[0]?.textContent, shown.querySelectorAll("button")], ["The time you allowed for this is up.", []]);
   // How to get the link there goes with it: it would open nothing.
-  assert.equal(over.form().querySelectorAll("p").find((made) => made.textContent === TO_YOURSELF)?.hidden, true);
+  assert.equal(over.form().querySelectorAll("p").some((made) => made.textContent === TO_YOURSELF), false);
 });
 
 test("a door whose page was closed before the home answered is shown with its link all the same, since it stands open", async () => {
