@@ -11,20 +11,23 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: rustup component add clippy
-      - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-platform --all-targets -- -D warnings
       - run: |
-          D=apps/prism/platform/src/windows/presence; cp -r $D keep
-          t() { timeout 200 cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism-platform --lib presence 2>&1 | grep -E "^test |panicked|never|left:|right:|has been running|waited|no longer|test result|^error" || echo "not through"; }
-          echo "== as it is"; for n in 1 2 3; do t; done
-          p() { cp keep/question.rs keep/prompts.rs $D/; python -c "import sys; p=sys.argv[1]; s=open(p,encoding='utf8').read(); assert s.count(sys.argv[2]) == 1; open(p,'w',encoding='utf8',newline='').write(s.replace(sys.argv[2],sys.argv[3]))" "$D/$2" "$3" "$4"; echo "== planted: $1"; t; }
-          p "closed once alone" question.rs "            desk.closes(said);" "            if until - Instant::now() > D::GIVEN_UP - AGAIN / 2 { desk.closes(said); }"
-          p "the next does not wait" question.rs "let _one = held(&line.one);" ""
-          p "never given up" question.rs " && Instant::now() < until {" " && until > Instant::now() - D::GIVEN_UP * 1000 {"
-          p "the time it is heard of" question.rs "its.answers(answer.map(|()| now));" "let _ = now; its.answers(answer.map(|()| clock.now().steady));"
-          p "asked though taken back" question.rs "if !self.is_waited_for() || line" "if line"
-          p "the end takes nothing back" question.rs "            question.takes_back();" "            drop(question);"
-          p "whichever is there" prompts.rs "&self.says) }.is_ok()" "&self.says) }.is_ok() || !window.is_invalid()"
-          p "only the one on top" prompts.rs "these.filter(|it| reads.says(*it))" "these.take(1).filter(|it| reads.says(*it))"
-          p "the lowest" prompts.rs "these.filter(|it| reads.says(*it))" "these.last().into_iter()"
-          p "nothing is told" prompts.rs "WM_CLOSE, WPARAM(0)" "WM_CLOSE + 0x8000, WPARAM(0)"
+          F=apps/prism/platform/src/windows/presence/prompts.rs
+          python - "$F" <<'P'
+          import sys
+          p=sys.argv[1]; s=open(p,encoding='utf8').read()
+          a=s.index('        // SAFETY: of a window that is gone it says an error.'); b=s.index('\n    }\n',a)
+          s=s[:a]+"""        let t = std::time::Instant::now();
+                  let whole = unsafe { self.reader.ElementFromHandle(window) };
+                  let one = t.elapsed();
+                  let name = whole.as_ref().map(|it| unsafe { it.CurrentName() }.map(|it| it.to_string()));
+                  let two = t.elapsed();
+                  let found = whole.as_ref().map(|it| unsafe { it.FindFirst(TreeScope_Descendants, &self.says) }.map(|_| ()));
+                  println!("DIAG {window:?} whole {:?} in {one:?}, called {name:?} in {two:?}, found {found:?} in {:?}", whole.as_ref().map(|_| ()), t.elapsed());
+                  matches!(found, Ok(Ok(())))"""+s[b:]
+          s=s.replace('let Ok(reads) = Reads::out(said) else {\n        return;\n    };','let reads = match Reads::out(said) { Ok(it) => it, Err(why) => { println!("DIAG no reader: {why:?}"); return; } };')
+          open(p,'w',encoding='utf8',newline='').write(s)
+          P
+          sed -i 's/unsafe_code = "deny"/unsafe_code = "allow"/; s/multiple_unsafe_ops_per_block = "deny"/multiple_unsafe_ops_per_block = "allow"/; s/undocumented_unsafe_blocks = "deny"/undocumented_unsafe_blocks = "allow"/' apps/prism/platform/Cargo.toml
+          for n in 1 2 3; do echo "== all $n"; timeout 200 cargo test --manifest-path apps/prism/Cargo.toml -p prism-platform --lib presence -- --nocapture 2>&1 | grep -E "DIAG|FAILED|test result|^error|^  *-->|panicked"; done
+          for n in 1 2 3; do echo "== alone $n"; timeout 200 cargo test --manifest-path apps/prism/Cargo.toml -p prism-platform --lib presence::prompts -- --nocapture --test-threads 1 2>&1 | grep -E "DIAG|FAILED|test result|^error|panicked"; done
