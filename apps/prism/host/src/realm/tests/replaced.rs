@@ -9,7 +9,7 @@ use prima::device::shown_code;
 
 use super::adding::{LINK, LINKED};
 use super::*;
-use crate::signin::Called;
+use crate::signin::{ATTEMPT_MS, Called};
 use crate::testkit::Lets;
 
 /// When everything was replaced.
@@ -130,6 +130,23 @@ fn whoever_replaced_everything_finds_their_homes_again() {
     assert_eq!(app.note(), Json::Null);
     let key = Some(app.holder.key().kid());
     assert!(app.homes.kept.is_in(&log.account(), &at, key));
+}
+
+/// A sign-in that came to nothing leaves it so, and its page says it too.
+#[test]
+fn a_sign_in_that_fails_takes_nothing_from_what_became_of_the_account() {
+    let mut app = App::is_in_by_a_link();
+    let log = replaced(&app);
+    app.asks_after();
+    app.is_told_of(&log);
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    app.pass(ATTEMPT_MS);
+    let page = &app.shown["page"];
+    assert_eq!(
+        (&page["step"], &page["why"]),
+        (&json!("failed"), &json!("expired"))
+    );
+    assert_eq!(page["taken"], json!({"how": "replaced", "at": AT}));
 }
 
 /// Another person who signs in on that computer sees none of them, and finds

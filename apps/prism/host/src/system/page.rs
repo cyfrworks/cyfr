@@ -213,8 +213,8 @@ pub enum SignInPage {
     /// `accounts` is the host of the account pages, which the browser opens
     /// at, `account` the one this app has, where it has one, and `others`
     /// whether homes are kept of any other.
-    /// `taken` is how that account came to list this device no more, which its
-    /// person is told before they sign in again.
+    /// `taken` is how that account came to list this device no more, until its
+    /// person has signed in again.
     Start {
         accounts: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -235,6 +235,8 @@ pub enum SignInPage {
     },
     Failed {
         why: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        taken: Option<TakenFace>,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]

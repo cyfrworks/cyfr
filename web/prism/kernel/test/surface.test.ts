@@ -493,13 +493,14 @@ test("an app that has an account says which, and begins with another where its p
 
 test("whoever is asked to sign in again is told what became of their account and when, and what to do where that was somebody else", async () => {
   const { shows, button, form, answered, labels } = surfaced();
-  const pages = vectors.pages.map(({ page }: Json) => page).filter((page: Json) => page.taken);
+  const pages = vectors.pages.map(({ page }: Json) => page).filter((page: Json) => page.step === "start" && page.taken);
   assert.deepEqual(pages.map(({ taken }: Json) => taken.how), ["replaced", "removed"]);
   const day = new Date(pages[0].taken.at);
   const year = day.getFullYear() === new Date().getFullYear() ? "" : ` ${day.getFullYear()}`;
   const at = `on ${day.getDate()} ${day.toLocaleDateString("en-GB", { month: "long" })}${year} at ${String(day.getHours()).padStart(2, "0")}:${String(day.getMinutes()).padStart(2, "0")}`;
-  const notYou = "Was that not you? Then somebody else has your account. Tell whoever runs your CYFR to remove you there.";
-  for (const [nth, [says, warns]] of ([["Your account’s keys were replaced", notYou], ["This computer was taken off your account", ""]] as const).entries()) {
+  const all = "Was that not you? Then somebody else has your account. Tell whoever runs your CYFR to remove you there.";
+  const one = "Was that not you? Then somebody else can open your account. Use your recovery code at cyfr.run and press Replace everything.";
+  for (const [nth, [says, warns]] of ([["Your account’s keys were replaced", all], ["This computer was taken off your account", one]] as const).entries()) {
     const token = shows({ t: "page", page: pages[nth] }, null);
     assert.ok(form().textContent.startsWith(`Sign in again${says} ${at}. Sign in again on this computer.${warns}@alice`), form().textContent);
     // What it had is there still, and goes by its person's word alone.
@@ -507,6 +508,18 @@ test("whoever is asked to sign in again is told what became of their account and
     button("Sign in as @alice").click();
     await settle();
     assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { start: {} } }, token }]);
+  }
+});
+
+test("whoever has their account forgotten is told what lists this computer still: the account too, but where it was taken off that", () => {
+  const { shows, button, form } = surfaced();
+  const pages = vectors.pages.map(({ page }: Json) => page).filter((page: Json) => page.page === "sign_in" && page.account);
+  assert.deepEqual([...new Set(pages.map(({ step, taken }: Json) => `${step} ${taken ? "taken" : "listed"}`))].sort(), ["failed listed", "failed taken", "start listed", "start taken"]);
+  for (const page of pages) {
+    shows({ t: "page", page }, null);
+    button("Forget this account").click();
+    const lists = page.taken ? "They" : "They and your account";
+    assert.ok(form().textContent.includes(`Nothing in them changes. ${lists} list this computer until you remove it there.`), form().textContent);
   }
 });
 

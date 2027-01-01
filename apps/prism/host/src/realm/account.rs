@@ -30,12 +30,13 @@ use crate::wire::Raw;
 /// What a step is on the page, in an app that is `account`'s and has homes of
 /// `others` too or not. A failure is said by its name: the page has the words.
 fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool) -> SignInPage {
-    let face = account.map(AccountFace::from);
+    let taken = account.and_then(|it| it.taken).map(Into::into);
+    let account = account.map(AccountFace::from);
     match step {
         Step::Start => SignInPage::Start {
             accounts,
-            taken: account.and_then(|it| it.taken).map(Into::into),
-            account: face,
+            taken,
+            account,
             others,
         },
         Step::Waiting => SignInPage::Waiting { accounts },
@@ -63,7 +64,8 @@ fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool
                 Failure::NoBrowser => "no_browser",
             }
             .to_owned(),
-            account: face,
+            taken,
+            account,
             others,
         },
     }

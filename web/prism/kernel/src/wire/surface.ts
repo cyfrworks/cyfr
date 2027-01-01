@@ -76,7 +76,7 @@ export type HostPage =
   | { page: "sign_in"; step: "start"; accounts: string; taken?: Taken; account?: AccountFace; others?: true }
   | { page: "sign_in"; step: "waiting"; accounts: string }
   | { page: "sign_in"; step: "signing_in"; accounts: string; waits?: Holdup }
-  | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace; others?: true };
+  | { page: "sign_in"; step: "failed"; why: Failure; taken?: Taken; account?: AccountFace; others?: true };
 
 /** What the host asks before it does what the application asked for. */
 export type Question = "open_link" | "download";

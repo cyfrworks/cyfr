@@ -20,7 +20,7 @@ use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
     Fact, Going, HomeRow, HomesAct, Leaving, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note,
-    Notice, Over, Page, Passkey, SignInAct, SignInPage, Submit, UpdatePage,
+    Notice, Over, Page, Passkey, SignInAct, SignInPage, Submit, TakenFace, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
@@ -96,6 +96,14 @@ fn passkey(json: &Json) -> Passkey {
         },
         other => panic!("{other}"),
     }
+}
+
+fn taken(json: &Json) -> TakenFace {
+    let all = [How::Replaced, How::Removed];
+    let how = all.into_iter().find(|how| how.name() == text(&json["how"]));
+    let how = how.expect("a key comes off so");
+    let at = spelled(&json["at"]);
+    Taken { how, at }.into()
 }
 
 fn note(json: &Json) -> Note {
@@ -186,13 +194,7 @@ fn page_of(json: &Json) -> Page {
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start {
                 accounts: string(&json["accounts"]),
-                taken: json.get("taken").map(|it| {
-                    let all = [How::Replaced, How::Removed];
-                    let how = all.into_iter().find(|how| how.name() == text(&it["how"]));
-                    let how = how.expect("a key comes off so");
-                    let at = spelled(&it["at"]);
-                    Taken { how, at }.into()
-                }),
+                taken: json.get("taken").map(taken),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },
@@ -205,6 +207,7 @@ fn page_of(json: &Json) -> Page {
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
+                taken: json.get("taken").map(taken),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },

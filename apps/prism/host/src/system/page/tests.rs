@@ -107,6 +107,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
     };
     let failed = |account| SignInPage::Failed {
         why: "expired".into(),
+        taken: None,
         account,
         others: false,
     };

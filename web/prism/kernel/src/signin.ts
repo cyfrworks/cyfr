@@ -56,8 +56,11 @@ const TAKEN: Record<Taken["how"], string> = {
   replaced: "Your account’s keys were replaced",
   removed: "This computer was taken off your account",
 };
-/** What whoever replaces everything on an account has by that, which is all of it: nobody but who runs a CYFR can end it there. */
-const NOT_YOU = "Was that not you? Then somebody else has your account. Tell whoever runs your CYFR to remove you there.";
+/** What to do where that was somebody else. Whoever replaced everything has all of the account, and nobody but who runs a CYFR can end that there. Whoever took one computer off has a key of it, which its recovery code ends. */
+const NOT_YOU: Record<Taken["how"], (accounts: string) => string> = {
+  replaced: () => "Was that not you? Then somebody else has your account. Tell whoever runs your CYFR to remove you there.",
+  removed: (accounts) => `Was that not you? Then somebody else can open your account. Use your recovery code at ${accounts} and press Replace everything.`,
+};
 /** When something was, as a sentence goes on with it: the year where it was another. */
 const when = (at: number): string => {
   const day = new Date(at);
@@ -74,14 +77,14 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   if (page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
   const again = () => signIn(by, mine, form, page);
   /** The account this app has, what begins with another, and what has any of them forgotten here. */
-  const held = ({ account: its, others }: { account?: AccountFace; others?: true }) => {
+  const held = ({ taken, account: its, others }: { taken?: Taken; account?: AccountFace; others?: true }) => {
     const forget = its && `Forget ${account(its.id, its.name)} on this computer?`;
     return [
       ...(forget ? [
         el("p", { class: "account" }, account(its.id, its.name)),
         el("div", { class: "beside" },
           goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } }),
-          guard.button("Forget this account", () => aside(mine, form, again, forget, "This app forgets its CYFRs and the key it signed in with. Nothing in them changes. They and your account list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Forget", "Keep"))),
+          guard.button("Forget this account", () => aside(mine, form, again, forget, `This app forgets its CYFRs and the key it signed in with. Nothing in them changes. ${taken ? "They" : "They and your account"} list this computer until you remove it there.`, [], () => ({ page: "sign_in", act: { forget: {} } }), "Forget", "Keep"))),
       ] : []),
       ...(others ? [
         el("p", {}, "The CYFRs of another account are kept on this computer too."),
@@ -92,7 +95,7 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   switch (page.step) {
     case "start": {
       const [title, sentence, tells] = page.taken
-        ? ["Sign in again", `${TAKEN[page.taken.how]} ${when(page.taken.at)}. Sign in again on this computer.`, page.taken.how === "replaced" ? [NOT_YOU] : []] as const
+        ? ["Sign in again", `${TAKEN[page.taken.how]} ${when(page.taken.at)}. Sign in again on this computer.`, [NOT_YOU[page.taken.how](page.accounts)]] as const
         : ["Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? [] : [NEWCOMER]] as const;
       return void form.ask(title, sentence, [...tells.map((says) => el("p", {}, says)), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
     }
