@@ -1,0 +1,11 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 CYFR Works Inc. */
+
+/* The type of the desktop app's own pages: the file stands beside their document in the app's bundle, and is read from nowhere else. */
+@font-face {
+  font-family: Nunito;
+  font-style: normal;
+  font-weight: 200 1000;
+  font-display: swap;
+  src: url("./nunito.woff2") format("woff2");
+}
