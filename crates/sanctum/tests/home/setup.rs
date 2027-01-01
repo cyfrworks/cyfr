@@ -1677,3 +1677,73 @@ async fn a_home_that_was_given_no_token_is_set_up_by_nobody() {
     let opened = home.sets_up(&alice(), &token).await.unwrap();
     assert!(home.administers(&caller_of(&home, opened).await).await);
 }
+
+/// A computer that has a new key of its own has the installation it had. Once
+/// its old entry is removed, before the new one came or after it was let in, it
+/// says hello there and waits for its person, with nothing else open. One of
+/// somebody else's does not.
+#[tokio::test]
+async fn a_computer_with_a_new_key_comes_by_the_installation_it_had() {
+    for removed_first in [true, false] {
+        let home = home_with(None, everyone(), &[]);
+        let token = home.sanctum.mint_setup_token().await.unwrap();
+        let brought = Some(Admission::Setup(token));
+        let first = home.greets_through(peer(1), &alice(), brought).await;
+        assert!(matches!(first, Ok(Greeted::LetIn(_))));
+        let me = home.alice().await;
+        let again = home.adds_device(alice(), "alice-recovery");
+        if removed_first {
+            home.removes_device(&me, &alice()).await;
+        }
+        let greeted = home.greets_through(peer(1), &again, None).await;
+        let Ok(Greeted::Waits(waits)) = greeted else {
+            panic!("it waits for her: {removed_first}")
+        };
+        answer(home.settles(&me, &again, "admit").await);
+        assert!(home.settled(&waits).await.unwrap().is_some());
+        if !removed_first {
+            home.removes_device(&me, &alice()).await;
+            assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+        }
+        let back = home.greets_through(peer(1), &again, None).await;
+        assert!(matches!(back, Ok(Greeted::LetIn(_))), "{removed_first}");
+        assert!(matches!(home.reach(&peer(1)).await, Reach::Standing(_)));
+
+        // Somebody who is invited takes the place of no removed device.
+        home.removes_device(&me, &again).await;
+        let (_, code) = invites(&home, &me).await;
+        let code = Admission::Invitation(Secret::new(code));
+        let theirs = home.greets_through(peer(1), &bob_and_device(), Some(code));
+        let refused = theirs.await.err().unwrap();
+        assert_eq!(refused.reason.as_str(), "installation_anothers");
+    }
+}
+
+/// Its place among the keys is somebody else's from then on, it is let in again
+/// though those are all taken, and no number of reports ends it.
+#[tokio::test]
+async fn a_device_that_waits_gives_its_place_back_and_outlasts_every_report() {
+    let home = home_with(None, everyone(), &[]);
+    let link = home.sanctum.link();
+    let me = home.alice().await;
+    invites(&home, &me).await;
+    let mut channel = link.channel_open("cyfr://link/1".to_owned());
+    for byte in 1..=16 {
+        assert_eq!(link.admit(peer(byte)).await, Some(true), "{byte}");
+    }
+    assert_eq!(link.admit(peer(17)).await, Some(false));
+    let mut held = link.track(peer(1), true).unwrap();
+    let greeted = home.greets_through(peer(1), &alice(), None).await;
+    let Ok(Greeted::Waits(waits)) = greeted else {
+        panic!("her device waits for her")
+    };
+    held.waits(&waits).unwrap();
+    assert_eq!(link.admit(peer(17)).await, Some(true), "its place is free");
+    assert_eq!(link.admit(peer(1)).await, Some(true), "and it needs none");
+    for _ in 0..3 {
+        channel.reconcile(vec![(peer(1), Taken::Relay)]).await;
+        home.clock.advance_ms(MINUTE_MS);
+    }
+    assert!(drops_nobody(&mut channel).await);
+    assert!(goes_on(&mut held).await);
+}

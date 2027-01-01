@@ -324,9 +324,11 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, waits: bool, now: u64) -> Kept<
 /// whose it is, and one they came through by a browser alone is the first
 /// device's of theirs that is let in through it: it stands for as long as
 /// that is. A device has one installation, the last it came through. One that is
-/// kept (`kept_for`) is for the one person and the one device it was of, and
-/// nobody else who comes through it is let in: whatever they brought is good at
-/// another.
+/// kept (`kept_for`) is for the one person it was of, and nobody else who comes
+/// through it is let in: whatever they brought is good at another. Of that
+/// person it is any device's where theirs was removed, since a computer that was
+/// given a new key has the installation it had, and where a restore suspended
+/// it, the one device's that it was of.
 pub(crate) fn came_through(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -336,7 +338,7 @@ pub(crate) fn came_through(
 ) -> Result<(), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     if let Some(row) = kept_for(&rows, peer)? {
-        if row.person != person || device.is_some() && device != row.device {
+        if row.person != person || row.suspended && device.is_some() && device != row.device {
             return Err(ANOTHERS);
         }
         // By a browser they are let in, and it waits for their device.
