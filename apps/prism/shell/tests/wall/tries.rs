@@ -1468,40 +1468,62 @@ fn keys_for_the_menu(app: &AppHandle) {
         }
     };
     open(app, MAIN);
-    let asks = "addEventListener('click', () => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {}))";
-    says(app, MAIN, asks);
-    let before = on_screen(id());
-    let is_over = |nth: usize| {
-        until("a line is chosen", || CHOSEN.load(Ordering::Relaxed) == nth);
-        until("the menu is gone", || since(&before).is_empty());
-        let had = heard(app, MAIN).matches("keydown").count();
-        until("the page hears the next key", || {
-            hand(&["key", "a"]);
-            heard(app, MAIN).matches("keydown").count() > had
-        });
-    };
-    for (nth, opens) in [(1, "alt"), (2, "f10")] {
-        // The last line of it is there whatever else is.
-        keys(&[opens, "next"]);
-        until("the menu of the bar", || !since(&before).is_empty());
-        keys(&["previous", "enter"]);
-        is_over(nth);
-    }
     press(app, MAIN);
-    until("the menu at the name", || !since(&before).is_empty());
-    sleep(READS);
-    keys(&["next", "enter"]);
-    is_over(3);
-    hand(&["down", "alt"]);
-    hand(&["key", "space"]);
-    hand(&["up", "alt"]);
-    until("the window's own menu", || !since(&before).is_empty());
-    sleep(READS);
-    assert!(!since(&before).is_empty(), "it went by itself");
-    keys(&["next", "escape"]);
-    until("the window's own menu is gone", || {
-        since(&before).is_empty()
-    });
+    hears(app, r#"["pointerdown"]"#);
+    let before = on_screen(id());
+    let mut wrongs = 0;
+    for nth in 0..12 {
+        let had = CHOSEN.load(Ordering::Relaxed);
+        let how = [
+            "it lets go in the menu",
+            "a screen reader opens it",
+            "it lets go before",
+        ][nth % 3];
+        eprintln!("TRACE ---- {how}");
+        match nth % 3 {
+            0 => {
+                keys(&["alt", "next"]);
+                hand(&["drops", "1"]);
+            }
+            1 => {
+                let _ = Command::new(HAND)
+                    .args(["expands", &id().to_string()])
+                    .spawn();
+            }
+            _ => {
+                hand(&["drops", "1"]);
+                hand(&["key", "alt"]);
+                hand(&["key", "next"]);
+            }
+        }
+        sleep(READS * 2);
+        let is_open = !since(&before).is_empty();
+        keys(&["next", "previous", "previous", "enter"]);
+        let is_chosen = comes_soon(|| CHOSEN.load(Ordering::Relaxed) > had);
+        let is_over = comes_soon(|| since(&before).is_empty());
+        let heard_ = heard(app, MAIN).matches("keydown").count();
+        keys(&["a"]);
+        let hears_ = heard(app, MAIN).matches("keydown").count() > heard_;
+        eprintln!(
+            "TRACE ==== {how}: open {is_open}, chosen {is_chosen}, over {is_over}, the page hears the next key {hears_}"
+        );
+        wrongs += usize::from(!(is_open && is_chosen && is_over && hears_));
+        if !is_over {
+            keys(&["escape", "escape"]);
+        }
+    }
+    assert_eq!(wrongs, 0);
+}
+
+#[cfg(windows)]
+fn comes_soon(is: impl Fn() -> bool) -> bool {
+    (0..8).any(|_| {
+        let is = is();
+        if !is {
+            sleep(READS / 2);
+        }
+        is
+    })
 }
 
 /// A list to choose from, and the menu on words that are selected.
