@@ -57,8 +57,8 @@ export function readSigned(text, now) {
  */
 export async function goBack(request, env, answered) {
   current(request, env.now())
-  const url = await answered()
-  current(request, env.now())
+  // Once it is over that is said, whatever became of the passkey: nobody is asked to try again.
+  const url = await answered().finally(() => current(request, env.now()))
   env.navigate(url)
 }
 

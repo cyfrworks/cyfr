@@ -46,8 +46,8 @@ export async function letsIn(doc, env, request) {
   endsInTime(request.expires_at, env.now())
   const none = noneLink({attempt: request.challenge})
   const isOver = () => env.now() >= request.expires_at
-  const ends = (section, link) => endsAt(doc, env, "sign", section, link)
-  if (isOver()) return ends("over", none)
+  const ends = (signed) => endsAt(doc, env, "sign", {isOver, none}, signed)
+  if (isOver()) return ends()
   $(doc, "what").textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?"
   $(doc, "what-facts").replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)))
   $(doc, "what-by").textContent = "It can then read and do everything as you there, until you remove it."
@@ -57,15 +57,18 @@ export async function letsIn(doc, env, request) {
   only(doc, "ask")
   const button = $(doc, "use-passkey")
   button.addEventListener("click", async () => {
-    let end = null
+    let signed
     await attempt(doc, button, "ask-error", async () => {
-      if (isOver()) return void (end = ["over", none])
-      const made = await answeredBy(env, await digest(request))
-      if (!made.identifier) refuse("no_account")
-      end = isOver() ? ["over", none] : ["signed", letInLink(answer(request, made))]
+      if (isOver()) return
+      try {
+        const made = await answeredBy(env, await digest(request))
+        if (!made.identifier) refuse("no_account")
+        signed = letInLink(answer(request, made))
+      } catch (error) {
+        // Nobody is asked to try again once it is over, whatever became of the passkey.
+        if (!isOver()) throw error
+      }
     })
-    if (end === null) return
-    ends(...end)
-    if (end[0] === "signed") env.navigate(end[1])
+    if (signed !== undefined || isOver()) ends(signed)
   })
 }

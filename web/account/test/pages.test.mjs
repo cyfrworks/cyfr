@@ -2217,6 +2217,64 @@ describe("one press at a time", () => {
     }
   })
 
+  /** Each page that asks a passkey for somebody who waits for a while alone: opened a moment before that is over, with `answers` for the passkey. */
+  const waitedFor = async (answers) => {
+    const net = world()
+    const account = await accountWithPasskey(net)
+    const letIn = signIn.requests.let_in.request
+    const signs = signIn.requests.sign_in.request
+    const until = {device: 1790000600000, let_in: letIn.expires_at, sign: signs.expires_at}
+    const pages = {
+      device: ["device", deviceRun, `#${asks(identity.keys.device_1)}`, account.passkey],
+      let_in: ["sign", run_sign, `#${fragment(letIn)}`, cannedPasskey(signIn.answers.passkey_let_in, () => {})],
+      sign: ["sign", run_sign, `#${signIn.fragments.requests.sign_in}`, cannedPasskey(signIn.answers.passkey_sign_in, () => {})]
+    }
+    const opened = {}
+    for (const [name, [page, run, hash, passkey]] of Object.entries(pages)) {
+      const doc = documentFor(page)
+      const went = []
+      const env = {...environment(null, net, {now: until[name] - 1}), location: {hash}, navigate: (to) => went.push(to.split("?")[0].split("#")[0])}
+      env.passkeys = {assert: (options) => answers(passkey, options, () => (env.clock.now = until[name]))}
+      await run(doc, env)
+      opened[name] = {doc, env, went, over: () => (env.clock.now = until[name]), at: (id) => doc.getElementById(id), shown: () => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)}
+    }
+    return opened
+  }
+  const [DONE, LET_IN, NONE] = ["done", "let-in", "none"].map((path) => `run.cyfr.app:/account/${path}`)
+
+  test("what was signed for the app is handed over for as long as the app takes it, and whoever comes back later is told that it is over", async () => {
+    const pages = await waitedFor((passkey, options) => passkey.assert(options))
+    for (const [name, link] of [["device", DONE], ["let_in", LET_IN]]) {
+      for (const comes of ["by the button", "to the page"]) {
+        const {doc, at, went, over, shown} = comes === "by the button" ? pages[name] : (await waitedFor((passkey, options) => passkey.assert(options)))[name]
+        await at("use-passkey").click()
+        assert.deepEqual([shown(), went], [["signed"], [link]], name)
+        at("return").click()
+        doc.heard.visibilitychange()
+        assert.deepEqual([shown(), went, at("opens").hidden], [["signed"], [link, link], false], "nothing of it is over")
+        over()
+        if (comes === "to the page") doc.heard.visibilitychange()
+        else at("return").click()
+        assert.deepEqual([shown(), at("opens").hidden, went.slice(2)], [["over"], true, comes === "to the page" ? [] : [NONE]], `${name}, ${comes}`)
+      }
+    }
+  })
+
+  test("whoever puts the passkey away once the time is over is told that it is, and not to try again", async () => {
+    const pages = await waitedFor(async (_passkey, _options, over) => {
+      over()
+      throw Object.assign(new Error("no"), {name: "NotAllowedError"})
+    })
+    for (const name of ["device", "let_in"]) {
+      const {at, shown, went} = pages[name]
+      await at("use-passkey").click()
+      assert.deepEqual([shown(), went], [["over"], []], name)
+    }
+    const {at, shown} = pages.sign
+    await at("use-passkey").click()
+    assert.deepEqual([shown(), at("ask-error").textContent, at("use-passkey").hidden, at("start-again").textContent], [["ask"], "This request has expired.", true, "Start again at https://alice.example"])
+  })
+
   test("where the button pressed is gone, the keyboard goes to what is said", async () => {
     const {request} = signIn.requests.sign_in
     const doc = documentFor("sign")
