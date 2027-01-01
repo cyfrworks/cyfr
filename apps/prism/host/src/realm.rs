@@ -371,6 +371,9 @@ struct Enrolled {
     /// How long what is owed waits before it is made again, and until when.
     wait: Retry,
     due: Option<Steady>,
+    /// Since when it has not answered and until when nothing is said of that,
+    /// and what is said then.
+    unanswered: Option<(Steady, Note)>,
 }
 
 impl Enrolled {
@@ -763,6 +766,7 @@ impl Homes {
             over: BTreeMap::new(),
             wait: Retry::default(),
             due: None,
+            unanswered: None,
         });
         Ok(())
     }
@@ -1883,6 +1887,7 @@ impl Homes {
                 self.keys.asks_to_open();
                 self.show_rows(now, acts);
             }
+            Submit::Homes(HomesAct::Stop) => self.stops_adding(number, now, acts),
             Submit::Homes(HomesAct::Guide) => {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
@@ -1941,9 +1946,7 @@ impl Homes {
 
     /// The system document of `instance` hands over its channel.
     pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        let mut acts = self.on_surface(now, |surface| surface.listen(instance, now.steady));
-        self.says_of_adding(now, &mut acts);
-        acts
+        self.on_surface(now, |surface| surface.listen(instance, now.steady))
     }
 
     /// A response of that document's, by the command it came by.
@@ -2046,6 +2049,7 @@ impl Homes {
             let hides = state != DeviceState::KeyLocked;
             acts.extend(self.on_surface(now, |surface| surface.locked(hides, now.steady)));
             self.rest(now, &mut acts);
+            self.waits_for_none();
         }
         self.follow_rows(now, &mut acts);
         acts
@@ -2759,6 +2763,7 @@ impl Homes {
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
+            .chain(self.unanswered_is_due())
             .min()
     }
 
@@ -2801,6 +2806,7 @@ impl Homes {
         }
         let done = self.sign_in.tick(now.wall);
         self.signed(done, now, &mut acts);
+        self.follow_rows(now, &mut acts);
         acts
     }
 }

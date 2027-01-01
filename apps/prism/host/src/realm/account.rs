@@ -56,6 +56,7 @@ fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool
                 Failure::Unread => "unread",
                 Failure::KeyLocked => "key_locked",
                 Failure::LockUnwatched => "lock_unwatched",
+                Failure::NoBrowser => "no_browser",
             }
             .to_owned(),
             account,
@@ -330,9 +331,17 @@ impl Homes {
         acts
     }
 
-    /// The account pages could not be opened, or their person closed the
-    /// window that the system had open for them: a sign-in that waits is
-    /// cancelled.
+    /// The system opened no browser for the account pages: a sign-in that
+    /// waits for one ends, and says so.
+    pub fn not_opened(&mut self, now: Now) -> Vec<Act> {
+        let done = self.sign_in.unopened(now.wall);
+        let mut acts = Vec::new();
+        self.signed(done, now, &mut acts);
+        acts
+    }
+
+    /// Their person closed the window that the system had open for the
+    /// account pages: a sign-in that waits is cancelled.
     pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if self.sign_in.is_under_way() {
