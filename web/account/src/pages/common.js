@@ -95,11 +95,13 @@ export function untilOver(doc, env, expiresAt, ends) {
 /**
  * The end of a page that signs what the app asked. It shows `signed` once
  * `hands` was given the link that hands the app what was signed, which the app
- * takes until `expiresAt`, and `over` from then on, whatever came before: a
- * prompt that is still open gives nothing any more. Return leads back to the
- * app, by that link or by `none`, and is a button, over which no browser shows
- * where it leads. The page's address, `own`, holds the request no more: loaded
- * again, or found in the browser's history, it asks nobody anything.
+ * takes until `expiresAt`. From then on a prompt that is still open gives
+ * nothing any more, and the page shows `over` where it handed nothing over, and
+ * `handed` where it did: only the app knows whether it took that, so the words
+ * there are true either way. Return leads back to the app, by that link or by
+ * `none`, and is a button, over which no browser shows where it leads. The
+ * page's address, `own`, holds the request no more: loaded again, or found in
+ * the browser's history, it asks nobody anything.
  */
 export function endsForApp(doc, env, own, {expiresAt, none}) {
   const back = $(doc, "return")
@@ -113,7 +115,7 @@ export function endsForApp(doc, env, own, {expiresAt, none}) {
     back.disabled = false
     only(doc, section)
   }
-  const isOver = untilOver(doc, env, expiresAt, () => ends("over", none))
+  const isOver = untilOver(doc, env, expiresAt, () => ends(link === undefined ? "over" : "handed", none))
   back.addEventListener("click", () => {
     isOver()
     env.navigate(link)

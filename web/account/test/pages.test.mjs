@@ -2586,7 +2586,7 @@ describe("one press at a time", () => {
   }
   const [DONE, LET_IN, NONE] = ["done", "let-in", "none"].map((path) => `run.cyfr.app:/account/${path}`)
 
-  test("what was signed for the app is handed over for as long as the app takes it, and whoever comes back later is told that it is over", async () => {
+  test("what was signed for the app is handed over for as long as the app takes it, and whoever comes back later reads what holds whether it did", async () => {
     const pages = await waitedFor((passkey, options) => passkey.assert(options))
     for (const [name, link] of [["device", DONE], ["let_in", LET_IN]]) {
       for (const comes of ["by the button", "to the page"]) {
@@ -2599,12 +2599,16 @@ describe("one press at a time", () => {
         over()
         if (comes === "to the page") doc.heard.visibilitychange()
         else at("return").click()
-        assert.deepEqual([shown(), at("opens").hidden, went.slice(2)], [["over"], true, comes === "to the page" ? [] : [NONE]], `${name}, ${comes}`)
+        assert.deepEqual([shown(), at("opens").hidden, went.slice(2)], [["handed"], true, comes === "to the page" ? [] : [NONE]], `${name}, ${comes}`)
       }
     }
   })
 
-  test("whoever only looks at the page is told that the time is over as soon as it is, before anything is signed, while it is, and after", async (t) => {
+  // Only the app knows whether it took what it was handed.
+  test("whoever only looks at the page is told that the time is over as soon as it is, before anything is signed and while it is, and after that what holds either way", async (t) => {
+    const words = (page, section) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(new RegExp(`<section id="${section}" hidden>\\n<h1>(.*)</h1>\\n<p>(.*)</p>`)).slice(1)
+    assert.deepEqual(words("device", "handed"), ["You can close this page", "If the CYFR app is not signed in, start again there."])
+    assert.deepEqual(words("sign", "handed"), ["You can close this page", "If this computer was not let in, press <strong>Confirm with your passkey</strong> in the CYFR app again."])
     t.mock.timers.enable({apis: ["setTimeout"]})
     for (const name of ["device", "let_in"]) {
       for (const when of ["before", "while", "after"]) {
@@ -2615,10 +2619,11 @@ describe("one press at a time", () => {
         at("return").addEventListener = () => leads.push("another")
         const pressed = when === "before" ? null : at("use-passkey").click()
         if (when === "after") await pressed
+        const end = when === "after" ? "handed" : "over"
         over()
         assert.deepEqual(shown(), [when === "after" ? "signed" : "ask"])
         t.mock.timers.tick(1)
-        assert.deepEqual([shown(), doc.title, doc.activeElement, at("return").hidden, at("return").disabled, at("opens").hidden], [["over"], at("over").heading.textContent, at("over").heading, false, false, true], `${name}, ${when}`)
+        assert.deepEqual([shown(), doc.title, doc.activeElement, at("return").hidden, at("return").disabled, at("opens").hidden], [[end], at(end).heading.textContent, at(end).heading, false, false, true], `${name}, ${when}`)
         const handed = went.length
         at("return").click()
         assert.deepEqual(went.slice(handed), [NONE])
@@ -2628,7 +2633,7 @@ describe("one press at a time", () => {
         await pressed
         env.clock.now -= 60_000
         doc.heard.visibilitychange()
-        assert.deepEqual([shown(), went.slice(handed), leads], [["over"], [NONE], []], `${name}, ${when}`)
+        assert.deepEqual([shown(), went.slice(handed), leads], [[end], [NONE], []], `${name}, ${when}`)
       }
     }
   })
@@ -4450,8 +4455,8 @@ describe("ways on", () => {
     // That an app of theirs is signed out sends nobody to it.
     const ends = "Every browser and CYFR app of yours is signed out"
     // What the sign page shows where the app there asks that its computer is let in stands hidden till then.
-    const lettingIn = /<p class="care" id="care" hidden>.*?<\/p>|<section id="(?:signed|over)" hidden>.*?<\/section>|<button [^>]*id="return" hidden>.*?<\/button>|<p id="opens" hidden>.*?<\/p>/gs
-    assert.equal(html("sign").match(lettingIn).length, 5)
+    const lettingIn = /<p class="care" id="care" hidden>.*?<\/p>|<section id="(?:signed|handed|over)" hidden>.*?<\/section>|<button [^>]*id="return" hidden>.*?<\/button>|<p id="opens" hidden>.*?<\/p>/gs
+    assert.equal(html("sign").match(lettingIn).length, 6)
     for (const page of ["new", "sign", "recover", "devices", "publishing"]) {
       const shown = html(page).replace(ends, "")
       assert.doesNotMatch(page === "sign" ? shown.replace(lettingIn, "") : shown, /\bapp\b|\bbox\b|approve/i, page)
