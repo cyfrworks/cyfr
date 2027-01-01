@@ -491,12 +491,12 @@ func line(link, key string) string {
 func TestTheAppIsCarried(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
-	text, _ := s.lets()
+	text, k := s.lets()
 	a := newApp(t)
 	is := a.begins(line(s.link.String(), text))
-	public := s.key.Public().Raw32()
+	own, public := k.Public().Raw32(), s.key.Public().Raw32()
 	name := link.Public(public).Name()
-	if is["server"] != hex.EncodeToString(public[:]) || is["home"] != fmt.Sprintf("http://%s.localhost:%d", name, port) {
+	if is["own"] != hex.EncodeToString(own[:]) || is["server"] != hex.EncodeToString(public[:]) || is["home"] != fmt.Sprintf("http://%s.localhost:%d", name, port) {
 		t.Fatalf("it leads to %v", is)
 	}
 	a.speaks()
