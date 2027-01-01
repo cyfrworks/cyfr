@@ -480,9 +480,9 @@ func relaysOf(l link.Link) ([]relay, error) {
 // hostName is a name of the DNS as a certificate has it, in lowercase.
 var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
-// find is where r is. Of a name it is the public addresses the name has: a
-// name that leads to this computer or into the person's own network leads
-// nowhere.
+// find is where r is. Of a name it is the public addresses the name has, or what
+// this computer's network has stand for them (mayName): a name that leads to this
+// computer or into the person's own network leads nowhere.
 func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 	if len(r.at) > 0 {
 		return r.at, nil
@@ -493,7 +493,7 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 	}
 	var open []netip.Addr
 	for _, at := range all {
-		if at = at.Unmap(); isPublic(at) {
+		if at = at.Unmap(); mayName(at) {
 			open = append(open, at)
 		}
 	}

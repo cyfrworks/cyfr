@@ -867,9 +867,10 @@ func TestAnAddressIsWhatTheHomeSaysOfIt(t *testing.T) {
 	if err := json.Unmarshal(repotest.Vector(t, "egress_blocks.json"), &vectors); err != nil {
 		t.Fatal(err)
 	}
-	seen := map[judged]int{}
+	seen, named := map[judged]int{}, map[netip.Addr]bool{}
 	for _, row := range vectors.Addresses {
 		at := netip.MustParseAddr(row.Address)
+		named[at] = true
 		seen[judged(row.Refused)]++
 		if what := judge(at); what != judged(row.Refused) {
 			t.Errorf("%s is %q, want %q", at, what, row.Refused)
@@ -903,13 +904,21 @@ func TestAnAddressIsWhatTheHomeSaysOfIt(t *testing.T) {
 	if len(seen) != 10 || len(vectors.Carriers) == 0 {
 		t.Errorf("the vectors have %v, and %d carriers", seen, len(vectors.Carriers))
 	}
+	// A range that is added here is added there.
+	for _, it := range ranges {
+		if at := it.in.Addr(); it.in.Bits() > 0 && !named[at] {
+			t.Errorf("%s has no row", it.in)
+		}
+	}
 	for at, goes := range map[string][2]bool{
 		"1.1.1.1": {true, true}, "64:ff9b::1.1.1.1": {true, true}, "192.0.2.1": {true, true},
 		"10.1.2.3": {true, false}, "fd00::5": {true, false}, "64:ff9b::10.1.2.3": {true, false},
-		"64:ff9b::169.254.169.254": {}, "fec0::1": {}, "198.18.0.1": {}, "fe80::1%eth0": {}, "2606:4700::1%eth0": {},
+		"198.18.0.1": {false, true}, "198.19.255.255": {false, true}, "64:ff9b:1::1.1.1.1": {false, true}, "2001:2::1": {false, true},
+		"198.20.0.0": {true, true}, "64:ff9b:2::1": {}, "2001:2:1::1": {}, "64:ff9b:1::1%eth0": {},
+		"64:ff9b::169.254.169.254": {}, "fec0::1": {}, "fe80::1%eth0": {}, "2606:4700::1%eth0": {},
 	} {
 		at := netip.MustParseAddr(at)
-		if is := [2]bool{mayLead(at), isPublic(at)}; is != goes {
+		if is := [2]bool{mayLead(at), mayName(at)}; is != goes {
 			t.Errorf("a link leads to %s, and a name: %v, want %v", at, is, goes)
 		}
 	}
