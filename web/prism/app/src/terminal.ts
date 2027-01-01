@@ -12,7 +12,7 @@
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el, focuses } from "./dom.ts";
 import { following } from "./following.ts";
-import type { Act } from "./gen/program.ts";
+import type { Input } from "./gen/program.ts";
 import type { Kernel } from "./kernel.ts";
 import { reading } from "./reading.ts";
 import type { Drawing, Row, Screen, Size } from "./screen.ts";
@@ -33,13 +33,13 @@ const HEARD_MOST = 600;
 /** How long nothing comes before what a program writes is taken to be of now: a home says first what it holds of before. */
 const OF_NOW_MS = 300;
 /**
- * How often a person's home is called with what they type. It takes 120 calls of this kind a minute, of which this leaves
- * it a few. What is typed while one is under way goes with the next, and the more of them went, the more waits for one.
+ * How long after one call with what is typed the next one goes, with whatever was typed meanwhile. A home takes 1,200 a
+ * minute for one terminal, of which this leaves some to its sizes and to another window of it.
  */
-const CALLS = { burst: 40, a_second: 1, apart_ms: 30, slower_ms: 1_000 };
+const APART_MS = 60;
 /** How often a program is answered: one that asks without an end takes nothing of its person's from them. */
-const ANSWERS = { burst: 10, a_second: 0.2 };
-/** The most letters that one call types, which are 65,536 bytes at most, and that wait to be typed. */
+const ANSWERS = { burst: 10, a_second: 1 };
+/** The most letters that one call types, which are 65,536 bytes at most, and that wait to be typed: no more than a terminal takes in a minute. */
 const PIECE = 16_000;
 const MOST_TYPED = 1_000_000;
 /** What stands in the field while nothing is typed: some keyboards say Backspace by what is gone from there alone. */
@@ -63,8 +63,8 @@ export interface Shown {
   opened?: Size | undefined;
 }
 export interface Hears {
-  /** Does what its person did there. Resolves to nothing where it was not done, and says why itself. */
-  act(act: Act): Promise<unknown>;
+  /** Gives the program what its person typed. Resolves to nothing where it was not given, and says why itself. */
+  gives(input: Input): Promise<unknown>;
   /** The program wrote no more, and its session is over. */
   over(): void;
 }
@@ -280,15 +280,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   let isTheirs = opened !== undefined;
   let waits = "";
   let isSending = false;
-  let calls = { left: CALLS.burst, at: performance.now() };
   let answered = { left: ANSWERS.burst, at: performance.now() };
-  /** How long the next call waits. */
-  function rests(): number {
-    const at = performance.now();
-    calls = { left: Math.min(CALLS.burst, calls.left + ((at - calls.at) / 1_000) * CALLS.a_second), at };
-    const spent = 1 - calls.left / CALLS.burst;
-    return Math.max(CALLS.apart_ms + spent ** 2 * CALLS.slower_ms, calls.left < 1 ? ((1 - calls.left) / CALLS.a_second) * 1_000 : 0);
-  }
   async function sends(): Promise<void> {
     if (isSending) return;
     isSending = true;
@@ -297,11 +289,10 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
       const end = /[\ud800-\udbff]/.test(waits[PIECE - 1] ?? "") ? PIECE - 1 : PIECE;
       const piece = waits.slice(0, end);
       waits = waits.slice(end);
-      calls.left -= 1;
-      const isDone = await on.act({ write: { session, base64: toBase64(new TextEncoder().encode(piece)) } });
+      const isGiven = await on.gives({ base64: toBase64(new TextEncoder().encode(piece)) });
       // What was typed after something that is lost would mean something else.
-      if (isDone === undefined) waits = "";
-      await new Promise((resolve) => setTimeout(resolve, rests()));
+      if (isGiven === undefined) waits = "";
+      await new Promise((resolve) => setTimeout(resolve, APART_MS));
     }
     isSending = false;
   }
@@ -407,7 +398,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     }
     if ((isSame && !isFirst) || isOver || !found) return;
     // It may be over by now, which is said where that is heard.
-    void kernel.call("program.session", { program, act: { resize: { session, ...size } } }).catch(() => {});
+    void kernel.call("program.input", { program, session, input: { size } }).catch(() => {});
   }
   const sizes = new ResizeObserver(() => {
     clearTimeout(settling);

@@ -4,7 +4,7 @@
 // The programs a person added, and the terminal of each.
 
 import { button, el, sure } from "./dom.ts";
-import type { Act, Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
+import type { Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
@@ -507,7 +507,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     close();
     // Said here, beside what was pressed: the head of the page may be out of view.
     const trouble = el("p", { class: "trouble", role: "alert" });
-    const act = (act: Act) => page.does(() => kernel.call("program.session", { program, act }), undefined, (sentence) => void (trouble.textContent = sentence));
+    const does = <T>(run: () => Promise<T>) => page.does(run, undefined, (sentence) => void (trouble.textContent = sentence));
     const refused = refusals(program, of === undefined ? {} : { of });
     // One whose revision nobody knows is of a program that is another by now.
     const isRefusedNone = of === undefined || everywhere.get(program) === of;
@@ -536,7 +536,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     };
     told = { program, read: owes };
     const shown = shows(kernel, { program, session, opened: size }, {
-      act,
+      gives: (input) => does(() => kernel.call("program.input", { program, session, input })),
       over() {
         owes();
         void list.again();
@@ -553,7 +553,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const ends = button("Close this terminal", async () => {
       ends.disabled = true;
       ends.textContent = "Closing…";
-      const done = await act({ close: { session } });
+      const done = await does(() => kernel.call("program.session", { program, act: { close: { session } } }));
       ends.disabled = false;
       ends.textContent = "Close this terminal";
       if (!done) return;

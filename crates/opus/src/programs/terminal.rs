@@ -8,13 +8,16 @@
 //! It is theirs and no page's: whoever of theirs comes back to it reads on.
 //! What is typed is given to the program once. Where the service did not
 //! answer nobody knows whether it was, and it is given to it by nobody again.
+//! Opening one is what its person did, and is written down and counted among
+//! their calls. What they type there goes on with that and is neither: each
+//! terminal takes so much of it in a minute (`TYPED`).
 
 use std::sync::Arc;
 
 use arca::{Lane, ReadTx};
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, RunId, Seq, b64};
-use sanctum::{Admitted, Event, Grant, Items, Repeat, Source};
+use sanctum::{Admitted, Amount, Event, Grant, Items, Repeat, Source};
 
 use super::held::Live;
 use super::output::{Told, ended_by};
@@ -28,8 +31,16 @@ use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::Asked as Answer;
 use crate::locus::backends::message::Size;
 use crate::locus::brain::SIGN_IN_WORD;
-use crate::ops::program::{self, Way, Written, WrittenEnded};
-use crate::ops::{ProgramOutput, ProgramSession};
+use crate::ops::program::{self, Input, Way, Written, WrittenEnded};
+use crate::ops::{ProgramInput, ProgramOutput, ProgramSession};
+
+/// The most that one terminal takes in a minute of what is typed there, and of
+/// its sizes: twenty calls a second, each with whatever was typed since the
+/// last, and a text of a million letters that is pasted.
+pub(super) const TYPED: Amount = Amount {
+    calls: 1_200,
+    bytes: 64 * MAX_CHUNK_BYTES as u64,
+};
 
 const NOT_TYPED: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -45,12 +56,10 @@ const WORDS: Refusal = Refusal::new(
 /// What came of one act at a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acted {
-    /// This session was opened.
     /// This session, of its program as it is at this revision, where that is
     /// known.
     Opened(RunId, Option<u64>),
-    /// It was typed, sized or closed.
-    Done(RunId),
+    Closed(RunId),
 }
 
 /// Whether a word reads as it is run: it holds nothing that controls a
@@ -65,7 +74,7 @@ fn terminal_of(name: String) -> impl Fn(&Program, &Session) -> bool + Send + 'st
 }
 
 impl Programs<'_> {
-    /// Does one act at a program's terminal.
+    /// Opens a program's terminal, or ends a session of the program.
     pub async fn act(&self, op: Admitted<ProgramSession>) -> Result<Acted, Refusal> {
         let op = Arc::new(op);
         let enter = {
@@ -103,35 +112,43 @@ impl Programs<'_> {
                 let live = live.goes_on();
                 Ok(Acted::Opened(live.id, Some(live.revision)))
             }
-            program::Act::Write(write) => {
-                let bytes = b64::decode(&write.base64).ok_or(NOT_TYPED)?;
-                if !(1..=MAX_CHUNK_BYTES).contains(&bytes.len()) {
-                    return Err(NOT_TYPED);
-                }
-                let live = self.reaches(&write.session, program, enter).await?;
-                let reached = self.opus.gives_to(&live).await?;
-                let _changes = self.opus.held.changes(&live.server);
-                let given = reached.input(bytes).await;
-                self.opus.given(&live, given).await?;
-                Ok(Acted::Done(live.id))
-            }
-            program::Act::Resize(resize) => {
-                let live = self.reaches(&resize.session, program, enter).await?;
-                let reached = self.opus.gives_to(&live).await?;
-                let size = Size {
-                    rows: resize.rows,
-                    cols: resize.columns,
-                };
-                let given = reached.resize(size).await;
-                self.opus.given(&live, given).await?;
-                Ok(Acted::Done(live.id))
-            }
             program::Act::Close(close) => {
                 let id = RunId::parse(&close.session).map_err(|_| NO_SESSION)?;
                 self.closes(id, program, enter).await?;
-                Ok(Acted::Done(id))
+                Ok(Acted::Closed(id))
             }
         }
+    }
+
+    /// Gives a program's terminal what its person typed there, or its size.
+    pub async fn input(&self, op: Admitted<ProgramInput>) -> Result<(), Refusal> {
+        let (typed, size) = match &op.args().input {
+            Input::Base64(typed) => (b64::decode(typed).ok_or(NOT_TYPED)?, None),
+            Input::Size(size) => {
+                let (rows, cols) = (size.rows, size.columns);
+                (Vec::new(), Some(Size { rows, cols }))
+            }
+        };
+        if size.is_none() && !(1..=MAX_CHUNK_BYTES).contains(&typed.len()) {
+            return Err(NOT_TYPED);
+        }
+        let id = RunId::parse(&op.args().session).map_err(|_| NO_SESSION)?;
+        // It is counted before any row is asked for, and for a session that is
+        // theirs alone: any other is refused by what the rows say of it.
+        let (store, theirs) = (self.opus.sanctum.store(), op.person());
+        if let Some(live) = self.opus.held.live(id).filter(|it| it.person == theirs) {
+            live.typed.takes(|| store.now(), typed.len())?;
+        }
+        let of = terminal_of(op.args().program.clone());
+        let enter = entering(move |tx| op.enter(tx));
+        let live = self.opus.admits(id, None, enter, of).await?;
+        let reached = self.opus.gives_to(&live).await?;
+        let _changes = size.is_none().then(|| self.opus.held.changes(&live.server));
+        let given = match size {
+            Some(size) => reached.resize(size).await,
+            None => reached.input(typed).await,
+        };
+        self.opus.given(&live, given).await
     }
 
     /// What the call `op` opened when it was first made. Of anything else it
@@ -148,19 +165,6 @@ impl Programs<'_> {
         let program = rows::program_of(rows, &opened.server)?;
         let runs = program.filter(|it| it.epoch == opened.epoch);
         Ok(Acted::Opened(opened.id, runs.map(|it| it.revision)))
-    }
-
-    /// The terminal `session` of `program`, if whoever `enter`s may use it
-    /// now.
-    async fn reaches(
-        &self,
-        session: &str,
-        program: String,
-        enter: Enter,
-    ) -> Result<Arc<Live>, Refusal> {
-        let id = RunId::parse(session).map_err(|_| NO_SESSION)?;
-        let of = terminal_of(program);
-        self.opus.admits(id, None, enter, of).await
     }
 
     /// Ends the session `id` of `program`, whatever it is used as. One that

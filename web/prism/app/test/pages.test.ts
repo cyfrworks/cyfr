@@ -3263,7 +3263,7 @@ test("of several readings of a folder the last one is what is said of it, whoeve
 
 test("what runs of a program at no terminal is ended from its row, and what a tool said as it crashed is shown", async () => {
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [{ session: "s1", way: "mcp", state: "open", opened_at: 1 }, { session: "s2", way: "terminal", state: "open", opened_at: 1 }], ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { done: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { closed: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
   const view = automation(on);
   const made = await shown(view);
   await twice(made, `End the one opened ${when(1)} (1 of 2)`);
@@ -3341,7 +3341,7 @@ test("what is answered late of one program leaves alone what is looked at since"
   made.button(`${WATCH} (1 of 2)`).click();
   made.button("Close this terminal").click();
   made.button(`${WATCH} (2 of 2)`).click();
-  answers({ done: { session: "s1" } });
+  answers({ closed: { session: "s1" } });
   await settle();
   assert.equal(says(), "What tools writes");
   assert.ok(kernel.reading.has("program.output"));
@@ -3398,7 +3398,7 @@ test("a second press counts on the button that was pressed first, and on no othe
 });
 
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
-  const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { done: { session: "s1" } }) });
+  const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { closed: { session: "s1" } }), "program.input": { taken: {} } });
   const view = automation(on);
   const made = await shown(view);
   made.button("Open a terminal").click();
@@ -3413,7 +3413,7 @@ test("a program's terminal is typed to and watched, and what moves its cursor is
   assert.ok(made.classed("terminal")[0]?.textContent.includes("5 bytes were written too fast to show."));
   const typed = made.classed("terminal")[0]?.tagged("textarea")[0] as Page;
   typed.types("ls");
-  assert.deepEqual(kernel.asked("program.session").at(-1), { program: "shell", act: { write: { session: "s1", base64: base64("ls") } } });
+  assert.deepEqual(kernel.asked("program.input"), [{ program: "shell", session: "s1", input: { base64: base64("ls") } }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
 });

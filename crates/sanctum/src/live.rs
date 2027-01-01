@@ -417,8 +417,7 @@ pub(crate) fn holder(
     })
 }
 
-/// Once, and `met` written down as let in if it is one that is, in the one
-/// write.
+/// Once, and `met` written down as let in, in the one write.
 /// What it answers within is decided, and what it fails with is that nothing
 /// was.
 fn once(
@@ -440,9 +439,6 @@ fn once(
             Holder::Over(earlier) => rows.drop_decision(earlier)?,
             Holder::By(earlier) => return Ok(again(core, &earlier, &row)),
         }
-    }
-    if !met.recorded {
-        return Ok(Ok(Recorded::First(None)));
     }
     row.keyed = met.once;
     rows.add_decision(&mut row)?;
@@ -565,9 +561,8 @@ impl Judge for Live {
         footing: &'a Arc<Footing>,
     ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         Box::pin(async move {
-            // A read that is not recorded and holds no key writes nothing,
-            // and waits for no writer.
-            if !met.recorded && !met.once {
+            // What is not recorded writes nothing, and waits for no writer.
+            if !met.recorded {
                 return Ok(Recorded::First(None));
             }
             let unhanded = |why: Refusal| GateRejection::from(why).unhanded();

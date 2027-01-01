@@ -10,6 +10,11 @@
 //! lets them is refused before anything else of what they ask is looked at,
 //! in the same words whoever they are and whatever they tried, and is told
 //! when to come again. A refused try is not counted.
+//!
+//! What goes on with something a caller began, as what they type into a
+//! terminal they opened, is no call among their others. What it is done to has
+//! an allowance of its own (`Allowance`), in the same windows, which whoever
+//! holds that keeps with it.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -293,6 +298,51 @@ impl Done {
     }
 }
 
+/// So many calls, and so many bytes that they bring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Amount {
+    pub calls: u64,
+    pub bytes: u64,
+}
+
+/// How much is done to one thing in one window, and the most that may be.
+#[derive(Debug)]
+pub struct Allowance {
+    most: Amount,
+    /// When the window began that this was done in.
+    done: Mutex<(u64, Amount)>,
+}
+
+impl Allowance {
+    pub const fn new(most: Amount) -> Self {
+        let none = Amount { calls: 0, bytes: 0 };
+        Self {
+            most,
+            done: Mutex::new((0, none)),
+        }
+    }
+
+    /// Counts one call that brings so many `bytes`, by `clock`, or refuses it
+    /// and counts nothing. The clock is read as it is for everyone's calls
+    /// (`Counts::at`).
+    pub fn takes(&self, clock: impl FnOnce() -> WallTime, bytes: usize) -> Result<(), Refusal> {
+        let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = clock();
+        if done.0 != window(now) {
+            *done = (window(now), Amount::default());
+        }
+        let with = Amount {
+            calls: done.1.calls + 1,
+            bytes: done.1.bytes.saturating_add(bytes as u64),
+        };
+        if with.calls > self.most.calls || with.bytes > self.most.bytes {
+            return Err(too_often(now));
+        }
+        done.1 = with;
+        Ok(())
+    }
+}
+
 /// How often anyone did anything in the window that is now.
 #[derive(Default)]
 pub(crate) struct Counts(Mutex<Window>);
@@ -431,6 +481,29 @@ mod tests {
         // The next window begins with nobody in it.
         let next = WallTime(now.0 + WINDOW_MS);
         assert!(counts.at(|| next).0.of.is_empty());
+    }
+
+    /// What is done to one thing is held to both bounds, and to neither of
+    /// another's. What is refused is not counted, and a smaller one still is
+    /// taken.
+    #[test]
+    fn a_thing_takes_so_many_calls_and_bytes_in_a_minute() {
+        let most = Amount {
+            calls: 3,
+            bytes: 10,
+        };
+        let (one, other) = (Allowance::new(most), Allowance::new(most));
+        let begins = 7 * WINDOW_MS;
+        let takes = |of: &Allowance, at, bytes| of.takes(|| WallTime(at), bytes);
+        let late = Err(too_often(WallTime(begins)));
+        assert_eq!(takes(&one, begins, 8), Ok(()));
+        assert_eq!(takes(&one, begins, 3), late);
+        assert_eq!(takes(&one, begins, 2), Ok(()));
+        assert_eq!(takes(&one, begins, 0), Ok(()));
+        assert_eq!(takes(&one, begins, 0), late);
+        assert_eq!(takes(&other, begins, 10), Ok(()));
+        assert_eq!(takes(&one, begins + WINDOW_MS, 10), Ok(()));
+        assert_eq!(takes(&other, begins, usize::MAX), late);
     }
 
     /// Whoever comes as a minute turns is counted in the minute it is by then:

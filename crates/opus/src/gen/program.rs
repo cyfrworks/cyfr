@@ -430,6 +430,75 @@ pub mod program {
             None
         }
     }
+    /// Type into a program's terminal, or say how large it is.
+    pub struct ProgramInput;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramInputArgs {
+        pub input: Input,
+        pub program: String,
+        pub session: String,
+    }
+    ::prima::object_only!(ProgramInputArgs);
+    impl ::std::fmt::Debug for ProgramInputArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramInputArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramInputArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_within("input", &self.input)?;
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            ::prima::op::check_text("session", &self.session, 1, 64)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramInputAnswer {
+        #[serde(rename = "taken")]
+        Taken {},
+    }
+    ::prima::object_only!(ProgramInputAnswer);
+    impl ::std::fmt::Debug for ProgramInputAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramInputAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramInput {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.input");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Execute,
+            planes: &[::prima::Plane::External],
+            turn_card: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Never,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            whether: &[],
+            as_written: &[],
+            summary: "Type into a program's terminal, or say how large it is.",
+            args_schema: None,
+            title: "Program",
+            sentence: None,
+        };
+        type Args = ProgramInputArgs;
+        type Answer = ProgramInputAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// What a program of yours runs, what it is given and where it may reach.
     pub struct ProgramInspect;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -862,7 +931,7 @@ pub mod program {
             None
         }
     }
-    /// Open a program's terminal, type there, or end a session of the program.
+    /// Open a program's terminal, or end a session of the program.
     pub struct ProgramSession;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -886,8 +955,8 @@ pub mod program {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ProgramSessionAnswer {
-        #[serde(rename = "done")]
-        Done { session: String },
+        #[serde(rename = "closed")]
+        Closed { session: String },
         #[serde(rename = "opened")]
         Opened {
             #[serde(
@@ -928,7 +997,7 @@ pub mod program {
             labels: &[("act", "Do"), ("program", "Program")],
             whether: &[],
             as_written: &[],
-            summary: "Open a program's terminal, type there, or end a session of the program.",
+            summary: "Open a program's terminal, or end a session of the program.",
             args_schema: None,
             title: "Program",
             sentence: None,
@@ -1298,10 +1367,6 @@ pub mod program {
     pub enum Act {
         #[serde(rename = "open")]
         Open(Open),
-        #[serde(rename = "write")]
-        Write(Write),
-        #[serde(rename = "resize")]
-        Resize(Resize),
         #[serde(rename = "close")]
         Close(Close),
     }
@@ -1316,12 +1381,6 @@ pub mod program {
             match self {
                 Self::Open(held) => {
                     ::prima::op::check_within("open", held)?;
-                }
-                Self::Write(held) => {
-                    ::prima::op::check_within("write", held)?;
-                }
-                Self::Resize(held) => {
-                    ::prima::op::check_within("resize", held)?;
                 }
                 Self::Close(held) => {
                     ::prima::op::check_within("close", held)?;
@@ -1431,6 +1490,33 @@ pub mod program {
                 }
                 Self::Kept(held) => {
                     ::prima::op::check_within("kept", held)?;
+                }
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum Input {
+        #[serde(rename = "base64")]
+        Base64(String),
+        #[serde(rename = "size")]
+        Size(Size),
+    }
+    ::prima::object_only!(Input);
+    impl ::std::fmt::Debug for Input {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Input")
+        }
+    }
+    impl ::prima::op::Bounded for Input {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            match self {
+                Self::Base64(held) => {
+                    ::prima::op::check_text("base64", held, 4, 87384)?;
+                }
+                Self::Size(held) => {
+                    ::prima::op::check_within("size", held)?;
                 }
             }
             Ok(())
@@ -1705,27 +1791,6 @@ pub mod program {
         NoIpv4,
     }
     ::prima::name_only!(RefusalReason);
-    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct Resize {
-        pub columns: u64,
-        pub rows: u64,
-        pub session: String,
-    }
-    ::prima::object_only!(Resize);
-    impl ::std::fmt::Debug for Resize {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("Resize")
-        }
-    }
-    impl ::prima::op::Bounded for Resize {
-        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_integer("columns", i128::from(self.columns), 1, 1000)?;
-            ::prima::op::check_integer("rows", i128::from(self.rows), 1, 1000)?;
-            ::prima::op::check_text("session", &self.session, 1, 64)?;
-            Ok(())
-        }
-    }
     #[derive(
         Clone,
         Copy,
@@ -1792,6 +1857,25 @@ pub mod program {
             if let Some(value) = &self.field {
                 ::prima::op::check_text("field", value, 1, 64)?;
             }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Size {
+        pub columns: u64,
+        pub rows: u64,
+    }
+    ::prima::object_only!(Size);
+    impl ::std::fmt::Debug for Size {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Size")
+        }
+    }
+    impl ::prima::op::Bounded for Size {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("columns", i128::from(self.columns), 1, 1000)?;
+            ::prima::op::check_integer("rows", i128::from(self.rows), 1, 1000)?;
             Ok(())
         }
     }
@@ -1879,25 +1963,6 @@ pub mod program {
         Brain,
     }
     ::prima::name_only!(Way);
-    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct Write {
-        pub base64: String,
-        pub session: String,
-    }
-    ::prima::object_only!(Write);
-    impl ::std::fmt::Debug for Write {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("Write")
-        }
-    }
-    impl ::prima::op::Bounded for Write {
-        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("base64", &self.base64, 4, 87384)?;
-            ::prima::op::check_text("session", &self.session, 1, 64)?;
-            Ok(())
-        }
-    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct WrittenEnded {
@@ -1991,6 +2056,11 @@ pub mod program {
             &self,
             call: ::sanctum::Admitted<ProgramFolder>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramFolderAnswer, ::prima::Refusal>>;
+        /// Type into a program's terminal, or say how large it is.
+        fn input(
+            &self,
+            call: ::sanctum::Admitted<ProgramInput>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ProgramInputAnswer, ::prima::Refusal>>;
         /// What a program of yours runs, what it is given and where it may reach.
         fn inspect(
             &self,
@@ -2033,7 +2103,7 @@ pub mod program {
             '_,
             Result<ProgramRefusalsAnswer, ::prima::Refusal>,
         >;
-        /// Open a program's terminal, type there, or end a session of the program.
+        /// Open a program's terminal, or end a session of the program.
         fn session(
             &self,
             call: ::sanctum::Admitted<ProgramSession>,
@@ -2082,6 +2152,7 @@ pub mod program {
             .with::<ProgramEmpty>()
             .with::<ProgramErrors>()
             .with::<ProgramFolder>()
+            .with::<ProgramInput>()
             .with::<ProgramInspect>()
             .with::<ProgramInstall>()
             .with::<ProgramList>()
@@ -2097,12 +2168,12 @@ pub use program::{
     ProgramCreate, ProgramCreateAnswer, ProgramCreateArgs, ProgramDelete,
     ProgramDeleteAnswer, ProgramDeleteArgs, ProgramEmpty, ProgramEmptyAnswer,
     ProgramEmptyArgs, ProgramErrors, ProgramErrorsAnswer, ProgramErrorsArgs,
-    ProgramFolder, ProgramFolderAnswer, ProgramFolderArgs, ProgramHandlers,
-    ProgramInspect, ProgramInspectAnswer, ProgramInspectArgs, ProgramInstall,
-    ProgramInstallAnswer, ProgramInstallArgs, ProgramList, ProgramListAnswer,
-    ProgramListArgs, ProgramModels, ProgramModelsAnswer, ProgramModelsArgs,
-    ProgramOutput, ProgramOutputSubject, ProgramRefusals, ProgramRefusalsAnswer,
-    ProgramRefusalsArgs, ProgramSession, ProgramSessionAnswer, ProgramSessionArgs,
-    ProgramStatus, ProgramStatusAnswer, ProgramStatusArgs, ProgramUpdate,
-    ProgramUpdateAnswer, ProgramUpdateArgs,
+    ProgramFolder, ProgramFolderAnswer, ProgramFolderArgs, ProgramHandlers, ProgramInput,
+    ProgramInputAnswer, ProgramInputArgs, ProgramInspect, ProgramInspectAnswer,
+    ProgramInspectArgs, ProgramInstall, ProgramInstallAnswer, ProgramInstallArgs,
+    ProgramList, ProgramListAnswer, ProgramListArgs, ProgramModels, ProgramModelsAnswer,
+    ProgramModelsArgs, ProgramOutput, ProgramOutputSubject, ProgramRefusals,
+    ProgramRefusalsAnswer, ProgramRefusalsArgs, ProgramSession, ProgramSessionAnswer,
+    ProgramSessionArgs, ProgramStatus, ProgramStatusAnswer, ProgramStatusArgs,
+    ProgramUpdate, ProgramUpdateAnswer, ProgramUpdateArgs,
 };

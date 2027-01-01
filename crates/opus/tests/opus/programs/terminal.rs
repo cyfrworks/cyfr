@@ -37,12 +37,9 @@ async fn a_terminal_is_opened_typed_at_sized_and_closed() {
     assert_eq!(shows(&mut shown).await, "$ ");
     home.types("shell", session, "ls").await.unwrap();
     assert_eq!(shows(&mut shown).await, "ls");
-    let resize = json!({ "session": session, "columns": 132, "rows": 50 });
-    let resize = json!({ "program": "shell", "act": { "resize": resize } });
-    assert_eq!(
-        home.acts(raw(&resize)).await.unwrap()["done"]["session"],
-        json!(session)
-    );
+    home.gives(&sizing("shell", session, 132, 50))
+        .await
+        .unwrap();
     let larger = Size {
         rows: 50,
         cols: 132,
@@ -133,21 +130,45 @@ async fn a_slow_reader_loses_the_oldest_and_is_told() {
 }
 
 #[tokio::test]
-async fn what_was_typed_under_a_key_is_typed_once() {
+async fn what_was_opened_under_a_key_is_opened_once() {
     let home = with_shell().await;
-    let session = home.opens("shell").await.unwrap();
-    let (process, _) = home.backends.running().remove(0);
-    let typed = typing("shell", session, "rm x\n");
-    home.acts(keyed("k1", &typed)).await.unwrap();
-    let again = home.acts(keyed("k1", &typed)).await.unwrap_err();
-    assert_eq!(again.class(), Class::Uncertain);
-    assert_eq!(home.backends.told(&process), [b"rm x\n".to_vec()]);
-    // What was opened under one is answered as it was, and opened once.
     let opens = |key: &'static str| home.acts(keyed(key, &OPENING));
     let first = opens("o1").await.unwrap();
     assert_eq!(opens("o1").await.unwrap(), first);
-    assert_eq!(home.backends.running().len(), 2);
+    assert_eq!(home.backends.running().len(), 1);
     assert_ne!(opens("o2").await.unwrap(), first);
+}
+
+/// What is typed is held to what the terminal takes in a minute, and to
+/// nothing of its person's. What it comes to there is no other terminal's, and
+/// whoever it is not theirs to type to uses up nothing of it.
+#[tokio::test]
+async fn a_terminal_takes_so_much_in_a_minute() {
+    const PIECES: usize = 64;
+    let home = with_shell().await;
+    let one = home.opens("shell").await.unwrap();
+    let (process, _) = home.backends.running().remove(0);
+    let other = home.opens("shell").await.unwrap();
+    let minute = 60_000;
+    home.clock.advance_ms(minute - home.clock.now().0 % minute);
+    let piece = vec![b'x'; 65_536];
+    let gives = async |session| home.gives(&typing("shell", session, &piece)).await;
+    let stranger = person(people().seated[1]);
+    let typed = typing("shell", one, &piece);
+    let no = home.gives_as(&stranger, &typed).await.unwrap_err();
+    assert_eq!(no.class(), Class::NotFound);
+    for _ in 0..PIECES {
+        gives(one).await.unwrap();
+    }
+    let no = gives(one).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::RateLimited, "rate_limited"));
+    // It is as large as its window all the same, and others are typed to.
+    home.gives(&sizing("shell", one, 90, 30)).await.unwrap();
+    gives(other).await.unwrap();
+    home.opens("shell").await.unwrap();
+    assert_eq!(home.backends.told(&process).len(), PIECES);
+    home.clock.advance_ms(minute);
+    gives(one).await.unwrap();
 }
 
 static OPENING: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| opening("shell"));
@@ -157,9 +178,9 @@ async fn what_is_no_input_and_what_is_no_session_is_refused() {
     let home = with_shell().await;
     let session = home.opens("shell").await.unwrap();
     for base64 in ["!!!!", "aGk", &b64::encode(&[0; 65_537])] {
-        let write = json!({ "session": session, "base64": base64 });
-        let args = json!({ "program": "shell", "act": { "write": write } });
-        let no = home.acts(raw(&args)).await.unwrap_err();
+        let input = json!({ "base64": base64 });
+        let args = json!({ "program": "shell", "session": session, "input": input });
+        let no = home.gives(&args).await.unwrap_err();
         assert_eq!(no.class(), Class::InvalidArgument, "{base64:.8}");
     }
     let argument = json!({ "columns": 1, "rows": 1, "arguments": ["a\u{1b}[2J"] });
@@ -247,20 +268,15 @@ async fn an_opening_whose_answer_was_lost_is_the_same_process_asked_again() {
 }
 
 /// What was typed and not answered may have been typed. Nobody types it
-/// again.
+/// again of themselves.
 #[tokio::test]
 async fn a_lost_answer_to_what_was_typed_is_uncertain() {
     let home = with_shell().await;
     let session = home.opens("shell").await.unwrap();
     let (process, _) = home.backends.running().remove(0);
     home.backends.loses(Operation::Input);
-    let typed = keyed("k1", &typing("shell", session, "once"));
-    let no = home.acts(typed.clone()).await.unwrap_err();
+    let no = home.types("shell", session, "once").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Uncertain, "program_uncertain"));
-    assert_eq!(
-        home.acts(typed).await.unwrap_err().class(),
-        Class::Uncertain
-    );
     assert_eq!(home.backends.told(&process), [b"once".to_vec()]);
     // It goes on all the same.
     home.types("shell", session, "two").await.unwrap();

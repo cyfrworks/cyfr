@@ -291,6 +291,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** The terminals that are open, or were, each with all that was written there. */
   const terminals = new Map<string, { at: AtTerminal; wrote: Json[]; since: number; isOver: boolean }>();
   const PROGRAM = { program: "claude", command: "cyfr-claude-code claude", way: "brain", environment: [], keys: [], folder: { kept: { megabytes: 2048 } }, revision: 1, ended: [] };
+  const NO_SESSION = { refusal: refusal("not_found", "session_not_found", "The program has no such session.", "handler") };
   function opens(size: AtTerminal["size"]): string {
     const session = id("run");
     const writes = (item: Json) => {
@@ -717,16 +718,23 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { programs: { programs: [{ ...PROGRAM, sessions }] } } };
       }
       case "program.session": {
-        const { open, write, resize, close } = args.act as Record<string, Json | undefined>;
+        const { open, close } = args.act as Record<string, Json | undefined>;
         if (!options.runs) break;
         if (open) return { ok: { opened: { session: opens({ columns: open.columns, rows: open.rows }), revision: 1 } } };
-        const { session } = (write ?? resize ?? close) as { session: string };
+        const { session } = close as { session: string };
         const held = terminals.get(session);
-        if (!held || held.isOver) return { refusal: refusal("not_found", "session_not_found", "There is no such session.", "handler") };
-        if (write) held.at.typed?.(Buffer.from(write.base64, "base64").toString());
-        if (resize) held.at.resized?.({ columns: resize.columns, rows: resize.rows });
-        if (close) held.at.ends("It was closed.");
-        return { ok: { done: { session } } };
+        if (!held) return NO_SESSION;
+        held.at.ends("It was closed.");
+        return { ok: { closed: { session } } };
+      }
+      case "program.input": {
+        const { base64, size } = args.input as { base64?: string; size?: { columns: number; rows: number } };
+        if (!options.runs) break;
+        const held = terminals.get(args.session);
+        if (!held || held.isOver) return NO_SESSION;
+        if (base64 !== undefined) held.at.typed?.(Buffer.from(base64, "base64").toString());
+        if (size) held.at.resized?.(size);
+        return { ok: { taken: {} } };
       }
       case "athanor.get": {
         const { athanor } = reads(op, args) as Json;

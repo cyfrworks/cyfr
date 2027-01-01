@@ -107,6 +107,11 @@ const CARD_TYPE: &str = "prima::CardId";
 /// renaming it, refusing a device or letting it in.
 const BY_ARGUMENTS: [&str; 2] = ["channel.update", "vault.update"];
 
+/// Those that go on with what a call with a record began, and do it so often
+/// that a record of each would say nothing more: what a person types into the
+/// terminal they opened. Adding a name is a decision the pull request states.
+const GOES_ON: [&str; 1] = ["program.input"];
+
 /// Names of types that the generated Rust or TypeScript has of its own.
 const TAKEN_TYPES: [&str; 14] = [
     "Array",
@@ -135,7 +140,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 41] = [
+const OF_OPERATIONS: [Rule<Operation>; 42] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -173,9 +178,17 @@ const OF_OPERATIONS: [Rule<Operation>; 41] = [
         "its answer holds a secret that is said once: it needs replay: never",
         |_, op| SAID_ONCE.contains(&&*op.name) && op.replay != "never",
     ),
-    ("recorded: false is for a read alone", |_, op| {
-        !op.recorded && !is_read(op)
-    }),
+    (
+        "recorded: false is for a read, and for an operation that is listed as one that goes on \
+         with what is recorded",
+        |_, op| !op.recorded && !is_read(op) && !GOES_ON.contains(&&*op.name),
+    ),
+    // What it did is known by no key, for want of a row that holds it.
+    (
+        "what does something and is not recorded would be done twice if it were asked again: it \
+         needs replay: never",
+        |_, op| !op.recorded && !is_read(op) && op.replay != "never",
+    ),
     // A person is told of each call what came of it, and only its owner knows
     // which answer says that nothing did.
     (

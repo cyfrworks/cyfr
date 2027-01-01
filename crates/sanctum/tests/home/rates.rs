@@ -647,6 +647,47 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
     answer(home.probe(&me, raw(json!({}))).await);
 }
 
+/// What goes on with something its caller started is none of their calls: it
+/// is let in as often as it comes, uses up none of them, and leaves no row,
+/// under a key or without. One that its owner refuses is written down.
+#[tokio::test]
+async fn what_goes_on_with_a_call_is_neither_counted_nor_written_down() {
+    let home = home();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    home.at_a_minute();
+    let written = async || testing::decided(&home.sanctum).await.len();
+    let before = written().await;
+    let keyed = || RawCall {
+        idem: Some("one".to_owned()),
+        ..raw(json!({}))
+    };
+    for _ in 0..CALLS {
+        asked(done::<GoOn>(gate, &me, raw(json!({}))).await);
+        asked(done::<GoOn>(gate, &me, keyed()).await);
+    }
+    assert_eq!(written().await, before);
+    // All of what its effect may be done is left.
+    for _ in 0..CALLS {
+        drop(gate.admit::<Start>(&me, raw(json!({}))).await.unwrap());
+    }
+    let started = gate.admit::<Start>(&me, raw(json!({}))).await;
+    assert_eq!(started.err().unwrap().class(), Class::RateLimited);
+    asked(done::<GoOn>(gate, &me, raw(json!({}))).await);
+
+    let before = written().await;
+    let why = not_so(Class::Conflict, "session_ended", "It has ended.");
+    let refuses = |_| -> BoxFuture<'static, Result<(), Refusal>> { Box::pin(async { Err(why) }) };
+    let refused = gate.answer::<GoOn>(&me, raw(json!({})), refuses, sanctum::unrepeatable);
+    assert_eq!(refused.await.unwrap_err().class(), Class::Conflict);
+    let last = testing::decided(&home.sanctum).await.pop().unwrap();
+    assert_eq!(
+        (last.named.as_str(), last.ended),
+        ("test.go_on", Some(Err(Class::Conflict)))
+    );
+    assert_eq!(written().await, before + 1);
+}
+
 /// A call that waits for a card has had the home raise it, and is counted.
 /// One that is refused before the home was asked for room is not.
 #[tokio::test]

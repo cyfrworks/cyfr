@@ -193,6 +193,10 @@ const UNTOLD: &str =
 const UNASKED: &str = "it answers asked, and turn_card: none asks nobody";
 const UNPLACED: &str = "a thread's scope needs an argument that names the thread, \
      and a shared one's a required one";
+const UNRECORDED: &str = "recorded: false is for a read, and for an operation that is listed as \
+     one that goes on with what is recorded";
+const DONE_TWICE: &str = "what does something and is not recorded would be done twice if it were \
+     asked again: it needs replay: never";
 const SHOWN: &str = "a sealed secret is labelled or the resource: either is shown to a person";
 
 /// The one shape of a destination, as the schema has it.
@@ -537,16 +541,22 @@ fn of_operations() -> Vec<Planted> {
         ),
         (
             "an unrecorded write",
-            vec![op("recorded", json!(false))],
-            "recorded: false is for a read alone",
+            vec![op("recorded", json!(false)), op("replay", json!("never"))],
+            UNRECORDED,
+        ),
+        (
+            "an unrecorded write that is asked again",
+            vec![op("recorded", json!(false)), op("replay", json!("safe"))],
+            DONE_TWICE,
         ),
         (
             "an unrecorded destruction",
             vec![
                 op("recorded", json!(false)),
+                op("replay", json!("never")),
                 op("effect", json!("destructive")),
             ],
-            "recorded: false is for a read alone",
+            UNRECORDED,
         ),
         (
             "a read that reduces authority",
@@ -1508,6 +1518,26 @@ fn what_a_home_says_once_is_never_asked_again() {
             assert_eq!(said_of(&refused, name), [once], "{name} {replay}");
         }
     }
+}
+
+/// What is typed into a terminal goes on with its opening, and nothing else
+/// that a program is asked does.
+#[test]
+fn what_goes_on_with_what_is_recorded_is_not_recorded_itself() {
+    let typed = |name: &str, replay: &str| {
+        let unrecorded = vec![
+            op("effect", json!("execute")),
+            op("recorded", json!(false)),
+            op("replay", json!(replay)),
+        ];
+        let refused = named("program", "opus", name, unrecorded);
+        said_of(&refused, name).join("; ")
+    };
+    assert_eq!(typed("program.input", "never"), "");
+    for replay in ["keyed", "safe"] {
+        assert_eq!(typed("program.input", replay), DONE_TWICE, "{replay}");
+    }
+    assert_eq!(typed("program.session", "never"), UNRECORDED);
 }
 
 /// There is no way to give a type two others at once, so a secret in one is

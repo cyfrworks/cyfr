@@ -40,6 +40,14 @@ export interface ProgramFolderArgs {
 }
 export type ProgramFolderAnswer = { folder: { bytes?: number; folder: FolderId; megabytes: Megabytes; program: Name } };
 
+/** Type into a program's terminal, or say how large it is. */
+export interface ProgramInputArgs {
+  input: Input;
+  program: Name;
+  session: SessionName;
+}
+export type ProgramInputAnswer = { taken: Record<string, never> };
+
 /** What a program of yours runs, what it is given and where it may reach. */
 export interface ProgramInspectArgs {
   program: Name;
@@ -69,12 +77,12 @@ export interface ProgramRefusalsArgs {
 }
 export type ProgramRefusalsAnswer = { refusals: { refusals: Array<Refusal>; revision: Revision } };
 
-/** Open a program's terminal, type there, or end a session of the program. */
+/** Open a program's terminal, or end a session of the program. */
 export interface ProgramSessionArgs {
   act: Act;
   program: Name;
 }
-export type ProgramSessionAnswer = { done: { session: SessionName } } | { opened: { revision?: Revision; session: SessionName } };
+export type ProgramSessionAnswer = { closed: { session: SessionName } } | { opened: { revision?: Revision; session: SessionName } };
 
 /** Ask a program your Aqua thinks with whether it is installed and signed in. */
 export interface ProgramStatusArgs {
@@ -105,7 +113,7 @@ export interface Account {
   plan?: string;
 }
 
-export type Act = { open: Open } | { write: Write } | { resize: Resize } | { close: Close };
+export type Act = { open: Open } | { close: Close };
 
 export interface Close {
   session: SessionName;
@@ -130,6 +138,8 @@ export type Folder = { scratch: Record<string, never> } | { kept: { megabytes: M
 export type FolderId = string;
 
 export type Hosts = Array<string>;
+
+export type Input = { base64: string } | { size: Size };
 
 export interface Key {
   entry: EntryId;
@@ -186,12 +196,6 @@ export interface Refusal {
 
 export type RefusalReason = "not_named" | "no_ipv4";
 
-export interface Resize {
-  columns: Columns;
-  rows: Rows;
-  session: SessionName;
-}
-
 export type Revision = number;
 
 export type Rows = number;
@@ -210,6 +214,11 @@ export interface Shown {
   field?: string;
 }
 
+export interface Size {
+  columns: Columns;
+  rows: Rows;
+}
+
 export type Time = number;
 
 export interface Unanswered {
@@ -224,11 +233,6 @@ export interface Variable {
 
 export type Way = "terminal" | "mcp" | "brain";
 
-export interface Write {
-  base64: string;
-  session: SessionName;
-}
-
 export type Written = { base64: string } | { missed: number } | { ended: { reason?: string } };
 
 export interface Operations {
@@ -237,6 +241,7 @@ export interface Operations {
   "program.empty": { args: ProgramEmptyArgs; answer: ProgramEmptyAnswer };
   "program.errors": { args: ProgramErrorsArgs; answer: ProgramErrorsAnswer };
   "program.folder": { args: ProgramFolderArgs; answer: ProgramFolderAnswer };
+  "program.input": { args: ProgramInputArgs; answer: ProgramInputAnswer };
   "program.inspect": { args: ProgramInspectArgs; answer: ProgramInspectAnswer };
   "program.install": { args: ProgramInstallArgs; answer: ProgramInstallAnswer };
   "program.list": { args: ProgramListArgs; answer: ProgramListAnswer };
@@ -304,6 +309,15 @@ export const operations = {
         "program": "Program"
       },
       "title": "Its folder"
+    }
+  },
+  "program.input": {
+    "replay": "never",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "Program"
     }
   },
   "program.inspect": {

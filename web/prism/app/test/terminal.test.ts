@@ -299,12 +299,12 @@ async function terminalOf(isNew = true, answers: (typed: string) => Promise<unkn
   let overs = 0;
   const kernel = {
     follow: (_: string, __: object, hears: object) => ((on = hears), () => {}),
-    call: async (_: string, { act }: { act: object }) => void asked.push(act),
+    call: async (_: string, { input }: { input: object }) => void asked.push(input),
   };
   const made = terminal(kernel as never, { program: "claude", session: "s1", ...(isNew && { opened: SIZE }) }, {
-    act: async (act) => {
-      if (!("write" in act)) return undefined;
-      const text = Buffer.from(act.write.base64, "base64").toString();
+    gives: async (input) => {
+      if (!("base64" in input)) return undefined;
+      const text = Buffer.from(input.base64, "base64").toString();
       typed.push(text);
       return answers(text);
     },
@@ -338,6 +338,15 @@ test("what is pressed goes to the program as it is pressed, Tab and Escape too, 
   assert.ok(element.textContent.includes("Press Ctrl+M to leave it."));
   assert.equal(key("m", { ctrlKey: true }), true);
   assert.equal(document.activeElement as unknown, log);
+  // However long somebody types, it goes in pieces that a home takes as many of in a minute.
+  const [before, began] = [typed.length, performance.now()];
+  for (let nth = 0; nth < 60; nth++) {
+    field.types("z");
+    await moment(10);
+  }
+  await moment(150);
+  assert.equal(typed.slice(before).join(""), "z".repeat(60));
+  assert.ok(typed.length - before <= (performance.now() - began) / 50, `${typed.length - before} calls`);
   // A letter that is deleted from a field that holds none is known by what stands there.
   field.deletes();
   await moment(100);
@@ -410,7 +419,7 @@ test("a program that was running is shown with what it wrote before, and only wh
   writes("\u001b[6n");
   await moment(150);
   assert.deepEqual(typed, ["\u001b[1;18R"]);
-  // One that asks on and on is answered a few times, and takes no call of its person's for the rest.
+  // One that asks on and on is answered a few times, and nothing of what its person types waits for the rest.
   writes("\u001b[6n".repeat(1_000));
   await moment(300);
   assert.equal(typed.join("").length, "\u001b[1;18R".length * 10);

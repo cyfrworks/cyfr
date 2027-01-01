@@ -231,7 +231,9 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog_and_nothing_else_is
         ["create", "expect", "pair"]
     );
     for (_, op, _) in suite.operations() {
-        if op.replay == "never" {
+        // What is not recorded is never asked again for want of a key, and its
+        // answer says nothing at all.
+        if op.replay == "never" && op.recorded {
             assert!(op.kernel_only, "{} says a secret once", op.name);
         }
     }
@@ -412,7 +414,7 @@ fn the_application_calls_what_the_catalog_lets_it() {
                     .find(|op| op.name == *name)
                     .unwrap(),
             );
-            assert!(op.replay != "never", "{name}");
+            assert!(op.replay != "never" || !op.recorded, "{name}");
         }
     }
 }
