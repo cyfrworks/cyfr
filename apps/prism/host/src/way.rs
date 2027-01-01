@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What a person pastes to add a home: its address, an invitation to it, or
-//! the setup link that `cyfr up` prints.
+//! What a person pastes to add a home: its address, its private link, an
+//! invitation by either, or the setup link that `cyfr up` prints.
 //!
-//! It is read as people write addresses: without its scheme, in capitals, or
+//! An address is read as people write them: without its scheme, in capitals, or
 //! with the path of some page there. What it leads to is one home in its one
-//! spelling, and the word that lets its person in, where it brings one.
+//! spelling. Where a private link leads `cyfr-dial` says (`by_link`). Beside
+//! either is the word that lets its person in, where it brings one.
 
 use prima::device::wire::Admission;
 use prima::identity::grammar::Home;
 use prima::link::is_private_host;
 
+use crate::by_link::{Link, NoLink};
 use crate::links::is_this_computer;
 
 /// The page a setup link opens, and the page an invitation does.
@@ -21,8 +23,14 @@ const INVITE: &str = "/invite";
 /// The way to a home.
 #[derive(Debug)]
 pub struct Way {
-    pub home: Home,
+    pub to: To,
     pub admission: Option<Admission>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum To {
+    Address(Home),
+    Link(Link),
 }
 
 /// Why nobody can be led anywhere by what was pasted.
@@ -31,13 +39,29 @@ pub enum Astray {
     /// It is no address of a home, or the name one has by its link, to which
     /// no address leads.
     NoAddress,
-    /// It is a setup link or an invitation, and a part of it is missing.
+    /// It is a link of some kind, and a part of it is missing.
     Broken,
+    /// It is a private link for an app that is newer than this one.
+    Newer,
+}
+
+impl From<NoLink> for Astray {
+    fn from(why: NoLink) -> Self {
+        match why {
+            NoLink::Newer => Self::Newer,
+            NoLink::Broken => Self::Broken,
+        }
+    }
 }
 
 impl Way {
     pub fn parse(pasted: &str) -> Result<Self, Astray> {
         let pasted = pasted.trim();
+        if Link::is_meant(pasted) {
+            let (link, admission) = Link::read(pasted)?;
+            let to = To::Link(link);
+            return Ok(Self { to, admission });
+        }
         let (scheme, rest) = match pasted.split_once("://") {
             Some((scheme, rest)) => (Some(scheme.to_ascii_lowercase()), rest),
             None => (None, pasted),
@@ -64,7 +88,8 @@ impl Way {
             INVITE => Some(Admission::invitation(word).ok_or(Astray::Broken)?),
             _ => None,
         };
-        Ok(Self { home, admission })
+        let to = To::Address(home);
+        Ok(Self { to, admission })
     }
 }
 
@@ -79,7 +104,10 @@ mod tests {
                 Some(Admission::Invitation(_)) => "invitation",
                 None => "",
             };
-            (way.home.as_str().to_owned(), word)
+            let To::Address(home) = way.to else {
+                panic!("{pasted} is no address");
+            };
+            (home.as_str().to_owned(), word)
         })
     }
 
@@ -148,5 +176,26 @@ mod tests {
         // What was pasted is in no word that is printed of it.
         let way = Way::parse(&format!("{here}/setup#{token}")).unwrap();
         assert!(!format!("{way:?}").contains(&token));
+    }
+
+    #[test]
+    fn a_private_link_leads_by_itself_and_brings_its_word_beside() {
+        let (link, code) = ("cyfr://link/1/4000/tcAbc-_9", "A".repeat(43));
+        for (pasted, is_let_in) in [
+            (format!(" {link}\n"), false),
+            (format!("{link}/invite#{code}"), true),
+        ] {
+            let way = Way::parse(&pasted).unwrap();
+            assert!(matches!(way.to, To::Link(to) if to.as_str() == link));
+            assert_eq!(way.admission.is_some(), is_let_in);
+        }
+        for (pasted, why) in [
+            (link.replace("/1/", "/2/"), Astray::Newer),
+            (format!("{link}/invite"), Astray::Broken),
+            (link.to_uppercase(), Astray::Broken),
+            ("cyfr://".to_owned(), Astray::Broken),
+        ] {
+            assert_eq!(led(&pasted), Err(why), "{pasted}");
+        }
     }
 }

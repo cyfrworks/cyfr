@@ -16,6 +16,7 @@ compile_error!("prism-host's `testkit` feature is for tests: a release build mus
 
 pub mod assets;
 pub mod bridge;
+pub mod by_link;
 pub mod catalog;
 pub mod catalog_digest;
 pub mod channel;
