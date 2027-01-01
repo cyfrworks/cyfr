@@ -226,12 +226,14 @@ $defs:
       offered: { type: boolean }
       # There where its person chose its face.
       avatar: { $ref: "#/$defs/Avatar" }
-      # When it last answered with what it thinks with now: that model through
-      # that reagent, or that program, whichever model of its it is to take. It
-      # is there again only once it answered anew where whom the program is
-      # signed in as may be another since: the program was changed, its folder
-      # was emptied, or somebody was at its terminal. What became of a key in
-      # the vault is not in it.
+      # When it last said something with what it thinks with now: that model
+      # through that reagent, whichever version of it is in use, or that
+      # program, whichever model of its it is to take. It is there again only
+      # once it answered anew where whom the program is signed in as may be
+      # another since: the program was changed, its folder was emptied,
+      # somebody was at its terminal, or a turn ended since it said that nobody
+      # is signed in. While somebody is at its terminal it is not there at all.
+      # What became of a key in the vault is not in it.
       answered_at: { $ref: "#/$defs/Time" }
   # One of the crew or the rules, as its person has chosen it. A text, tools
   # or a brain that is not here was chosen by nobody.

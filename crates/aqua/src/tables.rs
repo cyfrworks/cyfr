@@ -203,13 +203,13 @@ arca::statements! { AquaTables;
     SESSION_OVER = update aqua_turns set "brain_session = NULL" where "brain_began = :began";
     NAME_TAKEN = update aqua_turns set "brain_session = NULL"
         where "brain_program = :program AND brain_session = :session";
-    // When one of the crew last ended a turn answered that `:with` thought for
-    // (`crew::thinks_with`).
-    LAST_ANSWERED = query "SELECT (
-            SELECT s.at FROM own_aqua_steps s WHERE s.turn_id = t.turn_id ORDER BY s.seq DESC LIMIT 1
-        ) AS at FROM own_aqua_turns t
+    // When one of the crew last posted something in a turn that was answered and
+    // that `:with` thought for (`crew::thinks_with`). One that only ended, as its
+    // person said no to what it waited for, has answered nothing.
+    LAST_ANSWERED = query "SELECT s.at FROM own_aqua_turns t
+        CROSS JOIN own_aqua_steps s ON s.turn_id = t.turn_id AND s.decision = 'post_message'
         WHERE t.thinks_with = :with AND t.member IS :member AND t.ended = 'answered'
-        ORDER BY t.turn_id DESC LIMIT 1";
+        ORDER BY t.turn_id DESC, s.seq DESC LIMIT 1";
     LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member FROM own_aqua_turns t

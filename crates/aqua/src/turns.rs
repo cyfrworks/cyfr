@@ -18,7 +18,7 @@ use aqua_core::{
 use arca::{
     AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, SeatCheck, Value, WallTime, WriteTx,
 };
-use opus::{BrainBegan, Opus};
+use opus::{BrainBegan, Opus, Programs};
 use prima::digest::Digest;
 use prima::json;
 use prima::op::Replay;
@@ -1960,6 +1960,12 @@ impl<'x> Turns<'_, '_, 'x> {
         }
         self.save(&turn)?;
         if was_live && !turn.live {
+            if let Phase::Ended(EndReason::Failed(why)) = &turn.state.phase
+                && why.reason == brain::SIGNED_OUT.reason
+                && let Some(program) = &turn.brain_program
+            {
+                Programs::is_signed_out(self.rows, program)?;
+            }
             // What it said and put there stands from here on.
             self.rows.signal(LISTED.within(self.rows.scope()));
             if let Some(why) = unanswered::unexplained(&turn.state.phase) {

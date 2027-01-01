@@ -333,10 +333,21 @@ impl Programs<'_> {
 
     /// Which of its accounts the program `name` of these rows may be signed in to, by a
     /// name that is given once: it is another from when the program is changed, its
-    /// folder is emptied, or somebody comes to its terminal or leaves it. What its
-    /// person's vault has for it is not in that. None where there is no such program.
+    /// folder is emptied, somebody leaves its terminal, or it says that nobody is signed
+    /// in (`is_signed_out`). What its person's vault has for it is not in that. None
+    /// where there is no such program, and while somebody is at its terminal: they may
+    /// sign out there at any moment, and nobody hears of it.
     pub fn account(rows: &impl ScopedRead, name: &str) -> Result<Option<String>, Refusal> {
         Ok(rows::account(rows, name)?)
+    }
+
+    /// The program `name` of these rows said that nobody is signed in to it: what it
+    /// answered before says nothing of it any more.
+    pub fn is_signed_out(rows: &impl ScopedTx, name: &str) -> Result<(), Refusal> {
+        if let Some(program) = rows::program(rows, name)? {
+            rows::another_account(rows, &program.server)?;
+        }
+        Ok(())
     }
 
     /// Which folder a program keeps, and how full it is, as far as the service

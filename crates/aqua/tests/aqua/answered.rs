@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer};
 use opus::ops::{
     ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInspect,
@@ -16,7 +17,7 @@ use sanctum::testing::person;
 use serde_json::{Value, json};
 
 use super::program::thinking;
-use super::turns::{Home, ended, home, me, raw, says};
+use super::turns::{Home, ended, home, me, raw, says, unanswered};
 
 /// Another key for each call.
 fn key() -> String {
@@ -39,7 +40,7 @@ macro_rules! program {
 }
 
 /// When `name` of `me`'s crew last answered with what it thinks with now.
-async fn answered(home: &Home, name: &str) -> Option<u64> {
+pub(super) async fn answered(home: &Home, name: &str) -> Option<u64> {
     let (caller, list) = (person(me()), raw(&json!({}), &key()));
     let call = home.sanctum.gate().admit::<CrewList>(&caller, list).await;
     let CrewListAnswer::Crew { members, .. } = CrewHandlers::list(&*home.aqua, call.unwrap())
@@ -119,38 +120,25 @@ async fn one_of_the_crew_answered_with_the_program_that_thinks_for_it_now() {
     }
 }
 
-/// Whoever it was signed in as may be another once it is changed, its folder is
-/// emptied or somebody was at its terminal: that it answered before says nothing any
-/// more, and its next answer does.
+/// What `me` does at the terminal of their program.
+async fn acts(home: &Home, act: Value) -> Value {
+    let act = json!({ "program": "thinker", "act": act });
+    program!(home, ProgramSession, session, act)
+}
+
+/// Whoever it was signed in as may be another once it is changed or its folder is
+/// emptied: that it answered before says nothing any more, and its next answer does.
 #[tokio::test]
 async fn what_a_program_answered_counts_until_it_may_be_signed_in_as_another() {
     let (home, _program, _service) = thinking(|_| None).await;
     asks(&home).await;
-    let mut terminal = Value::Null;
-    for what in [
-        "at its terminal",
-        "left it",
-        "emptied",
-        "changed",
-        "made anew",
-    ] {
+    for what in ["emptied", "changed", "made anew"] {
         assert!(
             answered(&home, "aqua").await.is_some(),
             "before it is {what}"
         );
         let named = json!({ "program": "thinker" });
         match what {
-            "at its terminal" => {
-                let act = json!({ "open": { "columns": 80, "rows": 24 } });
-                let act = json!({ "program": "thinker", "act": act });
-                let opened = program!(home, ProgramSession, session, act);
-                terminal = opened["opened"]["session"].clone();
-            }
-            "left it" => {
-                let act = json!({ "close": { "session": terminal } });
-                let act = json!({ "program": "thinker", "act": act });
-                program!(home, ProgramSession, session, act);
-            }
             "emptied" => empties(&home).await,
             "changed" => {
                 let is = program!(home, ProgramInspect, inspect, named);
@@ -175,6 +163,60 @@ async fn what_a_program_answered_counts_until_it_may_be_signed_in_as_another() {
     empties(&home).await;
     home.carry().await;
     assert_eq!(answered(&home, "aqua").await, None);
+}
+
+/// While somebody is at its terminal they may sign out there at any moment, which
+/// nobody hears of: nothing is said then, also not by an answer that came meanwhile.
+/// It is said again by the first that is asked for after they left.
+#[tokio::test]
+async fn nothing_is_said_of_a_program_while_somebody_is_at_its_terminal() {
+    let (home, _program, _service) = thinking(|_| None).await;
+    asks(&home).await;
+    assert!(answered(&home, "aqua").await.is_some());
+    let open = json!({ "open": { "columns": 80, "rows": 24 } });
+    let terminal = acts(&home, open).await["opened"]["session"].clone();
+    assert_eq!(answered(&home, "aqua").await, None, "it is open");
+    asks(&home).await;
+    assert_eq!(answered(&home, "aqua").await, None, "it answers meanwhile");
+    let types = json!({ "write": { "session": terminal, "base64": "L2xvZ291dA0=" } });
+    acts(&home, types).await;
+    assert_eq!(answered(&home, "aqua").await, None, "/logout is typed");
+    acts(&home, json!({ "close": { "session": terminal } })).await;
+    assert_eq!(answered(&home, "aqua").await, None, "they left");
+    asks(&home).await;
+    assert!(answered(&home, "aqua").await.is_some());
+}
+
+/// A program that says itself that nobody is signed in is believed: what it answered
+/// before stands no more, and its next answer does. Any other failure says nothing of
+/// that.
+#[tokio::test]
+async fn a_program_that_says_it_is_signed_out_has_not_answered_as_it_is() {
+    for is_signed_out in [true, false] {
+        let posts = AtomicU64::new(0);
+        let script = move |told: &Value| {
+            let is_second = told["t"] == "post" && posts.fetch_add(1, Ordering::SeqCst) == 1;
+            is_second.then(|| {
+                let mut refused = FakeBrain::refuses(&told["id"], "not done", "no");
+                if is_signed_out {
+                    refused["account"] = "signed_out".into();
+                }
+                vec![refused]
+            })
+        };
+        let (home, _program, _service) = thinking(script).await;
+        asks(&home).await;
+        let at = answered(&home, "aqua").await;
+        assert!(at.is_some());
+        let thread = home.say(&key(), "Hello again.").await;
+        home.carry().await;
+        let failed = Some(Unanswered::ProgramSignedOut);
+        assert_eq!(unanswered(&home, thread).await == failed, is_signed_out);
+        let stands = if is_signed_out { None } else { at };
+        assert_eq!(answered(&home, "aqua").await, stands, "{is_signed_out}");
+        asks(&home).await;
+        assert!(answered(&home, "aqua").await.is_some());
+    }
 }
 
 /// A turn that came to nothing is no answer.

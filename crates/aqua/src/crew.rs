@@ -166,7 +166,7 @@ fn default_brain() -> Brain {
 /// What `brain` is now, to tell by whether what thought before was the same: the
 /// reagent and its model, or which of its accounts the program may be signed in to
 /// (`Programs::account`), whichever of its models it takes. None where there is no such
-/// program.
+/// program, or where nobody can say whose it is.
 pub(crate) fn thinks_with(
     rows: &impl ScopedRead,
     brain: &Brain,

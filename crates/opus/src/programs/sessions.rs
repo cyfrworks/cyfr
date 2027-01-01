@@ -479,9 +479,6 @@ impl Opus {
                 once: wants.does == Does::Ask,
             };
             rows::add_session(&rows, &new)?;
-            if wants.way == Way::Terminal {
-                rows::another_account(&rows, &program.server)?;
-            }
             let once = new.once;
             let unheard = goes_on && rows::goes_on_with(&rows, (&program.server, &key), id)?;
             if !once {
