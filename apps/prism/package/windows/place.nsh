@@ -45,7 +45,7 @@
   ${EndIf}
   ${If} $Held != ""
     !insertmacro Clears
-    StrCpy $0 "${PRODUCTNAME} could not be put in $INSTDIR. Nothing was changed. Is there room on the disk, and may you change that folder?"
+    StrCpy $0 "${PRODUCTNAME} could not be put in $INSTDIR. Nothing was changed. Is there room on the disk, may you change that folder, and does no other program use it?"
     ${If} ${Silent}
       !insertmacro WriteErrorToConsole "$0$\n"
     ${Else}
@@ -74,9 +74,22 @@
 !macroend
 
 ; Puts a file of `next` in its place, in one step that is on the disk as it returns,
-; and notes it where that could not be.
+; and notes it where that could not be. A virus scanner opens what has just been
+; written or has just run, and until it is done Windows refuses with 5 or 32: it is
+; tried again for ten seconds.
 !macro Takes name
-  System::Call 'kernel32::MoveFileEx(t "${BESIDE}\${name}", t "$INSTDIR\${name}", i 9) i .r0'
+  ${For} $Tries 1 40
+    System::Call 'kernel32::MoveFileEx(t "${BESIDE}\${name}", t "$INSTDIR\${name}", i 9) i .r0 ?e'
+    Pop $1
+    ${If} $0 <> 0
+      ${Break}
+    ${EndIf}
+    ${If} $1 <> 5
+    ${AndIf} $1 <> 32
+      ${Break}
+    ${EndIf}
+    Sleep 250
+  ${Next}
   ${If} $0 = 0
     StrCpy $Held "${name}"
   ${EndIf}

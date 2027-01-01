@@ -165,3 +165,28 @@ func TestAProgramThatIsCutOffAsItReplacesItselfStillStarts(t *testing.T) {
 		t.Errorf("beside the program is more than there was to be: %v", left)
 	}
 }
+
+// A program that somebody reads, as a virus scanner does, is replaced once they are
+// done. Windows refuses it until then.
+func TestAProgramThatIsReadIsReplacedOnceItIsFree(t *testing.T) {
+	self := filepath.Join(t.TempDir(), "cyfr.exe")
+	if err := os.WriteFile(self, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reads, err := os.Open(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const long = time.Second
+	began := time.Now()
+	time.AfterFunc(long, func() { reads.Close() })
+	if err := replaceExecutable(self, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" && time.Since(began) < long {
+		t.Error("Windows replaced a file that was open")
+	}
+	if there, err := os.ReadFile(self); err != nil || string(there) != "new" {
+		t.Errorf("there is %q (%v)", there, err)
+	}
+}

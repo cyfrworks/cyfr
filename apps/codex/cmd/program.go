@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/version"
 )
@@ -303,13 +305,18 @@ func fetchSelf(ctx context.Context, out io.Writer, self, target string, exact bo
 	return binary, nil
 }
 
+// freeWithin bounds how long replaceExecutable waits on Windows for whoever has the
+// program open: a virus scanner opens one that was just written or has just run.
+const freeWithin = 10 * time.Second
+
 // replaceExecutable writes binary beside self, synced and with self's mode, and
 // renames it over self in one step: whatever cuts it off, self is the old
 // program or the new one, whole. Renaming over a running program is allowed
 // where writing into it is not. Windows allows it only where the running one has
-// another name too, so it is given one first, which the next install removes, as it
-// does what one that was cut off had written. A disk that gives no file two names
-// keeps the old one. One update runs at a time (lockUpdate).
+// another name too, so it is given one first, and while nobody has it open, for
+// which it waits. A disk that gives no file two names keeps the old one. What one
+// that was cut off had written goes with the next install, and so does the other
+// name. One update runs at a time (lockUpdate).
 func replaceExecutable(self string, binary []byte) error {
 	begun := filepath.Join(filepath.Dir(self), "."+filepath.Base(self)+".update-")
 	if left, err := filepath.Glob(begun + "*"); err == nil {
@@ -330,12 +337,16 @@ func replaceExecutable(self string, binary []byte) error {
 	if err = errors.Join(err, tmp.Chmod(mode), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
-	if runtime.GOOS == "windows" {
-		aside := self + ".old"
-		os.Remove(aside)
-		if err := os.Link(self, aside); err != nil {
-			return fmt.Errorf("this disk cannot replace a program that runs: %w", err)
+	if runtime.GOOS != "windows" {
+		return access.ReplaceFile(tmp.Name(), self)
+	}
+	if err := os.Link(self, tmp.Name()+".old"); err != nil {
+		return fmt.Errorf("this disk cannot replace a program that runs: %w", err)
+	}
+	for end := time.Now().Add(freeWithin); ; {
+		err := access.ReplaceFile(tmp.Name(), self)
+		if !errors.Is(err, fs.ErrPermission) || time.Now().After(end) {
+			return err
 		}
 	}
-	return os.Rename(tmp.Name(), self)
 }
