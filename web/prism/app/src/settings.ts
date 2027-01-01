@@ -25,13 +25,13 @@ import { Viewer } from "./settings/viewer.ts";
 /** Each section by its title, what it is for, and what to do there first where it does not say that itself. */
 const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | ((ground: Ground) => string)]> = {
   appearance: ["Appearance", "Only you see these choices."],
-  credentials: ["Credentials", "The keys and sign-ins your CYFR keeps for you.", "Press Add a credential to give your CYFR a key and say where it may be sent."],
+  credentials: ["Credentials", "The keys and sign-ins this CYFR keeps for you.", "Press Add a credential to give this CYFR a key and say where it may be sent."],
   shares: ["Shares", "What you share, and what is shared with you.", "Press Share a credential to let someone use one of yours. They never see it."],
   chats: ["Chats", "Chat apps that reach your Aqua as you.", "Press Connect a chat. You need a bot of your own there."],
   devices: ["Devices", "The computers and phones that use this CYFR as you.", "Remove a device you no longer have."],
   aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "Press Change beside aqua to choose its model or program and what it may use."],
   servers: ["Tool servers", "The tools your Aqua and your entries can use.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
-  registries: ["Registries", "Where your CYFR looks for entries.", "If you add none, your CYFR uses the default ones."],
+  registries: ["Registries", "Where this CYFR looks for entries.", "If you add none, this CYFR uses the default ones."],
   usage: ["Usage", "Memory used in the last 30 days, in GB hours.", "One GB hour is one gigabyte of memory held for one hour."],
   people: ["People", "Who may use this CYFR.", (ground) => `Open ${security(ground)} to invite someone. They are listed under Invitations until they come.`],
   home: ["This CYFR", "Your account here, and what this CYFR did as you.", "Decisions are what this CYFR did, refused or asked you first."],

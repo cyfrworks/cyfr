@@ -59,7 +59,7 @@ const checklist: Card = {
   revision: 1,
   kind: "news",
   state: "open",
-  title: "Your CYFR was restored",
+  title: "This CYFR was restored",
   sentence: "These were suspended. Turn on again what you still want.",
   facts: [
     { label: "Credential", value: "OpenAI", untrusted: false },

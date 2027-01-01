@@ -71,7 +71,7 @@ const TAKEN: Record<Taken["how"], string> = {
 };
 /** What to do where that was somebody else. Whoever replaced everything has all of the account, and nobody but who runs a CYFR can end that there. Whoever took one computer off has a key of it, which its recovery code ends. */
 const NOT_YOU: Record<Taken["how"], (accounts: string) => string> = {
-  replaced: () => "Wasn’t that you? Then someone else has your account. Tell an administrator of your CYFR to remove you there.",
+  replaced: () => "Wasn’t that you? Then someone else has your account. Tell an administrator of the CYFR you use to remove you there.",
   removed: (accounts) => `Wasn’t that you? Then someone else can open your account. Use your recovery code at ${accounts} and press Replace everything.`,
 };
 /** When something was, as a sentence goes on with it: the year where it was another. */

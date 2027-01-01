@@ -132,7 +132,7 @@ function published({ args }: Asked, outcome: Outcome): [title: string, what: str
   if (title) return [title, said];
   const look = `Check whether ${args.registry} has ${args.entry} before you publish it again.`;
   const unknown: Record<string, string> = {
-    [AT_WORK]: `Your CYFR is still publishing it. ${look}`,
+    [AT_WORK]: `This CYFR is still publishing it. ${look}`,
     answer_lost: look,
     release_unknown: `The registry gave no clear answer. ${look}`,
     send_uncertain: `No answer came from the registry. ${look}`,

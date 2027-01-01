@@ -63,7 +63,7 @@ const STANDING: Record<Home["state"], string> = {
 
 /** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
-  lost: "Your CYFR is out of reach. You see what was here last, and what you send waits until it is back.",
+  lost: "This CYFR is out of reach. You see what was here last, and what you send waits until it is back.",
   locked: "This computer is locked. Unlock it to continue.",
   key_locked: KEYRING_LOCKED,
   signed_out: "This computer is signed out of this CYFR. Press its name at the top, then “Your CYFRs”, to see why.",
@@ -76,7 +76,7 @@ export function workspace(transport: Transport): void {
   /** The CYFR that is open, by its tile and its name. */
   const homeTile = el("span", { class: "home-tile", "aria-hidden": "true" });
   const homeName = el("strong", { class: "home-name" }, "CYFR");
-  const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
+  const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to this CYFR" }, "Connecting");
   const brand = el("header", { class: "brand" });
   let live = false;
   /** Whether the host has a bar of its own. Until it has said a word, nothing is shown that one might show too. */
@@ -185,7 +185,7 @@ export function workspace(transport: Transport): void {
       cardsWait = waiting;
       ways();
       if (isDone) returns();
-      const notice = waiting === 0 ? "CYFR has something open. Close it to continue here." : "A card from your CYFR is open.";
+      const notice = waiting === 0 ? "CYFR has something open. Close it to continue here." : "A card from this CYFR is open.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
@@ -561,7 +561,7 @@ export function workspace(transport: Transport): void {
     try {
       await people.know();
     } catch (error) {
-      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "Your CYFR didn’t say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
+      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "This CYFR didn’t say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
       return;
     } finally {
       beginning = false;

@@ -376,7 +376,7 @@ test("an ask and a restore's checklist come by the same stream, and are answered
   const asked = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
   const restored = home.raise({
     kind: "news",
-    title: "Your CYFR was restored",
+    title: "This CYFR was restored",
     sentence: "These were suspended.",
     facts: [{ label: "Credential", value: "OpenAI", untrusted: false }],
     verdicts: ["dismiss"],
@@ -385,9 +385,9 @@ test("an ask and a restore's checklist come by the same stream, and are answered
   assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [payload]);
   await answer("Send an email", "Always allow");
   assert.equal(await asked, "allow_always");
-  await until(() => dialog.querySelectorAll("h2")[0]?.textContent === "Your CYFR was restored");
+  await until(() => dialog.querySelectorAll("h2")[0]?.textContent === "This CYFR was restored");
   assert.deepEqual(dialog.querySelectorAll("button").map((button) => button.textContent), ["Dismiss", "Later"]);
-  await answer("Your CYFR was restored", "Dismiss");
+  await answer("This CYFR was restored", "Dismiss");
   assert.equal(await restored, "dismiss");
   await until(() => !dialog.open);
   end();

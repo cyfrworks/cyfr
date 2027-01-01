@@ -15,7 +15,7 @@ import { refused } from "./wire/rejection.ts";
 export const RECONNECTS = "Reconnecting…";
 
 /** What is said while something that was asked for is being done, and the page it was asked from is gone. */
-export const AT_WORK = "Your CYFR is working on it…";
+export const AT_WORK = "This CYFR is working on it…";
 
 /** What is said, after how, before a form is closed with what its person typed in it. */
 const GOES = "again to throw away what you typed.";

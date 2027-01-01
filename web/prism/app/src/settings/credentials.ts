@@ -85,7 +85,7 @@ export interface Asked {
   as: string;
 }
 /** Said beside one that was chosen and could not be looked into. */
-export const UNREAD = "Where this one may be sent couldn’t be read. Your CYFR checks it when you send this.";
+export const UNREAD = "Where this one may be sent couldn’t be read. This CYFR checks it when you send this.";
 
 /** Why the credential `is` cannot be used for what is `asked`, or nothing where it can: its home says the same once it is sent. */
 export function misfit({ name: named, destination, placement }: Entry, { url, methods, path, oneOf, as }: Asked): string | undefined {

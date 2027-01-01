@@ -493,13 +493,13 @@ none = ["web/prism/app/src/tiles.ts", "web/prism/app/src/thread.ts", "web/prism/
         "crates/aqua/src/tiles.rs", "crates/aqua/src/canvas.rs", "crates/canvas/src/scene/kinds.rs",
         "seed/entries/local/s/cyfr/1.2.6/skills/planner", "seed/entries/local/s/cyfr/1.2.6/skills/canvas"]
 said = {
-    ("web/prism/app/src/entries.ts", r'''`Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`'''),
+    ("web/prism/app/src/entries.ts", r'''`Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} This CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`'''),
     ("web/prism/app/src/bridge.ts", r'''"cards"'''),
     ("web/prism/app/src/kernel.ts", r'''"cards"'''),
     ("web/prism/app/src/workspace.ts", r'''"1 card waiting"'''),
     ("web/prism/app/src/workspace.ts", r'''`${cardsWait} cards waiting`'''),
     ("web/prism/app/src/unanswered.ts", r'''"It needed your answer to a card and didn’t get one. Ask again, and answer the card."'''),
-    ("web/prism/app/src/workspace.ts", r'''"A card from your CYFR is open."'''),
+    ("web/prism/app/src/workspace.ts", r'''"A card from this CYFR is open."'''),
     ("web/prism/app/src/settings/chats.ts", r'''"can allow a card once"'''),
     ("web/prism/app/src/workspace.ts", r'''` ${waiting} cards waiting.`'''),
 }

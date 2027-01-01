@@ -173,7 +173,7 @@ export class Confirmations implements Home {
       else if (signed !== undefined) this.#keep(rest);
     } catch {
       // The home has it and asks for a signature, which would be for nothing: this tab could not make the call again.
-      if (card !== undefined) return { refusal: refused("unavailable", NOT_KEPT, "This browser couldn’t keep what your CYFR asks you to sign. Cancel the card, and try again.") };
+      if (card !== undefined) return { refusal: refused("unavailable", NOT_KEPT, "This browser couldn’t keep what this CYFR asks you to sign. Cancel the card, and try again.") };
     }
     if (card !== undefined) {
       // The card may have been told before the call was answered with it: what it says of itself is kept with the call all the same.

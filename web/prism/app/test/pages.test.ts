@@ -305,7 +305,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   made.button("Add a credential").click();
   await settle();
   const said = () => [made.classed("trouble")[0]?.textContent, made.classed("feedback")[0]?.textContent];
-  assert.deepEqual([kernel.hosted, said()], [[["secret_form"]], ["", "Your CYFR asks you to sign for this. It is done once you do."]]);
+  assert.deepEqual([kernel.hosted, said()], [[["secret_form"]], ["", "This CYFR asks you to sign for this. It is done once you do."]]);
   // Its card is over, however it ended: nothing is asked any more.
   kernel.over.pop()?.();
   assert.deepEqual(said(), ["", ""]);
@@ -794,7 +794,7 @@ test("what is an administrator's is shown on the home's own word alone, and goes
   says = "refuses";
   kernel.calls.length = 0;
   const refused = await shown(settings(on, "home"));
-  assert.deepEqual(parts(refused), [["Who else is here", "Decisions"], true, ["Your CYFR didn’t say what you may see here."]]);
+  assert.deepEqual(parts(refused), [["Who else is here", "Decisions"], true, ["This CYFR didn’t say what you may see here."]]);
   assert.deepEqual(kernel.calls.filter(([op]) => !["decision.list", "shared_thread.everyone"].includes(op)).map(([op]) => op), ["athanor.get", "settings.ways", "settings.get", "athanor.get", "settings.ways", "settings.get"]);
   says = "administers";
   assert.deepEqual(await again(refused), administers);
@@ -2263,7 +2263,7 @@ test("where a run's events stop before it is over the page says why and reads th
   kernel.says(named, { said: { n: 1 } }, 1);
   kernel.stops(named, "ended");
   assert.deepEqual(told(), ['{"n":1}']);
-  assert.ok(notice()?.textContent.startsWith("Your CYFR stopped sending this run. Read it again."));
+  assert.ok(notice()?.textContent.startsWith("This CYFR stopped sending this run. Read it again."));
   notice()?.button("Try again").click();
   assert.deepEqual(told(), ['{"n":1}']);
   kernel.says(named, { said: { n: 1 } }, 1);
@@ -2286,7 +2286,7 @@ test("what a feed last returned stays where its stream stops, and the page says 
   kernel.stops("feed.values", "ended");
   const notice = made.all.find((part) => part.getAttribute("role") === "status" && part.tagged("button").some((button) => button.textContent === "Try again")) as Page;
   assert.deepEqual([values.hidden, values.classed("row").length], [false, 1]);
-  assert.ok(notice.textContent.startsWith("Your CYFR stopped sending your feeds. Read it again."));
+  assert.ok(notice.textContent.startsWith("This CYFR stopped sending your feeds. Read it again."));
   notice.button("Try again").click();
   kernel.says("feed.values", { name: "weather", label: "Weather", at: 2, result: { value: 8 } }, 1);
   assert.deepEqual([notice.textContent, values.classed("row").length], ["", 1]);
@@ -3022,7 +3022,7 @@ test("one that could not be looked into is said to be, and is its home's to judg
   await sets(adding, "Called", "codex");
   const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "“openai”, sent to api.openai.com" }])) as [Page];
   await turns();
-  assert.match(row.textContent, /couldn’t be read\. Your CYFR checks it when you send this\./);
+  assert.match(row.textContent, /couldn’t be read\. This CYFR checks it when you send this\./);
   await sendsOf(made, "Add this program");
   assert.equal(kernel.asked("program.create").length, 1);
   end();
@@ -3709,7 +3709,7 @@ test("a file put here never takes the place of one that is there unless its pers
   const held: Json = { "data/notes.md": { revision: 4, text: "old" } };
   const writes = holding(held as never);
   let away = false;
-  const { ground: on, kernel } = await ground({ ...writes, "file.write": (args: Json) => (away && (args.path === "data/late.txt" || args.behind) ? refusal("unavailable", "Your CYFR is out of reach.") : writes["file.write"](args)) });
+  const { ground: on, kernel } = await ground({ ...writes, "file.write": (args: Json) => (away && (args.path === "data/late.txt" || args.behind) ? refusal("unavailable", "This CYFR is out of reach.") : writes["file.write"](args)) });
   const view = files(on);
   const made = await shown(view);
   const waits = () => made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => [row.tagged("strong")[0]?.textContent, row.classed("quiet")[0]?.textContent]);
@@ -3723,8 +3723,8 @@ test("a file put here never takes the place of one that is there unless its pers
   await press("Put files here");
   assert.deepEqual(waits(), [
     ["notes.md", "There’s already one here, 3 bytes, and it wasn’t replaced. If you replace it, it’s gone right away, before yours is fully here."],
-    ["late.txt", "It wasn’t put here. Your CYFR is out of reach."],
-    ["big.bin", "Only a part of it was put here. Your CYFR is out of reach."],
+    ["late.txt", "It wasn’t put here. This CYFR is out of reach."],
+    ["big.bin", "Only a part of it was put here. This CYFR is out of reach."],
   ]);
   assert.deepEqual([held["data/notes.md"].text, held["data/free.txt"].text], ["old", "free"]);
   assert.ok(made.tagged("pre").some((shown) => shown.textContent === "old"), "what would be replaced is shown");
@@ -4225,9 +4225,9 @@ test("the panel of a thread closes once it was renamed, and stays open where tha
     manage.button("Rename").click();
   };
   renames();
-  answer.resolve(refusal("unavailable", "Your CYFR is out of reach."));
+  answer.resolve(refusal("unavailable", "This CYFR is out of reach."));
   await settle();
-  assert.deepEqual([manage.open, manage.classed("trouble")[0]?.textContent], [true, "Your CYFR is out of reach."]);
+  assert.deepEqual([manage.open, manage.classed("trouble")[0]?.textContent], [true, "This CYFR is out of reach."]);
   renames();
   assert.equal(manage.open, true);
   answer.resolve(undefined);
@@ -4700,17 +4700,17 @@ test("nobody is offered a seat before all who sit in a thread were read, and wha
   // The first reading takes its time.
   assert.deepEqual([words(), add.disabled], [["Loading…"], true]);
   // One whose later page fails is no list, though its first page had somebody.
-  reads = (after) => (after ? refusal("unavailable", "Your CYFR is out of reach.") : { people: { more: true, people: [ME] } });
+  reads = (after) => (after ? refusal("unavailable", "This CYFR is out of reach.") : { people: { more: true, people: [ME] } });
   manage.dispatch("toggle");
   await rests();
   assert.deepEqual([words(), add.disabled, manage.button("Try again").parentElement?.hidden], [["This list couldn’t be read."], true, false]);
-  assert.match(manage.textContent, /Your CYFR is out of reach\./);
+  assert.match(manage.textContent, /This CYFR is out of reach\./);
   reads = () => ({ people: { more: false, people: [ME, OTHER_PERSON] } });
   manage.button("Try again").click();
   await rests();
   assert.deepEqual([words(), add.disabled, manage.button("Try again").parentElement?.hidden], [["Choose one", "@eve"], false, true]);
   // It was read once, and is not now: whoever sits there since would be offered.
-  reads = () => refusal("unavailable", "Your CYFR is out of reach.");
+  reads = () => refusal("unavailable", "This CYFR is out of reach.");
   manage.dispatch("toggle");
   await rests();
   assert.deepEqual([words(), add.disabled, kernel.asked("shared_thread.add")], [["This list couldn’t be read."], true, []]);
@@ -4768,7 +4768,7 @@ test("nobody is added while who sits in a thread is read again, and who was chos
   come({ people: { more: false, people: [ME, OTHER_PERSON] } });
   await rests();
   assert.deepEqual([words(), who.value, add.disabled], [["This list couldn’t be read.", "@eve"], EVE, true]);
-  assert.match(manage.textContent, /Your CYFR is out of reach\./);
+  assert.match(manage.textContent, /This CYFR is out of reach\./);
   await presses();
   assert.deepEqual(kernel.asked("shared_thread.add"), []);
 
@@ -4835,7 +4835,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
 });
 
 test("where who is here could not be read, nobody is said to have left, and an open list is read once the home is back", async () => {
-  let everyone: unknown = refusal("unavailable", "Your CYFR is out of reach.");
+  let everyone: unknown = refusal("unavailable", "This CYFR is out of reach.");
   const { ground: on, kernel } = await ground({
     "shared_thread.everyone": () => everyone,
     "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, kind: "pair", others: [OTHER_PERSON], seated: 2, archived: false }] } },
@@ -4852,7 +4852,7 @@ test("where who is here could not be read, nobody is said to have left, and an o
   open.open = true;
   const words = () => (open.tagged("select")[0] as Page).tagged("option").map((option) => option.textContent);
   assert.deepEqual(words(), ["This list couldn’t be read."]);
-  assert.match(open.textContent, /Your CYFR is out of reach\./);
+  assert.match(open.textContent, /This CYFR is out of reach\./);
   // It can be tried again, and is read by itself as well.
   open.button("Try again").click();
   await shown(view);
@@ -5113,7 +5113,7 @@ test("each answer has the face of whoever gave it, and so has who is at work, wi
   assert.deepEqual(works(), [false, "aqua", true]);
   tells("nothing", 8, { aqua: ME });
   tells("It was updated.", 9, { home: {} });
-  assert.deepEqual(lines(), [["You"], ["scout", "img"], ["You"], ["Your Aqua", "aqua"], ["Your CYFR"]]);
+  assert.deepEqual(lines(), [["You"], ["scout", "img"], ["You"], ["Your Aqua", "aqua"], ["This CYFR"]]);
 });
 
 test("a thread with one of the crew speaks of who answers there, in what is asked, said and placed, and of one's Aqua once that one is retired", async () => {
@@ -6714,7 +6714,7 @@ test("files are offered to whoever was chosen of the thread that is chosen, and 
 
   // Who sits in the next thread is still being read, and then was not.
   let late: (people: unknown) => void = () => {};
-  for (const next of [new Promise((resolve) => (late = resolve)), refusal("unavailable", "Your CYFR is out of reach.")]) {
+  for (const next of [new Promise((resolve) => (late = resolve)), refusal("unavailable", "This CYFR is out of reach.")]) {
     sits = next;
     await chooses(plans);
     open.button("Offer files to someone").click();
@@ -6984,7 +6984,7 @@ async function offering(is: Json, more: Json = {}) {
   const stands = { state: "connected", names: [] as string[], ...is };
   const { ground: on, kernel } = await ground({
     "toolserver.list": ({ server, after }: Json) => {
-      if (after && (stands as Json).busy) return refusal("busy", "Your CYFR is busy. Try again.");
+      if (after && (stands as Json).busy) return refusal("busy", "This CYFR is busy. Try again.");
       const { state, reason, names, count = names.length } = stands as Json;
       if (!server) return { servers: { servers: [{ server: "search", reached: { url: MCP }, state, reason, tools: count, revision: 1 }] } };
       const from = after ? names.indexOf(after) + 1 : 0;
@@ -7066,7 +7066,7 @@ test("Retry reads again the piece that could not be read, and asks the server no
   const { stands, kernel, presses } = await offering({ names, busy: true }, { "toolserver.check": { checked: { server: "search", state: "connected" } } });
   await presses("Its tools");
   const busy = await presses("More");
-  assert.deepEqual([busy.rows, busy.retry, busy.notice], [64, true, "Your CYFR is busy. Try again."]);
+  assert.deepEqual([busy.rows, busy.retry, busy.notice], [64, true, "This CYFR is busy. Try again."]);
   stands.busy = false;
   const all = await presses("Retry");
   assert.deepEqual([all.rows, all.retry], [65, false]);
@@ -7075,8 +7075,8 @@ test("Retry reads again the piece that could not be read, and asks the server no
   // A check that could not be made is made again.
   Object.assign(stands, { state: "failing", reason: "troubled" });
   await presses("Its tools");
-  kernel.answers["toolserver.check"] = refusal("busy", "Your CYFR is busy. Try again.");
-  assert.equal((await presses("Retry")).notice, "Your CYFR is busy. Try again.");
+  kernel.answers["toolserver.check"] = refusal("busy", "This CYFR is busy. Try again.");
+  assert.equal((await presses("Retry")).notice, "This CYFR is busy. Try again.");
   await presses("Retry");
   assert.equal(kernel.asked("toolserver.check").length, 2);
 });
@@ -7121,7 +7121,7 @@ test("a server that is still to answer is followed until it has, and nothing els
   for (const said of [says().summary, says().notice]) assert.match(said ?? "", /Its program is still starting\. A first start can take minutes, and CYFR tries again automatically\./);
   // A home that does not answer for a moment ends nothing.
   const list = kernel.answers["toolserver.list"];
-  kernel.answers["toolserver.list"] = refusal("busy", "Your CYFR is busy. Try again.");
+  kernel.answers["toolserver.list"] = refusal("busy", "This CYFR is busy. Try again.");
   await waits();
   kernel.answers["toolserver.list"] = list;
   Object.assign(stands, { state: "connected", reason: undefined, names: ["search"] });
@@ -9125,7 +9125,7 @@ test("a version of one's own is published by a second press at its button, to th
   // The first press sends nothing: it reads where the release would go, and says at the button the registry, the version, the release's whole digest and what cannot be taken back.
   await press();
   assert.deepEqual([looked(), sent()], [[{ entry: "r:alice.weather:1.0.0", release: {} }], []]);
-  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it on a card that says the same. Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here. To publish it signed, give your namespace a signing key first, in Settings → Registries.`);
+  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. This CYFR asks you to sign for it on a card that says the same. Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here. To publish it signed, give your namespace a signing key first, in Settings → Registries.`);
   await press();
   assert.deepEqual(sent(), [{ entry: "r:alice.weather:1.0.0", registry: at, digest }]);
   assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${digest}. You sent no signature this time.`));
@@ -9144,7 +9144,7 @@ test("a version of one's own is published by a second press at its button, to th
   const bundle = '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}';
   (field() as Page).value = ` ${bundle} `;
   await press();
-  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, with the signature you pasted, which is checked before anything is sent. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it on a card that says the same. Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here.`);
+  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, with the signature you pasted, which is checked before anything is sent. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. This CYFR asks you to sign for it on a card that says the same. Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here.`);
   // What the home refuses of a signature is said in a publisher's words, and the signature stays to be mended.
   refuses = refusal("signature_refused", "This isn’t signed by the key its namespace is held to.", "forbidden");
   await press();
@@ -9190,7 +9190,7 @@ test("a version of one's own is published by a second press at its button, to th
     ["release_not_taken", "The registry took this version down"],
     ["signature_unknown", "it’s not known whether it was added. Publish it again to make sure."],
     // The same call again, of which the home cannot say what the first came to: never that it was done.
-    ["call_in_progress", "Your CYFR is still publishing this. Check the registry in a minute before you publish it again."],
+    ["call_in_progress", "This CYFR is still publishing this. Check the registry in a minute before you publish it again."],
     ["answer_lost", "It isn’t known whether this was published. Check whether the registry has this version before you publish it again."],
     ["done_elsewhere", "Another window published this, and shows the result. Check whether the registry has this version before you publish it again."],
   ] as const) {
@@ -9436,7 +9436,7 @@ test("the appearance is chosen from a picture of each theme, drawn in that theme
   looks[3]?.click();
   assert.deepEqual([pressed(), (document.documentElement as unknown as Page).getAttribute("data-theme")], [["Grand Line", "Studio (2D)"], "grand-line"]);
   await shown(view);
-  assert.equal(kept.textContent, "Saved to your CYFR");
+  assert.equal(kept.textContent, "Saved to this CYFR");
   looks[7]?.click();
   await shown(view);
   assert.deepEqual([pressed(), written], [["Grand Line", "Voxel World (3D)"], [{ version: 1, theme: "grand-line", lens: "studio" }, { version: 1, theme: "grand-line", lens: "voxel" }]]);
@@ -9444,7 +9444,7 @@ test("the appearance is chosen from a picture of each theme, drawn in that theme
 
   on.appearance.reach(false);
   looks[5]?.click();
-  assert.match(kept.textContent, /^Your CYFR can’t be reached\. Your choice is saved once it is back\./);
+  assert.match(kept.textContent, /^This CYFR can’t be reached\. Your choice is saved once it is back\./);
   assert.deepEqual(pressed(), ["Citadel Dusk", "Voxel World (3D)"]);
   // A page that is looked at no more hears of nothing.
   view.end?.();

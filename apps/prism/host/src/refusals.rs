@@ -85,10 +85,10 @@ impl Fault {
             Self::NotGranted => "You can’t see this right now.",
             Self::AssetCorrupt => "This file arrived damaged.",
             Self::CatalogMismatch => {
-                "This app and your CYFR are different versions. Update the older one."
+                "This app and this CYFR are different versions. Update the older one."
             }
             Self::Uncertain => {
-                "Your CYFR’s answer was lost, so this may or may not have been done."
+                "This CYFR’s answer was lost, so this may or may not have been done."
             }
         }
     }

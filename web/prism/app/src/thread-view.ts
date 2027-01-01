@@ -613,7 +613,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (late.length === 0) return [];
     const [it, they] = desk.holds
       ? ["Waiting for the message above. It sends once you send that again or discard it.", "Waiting for the message above. They send, in this order, once you send that again or discard it."]
-      : ["Waiting to be sent. It sends automatically once your CYFR is back in reach.", "Waiting to be sent. They send automatically, in this order, once your CYFR is back in reach."];
+      : ["Waiting to be sent. It sends automatically once this CYFR is back in reach.", "Waiting to be sent. They send automatically, in this order, once this CYFR is back in reach."];
     const says = desk.live && !desk.holds ? "On its way:" : late.length === 1 ? it : they;
     return [el("div", { role: "group", "aria-label": "Waiting to be sent" },
       el("p", { role: "status" }, el("strong", {}, says)),
@@ -658,7 +658,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
       ? "Messages appear here as they come."
-      : "Your CYFR is out of reach. This thread’s messages show once it is back.";
+      : "This CYFR is out of reach. This thread’s messages show once it is back.";
   }
 
   /** What is picked out goes with what is being written. */
@@ -1398,7 +1398,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 }
 
 const isOfTwo = (is: Stands): boolean => is.with !== undefined || is.kind === "pair";
-const AWAY = new Refused({ class: "unavailable", reason: "out_of_reach", message: "Your CYFR is out of reach.", stage: "surface" });
+const AWAY = new Refused({ class: "unavailable", reason: "out_of_reach", message: "This CYFR is out of reach.", stage: "surface" });
 
 /** How a thread is kept: its name, whether it is put away, and who sits in it. */
 function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElement, live: boolean) {
@@ -1599,7 +1599,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
       live = reached;
       reading++;
       if (live) return read();
-      seatStatus.textContent = "Your CYFR is out of reach.";
+      seatStatus.textContent = "This CYFR is out of reach.";
       others.lost(AWAY.message);
     },
   };

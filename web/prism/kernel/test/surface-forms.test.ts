@@ -482,7 +482,7 @@ test("a form says that it reads, is called off meanwhile, and says so where its 
   await reading.press("Cancel");
   assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, true]);
   const none = await opened("pair", { answers: { "vault.list": () => refused("unavailable") } });
-  assert.match(none.form().textContent, /Couldn’t read your CYFR\. Close this and try again\./);
+  assert.match(none.form().textContent, /Couldn’t read this CYFR\. Close this and try again\./);
 });
 
 test("what a form began is asked under its own token, and of nobody once it is gone", async () => {
@@ -588,7 +588,7 @@ test("a window that is closed with something typed in it says so first, and the 
 
 test("whoever goes on with a form that they were about to close is told so no more, and told anew before the next press closes it", async () => {
   const warning = "Press Cancel again to throw away what you typed.";
-  const busy = { class: "unavailable", reason: "busy", message: "Your CYFR is busy.", stage: "handler" };
+  const busy = { class: "unavailable", reason: "busy", message: "This CYFR is busy.", stage: "handler" };
   const came: Json = { refusal: busy };
   const { form, status, types, press, button, answered, calls } = await opened("secret", { answers: { "vault.put": () => came } });
   const isClosed = () => answered.some(({ t }) => t === "closed");
@@ -632,7 +632,7 @@ test("a card takes the place of the form whose call it is for, and what was sign
   await settle();
   assert.deepEqual([card.open, form().open, asked.open, asked.textContent], [true, false, false, ""]);
   shows({ t: "page", page: { page: "works" } });
-  assert.match(form().textContent, /Your CYFR is working on it….*You can close this\. You’ll see how it ended\./);
+  assert.match(form().textContent, /This CYFR is working on it….*You can close this\. You’ll see how it ended\./);
   shows({ t: "page", page: { page: "form", form: "secret", accounts: ACCOUNTS, done: { op: "vault.put", args: { name: "OpenAI" }, title: "Store this credential", ok: { stored: {} } } } });
   assert.match(form().textContent, /Stored.*OpenAI/);
   assert.equal(answered.some(({ t }) => t === "closed"), false);

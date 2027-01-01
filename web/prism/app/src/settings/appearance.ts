@@ -13,10 +13,10 @@ const KEPT: Record<Kept, string> = {
   unread: "",
   current: "",
   saving: "",
-  saved: "Saved to your CYFR",
-  away: "Your CYFR can’t be reached. Your choice is saved once it is back.",
+  saved: "Saved to this CYFR",
+  away: "This CYFR can’t be reached. Your choice is saved once it is back.",
   unread_error: "Your saved appearance couldn’t be read. What you choose still shows here.",
-  unsaved_error: "Your choice shows here, but couldn’t be saved to your CYFR.",
+  unsaved_error: "Your choice shows here, but couldn’t be saved to this CYFR.",
 };
 
 /** A small Prism in a theme: the strip, a message and its answer, a note and a box on the board, and the theme's accent. */

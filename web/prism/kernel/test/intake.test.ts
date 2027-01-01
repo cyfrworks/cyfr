@@ -310,7 +310,7 @@ test("the form fills in the place that fits, and says what is none as it is type
 
   [name.value, secret.value] = ["Bot", SECRET];
   const before = home.sent.length;
-  for (const [wrong, why] of [["Bearer {}", /^Enter one place in a request/], ["authorization: Bot", /^Enter one place/], ["Host: {}", /^Your CYFR sets the header host itself/], ["/bot{};v=1", /^Enter one place/], ["", /^Enter one place/]] as const) {
+  for (const [wrong, why] of [["Bearer {}", /^Enter one place in a request/], ["authorization: Bot", /^Enter one place/], ["Host: {}", /^This CYFR sets the header host itself/], ["/bot{};v=1", /^Enter one place/], ["", /^Enter one place/]] as const) {
     types(placement, wrong);
     assert.match(says(), why);
     submit();
@@ -439,11 +439,11 @@ test("a script of its person's own is given a token, with no bot, and the token 
   assert.deepEqual(dialog.children, []);
 
   // One whose answer was lost may stand all the same: it is not sent again, and its person is told where to end it before they start another.
-  forms.done({ op, args, idem: "k" }, { refusal: { class: "uncertain", reason: "answer_lost", message: "Your CYFR's answer was lost.", stage: "surface" } });
+  forms.done({ op, args, idem: "k" }, { refusal: { class: "uncertain", reason: "answer_lost", message: "This CYFR's answer was lost.", stage: "surface" } });
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
   assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 3).map((said) => said.textContent), [
     "That may have been done",
-    "Your CYFR's answer was lost.",
+    "This CYFR's answer was lost.",
     "Backup script may already be under Settings → Chats, with a token nobody saw. If it is, end it there before you start again.",
   ]);
 });
@@ -463,10 +463,10 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   // The form fills in where in a request it goes, as the hosts are typed.
   hosts.dispatch("input");
   send(dialog);
-  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { class: "unavailable", reason: "teller_down", message: "Your CYFR can’t keep secrets right now.", stage: "handler" } });
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { class: "unavailable", reason: "teller_down", message: "This CYFR can’t keep secrets right now.", stage: "handler" } });
   await settle();
   assert.equal(dialog.open, true);
-  assert.equal(dialog.querySelectorAll("p").at(-1)?.textContent, "Your CYFR can’t keep secrets right now.");
+  assert.equal(dialog.querySelectorAll("p").at(-1)?.textContent, "This CYFR can’t keep secrets right now.");
 
   // With no bot stored there is no chat to pair: it says what is missing, and asks the home for nothing.
   void forms.pair();
@@ -513,7 +513,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.equal(dialog.open, false);
 
   // A pairing whose answer was lost is not sent again: its person may start another.
-  const lost = { refusal: { class: "uncertain", reason: "answer_lost", message: "Your CYFR's answer was lost.", stage: "surface" } } as const;
+  const lost = { refusal: { class: "uncertain", reason: "answer_lost", message: "This CYFR's answer was lost.", stage: "surface" } } as const;
   forms.done({ op: "vault.put", args: {}, idem: "k" }, lost);
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
   const calls = home.sent.length;
@@ -698,7 +698,7 @@ test("the form for a secret takes the application down before it is drawn, whoev
   assert.deepEqual([down, title()], [[false], "Add a credential"]);
   forms.end();
   // An account was to be connected and the answer was lost: the kernel offers to start again, and opens the form itself.
-  forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, { refusal: { class: "uncertain", reason: "answer_lost", message: "Your CYFR's answer was lost.", stage: "surface" } });
+  forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, { refusal: { class: "uncertain", reason: "answer_lost", message: "This CYFR's answer was lost.", stage: "surface" } });
   assert.deepEqual([down.length, title()], [1, "That may have been done"]);
   dialog.querySelectorAll("button").find((made) => made.textContent === "Start again")?.click();
   assert.deepEqual([down.length, title(), dialog.querySelectorAll("input").some((field) => field.getAttribute("type") === "password")], [2, "Add a credential", true]);
@@ -1213,7 +1213,7 @@ test("a card that this tab could not keep is the end of what was typed for it, a
   await answer({ ok: { intake } });
   await until(() => ops().at(-1) === "vault.put");
   await answer({ refusal: confirm });
-  assert.ok(said()?.includes("couldn’t keep what your CYFR asks you to sign"));
+  assert.ok(said()?.includes("couldn’t keep what this CYFR asks you to sign"));
   assert.deepEqual([dialog.open, field("Name").value, field("Secret").value, field("Secret", 1).value], [true, "Pair", "", ""]);
 });
 

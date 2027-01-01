@@ -46,7 +46,7 @@ const UNPUBLISHED: Record<string, string> = {
   destination_mismatch: "The credential chosen for this registry can’t publish. Add a publishing key under Credentials, as a registry login that is a publishing key, and choose it in Settings → Registries.",
   // The same call again, where the first is still at work or its answer was kept nowhere: what became of it is the registry's to say.
   answer_lost: "It isn’t known whether this was published. Check whether the registry has this version before you publish it again.",
-  call_in_progress: "Your CYFR is still publishing this. Check the registry in a minute before you publish it again.",
+  call_in_progress: "This CYFR is still publishing this. Check the registry in a minute before you publish it again.",
   done_elsewhere: "Another window published this, and shows the result. Check whether the registry has this version before you publish it again.",
   signature_missing: "Paste the signature first: this namespace has a signing key here.",
   signature_refused: "This signature isn’t from the namespace’s signing key, or isn’t for this digest. Sign the digest shown here with that key.",
@@ -386,7 +386,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
       }
       if (signed && signed.digest !== digest) return { instead: () => asks(digest, `Version ${version} is a different release now${pasted === "" ? "" : ", so what you pasted signed the earlier one and was removed"}. Sign this one with the namespace’s signing key, on your own computer:`) };
       if (to_sign && pasted === "") return { instead: () => asks(digest, `Version ${version} has to be signed before it is published: this namespace has a signing key here. Sign it with that key, on your own computer:`) };
-      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`;
+      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} This CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`;
       return { label: "Make it public", seen: { registry, digest, ...(to_sign ? { signature: pasted } : {}) }, comes };
     };
     const run = async ({ registry, digest, signature: signed }: Shown) => {

@@ -72,7 +72,7 @@ const WAYS: [string, (made: Page) => void][] = [
 ];
 const ENDS: [string, unknown, string][] = [
   ["done", { added: { note: "one" } }, "Done."],
-  ["refused", refusal("unavailable", "Your CYFR is out of reach."), "Your CYFR is out of reach."],
+  ["refused", refusal("unavailable", "This CYFR is out of reach."), "This CYFR is out of reach."],
 ];
 for (const [way, close] of WAYS) {
   for (const [what, answer, says] of ENDS) {

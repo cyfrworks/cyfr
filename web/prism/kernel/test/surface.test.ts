@@ -19,7 +19,7 @@ const ALICE = "@alice (…593fabb5)";
 const line: Json = vectors.exchanges[0].steps[0].card;
 const fresh: Json = vectors.exchanges.flatMap(({ steps }: Json) => steps).find(({ card }: Json) => card?.kind === "fresh_confirmation").card;
 
-const refusal = { class: "unavailable", reason: "busy", message: "Your CYFR is busy.", stage: "handler" };
+const refusal = { class: "unavailable", reason: "busy", message: "This CYFR is busy.", stage: "handler" };
 
 test("a card is asked under its home's own line, and an answer goes back by the token it was shown with", () => {
   const { shows, says, card, form, button, answered, labels } = surfaced();
@@ -103,7 +103,7 @@ test("a sign says what it waits for and takes nothing else, and a refusal is sai
   assert.deepEqual(answered.map(({ verdict }) => verdict), ["sign"]);
   says({ t: "close", token, why: "replaced" });
   says({ t: "say", token: shows({ t: "card", card: fresh }), refusal });
-  assert.match(card.textContent, /Your CYFR is busy\./);
+  assert.match(card.textContent, /This CYFR is busy\./);
   wait(REST_MS);
   button("Cancel").click();
   assert.deepEqual(answered.map(({ verdict }) => verdict), ["sign", "cancel"]);
@@ -178,7 +178,7 @@ test("a card says that the computer asks for as long as it does, and then that i
   says({ t: "wait", token });
   assert.match(card.textContent, /Don’t see its window\? Close this one and sign again\./);
   says({ t: "signed", token });
-  assert.match(card.textContent, /Signed\. Waiting for your CYFR\./);
+  assert.match(card.textContent, /Signed\. Waiting for this CYFR\./);
   assert.doesNotMatch(card.textContent, /close this one/);
 });
 
@@ -189,7 +189,7 @@ test("nor does it close what is shown after the system's window, or fill in anyt
     return shows({ t: "page", page }, home);
   };
   const lost = asked({ page: "notice", notice: "lost", title: "Store this credential", again: true });
-  assert.match(form().textContent, /Your CYFR is out of reach.*Nothing was signed\. You’ll be asked again once it is back, if there is still time\.CardStore this credential/);
+  assert.match(form().textContent, /This CYFR is out of reach.*Nothing was signed\. You’ll be asked again once it is back, if there is still time\.CardStore this credential/);
   assert.equal(document.activeElement, form());
   hand.enter(button("Close"));
   hand.release(button("Close"), "Enter");
@@ -287,9 +287,9 @@ test("a refusal stands until the card is answered again, and an answer the host 
   says({ t: "say", token, refusal });
   // Its person looked at another window, and came back.
   says({ t: "arm", token });
-  assert.match(card.textContent, /Your CYFR is busy\./);
+  assert.match(card.textContent, /This CYFR is busy\./);
   button("Allow once").click();
-  assert.doesNotMatch(card.textContent, /Your CYFR is busy\./);
+  assert.doesNotMatch(card.textContent, /This CYFR is busy\./);
   says({ t: "arm", token });
   assert.match(card.textContent, /The window moved as you pressed\. Press again\./);
   says({ t: "arm", token });
@@ -536,7 +536,7 @@ test("whoever is asked to sign in again is told what became of their account and
   const day = new Date(pages[0].taken.at);
   const year = day.getFullYear() === new Date().getFullYear() ? "" : ` ${day.getFullYear()}`;
   const at = `on ${day.getDate()} ${day.toLocaleDateString("en-GB", { month: "long" })}${year} at ${String(day.getHours()).padStart(2, "0")}:${String(day.getMinutes()).padStart(2, "0")}`;
-  const all = "Wasn’t that you? Then someone else has your account. Tell an administrator of your CYFR to remove you there.";
+  const all = "Wasn’t that you? Then someone else has your account. Tell an administrator of the CYFR you use to remove you there.";
   const one = "Wasn’t that you? Then someone else can open your account. Use your recovery code at cyfr.run and press Replace everything.";
   for (const [nth, [says, warns]] of ([["Your account’s keys were replaced", all], ["This computer was removed from your account", one]] as const).entries()) {
     const token = shows({ t: "page", page: pages[nth] }, null);
@@ -1266,7 +1266,7 @@ test("the list of homes opens one, adds one, and says what became of it without 
   says({ t: "say", token: "again", refusal });
   await settle();
   assert.deepEqual([form().querySelectorAll("input")[0], address.value, address.disabled], [address, " https://carol.example ", false]);
-  assert.match(form().textContent, /Your CYFR is busy\./);
+  assert.match(form().textContent, /This CYFR is busy\./);
   button("Add").click();
   assert.equal(answered.at(-1)?.token, token, "all waits anew");
   wait(GUARD_MS);
@@ -1325,7 +1325,7 @@ test("what the host says is over is only read, and its one key waits for the gua
   shows({ t: "page", page: { page: "notice", notice: "undone", title: "Store this credential", refusal: { ...refusal, class: "uncertain", message: "The answer was lost." } } });
   assert.match(form().textContent, /That may have been done.*The answer was lost\./);
   // What is no yes and no no is said as it is, by one table with the forms: the version is public in the first two.
-  for (const [reason, said] of [["signature_not_published", /Published, without its signature.*It is public\./], ["signatures_full", /Published, without this signature.*It is public\./], ["call_in_progress", /Your CYFR is still doing this/], ["already_answered", /That was done/]] as const) {
+  for (const [reason, said] of [["signature_not_published", /Published, without its signature.*It is public\./], ["signatures_full", /Published, without this signature.*It is public\./], ["call_in_progress", /This CYFR is still doing this/], ["already_answered", /That was done/]] as const) {
     shows({ t: "page", page: { page: "notice", notice: "undone", title: "Publish this", refusal: { class: "unavailable", reason, message: "It is public.", stage: "handler" } } });
     assert.match(form().textContent, said);
     assert.doesNotMatch(form().textContent, /That wasn’t done/, reason);
@@ -1343,7 +1343,7 @@ test("what the host says is over is only read, and its one key waits for the gua
 test("what cannot be done just now is said on one line, which its person closes, or lets go of what it is of", async () => {
   const { shows, says, form, button, answered, labels } = surfaced();
   const token = shows({ t: "page", page: { page: "works", later: true } });
-  assert.match(form().textContent, /Your CYFR can’t do this right nowTrying again…Stop askingClose$/);
+  assert.match(form().textContent, /This CYFR can’t do this right nowTrying again…Stop askingClose$/);
   assert.doesNotMatch(form().textContent, /not done/);
   assert.deepEqual(labels(), ["Stop asking", "Close"]);
   says({ t: "arm", token });
@@ -1352,7 +1352,7 @@ test("what cannot be done just now is said on one line, which its person closes,
   assert.deepEqual(answered, [{ t: "submit", token, submit: { page: "works", act: { let_go: {} } } }]);
   // At work it is not to be stopped, and only read.
   const next = shows({ t: "page", page: { page: "works" } });
-  assert.match(form().textContent, /Your CYFR is working on it…You can close this\. You’ll see how it ended\.Close$/);
+  assert.match(form().textContent, /This CYFR is working on it…You can close this\. You’ll see how it ended\.Close$/);
   assert.deepEqual(labels(), ["Close"]);
   says({ t: "arm", token: next });
   button("Close").click();
