@@ -56,9 +56,11 @@ export type HostPage =
   | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title?: string } & Outcome }
   /** `later` where the home cannot do it just now, and is asked again. */
   | { page: "works"; later?: true }
+  /** Something is written in threads of `homes`, by their names, and not sent. It is gone once its person is `leaving`, which comes by itself at `deadline`, in milliseconds since 1970, where there is one. */
+  | { page: "unsent"; leaving: "quit" | "sign_out"; homes: string[]; deadline?: number }
   | ({ page: "notice" } & Notice)
-  /** A newer release of the app: `this` and `newer` are the two versions, `older` the CYFRs of an older release than the newer one and `unknown` those that have not said theirs, each by its name, and `why` what came of it before. */
-  | { page: "update"; step: "asks"; this: string; newer: string; older: string[]; unknown: string[]; why: string | null; notes: string }
+  /** A newer release of the app: `this` and `newer` are the two versions, `older` the CYFRs of an older release than the newer one and `unknown` those that have not said theirs, `unsent` those something is written for that is not sent and goes as the app starts anew, each by its name, and `why` what came of it before. */
+  | { page: "update"; step: "asks"; this: string; newer: string; older: string[]; unknown: string[]; unsent: string[]; why: string | null; notes: string }
   | { page: "update"; step: "fetching" | "installing"; newer: string }
   /** The system installs it, by this command of its person's, which is on the clipboard where they had it `copied`. */
   | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
@@ -99,7 +101,9 @@ export type Submission =
   | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }
-  | { page: "works"; act: { let_go: object } };
+  | { page: "works"; act: { let_go: object } }
+  /** To leave all the same. */
+  | { page: "unsent" };
 
 /** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };

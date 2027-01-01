@@ -3676,6 +3676,7 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 
 mod adding;
 mod carried;
+mod leaving;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }
@@ -3721,7 +3722,7 @@ fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     app.did.clear();
     app.hears_of("2.2.0");
     let said = json!({"page": "update", "step": "asks", "this": "2.1.0", "newer": "2.2.0",
-        "older": ["alice", "bob"], "unknown": ["carol"], "why": null,
+        "older": ["alice", "bob"], "unknown": ["carol"], "unsent": [], "why": null,
         "notes": "github.com/cyfrworks/cyfr/releases"});
     assert_eq!(*app.update(), said);
     assert_eq!(app.shown["showing"]["home"], Json::Null, "it is of no home");
@@ -3789,6 +3790,55 @@ fn an_update_that_is_closed_is_not_installed() {
     app.done(acts);
     assert!(!goes_on);
     assert_eq!(app.shown, Json::Null);
+}
+
+/// The app that starts anew has nothing of what was not sent. So that is said
+/// where its person agrees, and what is written later is asked about once more
+/// before the app ends.
+#[test]
+fn an_update_says_what_is_not_sent_before_it_goes() {
+    let writes = |app: &mut App| app.app(&json!({"t": "draft", "draft": "half a"}));
+    let installs = |app: &mut App| {
+        let now = app.now();
+        let (goes_on, acts) = app.homes.installs(now);
+        app.done(acts);
+        goes_on
+    };
+    let mut app = App::live();
+    writes(&mut app);
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["unsent"], json!(["alice"]));
+    app.begins_update();
+    assert_eq!(app.did(), ["update 2.2.0"]);
+    assert!(installs(&mut app), "they agreed to it");
+
+    // Written while the page stands, which did not say so yet.
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["unsent"], json!([]));
+    app.pass(GUARD_MS);
+    writes(&mut app);
+    app.says_by(
+        Command::SystemSubmit,
+        json!({"t": "submit", "submit": {"page": "update"}}),
+    );
+    assert_eq!(app.update()["unsent"], json!(["alice"]));
+    assert_eq!(app.did(), [""; 0]);
+    app.begins_update();
+    assert_eq!(app.did(), ["update 2.2.0"]);
+
+    // Or while it is fetched.
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    app.begins_update();
+    writes(&mut app);
+    assert!(!installs(&mut app));
+    assert_eq!(
+        (&app.update()["step"], &app.update()["unsent"]),
+        (&json!("asks"), &json!(["alice"]))
+    );
+    app.begins_update();
+    assert!(installs(&mut app));
 }
 
 #[test]

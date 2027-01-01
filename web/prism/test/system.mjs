@@ -428,7 +428,7 @@ async function run(keep, pictures) {
   step("an app that is locked because the keyring is names it, and has it asked again at a press");
 
   const updates = [
-    ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], why: null, notes: "github.com/cyfrworks/cyfr/releases" }],
+    ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], unsent: ["Alice"], why: null, notes: "github.com/cyfrworks/cyfr/releases" }],
     ["fetching", { newer: "2.2.0" }],
     ["installing", { newer: "2.2.0" }],
     ["fetched", { newer: "2.2.0", command: "sudo apt install /home/alice/.cache/run.cyfr.app/cyfr_2.2.0_amd64.deb" }],
@@ -449,6 +449,24 @@ async function run(keep, pictures) {
   await picture("update-done");
   await says({ t: "close", token: "updated", why: "answered" });
   step("an update is asked, fetched and put in place on one page, and its command is copied by the host");
+
+  for (const leaving of ["quit", "sign_out"]) {
+    const token = `unsent-${leaving}`;
+    await says({ t: "page", showing: { token, seq: 5, home: null }, page: { page: "unsent", leaving, homes: ["Alice", "Bob"], ...(leaving === "sign_out" ? { deadline: Date.now() + 60_000 } : {}) } });
+    await arms(token);
+    await picture(token);
+    // Return stays: what is not sent goes by a press of its own.
+    await page.type("\n");
+    await until("they stay", async () => (await asked()).at(-1)[1].token === token);
+    assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token }]);
+    await says({ t: "close", token, why: "answered" });
+  }
+  await says({ t: "page", showing: { token: "unsent", seq: 6, home: null }, page: { page: "unsent", leaving: "quit", homes: ["Alice"] } });
+  await arms("unsent");
+  await press("Quit");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "unsent" }, token: "unsent" }]);
+  await says({ t: "close", token: "unsent", why: "answered" });
+  step("whoever leaves something unsent is told where, stays by Return, and goes by the page's own key");
 
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
   const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));
