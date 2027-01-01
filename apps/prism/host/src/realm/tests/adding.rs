@@ -251,6 +251,7 @@ fn a_home_whose_person_has_to_let_the_device_in_is_waited_for_and_opens_by_itsel
         let code = shown_code(&app.holder.key().kid());
         let waits = json!({"waits": {"says": "Let it in under Security.", "code": code}});
         assert_eq!(app.row(CAROL)["note"], waits);
+        assert_eq!(app.row(CAROL)["state"], "signed_out", "it has answered");
         let going = json!({"home": CAROL, "name": "carol.example", "note": waits});
         assert_eq!(app.shown["page"]["adding"], going);
         assert_eq!(app.keeps(), [("carol.example".to_owned(), false)]);
@@ -275,6 +276,7 @@ fn a_home_whose_person_has_to_let_the_device_in_is_waited_for_and_opens_by_itsel
         assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
         if lets_go {
             assert_eq!(app.row(CAROL).get("note"), None);
+            assert_ne!(app.row(CAROL)["state"], "signed_out");
             assert_eq!(app.homes.shown(), Some(&origin("alice")), "nor now");
         } else {
             assert!(!app.homes.surface.is_open(), "the page has done its work");
@@ -1210,7 +1212,10 @@ fn a_home_is_added_by_its_link() {
     let mut app = App::asks_to_add_by_a_link(Lets::In);
     app.adds(&format!("{LINK}/invite#{}", "A".repeat(43)));
     assert!(app.through.is_empty(), "nobody is gone to before it is led");
-    assert_eq!(app.shown["page"]["adding"], json!({"by_link": true}));
+    assert_eq!(
+        app.shown["page"]["adding"],
+        json!({"by_link": true, "invited": true})
+    );
     assert_eq!(app.keeps(), [], "nor is anything kept of it");
     let by = app.is_led(Ok(LINKED));
     assert_eq!(by.link.as_str(), LINK, "what lets a person in is no part");
@@ -1325,6 +1330,20 @@ fn a_row_by_a_link_is_asked_again() {
     assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
 }
 
+/// The link leads there still, so its own words are heard by it as at an
+/// address: it is not out of reach.
+#[test]
+fn a_home_by_a_link_that_lets_the_device_go_is_told_of_in_its_words() {
+    let mut app = App::asks_to_add_by_a_link(Lets::In);
+    app.adds(LINK);
+    app.is_led(Ok(LINKED));
+    assert_eq!(app.goes_on(), LINKED);
+    app.is_put_out(&Home::parse(LINKED).unwrap());
+    let row = app.row(LINKED);
+    let says = json!({"refused": {"says": "This CYFR lets nobody in."}});
+    assert_eq!((&row["state"], &row["note"]), (&json!("signed_out"), &says));
+}
+
 /// One that is not kept is still said to be reached by its link.
 #[test]
 fn a_home_by_a_link_that_lets_nobody_in_is_said_to_be_one() {
@@ -1363,5 +1382,35 @@ fn a_relay_that_is_not_reached_is_told_from_a_home_that_is_silent() {
         };
         app.done(acts);
         assert_eq!(app.came_of(), says);
+        assert_eq!(app.shown["page"]["adding"].get("invited"), None);
+    }
+}
+
+/// Nobody new is answered by the link once an invitation is used up: that one
+/// went with it is what the page can say of that.
+#[test]
+fn a_silent_home_is_said_to_have_been_gone_to_with_an_invitation() {
+    let (code, token) = ("A".repeat(43), "0f".repeat(32));
+    for (with, is) in [
+        (format!("invite#{code}"), Some(true)),
+        (format!("setup#{token}"), None),
+    ] {
+        let mut app = App::asks_to_add_by_a_link(Lets::In);
+        app.adds(&format!("{LINK}/{with}"));
+        assert_eq!(
+            app.shown["page"]["adding"].get("invited").is_some(),
+            is.is_some()
+        );
+        let (number, _) = app.leads.take().unwrap();
+        let (linked, now) = (Home::parse(LINKED).unwrap(), app.now());
+        // It is led there, and nobody answers.
+        app.homes.led(number, Ok(linked.clone()), now);
+        let acts = app.homes.looked(&linked, None, now);
+        app.done(acts);
+        assert_eq!(app.came_of(), "unreached");
+        let invited = app.shown["page"]["adding"]
+            .get("invited")
+            .and_then(Json::as_bool);
+        assert_eq!(invited, is, "{with}");
     }
 }
