@@ -23,7 +23,8 @@ use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
-use std::{env, fs, process};
+use std::time::{Duration, Instant};
+use std::{env, fs, process, thread};
 
 use gtk::prelude::{DialogExt as _, GtkWindowExt as _, MessageDialogExt as _};
 use prism_host::refusals::Fault;
@@ -99,20 +100,32 @@ impl Sandbox {
     }
 }
 
+/// How long a page's process may take to end, once it has begun to.
+const ENDS: Duration = Duration::from_secs(5);
+
 /// Lets a page be given something, once every page's process is shut in. Where
-/// one is not, the program ends.
-pub(crate) fn admit(page: &Webview) -> Result<(), Fault> {
+/// one is not, the program ends, and so it does where that cannot be told. A
+/// page goes as the next one comes: of one that is about to end little can be
+/// read, so it is looked at again until it did, and nothing is given meanwhile.
+/// Where it is this very page that went, it `is_there` no more, and is given
+/// nothing.
+pub(crate) fn admit(page: &Webview, is_there: impl Fn() -> bool) -> Result<(), Fault> {
     let sandbox = page.state::<Sandbox>();
-    match open_pages() {
-        Ok(open) if open.is_empty() => {
-            sandbox.is_well();
-            Ok(())
-        }
-        found => {
-            eprintln!("a page's process is not shut in: {found:?}");
-            sandbox.is_open();
-            page.state::<Shell>().quit(1);
-            Err(Fault::NotGranted)
+    let until = Instant::now() + ENDS;
+    loop {
+        match open_pages() {
+            Ok(open) if open.is_empty() => {
+                sandbox.is_well();
+                return Ok(());
+            }
+            Err(_) if !is_there() => return Err(Fault::NotGranted),
+            Err(_) if Instant::now() < until => thread::sleep(Duration::from_millis(20)),
+            found => {
+                eprintln!("a page's process is not shut in: {found:?}");
+                sandbox.is_open();
+                page.state::<Shell>().quit(1);
+                return Err(Fault::NotGranted);
+            }
         }
     }
 }
@@ -122,8 +135,11 @@ struct Process {
     name: String,
     parent: u32,
     is_filtered: bool,
-    /// Whether it runs no more. Of one that ends, its memory goes first, and its
-    /// name last, once whoever started it has looked after it.
+    /// Whether nothing of it runs any more, though it is there by its name until
+    /// whoever started it has looked after it. What is said of a process is said
+    /// of its first thread. That one has no memory once it ended, and may have
+    /// left others behind, which go on: only as the last one it is the end of
+    /// all. It gets none back, and nobody is left to start another.
     is_over: bool,
 }
 
@@ -141,7 +157,7 @@ impl Process {
             name: of("Name:")?.to_owned(),
             parent: of("PPid:")?.parse().ok()?,
             is_filtered: of("Seccomp:")? == "2",
-            is_over: of("VmSize:").is_none(),
+            is_over: of("VmSize:").is_none() && of("Threads:")? == "1",
         })
     }
 }
@@ -165,7 +181,7 @@ fn open_pages() -> io::Result<Vec<u32>> {
         match is_apart(id) {
             Ok(true) if all[&id].is_filtered => shut += 1,
             Ok(_) => open.push(id),
-            // A page goes as the next one comes, also while this looks at it.
+            // It ended while this looked at it.
             Err(_) if Process::of(id).is_none_or(|it| it.is_over) => {}
             Err(why) => return Err(why),
         }
@@ -278,12 +294,14 @@ fn kept_from() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use super::*;
 
     fn process(name: &str, parent: u32) -> Process {
-        let status = format!("Name:\t{name}\nVmSize:\t9 kB\nPPid:\t{parent}\nSeccomp:\t2\n");
+        running(name, parent, "VmSize:\t9 kB\nThreads:\t4\n")
+    }
+
+    fn running(name: &str, parent: u32, how: &str) -> Process {
+        let status = format!("Name:\t{name}\nPPid:\t{parent}\n{how}Seccomp:\t2\n");
         Process::read(&status).unwrap()
     }
 
@@ -304,6 +322,11 @@ mod tests {
         assert_eq!(pages_of(10, &all), [13]);
         assert!(pages_of(14, &all).is_empty());
         assert!(all[&13].is_filtered);
+        // One whose first thread ended is a page for as long as another goes on.
+        for (threads, pages) in [("Threads:\t2\n", &[2][..]), ("Threads:\t1\n", &[])] {
+            let page = running("WebKitWebProces", 1, threads);
+            assert_eq!(pages_of(1, &HashMap::from([(2, page)])), pages);
+        }
         assert!(Process::read("Name:\tprism\n").is_none());
     }
 
