@@ -29,9 +29,10 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::{
-    AthanorId, Class, Generation, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
-    ScopeSet,
+    AthanorId, CardId, Class, Generation, Operation, PersonId, Reason, Refusal, Revision, RunId,
+    ScopeId, ScopeSet,
 };
+use sanctum::cards::WRITE_NOT_SHOWN;
 use sanctum::{Admitted, Execution, Sanctum};
 
 use crate::Opus;
@@ -426,31 +427,24 @@ impl Files<'_> {
                 },
             };
             may?;
-            // Read before anyone is asked, and shown to them where they are.
-            let brings = if call.is_by_a_turn() {
-                let Ok(was) = Was::read(&self.opus.blobs, there.as_ref()).await else {
-                    continue;
-                };
-                Some(Arc::new(Brings::of(given.0, asks.is_behind, &was)))
-            } else {
-                None
-            };
             let charge = tree::charge(&self.opus.blobs, own, whole.len() as u64).await?;
             let to = Digest::of(&whole);
-            let (at, says, shows) = (call.clone(), asks.clone(), brings.clone());
+            let (at, says) = (call.clone(), asks.clone());
             let cards = self.opus.sanctum.cards();
             let asking = cards.asks(call, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
                 has_met(&at, &rows, &says.path)?;
-                says.about(&rows, over.seen(), to, shows.as_deref())
+                says.about(&rows, over.seen(), to, None)
             });
-            match asking.await {
-                Err(why) if why == KEEPS_CHANGING => continue,
-                asked => {
-                    if let Some(card) = asked? {
-                        return Ok(Came::Asked(card));
-                    }
+            let asked_of = match asking.await {
+                Err(why) if why == WRITE_NOT_SHOWN => {
+                    let what = (given.0, over.seen(), to);
+                    self.asks_showing(call, &asks, what).await?
                 }
+                asked_of => asked_of?,
+            };
+            if let Some(card) = asked_of {
+                return Ok(Came::Asked(card));
             }
             let staged = tree::stage(&self.opus.blobs, charge, whole).await?;
             let (at, says) = (call.clone(), asks.clone());
@@ -458,7 +452,7 @@ impl Files<'_> {
             let wrote = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
                 has_met(&at, &rows, &says.path)?;
-                let about = || says.about(&rows, over.seen(), to, brings.as_deref());
+                let about = || says.about(&rows, over.seen(), to, None);
                 if let Some(card) = asked((&sanctum, tx), &at, about)? {
                     return Ok(Came::Asked(card));
                 }
@@ -468,7 +462,8 @@ impl Files<'_> {
                 Ok::<_, Refusal>(Came::Done(wrote))
             });
             let came = match wrote.await {
-                Err(why) if why == KEEPS_CHANGING => continue,
+                // Its person took back meanwhile what they had allowed.
+                Err(why) if why == WRITE_NOT_SHOWN => continue,
                 came => came?,
             };
             // What someone faster left there may be this very write.
@@ -477,6 +472,48 @@ impl Files<'_> {
             }
         }
         Err(KEEPS_CHANGING)
+    }
+
+    /// Asks the turn's person about a write that nobody allowed, with what it would
+    /// leave before them. What is there is read for that card and for nothing else:
+    /// the turn is told none of it.
+    async fn asks_showing(
+        &self,
+        call: &Arc<Admitted<FileWrite>>,
+        asks: &Writing,
+        (given, seen, to): (&[u8], Option<u64>, Digest),
+    ) -> Result<Option<CardId>, Refusal> {
+        let was = async || {
+            let finds = || {
+                let (at, path) = (call.clone(), asks.path.clone());
+                self.opus.sanctum.store().read(move |tx| {
+                    let rows = tx.athanor(&at.enter(tx)?);
+                    tree::find(&rows, &path)
+                })
+            };
+            Was::read(&self.opus.blobs, finds).await
+        };
+        let mut tries = 0..TRIES;
+        loop {
+            let is_last = tries.next().is_none();
+            let brings = match is_last {
+                _ if asks.is_behind => Brings::added(given, true),
+                true => Brings::over(given, &Was::CHANGING),
+                false => Brings::over(given, &was().await?),
+            };
+            let (at, says) = (call.clone(), asks.clone());
+            let cards = self.opus.sanctum.cards();
+            let asking = cards.asks(call, move |tx| {
+                let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &says.path)?;
+                says.about(&rows, seen, to, Some(&brings))
+            });
+            match asking.await {
+                // Another is there by now, which is to be read.
+                Err(why) if why == KEEPS_CHANGING && !is_last => {}
+                asked_of => return asked_of,
+            }
+        }
     }
 
     /// What the file is to have once `given` is written as `args` say, where

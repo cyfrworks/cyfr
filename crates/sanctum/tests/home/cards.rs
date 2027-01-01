@@ -8,7 +8,7 @@ use prima::confirm::Reference;
 use prima::identity::grammar::Home as Address;
 use prima::teller::CredentialKind;
 use sanctum::authority::StandingKind;
-use sanctum::cards::{MAX_PATH_BYTES, StorageAction, Withdrawal};
+use sanctum::cards::{MAX_PATH_BYTES, StorageAction, WRITE_NOT_SHOWN, Withdrawal};
 use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemCard, SystemForget};
 use sanctum::testing::{
@@ -87,21 +87,32 @@ fn credential(need: &str) -> LineKind {
 }
 
 fn storage(action: StorageAction, path: &str, declared: &str) -> LineKind {
+    let writes = || Writes::all(b"", There::Nothing, "not text");
     LineKind::Storage {
         path: path.to_owned(),
         action,
         declared: declared.to_owned(),
-        writes: None,
+        writes: (action == StorageAction::Write).then(writes),
     }
 }
 
-/// A write of `text`, where there is no file yet.
+/// A write of `text`, where there is no file yet, which says what that leaves.
 fn writing(text: &str) -> LineKind {
-    let mut kind = storage(StorageAction::Write, "data/notes/a.md", "data/notes/");
+    let mut kind = unshown();
     if let LineKind::Storage { writes, .. } = &mut kind {
         *writes = Some(Writes::all(text.as_bytes(), There::Nothing, "not text"));
     }
     kind
+}
+
+/// The same, of whoever does not say it.
+fn unshown() -> LineKind {
+    LineKind::Storage {
+        path: "data/notes/a.md".to_owned(),
+        action: StorageAction::Write,
+        declared: "data/notes/".to_owned(),
+        writes: None,
+    }
 }
 
 fn secret(need: &str, field: &str) -> LineKind {
@@ -1017,6 +1028,42 @@ async fn what_would_be_done_is_in_no_row_once_its_card_is_over() {
     assert_eq!(asked_card(another), left);
 }
 
+/// Nobody is asked about a write that they cannot read: whoever asks is told so, and
+/// nothing is kept of it. Where no card is raised nobody has to say what it leaves: it
+/// is allowed already, its card waits, or the run is over as it asks.
+#[tokio::test]
+async fn a_write_is_asked_about_only_with_what_it_leaves() {
+    let (home, me) = home_that_asks().await;
+    let asks = |number, by: &str, kind| asks(&me, number, by, kind);
+    asked_card(home.checks(asks(1, "code", drops())).await);
+    let before = home.waiting(&me).await.len();
+    let (cards, line) = (home.sanctum.cards(), asks(2, "code", unshown()));
+    let checked = home
+        .sanctum
+        .store()
+        .write(Lane::Normal, move |tx| cards.check(tx, line));
+    assert_eq!(checked.await.map(drop), Err(WRITE_NOT_SHOWN));
+    assert_eq!(home.waiting(&me).await.len(), before);
+
+    let card = asked_card(home.checks(asks(2, "code", writing("call Tomas"))).await);
+    let waits = home.checks(asks(2, "code", unshown())).await;
+    assert_eq!(asked_card(waits), card);
+    answer(home.says(&me, card, "allow_once").await);
+    assert!(is_allowed(&home.checks(asks(2, "code", unshown())).await));
+
+    let card = asked_card(home.checks(asks(3, "code", writing("call Tomas"))).await);
+    answer(home.says(&me, card, "allow_always").await);
+    for number in [3, 4] {
+        assert!(is_allowed(
+            &home.checks(asks(number, "code", unshown())).await
+        ));
+    }
+    asked_card(
+        home.checks_unwatched(asks(5, "other code", unshown()))
+            .await,
+    );
+}
+
 /// What a file is written with is read in CYFR alone. A chat is told that one is to
 /// be written and where to look, and says no and never yes.
 #[tokio::test]
@@ -1047,6 +1094,15 @@ async fn a_chat_is_told_that_a_file_is_written_and_to_look_in_cyfr() {
     let own = home.card(&me, card).await;
     assert!(own.writes.is_some() && own.verdicts.contains(&Verdict::AllowOnce));
     answer(home.says(&chat, card, "deny").await);
+
+    // One that was asked from elsewhere says that there, as every card does.
+    let (other, _) = home.connects_chat(&me, "WeChat").await;
+    home.begins_by(BegunBy::Standing(other));
+    let line = asks(&me, 2, "code", writing("call Tomas"));
+    let card = asked_card(home.checks(line).await);
+    let shown = home.card(&chat, card).await;
+    let labels: Vec<_> = shown.facts.iter().map(|it| &*it.label).collect();
+    assert_eq!((labels, shown.writes), (vec!["Asked from"], None));
 }
 
 /// An answer for good to one request is for every kind of request that the

@@ -6,7 +6,7 @@ import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Card, type Writes, firsts, howEnded, readCard } from "../src/card.ts";
+import { type Card, MOST, type Writes, firsts, howEnded, readCard } from "../src/card.ts";
 import { SystemLayer } from "../src/cards.ts";
 import { GUARD_MS, Guard } from "../src/guard.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
@@ -677,6 +677,34 @@ test("the cards the catalog lets a home show are cards here, and what it refuses
   assert.ok(shared.refused.length > 0);
   assert.ok(shared.unshown.length > 0);
   for (const { why, card } of [...shared.refused, ...shared.unshown]) assert.equal(readCard(card), undefined, why);
+});
+
+test("what a file is written with is held to the limits that every receiver of a card has", () => {
+  const { limits, bounds, shown } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/system_cards.json", import.meta.url), "utf8"));
+  assert.deepEqual(MOST, limits);
+  for (const { why, parts, each, beside, fits } of bounds) {
+    const writes = { parts: Array(parts).fill({ is: "new", text: each[0].repeat(each[1]) }), ...(beside === undefined ? {} : { beside: "a".repeat(beside) }) };
+    assert.equal(readCard({ ...shown[0].card, writes }) !== undefined, fits, why);
+  }
+});
+
+test("a card that is over leaves nothing that it said in the page", () => {
+  const text = "a word for nobody else";
+  const file = { ...line, title: "Write a file", line: "storage", writes: { parts: [written("new", lines(40)), written("gone", text)], beside: text } };
+  const over: ((layer: SystemLayer) => void)[] = [(layer) => layer.take({ ...file, revision: 2, state: "settled", verdict: "deny", verdicts: [], writes: undefined }), (layer) => layer.clear()];
+  for (const ends of over) {
+    const { layer, dialog, button } = layered();
+    layer.take(file);
+    button("Show what is written (31 more lines)").click();
+    assert.ok(dialog.textContent.includes(text) && dialog.textContent.includes("api.openai.com"));
+    ends(layer);
+    assert.equal(dialog.open, false);
+    assert.deepEqual(dialog.elements, []);
+    // Nor is it there as the next is asked.
+    layer.take({ ...line, card: "card_01a09fee-045c-770b-b745-a62792bb8798" });
+    assert.equal(dialog.open, true);
+    assert.ok(!dialog.textContent.includes(text) && !dialog.textContent.includes("line 1"));
+  }
 });
 
 test("a line that is asked each time offers no answer that would stand, and is answered as any line is", async () => {

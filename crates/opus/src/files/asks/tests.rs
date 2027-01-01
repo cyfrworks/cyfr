@@ -212,10 +212,12 @@ async fn what_a_turn_writes_is_read_on_its_card_while_that_waits() {
     assert_eq!(home.shows(again).await, Value::Null);
 
     let (_, shown) = asks(&adds(at, "pay\n", 17)).await;
-    let behind = [part("same", "# Plan\n\ncall Sam"), part("new", "pay")];
-    assert_eq!(shown, json!({ "parts": behind }));
+    let says = "Added at the end of the file.";
+    let added = json!({ "beside": says, "parts": [part("new", "pay")] });
+    assert_eq!(shown, added);
     let (_, shown) = asks(&json!({ "path": at, "content": { "base64": "AAE=" } })).await;
-    let says = "What is written is not text. It is not shown here.";
+    let says = "What is written is not text. It is not shown here. \
+                It replaces a text of 17 characters, which is not shown either.";
     assert_eq!(shown, json!({ "beside": says, "parts": [] }));
 
     // A move and a delete bring nothing.
@@ -244,6 +246,30 @@ async fn a_file_saved_while_it_is_compared_is_compared_as_it_was_saved() {
     assert_eq!(home.shows(card).await, json!({ "parts": changes }));
 }
 
+/// A write that is allowed is made over a file that somebody saves meanwhile: nothing
+/// is read or compared for a card that nobody is shown.
+#[tokio::test]
+async fn an_allowed_write_is_made_whatever_is_saved_meanwhile() {
+    let (home, turn) = turn().await;
+    let at = "data/notes/a.md";
+    home.puts(home.sender, at, b"theirs\n").await;
+    let over = writes(at, "its own\n");
+    let card = home.is_asked(&turn, "file.write", over.clone()).await;
+    home.says(card, Verdict::AllowAlways).await.unwrap();
+    let before = home.rooms.asked();
+    let waits = home.rooms.holds_next();
+    let meanwhile = async {
+        waits.came.await.unwrap();
+        home.puts(home.sender, at, b"theirs, longer\n").await;
+        waits.go.send(()).unwrap();
+    };
+    let (wrote, ()) = tokio::join!(home.does(&turn, "file.write", over), meanwhile);
+    assert_eq!(wrote.unwrap()["written"]["size"], 8);
+    // It was made at the first go: room was looked for once for each of the two.
+    assert_eq!(home.rooms.asked(), before + 2);
+    assert_eq!(home.text(at).await.as_deref(), Some("its own\n"));
+}
+
 /// As much as a card has room for, of a file as long as one may be, and the rest is
 /// counted.
 #[tokio::test]
@@ -255,7 +281,7 @@ async fn a_long_file_is_asked_about_with_what_is_not_shown_of_it() {
     let shown = home.shows(card).await;
     let chars = shown["parts"][0]["text"].as_str().unwrap().chars().count();
     assert_eq!(chars, 32_434);
-    let says = "67,566 more characters are not shown here.";
+    let says = "67,566 more characters are not shown here. There is no line break at its end.";
     assert_eq!(shown["beside"], says);
 }
 

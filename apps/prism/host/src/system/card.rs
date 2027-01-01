@@ -106,9 +106,11 @@ const LINES: [&str; 8] = [
 const BECOMES: [&str; 4] = ["new", "gone", "same", "left_out"];
 
 const MAX_FACTS: usize = 32;
-const MAX_PARTS: usize = 600;
-/// The most bytes of what a file is written with, in all its parts together.
+/// The most of what a file is written with (`limits` of `system_cards.json`): bytes of
+/// all of it as it is sent, its parts, and characters of what is said beside them.
 const MAX_WRITTEN: usize = 65_536;
+const MAX_PARTS: usize = 600;
+const MAX_BESIDE: usize = 600;
 const MAX_VERDICTS: usize = 6;
 
 fn verdict(value: &Value) -> Option<Verdict> {
@@ -130,23 +132,23 @@ fn is_fact(value: &Value) -> Option<()> {
     fields.get("untrusted")?.as_bool().map(|_| ())
 }
 
-/// What a file is written with, as the home shows it: parts of the text, in all no
-/// longer than a card may be, and what is said of it beside them.
+/// What a file is written with, as the home shows it: parts of the text, and what is
+/// said of it beside them, in all no longer than a card may be.
 fn is_writes(value: &Value) -> Option<()> {
     let fields = Fields::of(value, "writes").ok()?;
     let fields = fields.only("writes", &["parts"], &["beside"]).ok()?;
     let parts = fields.get("parts")?.as_list()?;
-    let mut bytes = 0;
     for part in parts {
         let part = Fields::of(part, "part").ok()?;
         let part = part.only("part", &["is", "text"], &[]).ok()?;
         BECOMES
             .contains(&part.get("is")?.as_text()?)
             .then_some(())?;
-        bytes += part.get("text")?.as_text()?.len();
+        part.get("text")?.as_text()?;
     }
-    fields.may("beside", |it| text(it, 600)).ok()?;
-    (parts.len() <= MAX_PARTS && bytes <= MAX_WRITTEN).then_some(())
+    fields.may("beside", |it| text(it, MAX_BESIDE)).ok()?;
+    let is_within = parts.len() <= MAX_PARTS && Raw::of(value).as_str().len() <= MAX_WRITTEN;
+    is_within.then_some(())
 }
 
 impl Card {
@@ -259,7 +261,7 @@ mod tests {
     #[test]
     fn system_cards() {
         let vectors = own_vectors("system_cards");
-        vectors.assert_sections(&["shown", "refused", "unshown"], &[]);
+        vectors.assert_sections(&["shown", "refused", "unshown"], &["limits", "bounds"]);
         for case in vectors.cases("shown") {
             let card = read(&case["card"]).unwrap_or_else(|why| panic!("{}: {why:?}", case["why"]));
             // What the document is given is the record, unchanged.
@@ -275,6 +277,29 @@ mod tests {
         }
     }
 
+    /// What a file is written with is held to the limits that every receiver has.
+    #[test]
+    fn a_file_is_held_to_the_limits_of_its_card() {
+        let vectors = own_vectors("system_cards");
+        let limits = serde_json::json!({
+            "bytes": MAX_WRITTEN, "parts": MAX_PARTS, "beside": MAX_BESIDE,
+        });
+        assert_eq!(*vectors.section("limits"), limits);
+        for case in vectors.cases("bounds") {
+            let times = |it: &Json| usize::try_from(it.as_u64().unwrap()).unwrap();
+            let text = case["each"][0].as_str().unwrap();
+            let text = text.repeat(times(&case["each"][1]));
+            let part = serde_json::json!({"is": "new", "text": text});
+            let mut card = vectors.cases("shown")[0]["card"].clone();
+            card["writes"] = serde_json::json!({"parts": vec![part; times(&case["parts"])]});
+            if case.get("beside").is_some() {
+                card["writes"]["beside"] = "a".repeat(times(&case["beside"])).into();
+            }
+            let takes = read(&card).is_ok();
+            assert_eq!(Json::from(takes), case["fits"], "{}", case["why"]);
+        }
+    }
+
     #[test]
     fn a_card_is_held_to_its_bounds() {
         let shown = &own_vectors("system_cards").cases("shown")[0]["card"];
@@ -285,11 +310,6 @@ mod tests {
         };
         assert_eq!(changed("title", "a".repeat(300).into()), None);
         assert_eq!(changed("payload", "a".repeat(6_144).into()), None);
-        let part = |text: String| serde_json::json!({"is": "new", "text": text});
-        let of = |parts: Vec<Json>| serde_json::json!({"parts": parts, "beside": "a".repeat(600)});
-        let most = [part("é".repeat(32_000)), part("a".repeat(1_536))];
-        assert_eq!(changed("writes", of(most.to_vec())), None);
-        assert_eq!(changed("writes", of(vec![part(String::new()); 600])), None);
         for (name, value) in [
             ("title", Json::from("a".repeat(301))),
             ("sentence", "a".repeat(401).into()),
@@ -305,13 +325,6 @@ mod tests {
             ),
             ("device", serde_json::json!({"key": "a"})),
             ("device", serde_json::json!({"key": "a", "name": "a"})),
-            ("writes", of([&most[..], &[part("a".into())]].concat())),
-            ("writes", of(vec![part(String::new()); 601])),
-            (
-                "writes",
-                serde_json::json!({"parts": [], "beside": "a".repeat(601)}),
-            ),
-            ("writes", serde_json::json!({"parts": [], "beside": ""})),
             ("writes", "a".into()),
             ("line", "door".into()),
             ("deadline", (-1).into()),

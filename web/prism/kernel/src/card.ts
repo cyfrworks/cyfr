@@ -111,8 +111,16 @@ const MOST_ON_A_KEY = 20;
 /** What is said of a card that is asked in the place of one that was signed. */
 const CHANGED = "Nothing was done: this request changed since you signed, or timed out. Here is how it stands now.";
 
+/** The most of what a file is written with that a card brings: all of it in bytes, as it is sent, its parts, and the characters of what is said beside them (`limits` of `system_cards.json`). */
+export const MOST = { bytes: 65_536, parts: 600, beside: 600 } as const;
 const isWrites = (value: unknown): boolean =>
-  isObject(value) && (value.beside === undefined || typeof value.beside === "string") && Array.isArray(value.parts) && value.parts.every((part) => isObject(part) && becomes.includes(part.is as never) && typeof part.text === "string");
+  isObject(value) &&
+  Object.keys(value).every((name) => name === "parts" || name === "beside") &&
+  (value.beside === undefined || (said(value.beside) && [...(value.beside as string)].length <= MOST.beside)) &&
+  Array.isArray(value.parts) &&
+  value.parts.length <= MOST.parts &&
+  value.parts.every((part) => isObject(part) && Object.keys(part).length === 2 && becomes.includes(part.is as never) && typeof part.text === "string") &&
+  new TextEncoder().encode(JSON.stringify(value)).length <= MOST.bytes;
 
 /** How much of a file stands on its card until its person asks for all of it. */
 const FIRST = { lines: 10, letters: 800 };
@@ -297,10 +305,14 @@ export class CardDialog {
     return made;
   }
 
-  /** Nothing is asked any more. */
+  /** Nothing is asked any more, and nothing that the card said stays in the page. */
   shut(): void {
     this.#card = undefined;
+    this.#made = [];
+    this.#status = el("p");
+    this.#time.textContent = "";
     if (this.dialog.open) this.dialog.close();
+    this.dialog.replaceChildren();
   }
 
   /** Puts an open card over what the kernel itself opened since, the one thing that ever stands over a card. Uncovered, its approving answers wait anew. */

@@ -1133,7 +1133,8 @@ fn the_cards_a_surface_shows_are_the_catalogs() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(sections, ["comment", "refused", "shown", "unshown"].into());
+    let told = ["bounds", "comment", "limits", "refused", "shown", "unshown"];
+    assert_eq!(sections, told.into());
     let mut kinds = BTreeSet::new();
     for case in vector["shown"].as_array().unwrap() {
         let why = &case["why"];
@@ -1176,5 +1177,34 @@ fn the_cards_a_surface_shows_are_the_catalogs() {
             .unwrap_or_else(|unread| panic!("{why}: {unread}"));
         prima::op::Bounded::check(&card).unwrap_or_else(|out| panic!("{why}: {out:?}"));
         assert!(!card.writes.as_ref().is_some_and(read_as_written), "{why}");
+    }
+}
+
+/// The same file: no more of a file than its `limits` is on a card, by the home that
+/// makes one, by the contract, and by whoever receives it, each of which reads `bounds`.
+#[test]
+fn a_file_s_card_has_the_limits_that_its_receivers_hold_it_to() {
+    use sanctum::ops::system::Card as Item;
+    use sanctum::writes::{MAX_BESIDE, MAX_BYTES, MAX_PARTS};
+    use serde_json::json;
+    let vector = include_str!("../../../../contracts/vectors/system_cards.json");
+    let vector: Value = serde_json::from_str(vector).unwrap();
+    let limits = json!({ "bytes": MAX_BYTES, "parts": MAX_PARTS, "beside": MAX_BESIDE });
+    assert_eq!(vector["limits"], limits);
+    for case in vector["bounds"].as_array().unwrap() {
+        let times = |it: &Value| usize::try_from(it.as_u64().unwrap()).unwrap();
+        let text = case["each"][0].as_str().unwrap();
+        let part = json!({ "is": "new", "text": text.repeat(times(&case["each"][1])) });
+        let (parts, beside) = (times(&case["parts"]), case.get("beside").map(times));
+        let mut writes = json!({ "parts": vec![part; parts] });
+        if let Some(chars) = beside {
+            writes["beside"] = "a".repeat(chars).into();
+        }
+        let is_said = parts <= MAX_PARTS && beside.is_none_or(|it| (1..=MAX_BESIDE).contains(&it));
+        let mut card = vector["shown"][0]["card"].clone();
+        card["writes"] = writes;
+        let card: Item = serde_json::from_str(&card.to_string()).unwrap();
+        let fits = is_said && prima::op::Bounded::check(&card).is_ok();
+        assert_eq!(Value::from(fits), case["fits"], "{}", case["why"]);
     }
 }

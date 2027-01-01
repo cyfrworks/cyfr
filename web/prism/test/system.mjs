@@ -492,7 +492,8 @@ async function run(keep, pictures) {
     const dialog = document.querySelector("dialog[open]");
     dialog.scrollTop = dialog.scrollHeight;
   });
-  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  await page.waitFor(PAGE, "the card read", () => !document.querySelector("dialog[open]").hasAttribute("data-unread"));
+  await sleep(450);
   await press("Allow once");
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "file" }]);
   await says({ t: "close", token: "file", why: "answered" });

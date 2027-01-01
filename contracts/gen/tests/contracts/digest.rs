@@ -111,7 +111,7 @@ fn what_only_tells_a_reader_something_keeps_the_digest() {
 #[test]
 fn what_is_of_the_wire_changes_the_digest() {
     let vectors = vectors();
-    assert_eq!(vectors.changes.len(), 26);
+    assert_eq!(vectors.changes.len(), 27);
     let mut digests = BTreeSet::from([vectors.digest.clone()]);
     for Changes { why, edits, digest } in &vectors.changes {
         assert_eq!(

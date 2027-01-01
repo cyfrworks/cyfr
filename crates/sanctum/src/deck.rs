@@ -36,8 +36,8 @@ use crate::called::{self, quoted};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
     Definition, Disclosure, Fact, FactKind, Lent, Line, LineKind, MAX_PATH_BYTES, Program,
-    ProgramKey, StorageAction, ToolServer, ToolVersion, Withdrawal, is_of, pieces, preview,
-    spelled, spelled_but, unshowable,
+    ProgramKey, StorageAction, ToolServer, ToolVersion, WRITE_NOT_SHOWN, Withdrawal, is_of, pieces,
+    preview, spelled, spelled_but, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -611,6 +611,18 @@ fn circumstances(
     })
 }
 
+/// Whether a line is of a write, and does not say what that would leave.
+const fn is_unshown(line: &LineKind) -> bool {
+    matches!(
+        line,
+        LineKind::Storage {
+            action: StorageAction::Write,
+            writes: None,
+            ..
+        }
+    )
+}
+
 /// Whether whatever asked `row` goes on no more, however it is answered. A run
 /// ends as its card is left for its person (`leave`). A turn waits, and goes
 /// on by the answer.
@@ -1096,7 +1108,7 @@ pub(crate) fn item(
         // Each keeps its words and its facts in the same shape.
         CardKind::Line | CardKind::Ask | CardKind::News => {
             let mut shown = shown_of(row)?;
-            if surface.chat.is_some() && shown.is_read_here {
+            if surface.chat.is_some() && surface.is_told(row) && shown.is_read_here {
                 shown.facts = vec![elsewhere()];
                 shown.writes = None;
             }
@@ -3330,6 +3342,9 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
     }
     if !is_watched && let Some(card) = waits_already(&rows, &row)? {
         return Ok(Checked::Asked(card));
+    }
+    if !asker_is_over(&row) && is_unshown(&line.kind) {
+        return Err(Stop::Failed(WRITE_NOT_SHOWN));
     }
     raise(&rows, &mut row)?;
     Ok(Checked::Asked(row.id))

@@ -51,6 +51,14 @@ const UNSIGNED: Refusal = Refusal::new(
     Reason::new("signature_missing"),
     "This is confirmed with a signature, and none came.",
 );
+/// Nobody is asked about a write that they cannot read. Whoever asks is told so as a
+/// card is to be raised, and asks again with what it would leave
+/// (`LineKind::Storage`). A write that is allowed already is made ready for no card.
+pub const WRITE_NOT_SHOWN: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("write_not_shown"),
+    "What would be written is not on the card.",
+);
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
@@ -87,8 +95,9 @@ pub enum LineKind {
         /// The path of the manifest's that covers it, which is what a
         /// standing answer is for.
         declared: String,
-        /// What a write would leave there, for its person to read. It is no part
-        /// of what is asked: the digest of the line is of the bytes themselves.
+        /// What a write would leave there, for its person to read. No card of one
+        /// is raised without it (`WRITE_NOT_SHOWN`). It is no part of what is asked: the
+        /// digest of the line is of the bytes themselves.
         writes: Option<Writes>,
     },
     /// A file or a folder of a person's that a turn is about to have
