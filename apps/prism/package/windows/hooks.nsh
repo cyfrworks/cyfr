@@ -8,6 +8,24 @@
 ; removed has WebView2 end a moment after it, and hold the folder until then.
 Var Tries
 
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    DeleteRegKey HKCU "${MANUPRODUCTKEY}"
+    DeleteRegKey /ifempty HKCU "${MANUKEY}"
+    ${For} $Tries 1 40
+      ${If} $DeleteAppDataCheckboxState = 1
+        RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
+      ${Else}
+        RMDir /r "$LOCALAPPDATA\${BUNDLEID}\contexts"
+      ${EndIf}
+      ${IfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\contexts\*.*"
+        ${Break}
+      ${EndIf}
+      Sleep 250
+    ${Next}
+  ${EndIf}
+!macroend
+
 ; The app starts cyfr-dial, which has its own file open for as long as it runs,
 ; and a file that is open is neither replaced nor removed. So first the app ends,
 ; which would start another, and then each that is left, until the file goes.
@@ -36,22 +54,4 @@ Var Tries
 
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro DialEnds
-!macroend
-
-!macro NSIS_HOOK_POSTUNINSTALL
-  ${If} $UpdateMode <> 1
-    DeleteRegKey HKCU "${MANUPRODUCTKEY}"
-    DeleteRegKey /ifempty HKCU "${MANUKEY}"
-    ${For} $Tries 1 40
-      ${If} $DeleteAppDataCheckboxState = 1
-        RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
-      ${Else}
-        RMDir /r "$LOCALAPPDATA\${BUNDLEID}\contexts"
-      ${EndIf}
-      ${IfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\contexts\*.*"
-        ${Break}
-      ${EndIf}
-      Sleep 250
-    ${Next}
-  ${EndIf}
 !macroend

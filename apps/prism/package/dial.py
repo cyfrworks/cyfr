@@ -72,6 +72,7 @@ def main(argv):
         return 64
     folder = Path(argv[0]).resolve()
     folder.mkdir(parents=True, exist_ok=True)
+    go("mod", "download")
     tags = Path(go("list", "-m", "-f", "{{.Dir}}", "github.com/tailscale/tailcat").strip(), "build-tags.txt").read_text().strip()
     for target in argv[1:] or TARGETS:
         system, processor = TARGETS[target]
