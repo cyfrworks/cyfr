@@ -21,7 +21,12 @@ func TestParseRelay(t *testing.T) {
 		"relay.example.com:443":  "relay.example.com",
 		"relay.example.com:8443": "relay.example.com:8443",
 		"derp.lan":               "derp.lan",
-		"":                       "", "relay": "", "localhost": "", "relay.localhost": "", "Relay.example.com": "",
+		"derp.lan@10.0.0.5":      "derp.lan@10.0.0.5",
+		"derp.lan:443@fd00::5":   "derp.lan@fd00::5",
+		"derp.lan:8443@10.0.0.5": "derp.lan:8443@10.0.0.5",
+		"derp.lan@":              "", "derp.lan@127.0.0.1": "", "derp.lan@169.254.169.254": "", "derp.lan@fe80::1": "", "derp.lan@fe80::1%eth0": "", "derp.lan@::ffff:10.0.0.5": "",
+		"derp.lan@10.0.0.5:443": "", "derp.lan@other.lan": "", "10.0.0.5@10.0.0.5": "", "@10.0.0.5": "", "derp.lan@0.0.0.0": "", "derp.lan@224.0.0.1": "", "derp.lan@10.0.0.5@10.0.0.6": "",
+		"": "", "relay": "", "localhost": "", "relay.localhost": "", "Relay.example.com": "",
 		"192.0.2.7": "", "192.0.2.7:443": "", "[2001:db8::7]:443": "", "https://relay.example.com": "", "relay.example.com/derp": "",
 		"relay.example.com:": "", "relay.example.com:0": "", "relay.example.com:0443": "", "relay.example.com:65536": "", "-a.example.com": "",
 		strings.Repeat("a.", 126) + "ab": "",
@@ -47,6 +52,15 @@ func TestTheServiceTakesARelayOfItsOperators(t *testing.T) {
 	node := c.Own.Nodes[0]
 	if len(c.Own.Nodes) != 1 || node.HostName != "relay.example.com" || node.DERPPort != 8443 || node.CertName != "" || node.InsecureForTests || node.RegionID != c.Own.RegionID {
 		t.Errorf("the region is %+v with %+v", c.Own, node)
+	}
+	for at, want := range map[string][2]string{"10.0.0.5": {"10.0.0.5", "none"}, "fd00::5": {"none", "fd00::5"}} {
+		c, err := ConfigFromEnv(env(good, map[string]string{RelayVar: "derp.lan@" + at}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if node := c.Own.Nodes[0]; node.HostName != "derp.lan" || [2]string{node.IPv4, node.IPv6} != want {
+			t.Errorf("at %s the region has %+v", at, node)
+		}
 	}
 	if _, err := ConfigFromEnv(env(good, map[string]string{RelayVar: "localhost"})); err == nil || !strings.HasPrefix(err.Error(), RelayVar+" is not ") {
 		t.Errorf("localhost answered %v", err)

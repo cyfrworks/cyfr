@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 	"tailscale.com/types/nettype"
+	"tailscale.com/util/eventbus"
 
 	"github.com/cyfr/codex/internal/link"
 )
@@ -147,7 +149,11 @@ func onLoopback(l link.Link, k key.NodePrivate) (*Dialer, error) {
 		return nil, err
 	}
 	node := ci.Region[0].Nodes[0]
-	return open(l, k, []relay{{node.HostName, net.JoinHostPort(node.IPv4, fmt.Sprint(node.DERPPort))}}, logger.Discard)
+	return open(l, k, []relay{relayAt(node.HostName, netip.MustParseAddrPort(net.JoinHostPort(node.IPv4, fmt.Sprint(node.DERPPort))))}, logger.Discard)
+}
+
+func relayAt(name string, is netip.AddrPort) relay {
+	return relay{name: name, port: is.Port(), at: []netip.Addr{is.Addr()}}
 }
 
 func dialer(t *testing.T, s *server) *Dialer {
@@ -287,12 +293,27 @@ func TestAChangeOfTheNetworkBeginsAnew(t *testing.T) {
 	if back := says(t, opens(t, d), "two"); back != "two" {
 		t.Fatalf("heard %q", back)
 	}
-	made, err := netmonNew(d.events, logger.Discard)
-	if err != nil {
-		t.Fatal(err)
+}
+
+// tailcat asks the Dialer's netmonNew for what watches the network, and is given
+// what watches nothing. A tailcat that calls its own something else takes no
+// heed of ours, which nothing says as it is built.
+func TestNoClientWatchesTheNetwork(t *testing.T) {
+	s := newServer(t)
+	ours := netmonNew
+	defer func() { netmonNew = ours }()
+	var made []*netmon.Monitor
+	netmonNew = func(events *eventbus.Bus, logf logger.Logf) (*netmon.Monitor, error) {
+		it, err := ours(events, logf)
+		made = append(made, it)
+		return it, err
 	}
-	if static := netmon.NewStatic(); fmt.Sprintf("%T", made) != fmt.Sprintf("%T", static) || watches(made) {
-		t.Error("tailcat's clients watch the network themselves")
+	says(t, opens(t, dialer(t, s)), "one")
+	if len(made) != 1 {
+		t.Fatalf("the client asked %d times", len(made))
+	}
+	if watches(made[0]) {
+		t.Error("the client watches the network itself")
 	}
 }
 
@@ -365,17 +386,20 @@ func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
 	defer stranger.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	asked := time.Now()
 	if _, err := stranger.Dial(ctx); !errors.Is(err, ErrUnanswered) {
 		t.Errorf("one who is not let in heard %v", err)
 	}
-
+	if took := time.Since(asked); took > heardWithin*3/2 {
+		t.Errorf("one who is not let in heard of it after %v", took)
+	}
 	closed, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := closed.Addr().String()
+	nobody := netip.MustParseAddrPort(closed.Addr().String())
 	closed.Close()
-	alone, err := open(s.link, key.NewNode(), []relay{{"127.0.0.1", at}}, logger.Discard)
+	alone, err := open(s.link, key.NewNode(), []relay{relayAt("127.0.0.1", nobody)}, logger.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -645,6 +669,115 @@ func linkBy(change func(*tailcfg.DERPNode)) string {
 		PresharedKey: tailcat.NewPresharedKey(), Region: []*tailcfg.DERPRegion{{RegionID: 1, Nodes: []*tailcfg.DERPNode{node}}},
 	}
 	return link.Link{Port: port, Tailcat: ci.Addr()}.String()
+}
+
+// Once nobody asks any more nothing goes on: no relay is called that turned the
+// last try away.
+func TestNothingGoesOnUnasked(t *testing.T) {
+	t.Parallel()
+	turnsAway, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer turnsAway.Close()
+	var calls atomic.Int64
+	go func() {
+		for {
+			conn, err := turnsAway.Accept()
+			if err != nil {
+				return
+			}
+			calls.Add(1)
+			conn.Close()
+		}
+	}()
+	called := netip.MustParseAddrPort(turnsAway.Addr().String())
+	l, err := link.ParseLink(linkBy(func(n *tailcfg.DERPNode) { n.IPv4, n.IPv6, n.DERPPort = "127.0.0.1", "none", int(called.Port()) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := open(l, key.NewNode(), []relay{relayAt("relay.example", called)}, logger.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnanswered) {
+		t.Fatalf("it heard %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	before := calls.Load()
+	time.Sleep(3 * time.Second)
+	if after := calls.Load(); before == 0 || after != before {
+		t.Errorf("the relay was called %d times, and %d more once nobody asked", before, after-before)
+	}
+}
+
+// A name leads to where it is now, and never to this computer nor into the
+// person's own network, whoever gave it that address: nothing is opened there.
+func TestANameLeadsToNoOwnAddress(t *testing.T) {
+	t.Parallel()
+	here, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer here.Close()
+	came := make(chan struct{}, 64)
+	go func() {
+		for {
+			conn, err := here.Accept()
+			if err != nil {
+				return
+			}
+			came <- struct{}{}
+			conn.Close()
+		}
+	}()
+	l, err := link.ParseLink(linkBy(func(n *tailcfg.DERPNode) {
+		n.IPv4, n.IPv6, n.DERPPort = "", "", here.Addr().(*net.TCPAddr).Port
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, is := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "10.1.2.3", "192.168.1.1", "fd00::1", "169.254.169.254", "0.0.0.0"} {
+		d, err := Open(l, key.NewNode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.lookup = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+			if host != "relay.example" {
+				t.Errorf("it asked where %s is", host)
+			}
+			return []netip.Addr{netip.MustParseAddr(is)}, nil
+		}
+		if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnreached) {
+			t.Errorf("at %s: %v", is, err)
+		}
+		d.Close()
+	}
+	d, err := Open(l, key.NewNode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	d.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("192.0.2.8")}, nil
+	}
+	c := d.current()
+	if err := d.ready(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	ci, err := tailcat.ParseAddr(c.Server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node := ci.Region[0].Nodes[0]; node.HostName != "relay.example" || node.IPv4 != "192.0.2.7" || node.IPv6 != "none" {
+		t.Errorf("the client is led to %+v", node)
+	}
+	select {
+	case <-came:
+		t.Error("something was opened on this computer")
+	case <-time.After(time.Second):
+	}
 }
 
 // A link turns no check of a certificate off, and leads the app to a relay

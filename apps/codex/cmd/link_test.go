@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -658,8 +659,12 @@ func TestARotateIsOfTheLinkAlone(t *testing.T) {
 // a CYFR whose link is on held before it and started after it, and it ends on
 // the new link. What is already so, and what is no relay, change nothing.
 func TestAccessLinkRelay(t *testing.T) {
-	saved := relayFault
-	t.Cleanup(func() { relayFault = saved })
+	savedLookup, saved := lookupRelay, relayFault
+	t.Cleanup(func() { lookupRelay, relayFault = savedLookup, saved })
+	at := "192.0.2.7"
+	lookupRelay = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr(at)}, nil
+	}
 	var fault error
 	var asked []string
 	relayFault = func(_ context.Context, relay link.OwnRelay) error {
@@ -709,10 +714,16 @@ func TestAccessLinkRelay(t *testing.T) {
 	if _, err := to("relay.example.com", true); err == nil || !strings.Contains(err.Error(), "goes through relay.example.com already") {
 		t.Errorf("the same again answered %v", err)
 	}
+	// One whose name leads into one's own network alone is given with its address.
+	at = "10.0.0.6"
+	out, err = to("derp.lan:8443", true)
+	if err != nil || !strings.Contains(read(t, ".env"), "\nCYFR_LINK_RELAY=derp.lan:8443@10.0.0.5\n") || !strings.Contains(out, "That relay is at 10.0.0.5, in your own network, and the link says so: the CYFR app reaches it there and nowhere else.") || !strings.Contains(out, "goes through derp.lan:8443: give") {
+		t.Errorf("one in one's own network answered %v, with .env\n%s\n%s", err, read(t, ".env"), out)
+	}
 	if out, err := to(relayOfTailscale, true); err != nil || read(t, ".env") != before || !strings.Contains(out, "one of Tailscale's relays, which see who connects") {
 		t.Errorf("back to Tailscale's answered %v, .env as it was: %v\n%s", err, read(t, ".env") == before, out)
 	}
-	if len(asked) != 3 {
+	if len(asked) != 4 {
 		t.Errorf("asked %q", asked)
 	}
 }
@@ -723,6 +734,11 @@ func TestARelayForALinkThatIsOffRestartsNothing(t *testing.T) {
 	saved := relayFault
 	t.Cleanup(func() { relayFault = saved })
 	relayFault = func(context.Context, link.OwnRelay) error { return nil }
+	savedLookup := lookupRelay
+	t.Cleanup(func() { lookupRelay = savedLookup })
+	lookupRelay = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("192.0.2.7")}, nil
+	}
 	s := linkScenario(t, "")
 	turnLinkOff(s)
 	var out bytes.Buffer
@@ -731,6 +747,28 @@ func TestARelayForALinkThatIsOffRestartsNothing(t *testing.T) {
 	}
 	if env := read(t, ".env"); !strings.Contains(env, "\nCYFR_LINK_RELAY=relay.example.com\n") {
 		t.Errorf(".env is\n%s", env)
+	}
+}
+
+// The address the link is to give is none where the name has a public one, else
+// the first in one's own network. A name that leads to this computer alone, or
+// to what only its cable leads to, is none of a relay's.
+func TestRelayAt(t *testing.T) {
+	saved := lookupRelay
+	t.Cleanup(func() { lookupRelay = saved })
+	for of, want := range map[string]string{
+		"192.0.2.7": "invalid IP", "10.0.0.5 2001:db8::7": "invalid IP", "::ffff:10.0.0.5 10.0.0.6": "10.0.0.5", "127.0.0.1 fd00::5": "fd00::5",
+		"127.0.0.1": "refused", "169.254.169.254 fe80::1": "refused",
+	} {
+		lookupRelay = func(context.Context, string) (all []netip.Addr, err error) {
+			for _, at := range strings.Fields(of) {
+				all = append(all, netip.MustParseAddr(at))
+			}
+			return all, nil
+		}
+		if at, err := relayAt(t.Context(), "relay"); (err != nil) != (want == "refused") || err == nil && at.String() != want {
+			t.Errorf("%s: %v, %v; want %s", of, at, err, want)
+		}
 	}
 }
 

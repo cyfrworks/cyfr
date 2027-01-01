@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -291,17 +293,26 @@ func runLinkRelay(ctx context.Context, to string, yes bool, again string, out io
 	if !ok {
 		return fmt.Errorf("%s is not %s. Nothing was changed.", to, link.RelayRule)
 	}
+	if !relay.At.IsValid() {
+		if relay.At, err = relayAt(ctx, relay.Host); err != nil {
+			return fmt.Errorf("%s was not found from this computer (%v). Nothing was changed.", relay.Host, err)
+		}
+	}
 	if had == relay.String() {
-		return fmt.Errorf("CYFR's private link goes through %s already. Nothing was changed.", relay)
+		return fmt.Errorf("CYFR's private link goes through %s already. Nothing was changed.", relay.Name())
 	}
 	if fault := relayFault(ctx, relay); fault != nil {
-		return fmt.Errorf("%s does not answer as a relay from this computer (%v). Nothing was changed. It has to run Tailscale's derper, with a certificate that computers trust.", relay, fault)
+		return fmt.Errorf("%s does not answer as a relay from this computer (%v). Nothing was changed. It has to run Tailscale's derper, with a certificate that computers trust.", relay.Name(), fault)
 	}
 	edit.set = map[string]string{link.RelayVar: relay.String()}
 	edit.shown = func(string) string {
-		return relayShown(relay.String() + " alone, and asks tailcat.dev and Tailscale for nothing")
+		through := relay.Name() + " alone, and asks tailcat.dev and Tailscale for nothing"
+		if relay.At.IsPrivate() {
+			through += ". That relay is at " + relay.At.String() + ", in your own network, and the link says so: the CYFR app reaches it there and nowhere else"
+		}
+		return relayShown(through)
 	}
-	edit.done = "Done. CYFR's private link goes through " + relay.String()
+	edit.done = "Done. CYFR's private link goes through " + relay.Name()
 	return editLink(ctx, edit, yes, again, out)
 }
 
@@ -310,17 +321,58 @@ func relayShown(through string) string {
 	return "CYFR's private link will go through " + through + ".\nThe link names its relay, so it is a new one: " + linkTakers + " must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens."
 }
 
+// relayAt is the address the link is to give beside the name host of a relay:
+// its first, where the name leads into the operator's own network alone, and
+// none where it has a public one, at which the CYFR app finds it by the name.
+func relayAt(ctx context.Context, host string) (netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	all, err := lookupRelay(ctx, host)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	var own netip.Addr
+	for _, at := range all {
+		switch at = at.Unmap(); {
+		case !at.IsGlobalUnicast():
+		case !at.IsPrivate():
+			return netip.Addr{}, nil
+		case !own.IsValid():
+			own = at
+		}
+	}
+	if !own.IsValid() {
+		return own, errors.New("its name leads to no other computer")
+	}
+	return own, nil
+}
+
+// lookupRelay finds the addresses of a name as this machine does; tests stand
+// in for it.
+var lookupRelay = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
 // relayFault is why relay, asked from this machine as a program asks one
 // whether it is there, does not answer as a relay; nil where it does. Tests
 // stand in for it.
 var relayFault = func(ctx context.Context, relay link.OwnRelay) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	asked, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+relay.String()+"/derp/probe", nil)
+	asked, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+relay.Name()+"/derp/probe", nil)
 	if err != nil {
 		return err
 	}
-	answer, err := http.DefaultClient.Do(asked)
+	client := http.DefaultClient
+	if relay.At.IsValid() {
+		// In one's own network, past any proxy.
+		by := &http.Transport{}
+		by.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, network, netip.AddrPortFrom(relay.At, uint16(relay.Port)).String())
+		}
+		client = &http.Client{Transport: by}
+	}
+	answer, err := client.Do(asked)
 	if err != nil {
 		var of *url.Error
 		if errors.As(err, &of) {

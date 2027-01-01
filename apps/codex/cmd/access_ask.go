@@ -61,7 +61,7 @@ func ways() string {
 	if !ok {
 		return waysAsked
 	}
-	return strings.Replace(waysAsked, throughTailscale, "It goes through your own relay, "+relay.String()+".", 1)
+	return strings.Replace(waysAsked, throughTailscale, "It goes through your own relay, "+relay.Name()+".", 1)
 }
 
 // throughTailscale is what waysAsked says of Tailscale's relays.
