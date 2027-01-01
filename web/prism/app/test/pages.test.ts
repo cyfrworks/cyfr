@@ -5575,18 +5575,14 @@ test("whoever came to the end, or left it, in the very moment that something is 
   assert.deepEqual([at(), below.hidden], [100, false]);
 });
 
-test("a line whose signature comes late is laid out once more, and no other", async () => {
-  const { ground: on, kernel } = await ground();
-  const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
-  const made = await shown(view);
-  kernel.says(THREAD, { message: { id: "m1", body: "Hello", at: 1, author: { person: ME } } }, 1);
-  kernel.says(THREAD, { message: { id: "m2", body: "Hi", at: 2, author: { aqua: ME } } }, 2);
-  const lines = (made.classed("said")[0] as Page).children as Page[];
-  assert.equal(lines[1]?.getAttribute("data-by"), "");
-  for (const line of lines) line.classList.add("laid");
-  // Whose the thread is comes only now, and with it who said that.
-  view.stands({ listed: { id: THREAD, kind: "workspace", title: "Finds", archived: false, at: 1 } as never });
-  assert.deepEqual(lines.map((line) => [line.getAttribute("data-by"), line.classList.contains("laid")]), [["You", true], ["Your Aqua", false]]);
+test("whoever goes to what has just grown, lower than the end was, stays there", async () => {
+  const { said, scrolls, grows, at } = await laidOut();
+  // A question is read and has its height, and its reader goes to it before the thread has heard of that.
+  grows(400, false);
+  scrolls(at() + 150);
+  const there = at();
+  (said.children.at(-1) as Page).dispatch("resized");
+  assert.equal(at(), there);
 });
 
 test("a thread that is read at its end stays there as something in it gets its height later", async () => {
@@ -8089,7 +8085,7 @@ async function buildsIn(made: Page): Promise<void> {
   assert.deepEqual([offeredIn(row, "Reagent"), offeredIn(row, "Version")], [["Choose one", "r:local.http", "r:local.mine"], ["Choose one", "2.1.0", "2.0.4, in use"]]);
   await says(row, "Version", "2.0.4, in use");
 }
-const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.5/skills/builder/${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.6/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
 const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
 const areaOf = (on: Page) => on.classed("source")[0] as Page;

@@ -160,7 +160,7 @@ impl Home {
         let own = match ingress {
             Ingress::Tunnel if is_control => Some(CONTROL_HOST.to_owned()),
             Ingress::Tunnel => {
-                let home_key = self.sanctum.whose().home_key().await.ok()?;
+                let home_key = self.sanctum.home_proof().home_key().await.ok()?;
                 Some(private_host(&home_key))
             }
             Ingress::Loopback | Ingress::Proxy | Ingress::HomeSocket => None,

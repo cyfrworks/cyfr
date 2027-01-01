@@ -185,6 +185,42 @@ func TestTheWaysInOfEachHead(t *testing.T) {
 	}
 }
 
+// The tunnel's listener is told no name, and no other is told one that a link
+// leads to: the home knows that name itself, and answers by the tunnel to it
+// alone. Whoever comes to one of this machine's own names is taken for somebody
+// at it, whose work goes on while their account cannot be read: by the name
+// alone, in crates/prima/src/net.rs (is_this_computer). Told here, such a name
+// would let anybody pass for them who comes by the link.
+func TestTheTunnelsListenerIsToldNoName(t *testing.T) {
+	for name, values := range heads {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			writeFile(t, filepath.Join(h.dir, "roots.pem"), []byte("-----BEGIN CERTIFICATE-----\n"))
+			linked := maps.Clone(values)
+			linked["CYFR_LINK"] = "on"
+			h.set(linked)
+			h.start()
+			var written struct {
+				Listeners map[string]struct {
+					Hosts []string `json:"hosts"`
+				} `json:"listeners"`
+			}
+			if err := json.Unmarshal([]byte(h.fake.st.Description), &written); err != nil {
+				t.Fatal(err)
+			}
+			tunnel, on := written.Listeners["tunnel"]
+			if !on || tunnel.Hosts != nil {
+				t.Errorf("the tunnel's listener is there: %t, and is told %v", on, tunnel.Hosts)
+			}
+			for way, listener := range written.Listeners {
+				if slices.ContainsFunc(listener.Hosts, func(host string) bool { return strings.HasPrefix(host, "h-") }) {
+					t.Errorf("%s is told a name by the link: %v", way, listener.Hosts)
+				}
+			}
+		})
+	}
+}
+
 func hostsOf(l *SocketListener) []string {
 	if l == nil {
 		return nil

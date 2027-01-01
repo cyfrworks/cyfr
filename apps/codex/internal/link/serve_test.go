@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -263,12 +264,8 @@ func TestServiceDrop(t *testing.T) {
 	open := r.dial(t, c)
 	fmt.Fprintf(open, "GET /before HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
 	readBody(t, open)
-	r.ep.await(t, "peers naming the client", func() bool { return r.ep.lastPeersHas(hexKey(c.PublicKey())) })
 	asked := r.ep.askedCount(hexKey(c.PublicKey()))
-
-	r.ep.list()
-	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(c.PublicKey())})
-	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(c.PublicKey())) })
+	r.drops(t, c.PublicKey())
 
 	fmt.Fprintf(open, "GET /after HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
 	open.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -309,6 +306,36 @@ func TestServiceDrop(t *testing.T) {
 	}
 }
 
+// Whoever is let in is told where the service is as the relay sees it, and no
+// address that this computer has on its own networks.
+func TestTheServiceNamesNoAddressOfItsOwn(t *testing.T) {
+	t.Parallel()
+	r := start(t, realClock{})
+	c := r.client(t, key.NewNode())
+	r.ep.list(c.PublicKey())
+	r.admitted(t, c)
+	own := map[netip.Addr]bool{}
+	nets, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range nets {
+		if at := netip.MustParsePrefix(at.String()).Addr(); !at.IsLoopback() {
+			own[at.WithZone("")] = true
+		}
+	}
+	if len(own) == 0 {
+		t.Skip("this computer is on no network")
+	}
+	// The relay here is on this computer, and so is what it sees.
+	waitUntil(t, "the service to know where it is", func() bool { return len(r.svc.srv.Status().Self.Addrs) > 0 })
+	for _, at := range r.svc.srv.Status().Self.Addrs {
+		if is := netip.MustParseAddrPort(at).Addr().WithZone(""); own[is] || !is.IsLoopback() {
+			t.Errorf("the service names %s", at)
+		}
+	}
+}
+
 // Who was dropped and is let in again is spoken to directly as before: once a
 // direct path stands, the relay may go.
 func TestADroppedPeerLetInAgainNeedsNoRelay(t *testing.T) {
@@ -327,9 +354,7 @@ func TestADroppedPeerLetInAgainNeedsNoRelay(t *testing.T) {
 	before := r.client(t, k)
 	direct(before)
 	before.Close()
-	r.ep.list()
-	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k.Public())})
-	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k.Public())) })
+	r.drops(t, k.Public())
 	clk.Advance(partingWithin)
 	clk.Advance(RefusalMemory)
 
@@ -365,11 +390,11 @@ func TestACutAsTheDeviceEntersAPeerLeavesNothingBehind(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the device looked nobody up")
 	}
-	r.ep.list()
-	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k)})
-	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k)) })
+	r.drops(t, k)
 	clk.Advance(partingWithin)
-	waitUntil(t, "the tunnel to end", func() bool { return !r.holds(c) && !isIn() })
+	if r.holds(c) || isIn() {
+		t.Fatal("the tunnel stands after the cut")
+	}
 	// It is entered at once, and the next look may have it out as soon.
 	close(enters)
 	time.Sleep(300 * time.Millisecond)
@@ -1008,6 +1033,17 @@ func (r *rig) dial(t *testing.T, c *tailcat.Client) net.Conn {
 	}
 	t.Cleanup(func() { conn.Close() })
 	return conn
+}
+
+// drops has the endpoint list nobody any more and say that k is dropped, and
+// waits until the service has taken that: k's second runs by then. The peers are
+// without k before the service first named it, too, so that is waited for first.
+func (r *rig) drops(t *testing.T, k key.NodePublic) {
+	t.Helper()
+	r.ep.await(t, "peers naming the client", func() bool { return r.ep.lastPeersHas(hexKey(k)) })
+	r.ep.list()
+	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k)})
+	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k)) })
 }
 
 // holds is whether the tailcat server still carries c's packets.

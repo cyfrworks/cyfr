@@ -425,7 +425,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
             Err(why) => return Err(self.refuses(&why).await),
         };
         // It knows the home by this key from here on, or knew it already.
-        let home_key = match self.home.sanctum.whose().home_key().await {
+        let home_key = match self.home.sanctum.home_proof().home_key().await {
             Ok(home_key) => home_key,
             Err(why) => return Err(self.refuses(&why).await),
         };

@@ -123,7 +123,7 @@ async function slice() {
   await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
-  assert.equal(await page.call(KERNEL, () => [document.querySelector("dialog.form").firstElementChild.className, document.querySelector("dialog.form .whose").textContent].join(": ")), `whose: ${home.origin} @me (…92bb8701)`, "a form stands under the kernel's own line");
+  assert.equal(await page.call(KERNEL, () => [document.querySelector("dialog.form").firstElementChild.className, document.querySelector("dialog.form .whose").textContent].join(": ")), `whose: ${home.origin} @me (…a11ce001)`, "a form stands under the kernel's own line");
   await page.call(KERNEL, send, GUARD_MS);
   await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Telegram takes a Chat bot token for api.telegram.org. Store what is missing first: in Settings, under Credentials.");
   assert.equal(home.heard.some((text) => text.includes('"channel.pair"')), false, "the home was asked to pair nothing");
@@ -200,7 +200,7 @@ async function slice() {
   await page.waitFor(APP, "the turn working", () => document.querySelector(".turn").textContent.includes("working"));
   await answer("Send your OpenAI key?", "Allow once");
   await page.waitFor(APP, "the Aqua's answer", () => document.querySelectorAll(".said li").length === 2);
-  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [["mine", "theirs"].find((whose) => said.classList.contains(whose)), said.textContent])), [
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [said.className, said.textContent])), [
     ["mine", "What is the weather?"],
     ["theirs", "You said: What is the weather?"],
   ]);

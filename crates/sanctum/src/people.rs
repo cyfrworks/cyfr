@@ -1278,6 +1278,7 @@ impl Arrival {
                 (row.id, begins)
             }
             None => {
+                let mut invited_by = None;
                 let first = rows.people()? == 0;
                 if first && self.setup.is_none() {
                     return Err(NOT_SET_UP);
@@ -1289,7 +1290,7 @@ impl Arrival {
                         return Err(StoreError::Depleted.into());
                     }
                     if self.setup.is_none() {
-                        self.comes_in(&rows, now)?;
+                        invited_by = self.comes_in(&rows, now)?;
                     }
                 }
                 let row = PersonRow {
@@ -1304,6 +1305,9 @@ impl Arrival {
                     closed_after: None,
                 };
                 rows.add_person(&row)?;
+                if let Some(by) = invited_by {
+                    rows.invited(row.id, by)?;
+                }
                 make_athanor(&rows, row.id, now, athanor)?;
                 // The home is set up, or an invitation is used up: whoever
                 // reached it as a stranger may reach it no more.
@@ -1373,11 +1377,12 @@ impl Arrival {
     /// invitation is good once: whoever comes in by it uses it up. One that
     /// is unknown, used, past its time or of someone who administers the
     /// home no more is refused as an account nobody let in is, and nothing
-    /// says which.
-    fn comes_in(&self, rows: &RowsMut<'_, '_>, now: u64) -> Result<(), Refusal> {
+    /// says which. Answers who invited them, where they come by an
+    /// invitation.
+    fn comes_in(&self, rows: &RowsMut<'_, '_>, now: u64) -> Result<Option<PersonId>, Refusal> {
         match rows.door(&self.account)?.map(|row| row.door) {
             Some(Door::Deny) => return Err(NOT_ADMITTED),
-            Some(Door::Allow) => return Ok(()),
+            Some(Door::Allow) => return Ok(None),
             Some(Door::Invitation { .. }) | None => {}
         }
         let brought = self.invitation.ok_or(NOT_ADMITTED)?;
@@ -1390,7 +1395,8 @@ impl Arrival {
             Door::Invitation {
                 token, expires_at, ..
             } if eq_ct(token.as_bytes(), brought.as_bytes()) && now < *expires_at => {
-                Ok(rows.drop_door(&invited.id)?)
+                rows.drop_door(&invited.id)?;
+                Ok(Some(invited.by))
             }
             Door::Invitation { .. } | Door::Allow | Door::Deny => Err(NOT_ADMITTED),
         }

@@ -26,9 +26,8 @@
 // upload: the image builds it with tailcat's build tags, which leave out
 // captive portal detection, log upload, client metrics and the port
 // mapper. An admitted peer is told the public address and port the relay's
-// STUN sees and never this container's own interface addresses: the
-// service sets TS_DEBUG_OMIT_LOCAL_ADDRS for itself, which
-// drops magicsock's EndpointLocal kind alone. The service still answers
+// STUN sees and never this container's own interface addresses
+// (tellsNoOwnAddress). The service still answers
 // the endpoints a peer advertises, so whether a peer on the server's
 // network forms a direct path depends on the peer's end. The library
 // registers /debug/pprof and /debug/vars on Go's default mux, which the
@@ -104,10 +103,11 @@ func (k HomeKey) Name() string {
 	return "h-" + base32Lower.EncodeToString(sum[:])[:26]
 }
 
-// Address is the server's private address on port:
-// http://<private name>.localhost:<port>, where its link leads, which
-// cyfr-dial alone goes to. It is the origin as a
-// browser serialises it, so on port 80, http's default, it has no port.
+// Address is the server's address by its link on port:
+// http://<private name>.localhost:<port>, at which the link leads to it on
+// whichever computer has the link. On its own machine it is at localhost. It is
+// the origin as a browser serialises it, so on port 80, http's default, it has
+// no port.
 func (k HomeKey) Address(port int) string {
 	if port == 80 {
 		return "http://" + k.Name() + ".localhost"

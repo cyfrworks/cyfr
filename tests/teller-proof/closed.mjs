@@ -5,7 +5,7 @@
 // each offset. File names and logs count too. No contents on failure.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { inventory } from "../../crates/teller/tests/custody-proof/scan.mjs";
 
@@ -18,7 +18,11 @@ export function clean(buffer, wanted, where) {
 // to be one of what the home keeps: its files by their names, and a row it
 // wrote that is no secret.
 export function files(dir, wanted, kept) {
-  const data = execFileSync("tar", ["-cf", "-", "-C", dir, "."], { maxBuffer: 128 << 20 });
+  const { error, status, stdout: data, stderr } = spawnSync("tar", ["-cf", "-", "-C", dir, "."], { maxBuffer: 128 << 20 });
+  // A home that runs writes on as it is read, which tar says with 1. Nothing else may be missing.
+  const went = (line) => /: (file changed as we read it|File removed before we read it)$/.test(line);
+  const said = stderr?.toString().split("\n").filter(Boolean) ?? [];
+  assert.ok(!error && (status === 0 || (status === 1 && said.every(went))), "home cannot be read: " + (error ?? said.join("; ")));
   for (const [name, bytes] of Object.entries(kept)) assert.ok(data.includes(bytes), "home holds no " + name);
   clean(data, wanted, "home");
 }

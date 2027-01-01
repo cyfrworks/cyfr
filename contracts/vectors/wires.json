@@ -40,7 +40,7 @@
       "confirm_words": [],
       "confirmation": ["crates/prima"],
       "confirmation_pending": [],
-      "device": ["crates/emissary", "crates/prima"],
+      "device": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "device_cert": ["crates/prima"],
       "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],
       "directory_wire": ["crates/sanctum", "tests/slice-proof"],

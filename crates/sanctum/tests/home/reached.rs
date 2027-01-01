@@ -74,7 +74,7 @@ fn waits(greeted: Result<Greeted, Refusal>) {
 #[tokio::test]
 async fn a_home_shows_every_device_which_one_it_is_on_that_connection_alone() {
     let home = home();
-    let whose = home.sanctum.whose();
+    let whose = home.sanctum.home_proof();
     assert_eq!(whose.home_key().await, Ok(home_key()));
     let now = home.clock.now().0;
     let asked = [
@@ -121,7 +121,7 @@ async fn a_home_has_its_tellers_word_made_anew_long_before_the_last_is_over() {
     });
     let one = question(ORIGIN, None, 1);
     let shows = async || {
-        let answer = home.sanctum.whose().answer(&one).await?;
+        let answer = home.sanctum.home_proof().answer(&one).await?;
         Ok::<_, Refusal>(is_shown(&answer, &one, clock.now().0))
     };
     let times = || asked.load(Ordering::SeqCst);

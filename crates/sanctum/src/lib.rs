@@ -425,7 +425,7 @@ impl Sanctum {
     }
 
     /// How the home shows a device which one it is.
-    pub fn whose(&self) -> Whose {
+    pub fn home_proof(&self) -> Whose {
         Whose::new(self.core.clone())
     }
 

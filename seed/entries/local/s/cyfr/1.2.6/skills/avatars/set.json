@@ -33,9 +33,31 @@
       { "name": "moss", "title": "Moss", "colours": { "fur": "#a6b77d", "line": "#565f3b", "snout": "#7d905e", "ear": "#657449", "shade": "#484f35" } }
     ]
   },
-  "swatches": ["#82384c", "#965037", "#d1a34d", "#4d7a4f", "#325963", "#43557a", "#543d80", "#8a4b78", "#1f2a38", "#a7a6a3", "#f2eee7"],
+  "swatches": [
+    { "name": "wine", "title": "Wine", "colour": "#82384c" },
+    { "name": "rust", "title": "Rust", "colour": "#965037" },
+    { "name": "gold", "title": "Gold", "colour": "#d1a34d" },
+    { "name": "forest", "title": "Forest", "colour": "#4d7a4f" },
+    { "name": "teal", "title": "Teal", "colour": "#325963" },
+    { "name": "slate", "title": "Slate blue", "colour": "#43557a" },
+    { "name": "violet", "title": "Violet", "colour": "#543d80" },
+    { "name": "plum", "title": "Plum", "colour": "#8a4b78" },
+    { "name": "midnight", "title": "Midnight", "colour": "#1f2a38" },
+    { "name": "grey", "title": "Grey", "colour": "#a7a6a3" },
+    { "name": "ivory", "title": "Ivory", "colour": "#f2eee7" }
+  ],
   "arcane": {
     "title": "Arcane",
-    "swatches": ["#b57bff", "#38d9c0", "#55d5ef", "#69e6a0", "#f4ce62", "#f48d6e", "#ff5f6d", "#ff7fb8", "#e8f4ff"]
+    "swatches": [
+      { "name": "amethyst", "title": "Amethyst", "colour": "#b57bff" },
+      { "name": "aqua", "title": "Aqua", "colour": "#38d9c0" },
+      { "name": "sky", "title": "Sky", "colour": "#55d5ef" },
+      { "name": "mint", "title": "Mint", "colour": "#69e6a0" },
+      { "name": "amber", "title": "Amber", "colour": "#f4ce62" },
+      { "name": "coral", "title": "Coral", "colour": "#f48d6e" },
+      { "name": "ember", "title": "Ember", "colour": "#ff5f6d" },
+      { "name": "rose", "title": "Rose", "colour": "#ff7fb8" },
+      { "name": "frost", "title": "Frost", "colour": "#e8f4ff" }
+    ]
   }
 }

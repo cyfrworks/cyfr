@@ -313,6 +313,10 @@ arca::statements! { SanctumTables;
     NAME_READ = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.person_id = :person_id";
     // How many people the home knows had a name as it last read theirs.
     NAMES_ALIKE = query "SELECT count(*) AS count FROM sanctum_names WHERE name = :name";
+    // Who invited a person, while that one is of the home as everybody who is
+    // named there is: let in, with an athanor that lives.
+    INVITED_BY = query "SELECT b.person_id, b.account, n.name FROM sanctum_people p JOIN sanctum_people b ON b.person_id = p.invited_by AND b.state = 'admitted' JOIN sanctum_athanors a ON a.person_id = b.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = b.person_id WHERE p.person_id = :person_id";
+    SET_INVITED_BY = update sanctum_people set "invited_by = :invited_by" where "person_id = :person_id";
     NAME_ANSWERED = query "SELECT count(*) AS count FROM sanctum_names WHERE person_id = :person_id AND read_at IS NOT NULL";
     // Whoever may be seated whose name is due: the home follows them at `now`, as
     // `PEOPLE_HERE` has them, and the registry never answered of them, or
@@ -1905,6 +1909,14 @@ impl Rows<'_, '_> {
         Ok(called.into_iter().map(|row| row.person).collect())
     }
 
+    /// Whoever invited `person`, where somebody did and is of the home
+    /// still.
+    pub(crate) fn invited_by(&self, person: PersonId) -> Kept<Option<PersonId>> {
+        let binds = Binds(vec![("person_id", text(person))]);
+        let row: Option<NamedRow> = self.one(INVITED_BY, binds)?;
+        Ok(row.map(|row| row.person))
+    }
+
     /// Whether the registry has answered of `person`: until it has, that
     /// the home holds no name for them does not say their account has none.
     pub(crate) fn name_answered(&self, person: PersonId) -> Kept<bool> {
@@ -2214,6 +2226,12 @@ impl RowsMut<'_, '_> {
 impl RowsMut<'_, '_> {
     pub(crate) fn add_person(&self, row: &PersonRow) -> Kept<()> {
         self.run(ADD_PERSON, person(row))
+    }
+
+    /// Keeps that `by` invited `person`, who came in by their invitation.
+    pub(crate) fn invited(&self, person: PersonId, by: PersonId) -> Kept<()> {
+        let binds = vec![("person_id", text(person)), ("invited_by", text(by))];
+        self.run(SET_INVITED_BY, Binds(binds))
     }
 
     pub(crate) fn set_person(&self, row: &PersonRow) -> Kept<()> {

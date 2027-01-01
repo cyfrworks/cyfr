@@ -20,7 +20,7 @@ use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::refusals::refused;
-use crate::signin::{self, Account, Directory, Failure, Step};
+use crate::signin::{self, Account, Directory, Failure, Holdup, Step};
 use crate::system::page::{Notice, Page, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
 use crate::update::is_newer;
@@ -36,18 +36,19 @@ fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool
             account,
             others,
         },
-        Step::Waiting { name, code } => SignInPage::Waiting {
+        Step::Waiting => SignInPage::Waiting { accounts },
+        Step::SigningIn(holdup) => SignInPage::SigningIn {
             accounts,
-            name,
-            code,
-        },
-        Step::ConfirmAccount(account) => SignInPage::ConfirmAccount {
-            account: (&account).into(),
+            waits: holdup.map(|it| match it {
+                Holdup::Unread => "unread".to_owned(),
+                Holdup::Untaken => "untaken".to_owned(),
+            }),
         },
         Step::Failed(why) => SignInPage::Failed {
             why: match why {
                 Failure::NotAnswered => "not_answered",
                 Failure::Expired => "expired",
+                Failure::HeldUp => "held_up",
                 Failure::NotListed => "not_listed",
                 Failure::NotTrusted => "not_trusted",
                 Failure::Unreachable => "unreachable",
@@ -100,7 +101,7 @@ impl Homes {
         }
         let is_read = kept.is_ok();
         self.kept = kept.unwrap_or_default();
-        let pending = self.kept.pending.clone();
+        let (pending, begun) = (self.kept.pending.clone(), self.kept.begun.clone());
         let mut acts = self.follow_lock(now);
         // The program is another release than it last ran as. A newer one is
         // said once, below. What could not be read is not written over for it.
@@ -109,7 +110,7 @@ impl Homes {
             let release = self.release.clone();
             self.keeps(|kept| kept.release = Some(release), &mut acts);
         }
-        let done = self.sign_in.started(pending, link, now.wall);
+        let done = self.sign_in.started(pending, begun, link, now.wall);
         self.signed(done, now, &mut acts);
         self.tries_key(now, &mut acts);
         self.check_account(now, &mut acts);
@@ -119,8 +120,10 @@ impl Homes {
         self.ask_to_sign_in(now, &mut acts);
         // A grant is of the session that asked for it, and that ended with
         // its process.
-        if matches!(link.and_then(Return::parse), Some(Return::Grant { .. })) {
-            acts.extend(self.says(Notice::NotFinished, now));
+        match link.and_then(Return::parse) {
+            Some(Return::Grant { .. }) => acts.extend(self.says(Notice::NotFinished, now)),
+            Some(back) => self.unasked(&back, now, &mut acts),
+            None => {}
         }
         if before.is_some_and(|before| is_newer(&self.release, &before)) {
             let version = self.release.to_string();
@@ -207,20 +210,31 @@ impl Homes {
                     self.step = step;
                     self.present_step(now, acts);
                 }
-                signin::Act::SignedIn(_) => {
+                signin::Act::SignedIn { is_new, .. } => {
                     self.step = Step::Start;
                     if let Some(page) = self.sign_in_page.take() {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
-                    self.come_back(now, acts);
+                    if is_new {
+                        self.arrives(now, acts);
+                    } else {
+                        self.come_back(now, acts);
+                    }
                 }
-                signin::Act::Keep(pending) => self.keeps(|kept| kept.pending = Some(pending), acts),
+                signin::Act::Keep(pending) => {
+                    let begun = self.sign_in.begun().to_vec();
+                    self.keeps(
+                        |kept| (kept.pending, kept.begun) = (Some(pending), begun),
+                        acts,
+                    );
+                }
                 signin::Act::Forget => self.keeps(|kept| kept.pending = None, acts),
                 signin::Act::Remember(account) => {
                     self.keeps(|kept| kept.account = Some(account), acts);
                 }
                 signin::Act::Open(address) => acts.push(Act::Open(address)),
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
+                signin::Act::Append(account, entry) => acts.push(Act::Append(account, entry)),
             }
         }
     }
@@ -253,10 +267,8 @@ impl Homes {
         let done = match act {
             // An account would list a key that signs nothing.
             SignInAct::Start | SignInAct::Another if self.keys.fault().is_some() => Vec::new(),
-            SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
-            SignInAct::Another => self
-                .sign_in
-                .start_another(&self.device, &*self.draw, now.wall),
+            SignInAct::Start => self.sign_in.start(&*self.draw, now.wall),
+            SignInAct::Another => self.sign_in.start_another(&*self.draw, now.wall),
             SignInAct::Forget => {
                 if let Err(why) = self.sign_in.drops_keys() {
                     if let Some(page) = self.sign_in_page {
@@ -271,14 +283,14 @@ impl Homes {
                 return acts.extend(self.signed_out(done, now));
             }
             SignInAct::ForgetOthers => {
+                self.sign_in.forgets_begun();
                 self.keeps(Kept::leave_others, acts);
                 Vec::new()
             }
             SignInAct::Cancel => self.sign_in.cancel(now.wall),
-            SignInAct::Confirm => self.sign_in.confirm(now.wall),
         };
         let answers =
-            |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn(_));
+            |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn { .. });
         let answered = done.iter().any(answers);
         self.signed(done, now, acts);
         if !answered {
@@ -320,12 +332,22 @@ impl Homes {
                 }
             }
             Some(back) => {
+                self.unasked(&back, now, &mut acts);
                 let done = self.sign_in.returned(&back, now.wall);
                 self.signed(done, now, &mut acts);
             }
             None => {}
         }
         acts
+    }
+
+    /// Tells the person of a sign-in that came back and that this app did not
+    /// ask for: somebody else's link may have had them sign it.
+    fn unasked(&mut self, back: &Return, now: Now, acts: &mut Vec<Act>) {
+        if self.sign_in.is_unasked(back, now.wall) {
+            let accounts = self.sign_in.accounts();
+            acts.extend(self.says_first(Notice::Unasked { accounts }, now));
+        }
     }
 
     /// `home` took the code of the grant with `state`, or it did not. The
@@ -413,6 +435,7 @@ impl Homes {
 
     fn signed_out(&mut self, done: Vec<signin::Act>, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
+        self.leaving = None;
         self.keys.follow(&self.sign_in);
         for home in self.origins() {
             self.leave_home(&home, now, &mut acts);

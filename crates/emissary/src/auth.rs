@@ -99,7 +99,7 @@ pub(crate) async fn whose(
         .zip(Address::parse(address))
         .and_then(|((nonce, reads), address)| Question::new(address, peer, nonce, reads));
     let question = question.ok_or(NO_QUESTION)?;
-    let answer = home.sanctum.whose().answer(&question).await?;
+    let answer = home.sanctum.home_proof().answer(&question).await?;
     let answer = json(StatusCode::OK, prima::json::write(&answer.to_json()));
     Ok(with(answer, CACHE_CONTROL, "no-store"))
 }

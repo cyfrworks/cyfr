@@ -30,9 +30,9 @@ use sanctum::ops::{
     DoorHandlers, DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke,
     PairingExpect, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle, PairingWaiting,
     SessionChanges, SessionEnd, SessionHandlers, SessionList, SessionLock, SessionRevoke,
-    SessionRevokeOthers, SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate,
-    SettingsWays, ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke,
-    SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
+    SessionRevokeOthers, SessionUnlock, SessionWhose, SettingsGet, SettingsHandlers,
+    SettingsUpdate, SettingsWays, ShareAudience, ShareCreate, ShareHandlers, ShareList,
+    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
     SharedThreadList, SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
     SystemAnswers, SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize,
     VaultList, VaultProviders, VaultRevoke, VaultUpdate,
@@ -368,6 +368,7 @@ fn answered() -> Vec<Bound> {
         SessionRevoke: SessionHandlers::revoke / revoke_repeat;
         SessionRevokeOthers: SessionHandlers::revoke_others / revoke_others_repeat;
         SessionUnlock: SessionHandlers::unlock;
+        SessionWhose: SessionHandlers::whose;
         SettingsGet: SettingsHandlers::get;
         SettingsUpdate: SettingsHandlers::update;
         SettingsWays: SettingsHandlers::ways;
@@ -464,6 +465,7 @@ fn args(name: &str, of: &Things) -> Value {
         | "session.list"
         | "session.revoke_others"
         | "session.unlock"
+        | "session.whose"
         | "settings.get"
         | "settings.ways"
         | "share.list"

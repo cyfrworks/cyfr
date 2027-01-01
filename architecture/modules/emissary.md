@@ -145,6 +145,8 @@ The ingress tag comes strictly from the listener that accepted the connection, a
 | `Tunnel` | The peer's tunnel key, which `cyfr-link` names |
 | `Loopback` | The address at the other end of the connection, whatever a header says |
 
+**A proxy leads to none of the machine's own names.** The `Proxy` listener is also the one that a home in a container is published by on its own machine, at `localhost` and `127.0.0.1`, which are what says that somebody is there ([sanctum.md](sanctum.md), freshness). Whoever is comes with nothing between. So at one of a computer's own names `Site::reached` refuses a request on that listener as another host's where it carries `X-Forwarded-For` or `X-Forwarded-Proto`, whatever they say: a proxy passes on the `Host` that somebody elsewhere wrote.
+
 An IPv4 address counts by itself, also when it is written as an IPv6 one, and an IPv6 address by the network of 64 bits it is in.
 
  HTTP calls, `/sync` `call` frames, and chat commands all enter the same dispatch roster, and every refusal returns a typed `Refusal`, never an empty response.

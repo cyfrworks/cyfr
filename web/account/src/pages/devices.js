@@ -9,9 +9,6 @@
 // never removes itself, so the passkey in use is listed without a Remove
 // button: another passkey or the recovery code removes it.
 //
-// Of a device that this browser put there it is said what it called itself
-// then (`device_names.js`), above the code its key has everywhere.
-//
 // A new entry is made on the log as it is when the person presses, read
 // again then. A signed entry is kept, and sent again unchanged when the
 // same change is asked again, only while its outcome is unknown: its
@@ -23,7 +20,6 @@
 
 import {refuse, unb64} from "../encoding.js"
 import {next} from "../identity.js"
-import {deviceNames} from "../device_names.js"
 import {appendOnce, here, listing, namedByPasskey, newPasskey, removing, shownName, signedByPasskey} from "./common.js"
 import {$, attempt, keyRow, only, say, words} from "../view.js"
 
@@ -83,7 +79,7 @@ export async function run(doc, env) {
     }).then(note)
 
   const draw = () => {
-    const rows = listing(session, deviceNames(env.storage), session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)))
+    const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)))
     $(doc, "keys").replaceChildren(...rows)
     say(doc, "removed-note", "")
     $(doc, "removed-way").hidden = true

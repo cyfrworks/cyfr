@@ -163,6 +163,22 @@ pub fn shortened(text: &str, most: usize) -> String {
     kept.chain(['…']).collect()
 }
 
+/// `text` in `most` characters, and a sign in its middle where some of it is
+/// left out there: an address is told by how it begins and by how it ends.
+pub fn abridged(text: &str, most: usize) -> String {
+    let long = text.chars().count();
+    if long <= most {
+        return text.to_owned();
+    }
+    let kept = most.saturating_sub(1);
+    let ends = kept / 2;
+    let begins = text.chars().take(kept - ends);
+    begins
+        .chain(['…'])
+        .chain(text.chars().skip(long - ends))
+        .collect()
+}
+
 /// `text` between marks, as far as `most` characters go, on one line and with
 /// nothing in it that reads as one of them: whatever somebody wrote there is
 /// taken for no other words, by whoever reads it and by a model, and ends no
@@ -224,6 +240,19 @@ mod tests {
         }
         for written in vectors.cases("refused") {
             assert_eq!(titled(text(written)), None, "{written}");
+        }
+    }
+
+    #[test]
+    fn what_is_abridged_keeps_how_it_begins_and_how_it_ends() {
+        for (text, most, shown) in [
+            ("https://a.example", 17, "https://a.example"),
+            ("https://a.example", 16, "https://…example"),
+            ("https://a.example", 7, "htt…ple"),
+            ("äöüäöü", 4, "äö…ü"),
+            ("abc", 1, "…"),
+        ] {
+            assert_eq!(abridged(text, most), shown, "{text} in {most}");
         }
     }
 
