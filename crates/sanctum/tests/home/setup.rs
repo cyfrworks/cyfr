@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use prima::device::MAX_SAID_CHARS;
 use prima::device::wire::Admission;
 use prima::link::{Path as Taken, PeerKey};
 use sanctum::ops::DoorHandlers;
@@ -791,6 +792,8 @@ async fn a_device_of_somebody_who_is_here_is_told_that_its_invitation_was_not_us
         let unused = "You are in this CYFR already, so your invitation was not used.";
         assert_eq!(waits.message.starts_with(unused), brought);
         assert!(waits.message.contains("This device waits for you."));
+        // Its app shows all of it.
+        assert!(waits.message.chars().count() <= MAX_SAID_CHARS);
     }
     let his = bob_and_device();
     let his = home.greets_through(peer(2), &his, invited()).await;
