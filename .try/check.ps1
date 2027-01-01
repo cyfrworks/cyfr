@@ -1,0 +1,269 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# Checks the installer a person installs CYFR with, as that person, who is no
+# administrator (as-person.ps1):
+#   check.ps1 INSTALLER SIGNER VERSION ARCHITECTURE OLDER TRUSTS
+#
+# INSTALLER, the app, cyfr-dial and the uninstaller are signed by the certificate SIGNER
+# names, which this Windows trusts, and timestamped, or none is signed where
+# SIGNER is nobody. The app trusts the key in the file TRUSTS for its updates
+# (scripts/release/app.py). This Windows is one without WebView2, by what an
+# installer looks at: nothing is installed until it is there, and its person is
+# led to Microsoft's page for it. Then CYFR installs, opens,
+# opens by a link of its own, and is removed; over OLDER, an installer of an
+# older version, it updates and keeps what the app wrote, and OLDER does not
+# go over it. Each time a cyfr-dial runs meanwhile that no app ends. This
+# script reads files of the app meanwhile, and nothing may end it for that: it is
+# waited for, and while it does not let go, nothing is changed. Nothing of it is
+# anybody else's, and what is left behind after each removal is listed: it is what
+# was to be left and no more.
+#
+# Exit 0, or 1 when any of it is not so.
+param(
+  [Parameter(Mandatory)][string]$Installer,
+  [Parameter(Mandatory)][string]$Signer,
+  [Parameter(Mandatory)][string]$Version,
+  [Parameter(Mandatory)][ValidateSet("X64", "Arm64")][string]$Architecture,
+  [Parameter(Mandatory)][string]$Older,
+  [Parameter(Mandatory)][string]$Trusts
+)
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+trap { "refused: $_"; exit 1 }
+
+# The environment is that of whoever made this person's session.
+$local = [Environment]::GetFolderPath("LocalApplicationData")
+$roaming = [Environment]::GetFolderPath("ApplicationData")
+$env:USERPROFILE = [Environment]::GetFolderPath("UserProfile")
+$env:LOCALAPPDATA = $local
+$env:APPDATA = $roaming
+$env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force (Join-Path $local "Temp")).FullName
+
+$me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if ($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw "this is run by an administrator" }
+
+$folder = Join-Path $local "CYFR"
+$app = Join-Path $folder "prism.exe"
+$dial = Join-Path $folder "cyfr-dial.exe"
+$uninstaller = Join-Path $folder "uninstall.exe"
+$data = Join-Path $local "run.cyfr.app"
+# As the app has its key and its homes there.
+$written = Join-Path $data "written"
+$entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CYFR"
+$scheme = "HKCU:\Software\Classes\run.cyfr.app"
+$shortcuts = @("Programs", "DesktopDirectory" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "CYFR.lnk" })
+
+function Signed($file) {
+  $signature = Get-AuthenticodeSignature -LiteralPath $file
+  if ($Signer -eq "nobody") {
+    if ($signature.Status -ne "NotSigned") { throw "$file is signed, and was to be by nobody" }
+    return
+  }
+  if ($signature.Status -ne "Valid") { throw "$file is not signed: $($signature.StatusMessage)" }
+  if ($signature.SignerCertificate.Subject -ne $Signer) { throw "$file is signed by $($signature.SignerCertificate.Subject)" }
+  if (-not $signature.TimeStamperCertificate) { throw "$file has no timestamp" }
+}
+
+function Until($what, $seconds, [scriptblock]$so) {
+  $end = [DateTime]::UtcNow.AddSeconds($seconds)
+  while (-not (& $so)) {
+    if ([DateTime]::UtcNow -gt $end) { throw "$what, not within $seconds s" }
+    Start-Sleep -Milliseconds 200
+  }
+}
+
+function Run($file, $arguments, [scriptblock]$meanwhile) {
+  $run = if ($arguments) { Start-Process $file -ArgumentList $arguments -PassThru } else { Start-Process $file -PassThru }
+  if ($meanwhile) { & $meanwhile $run }
+  if (-not $run.WaitForExit(180000)) { $run.Kill($true); throw "$(Split-Path -Leaf $file) $arguments did not end" }
+  $run.ExitCode
+}
+
+# There is a window, and WebView2 has a page in it.
+function Shown {
+  @(Get-Process prism -ErrorAction Ignore | Where-Object MainWindowHandle -NE 0).Count -eq 1 -and
+    @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object CommandLine -Like "*--type=renderer*").Count
+}
+
+# The app is there, for this person alone, of the version it says.
+function Installed($version) {
+  $there = @(Get-ChildItem -LiteralPath $folder -Force | ForEach-Object Name | Sort-Object)
+  if (($there -join " ") -ne "cyfr-dial.exe cyfr-dial.licences.txt prism.exe uninstall.exe") { throw "installed was: $there" }
+  $says = (Get-ItemProperty $entry).DisplayVersion
+  if ($says -ne $version) { throw "installed is $says, not $version" }
+  foreach ($one in $shortcuts) {
+    if (-not (Test-Path -LiteralPath $one)) { throw "there is no $one" }
+    $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $one)).ParseName((Split-Path -Leaf $one))
+    $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
+    if ($leads -ne "$app as run.cyfr.app") { throw "$one leads to $leads" }
+  }
+  foreach ($one in $entry, $scheme) {
+    $everybody = $one.Replace("HKCU:", "HKLM:")
+    if (Test-Path $everybody) { throw "$everybody is everybody's" }
+  }
+}
+
+# A cyfr-dial that waits for the line an app says, and the same told one that
+# leads nowhere.
+function Dials {
+  $start = [Diagnostics.ProcessStartInfo]::new($dial)
+  $start.UseShellExecute = $false
+  $start.CreateNoWindow = $true
+  $start.RedirectStandardInput = $start.RedirectStandardOutput = $true
+  $running = [Diagnostics.Process]::Start($start)
+  Start-Sleep -Seconds 1
+  if ($running.HasExited) { throw "cyfr-dial ended by itself, with $($running.ExitCode)" }
+  $running
+}
+function Refuses {
+  $running = Dials
+  $running.StandardInput.WriteLine("{}")
+  $says = $running.StandardOutput.ReadLine()
+  if (-not $running.WaitForExit(10000)) { $running.Kill(); throw "cyfr-dial did not end" }
+  if ("$($running.ExitCode) $says" -ne '2 {"refused":"link"}') { throw "cyfr-dial ends with $($running.ExitCode) and says: $says" }
+}
+function Ended($running) {
+  if (-not $running.WaitForExit(1000)) { $running.Kill(); throw "a cyfr-dial of before still runs" }
+}
+
+# Of a program, the window or the box that says so, and a press of a button in it
+# by its number: 1 is the one to go on, 2 gives up, 4 tries again.
+Add-Type -Namespace Of -Name Windows -UsingNamespace System.Text, System.Collections.Generic -MemberDefinition @"
+  delegate bool Each(IntPtr window, IntPtr nothing);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr nothing);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, Each each, IntPtr nothing);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int button);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint what, IntPtr which, IntPtr button);
+  static string Text(IntPtr window) { var text = new StringBuilder(2048); GetWindowText(window, text, text.Capacity); return text.ToString(); }
+  public static IntPtr That(uint process, string says) {
+    var found = IntPtr.Zero;
+    EnumWindows((window, _) => {
+      uint its; GetWindowThreadProcessId(window, out its);
+      if (its != process || !IsWindowVisible(window)) return true;
+      EnumChildWindows(window, (child, __) => { if (IsWindowVisible(child) && Text(child).Contains(says)) found = window; return found == IntPtr.Zero; }, IntPtr.Zero);
+      return found == IntPtr.Zero;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static void Press(IntPtr window, int button) { PostMessage(window, 0x111, (IntPtr)button, GetDlgItem(window, button)); }
+"@
+function Presses($run, $says, $button) {
+  Until "the installer did not say: $says" 30 { [Of.Windows]::That($run.Id, $says) -ne [IntPtr]::Zero }
+  $box = [Of.Windows]::That($run.Id, $says)
+  [Of.Windows]::Press($box, $button)
+  Until "the installer still says: $says" 10 { $run.HasExited -or [Of.Windows]::That($run.Id, $says) -ne $box }
+}
+
+# This very program reads a file, and lets nobody take it away.
+function Reads($file) { [IO.File]::Open($file, "Open", "Read", "Read") }
+
+# It shows a page, stays for ten seconds, and ends when its window is closed.
+function Opens($file, $arguments) {
+  if ($arguments) { Start-Process $file -ArgumentList $arguments } else { Start-Process $file }
+  Until "no page was shown" 60 { Shown }
+  Start-Sleep -Seconds 10
+  $open = @(Get-Process prism -ErrorAction Ignore)
+  if ($open.Count -ne 1) { throw "the app ended as it opened" }
+  $line = (Get-CimInstance Win32_Process -Filter "Name = 'prism.exe'").CommandLine
+  $open[0].CloseMainWindow() | Out-Null
+  Until "the app did not end as its window was closed" 30 { -not (Get-Process prism -ErrorAction Ignore) }
+  $line
+}
+
+# Everything of CYFR's that this person's folders and registry hold.
+function Left {
+  $files = Get-ChildItem -LiteralPath $env:USERPROFILE -Recurse -Force -ErrorAction Ignore |
+    Where-Object { $_.FullName.Substring($env:USERPROFILE.Length) -match "cyfr|prism|WebView|\\Temp\\~?ns" } |
+    ForEach-Object FullName
+  $keys = foreach ($word in "cyfr", "prism.exe") {
+    $key = ""
+    foreach ($line in reg query HKCU /s /f $word) {
+      if ($line -match "^HKEY_") { $key = $line; $line } elseif ($line -match "^\s+(.+?)\s{4}REG_") { "$key : $($Matches[1])" }
+    }
+  }
+  @($files) + @($keys) | Where-Object { $_ } | Sort-Object -Unique
+}
+
+# What no removal takes: the copy of itself the uninstaller goes on as, which
+# cannot remove itself, and what Windows notes of any program that ran and of
+# any scheme that was opened. On Arm it runs the installer by emulation, and
+# the plugins that unpacked stay.
+$always = "\\AppData\\Local\\Temp\\~nsu\d*\.tmp(\\Un\.exe)?$|\\Windows\\Shell\\MuiCache( : |$)|\\CurrentVersion\\ApplicationAssociationToasts( : |$)"
+if ($Architecture -eq "Arm64") { $always += "|\\AppData\\Local\\Temp\\ns\w+\.tmp(\\(System|nsis_tauri_utils)\.dll)?$" }
+
+# Something else has the shortcuts open, as Windows has files it takes note of,
+# and lets others do with the first and with the second what it says.
+function Held($first, $second) {
+  [IO.File]::Open($shortcuts[0], "OpenOrCreate", "Read", $first)
+  [IO.File]::Open($shortcuts[1], "OpenOrCreate", "Read", $second)
+}
+
+function Removed($arguments, $kept) {
+  $held = Held "None" "ReadWrite"
+  $reads = $app, $dial | ForEach-Object { Reads $_ }
+  Run $uninstaller $arguments | Out-Null
+  # It waits for whoever reads them, and takes nothing before.
+  Start-Sleep -Seconds 5
+  foreach ($file in $app, $dial, $uninstaller, $entry) { if (-not (Test-Path $file)) { throw "$file was removed while the app was read" } }
+  $reads | ForEach-Object Dispose
+  Until "the app was not removed" 60 { -not (Test-Path $entry) -and -not (Test-Path -LiteralPath $folder) }
+  $held | ForEach-Object Dispose
+  # It goes on as a copy of itself by this name.
+  Until "the uninstaller did not end" 60 { -not (Get-Process Un -ErrorAction Ignore) }
+  $left = Left
+  "left behind after ${arguments}:"
+  $left | ForEach-Object { "  $_" }
+  $more = @($left | Where-Object { $_ -notmatch $always -and -not ($kept -and $_ -in $data, $written) })
+  if ($more) { throw "more is left than was to be: $($more -join '; ')" }
+  if ((Test-Path -LiteralPath $written) -ne $kept) { throw "$written is there: $(-not $kept)" }
+}
+
+Signed $Installer
+$before = Left
+if ($before) { "before anything:"; $before | ForEach-Object { "  $_" } }
+
+"installs nothing where WebView2 is missing, and says so"
+$webview = "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+$has = "HKLM:\SOFTWARE\WOW6432Node\$webview", "HKCU:\SOFTWARE\$webview" | Where-Object { (Get-Item $_ -ErrorAction Ignore)?.GetValue("pv") }
+if ($has) { throw "this Windows has WebView2: $has" }
+function Without($how, $arguments, [scriptblock]$meanwhile) {
+  $code = Run $Installer $arguments $meanwhile
+  if ($code -ne 3) { throw "${how}: the installer ended with $code" }
+  foreach ($one in @($folder, $entry, $scheme) + $shortcuts) { if (Test-Path $one) { throw "${how}: there is $one" } }
+}
+$first, $missing, $waits = "Welcome to CYFR Setup", "CYFR needs Microsoft Edge WebView2", "then press Retry"
+Without "silent" "/S"
+Without "without pages" "/P" { param($run) Presses $run $missing 2 }
+Without "given up at once" "" { param($run) Presses $run $first 1; Presses $run $missing 2 }
+"leads to Microsoft's page where its person goes on, and waits for it"
+Without "given up later" "" {
+  param($run)
+  Presses $run $first 1
+  Presses $run $missing 1
+  $script:browser = $null
+  Until "Microsoft's page was not opened" 60 {
+    $script:browser = Get-CimInstance Win32_Process | Where-Object CommandLine -Like "*https://developer.microsoft.com/microsoft-edge/webview2/consumer/*" | Select-Object -First 1
+    $script:browser
+  }
+  "  by $($script:browser.Name)" | Out-Host
+  Presses $run $waits 4
+  Presses $run $waits 2
+}
+"goes on once WebView2 is there"
+$run = Start-Process $Installer -PassThru
+Presses $run $first 1
+Presses $run $missing 1
+Until "the installer did not wait" 30 { [Of.Windows]::That($run.Id, $waits) -ne [IntPtr]::Zero }
+New-Item "HKCU:\SOFTWARE\$webview" -Force | New-ItemProperty -Name pv -Value "1.0.0.0" | Out-Null
+Presses $run $waits 4
+Presses $run "Destination Folder" 2
+if (-not $run.WaitForExit(10000)) { $run.Kill(); throw "the installer did not end" }
+if (Test-Path $entry) { throw "the installer went on by itself" }
+Get-Process $script:browser.Name.Replace(".exe", "") -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+
+"tried"
+exit 0
