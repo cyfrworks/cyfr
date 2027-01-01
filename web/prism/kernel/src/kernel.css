@@ -32,7 +32,7 @@ aside q, dd, pre, .row p { white-space: pre-wrap; }
 .own, .beside { display: flex; gap: 8px; }
 .beside { flex-wrap: wrap; }
 /* The cards that were set aside, counted. */
-.aside { white-space: nowrap; }
+.aside { padding-inline: 10px; font-size: 0.9rem; white-space: nowrap; }
 /* What counts down is one line at one moment and two at the next on a narrow page. The longest it says stands behind it unseen, so that it has the room of that from the first and moves nothing. */
 .aside, .time { display: grid; font-variant-numeric: tabular-nums; }
 .time { margin: 8px 0 0; color: var(--ink-muted); }
