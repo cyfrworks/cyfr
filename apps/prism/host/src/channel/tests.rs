@@ -90,6 +90,7 @@ impl Rig {
                 Out::Door(door) => self.did.push(format!("{door:?}")),
                 Out::Ways(ways) => self.did.push(format!("ways {}", ways.at)),
                 Out::Listed(is_its) => self.did.push(format!("listed {is_its}")),
+                Out::Confirm(_) => self.did.push("confirm".to_owned()),
                 Out::Revoked => self.did.push("revoked".to_owned()),
             }
         }
@@ -161,7 +162,10 @@ fn a_device_that_was_let_in_proves_its_key_and_brings_nothing_else() {
 fn a_device_waits_for_its_person_for_as_long_as_they_take() {
     let mut rig = Rig::new(false);
     rig.home.lets = Lets::Wait;
-    let waits = format!("{:?}", Door::Waits("Let it in under Security.".to_owned()));
+    let waits = format!(
+        "{:?}",
+        Door::Waits("Confirm with your passkey, on this device, to let it in.".to_owned())
+    );
     assert_eq!(rig.starts(None), ["look", "dial", &waits]);
     assert_eq!(rig.channel.due(), None);
     // The home has it come again now and then.

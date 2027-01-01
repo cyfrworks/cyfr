@@ -10,9 +10,10 @@
 
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
+use prima::identity::sign_in::{PasskeyAnswer, Request, fragment};
 use prima::{Class, GateRejection};
 
-use super::{Act, Calls, Homes, Opened};
+use super::{Act, Calls, Enrolled, Homes, Opened};
 use crate::bridge::FormEnd;
 use crate::kept::{Kept, Unread};
 use crate::keys::HolderError;
@@ -21,10 +22,14 @@ use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::refusals::refused;
 use crate::signin::{self, Account, Directory, Failure, Holdup, Step};
-use crate::system::page::{Notice, Page, SignInAct, SignInPage};
+use crate::system::page::{Note, Notice, Page, Passkey, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
 use crate::update::is_newer;
-use crate::wire::Raw;
+use crate::way::leads_to_a_home;
+use crate::wire::{Raw, Text};
+
+/// Where the account's pages take what a home has a person sign.
+const SIGN_PATH: &str = "/account/sign";
 
 /// What a step is on the page, in an app that is `account`'s and has homes of
 /// `others` too or not. A failure is said by its name: the page has the words.
@@ -122,8 +127,14 @@ impl Homes {
         // its process.
         match link.and_then(Return::parse) {
             Some(Return::Grant { .. }) => acts.extend(self.says(Notice::NotFinished, now)),
+            // What a home asked for is gone with the process it asked.
+            Some(Return::LetIn(_)) => self.says_unasked(now, &mut acts),
             Some(back) => self.unasked(&back, now, &mut acts),
-            None => {}
+            None => {
+                if let Some(link) = link.filter(|it| leads_to_a_home(it)) {
+                    self.offers(link, now, &mut acts);
+                }
+            }
         }
         if before.is_some_and(|before| is_newer(&self.release, &before)) {
             let version = self.release.to_string();
@@ -331,13 +342,16 @@ impl Homes {
                     }
                 }
             }
+            Some(Return::LetIn(answer)) => self.confirmed(*answer, now, &mut acts),
             Some(back) => {
                 self.unasked(&back, now, &mut acts);
                 let done = self.sign_in.returned(&back, now.wall);
                 self.signed(done, now, &mut acts);
             }
+            None if leads_to_a_home(link) => self.offers(link, now, &mut acts),
             None => {}
         }
+        self.tell(&mut acts);
         acts
     }
 
@@ -345,9 +359,64 @@ impl Homes {
     /// ask for: somebody else's link may have had them sign it.
     fn unasked(&mut self, back: &Return, now: Now, acts: &mut Vec<Act>) {
         if self.sign_in.is_unasked(back, now.wall) {
-            let accounts = self.sign_in.accounts();
-            acts.extend(self.says_first(Notice::Unasked { accounts }, now));
+            self.says_unasked(now, acts);
         }
+    }
+
+    fn says_unasked(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let accounts = self.sign_in.accounts();
+        acts.extend(self.says_first(Notice::Unasked { accounts }, now));
+    }
+
+    /// Opens the account's pages for what a home has its person sign to let this
+    /// device in.
+    pub(super) fn opens_to_confirm(
+        &mut self,
+        home: &Home,
+        request: &Request,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        self.homes[at].confirms = Some(request.challenge);
+        let (pages, request) = (
+            self.sign_in.directory().home(),
+            fragment(&request.to_json()),
+        );
+        let address = format!("{}{SIGN_PATH}#{request}", pages.as_str());
+        acts.push(Act::Open(Text(address)));
+        self.passkey_came_to(home, Some(Passkey::Opened {}), now, acts);
+    }
+
+    /// The account's pages hand back what a passkey signed to let this device in:
+    /// it is of the home that asked for it by its challenge, and nothing else is
+    /// gone by. What no home here asked for is told of.
+    fn confirmed(&mut self, answer: PasskeyAnswer, now: Now, acts: &mut Vec<Act>) {
+        let asked = |it: &&Enrolled| it.confirms == Some(answer.challenge);
+        let Some(home) = self.homes.iter().find(asked).map(|it| it.home.clone()) else {
+            return self.says_unasked(now, acts);
+        };
+        acts.extend(self.at_the_door(&home, now, |channel, device| {
+            channel.confirmed(answer, device, now.steady)
+        }));
+    }
+
+    /// The homes whose person is at the browser to let this device in.
+    fn confirms_by_browser(&self) -> Vec<Home> {
+        let is_opened = |it: &&Enrolled| {
+            let note = it.note.as_ref();
+            matches!(
+                note,
+                Some(Note::Waits {
+                    passkey: Some(Passkey::Opened {}),
+                    ..
+                })
+            )
+        };
+        let homes = self.homes.iter().filter(is_opened);
+        homes.map(|it| it.home.clone()).collect()
     }
 
     /// `home` took the code of the grant with `state`, or it did not. The
@@ -371,21 +440,28 @@ impl Homes {
     }
 
     /// The system opened no browser for the account pages: a sign-in that
-    /// waits for one ends, and says so.
+    /// waits for one ends, and says so, as a home does that has this device wait.
     pub fn not_opened(&mut self, now: Now) -> Vec<Act> {
         let done = self.sign_in.unopened(now.wall);
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
+        for home in self.confirms_by_browser() {
+            self.passkey_came_to(&home, Some(Passkey::NoBrowser {}), now, &mut acts);
+        }
         acts
     }
 
     /// Their person closed the window that the system had open for the
-    /// account pages: a sign-in that waits is cancelled.
+    /// account pages: a sign-in that waits is cancelled, and a device that waits
+    /// to be let in waits on.
     pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if self.sign_in.is_under_way() {
             let done = self.sign_in.cancel(now.wall);
             self.signed(done, now, &mut acts);
+        }
+        for home in self.confirms_by_browser() {
+            self.passkey_came_to(&home, None, now, &mut acts);
         }
         acts
     }

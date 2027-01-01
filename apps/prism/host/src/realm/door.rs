@@ -121,6 +121,10 @@ impl Homes {
                     self.told_ways(home, *ways, now, acts);
                     continue;
                 }
+                channel::Out::Confirm(request) => {
+                    self.opens_to_confirm(home, &request, now, acts);
+                    continue;
+                }
                 channel::Out::Listed(is_its) => {
                     self.listed_as(home, is_its, acts);
                     continue;

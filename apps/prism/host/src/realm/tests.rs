@@ -95,6 +95,8 @@ struct App {
     /// Where the network was told that each home is, in order, and by which link
     /// where it is by one.
     gone: Vec<(String, String)>,
+    /// The account's pages that were opened.
+    pages: Vec<String>,
     through: Vec<(String, ByLink)>,
     /// The last link that was asked where it leads, and its number.
     leads: Option<(u64, PlainLink, TunnelKey)>,
@@ -158,6 +160,7 @@ impl App {
             doors,
             left: Vec::new(),
             gone: Vec::new(),
+            pages: Vec::new(),
             through: Vec::new(),
             leads: None,
             knows: Vec::new(),
@@ -283,7 +286,10 @@ impl App {
                         None => continue,
                     }
                 }
-                Act::Open(_) => "open".to_owned(),
+                Act::Open(Text(address)) => {
+                    self.pages.push(address);
+                    "open".to_owned()
+                }
                 Act::Visit(home) => format!("visit {}", home.host()),
                 Act::Guide => "guide".to_owned(),
                 Act::Read(_) => "read".to_owned(),
@@ -3751,6 +3757,7 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 
 mod adding;
 mod carried;
+mod confirming;
 mod leaving;
 mod ways;
 fn version(text: &str) -> Version {

@@ -55,7 +55,7 @@ use crate::outside::{Millis, Now};
 use crate::refusals::refused;
 use crate::routes::{Places, Route};
 use crate::sync::{Older, State};
-use crate::system::page::{Going, HomeRow, Note, Notice, Page};
+use crate::system::page::{Going, HomeRow, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
 
 /// A home that is gone to for the page of this number.
@@ -234,6 +234,10 @@ impl Homes {
             // There is no application to add one from.
             None => acts.extend(self.open_switcher(now)),
         }
+        // A link was pressed before its person was signed in.
+        if self.offered.is_some() && self.switcher_page().is_none() {
+            acts.extend(self.open_switcher(now));
+        }
     }
 
     /// The person sent what they were given of a home, from the page of this
@@ -242,6 +246,7 @@ impl Homes {
         let Some(account) = self.sign_in.account().map(|it| it.identifier) else {
             return;
         };
+        self.offered = None;
         let given = Digest::of(pasted.trim().as_bytes());
         if let Some(adding) = &mut self.adding
             && (adding.page, adding.given, adding.over) == (page, given, false)
@@ -349,6 +354,23 @@ impl Homes {
         }
         let shown = self.surface.finish(page, why_not, now.steady);
         self.surfaced(shown, now, acts);
+    }
+
+    /// A link to a home was pressed, in a browser or wherever it was sent. It is
+    /// shown in the field that it would be pasted into, and its person sends it
+    /// or not: whoever had them press it is trusted no more than what they type.
+    pub(super) fn offers(&mut self, link: &str, now: Now, acts: &mut Vec<Act>) {
+        self.offered = Some(link.to_owned());
+        if !self.is_signed_in() {
+            return;
+        }
+        // The page is not that of another home any more, whose person went on.
+        if let Some(page) = self.switcher_page() {
+            self.adds_no_more(page, now, acts);
+            self.show_rows(now, acts);
+        } else {
+            acts.extend(self.open_switcher(now));
+        }
     }
 
     /// Goes to a home for the page that asked, by the way its person gave: to the
@@ -496,6 +518,7 @@ impl Homes {
     /// The person lets go of the home that the page of this number goes to.
     /// The page stands, and is of no home any more.
     pub(super) fn stops_adding(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
+        self.offered = None;
         self.adds_no_more(page, now, acts);
         self.show_rows(now, acts);
     }
@@ -546,13 +569,26 @@ impl Homes {
             // The page that went to it stands, and waits with it.
             Door::Waits(says) => {
                 let (says, code) = (said(&says), self.code());
-                let note = Note::Waits { says, code };
+                // What its person's passkey came to is so until they press again.
+                let passkey = match &self.homes[at].note {
+                    Some(Note::Waits { passkey, .. }) => passkey.clone(),
+                    _ => None,
+                };
+                let note = Note::Waits {
+                    says,
+                    code,
+                    passkey,
+                };
                 (self.homes[at].note, self.homes[at].unanswered) = (Some(note.clone()), None);
                 if let Some(adding) = self.adding.as_mut().filter(|it| it.is_of(home)) {
                     adding.told = Some(note);
                 }
                 self.keeps_home(home, |it| it.client = None, acts);
                 return self.show_rows(now, acts);
+            }
+            Door::NotConfirmed(message) => {
+                let says = said(&message);
+                return self.passkey_came_to(home, Some(Passkey::Refused { says }), now, acts);
             }
             Door::Unreached => (Note::Unreached {}, false),
             Door::Unrelayed => (Note::Unrelayed {}, false),
@@ -681,6 +717,27 @@ impl Homes {
         }
     }
 
+    /// What the passkey of a home's person came to, which waits for that.
+    pub(super) fn passkey_came_to(
+        &mut self,
+        home: &Home,
+        came: Option<Passkey>,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        let adding = self.adding.as_mut().filter(|it| it.is_of(home));
+        let told = adding.and_then(|it| it.told.as_mut());
+        for note in self.homes[at].note.iter_mut().chain(told) {
+            if let Note::Waits { passkey, .. } = note {
+                passkey.clone_from(&came);
+            }
+        }
+        self.show_rows(now, acts);
+    }
+
     /// The homes that are the person's: not one that is gone to for the first
     /// time, which has said nothing of this device yet.
     fn listed(&self) -> impl Iterator<Item = (usize, &super::Enrolled)> {
@@ -761,6 +818,7 @@ impl Homes {
             homes: self.listed().map(row).collect(),
             account: account.map(Into::into),
             adding: self.adding.as_ref().map(going),
+            offered: self.offered.clone(),
         }
     }
 

@@ -42,7 +42,7 @@ mod home;
 
 #[cfg(test)]
 pub(crate) use home::drawn;
-pub use home::{CERTIFICATE_MS, FakeHome, Lets, at_the_doors, door_of, peer};
+pub use home::{CERTIFICATE_MS, FakeHome, Lets, TOO_LATE, at_the_doors, door_of, peer};
 
 /// Clocks that stand still until they are moved.
 pub struct FakeClock {

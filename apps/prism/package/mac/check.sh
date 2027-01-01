@@ -91,6 +91,8 @@ done < <(find "$app" -type f -print0)
 version=$("$root/scripts/release/version.sh")
 [ "$(told CFBundleShortVersionString)" = "$version" ] || refuse "the app is of $(told CFBundleShortVersionString), and the tree of $version"
 [ "$(told CFBundleIdentifier)" = run.cyfr.app ] || refuse "the app is $(told CFBundleIdentifier)"
+[ "$(plutil -extract CFBundleURLTypes json -o - "$app/Contents/Info.plist" | jq -c '[.[].CFBundleURLSchemes[]]')" = '["cyfr"]' ] ||
+  refuse "the app opens other links than a CYFR's own"
 
 program=installed/CYFR.app/Contents/MacOS/$(told CFBundleExecutable)
 LC_ALL=C grep -qaF "$(python3 -I "$root/scripts/release/app.py" trusts)" "$work/$program" || refuse "the app trusts another key for its updates"

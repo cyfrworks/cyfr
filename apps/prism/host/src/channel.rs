@@ -43,7 +43,7 @@ use prima::device::wire::{
     Admission, Close, FromDevice, FromHome, Hello, Intent, Ways, is_name, retry_after_s,
 };
 use prima::identity::grammar::{Address, Home};
-use prima::identity::sign_in::Request;
+use prima::identity::sign_in::{PasskeyAnswer, Purpose, Request};
 use prima::identity::{Identifier, sign_in};
 use prima::json::{self, Members, Value};
 use prima::link::PeerKey;
@@ -126,8 +126,12 @@ pub enum Door {
     NoHome,
     /// Its people have their accounts at another directory.
     OtherDirectory,
-    /// The device waits for its person, who answers for it where this says.
+    /// The device waits for its person, who lets it in by a passkey. The home
+    /// says why.
     Waits(String),
+    /// The home did not let it in by what its person signed for that, and says
+    /// why. It is asked again whether it has the device wait.
+    NotConfirmed(String),
     /// The home lets the device in no more, or did not let it in.
     Refused { class: Class, message: String },
     /// It is let in, and is called this from now on.
@@ -171,6 +175,9 @@ pub enum Out {
     Door(Door),
     /// The home says how it is reached.
     Ways(Box<Ways>),
+    /// What its person signs, on their account's pages, to let the device in.
+    /// `Channel::confirmed` is told what they signed.
+    Confirm(Box<Request>),
     /// Whether the home lists the tunnel key that the device said last as its
     /// own.
     Listed(bool),
@@ -288,11 +295,25 @@ pub struct Channel {
     certifies: Option<Steady>,
     /// When the next certificate is asked for.
     renews: Option<Steady>,
+    /// Whether its person pressed to let the device in, and the home has not said
+    /// yet what they sign for that.
+    asks: bool,
+    /// What they signed, until the home has said what comes of it, and whether
+    /// it was brought over this channel.
+    confirmed: Option<Box<PasskeyAnswer>>,
+    is_brought: bool,
     /// Why the home does not let the device in, until it closes on that.
     refused: Option<(Class, String)>,
     calls: u64,
     retry: Retry,
     unlocks: Retry,
+}
+
+/// How long the home has a device wait before it comes again, where it says so
+/// as it closes.
+fn comes_after(why: Option<&Closed>) -> Millis {
+    let after = why.and_then(|it| retry_after_s(&it.reason));
+    after.unwrap_or(0).saturating_mul(1_000).min(LONGEST_MS)
 }
 
 fn says(message: &FromDevice) -> Out {
@@ -355,6 +376,9 @@ impl Channel {
             is_to_sign: false,
             certifies: None,
             renews: None,
+            asks: false,
+            confirmed: None,
+            is_brought: false,
             refused: None,
             calls: 0,
             retry: Retry::default(),
@@ -435,7 +459,7 @@ impl Channel {
 
     /// The device has no more to do with the home.
     pub fn stop(&mut self) -> Vec<Out> {
-        self.admission = None;
+        (self.admission, self.confirmed) = (None, None);
         self.leave()
     }
 
@@ -466,6 +490,7 @@ impl Channel {
         self.is_to_sign = false;
         (self.certifies, self.renews, self.refused) = (None, None, None);
         (self.came, self.shown) = (None, None);
+        (self.asks, self.is_brought) = (false, false);
         // A ticket that is on its way is redeemed or not, which is told.
         if let Session::Asked { .. } | Session::Proved { .. } = self.session {
             self.session = Session::None { again: 0 };
@@ -692,6 +717,7 @@ impl Channel {
                 };
                 self.certified(&certificate, now);
                 (self.client, self.admission) = (Some(client_id.clone()), None);
+                self.confirmed = None;
                 out.push(Out::Door(Door::Admitted(client_id)));
                 out.extend(self.enter(now));
                 out
@@ -705,7 +731,26 @@ impl Channel {
             FromHome::Waits(message) if is_proving => {
                 // The home knows its person, whom nothing more has to let in.
                 (self.link, self.admission) = (Link::Held, None);
+                let waits = Out::Door(Door::Waits(message));
+                [waits].into_iter().chain(self.confirms()).collect()
+            }
+            // It waits for another reason now: its person removed it there.
+            FromHome::Waits(message) if matches!(self.link, Link::Held) => {
                 vec![Out::Door(Door::Waits(message))]
+            }
+            FromHome::LetInRequest(request) if self.asks => {
+                self.asks = false;
+                let key = device.keys.key().map(|key| key.kid());
+                let is_its =
+                    matches!(request.purpose, Purpose::LetIn { kid, .. } if Some(kid) == key);
+                if request.audience != *device.home {
+                    let elsewhere = Unsigned::Elsewhere(request.audience);
+                    return self.unsigned(&elsewhere, now);
+                }
+                if !is_its {
+                    return self.unsigned(&Unsigned::Unasked, now);
+                }
+                vec![Out::Confirm(request)]
             }
             FromHome::Refused { class, message } if self.is_dialed() => {
                 if let Some((_, brought @ Brought::Unheard)) = &mut self.admission {
@@ -777,6 +822,61 @@ impl Channel {
     fn enter(&mut self, now: Steady) -> Vec<Out> {
         self.link = Link::In { since: now };
         self.unlock(now)
+    }
+
+    // ----- The person's passkey, while the device waits.
+
+    /// Whether the home is gone to, or has the device wait: a word of its person's
+    /// reaches it.
+    fn is_to_wait(&self) -> bool {
+        let is_off = matches!(self.link, Link::Off | Link::Rests | Link::In { .. });
+        self.client.is_none() && !is_off
+    }
+
+    /// Its person lets the device in themselves: the home is asked what they sign
+    /// for that, now or as soon as it has the device wait again.
+    pub fn asks_to_confirm(&mut self, device: &Device<'_>, now: Steady) -> Vec<Out> {
+        if !self.is_to_wait() {
+            return Vec::new();
+        }
+        (self.asks, self.confirmed) = (true, None);
+        let mut out: Vec<Out> = self.confirms().into_iter().collect();
+        out.extend(self.wake(device, now));
+        out
+    }
+
+    /// They signed it. The home hears it now or as soon as it has the device wait
+    /// again, which may have lost it while they were at the browser.
+    pub fn confirmed(
+        &mut self,
+        answer: PasskeyAnswer,
+        device: &Device<'_>,
+        now: Steady,
+    ) -> Vec<Out> {
+        if !self.is_to_wait() {
+            return Vec::new();
+        }
+        (self.asks, self.confirmed) = (false, Some(Box::new(answer)));
+        let mut out: Vec<Out> = self.confirms().into_iter().collect();
+        out.extend(self.wake(device, now));
+        out
+    }
+
+    /// What its person's press has the device say while it waits, once on each
+    /// channel.
+    fn confirms(&mut self) -> Option<Out> {
+        if !matches!(self.link, Link::Held) || self.is_brought {
+            return None;
+        }
+        let said = match &self.confirmed {
+            Some(answer) => {
+                self.is_brought = true;
+                FromDevice::LetInAnswer(answer.clone())
+            }
+            None if self.asks => FromDevice::LetIn,
+            None => return None,
+        };
+        Some(says(&said))
     }
 
     // ----- The session.
@@ -899,6 +999,14 @@ impl Channel {
             return Vec::new();
         }
         let close = why.and_then(|it| Close::of(it.code));
+        // What its person signed is good once, so the next press is theirs.
+        if (self.is_brought || self.asks)
+            && let Some((_, message)) = self.refused.take()
+        {
+            self.confirmed = None;
+            self.dial_later(comes_after(why), now);
+            return vec![Out::Door(Door::NotConfirmed(message))];
+        }
         let least = match close {
             Some(Close::StandingEnded) => {
                 self.client = None;
@@ -920,11 +1028,7 @@ impl Channel {
                 self.client = None;
                 return told;
             }
-            Some(Close::TryAgain) => {
-                let after = why.and_then(|it| retry_after_s(&it.reason));
-                let after = after.unwrap_or(0).saturating_mul(1_000);
-                after.min(LONGEST_MS)
-            }
+            Some(Close::TryAgain) => comes_after(why),
             Some(Close::TooOld) => {
                 self.dial_later(LATER_MS, now);
                 return vec![Out::Door(Door::TooOld(Older::Host))];

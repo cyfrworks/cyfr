@@ -14,6 +14,9 @@ use prima::identity::grammar::Home;
 use prima::link::{Given, NoLink, PlainLink, is_private_host};
 use prima::net::is_this_computer;
 
+use crate::links::HOME_SCHEME;
+use crate::system::page::MAX_ADDRESS_CHARS;
+
 /// The page a setup link opens, and the page an invitation does.
 const SETUP: &str = "/setup";
 const INVITE: &str = "/invite";
@@ -55,7 +58,14 @@ impl From<NoLink> for Astray {
 /// Whether `text` is meant to be a private link, whole or not.
 fn is_link(text: &str) -> bool {
     let scheme = text.split(':').next().unwrap_or_default();
-    scheme.len() < text.len() && scheme.eq_ignore_ascii_case("cyfr")
+    scheme.len() < text.len() && scheme.eq_ignore_ascii_case(HOME_SCHEME)
+}
+
+/// Whether `link`, which was pressed somewhere, is one to show in the field for
+/// one, whether it is whole or not.
+pub(crate) fn leads_to_a_home(link: &str) -> bool {
+    let is_shown = link.bytes().all(|byte| byte.is_ascii_graphic());
+    is_shown && link.len() <= MAX_ADDRESS_CHARS && is_link(link)
 }
 
 impl Way {

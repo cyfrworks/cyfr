@@ -386,6 +386,8 @@ struct Enrolled {
     name: String,
     /// What there is to say of it beside how it is connected.
     note: Option<Note>,
+    /// What its person was to sign last to let this device in, by its challenge.
+    confirms: Option<[u8; 32]>,
     channel: Channel,
     sync: Sync,
     /// Which of all enrollments of the process it is.
@@ -594,6 +596,9 @@ pub struct Homes {
     unkept: Option<Steady>,
     /// The home that is gone to for the page that asks to add one.
     adding: Option<Adding>,
+    /// A link to a home that was pressed elsewhere, until its person sends it or
+    /// something else: nobody is gone to by it before.
+    offered: Option<String>,
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
     step: Step,
@@ -689,6 +694,7 @@ impl Homes {
             kept: Kept::default(),
             unkept: None,
             adding: None,
+            offered: None,
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
@@ -820,6 +826,7 @@ impl Homes {
             redrawn: 0,
             name: name.to_owned(),
             note: None,
+            confirms: None,
             channel: Channel::new(known, self.draw.clone()),
             sync,
             nth: self.last,
@@ -1957,6 +1964,7 @@ impl Homes {
                     let reply = match &opened {
                         Opened::Own(None) => {
                             self.dismissed = true;
+                            self.offered = None;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
                             continue;
                         }
@@ -2007,6 +2015,12 @@ impl Homes {
             Submit::Homes(HomesAct::Browse { home }) => {
                 let browsed = self.at(&home).map(|at| self.homes[at].routes.shown());
                 acts.extend(browsed.cloned().map(Act::Visit));
+                self.show_rows(now, acts);
+            }
+            Submit::Homes(HomesAct::Confirm { home }) => {
+                acts.extend(self.at_the_door(&home, now, |channel, device| {
+                    channel.asks_to_confirm(device, now.steady)
+                }));
                 self.show_rows(now, acts);
             }
             // The system's own window for it comes, or it is open by now:

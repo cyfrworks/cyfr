@@ -41,6 +41,9 @@ const NOW: u64 = 1_000;
 /// How long a certificate lasts.
 pub const CERTIFICATE_MS: u64 = 3_600_000;
 
+/// What a home says where its person signed too late.
+pub const TOO_LATE: &str = "That took too long. Confirm with your passkey once more.";
+
 /// What a home does with a device that says hello.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lets {
@@ -80,6 +83,8 @@ pub struct FakeHome {
     pub lists: bool,
     /// Whether whoever has it answer says what became of a ticket.
     pub is_slow: bool,
+    /// Whether it says nothing of what its device's person would sign.
+    pub is_mute: bool,
     /// What the device called itself last.
     pub device_name: String,
     account: Option<Identifier>,
@@ -89,6 +94,8 @@ pub struct FakeHome {
     is_spent: bool,
     drawn: u8,
     asked: Option<Request>,
+    /// What the device's person signs to let it in, which was asked last.
+    pub confirms: Option<Request>,
     renewing: Option<Challenge>,
     unlocking: Option<Challenge>,
     ticket: Option<Ticket>,
@@ -171,12 +178,14 @@ impl FakeHome {
             tells: None,
             lists: true,
             is_slow: false,
+            is_mute: false,
             device_name: String::new(),
             account: None,
             is_brought: false,
             is_spent: false,
             drawn: 0,
             asked: None,
+            confirms: None,
             renewing: None,
             unlocking: None,
             ticket: None,
@@ -363,7 +372,9 @@ impl FakeHome {
                         let said = [self.admits()].into_iter().chain(told);
                         return said.filter(|_| is_heard).collect();
                     }
-                    Lets::Wait => vec![FromHome::Waits("Let it in under Security.".to_owned())],
+                    Lets::Wait => vec![FromHome::Waits(
+                        "Confirm with your passkey, on this device, to let it in.".to_owned(),
+                    )],
                     Lets::Nobody => refuses(Class::Forbidden, "This CYFR lets nobody in."),
                     Lets::Later => vec![self.cannot_now()],
                 }
@@ -398,14 +409,35 @@ impl FakeHome {
                 let outcome = Ok(self.called(&intent));
                 vec![FromHome::Answer { id, outcome }]
             }
+            FromDevice::LetIn if self.is_mute => Vec::new(),
+            FromDevice::LetIn => {
+                let request = Request {
+                    audience: self.goes_by.clone(),
+                    challenge: self.draws(),
+                    expires_at: NOW + 1,
+                    return_to: None,
+                    purpose: sign_in::Purpose::LetIn {
+                        kid: self.key.kid(),
+                    },
+                };
+                self.confirms = Some(request.clone());
+                vec![FromHome::LetInRequest(Box::new(request))]
+            }
+            FromDevice::LetInAnswer(answer) => {
+                let asked = self.confirms.take().map(|it| it.challenge);
+                if asked == Some(answer.challenge) {
+                    return vec![self.admits()];
+                }
+                vec![FromHome::Refused {
+                    class: Class::Stale,
+                    message: TOO_LATE.to_owned(),
+                }]
+            }
             FromDevice::Tunnel(own) => {
                 self.heard.push(own.hex());
                 vec![FromHome::Listed(self.lists)]
             }
-            FromDevice::Connect { .. }
-            | FromDevice::Capabilities(_)
-            | FromDevice::LetIn
-            | FromDevice::LetInAnswer(_) => {
+            FromDevice::Connect { .. } | FromDevice::Capabilities(_) => {
                 panic!("this host says none of it")
             }
         };

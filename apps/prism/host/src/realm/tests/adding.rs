@@ -16,7 +16,7 @@ use crate::keys::PublicKey;
 use crate::signin::{Attempt, Called};
 use crate::testkit::{Lets, note_of, peer};
 
-const CAROL: &str = "https://carol.example";
+pub(super) const CAROL: &str = "https://carol.example";
 
 /// The link by which the account's pages hand back `entry`.
 fn link_of(attempt: AttemptId, account: &Identifier, entry: &prima::identity::Entry) -> String {
@@ -47,7 +47,7 @@ fn row(account: Identifier, home: &str, name: &str, client: Client) -> KeptHome 
 
 impl App {
     /// The list of the homes is open, and there is one more home there.
-    fn asks_to_add(lets: Lets) -> Self {
+    pub(super) fn asks_to_add(lets: Lets) -> Self {
         let mut app = Self::live();
         let mut carol = FakeHome::new(origin("carol"), app.holder.key());
         carol.lets = lets;
@@ -61,7 +61,7 @@ impl App {
         self.submits(&json!({"page": "homes", "act": {"add": {"address": pasted}}}));
     }
 
-    fn carol(&mut self) -> &mut FakeHome {
+    pub(super) fn carol(&mut self) -> &mut FakeHome {
         self.doors.get_mut(CAROL).unwrap()
     }
 
@@ -83,7 +83,7 @@ impl App {
 
     /// What the page says of the home it goes to: by its name what came of
     /// the last try, or nothing while there is nothing to say of it yet.
-    fn came_of(&self) -> String {
+    pub(super) fn came_of(&self) -> String {
         let note = self.shown["page"]["adding"]["note"].as_object();
         let name = note.and_then(|it| it.keys().next().cloned());
         name.unwrap_or_default()
@@ -104,7 +104,7 @@ impl App {
     }
 
     /// A home ends its channel with the device, and says why.
-    fn hangs_up(&mut self, name: &str, why: Close) {
+    pub(super) fn hangs_up(&mut self, name: &str, why: Close) {
         let at = self.homes.at(&origin(name)).unwrap();
         let socket = self.homes.homes[at].socket(Line::Device);
         let why = Closed {
@@ -181,7 +181,7 @@ impl App {
     }
 
     /// The process ends, and another starts with what was kept.
-    fn starts_again(&mut self) {
+    pub(super) fn starts_again(&mut self) {
         let kept = self.kept.clone().unwrap();
         let sign_in = SignIn::new(self.holder.clone(), directory(), kept.account.clone());
         let keys = Keys::new(self.holder.clone(), self.watch.clone(), Box::new(|_| ()));
@@ -265,7 +265,7 @@ fn a_home_whose_person_has_to_let_the_device_in_is_waited_for_and_opens_by_itsel
         assert!(app.homes.surface.is_open());
         // Its person finds this computer there by the code of its key.
         let code = shown_code(&app.holder.key().kid());
-        let waits = json!({"waits": {"says": "Let it in under Security.", "code": code}});
+        let waits = json!({"waits": {"says": "Confirm with your passkey, on this device, to let it in.", "code": code}});
         assert_eq!(app.row(CAROL)["note"], waits);
         assert_eq!(app.row(CAROL)["state"], "signed_out", "it has answered");
         let going = json!({"home": CAROL, "name": "carol.example", "note": waits});
@@ -318,7 +318,7 @@ fn a_home_that_is_known_is_given_a_while_before_it_is_said_not_to_answer() {
         assert_eq!(app.came_of(), "", "nothing is said of it yet");
         assert_eq!(
             app.row(CAROL)["note"]["waits"]["says"],
-            "Let it in under Security."
+            "Confirm with your passkey, on this device, to let it in."
         );
         app.pass(ms);
     }
@@ -335,7 +335,7 @@ fn a_home_that_is_known_is_given_a_while_before_it_is_said_not_to_answer() {
     app.stops();
     assert_eq!(
         app.row(CAROL)["note"]["waits"]["says"],
-        "Let it in under Security."
+        "Confirm with your passkey, on this device, to let it in."
     );
     (app.carol().lets, app.carol().names) = (Lets::In, Some(Ok(directory())));
     app.pass(60_000);
@@ -1311,13 +1311,14 @@ fn no_home_is_told_of_another() {
 // ----- By a private link.
 
 /// The link of the home that is called "linked" (`FakeHome::by_link`).
-const LINK: &str = "cyfr://link/1/4000/tcAbc/4cYxIsPrNWbu9FMUcDIval1FNltOfla7XQgPuc01Uys";
+pub(super) const LINK: &str =
+    "cyfr://link/1/4000/tcAbc/4cYxIsPrNWbu9FMUcDIval1FNltOfla7XQgPuc01Uys";
 /// Where it leads, by the word of `cyfr-dial`.
 const LINKED: &str = "http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000";
 
 impl App {
     /// The list is open, and a home stands behind a link.
-    fn asks_to_add_by_a_link(lets: Lets) -> Self {
+    pub(super) fn asks_to_add_by_a_link(lets: Lets) -> Self {
         let mut app = Self::live();
         let (mut linked, link) = FakeHome::by_link("linked", 4_000, app.holder.key());
         assert_eq!(link.as_str(), LINK);
@@ -1473,7 +1474,7 @@ fn a_row_by_a_link_is_asked_again() {
     assert_eq!(app.keeps(), [("CYFR".to_owned(), false)]);
     let code = shown_code(&app.holder.key().kid());
     let going = json!({"home": LINKED, "name": "CYFR", "by_link": true,
-        "note": {"waits": {"says": "Let it in under Security.", "code": code}}});
+        "note": {"waits": {"says": "Confirm with your passkey, on this device, to let it in.", "code": code}}});
     assert_eq!(app.shown["page"]["adding"], going);
     assert_eq!(app.row(LINKED)["by_link"], true);
     assert!(app.row("https://alice.example").get("by_link").is_none());
@@ -1491,7 +1492,7 @@ fn a_row_by_a_link_is_asked_again() {
 fn a_home_by_a_link_that_lets_the_device_go_is_told_of_in_its_words() {
     let mut app = App::asks_to_add_by_a_link(Lets::In);
     app.adds(LINK);
-    app.is_led(Ok(LINKED));
+    app.is_led(Ok(()));
     assert_eq!(app.goes_on(), LINKED);
     app.is_put_out(&Home::parse(LINKED).unwrap());
     let row = app.row(LINKED);
@@ -1557,10 +1558,10 @@ fn a_silent_home_is_said_to_have_been_gone_to_with_an_invitation() {
             app.shown["page"]["adding"].get("invited").is_some(),
             is.is_some()
         );
-        let (number, _) = app.leads.take().unwrap();
+        let (number, ..) = app.leads.take().unwrap();
         let (linked, now) = (Home::parse(LINKED).unwrap(), app.now());
         // It is led there, and nobody answers.
-        app.homes.led(number, Ok(linked.clone()), now);
+        app.homes.led(number, Ok(peer()), now);
         let acts = app.homes.looked(&linked, None, now);
         app.done(acts);
         assert_eq!(app.came_of(), "unreached");
@@ -1577,7 +1578,7 @@ fn a_relay_that_goes_away_is_told_from_a_home_that_falls_silent() {
     for (why, says) in [(Some(Unmet::Unrelayed), "unrelayed"), (None, "unreached")] {
         let mut app = App::asks_to_add_by_a_link(Lets::In);
         app.adds(LINK);
-        app.is_led(Ok(LINKED));
+        app.is_led(Ok(()));
         assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
         let home = app.doors.get_mut(LINKED).unwrap();
         (home.is_away, home.unmet) = (true, why);

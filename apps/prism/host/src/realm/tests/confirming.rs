@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a person meets whose home has this device wait: they let it in with
+//! their passkey, here. And what they meet who press a link elsewhere.
+
+use prima::identity::sign_in::{PasskeyAnswer, Purpose, Request, fragment, parse_fragment};
+use prima::json::object;
+
+use super::adding::{CAROL, LINK};
+use super::*;
+use crate::system::page::MAX_ADDRESS_CHARS;
+use crate::testkit::{Lets, TOO_LATE};
+
+/// What a passkey of alice's signed for `challenge`. That it did is the home's to
+/// see.
+fn signed(challenge: [u8; 32]) -> PasskeyAnswer {
+    let bytes = |bytes: &[u8]| prima::b64::encode(bytes).as_str().into();
+    let account = FakeLog::new(1).account().to_string();
+    let answer = object([
+        ("challenge", bytes(&challenge)),
+        ("identifier", account.as_str().into()),
+        ("credential_id", bytes(b"a passkey")),
+        ("authenticator_data", bytes(&[1; 37])),
+        ("client_data", bytes(b"{}")),
+        ("signature", bytes(b"a signature")),
+    ]);
+    PasskeyAnswer::read(&answer).unwrap()
+}
+
+/// The link by which the account's page hands it back.
+fn link_of(answer: &PasskeyAnswer) -> String {
+    format!(
+        "run.cyfr.app:/account/let-in?answer={}",
+        fragment(&answer.to_json())
+    )
+}
+
+impl App {
+    fn presses_confirm(&mut self) {
+        self.submits(&json!({"page": "homes", "act": {"confirm": {"home": CAROL}}}));
+    }
+
+    /// What the account's page was opened with last.
+    fn page_opened(&mut self) -> Request {
+        let address = self.pages.pop().expect("a page is opened");
+        let (page, carried) = address.split_once('#').unwrap();
+        assert_eq!(
+            page,
+            format!("{}/account/sign", directory().home().as_str())
+        );
+        Request::read(&parse_fragment(carried).unwrap()).unwrap()
+    }
+
+    fn comes_back(&mut self, link: &str) {
+        let now = self.now();
+        let acts = self.homes.returned(link, now);
+        self.done(acts);
+    }
+
+    fn is_said_by_carol(&mut self, said: &str) {
+        let (carol, now) = (origin("carol"), self.now());
+        let socket = self.homes.homes[self.homes.at(&carol).unwrap()].socket(Line::Device);
+        let acts = self.homes.text(&carol, socket, said, now);
+        self.done(acts);
+    }
+
+    /// What came of their passkey, as the page that waits has it.
+    fn passkey(&self) -> Json {
+        self.shown["page"]["adding"]["note"]["waits"]["passkey"].clone()
+    }
+
+    fn says_unasked(&self) -> bool {
+        self.shown["page"]["notice"] == "unasked"
+    }
+
+    /// A list that waits with carol's home.
+    fn waits_for_carol() -> Self {
+        let mut app = Self::asks_to_add(Lets::Wait);
+        app.adds(CAROL);
+        assert_eq!(app.came_of(), "waits");
+        app.did();
+        app
+    }
+}
+
+#[test]
+fn a_device_that_waits_is_let_in_by_a_passkey_there() {
+    let mut app = App::waits_for_carol();
+    assert!(
+        app.pages.is_empty(),
+        "nothing is opened before its person asks"
+    );
+    app.presses_confirm();
+    let request = app.page_opened();
+    let kid = app.holder.key().kid();
+    assert_eq!(request.audience, origin("carol"));
+    assert!(matches!(request.purpose, Purpose::LetIn { kid: of, .. } if of == kid));
+    assert_eq!(app.passkey(), json!({"opened": {}}));
+    app.comes_back(&link_of(&signed(request.challenge)));
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+    assert!(!app.homes.surface.is_open());
+    // The link that is pressed once more changes nothing, and alarms nobody.
+    app.comes_back(&link_of(&signed(request.challenge)));
+    assert!(!app.homes.surface.is_open());
+}
+
+/// The home loses the device while its person is at the browser: what they
+/// signed is brought as soon as it has it wait again. Nothing is asked anew for
+/// that by the app itself.
+#[test]
+fn what_was_signed_is_brought_over_the_next_channel() {
+    let mut app = App::waits_for_carol();
+    app.presses_confirm();
+    let request = app.page_opened();
+    app.hangs_up("carol", Close::TryAgain);
+    app.pass(10_000);
+    assert_eq!(app.passkey(), json!({"opened": {}}));
+    assert!(app.pages.is_empty(), "no page is opened by itself");
+    app.hangs_up("carol", Close::TryAgain);
+    app.comes_back(&link_of(&signed(request.challenge)));
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+}
+
+/// What a home does not take is said in its words, and the next press is its
+/// person's.
+#[test]
+fn a_home_that_does_not_take_it_is_asked_again_by_its_person() {
+    let mut app = App::waits_for_carol();
+    app.presses_confirm();
+    let first = app.page_opened();
+    // It is asked again, which ends what was asked before.
+    app.presses_confirm();
+    let second = app.page_opened();
+    app.comes_back(&link_of(&signed(first.challenge)));
+    assert!(app.says_unasked(), "{}", app.shown);
+    app.closes();
+    app.carol().confirms = None;
+    app.comes_back(&link_of(&signed(second.challenge)));
+    app.hangs_up("carol", Close::Unproven);
+    assert_eq!(app.passkey(), json!({"refused": {"says": TOO_LATE}}));
+    app.pass(10_000);
+    assert_eq!(app.came_of(), "waits");
+    assert_eq!(app.passkey(), json!({"refused": {"says": TOO_LATE}}));
+    assert!(app.pages.is_empty());
+    app.presses_confirm();
+    let third = app.page_opened();
+    app.comes_back(&link_of(&signed(third.challenge)));
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+}
+
+#[test]
+fn what_no_home_asked_for_is_told_of_and_brought_to_none() {
+    let mut app = App::waits_for_carol();
+    let heard = app.carol().texts.len();
+    app.comes_back(&link_of(&signed([5; 32])));
+    assert!(app.says_unasked(), "{}", app.shown);
+    assert_eq!(app.carol().texts.len(), heard);
+}
+
+/// A home has nothing signed by its own doing, nor for another device or
+/// another address.
+#[test]
+fn a_home_that_asks_for_something_else_has_no_page_opened() {
+    let of = |app: &App, home: Home, kid| {
+        let request = Request {
+            audience: home,
+            challenge: [7; 32],
+            expires_at: app.now().wall + 1,
+            return_to: None,
+            purpose: Purpose::LetIn { kid },
+        };
+        let said = prima::device::wire::FromHome::LetInRequest(Box::new(request));
+        prima::json::write(&said.to_json())
+    };
+    let mut app = App::waits_for_carol();
+    let own = app.holder.key().kid();
+    let said = of(&app, origin("carol"), own);
+    app.is_said_by_carol(&said);
+    assert!(app.pages.is_empty(), "nobody pressed");
+    for (home, kid) in [
+        (origin("bob"), own),
+        (origin("carol"), Digest::of(b"another device")),
+    ] {
+        let mut app = App::waits_for_carol();
+        app.carol().is_mute = true;
+        app.presses_confirm();
+        let said = of(&app, home, kid);
+        app.is_said_by_carol(&said);
+        assert!(app.pages.is_empty(), "{said}");
+    }
+}
+
+#[test]
+fn a_browser_that_does_not_open_is_said_where_they_pressed() {
+    let mut app = App::waits_for_carol();
+    app.presses_confirm();
+    app.page_opened();
+    let now = app.now();
+    let acts = app.homes.not_opened(now);
+    app.done(acts);
+    assert_eq!(app.passkey(), json!({"no_browser": {}}));
+    // Its person puts the system's window away: it waits as it did.
+    app.presses_confirm();
+    let acts = app.homes.not_returned(now);
+    app.done(acts);
+    assert_eq!(app.passkey(), Json::Null);
+}
+
+// ----- A link that is pressed elsewhere.
+
+#[test]
+fn a_link_that_is_pressed_is_offered_and_followed_by_nobody() {
+    let mut app = App::live();
+    app.comes_back(&format!("{LINK}/invite#{}", "A".repeat(43)));
+    let offered = app.shown["page"]["offered"].as_str().unwrap().to_owned();
+    assert!(offered.starts_with(LINK));
+    assert!(app.leads.is_none() && app.through.is_empty());
+    // It is sent as anything that is typed.
+    app.adds(&offered);
+    assert!(app.leads.is_some());
+    assert!(app.shown["page"].get("offered").is_none());
+
+    // Whoever wants none of it has their list.
+    let mut app = App::live();
+    app.comes_back(LINK);
+    app.submits(&json!({"page": "homes", "act": {"stop": {}}}));
+    assert!(app.shown["page"].get("offered").is_none());
+    app.comes_back(LINK);
+    app.closes();
+    app.lists();
+    assert!(app.shown["page"].get("offered").is_none());
+}
+
+#[test]
+fn a_link_that_is_pressed_by_nobody_who_is_signed_in_is_offered_then() {
+    let mut app = App::signed_out();
+    app.comes_back(LINK);
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    assert_eq!(app.homes.offered.as_deref(), Some(LINK));
+}
+
+#[test]
+fn what_is_no_link_to_a_home_is_offered_by_nobody() {
+    let long = format!("{LINK}{}", "A".repeat(MAX_ADDRESS_CHARS));
+    for link in [
+        "https://alice.example",
+        "file:///etc/passwd",
+        "run.cyfr.app:/elsewhere",
+        "cyfr://link/1/4000/tc A",
+        "cyfr://link/\u{202e}",
+        &long,
+    ] {
+        let mut app = App::live();
+        app.comes_back(link);
+        assert!(!app.homes.surface.is_open(), "{link}");
+    }
+}
