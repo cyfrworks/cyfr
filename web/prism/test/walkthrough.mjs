@@ -2,12 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The walkthrough in this machine's Chrome, against the stub home: whoever is
-// new is offered it, by a card that takes no keyboard and stands first for
-// whoever has one; each card stands within the screen, beside what it points
-// at and never over it, with the ring round that, on a desk and at a phone's
-// width; it is moved by keys, kept with its person, gone while a card of
-// CYFR's own is asked, and drawn without motion for whoever asked for less. Both ways
-// through are walked: whoever runs the CYFR, and somebody who was invited and
+// new is offered it, by a box that takes no keyboard and stands first for
+// whoever has one; each step's box stands within the screen, beside what it
+// points at and never over it, with the ring round that, on a desk and at a
+// phone's width; it is moved by keys, kept with its person, gone while a card
+// of CYFR's own is asked, and drawn without motion for whoever asked for less.
+// Both ways through are walked: whoever runs the CYFR, and somebody who was invited and
 // has no key. Who is done with it starts it again where a page's help is.
 //
 //   node build.mjs && node test/walkthrough.mjs [folder for pictures]
@@ -27,23 +27,23 @@ let passed = 0;
 const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The cards there are in a browser, each by its title and what it points at: the first of these that is on the screen. */
+/** The steps there are in a browser, each by its title and what it points at: the first of these that is on the screen. */
 const FIRST = ["This is your Aqua", [".composer"]];
 const THREADS = ["Today and your threads", [".thread-rows", ".drawer"]];
 const CANVAS = ["Every thread has a canvas", [".board", ".tabs", ".canvas-way"]];
 const PAGES = ["Entries, Automation, Files", [".rail"]];
 const SECURITY = ["Security", [".secures", ".settings-sections-toggle"]];
 /**
- * The two ways through, by whom the stub home has there: the cards each is shown, what the first says and what the last says, on which page the walk
- * ends, and what is kept of each card that a press came to, by its place among all the cards there are. Neither has said anything yet, so the thread has
- * no canvas, and no card for one.
+ * The two ways through, by whom the stub home has there: the steps each is shown, what the first says and what the last says, on which page the walk
+ * ends, and what is kept of each step that a press came to, by its place among all the steps there are. Neither has said anything yet, so the thread has
+ * no canvas, and no step for one.
  */
 const WAYS = [
   {
     name: "own",
     home: { bare: true, unused: true, keyless: true },
     first: "Your assistant. You write to it here once it is set up, at the end of this tour.",
-    cards: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-connect"]]],
+    steps: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-connect"]]],
     last: "Connect a program or a key here. One is enough.",
     ends: "settings",
     kept: [1, 3, 5, 6],
@@ -52,7 +52,7 @@ const WAYS = [
     name: "invited",
     home: { bare: true, unused: true, keyless: true, guest: true },
     first: "Your assistant. Ask @bob to share a key, or connect one of your own, and it answers here.",
-    cards: [FIRST, THREADS, PAGES, ["Your Aqua needs a key", [".its-aqua .acts button"]]],
+    steps: [FIRST, THREADS, PAGES, ["Your Aqua needs a key", [".its-aqua .acts button"]]],
     last: "Ask @bob to share a key with you, or connect one of your own in Settings.",
     ends: "thread",
     kept: [1, 3, 7],
@@ -68,24 +68,24 @@ function stands(targets) {
     return { left, top, right, bottom };
   };
   const root = document.querySelector(".walkthrough");
-  const [card, ring] = [".walkthrough-card", ".walkthrough-ring"].map((part) => root.querySelector(part));
+  const [frame, ring] = [".walkthrough-box", ".walkthrough-ring"].map((part) => root.querySelector(part));
   const drawn = (part) => !root.hidden && getComputedStyle(part).visibility === "visible";
   const at = document.activeElement;
   const first = [...document.querySelectorAll("button, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])")].find((made) => made.checkVisibility() && !made.disabled && !made.closest("[inert]"));
   return {
     hidden: root.hidden,
-    title: card.querySelector("h2").textContent,
-    words: card.querySelector("p").textContent,
-    count: card.querySelector(".walkthrough-count").textContent,
-    keys: [...card.querySelectorAll("button")].filter((made) => !made.hidden).map((made) => made.textContent),
-    card: drawn(card) ? box(card) : null,
+    title: frame.querySelector("h2").textContent,
+    words: frame.querySelector("p").textContent,
+    count: frame.querySelector(".walkthrough-count").textContent,
+    keys: [...frame.querySelectorAll("button")].filter((made) => !made.hidden).map((made) => made.textContent),
+    frame: drawn(frame) ? box(frame) : null,
     ring: drawn(ring) ? box(ring) : null,
     target: box(targets.flatMap((selector) => [...document.querySelectorAll(selector)]).find((made) => made.checkVisibility())),
-    keyboard: at === document.body || at === null ? "nowhere" : card.contains(at) ? at.textContent : "elsewhere",
-    firstKey: card.contains(first) ? first.textContent : "elsewhere",
-    said: card.querySelector("[role=status]")?.textContent,
-    moves: getComputedStyle(card).animationName,
-    tip: card.querySelector(".walkthrough-tip").getAttribute("data-side"),
+    keyboard: at === document.body || at === null ? "nowhere" : frame.contains(at) ? at.textContent : "elsewhere",
+    firstKey: frame.contains(first) ? first.textContent : "elsewhere",
+    said: frame.querySelector("[role=status]")?.textContent,
+    moves: getComputedStyle(frame).animationName,
+    tip: frame.querySelector(".walkthrough-tip").getAttribute("data-side"),
     page: document.body.getAttribute("data-page"),
     view: { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
   };
@@ -103,7 +103,7 @@ await proof(async (keep) => {
     await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
     await page.call(KERNEL, click, "button", "Sign in");
     await person(page, KERNEL).sign();
-    await page.waitFor(APP, "the card", () => getComputedStyle(document.querySelector(".walkthrough-card")).visibility === "visible");
+    await page.waitFor(APP, "the step", () => getComputedStyle(document.querySelector(".walkthrough-box")).visibility === "visible");
     assert.equal((await page.call(APP, stands, [])).moves, "none");
     step("it comes without motion for whoever asked for less");
     await page.close();
@@ -123,12 +123,12 @@ await proof(async (keep) => {
         }
       };
       const at = (targets = []) => page.call(APP, stands, targets);
-      /** The card `count`, once it stands: beside what it points at, or in the corner where its page has no such thing. */
-      const card = async (count, targets) => {
-        await page.waitFor(APP, `the card ${count}`, (count) => document.querySelector(".walkthrough-count")?.textContent === count && getComputedStyle(document.querySelector(".walkthrough-card")).visibility === "visible", count);
-        // What a press goes to is waited for, and the card settles where it stands then.
+      /** The step `count`, once it stands: beside what it points at, or in the corner where its page has no such thing. */
+      const comes = async (count, targets) => {
+        await page.waitFor(APP, `the step ${count}`, (count) => document.querySelector(".walkthrough-count")?.textContent === count && getComputedStyle(document.querySelector(".walkthrough-box")).visibility === "visible", count);
+        // What a press goes to is waited for, and the step settles where it stands then.
         let is = await at(targets);
-        const settled = ({ target, ring, card, view }) => (target ? ring !== null : card !== null && view.bottom - card.bottom <= 17 && view.right - card.right <= 17);
+        const settled = ({ target, ring, frame, view }) => (target ? ring !== null : frame !== null && view.bottom - frame.bottom <= 17 && view.right - frame.right <= 17);
         for (let tries = 0; tries < 40 && !settled(is); tries++) {
           await sleep(100);
           is = await at(targets);
@@ -136,17 +136,17 @@ await proof(async (keep) => {
         await sleep(250);
         return at(targets);
       };
-      /** Holds the card `is` to where a card may stand. */
+      /** Holds the step `is` to where a step may stand. */
       const holds = (is, what) => {
-        assert.ok(is.card && within(is.card, is.view), `${what}: the card is within the screen`);
-        assert.ok(is.card.right - is.card.left <= is.view.right - 32 + 1, `${what}: and leaves the screen its edges`);
-        // What its page does not have has no ring, and the card is in the corner, pointing at nothing.
-        if (!is.target) return assert.deepEqual([is.ring, is.tip, Math.round(is.view.bottom - is.card.bottom), Math.round(is.view.right - is.card.right)], [null, null, 16, 16], what);
-        // What leaves no room beside it has the card in the corner at its foot, over its end.
-        if (!is.tip) return assert.deepEqual([Math.round(is.view.bottom - is.card.bottom), Math.round(is.view.right - is.card.right)], [16, 16], `${what}: in the corner`);
+        assert.ok(is.frame && within(is.frame, is.view), `${what}: the box is within the screen`);
+        assert.ok(is.frame.right - is.frame.left <= is.view.right - 32 + 1, `${what}: and leaves the screen its edges`);
+        // What its page does not have has no ring, and the step is in the corner, pointing at nothing.
+        if (!is.target) return assert.deepEqual([is.ring, is.tip, Math.round(is.view.bottom - is.frame.bottom), Math.round(is.view.right - is.frame.right)], [null, null, 16, 16], what);
+        // What leaves no room beside it has the step in the corner at its foot, over its end.
+        if (!is.tip) return assert.deepEqual([Math.round(is.view.bottom - is.frame.bottom), Math.round(is.view.right - is.frame.right)], [16, 16], `${what}: in the corner`);
         // What reaches the screen's edge has the ring just inside it.
         assert.ok(is.ring && within(is.target, is.ring, 4) && within(is.ring, is.view), `${what}: the ring is round what it points at`);
-        assert.equal(overlap(is.card, is.target), false, `${what}: the card is not over it`);
+        assert.equal(overlap(is.frame, is.target), false, `${what}: the box is not over it`);
       };
       const writes = () => home.heard.map((text) => JSON.parse(text)).filter(({ t, op }) => t === "call" && op === "file.write").map(({ args }) => JSON.parse(args.content.text).around);
 
@@ -158,14 +158,14 @@ await proof(async (keep) => {
       await page.waitFor(APP, "today's thread", () => document.querySelector(".composer textarea") !== null);
 
       // The offer.
-      const of = way.cards.length;
-      let is = await card(`1 of ${of}`, FIRST[1]);
+      const of = way.steps.length;
+      let is = await comes(`1 of ${of}`, FIRST[1]);
       assert.deepEqual([is.title, is.words, is.keys], ["This is your Aqua", way.first, ["Skip", "Next"]]);
       holds(is, "the offer");
       assert.equal(is.keyboard, "nowhere", "it took no keyboard");
-      assert.equal(is.firstKey, "Skip", "whoever moves by the keyboard meets the card first");
+      assert.equal(is.firstKey, "Skip", "whoever moves by the keyboard meets the step first");
       assert.equal(is.said, `${is.title}${is.words}`, "what it says is a status");
-      assert.deepEqual(writes(), [], "nothing is kept of a card that nobody pressed");
+      assert.deepEqual(writes(), [], "nothing is kept of a step that nobody pressed");
       step(`${way.name}, ${size}: whoever is new is offered it beside the message box, and it takes no keyboard`);
       await shoot("1");
 
@@ -178,28 +178,28 @@ await proof(async (keep) => {
         await answer("Read this file?", "Allow once");
         assert.equal(await answered, "allow_once");
         await page.waitFor(APP, "the walkthrough back", () => !document.querySelector(".walkthrough").hidden);
-        holds(await card(`1 of ${of}`, FIRST[1]), "back from the card");
+        holds(await comes(`1 of ${of}`, FIRST[1]), "back from the card");
         step("it lies over no card of CYFR's own");
       }
 
       // By the keyboard: Enter on Next, which keeps the keyboard.
-      await page.call(APP, () => [...document.querySelectorAll(".walkthrough-card button")].find((made) => made.textContent === "Next").focus());
+      await page.call(APP, () => [...document.querySelectorAll(".walkthrough-box button")].find((made) => made.textContent === "Next").focus());
       for (let nth = 1; nth < of; nth++) {
         await page.type("\n");
-        const [title, targets] = way.cards[nth];
+        const [title, targets] = way.steps[nth];
         const isLast = nth === of - 1;
-        is = await card(`${nth + 1} of ${of}`, targets);
-        assert.deepEqual([is.title, is.keyboard], [title, isLast ? "Done" : "Next"], `card ${nth + 1}`);
-        assert.ok(is.target, `card ${nth + 1}: what it points at is on the screen`);
-        holds(is, `card ${nth + 1}`);
+        is = await comes(`${nth + 1} of ${of}`, targets);
+        assert.deepEqual([is.title, is.keyboard], [title, isLast ? "Done" : "Next"], `step ${nth + 1}`);
+        assert.ok(is.target, `step ${nth + 1}: what it points at is on the screen`);
+        holds(is, `step ${nth + 1}`);
         // A guest is led to no page of Settings.
-        if (way.ends === "thread") assert.equal(is.page, "thread", `card ${nth + 1}`);
+        if (way.ends === "thread") assert.equal(is.page, "thread", `step ${nth + 1}`);
         await shoot(`${nth + 1}`);
       }
-      assert.deepEqual(writes(), way.kept, "each card that was reached is kept with its person");
-      step(`${way.name}, ${size}: each card is come to by the keyboard, stands beside what it points at, and is kept with its person`);
+      assert.deepEqual(writes(), way.kept, "each step that was reached is kept with its person");
+      step(`${way.name}, ${size}: each step is come to by the keyboard, stands beside what it points at, and is kept with its person`);
 
-      // The last card says how their Aqua stands: at what sets it up on its own page, or at what today's thread has a guest ask whoever invited them.
+      // The last step says how their Aqua stands: at what sets it up on its own page, or at what today's thread has a guest ask whoever invited them.
       assert.deepEqual([is.words, is.keys, is.page], [way.last, ["Back", "Done"], way.ends]);
       // Done by the keyboard: it is gone, that is kept, and the keyboard is on the page.
       await page.type("\n");
@@ -209,7 +209,7 @@ await proof(async (keep) => {
       step(`${way.name}, ${size}: the walk ends ${way.ends === "thread" ? "on today's thread, at whom to ask" : "at what sets their Aqua up"}, and Done ends it for good`);
 
       if (way.name === "own" && size === "desk") {
-        // Opened again, nothing is offered. Show me around starts it again, and Escape in the card leaves it.
+        // Opened again, nothing is offered. Show me around starts it again, and Escape in the step leaves it.
         await page.goto(`${home.origin}/`);
         // It opens where its person was: on their Aqua's page, in Settings, whose help has the way to be shown around again.
         await page.waitFor(APP, "the page's help", () => document.querySelector(".help summary") !== null);
@@ -223,7 +223,7 @@ await proof(async (keep) => {
           starts.focus();
           starts.click();
         });
-        is = await card(`1 of ${of}`, FIRST[1]);
+        is = await comes(`1 of ${of}`, FIRST[1]);
         assert.deepEqual([is.title, is.keyboard], ["This is your Aqua", "Next"]);
         holds(is, "started again");
         await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -237,7 +237,7 @@ await proof(async (keep) => {
     }
   }
   {
-    // Somebody whose Aqua has a key for its model, who was shown around before: the first card promises nothing, and the last says that it is set up.
+    // Somebody whose Aqua has a key for its model, who was shown around before: the first step promises nothing, and the last says that it is set up.
     const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), keyless: true }));
     const page = keep(await browser());
     const { sign, store } = person(page, KERNEL);
@@ -253,7 +253,7 @@ await proof(async (keep) => {
     await page.call(APP, () => document.querySelector(".help summary").click());
     await page.waitFor(APP, "Show me around", () => [...document.querySelectorAll(".help button")].some((made) => made.textContent === "Show me around" && made.checkVisibility()));
     await page.call(APP, click, ".help button", "Show me around");
-    const shown = (count) => page.waitFor(APP, `the card ${count}`, (count) => document.querySelector(".walkthrough-count")?.textContent === count && document.querySelector(".walkthrough-ring").hasAttribute("data-placed"), count);
+    const shown = (count) => page.waitFor(APP, `the step ${count}`, (count) => document.querySelector(".walkthrough-count")?.textContent === count && document.querySelector(".walkthrough-ring").hasAttribute("data-placed"), count);
     const shoot = async (name) => {
       if (!pictures) return;
       for (const scheme of ["light", "dark"]) {
@@ -262,23 +262,23 @@ await proof(async (keep) => {
         await writeFile(join(pictures, `set-up-desk-${name}-${scheme}.png`), await page.screenshot());
       }
     };
-    // Their thread has the way to its canvas, so there is a card for that too.
-    const cards = [FIRST, THREADS, CANVAS, PAGES, SECURITY, ["Your Aqua is set up", ["#aqua-ready"]]];
+    // Their thread has the way to its canvas, so there is a step for that too.
+    const steps = [FIRST, THREADS, CANVAS, PAGES, SECURITY, ["Your Aqua is set up", ["#aqua-ready"]]];
     await shown("1 of 6");
     await sleep(300);
     let is = await page.call(APP, stands, FIRST[1]);
     assert.deepEqual([is.title, is.words, is.page], ["This is your Aqua", "Your assistant. Write to it here: it answers, remembers and makes things for you.", "thread"]);
     await shoot("1");
-    for (let nth = 1; nth < cards.length; nth++) {
-      await page.call(APP, click, ".walkthrough-card button", "Next");
+    for (let nth = 1; nth < steps.length; nth++) {
+      await page.call(APP, click, ".walkthrough-box button", "Next");
       await shown(`${nth + 1} of 6`);
       await sleep(300);
-      const [title, targets] = cards[nth];
+      const [title, targets] = steps[nth];
       is = await page.call(APP, stands, targets);
-      assert.deepEqual([is.title, is.target !== null && is.ring !== null], [title, true], `card ${nth + 1}`);
+      assert.deepEqual([is.title, is.target !== null && is.ring !== null], [title, true], `step ${nth + 1}`);
       await shoot(`${nth + 1}`);
     }
     assert.deepEqual([is.words, is.keys], ["This says whether it can answer. Write to it in Today.", ["Back", "Done"]]);
-    step("one whose Aqua is set up is told so, is promised nothing at the first card, and has a card for the canvas of a thread that has one");
+    step("one whose Aqua is set up is told so, is promised nothing at the first step, and has a step for the canvas of a thread that has one");
   }
 });

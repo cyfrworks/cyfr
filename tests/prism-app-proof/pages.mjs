@@ -39,9 +39,9 @@ export const SAYS = {
   live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Connect a program you have a plan for, or an API key, so your Aqua can reply",
-  /** The first card of what shows whoever is new at a home around, and each card after it as far as the one of the home's name, which the app alone has. */
+  /** The first step of what shows whoever is new at a home around, and each step after it as far as the one of the home's name, which the app alone has. */
   around: "This is your Aqua",
-  aroundCards: ["Today and your threads", "Entries, Automation, Files", "This is the CYFR you are in."],
+  aroundSteps: ["Today and your threads", "Entries, Automation, Files", "This is the CYFR you are in."],
   carries: (name) => `Take ${name} off`,
   sent: (name) => `${name},`,
   // Cards, by what they ask, and what is said of one that was signed.
@@ -73,7 +73,7 @@ export function pages(desk) {
     await desk.sees(SAYS.live(host));
     await desk.sees(SAYS.keyless);
   }
-  /** Leaves what shows them around, at whichever card of it they are. */
+  /** Leaves what shows them around, at whichever step of it they are. */
   async function skips() {
     await presses("Skip");
     await until("the end of what shows them around", async () => !/^button: Skip$/m.test(await desk.shows()));
@@ -113,12 +113,12 @@ export function pages(desk) {
       await presses("Close");
       await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
     },
-    /** Is shown around at a home they are new at, card by card as far as the one of the home's name, and leaves it there. */
+    /** Is shown around at a home they are new at, step by step as far as the one of the home's name, and leaves it there. */
     async isShownAround() {
       await desk.sees(SAYS.around);
-      for (const card of SAYS.aroundCards) {
+      for (const step of SAYS.aroundSteps) {
         await presses("Next");
-        await desk.sees(card);
+        await desk.sees(step);
       }
       await desk.picture("shown-around");
       await skips();

@@ -1029,21 +1029,21 @@ select + .filled { margin-block-start: var(--space-2); }
 .help p { margin: 0; font-size: 14px; }
 .thread-head:has(> .page-help:not([hidden])) > h1 { flex: none; }
 .thread-head .help { margin-inline: var(--space-1) auto; }
-/* The walkthrough (walkthrough.ts): a ring round one thing and a card beside it, over the page and under every card of CYFR's own. Each frame writes where
+/* The walkthrough (walkthrough.ts): a ring round one thing and a box beside it that says what the thing is, over the page and under every card of CYFR's own. Each frame writes where
  * they stand, and until one has neither is drawn. Both are in ink: teal is the keyboard's focus, and purple says that something waits. */
 .walkthrough { display: contents; }
-.walkthrough-ring, .walkthrough-card { position: fixed; z-index: 8; inset: 0 auto auto 0; box-sizing: border-box; }
-:is(.walkthrough-ring, .walkthrough-card):not([data-placed]) { visibility: hidden; }
+.walkthrough-ring, .walkthrough-box { position: fixed; z-index: 8; inset: 0 auto auto 0; box-sizing: border-box; }
+:is(.walkthrough-ring, .walkthrough-box):not([data-placed]) { visibility: hidden; }
 .walkthrough-ring { border: 3px solid var(--ink-primary); border-radius: 1.125rem; pointer-events: none; }
-.walkthrough-card { width: min(22rem, calc(100vw - 2 * var(--space-4))); padding: 14px var(--space-5) var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-2xl); background: var(--surface-raised); color: var(--ink-primary); box-shadow: var(--overlay-shadow); }
+.walkthrough-box { width: min(22rem, calc(100vw - 2 * var(--space-4))); padding: 14px var(--space-5) var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-2xl); background: var(--surface-raised); color: var(--ink-primary); box-shadow: var(--overlay-shadow); }
 .walkthrough-head { display: flex; align-items: center; gap: 10px; }
 .walkthrough-head > .glyph.aqua-face { flex: none; width: 40px; height: 40px; margin: 0 0 0 -4px; }
-.walkthrough-card h2 { flex: 1; min-width: 0; margin: 0; font: var(--weight-bold) 18px/1.3 var(--font-display); letter-spacing: var(--display-spacing); }
-.walkthrough-card p { margin: 6px 0 0; color: var(--ink-secondary); font-size: 15px; line-height: 1.45; }
-.walkthrough-card footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1); margin-block-start: var(--space-4); }
+.walkthrough-box h2 { flex: 1; min-width: 0; margin: 0; font: var(--weight-bold) 18px/1.3 var(--font-display); letter-spacing: var(--display-spacing); }
+.walkthrough-box p { margin: 6px 0 0; color: var(--ink-secondary); font-size: 15px; line-height: 1.45; }
+.walkthrough-box footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1); margin-block-start: var(--space-4); }
 .walkthrough-count { margin-inline-end: auto; color: var(--ink-muted); font-size: 13px; }
-.walkthrough-card footer button:not(.primary) { border-color: transparent; background: none; }
-.walkthrough-card footer button:not(.primary):hover { background: var(--surface-subtle); }
+.walkthrough-box footer button:not(.primary) { border-color: transparent; background: none; }
+.walkthrough-box footer button:not(.primary):hover { background: var(--surface-subtle); }
 .walkthrough-tip { position: absolute; width: 14px; height: 14px; rotate: 45deg; border: 1px solid var(--border-strong); background: var(--surface-raised); }
 .walkthrough-tip[data-side="right"] { left: -8px; border-block-start: 0; border-inline-end: 0; }
 .walkthrough-tip[data-side="left"] { left: auto; right: -8px; border-block-end: 0; border-inline-start: 0; }
@@ -1051,7 +1051,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .walkthrough-tip[data-side="above"] { top: auto; bottom: -8px; border-block-start: 0; border-inline-start: 0; }
 .walkthrough-tip:not([data-side]) { display: none; }
 @keyframes walkthrough-comes { from { opacity: 0; } }
-@media (prefers-reduced-motion: no-preference) { :is(.walkthrough-ring, .walkthrough-card)[data-placed] { animation: walkthrough-comes 160ms ease-out; } }
+@media (prefers-reduced-motion: no-preference) { :is(.walkthrough-ring, .walkthrough-box)[data-placed] { animation: walkthrough-comes 160ms ease-out; } }
 /* What its person does first stands on it, and once. */
 .thread:has(.message-empty:not([hidden]) > .first) > .tools { display: none; }
 .thread:has(.message-empty:not([hidden]) > .first) .composer { margin-block-end: var(--space-3); }

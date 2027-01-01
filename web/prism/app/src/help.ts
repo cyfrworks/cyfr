@@ -12,7 +12,7 @@ import type { Ground } from "./parts.ts";
 /** The release this application was built as, which the build gives it. */
 declare const CYFR_RELEASE: string;
 
-/** What shows a person around is called, on its button here and on the cards it leads to. */
+/** What shows a person around is called, on its button here and on the steps it leads to. */
 export const AROUND = "Show me around";
 /** What that begins: the walkthrough says so as it is mounted. */
 let begins: (() => void) | undefined;

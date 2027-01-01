@@ -163,7 +163,7 @@ async function slice() {
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
   await app.isShownAround();
-  said("whoever is new at a home is shown around by a card at each thing, as far as the name that leads to their other homes, and leaves it");
+  said("whoever is new at a home is shown around, one thing after another with a ring round it, as far as the name that leads to their other homes, and leaves it");
 
   if (!desk.isThere) {
     await sendsPicture(desk, said);
