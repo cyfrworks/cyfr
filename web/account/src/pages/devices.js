@@ -93,7 +93,14 @@ export async function run(doc, env) {
         await reread()
         kept = await addition(env, session, await shownName(place, session.identifier))
       }
-      const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
+      let read
+      try {
+        read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
+      } catch (error) {
+        // Refused for good, the passkey is on their device and on no account.
+        if (kept === null) refuse("made_not_added")
+        throw error
+      }
       kept = null
       session = {...session, ...read}
       draw()

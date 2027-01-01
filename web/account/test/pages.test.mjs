@@ -1454,7 +1454,7 @@ describe("/account/devices adds a passkey", () => {
     // Between the page's read and its append, a device is added elsewhere.
     env.wire.before = () => withDevice(account.passkeyEnv)
     await press()
-    assert.equal(error(), "Your account changed meanwhile. Start again.")
+    assert.equal(error(), NOT_ADDED)
     assert.equal(env.wire.posts.length, 1)
     const refusedBody = env.wire.posts[0]
     assert.equal(net.logs.get(identifier).length, 3, "only the device landed")
@@ -1607,7 +1607,7 @@ describe("/account/devices adds a passkey", () => {
     assert.equal(error(), "")
     browser.calls.length = 0
     await press()
-    assert.equal(error(), "Your account changed meanwhile. Start again.")
+    assert.equal(error(), NOT_ADDED)
     assert.deepEqual(browser.calls, [], "the kept addition was tried, with no ceremony")
     assert.equal(env.wire.posts.filter((body) => body === addition).length, 2)
     assert.equal(doc.getElementById("add-note").hidden, true, "and dropped")
