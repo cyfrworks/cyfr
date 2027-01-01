@@ -1052,7 +1052,7 @@ def check_desktop(desktop, workflows):
                 return f"{name}'s {job_name} has the environment that holds the signing keys, or may have"
             calls = "desktop.yml" in str(job.get("uses"))
             if calls != ((name, job_name) in CALLS_IT) or calls and job.get("secrets") != "inherit":
-                return f"{name}'s {job_name} calls desktop.yml with {job.get('secrets')!r}"
+                return f"{name}'s {job_name} calls desktop.yml and is none that may, or hands it something else than the repository's secrets at once"
             if job.get("secrets") == "inherit" and not calls:
                 return f"{name}'s {job_name} hands on every secret"
         for path, _, read in reads_in(workflow):
