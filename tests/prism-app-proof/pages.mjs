@@ -27,6 +27,8 @@ export const SAYS = {
   another: "Add a CYFR…",
   /** What is at the head of the strip, by which its person goes to another. */
   named: (host) => `${host}, your CYFRs`,
+  /** Its line in that menu, while something there is new to them. */
+  hasNews: (host) => `${host} · New`,
   live: (host) => `Live · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Add a model key so your Aqua can reply",
@@ -55,6 +57,11 @@ export const SAYS = {
 /** What their person does on the app's pages, with the hands of `desk`. */
 export function pages(desk) {
   const presses = (called) => desk.presses("button", called);
+  const pressesLine = async (called) => {
+    console.log(`TRIAL ${Date.now()} presses ${called}`);
+    await desk.presses("menu item", called);
+    console.log(`TRIAL ${Date.now()} pressed`);
+  };
   /** Types the link to a home where the page asks for it, which opens it once it has let this computer in. */
   async function adds(host, link) {
     await desk.types("entry", "Link", link);
@@ -92,17 +99,17 @@ export function pages(desk) {
     /** Adds another, by the menu. */
     async adds(host, link) {
       await app.looksAtHomes();
-      await line(SAYS.another);
+      await pressesLine(SAYS.another);
       await adds(host, link);
     },
-    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu. */
-    async opens(host) {
+    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu, which is called `line`. */
+    async opens(host, line = host) {
       await app.looksAtHomes();
-      await line(/home/.test(host) && (await desk.shows()).includes("home.test · New") ? `${host} · New` : host);
+      await pressesLine(line);
     },
     /** The same, until it is there. */
-    async goes(host) {
-      await app.opens(host);
+    async goes(host, line) {
+      await app.opens(host, line);
       await desk.sees(SAYS.live(host));
       await desk.sees(SAYS.named(host));
     },
