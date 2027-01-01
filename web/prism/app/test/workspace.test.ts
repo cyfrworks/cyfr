@@ -614,12 +614,12 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
       const turn = at.body.classed("turn")[0] as Page;
       const way = lent ? "Open Your Aqua" : "Add a credential";
       // Nothing failed where no key is there yet: what they wrote is kept, and who gives their Aqua a key is said, and where.
-      const kept = "What you wrote is kept. Your Aqua has no key for its model yet, so nothing answers.";
+      const kept = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model.";
       assert.equal(turn.textContent.replace(way, ""), lent
         ? `Your Aqua could not answer. ${LENT} Then ask again.`
         : runs
           ? `${kept} Add one from the model’s provider, then ask again.`
-          : `${kept} Whoever runs this CYFR can share one with you, under Shares in their Settings, or you can add your own. Then ask again.`);
+          : `${kept} Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`);
       assert.ok(turn.button(way));
     }
   }

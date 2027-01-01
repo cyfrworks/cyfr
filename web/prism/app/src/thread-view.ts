@@ -24,7 +24,7 @@ import type { Attached, Author, PlacedTile } from "./gen/thread.ts";
 import { type PickedFile, Refused } from "./kernel.ts";
 import { keyed } from "./keyed.ts";
 import { drawn } from "./markdown.ts";
-import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
+import { Choices, type Ground, SAVED, bytes, facts, picker, row, when } from "./parts.ts";
 import { nothingYet } from "./nothing.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
@@ -889,7 +889,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const saved = el("span", { class: "quiet", role: "status" });
     const save = button("Save", async () => {
       saved.textContent = "";
-      if (await asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved.")) saved.textContent = " Saved.";
+      if (await asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved.")) saved.textContent = ` ${SAVED(ground.bar)}`;
     });
     const label = el("figcaption", { class: "file" }, `${name}, ${bytes(size)} `, save, saved);
     const show = button("Show", async () => {

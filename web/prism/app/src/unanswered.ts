@@ -20,14 +20,14 @@ interface Told {
   way?: Way;
 }
 
-/** That nothing was lost and nothing failed, where an Aqua has nothing to think with yet. */
-const KEPT = (who: string) => `What you wrote is kept. ${who} has no key for its model yet, so nothing answers.`;
+/** That nothing was lost and nothing failed, where an Aqua has no key that fits its model: none yet, or none any more since one was removed or a share of one ended. */
+const KEPT = (who: string) => `Your message is in the thread. ${who} doesn’t have a key it can use for this model.`;
 
 const THE_CREW: Way = ["Open Your Aqua", { page: "settings", section: "aqua" }];
 const PROGRAMS: Way = ["Open your programs", { page: "automation" }];
 
 const UNANSWERED: Record<Unanswered, Told> = {
-  key_missing: { says: (who) => `${KEPT(who)} Add one from the model’s provider, then ask again.`, guest: (who) => `${KEPT(who)} Whoever runs this CYFR can share one with you, under Shares in their Settings, or you can add your own. Then ask again.`, way: ["Add a credential", "credential"] },
+  key_missing: { says: (who) => `${KEPT(who)} Add one from the model’s provider, then ask again.`, guest: (who) => `${KEPT(who)} Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: ["Add a credential", "credential"] },
   key_elsewhere: { says: "No key fitted where this model was asked, at the address you set for it. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
   key_refused: { says: "The model’s provider did not take the key. Replace it with one that works, then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
   model_unknown: { says: "The model chosen for it does not exist where it was asked for. Choose another.", way: THE_CREW },

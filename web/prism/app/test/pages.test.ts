@@ -3526,7 +3526,13 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   await settle();
   assert.deepEqual(kernel.hosted, [["download", "data/notes.md"]]);
   // That it is saved is said, in the page's quiet place for what was done: the host says where in its own window alone.
-  assert.equal(made.classed("feedback")[0]?.textContent, "Saved “notes.md”.");
+  assert.equal(made.classed("feedback")[0]?.textContent, "Check your browser’s downloads.");
+  // In the app the host answers once the file is written: there it is saved.
+  const { ground: app } = await ground({}, undefined, false);
+  const there = await shown(files(app));
+  there.button("Download").click();
+  await settle();
+  assert.equal(there.classed("feedback")[0]?.textContent, "Saved.");
   assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   kernel.picked = [{ name: "big.bin", media: "", size: 400_000, bytes: new Uint8Array(400_000).fill(7).buffer }];
   made.button("Put files here").click();
@@ -4852,8 +4858,8 @@ test("an open group that is titled as a pair is called never looks like the pair
 
 test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds one, and anybody else is told who can share one", async () => {
   for (const [runs, says] of [
-    [true, "What you wrote is kept. Your Aqua has no key for its model yet, so nothing answers. Add one from the model’s provider, then ask again."],
-    [false, "What you wrote is kept. Your Aqua has no key for its model yet, so nothing answers. Whoever runs this CYFR can share one with you, under Shares in their Settings, or you can add your own. Then ask again."],
+    [true, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add one from the model’s provider, then ask again."],
+    [false, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again."],
   ] as const) {
     const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs) });
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
@@ -4874,7 +4880,7 @@ test("whoever was lent a key that is for another address is told which, and wher
     "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } }, ...(changes ? { changes } : {}) } },
   });
   const ELSE = " Choose a model at that address under Your Aqua, or get a key for api.openai.com. Then ask again.";
-  const NONE = "What you wrote is kept. Your Aqua has no key for its model yet, so nothing answers. Whoever runs this CYFR can share one with you, under Shares in their Settings, or you can add your own. Then ask again.";
+  const NONE = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
     [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua could not answer. It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
@@ -4944,7 +4950,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
   await settle();
-  assert.match(told(), /^What you wrote is kept\. Your Aqua has no key for its model yet, so nothing answers\. Add one from the model’s provider, then ask again\./);
+  assert.match(told(), /^Your message is in the thread\. Your Aqua doesn’t have a key it can use for this model\. Add one from the model’s provider, then ask again\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
@@ -5483,7 +5489,7 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
   await press(1, "Save");
   // Beside what saved it, it says that it is saved.
-  assert.equal(figure(1).tagged("span").some((said) => said.textContent === " Saved."), true);
+  assert.equal(figure(1).tagged("span").some((said) => said.textContent === " Check your browser’s downloads."), true);
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} ${first} 1`]]);
   // What was asked to be seen is put away again, and asked for once more.
   assert.deepEqual(figure(1).tagged("button").map(({ textContent }) => textContent), ["Save", "Hide"]);

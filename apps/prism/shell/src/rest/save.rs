@@ -11,6 +11,7 @@ use std::sync::{Mutex, PoisonError};
 
 use prism_host::bridge::Reply;
 use prism_host::prima::GateRejection;
+use prism_host::prima::identity::Identifier;
 use prism_host::realm::Asker;
 use tauri::Manager as _;
 use tauri_plugin_dialog::FilePath;
@@ -20,11 +21,12 @@ use crate::Shell;
 
 /// Where the person said that the one file being saved goes, and the folder
 /// they saved in last, while this program runs: the system's window begins
-/// there the next time, and not at the folder it begins at by itself.
+/// there the next time, and not at the folder it begins at by itself. That
+/// folder is its person's: whoever signs in after them begins as anybody does.
 #[derive(Default)]
 pub(super) struct Said {
     place: Mutex<Option<(Asker, Place)>>,
-    last: Mutex<Option<PathBuf>>,
+    last: Mutex<Option<(Identifier, PathBuf)>>,
 }
 
 impl Said {
@@ -37,23 +39,35 @@ impl Said {
         said.take_if(|(of, _)| *of == asker).map(|(_, place)| place)
     }
 
-    /// A file was saved at `path`: the next is offered beside it.
-    fn saved_at(&self, path: &Path) {
-        let folder = path.parent().map(Path::to_path_buf);
+    /// A file of `whose` was saved at `path`: their next is offered beside it.
+    fn saved_at(&self, whose: Identifier, path: &Path) {
+        let folder = path.parent().map(|folder| (whose, folder.to_path_buf()));
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = folder;
     }
 
-    /// The folder of the last file that was saved, where it is still one.
-    fn last(&self) -> Option<PathBuf> {
+    /// The folder of the last file that `whose` saved, where it is still one.
+    fn last(&self, whose: Identifier) -> Option<PathBuf> {
         let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        last.clone().filter(|folder| folder.is_dir())
+        let (of, folder) = last.as_ref()?;
+        (*of == whose && folder.is_dir()).then(|| folder.clone())
     }
+}
+
+/// Who is signed in as something is asked of the shell.
+fn whose(shell: &Shell) -> Option<Identifier> {
+    let mut whose = None;
+    shell.with(|homes, _| {
+        whose = homes.whose();
+        Vec::new()
+    });
+    whose
 }
 
 /// Has the person say where a file of this name goes. Before it takes the
 /// place of another, the system's window asks them.
 pub(crate) fn ask(shell: &Shell, asker: Asker, name: String) {
-    let last = shell.app().state::<Said>().last();
+    let whose = whose(shell);
+    let last = whose.and_then(|whose| shell.app().state::<Said>().last(whose));
     dialog::choose(
         shell,
         asker,
@@ -74,7 +88,8 @@ pub(crate) fn ask(shell: &Shell, asker: Asker, name: String) {
                 shell.with(|homes, _| homes.replied(asker, Err(unsaved())));
                 return;
             };
-            shell.app().state::<Said>().keep(asker, Place::now(path));
+            let place = Place::now(path, whose);
+            shell.app().state::<Said>().keep(asker, place);
             shell.with(|homes, now| homes.placed(asker, now));
         },
     );
@@ -87,7 +102,10 @@ pub(crate) fn write(shell: &Shell, asker: Asker, bytes: Vec<u8>) {
     shell.answer(asker, move || {
         let place = place.filter(|place| place.write(&bytes).is_ok());
         let place = place.ok_or_else(unsaved)?;
-        app.state::<Said>().saved_at(&place.path);
+        // It is theirs who said where it goes, whoever is signed in by now.
+        if let Some(whose) = place.whose {
+            app.state::<Said>().saved_at(whose, &place.path);
+        }
         Ok(Reply::Saved)
     });
 }
@@ -101,12 +119,18 @@ struct Place {
     /// Whether a file was there as the person said so, which they were then
     /// asked about.
     replaces: bool,
+    /// Who said so, where somebody was signed in.
+    whose: Option<Identifier>,
 }
 
 impl Place {
-    fn now(path: PathBuf) -> Self {
+    fn now(path: PathBuf, whose: Option<Identifier>) -> Self {
         let replaces = path.exists();
-        Self { path, replaces }
+        Self {
+            path,
+            replaces,
+            whose,
+        }
     }
 
     /// Writes all of `bytes` there, or leaves what is there as it is. A file
@@ -190,10 +214,10 @@ mod tests {
     fn a_file_is_there_whole_and_nothing_beside_it() {
         let folder = Folder::new("saved");
         let path = folder.0.join("a.md");
-        Place::now(path.clone()).write(b"one").unwrap();
+        Place::now(path.clone(), None).write(b"one").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"one");
         // Their person was asked before it takes the place of the first.
-        Place::now(path.clone()).write(b"").unwrap();
+        Place::now(path.clone(), None).write(b"").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"");
         assert_eq!(names(&folder), ["a.md"]);
     }
@@ -202,7 +226,7 @@ mod tests {
     fn what_came_there_since_is_not_written_over() {
         let folder = Folder::new("since");
         let path = folder.0.join("a.md");
-        let place = Place::now(path.clone());
+        let place = Place::now(path.clone(), None);
         fs::write(&path, b"another's").unwrap();
         assert!(place.write(b"one").is_err());
         assert_eq!(fs::read(&path).unwrap(), b"another's");
@@ -212,8 +236,12 @@ mod tests {
     #[test]
     fn what_cannot_be_written_leaves_nothing() {
         let folder = Folder::new("nowhere");
-        assert!(Place::now(folder.0.join("no/a.md")).write(b"one").is_err());
-        assert!(Place::now(folder.0.clone()).write(b"one").is_err());
+        assert!(
+            Place::now(folder.0.join("no/a.md"), None)
+                .write(b"one")
+                .is_err()
+        );
+        assert!(Place::now(folder.0.clone(), None).write(b"one").is_err());
         assert_eq!(names(&folder), Vec::<String>::new());
     }
 
@@ -224,7 +252,7 @@ mod tests {
         let (real, link) = (folder.0.join("real"), folder.0.join("link"));
         fs::write(&real, b"old").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        Place::now(link.clone()).write(b"new").unwrap();
+        Place::now(link.clone(), None).write(b"new").unwrap();
         assert_eq!(fs::read(&real).unwrap(), b"new");
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     }
@@ -237,21 +265,28 @@ mod tests {
             id,
         };
         let said = Said::default();
-        said.keep(asker(1), Place::now(PathBuf::from("a")));
+        said.keep(asker(1), Place::now(PathBuf::from("a"), None));
         assert!(said.take(asker(2)).is_none());
         assert!(said.take(asker(1)).is_some());
         assert!(said.take(asker(1)).is_none());
     }
 
     #[test]
-    fn the_next_file_is_offered_where_the_last_was_saved_while_that_folder_is_there() {
+    fn the_next_file_is_offered_where_its_person_saved_last_and_to_nobody_else() {
         let folder = Folder::new("last");
         let said = Said::default();
-        assert_eq!(said.last(), None);
-        said.saved_at(&folder.0.join("a.md"));
-        assert_eq!(said.last(), Some(folder.0.clone()));
+        let account = |digit: &str| Identifier::parse(&format!("per_{}", digit.repeat(64)));
+        let (ada, bob) = (account("a").unwrap(), account("b").unwrap());
+        assert_eq!(said.last(ada), None);
+        said.saved_at(ada, &folder.0.join("a.md"));
+        assert_eq!(said.last(ada), Some(folder.0.clone()));
+        // Whoever signs in after them begins as anybody does, also where a
+        // file of the first is written only then.
+        assert_eq!(said.last(bob), None);
+        said.saved_at(ada, &folder.0.join("b.md"));
+        assert_eq!(said.last(bob), None);
         // A folder that is gone is none to begin in.
-        said.saved_at(&folder.0.join("gone/a.md"));
-        assert_eq!(said.last(), None);
+        said.saved_at(ada, &folder.0.join("gone/a.md"));
+        assert_eq!(said.last(ada), None);
     }
 }

@@ -92,6 +92,13 @@ impl Homes {
         self.sign_in.is_signed_in()
     }
 
+    /// Whose the app is while they are signed in, for what the shell keeps of
+    /// one person and hands to no other.
+    pub fn whose(&self) -> Option<Identifier> {
+        let account = self.sign_in.account().filter(|it| it.signed_in);
+        account.map(|it| it.identifier)
+    }
+
     /// The process started, with what the one before `kept` and the link it
     /// was started with. Whoever is signed out is asked to sign in,
     /// and told so where that is because nothing that was kept reads.
