@@ -829,10 +829,12 @@ pub struct EntryField {
 }
 
 impl EntryField {
-    /// The field that is shown: where none was named, the one that whatever is
-    /// no bundle is disclosed by.
+    /// What whatever is no bundle is disclosed by.
+    pub(crate) const UNNAMED: &str = "value";
+
+    /// The field that is shown: where none was named, that one.
     pub fn field(&self) -> &str {
-        self.named.as_deref().unwrap_or("value")
+        self.named.as_deref().unwrap_or(Self::UNNAMED)
     }
 }
 
@@ -855,6 +857,30 @@ impl fmt::Debug for Program {
 pub enum Definition {
     ToolServer(ToolServer),
     Program(Program),
+}
+
+impl Definition {
+    pub(crate) fn defined(&self) -> Defined<'_> {
+        match self {
+            Self::ToolServer(it) => Defined::ToolServer(&it.name),
+            Self::Program(it) => Defined::Program(&it.server),
+        }
+    }
+
+    /// Who asks by what was signed for with it.
+    pub(crate) fn caller(&self) -> Digest {
+        let (Self::ToolServer(ToolServer { definition, .. })
+        | Self::Program(Program { definition, .. })) = self;
+        self.defined().caller(definition)
+    }
+
+    /// What kind of thing it is, as its person reads that, and what they call it.
+    pub(crate) fn called(&self) -> (&'static str, &str) {
+        match self {
+            Self::ToolServer(it) => ("Tool server", &it.name),
+            Self::Program(it) => ("Program", &it.name),
+        }
+    }
 }
 
 /// The same by what its owner keeps it by, whatever its definition is.

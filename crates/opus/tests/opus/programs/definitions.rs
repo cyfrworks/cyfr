@@ -651,8 +651,9 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
     let kinds = [
         (CredentialKind::Bundle, None),
         (CredentialKind::ApiKey, Some("x-api-key: {}")),
+        (CredentialKind::Bundle, None),
     ];
-    for (entry, (kind, placed)) in [one, model].into_iter().zip(kinds) {
+    for (entry, (kind, placed)) in [one, model, other].into_iter().zip(kinds) {
         let entry = VaultEntry {
             entry,
             revision: 1,
@@ -666,7 +667,6 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
         };
         store(&home.sanctum, home.me, kind, entry).await;
     }
-    home.keeps_a_key(3).await;
     let holds = |name: &str, entry: EntryId| json!({ "name": name, "is": { "credential": { "entry": entry, "field": "a; b" } } });
     let zone = |of: &str| json!({ "name": "TZ", "is": { "text": of } });
     let key =
@@ -843,6 +843,10 @@ async fn a_program_with_a_credential_that_does_not_fit_is_refused_before_anybody
         (asks(1, "https://localhost"), "program_key_address_refused"),
         // Which of its secrets a program is given is said, or none is.
         (of_bundle(&bundled), "credential_field_unsaid"),
+        (
+            of_bundle(&json!({ "entry": EntryId::mint(1, [1; 10]), "field": "token" })),
+            "credential_field_unknown",
+        ),
     ];
     for (given, expected) in hidden.into_iter().chain(unsent).chain(elsewhere) {
         let no = home.creates(&adds("other", &given)).await.unwrap_err();
@@ -915,7 +919,11 @@ async fn the_longest_change_of_a_program_is_shown_whole() {
     made["hosts"] = json!(hosts("a"));
     home.signs_for(&made, false).await;
     for number in 10..17 {
-        home.keeps_a_key(number).await;
+        let kept = VaultEntry {
+            placement: None,
+            ..readable(number)
+        };
+        store(&home.sanctum, home.me, CredentialKind::Bundle, kept).await;
     }
     let shown = (10..17).map(|n: u8| {
         let shown = json!({ "entry": EntryId::mint(1, [n; 10]), "field": "f".repeat(64) });
