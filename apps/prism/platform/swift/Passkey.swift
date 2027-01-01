@@ -41,18 +41,21 @@ func passkeyIsGiven(_ site: UnsafeRawPointer, _ length: Int) -> Bool {
 /// stands what it is for. Whatever else the window tells goes to the one before.
 @MainActor
 private final class Places: NSObject, NSWindowDelegate {
+  /// AppKit asks a delegate on the main thread alone, by methods that do not say so.
+  private struct Before: @unchecked Sendable { let it: (any NSWindowDelegate)? }
+
   private let window: NSWindow
   private let room: CGFloat
-  private nonisolated(unsafe) let before: (any NSWindowDelegate)?
+  private nonisolated let before: Before
 
   init(_ window: NSWindow, _ room: CGFloat) {
-    (self.window, self.room, before) = (window, room, window.delegate)
+    (self.window, self.room, before) = (window, room, Before(it: window.delegate))
     super.init()
     window.delegate = self
   }
 
   func ends() {
-    if window.delegate === self { window.delegate = before }
+    if window.delegate === self { window.delegate = before.it }
   }
 
   func window(_ window: NSWindow, willPositionSheet sheet: NSWindow, using rect: NSRect) -> NSRect {
@@ -60,10 +63,10 @@ private final class Places: NSObject, NSWindowDelegate {
   }
 
   nonisolated override func responds(to asked: Selector!) -> Bool {
-    super.responds(to: asked) || before?.responds(to: asked) ?? false
+    super.responds(to: asked) || before.it?.responds(to: asked) ?? false
   }
 
-  nonisolated override func forwardingTarget(for asked: Selector!) -> Any? { before }
+  nonisolated override func forwardingTarget(for asked: Selector!) -> Any? { before.it }
 }
 
 /// One question, until it is answered or taken away.
