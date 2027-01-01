@@ -10,6 +10,8 @@ import {Unreachable} from "./network.js"
 
 const WORDS = {
   unreachable: "CYFR could not be reached. Check your connection and try again.",
+  unanswered: "CYFR couldn't answer just now. Try again in a moment.",
+  full: "CYFR has no room for this now. Try again later.",
   expired: "This request has expired.",
   too_large: "This link does not work here.",
   invalid_fragment: "This link does not work here.",
@@ -69,11 +71,12 @@ const UNSHOWN = "This page cannot show the whole change it is asked to sign, so 
 
 /** The plain words for what went wrong, with `request`, where there is one, as what it went wrong with. */
 export function words(error, request) {
-  if (error instanceof Unreachable) return WORDS.unreachable
+  if (error instanceof Unreachable) return error.isAnswered ? WORDS.unanswered : WORDS.unreachable
   if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return request ? `${UNSHOWN} Ask for the change again at ${request.audience}.` : UNSHOWN
   if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
   if (error instanceof Refusal && MALFORMED.includes(error.reason)) return WORDS.bad_link
   if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose “Use another account” in the app.`
+  if (error instanceof Refusal && error.reason === "passkey_gone") return `The passkey this browser knew for ${error.detail.name} is no longer on that account. Press “Use your passkey” again, and choose the one you use now.`
   if (error instanceof Refusal && error.reason === "code_of_another") return `That recovery code is for another account than the CYFR app’s. Type the code of ${error.detail.name ?? "the app’s account"}, or choose “Use another account” in the app.`
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled

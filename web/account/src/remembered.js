@@ -5,7 +5,10 @@
 // passkey that was, kept in this browser's localStorage: so the device page can
 // say whose it is and ask that passkey once. It is a memory and proves nothing.
 // It goes as its person says that they are somebody else, by a press or by the
-// recovery code of another account, and as the account lists the passkey no more.
+// recovery code of another account on the way to the app, and as the account's
+// own log lists the passkey no more. Another tab may have written here since a
+// page read it, so a page has gone only what it names, the account and the
+// passkey together (`forget`).
 //
 // Whoever typed a recovery code and goes on with a passkey instead is expected:
 // the next page to ask reads that once. It is a memory only once the passkey was
@@ -61,8 +64,11 @@ export function remembered(storage) {
       return held.identifier === identifier && held.asked === at
     },
 
-    /** The next page to ask is to ask for `key` of the account `identifier`, in place of whoever was here. */
-    expects: (account) => writes(account, {expected: true}),
+    /** The next page to ask is to ask for `key` of the account `identifier`, in place of whoever was here: but for one of that account that was used here. */
+    expects(account) {
+      const {identifier, expected} = read()
+      if (identifier !== account.identifier || expected) writes(account, {expected: true})
+    },
 
     /** `{identifier, key: {credential_id}}`, or null. One that is only expected is answered once. */
     account() {
@@ -75,13 +81,23 @@ export function remembered(storage) {
       }
     },
 
-    /** The account `identifier` lists `keys` by now, and `added` just came to them, or null: that is the one to ask for where none is remembered any more. */
+    /** The account `identifier` lists `keys` by now, and `added` is the one of them that was added here, or null: where nobody is remembered any more that is the one to ask for. */
     follows(identifier, keys, added) {
-      const held = read()
-      if (held.identifier === identifier && !keys.some(({credential_id}) => credential_id === held.key?.credential_id)) drop()
+      const {identifier: whose, key} = read()
+      const isListed = key?.credential_id !== undefined && keys.some(({credential_id}) => credential_id === key.credential_id)
+      if (whose === identifier && !isListed) drop()
       if (added && read().identifier === undefined) writes({identifier, key: added})
     },
 
-    drop
+    /** The passkey `key` of the account `identifier` is asked for no more. Whatever else is here by now stays. */
+    forget({identifier, key}) {
+      const held = read()
+      if (held.identifier === identifier && held.key?.credential_id === key.credential_id) drop()
+    },
+
+    /** Whoever is here now is of the account `identifier`: what is remembered of another goes. */
+    leaves(identifier) {
+      if (read().identifier !== identifier) drop()
+    }
   }
 }
