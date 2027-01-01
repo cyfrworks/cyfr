@@ -320,6 +320,7 @@ async fn a_provider_sends_nobody_back_to_the_name_a_home_has_by_its_link() {
                 browser: parse(browser),
                 network: parse(network),
                 app: Address::parse("https://cyfr.run"),
+                ..Opened::default()
             },
             ..parts
         });

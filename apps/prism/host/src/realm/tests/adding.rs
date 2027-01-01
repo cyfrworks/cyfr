@@ -1512,10 +1512,10 @@ fn a_home_by_a_link_is_called_by_no_address() {
     app.done(acts);
     app.app(&host(1, "homes"));
     let offers = app.offers();
-    for told in ["CYFR (alice.example)", "* CYFR (private link …6mfp)"] {
+    for told in ["CYFR (alice.example)", "* CYFR (6mfp, by private link)"] {
         assert!(offers.iter().any(|it| it == told), "{offers:?}");
     }
-    assert_eq!(app.homes.title(), "CYFR (private link …6mfp) · CYFR");
+    assert_eq!(app.homes.title(), "CYFR (6mfp, by private link) · CYFR");
 }
 
 #[test]

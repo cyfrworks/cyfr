@@ -37,8 +37,8 @@ use crate::witness::SecurityCap;
 /// How long a transaction may run. A renewal of the lease waits for one at
 /// most, and has many times as long.
 pub(crate) const BUDGET: Duration = Duration::from_millis(250);
-/// How long one may that says it needs longer.
-const LONGEST: Duration = Duration::from_secs(2);
+/// How long one may that says it needs longer (`Store::write_within`).
+pub const LONGEST: Duration = Duration::from_secs(2);
 /// How often at least whoever renews the lease looks at the clock while it
 /// waits, and how long at most it waits before it tries again.
 const TICK: Duration = Duration::from_millis(250);

@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, forgetsCanvases, threadView } from "./thread-view.ts";
 import { type Handed, type Home, isBrowsed, type Page as PageName, type Transport } from "./bridge.ts";
-import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
+import { type View, button, el, focused, focuses, keepsFocus, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { dressed, forgetsFaces } from "./faces.ts";
@@ -66,13 +66,14 @@ const STANDING: Record<Home["state"], string> = {
 
 /** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
-  lost: "This CYFR is out of reach. You see what was here last, and what you send waits until it is back.",
+  lost: "This CYFR is out of reach. You see what was here last. If it stays that way, its computer may be off, or its address may have changed.",
   locked: "This computer is locked. Unlock it to continue.",
   key_locked: KEYRING_LOCKED,
   signed_out: "This computer is signed out of this CYFR. Press its name at the top, then “Your CYFRs”, to see why.",
 };
 
 export function workspace(transport: Transport): void {
+  keepsFocus();
   /** Empty, and there to be heard, for as long as nothing holds it up. */
   const heldUp = el("p", { class: "held-up", role: "status" });
   const asking = el("div", { class: "asking", role: "status", hidden: "" });
@@ -197,7 +198,7 @@ export function workspace(transport: Transport): void {
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
-  /** A browser forgets what had the keyboard on this page while the host asks. Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
+  /** Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
   function returns(): void {
     if (!pressed) return;
     if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden || !pressed.isConnected ? main : pressed, { preventScroll: true });

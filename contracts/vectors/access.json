@@ -3390,6 +3390,26 @@
         },
         {
           "fixed": {
+            "sign_ins": "may_be_over"
+          },
+          "slots": [
+            "new",
+            "old",
+            "reason"
+          ],
+          "template": "CYFR could not start as {new} ({reason}). Its address is back: it runs and is reached as before, {old}. Browsers that used it may have to sign in again. Fix the reason, then run the command again.",
+          "example": {
+            "payload": {
+              "new": "x-new",
+              "old": "x-old",
+              "reason": "x-reason",
+              "sign_ins": "may_be_over"
+            },
+            "sentence": "CYFR could not start as x-new (x-reason). Its address is back: it runs and is reached as before, x-old. Browsers that used it may have to sign in again. Fix the reason, then run the command again."
+          }
+        },
+        {
+          "fixed": {
             "local": "tailnet_node_mismatch"
           },
           "slots": [
@@ -3406,6 +3426,28 @@
               "reason": "x-reason"
             },
             "sentence": "CYFR could not start as x-new (x-reason). It was put back as it was, x-old, but Tailscale does not serve it, because this machine's tailnet identity is not the one .env names. Fix the reason, then run the command again. Also run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."
+          }
+        },
+        {
+          "fixed": {
+            "local": "tailnet_node_mismatch",
+            "sign_ins": "may_be_over"
+          },
+          "slots": [
+            "new",
+            "old",
+            "reason"
+          ],
+          "template": "CYFR could not start as {new} ({reason}). Its address is back, {old}, but Tailscale does not serve it, because this machine's tailnet identity is not the one .env names. Browsers that used it may have to sign in again. Fix the reason, then run the command again. Also run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name.",
+          "example": {
+            "payload": {
+              "local": "tailnet_node_mismatch",
+              "new": "x-new",
+              "old": "x-old",
+              "reason": "x-reason",
+              "sign_ins": "may_be_over"
+            },
+            "sentence": "CYFR could not start as x-new (x-reason). Its address is back, x-old, but Tailscale does not serve it, because this machine's tailnet identity is not the one .env names. Browsers that used it may have to sign in again. Fix the reason, then run the command again. Also run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."
           }
         },
         {
@@ -3430,6 +3472,28 @@
         },
         {
           "fixed": {
+            "local": "tailnet_not_joined",
+            "sign_ins": "may_be_over"
+          },
+          "slots": [
+            "new",
+            "old",
+            "reason"
+          ],
+          "template": "CYFR could not start as {new} ({reason}). Its address is back, {old}, but Tailscale does not serve it, because this machine has not joined your tailnet. Browsers that used it may have to sign in again. Fix the reason, then run the command again. Also run `cyfr access browser tailnet` and approve the machine with the link it prints.",
+          "example": {
+            "payload": {
+              "local": "tailnet_not_joined",
+              "new": "x-new",
+              "old": "x-old",
+              "reason": "x-reason",
+              "sign_ins": "may_be_over"
+            },
+            "sentence": "CYFR could not start as x-new (x-reason). Its address is back, x-old, but Tailscale does not serve it, because this machine has not joined your tailnet. Browsers that used it may have to sign in again. Fix the reason, then run the command again. Also run `cyfr access browser tailnet` and approve the machine with the link it prints."
+          }
+        },
+        {
+          "fixed": {
             "local": "tailnet_https_off"
           },
           "slots": [
@@ -3446,6 +3510,28 @@
               "reason": "x-reason"
             },
             "sentence": "CYFR could not start as x-new (x-reason). It was put back as it was, x-old, but Tailscale does not serve it, because your tailnet has HTTPS certificates turned off. Fix the reason, then run the command again. Also turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`."
+          }
+        },
+        {
+          "fixed": {
+            "local": "tailnet_https_off",
+            "sign_ins": "may_be_over"
+          },
+          "slots": [
+            "new",
+            "old",
+            "reason"
+          ],
+          "template": "CYFR could not start as {new} ({reason}). Its address is back, {old}, but Tailscale does not serve it, because your tailnet has HTTPS certificates turned off. Browsers that used it may have to sign in again. Fix the reason, then run the command again. Also turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`.",
+          "example": {
+            "payload": {
+              "local": "tailnet_https_off",
+              "new": "x-new",
+              "old": "x-old",
+              "reason": "x-reason",
+              "sign_ins": "may_be_over"
+            },
+            "sentence": "CYFR could not start as x-new (x-reason). Its address is back, x-old, but Tailscale does not serve it, because your tailnet has HTTPS certificates turned off. Browsers that used it may have to sign in again. Fix the reason, then run the command again. Also turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`."
           }
         }
       ]

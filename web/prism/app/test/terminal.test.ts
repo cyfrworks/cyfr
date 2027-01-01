@@ -8,7 +8,7 @@
 //   node --test "app/test/terminal.test.ts"
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 
 import { Terminal } from "@xterm/headless/lib-headless/xterm-headless.mjs";
 
@@ -17,10 +17,10 @@ import { following } from "../src/following.ts";
 import { Held } from "../src/held.ts";
 import { type Drawing, type Pressed, type Row, Screen } from "../src/screen.ts";
 import { heard, terminal } from "../src/terminal.ts";
+import { clock } from "./clock.ts";
 import { ENDLESS, ILL, grok, login, opencode } from "./menus.ts";
-import { Page, page, scrolled } from "./page.ts";
+import { Page, page, scrolled, settle } from "./page.ts";
 
-const moment = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 const SIZE = { columns: 80, rows: 24 };
 
 /** A screen that is read as soon as it is written, with what it answers. */
@@ -56,19 +56,20 @@ test("each sign-in that is kept stands on the screen as the program draws it", a
   assert.equal(looksOf(drawn, "Google AI"), "muted");
 });
 
-test("a menu is moved through: what is marked is another row, and the screen has one menu and not two", async () => {
+test("a menu is moved through: what is marked is another row, and the screen has one menu and not two", async (t) => {
+  const { rests } = clock(t);
   const { made, writes, draws } = screen();
   const typed = grok({ writes });
-  await moment(20);
+  await rests();
   const before = draws();
   assert.match(shown(before), /^Choose a sign-in method\n▶ Sign in with Grok Build\n {2}Sign in with Grok\n\nSelect ↑\/↓ \| Continue Enter \| Cancel Esc$/);
   typed(made.key(pressed("ArrowDown"), false) ?? "");
-  await moment(20);
+  await rests();
   const after = draws();
   assert.match(shown(after), /^Choose a sign-in method\n {2}Sign in with Grok Build\n▶ Sign in with Grok\n/);
   assert.equal(heard(before.rows, after.rows), "▶ Sign in with Grok");
   typed(made.key(pressed("Enter"), false) ?? "");
-  await moment(20);
+  await rests();
   const then = draws();
   assert.match(shown(then), /^✓ Sign in with Grok\nOpen this URL in a browser to sign in:\n\n {2}https:\/\/cursor\.com\//);
   // A line that is written on past the edge is one line.
@@ -78,14 +79,15 @@ test("a menu is moved through: what is marked is another row, and the screen has
   assert.match(then.rows.slice(at, at + 4).map(textOf).join(""), /^ {2}https:\/\/cursor\.com\/api\/auth\/login\?\S+&force_authkit=1$/);
 });
 
-test("of a longer menu the row that stands out now is read out, and not the one that did", async () => {
+test("of a longer menu the row that stands out now is read out, and not the one that did", async (t) => {
+  const { rests } = clock(t);
   const { writes, draws } = screen();
   const typed = opencode({ writes });
-  await moment(20);
+  await rests();
   let before = draws().rows;
   for (const name of ["Google AI Ultra plan", "OpenAI", "Anthropic"]) {
     typed("\u001b[B");
-    await moment(20);
+    await rests();
     const after = draws().rows;
     assert.equal(heard(before, after), `│ ● ${name}`);
     before = after;
@@ -233,17 +235,18 @@ test("a number is held to that however its sequence is written and wherever it i
   assert.equal(new Held().held(as, size), as);
 });
 
-test("a flood and a screen that is cleared a thousand times leave the last of it", async () => {
+test("a flood and a screen that is cleared a thousand times leave the last of it", async (t) => {
   const { made, writes, draws } = screen();
   await writes(Array.from({ length: 1_000 }, (_, nth) => `\u001b[2J\u001b[Htime ${nth}`).join(""));
   assert.deepEqual([shown(draws()), draws().kept], ["time 999", 0]);
+  const { rests } = clock(t);
   // Nobody reads all that comes at once: what is past keeping up with is the first of it, which is counted, and the last is there.
   const piece = (text: string) => new TextEncoder().encode(text);
   made.write(piece("\u001b[31"));
   for (let nth = 0; nth < 300; nth++) made.write(piece("flood\r\n".repeat(4_000)));
   made.write(piece("last"));
   assert.ok(made.missed > 0 && made.missed < 300 * 28_000, `${made.missed}`);
-  await moment(1_500);
+  await rests();
   const left = draws();
   assert.match(shown(left), /flood\nflood\nlast$/);
   assert.equal(looksOf(left, "last"), "", "what the program was in the midst of saying is over");
@@ -454,9 +457,10 @@ test("an address of which some left the screen before the rest was written is wh
 
 // ── what its person has before them ─────────────────────────────
 
-/** A terminal on a page, with a program in the place of its home. */
-async function terminalOf(isNew = true, answers: (typed: string) => Promise<unknown> = async () => ({})) {
+/** A terminal on a page, with a program in the place of its home, and the time it goes by. */
+async function terminalOf(t: TestContext, isNew = true, answers: (typed: string) => Promise<unknown> = async () => ({})) {
   page();
+  const time = clock(t);
   const typed: string[] = [];
   const asked: object[] = [];
   const opened: string[] = [];
@@ -480,24 +484,25 @@ async function terminalOf(isNew = true, answers: (typed: string) => Promise<unkn
   document.body.append(made.element);
   const field = element.tagged("textarea")[0] as Page;
   // It is read once the screen was fetched.
-  await moment(150);
+  await import("../src/screen.ts");
+  await settle();
   const writes = (text: string) => on.item({ base64: Buffer.from(text).toString("base64") }, "1");
   const key = (key: string, more: object = {}) => {
     let isTaken = false;
     field.dispatch("keydown", { ...pressed(key), ...more, preventDefault: () => (isTaken = true) });
     return isTaken;
   };
-  return { made, element, field, typed, asked, opened, writes, key, log: element.classed("screen")[0] as Page, stream: () => on, overs: () => overs };
+  return { ...time, made, element, field, typed, asked, opened, writes, key, log: element.classed("screen")[0] as Page, stream: () => on, overs: () => overs };
 }
 
-test("what is pressed goes to the program as it is pressed, Tab and Escape too, and there is one way out that is said", async () => {
-  const { field, typed, key, log, element, made } = await terminalOf();
+test("what is pressed goes to the program as it is pressed, Tab and Escape too, and there is one way out that is said", async (t) => {
+  const { field, typed, key, log, element, made, passes, rests } = await terminalOf(t);
   made.comes();
   assert.equal(document.activeElement as unknown, field);
   for (const one of ["ArrowDown", "Tab", "Escape", "Enter"]) assert.equal(key(one), true, one);
   field.types("a");
   field.types("ß");
-  await moment(400);
+  await rests();
   assert.equal(typed.join(""), "\u001b[B\t\u001b\raß");
   assert.ok(typed.length < 6, "what is typed while one goes is sent together");
   assert.equal(field.described, "Your keys go to claude. Press Ctrl+M to leave it.");
@@ -508,14 +513,14 @@ test("what is pressed goes to the program as it is pressed, Tab and Escape too, 
   const [before, began] = [typed.length, performance.now()];
   for (let nth = 0; nth < 60; nth++) {
     field.types("z");
-    await moment(10);
+    await passes(10);
   }
-  await moment(150);
+  await rests();
   assert.equal(typed.slice(before).join(""), "z".repeat(60));
   assert.ok(typed.length - before <= (performance.now() - began) / 50, `${typed.length - before} calls`);
   // A letter that is deleted from a field that holds none is known by what stands there.
   field.deletes();
-  await moment(100);
+  await rests();
   assert.equal(typed.at(-1), "\u007f");
   // Come back to by the keyboard, WebKit has the caret before what stands there.
   typed.length = 0;
@@ -524,15 +529,15 @@ test("what is pressed goes to the program as it is pressed, Tab and Escape too, 
     field.types(text);
   }
   field.types(" ");
-  await moment(100);
+  await rests();
   assert.equal(typed.join(""), "i a b ");
   made.end();
 });
 
-test("whoever reads further up and types has the end in sight again, by a letter as by any key", async () => {
-  const { element, field, log, key, writes, made } = await terminalOf();
+test("whoever reads further up and types has the end in sight again, by a letter as by any key", async (t) => {
+  const { element, field, log, key, writes, made, rests } = await terminalOf(t);
   writes("x\r\n".repeat(100));
-  await moment(100);
+  await rests();
   let top = 0;
   Object.assign(log, { clientHeight: 300 });
   Object.defineProperty(log, "scrollHeight", { value: 2_000 });
@@ -542,7 +547,7 @@ test("whoever reads further up and types has the end in sight again, by a letter
     top = 900;
     log.dispatch("wheel", { deltaY: -1 });
     writes("more\r\n");
-    await moment(100);
+    await rests();
     assert.equal(top, 900);
     types();
     assert.equal(top, 1_700);
@@ -550,32 +555,32 @@ test("whoever reads further up and types has the end in sight again, by a letter
   made.end();
 });
 
-test("a row of keys does the same without a keyboard", async () => {
-  const { element, typed, made } = await terminalOf();
+test("a row of keys does the same without a keyboard", async (t) => {
+  const { element, typed, made, rests } = await terminalOf(t);
   const row = (element.classed("keys")[0] as Page).tagged("button");
   assert.deepEqual(row.map((button) => [button.textContent, button.says]), [["↑", "Up"], ["↓", "Down"], ["Enter", "Enter"], ["Esc", "Escape"]]);
   for (const button of row) button.click();
-  await moment(300);
+  await rests();
   assert.equal(typed.join(""), "\u001b[A\u001b[B\r\u001b");
   made.end();
 });
 
-test("one line that is pasted goes as it is, and more than one only once its person says so", async () => {
-  const { element, field, typed, made, writes } = await terminalOf();
+test("one line that is pasted goes as it is, and more than one only once its person says so", async (t) => {
+  const { element, field, typed, made, writes, rests } = await terminalOf(t);
   const pastes = (text: string) => field.dispatch("paste", { clipboardData: { getData: () => text } });
   pastes("code-123\n");
-  await moment(100);
+  await rests();
   assert.deepEqual(typed.splice(0), ["code-123"], "the end of its line is pressed and not pasted");
   pastes("one\r\ntwo\u001b[201~\nthree\n");
   assert.ok(element.textContent.includes("Paste these 3 lines? claude may act on each one as it arrives.one\ntwo[201~\nthree"));
   element.button("Don’t paste").click();
-  await moment(100);
+  await rests();
   assert.deepEqual([typed, (element.classed("pasting")[0] as Page).children], [[], []]);
   writes("\u001b[?2004h");
-  await moment(50);
+  await rests();
   pastes("one\ntwo");
   element.button("Paste 2 lines").click();
-  await moment(100);
+  await rests();
   assert.deepEqual(typed, ["\u001b[200~one\rtwo\u001b[201~"]);
   assert.equal(document.activeElement as unknown, field);
   // However lines come into the field, they are asked about.
@@ -584,75 +589,75 @@ test("one line that is pasted goes as it is, and more than one only once its per
   made.end();
 });
 
-test("its home is called no oftener than it takes, however fast somebody types, and what is typed after something that was lost is not sent", async () => {
+test("its home is called no oftener than it takes, however fast somebody types, and what is typed after something that was lost is not sent", async (t) => {
   let isLost = false;
-  const { key, typed, made } = await terminalOf(true, async () => (isLost ? undefined : {}));
+  const { key, typed, made, passes, rests } = await terminalOf(t, true, async () => (isLost ? undefined : {}));
   for (let nth = 0; nth < 60; nth++) {
     key("ArrowDown");
-    await moment(10);
+    await passes(10);
   }
-  await moment(200);
-  assert.ok(typed.length >= 3 && typed.length <= 25, `${typed.length} calls`);
-  await moment(600);
+  await rests();
+  // It takes one in 50 ms, and they typed for 600.
+  assert.ok(typed.length >= 3 && typed.length <= 600 / 50, `${typed.length} calls`);
   assert.equal(typed.join(""), "\u001b[B".repeat(60));
   typed.length = 0;
   isLost = true;
   for (const one of ["Enter", "Tab"]) key(one);
-  await moment(1_200);
+  await rests();
   assert.deepEqual(typed, ["\r"]);
   made.end();
 });
 
-test("a program that was running is shown with what it wrote before, and only what it asks from now on is answered, by whoever types to it", async () => {
-  const { writes, typed, field, made, asked } = await terminalOf(false);
+test("a program that was running is shown with what it wrote before, and only what it asks from now on is answered, by whoever types to it", async (t) => {
+  const { writes, typed, field, made, asked, rests } = await terminalOf(t, false);
   writes("of before \u001b[6n");
-  await moment(450);
+  await rests();
   assert.deepEqual(typed, []);
   writes("of now \u001b[6n");
-  await moment(150);
+  await rests();
   assert.deepEqual(typed, [], "nobody typed to it here");
   field.dispatch("focus");
   writes("\u001b[6n");
-  await moment(150);
+  await rests();
   assert.deepEqual(typed, ["\u001b[1;18R"]);
   // One that asks on and on is answered a few times, and nothing of what its person types waits for the rest.
   writes("\u001b[6n".repeat(1_000));
-  await moment(300);
+  await rests();
   assert.equal(typed.join("").length, "\u001b[1;18R".length * 10);
   // No room is laid out here, so there is no size to tell of.
   assert.deepEqual(asked, []);
   made.end();
 });
 
-test("what changed on the screen is read out once it is still, and what its person types is not", async () => {
-  const { element, writes, field, made } = await terminalOf();
+test("what changed on the screen is read out once it is still, and what its person types is not", async (t) => {
+  const { element, writes, field, made, passes, rests } = await terminalOf(t);
   const said = element.classed("unseen")[0] as Page;
   assert.equal(said.getAttribute("role"), "status");
   const typed = grok({ writes });
-  await moment(450);
+  await rests();
   assert.equal(said.textContent, "Choose a sign-in method\n▶ Sign in with Grok Build\nSign in with Grok\nSelect ↑/↓ | Continue Enter | Cancel Esc");
   typed("\u001b[B");
-  await moment(450);
+  await rests();
   assert.equal(said.textContent, "▶ Sign in with Grok");
   writes("\u001b[2J\u001b[HCode: ");
-  await moment(450);
+  await rests();
   assert.equal(said.textContent, "Code:");
   field.types("x");
   writes("x");
-  await moment(450);
+  await rests();
   assert.equal(said.textContent, "Code:");
   // One that is never still is read out all the same, and not for what only turns on it.
   writes("\r\nSigned in\r\n");
   for (let nth = 0; nth < 34; nth++) {
     writes(`\r${"⠋⠙⠹⠸"[nth % 4]} Loading`);
-    await moment(100);
+    await passes(100);
   }
   assert.match(said.textContent, /^Signed in\n. Loading$/);
   made.end();
 });
 
 test("a row is drawn once it is another, however many pieces a program writes, and the last of them are kept", async (t) => {
-  const { log, writes, made } = await terminalOf();
+  const { log, writes, made, rests } = await terminalOf(t);
   const rows = () => (log.classed("lines")[0] as Page).children.map((part) => (part as Page).children as Page[]) as [Page[], Page[]];
   let drawn = 0;
   const { replaceChildren } = Page.prototype;
@@ -661,29 +666,29 @@ test("a row is drawn once it is another, however many pieces a program writes, a
     return replaceChildren.apply(this, children);
   });
   for (let nth = 0; nth < 1_000; nth++) writes(`${nth}\r\n`);
-  await moment(300);
+  await rests();
   assert.equal(log.textContent.trimEnd(), Array.from({ length: 1_000 }, (_, nth) => `${nth}`).join("\n"));
   const [past, now] = rows();
   assert.deepEqual([past.length, now.length], [1_001 - 24, 24]);
   const stood = [past[0], past.at(-1), now[0]];
   drawn = 0;
   writes("z");
-  await moment(100);
+  await rests();
   assert.deepEqual([rows()[0][0] === stood[0], rows()[0].at(-1) === stood[1], rows()[1][0] === stood[2]], [true, true, true]);
   assert.ok(drawn <= 2, `${drawn} rows`);
   for (let nth = 0; nth < 30; nth++) writes("y\r\n".repeat(200));
-  await moment(400);
+  await rests();
   assert.equal(rows()[0].length, 2_000);
   assert.ok(log.textContent.startsWith("y\ny\n"), "no row stands over the first that is kept");
   made.end();
 });
 
-test("an address is pressed in any of its rows, and come to by the keyboard once, which stays there as its rows are drawn anew", async () => {
-  const { element, field, log, writes, typed, opened, made } = await terminalOf();
+test("an address is pressed in any of its rows, and come to by the keyboard once, which stays there as its rows are drawn anew", async (t) => {
+  const { element, field, log, writes, typed, opened, made, rests } = await terminalOf(t);
   const whole = `https://claude.ai/oauth/authorize?state=${"0123456789".repeat(20)}`;
   const parts = () => element.classed("address");
   const stops = () => parts().filter((part) => part.getAttribute("tabindex") !== null);
-  const drawn = (text: string) => (writes(text), moment(100));
+  const drawn = (text: string) => (writes(text), rests());
   made.comes();
   await drawn(`Open this:\r\n${whole}\r\nCode: `);
   assert.deepEqual([parts().map(({ textContent }) => textContent).join(""), parts().length], [whole, 3]);
@@ -715,25 +720,25 @@ test("an address is pressed in any of its rows, and come to by the keyboard once
   made.end();
 });
 
-test("a terminal that ended says so beneath its screen, which stays, and takes nothing any more", async () => {
-  const { element, log, field, writes, typed, key, stream, overs, made } = await terminalOf();
+test("a terminal that ended says so beneath its screen, which stays, and takes nothing any more", async (t) => {
+  const { element, log, field, writes, typed, key, stream, overs, made, rests } = await terminalOf(t);
   made.comes();
   const said = (of: Page) => of.classed("quiet").find((one) => one.getAttribute("role") === "status")?.textContent;
   assert.match(element.textContent, /Your keys go to claude/);
   writes("done\r\n[It ended: all is well]");
   stream().item({ ended: { reason: "It ended with status 1." } }, "2");
-  await moment(100);
+  await rests();
   assert.match(log.textContent, /^done\n\[It ended: all is well\]/);
   assert.equal(said(element), "It ended with status 1.");
   assert.doesNotMatch(element.textContent, /Your keys go to/);
   assert.equal(element.classed("keys").length, 0);
   assert.deepEqual([made.isOver, overs(), field.disabled, document.activeElement as unknown], [true, 1, true, log]);
   key("Enter");
-  await moment(50);
+  await rests();
   assert.deepEqual(typed, []);
   made.end();
   // A home that does not say why says that it is over.
-  const other = await terminalOf();
+  const other = await terminalOf(t);
   other.stream().item({ ended: {} }, "1");
   assert.equal(said(other.element), "It ended.");
   other.made.end();
