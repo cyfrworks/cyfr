@@ -126,8 +126,8 @@ func TestSwitchFenceRefusesAStalePreview(t *testing.T) {
 // interrupted the rollback, and of no change that keeps the address, as one of
 // the private link, whether or not the old head is served again.
 func TestARollbackSaysWhoMayHaveToSignInAgain(t *testing.T) {
-	const again = "Its address is back"
-	const signIn = "Browsers that used it may have to sign in again."
+	const again = "CYFR is back on its previous address"
+	const signIn = "Browsers that signed in at the old address may have to sign in again."
 	for name, c := range map[string]struct {
 		to   Target
 		kill string
@@ -191,7 +191,7 @@ func TestARollbackToATailnetThatIsNotServedSaysWhoMayHaveToSignInAgain(t *testin
 				t.Fatalf("the change answered %+v, %v", rc, err)
 			}
 			says := rc.Refusal().Message()
-			if !strings.Contains(says, "Tailscale does not serve it") || strings.Contains(says, "Its address is back") != c.says || strings.Contains(says, "sign in again") != c.says {
+			if !strings.Contains(says, "Tailscale does not serve it") || strings.Contains(says, "CYFR is back on its previous address") != c.says || strings.Contains(says, "sign in again") != c.says {
 				t.Errorf("the sentence reads %q", says)
 			}
 		})

@@ -45,7 +45,7 @@ func hereAnd(private, at, token, on string) string {
 // atFirst is how a setup link of token is said at the browser's address, at, with what
 // leads from it to the one on this computer.
 func atFirst(at, token, on string) string {
-	return "\nOpen " + at + "/setup#" + token + on + " to set up its first administrator.\n\nUntil your CYFR opens there, use this instead:\n"
+	return "\nOpen " + at + "/setup#" + token + on + " to set up its first administrator.\n\nUntil that address works, use this instead:\n"
 }
 
 // The command that brings an address of this machine to the person's own

@@ -433,7 +433,7 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 				choice.onAuthURL(url)
 			}
 			if o.first != nil {
-				waiting = "Waiting for the approval. Ctrl-C leaves Tailscale out: CYFR then starts without it, and `cyfr access` adds it any time later."
+				waiting = "Waiting for approval. Press Ctrl-C to start CYFR without Tailscale; you can add it later with `cyfr access`."
 				done = untilCtrlC(leave)
 			}
 			fmt.Fprintln(out, waiting)
@@ -455,7 +455,7 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 	if waits.Err() != nil && ctx.Err() == nil {
 		fmt.Fprintln(out)
 		if err == nil && receiptFailure(rec) == nil {
-			fmt.Fprintf(out, "This machine had joined your tailnet as %s just before.\n", rec.Payload["name"])
+			fmt.Fprintf(out, "This machine already joined your tailnet as %s before you cancelled.\n", rec.Payload["name"])
 		} else if cerr := e.CancelWaitingJoin(ctx); cerr != nil {
 			fmt.Fprintf(out, "The join could not be cancelled (%v), so its container may keep waiting for the approval for a while.\n", engineFailure(cerr))
 		}
@@ -485,7 +485,7 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 
 // errTailscaleLeftOut is the join before CYFR's first start left at its wait for the
 // approval (joinTailnet): CYFR goes on to that start without it (askFirstWay).
-var errTailscaleLeftOut = errors.New("Tailscale is left out, and CYFR starts without it. `cyfr access` adds it any time later.")
+var errTailscaleLeftOut = errors.New("Starting CYFR without Tailscale. Run `cyfr access` later to add it.")
 
 // joinChoice is how a command meets the join its preview needs. confirm,
 // when set, is asked before the join starts, with the name of the machine
@@ -648,7 +648,7 @@ func askJoin(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptio
 const tailnetNamePublic = "This computer's name on Tailscale becomes public: its HTTPS certificate is listed in logs that anyone can search."
 
 // tailnetNeeds is what has to be on at Tailscale before it serves CYFR.
-const tailnetNeeds = "HTTPS certificates have to be on at Tailscale: turn them on first, on the DNS page of its admin console."
+const tailnetNeeds = "Turn on HTTPS certificates first on the DNS page of the Tailscale admin console."
 
 // tailnetMeans is what the change after a join means for the CYFR in the working
 // directory, each part where it is so: that it stops and starts, where it runs; and
@@ -660,7 +660,7 @@ func tailnetMeans(ctx context.Context, e stackEngine) string {
 	}
 	var means []string
 	if runs, err := stackRuns(ctx, e, access.CyfrService); err == nil && runs {
-		means = append(means, "For the change, CYFR stops and starts again.")
+		means = append(means, "CYFR will stop and restart to apply this change.")
 	}
 	h, err := e.Head()
 	if err != nil {
@@ -727,7 +727,7 @@ func printAddressChanges(out io.Writer, p access.Preview) {
 	case known:
 		fmt.Fprintln(out, "The address changes, so:")
 	case closes:
-		fmt.Fprintln(out, "cyfr could not read the address that .env had. If there was one for browsers on other devices, it goes, so:")
+		fmt.Fprintln(out, "cyfr could not read the address in .env. If browsers on other devices had an address, it will be removed:")
 	default:
 		fmt.Fprintln(out, "cyfr could not read the address that .env had, so it cannot tell whether the address changes. If it does:")
 	}

@@ -1873,7 +1873,7 @@ says() {
 
 sign_ins_case() {
   local job cli pid id status
-  local OVER="for good once CYFR starts without it." AGAIN="Browsers that used it may have to sign in again."
+  local OVER="once CYFR starts without it." AGAIN="Browsers that signed in at the old address may have to sign in again."
   shim_install
   cli_ok up-none up
   expect_head none localhost
@@ -1881,7 +1881,7 @@ sign_ins_case() {
 
   step "sign-ins: a first address for a browser, and CYFR started again at it"
   to_proxy first "$PORTED"
-  says first not "for good"
+  says first not "$OVER"
   expect_head proxy "$PORTED"
   signs_in_at "$PORTED"
   cli_ok down down
@@ -2507,9 +2507,9 @@ update_refused_case() {
   status=0
   cli_run refused update --continue-as "$NEW_VERSION" --yes || status=$?
   [ "$status" -ne 0 ] || fail "update to mismatched schema exited 0"
-  for said in "Release $NEW_VERSION cannot use the database of your CYFR, so nothing was stopped, and nothing else was changed (the cyfr command is now release $NEW_VERSION)." \
-    "To have the cyfr command of your CYFR's own release again, run 'cyfr update --version $TREE_VERSION', then 'cyfr up --force'," \
-    "If you may want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted."; do
+  for said in "Release $NEW_VERSION cannot use your CYFR's database, so nothing was stopped, and nothing else was changed (the cyfr command is now release $NEW_VERSION)." \
+    "To switch back to your CYFR's release of the cyfr command, run 'cyfr update --version $TREE_VERSION', then 'cyfr up --force'," \
+    "If you might want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted."; do
     grep -qF -- "$said" "$WORK/refused.log" || fail "missing '$said': $(tail -n 20 "$WORK/refused.log")"
   done
   ! grep -qw stop "$FAULTS/calls" || fail "refused update made a stop"
