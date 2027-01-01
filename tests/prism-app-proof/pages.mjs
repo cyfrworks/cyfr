@@ -92,19 +92,13 @@ export function pages(desk) {
     /** Adds another, by the menu. */
     async adds(host, link) {
       await app.looksAtHomes();
-      await desk.presses("menu item", SAYS.another);
+      await line(SAYS.another);
       await adds(host, link);
     },
     /** Opens the home at `host`, which is not the one that is shown, by its line of the menu. */
     async opens(host) {
       await app.looksAtHomes();
-      await desk.picture(`TRIAL-menu-for-${host}`);
-      const menu = async () => (await desk.shows()).split("\n").filter((it) => /^menu/.test(it)).join("; ");
-      console.log(`TRIAL to ${host}: ${await menu()}`);
-      await desk.presses("menu item", host);
-      await new Promise((done) => setTimeout(done, 400));
-      await desk.picture(`TRIAL-pressed-${host}`);
-      console.log(`TRIAL after it: ${await menu()} ${(await desk.shows()).split("\n")[0]}`);
+      await line(/home/.test(host) && (await desk.shows()).includes("home.test · New") ? `${host} · New` : host);
     },
     /** The same, until it is there. */
     async goes(host) {
