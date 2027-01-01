@@ -76,7 +76,7 @@ export async function closed(desk, home, held, said) {
     await app.allows();
     await holds();
   }
-  assert.ok((await desk.shows()).includes(WORDS), "what was not sent is there still");
+  await desk.sees(WORDS);
   await closes();
   said("another start opens it as it was, with what asks and what was not sent, and the next close says nothing");
 
@@ -97,7 +97,7 @@ export async function closed(desk, home, held, said) {
     await panel.presses();
     await desk.sees(SAYS.notFinished);
     await app.closes();
-    assert.ok((await desk.shows()).includes(WORDS));
+    await desk.sees(WORDS);
     assert.deepEqual(await notices.news(), [ANSWERED("home.test"), ["CYFR", SAYS.word]]);
     said("while it is closed a message is told by a notice and by the dot of its picture, and a link that it never asked for by a notice alone; a press on the notice opens it, and so does one on the picture");
 
