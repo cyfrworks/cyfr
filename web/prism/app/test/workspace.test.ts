@@ -13,7 +13,6 @@ import { fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
-import { el } from "../src/dom.ts";
 import { forgetsCanvases, threadView } from "../src/thread-view.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
@@ -2312,6 +2311,170 @@ test("a file that its person has open in a thread, or asked to see and waits for
   assert.equal(at.asked("message.attachment").length, 2, "and none is read twice");
 });
 
+test("whoever takes a file off what they write has the keyboard at the one that is left, and at their message once none is", async () => {
+  const file = (name: string) => ({ name, media: "text/plain", size: 2, bytes: new Uint8Array([104, 105]).buffer });
+  for (const [first, other] of [["a.txt", "b.txt"], ["b.txt", "a.txt"]] as const) {
+    const at = await opened(1200, { pick: { picked: [file("a.txt"), file("b.txt")] } });
+    await at.press("Attach files");
+    const takes = async (name: string) => {
+      at.body.button(`Take ${name} off`).focus();
+      await at.press(`Take ${name} off`);
+      return (document.activeElement as unknown as Page).getAttribute("aria-label");
+    };
+    assert.deepEqual([await takes(first), await takes(other)], [`Take ${other} off`, "Message"]);
+  }
+});
+
+test("a file is shown and put away again by one button, which keeps the keyboard, also while the file is read", async () => {
+  const file = { name: "a.txt", media_type: "text/plain", size: 5 };
+  const piece = later<unknown>();
+  const at = await opened(1200, { "message.attachment": piece.promise });
+  at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: "1", data: { message: { id: fixtureId("msg", 1), at: 1, author: { person: ME }, body: "Read.", attachments: [file] } } });
+  await at.turns();
+  const figure = at.body.tagged("figure")[0] as Page;
+  const show = figure.button("Show");
+  const stands = () => [show.textContent, show.disabled, show.getAttribute("aria-disabled"), figure.tagged("button").includes(show), figure.tagged("pre")[0]?.textContent];
+  await at.press("Show", figure);
+  assert.deepEqual(stands(), ["Show", false, "true", true, undefined]);
+  await at.press("Show", figure);
+  assert.equal(at.asked("message.attachment").length, 1, "and it is read once, however often it is pressed meanwhile");
+  piece.resolve({ piece: { ...file, base64: Buffer.from("hello").toString("base64") } });
+  await at.turns();
+  assert.deepEqual(stands(), ["Hide", false, null, true, "hello"]);
+  await at.press("Hide", figure);
+  assert.deepEqual(stands(), ["Show", false, null, true, undefined]);
+  // A key that is held would press it again and again.
+  const pressed: string[] = [];
+  for (const repeat of [false, true]) show.dispatch("keydown", { key: "Enter", repeat, preventDefault: () => pressed.push(`held: ${repeat}`) });
+  assert.deepEqual(pressed, ["held: true"]);
+});
+
+test("why a file could not be read stands until it is asked for again, whatever comes into the thread", async () => {
+  const file = { name: "a.txt", media_type: "text/plain", size: 5 };
+  const answers: Record<string, unknown> = { "message.attachment": refusal("slow_down", "Not now.") };
+  const at = await opened(1200, answers);
+  const says = (nth: number, more: Json) => {
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: String(nth), data: { message: { id: fixtureId("msg", nth), at: nth, ...more } } });
+    return at.turns();
+  };
+  await says(1, { author: { person: ME }, body: "Read.", attachments: [file] });
+  const figure = at.body.tagged("figure")[0] as Page;
+  const trouble = () => (at.body.classed("talk")[0] as Page).classed("trouble").map(({ textContent }) => textContent).filter(Boolean);
+  await at.press("Show", figure);
+  assert.deepEqual(trouble(), ["That file could not be read."]);
+  await says(2, { author: { aqua: ME }, body: "Another thought." });
+  assert.deepEqual(trouble(), ["That file could not be read."]);
+  answers["message.attachment"] = { piece: { ...file, base64: Buffer.from("hello").toString("base64") } };
+  await at.press("Show", figure);
+  assert.deepEqual([trouble(), figure.tagged("pre")[0]?.textContent], [[], "hello"]);
+});
+
+/** The thread's Aqua asks when, and its person has begun to answer. `asks` has the home ask something else, or nothing any more. */
+async function begunToAnswer() {
+  forgetsCanvases();
+  const tile = { tile: fixtureId("til", 1), by: ME, key: "T1", revision: 1, holds: "0".repeat(16), tile_kind: "question", title: "When?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["May", "June"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const now: Json = { ...tile };
+  const at = await opened(1200, { "tile.list": () => ({ tiles: { tiles: [{ ...now }] } }) });
+  /** The home says the thread from its start, in the stream it was asked for last. */
+  const says = () => {
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: "1", data: { tile: { id: tile.tile, title: tile.title, tile_kind: tile.tile_kind, at: 1, author: { aqua: ME } } } });
+    return at.turns();
+  };
+  await says();
+  const log = at.body.classed("said")[0] as Page;
+  const answer = () => ({ words: log.tagged("textarea")[0]?.value, picked: log.tagged("input").map(({ checked }) => checked), line: log.tagged("li")[0]?.getAttribute("aria-label") });
+  (log.tagged("input")[1] as Page).checked = true;
+  const field = log.tagged("textarea")[0] as Page;
+  field.value = "The first Monday";
+  field.dispatch("input");
+  return {
+    at,
+    says,
+    answer,
+    field,
+    /** The page fell behind: what it read is dropped, and read anew. */
+    async anew(meanwhile = () => {}) {
+      await ends(at, THREAD, "gap");
+      assert.deepEqual(log.tagged("li"), []);
+      meanwhile();
+      await says();
+    },
+    /** Its Aqua asks something else, or nothing any more, and the home says that the thread's tiles changed. */
+    async asks(other: Json) {
+      Object.assign(now, other);
+      at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "tiles.changes")?.id, seq: String(now.revision), data: { item: { refresh: false, data: { id: THREAD, kind: "reset", revision: now.revision, at: "" } } } });
+      await at.turns();
+    },
+  };
+}
+
+test("an answer that its person has begun is there also where the home has the thread read anew, for as long as it is asked the same", async () => {
+  const { answer, anew, asks } = await begunToAnswer();
+  const begun = { words: "The first Monday", picked: [false, true], line: "Question: When?" };
+  assert.deepEqual(answer(), begun);
+  await anew();
+  assert.deepEqual(answer(), begun);
+  await asks({ revision: 2, question: "4f9a0c1d2e4b5a69", title: "Where?", choices: ["Here", "There"] });
+  await anew();
+  assert.deepEqual(answer(), { words: "", picked: [false, false], line: "Question: Where?" });
+  await asks({ revision: 3, waits: false, stands: "done" });
+  await anew();
+  assert.deepEqual(answer(), { words: undefined, picked: [], line: "Question: Where?" });
+});
+
+test("the field of an answer has the keyboard again once its thread is read anew, unless its person went on to something else", async () => {
+  const { at, field, anew, says } = await begunToAnswer();
+  /** A browser gives the keyboard to the page as what had it goes. */
+  const lets = () => void Object.assign(document, { activeElement: document.body });
+  field.focus();
+  field.scrollTop = 40;
+  await anew(() => (lets(), (field.scrollTop = 0)));
+  assert.equal(document.activeElement as unknown, field);
+  assert.equal(field.scrollTop, 40, "and a long one is as far down as they were");
+  const { words } = composer(at);
+  await anew(() => words().focus());
+  assert.equal(document.activeElement as unknown, words());
+  await says();
+  lets();
+  await anew();
+  assert.equal(document.activeElement as unknown, document.body, "and it is brought back to nothing that they left");
+});
+
+test("whoever has the keyboard at a file that goes with their words, or at one that did not go, keeps it there as somebody says something", async () => {
+  const pick = { picked: [{ name: "note.txt", media: "text/plain", size: 2, bytes: new Uint8Array([104, 105]).buffer }] };
+  const answer = later<unknown>();
+  const at = await opened(1200, { pick, "message.send": answer.promise });
+  let said = 0;
+  const says = () => {
+    said++;
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: String(said), data: { message: { id: fixtureId("msg", said), at: said, author: { aqua: ME }, body: `Thought ${said}.` } } });
+    return at.turns();
+  };
+  const { type, unsent } = composer(at);
+  await at.press("Attach files");
+  const off = at.body.button("Take note.txt off");
+  await says();
+  assert.ok(at.body.textContent.includes("Thought 1."));
+  assert.equal(at.body.button("Take note.txt off"), off);
+  // It is gone as it is taken off, and another is drawn with the next.
+  await at.press("Take note.txt off");
+  assert.ok(!at.body.textContent.includes("note.txt"));
+  await at.press("Attach files");
+  assert.ok(at.body.textContent.includes("note.txt"));
+
+  type("The hedge is cut.");
+  await at.press("Send");
+  type("and the gate?");
+  answer.resolve(undefined);
+  await at.turns();
+  const again = at.body.button("Send again");
+  await says();
+  assert.ok(at.body.textContent.includes("Thought 2."));
+  assert.equal(at.body.button("Send again"), again);
+  await at.press("Discard");
+  assert.deepEqual(unsent(), []);
+});
+
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
   const { body, press, heading, asked } = await opened();
   const list = body.classed("threads")[0] as Page;
@@ -3410,16 +3573,18 @@ test("a thread has the whole width until something lies on its canvas, and the c
   await early.turns();
   assert.deepEqual([stands(early.body), early.body.classed("canvas-way")[0]?.getAttribute("aria-pressed")], [{ open: true, way: true, waits: false }, "true"]);
 
-  // An answer half written in a field of the messages counts as typed.
-  forgetsCanvases();
+  // An answer half written in a question's own field counts as typed, also as they go on from it to what sends it.
   revision = 0;
-  const answering = await opened(1200);
-  const field = el("input", { type: "text" }) as unknown as Page;
-  (answering.body.classed("talk")[0] as Page).append(field as never);
-  field.value = "half an answer";
-  (document as unknown as { activeElement: unknown }).activeElement = field;
+  const { at: answering, answer: begun } = await begunToAnswer();
+  answering.body.button("Answer").focus();
   await puts(answering);
-  assert.deepEqual(stands(answering.body), { open: false, way: true, waits: true });
+  assert.deepEqual([stands(answering.body), begun().words], [{ open: false, way: true, waits: true }, "The first Monday"]);
+  // With nothing written there it comes, as with an empty box.
+  revision = 0;
+  const { at: blank, field } = await begunToAnswer();
+  field.value = "";
+  await puts(blank);
+  assert.deepEqual(stands(blank.body), { open: true, way: false, waits: false });
 
   // Opened again on this page it stands as it last stood, before its home has said, and is put away where the home says that nothing lies there now.
   const emptied = await opened(1200);
@@ -3757,4 +3922,51 @@ test("the form that begins a thread says why there was none beside the next titl
   on.home("live", { epoch: 2 });
   await on.turns();
   assert.deepEqual([title.value, fold.open, says(fold)], ["", false, ""]);
+});
+
+test("whoever presses a notice of a thread that the list has not yet has the keyboard there once the window comes, and on today's where they sit there no more", async (t) => {
+  const answers = inGarden();
+  const on = await ticking(t, answers);
+  const inList = answers["shared_thread.list"];
+  const none = { threads: { threads: [], more: false } };
+  const main = on.body.classed("page")[0] as Page;
+  for (const isSeated of [true, false]) {
+    answers["shared_thread.list"] = none;
+    await on.moves();
+    await composer(on).open("Today");
+    // They were writing there as they went to another window.
+    composer(on).words().focus();
+    const held = later<unknown>();
+    answers["shared_thread.list"] = held.promise;
+    comesToFront(false);
+    on.home("live", { page: "thread", thread: SHARED, led: true });
+    await on.turns();
+    held.resolve(isSeated ? inList : none);
+    await on.moves();
+    comesToFront(true);
+    assert.equal(on.heading(), isSeated ? "Garden" : "Today");
+    assert.equal((document.activeElement as unknown) === (isSeated ? composer(on).words() : main), true, `${isSeated}`);
+  }
+});
+
+test("whoever is added again to the thread that a notice led to, before the window comes, has the keyboard on its page", async () => {
+  const answers = inGarden();
+  const on = await opened(1200, answers);
+  const inList = answers["shared_thread.list"];
+  const listed = async () => {
+    for (const shows of ["Show those put away", "Show those in use"]) await on.press(shows, on.body.classed("threads")[0]);
+  };
+  composer(on).words().focus();
+  comesToFront(false);
+  on.home("live", { page: "thread", thread: SHARED, led: true });
+  await on.turns();
+  await listed();
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  await ends(on, SHARED, "revoked");
+  assert.equal(audience(on.body)[0], true);
+  answers["shared_thread.list"] = inList;
+  await listed();
+  assert.deepEqual([on.heading(), composer(on).words().disabled], ["Garden", false]);
+  comesToFront(true);
+  assert.equal((document.activeElement as unknown) === on.body.classed("page")[0], true);
 });
