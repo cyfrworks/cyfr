@@ -368,24 +368,24 @@ At its first start, `cyfr up` asks:
 
 ```
 How do you want to reach this CYFR from other devices?
-  1. With the CYFR app, by a private link. There is nothing to set up. It goes through relays that Tailscale runs, which see who connects and from where, never what.
-  2. The same, and in a browser on your own devices, with Tailscale
-  3. The same, and in a browser for anyone who signs in, at your domain
-  4. The same, and in a browser through a proxy you already run
-  5. Not at all, only on this computer
+  1. With the CYFR app, by a private link. Nothing to set up, and no Tailscale account needed. It goes through Tailscale's relays, which see who connects and from where, but never what.
+  2. The private link, and a browser on your own devices that are on Tailscale
+  3. The private link, and any browser, at your own domain
+  4. The private link, and a browser through a proxy that you already run
+  5. Only on this computer
 ```
 
 Enter takes the first. On its own computer CYFR always answers, at `http://localhost:4000`.
 
 | You choose | Who gets through | What it takes |
 |---|---|---|
-| **1. The private link** | The CYFR app of people who are let in. No browser opens it | Nothing to set up, and no account at Tailscale |
-| **2. Tailscale** | Also a browser on your devices on Tailscale, and of whoever you share the machine with there | An account at Tailscale |
-| **3. A domain** | Also any browser. Only people who are let in can sign in | A domain, and ports 80 and 443 open to the internet |
-| **4. Your own proxy** | Also any browser your proxy lets through. Only people who are let in can sign in | A proxy that you set up and run |
-| **5. Not at all** | Nobody elsewhere | |
+| **1. The private link** | Members with the CYFR app. A browser cannot open it | Nothing to set up, and no Tailscale account |
+| **2. Tailscale** | Also a browser on your devices on Tailscale, and of people you share the machine with there | A Tailscale account |
+| **3. A domain** | Also any browser. Only members can sign in | A domain, and ports 80 and 443 open to the internet |
+| **4. Your own proxy** | Also any browser your proxy lets through. Only members can sign in | A proxy that you set up and run |
+| **5. Only on this computer** | Nobody elsewhere | |
 
-**To change it,** run `cyfr access`. It shows what is on and whom each way lets through, and asks the same again. What you choose is the whole of it, so *1* also ends a browser address. It shows the change before it makes it, and Enter keeps what is. In a script:
+**To change it,** run `cyfr access`. It shows what is on and whom each way lets through, and asks the same again. Your choice replaces the whole of it, so *1* also ends a browser address. It shows the change before it makes it, and Enter keeps everything as it is. In a script:
 
 | Command | Does |
 |---|---|
@@ -395,13 +395,13 @@ Enter takes the first. On its own computer CYFR always answers, at `http://local
 | `cyfr access browser proxy --domain cyfr.example.com --proxy-hops 1` | A browser, at a domain your proxy serves |
 | `cyfr access browser none` | No browser elsewhere |
 
-Each asks before it makes the change; `--yes` does not ask. Without a terminal `cyfr up` asks nothing, and CYFR is reached from its own computer alone. `cyfr access status` shows how CYFR is reached and what runs, and changes nothing. **Settings → This CYFR** shows it too, under **How this CYFR is reached**. After an interruption, `cyfr access --resume` finishes the change.
+Each asks before it makes the change; `--yes` does not ask. Without a terminal `cyfr up` asks nothing, and CYFR is reached from its own computer only. `cyfr access status` shows how CYFR is reached and what runs, and changes nothing. **Settings → This CYFR** shows it too, under **How this CYFR is reached**. After an interruption, `cyfr access --resume` finishes the change.
 
 **The private link.** A computer behind a router usually has no address that others can reach. So CYFR and the CYFR app both connect out to a *relay*, a server that passes their traffic between them until they reach each other directly, or for as long as they cannot. The traffic is encrypted end to end: the relay sees who connects, from where and how much, never what is sent. Tailscale runs the relays, and promises neither their speed nor that they stay. CYFR gets their list from `tailcat.dev`, Tailscale's too, and goes by the last one it got where that does not answer.
 
-`cyfr access link show` prints the link. It begins with `cyfr://`, and you paste it in the app under **Add a CYFR**. It stays the same when CYFR restarts, updates, or moves to another machine. `cyfr access link rotate` makes a new one, and the old one leads nowhere any more. Whoever is let in stays let in: the computers that are connected are told the new link, and it says how many need it by hand. A computer that is off or locked is not told: unless it has another address of CYFR's, somebody sends it the new link. So do it while they are in use.
+`cyfr access link show` prints the link. It begins with `cyfr://`, and you paste it in the app under **Add a CYFR**. It stays the same when CYFR restarts, updates, or moves to another machine. `cyfr access link rotate` makes a new one, and the old one stops working. Every computer that is let in stays let in: the ones that are connected are told the new link, and it says how many need it by hand. A computer that is off or locked is not told: send it the new link, unless it has another address of CYFR's. So do it while they are in use.
 
-By the private link, a new computer of somebody who is already in your CYFR can ask to be let in only during a ten-minute window. Under **Settings → Security** they press **Add another computer of yours** and then **Get a link**. An administrator can do it for them there, under **People**: **Let someone add a new computer**, then **Get a link**. On the server, `cyfr access link expect <their name>` (for example `alice`) prints the same link. They open it on that computer, and confirm it there with their passkey.
+By the private link, a new computer of a member can ask to be let in only during a ten-minute window. Under **Settings → Security** they press **Add another computer of yours** and then **Get a link**. An administrator can do it for them there, under **People**: **Let someone add a new computer**, then **Get a link**. On the server, `cyfr access link expect <their name>` (for example `alice`) prints the same link. They open it on that computer, and confirm it there with their passkey.
 
 **A relay of your own** takes the place of Tailscale's: `cyfr access link relay relay.example.com`. It has to run Tailscale's [`derper`](https://tailscale.com/docs/reference/derp-servers/custom-derp-servers), with a certificate that computers trust. One in your own network works too, and the app then reaches CYFR only from there. CYFR asks Tailscale and `tailcat.dev` for nothing from then on. That makes a new link, which the computers are told as with `rotate`: only your relay sees who connects once each of them has it, since one with the old link goes on asking Tailscale's. `cyfr access link relay tailscale` goes back.
 
@@ -413,7 +413,7 @@ Choose a browser address once. Another one signs every browser out. Accounts and
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only where the domain's own 80 and 443 reach them.
 
-**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. Do not forward to CYFR's own port, `4000`: whoever it brings there can count as somebody at CYFR's own computer. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto`, or with `127.0.0.1:4001` as the `Host`, as nginx has it by itself, CYFR answers nobody who comes through it, and says so there and in `docker compose logs cyfrd`. Where the scheme or the port in `Host` is another than the browser has, nobody can sign in: the CYFR app then names both addresses, and the log the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx, and leaves that file as it is where you changed it. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. Do not forward to CYFR's own port, `4000`: whoever it brings there can count as somebody at CYFR's own computer. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto`, or with `127.0.0.1:4001` as the `Host`, as nginx has it by itself, CYFR refuses everyone who comes through it, and says so there and in `docker compose logs cyfrd`. Where the scheme or the port in `Host` is another than the browser has, nobody can sign in: the CYFR app then names both addresses, and the log the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx, and leaves that file as it is where you changed it. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {

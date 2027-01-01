@@ -638,7 +638,7 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	restarted := slices.ContainsFunc(s.log()[mark:], func(line string) bool {
 		return strings.HasPrefix(line, "ENGINE hold") || strings.HasPrefix(line, "ENGINE start")
 	})
-	if restarted || !strings.Contains(out.String(), "CYFR is not running, so no computer was told: open the new link in the CYFR app on every one that comes by it. `cyfr up` starts CYFR and prints the link.\n") {
+	if restarted || !strings.Contains(out.String(), "CYFR is not running, so no computer was told. Open the new link in the CYFR app on each one that uses it. `cyfr up` starts CYFR and prints the link.\n") {
 		t.Errorf("a rotate of a stopped CYFR ran\n%s\nand printed\n%s", strings.Join(s.log()[mark:], "\n"), out.String())
 	}
 	if holder := s.engine.held(); holder != "" {
@@ -766,7 +766,7 @@ func TestANewLinkLeavesWhatWasSavedMeanwhile(t *testing.T) {
 	out := &doneAt{at: "Make this change?"}
 	out.then = sync.OnceFunc(func() { s.edit(".env", saved) })
 	err := runLink(t.Context(), "rotate", false, "", out)
-	if err == nil || !strings.Contains(err.Error(), ".env was saved while the change was asked about. Nothing was changed.") {
+	if err == nil || !strings.Contains(err.Error(), ".env was saved while the question was open. Nothing was changed.") {
 		t.Errorf("the rotate answered %v", err)
 	}
 	if read(t, ".env") != saved || s.engine.starts != 0 || s.told() != "" {
@@ -885,7 +885,7 @@ func TestAccessLinkExpect(t *testing.T) {
 		}
 	}
 	s.answer("rpc.exit", "4")
-	if _, err := expect("alice"); err == nil || !strings.Contains(err.Error(), "Nobody is expected.") {
+	if _, err := expect("alice"); err == nil || !strings.Contains(err.Error(), "no computer is expected") {
 		t.Errorf("a CYFR that does not answer: %v", err)
 	}
 	s.edit(".env", scenarioEnv)
@@ -964,7 +964,7 @@ func TestARotateIsOfTheLinkAlone(t *testing.T) {
 			t.Errorf("cyfr access link says %q of itself", wrong)
 		}
 	}
-	for _, says := range []string{"rotate  gives CYFR a new tunnel key", "Every computer that is let in stays let in"} {
+	for _, says := range []string{"rotate  gives CYFR a new link, and the old one stops working", "Every computer that is let in stays let in"} {
 		if !strings.Contains(accessLinkCmd.Long, says) {
 			t.Errorf("cyfr access link does not say %q of its rotate", says)
 		}
@@ -1074,7 +1074,7 @@ func TestAccessLinkRelay(t *testing.T) {
 		t.Errorf("its devices were told %q, want %q", s.told(), heard)
 	}
 	inOrder(t, s.log(), "ENGINE lock access link relay", "ENGINE hold access link relay", "link-moves", "ENGINE start access link relay")
-	if !strings.Contains(ways(), "1. With the CYFR app, by a private link. There is nothing to set up. It goes through your own relay, relay.example.com.\n") || strings.Contains(ways(), "goes through relays that Tailscale") {
+	if !strings.Contains(ways(), "1. With the CYFR app, by a private link. Nothing to set up, and no Tailscale account needed. It goes through your own relay, relay.example.com.\n") || strings.Contains(ways(), "goes through Tailscale's relays") {
 		t.Errorf("the question is\n%s", ways())
 	}
 	if _, err := relayTo(t, "relay.example.com", true); err == nil || !strings.Contains(err.Error(), "goes through relay.example.com already") {
@@ -1116,9 +1116,9 @@ func TestARelayThatTellsNobody(t *testing.T) {
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	s.answer("rpc.out", linkText(serverLink(t)))
 	s.answer("link-region.out", link.RegionMarker+"\n")
-	const byHand = "open it in the CYFR app on every one that comes by it.\n"
+	const byHand = "Open it in the CYFR app on each one that uses it.\n"
 	out, err := relayTo(t, relayOfTailscale, true)
-	if err != nil || !strings.Contains(out, "No computer could be told the new link (it was on none of Tailscale's relays before, and chooses one as it starts): "+byHand) || s.told() != "" {
+	if err != nil || !strings.Contains(out, "No computer could be told the new link (it was on none of Tailscale's relays before, and chooses one as it starts). "+byHand) || s.told() != "" {
 		t.Errorf("it answered %v, told %q and printed\n%s", err, s.told(), out)
 	}
 	if strings.Contains(out, "the link it had before") {

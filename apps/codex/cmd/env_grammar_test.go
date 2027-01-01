@@ -77,7 +77,7 @@ func TestAnEnvLineComposeDoesNotReadIsSaidByItsLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte("CYFR_BROWSER=none\nBROKEN! "+secret+" =value\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	sentence := "Line 2 of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Nothing was changed. Correct that line, then run the command again."
+	sentence := "Line 2 of `.env` is not written as Docker Compose needs it, so cyfr cannot read or change .env. Nothing was changed. Correct that line, then run the command again."
 	_, keysErr := ensureEnvKeys()
 	if want := "read " + path + ": " + sentence; keysErr == nil || keysErr.Error() != want {
 		t.Errorf("ensureEnvKeys answered %v, want %q", keysErr, want)

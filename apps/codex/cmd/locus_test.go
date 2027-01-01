@@ -77,7 +77,7 @@ func TestUpSaysThatNothingRunsWhereLocusIsDown(t *testing.T) {
 		if want := says + ". A part of locus, which runs them, does not answer, and last said: builds has no room. Once that is fixed, run `cyfr up` again"; err == nil || err.Error() != want || ExitStatus(err) != exitWithoutLocus {
 			t.Errorf("it answered %v (exit %d), want exit 4 and %q", err, ExitStatus(err), want)
 		}
-		if !strings.Contains(out, says+".\n") || strings.Contains(out, "nothing can run") {
+		if !strings.Contains(out, says+".\n") || strings.Contains(out, "no reagents, programs or builds can run") {
 			t.Errorf("cyfr up printed:\n%s", out)
 		}
 	})

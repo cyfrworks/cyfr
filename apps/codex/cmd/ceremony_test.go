@@ -496,7 +496,7 @@ func TestAKeyringInEnvIsRefused(t *testing.T) {
 	}
 	defer unlock()
 	_, err = e.PlaceHome(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "CYFR_CRYPTO_KEYRING is set in .env, and a keyring is never kept there: CYFR's is in data/teller") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR_CRYPTO_KEYRING is set in .env, but CYFR's keys are never read from there: they are in data/teller") {
 		t.Fatalf("the start answered %v", err)
 	}
 	if !maps.Equal(before, treeOf(t, filepath.Join(s.project, "data"))) {

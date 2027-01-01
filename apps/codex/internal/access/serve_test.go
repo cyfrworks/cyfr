@@ -294,7 +294,7 @@ func TestTailnetPreviewTakesTheMachineTheHomeHas(t *testing.T) {
 
 // rolledBackLocal is the sentence of a rollback whose old tailnet head
 // answers on this machine only, its machine another than .env's.
-const rolledBackLocalSentence = "CYFR could not start as anyone on the internet, who still has to sign in, at https://home.example.com (" + unhealthyWords + "). What it started was stopped and checked stopped, and CYFR was put back as before, your devices on Tailscale, and people you share this machine with there there, at https://cyfr.tail1234.ts.net, but Tailscale does not serve it, because this machine's tailnet identity is not the one .env names. Fix the reason, then run the command again. Also run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."
+const rolledBackLocalSentence = "CYFR could not start as anyone on the internet, who still has to sign in, at https://home.example.com (" + unhealthyWords + "). It was put back as it was, your devices on Tailscale, and people you share this machine with there, at https://cyfr.tail1234.ts.net, but Tailscale does not serve it, because this machine's tailnet identity is not the one .env names. Fix the reason, then run the command again. Also run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."
 
 // A switch that fails and rolls back to a head that answers on this
 // machine only is still a rollback: Outcome rolled_back, the change, its

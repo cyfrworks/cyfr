@@ -1036,7 +1036,7 @@ func TestUpdateHoldsOneLock(t *testing.T) {
 	calls := len(s.log())
 	var out bytes.Buffer
 	err := homeStep(context.Background(), &out, &out)
-	if err == nil || !strings.Contains(err.Error(), "Another cyfr command holds CYFR's lock (`update`)") || !strings.Contains(err.Error(), "Nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "Another cyfr command is running (`update`)") || !strings.Contains(err.Error(), "Nothing was changed") {
 		t.Errorf("the second update answered %v", err)
 	}
 	// The refused update ran the offer's reads alone, which write nothing.
@@ -1428,7 +1428,7 @@ func TestUpdateRefusesCYFRSettingsWithoutARetirement(t *testing.T) {
 			s.edit(".env", scenarioEnv+c.env)
 			out, err := s.run(t.Context())
 			var unknown *access.UnknownSettingsError
-			if !errors.As(err, &unknown) || !strings.Contains(err.Error(), "nothing of CYFR reads CYFR_FOO") ||
+			if !errors.As(err, &unknown) || !strings.Contains(err.Error(), ".env sets CYFR_FOO, which CYFR does not know") ||
 				strings.Contains(err.Error()+out, "private-setting-value") {
 				t.Fatalf("update answered %v\n%s", err, out)
 			}
@@ -1517,7 +1517,7 @@ func TestUpRefusesWhileAnUpdateHoldsTheLock(t *testing.T) {
 	calls := len(s.log())
 	err := upCmd.RunE(upCmd, nil)
 	s.answer("eval.release", "")
-	if err == nil || !strings.Contains(err.Error(), "Another cyfr command holds CYFR's lock (`update`)") || !strings.Contains(err.Error(), "Nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "Another cyfr command is running (`update`)") || !strings.Contains(err.Error(), "Nothing was changed") {
 		t.Errorf("cyfr up answered %v, want the refusal naming the lock's holder", err)
 	}
 	if got := s.log(); len(got) != calls {

@@ -113,7 +113,7 @@ func TestRestoreWithNoTerminalIsUnasked(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	askedOf(t, false, noInput{t})
 	out, err := r.restore(true)
-	if err != nil || strings.Contains(out, "to go on") || strings.Contains(out, "It replaces everything") {
+	if err != nil || strings.Contains(out, "to continue") || strings.Contains(out, "It replaces everything") {
 		t.Errorf("the restore answered %v:\n%s", err, out)
 	}
 }
@@ -197,7 +197,7 @@ func TestRestoreRefusesWhatItCanBeforeItAsks(t *testing.T) {
 		set  func(r *restoreScenario)
 		want string
 	}{
-		"the lock": {func(r *restoreScenario) { r.engine.holder = "update" }, "Another cyfr command holds CYFR's lock (`update`)"},
+		"the lock": {func(r *restoreScenario) { r.engine.holder = "update" }, "Another cyfr command is running (`update`)"},
 		"a .env refused": {func(r *restoreScenario) {
 			r.engine.headErr = access.Refuse("access_setting_invalid", map[string]string{"key": "CYFR_TAILNET_NODE_ID"})
 		}, "CYFR_TAILNET_NODE_ID"},

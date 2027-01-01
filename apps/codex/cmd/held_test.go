@@ -147,7 +147,7 @@ func TestAFirstRunThatFailsInTheFolderItMadeTakesItAway(t *testing.T) {
 		}
 		t.Cleanup(unlock)
 	})
-	if _, err := firstUp(t, false); err == nil || !strings.Contains(err.Error(), "holds CYFR's lock") || fileExists(filepath.Join(folder, ".env")) || !fileExists(folder) {
+	if _, err := firstUp(t, false); err == nil || !strings.Contains(err.Error(), "Another cyfr command is running") || fileExists(filepath.Join(folder, ".env")) || !fileExists(folder) {
 		t.Errorf("under another command's lock cyfr up answered %v", err)
 	}
 }
@@ -172,7 +172,7 @@ func TestUpChangesNothingUnderAnothersLock(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = upSetUp(t.Context(), initOptions{noPull: true, force: force}, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "holds CYFR's lock (`update`)") {
+		if err == nil || !strings.Contains(err.Error(), "Another cyfr command is running (`update`)") {
 			t.Errorf("force %t: cyfr up answered %v", force, err)
 		}
 		for name, text := range treeOf(t, s.project) {

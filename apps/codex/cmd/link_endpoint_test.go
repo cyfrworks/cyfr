@@ -63,7 +63,7 @@ func TestProxyCheckOpensTheConnectionItsPagesKeep(t *testing.T) {
 	renames := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(behind) }}
 	personsProxy(t, renames, []byte("a public log's receipt"))
 	wrong := proxyFault(context.Background(), home)
-	if !strings.HasPrefix(wrong, home+" brings CYFR's sign-in page, and the live connection its pages need does not come through (") {
+	if !strings.HasPrefix(wrong, "CYFR's sign-in page comes at "+home+", but the live connection that its pages need does not (") {
 		t.Fatalf("a proxy that passes another address: %q", wrong)
 	}
 }

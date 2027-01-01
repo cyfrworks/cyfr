@@ -830,7 +830,7 @@ func TestAccessTailnetServesAClosedHomeAgainThroughTheRealEngine(t *testing.T) {
 	if err := runAccess(ctx, access.BrowserTailnet, accessOptions{}, true, &out); err != nil {
 		t.Fatalf("cyfr access browser tailnet answered %v\n%s", err, out.String())
 	}
-	for _, want := range []string{"Tailscale does not serve CYFR right now. Once the tailnet machine checks out,", "Done. CYFR is reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n", "  Serve: open\n"} {
+	for _, want := range []string{"Tailscale does not serve CYFR right now. Once the tailnet machine is ready,", "Done. CYFR is reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n", "  Serve: open\n"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the reopen lacks %q:\n%s", want, out.String())
 		}

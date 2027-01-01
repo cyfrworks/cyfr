@@ -741,7 +741,7 @@ docker unpause "$FAR" >/dev/null || fail "alice's computer did not go on"
 wait "$stops" || true
 wait "$follows" || fail "bob's device was told no new link"
 [ "$(json "$(tail -n 1 "$WORK/follow.out")" link)" = "$link" ] || fail "bob's device was told another link than the one the home has now"
-for says in "1 computer has the new link." "1 computer was off or locked and has no other way to CYFR: open the new link in the CYFR app there."; do
+for says in "1 computer has the new link." "1 computer was off or locked and has no other way to CYFR. Open the new link in the CYFR app there."; do
   grep -qxF -- "$says" "$WORK/rotate.log" || fail "cyfr access link rotate does not say: $says"
 done
 ok "bob's device, which was connected, has the new link before the old one ended, and the command says so, and that alice's, which stopped a moment before, was off"

@@ -137,8 +137,8 @@ func homeState(t *testing.T, h *testHome) string {
 func refusedForTheProfile(t *testing.T, h *testHome, before string, rc Receipt, err error) {
 	t.Helper()
 	profile := filepath.Join(h.dir, "container.seccomp.json")
-	if err == nil || !strings.Contains(err.Error(), profile) || !strings.Contains(err.Error(), "nothing was changed") ||
-		!strings.Contains(err.Error(), "'cyfr update' lays it down beside docker-compose.yml, and so does 'cyfr up --force', which then starts CYFR") || rc.Code != "" {
+	if err == nil || !strings.Contains(err.Error(), profile) || !strings.Contains(err.Error(), "Nothing was changed") ||
+		!strings.Contains(err.Error(), "'cyfr update' puts it beside docker-compose.yml, and so does 'cyfr up --force', which then starts CYFR") || rc.Code != "" {
 		t.Errorf("the join answered %+v, %v", rc, err)
 	}
 	if after := homeState(t, h); after != before {

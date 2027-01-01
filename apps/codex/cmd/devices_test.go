@@ -451,7 +451,7 @@ func TestAnUpdateEmptiesNoDeviceWhileAnotherCommandHoldsTheLock(t *testing.T) {
 	s.engine.mu.Unlock()
 	var out bytes.Buffer
 	err := runHomeUpdate(context.Background(), &out, &out, updateOptions{yes: true})
-	if err == nil || !strings.Contains(err.Error(), "Another cyfr command holds CYFR's lock (`up`)") || !strings.Contains(err.Error(), "Nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "Another cyfr command is running (`up`)") || !strings.Contains(err.Error(), "Nothing was changed") {
 		t.Errorf("the update answered %v", err)
 	}
 	if got := read(t, filepath.Join(s.project, ".env")); got != env || out.Len() != 0 {

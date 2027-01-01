@@ -33,7 +33,7 @@ import (
 // appSetup is how a first start says its setup link, with token, for the CYFR
 // app, by the private link l.
 func appSetup(l link.Link, token string) string {
-	return "\nIn the CYFR app, on any computer, paste this under Add a CYFR to set up its first administrator:\n\n" + l.String() + "/setup#" + token + "\n\nKeep it to yourself: the first person to use it becomes this CYFR's administrator, from anywhere. It is good for an hour.\nThe app: https://github.com/cyfrworks/cyfr#the-cyfr-app\n\nOr, in a browser:\n"
+	return "\nIn the CYFR app, on any computer, paste this under Add a CYFR to set up its first administrator:\n\n" + l.String() + "/setup#" + token + "\n\nKeep it to yourself: the first person to use it becomes an administrator of this CYFR, from anywhere. It is good for an hour.\nThe app: https://github.com/cyfrworks/cyfr#the-cyfr-app\n\nOr, in a browser:\n"
 }
 
 // Each answer to the question of a CYFR's first start is what it starts with:
@@ -68,7 +68,7 @@ func TestEachAnswerOfTheFirstStartIsWhatItStartsWith(t *testing.T) {
 			if env := s.engine.under[0].env; !strings.Contains(env, "\nCYFR_LINK=on\n") || !strings.Contains(env, "\nCYFR_BROWSER="+c.target.Browser+"\n") || !strings.Contains(env, "\nCYFR_HOST="+c.host+"\n") {
 				t.Errorf("it started under\n%s", env)
 			}
-			at := appSetup(l, setupTokenOf(t)) + "Open " + projectPrivate(t) + "/setup#" + setupTokenOf(t) + " to set up its first person.\n"
+			at := appSetup(l, setupTokenOf(t)) + "Open " + projectPrivate(t) + "/setup#" + setupTokenOf(t) + " to set up its first administrator.\n"
 			if c.target.Browser != access.BrowserNone {
 				at += "Or open https://" + c.host + "/setup#" + setupTokenOf(t)
 			}
@@ -429,7 +429,7 @@ func TestTheSiteIsOfTheProxyThatIs(t *testing.T) {
 		}
 		return out.String()
 	}
-	const serve = "Your proxy has to serve https://second.example.com and forward to 127.0.0.1:4001.\n"
+	const serve = "Your proxy must serve https://second.example.com and forward to 127.0.0.1:4001.\n"
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	change(t, "first.example.com")
 	change(t, "second.example.com")
@@ -457,7 +457,7 @@ func TestTheSiteIsOfTheProxyThatIs(t *testing.T) {
 	for _, name := range []string{"first.example.com", "second.example.com"} {
 		edited := strings.Replace(own, "second.example.com.pem", "mine.pem", 1)
 		s.edit(nginxSiteFile, edited)
-		if out := change(t, name); read(t, nginxSiteFile) != edited || !strings.Contains(out, site(name)) || !strings.Contains(out, nginxSiteFile+" is left as it is, since you changed it: take from above what it lacks.") {
+		if out := change(t, name); read(t, nginxSiteFile) != edited || !strings.Contains(out, site(name)) || !strings.Contains(out, nginxSiteFile+", so it stays as it is. Take from above what it lacks.") {
 			t.Errorf("a change to %s of a folder with an edited site printed\n%s\nand left\n%s", name, out, read(t, nginxSiteFile))
 		}
 	}
@@ -615,8 +615,8 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 		}, "A CYFR answers at " + home + ": its sign-in page and its live connection both work.\n"},
 		{"a certificate trusted here alone", func(t *testing.T) {
 			personsProxy(t, forwards(cyfrBehind(t)))
-		}, home + " brings CYFR, by a certificate this computer trusts and no public authority issued. " +
-			"A browser on another computer warns and stops, until that computer trusts it too."},
+		}, "CYFR answers at " + home + ", but with a certificate that only this computer trusts. " +
+			"A browser on another computer shows a warning and stops."},
 		{"it does not say the scheme", func(t *testing.T) {
 			to := cyfrBehind(t)
 			personsProxy(t, &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
@@ -639,7 +639,7 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 				r.Out.Header.Set("X-Forwarded-Proto", "http")
 			}
 			personsProxy(t, next, []byte("a public log's receipt"))
-		}, home + " brings CYFR's sign-in page, and the live connection its pages need does not come through ("},
+		}, "CYFR's sign-in page comes at " + home + ", but the live connection that its pages need does not ("},
 		{"it loses the port", func(t *testing.T) {
 			to := cyfrBehind(t)
 			personsProxy(t, &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
@@ -647,24 +647,24 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 				r.SetXForwarded()
 				r.Out.Host, _, _ = strings.Cut(r.In.Host, ":")
 			}}, []byte("a public log's receipt"))
-		}, home + " brings CYFR's sign-in page, and the live connection its pages need does not come through ("},
+		}, "CYFR's sign-in page comes at " + home + ", but the live connection that its pages need does not ("},
 		{"it drops the upgrade", func(t *testing.T) {
 			next := forwards(cyfrBehind(t))
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				r.Header.Del("Upgrade")
 				next.ServeHTTP(w, r)
 			}))
-		}, home + " brings CYFR's sign-in page, and the live connection its pages need does not come through ("},
+		}, "CYFR's sign-in page comes at " + home + ", but the live connection that its pages need does not ("},
 		{"it cannot reach CYFR", func(t *testing.T) {
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
-		}, home + " does not bring CYFR's sign-in page (the sign-in page at " + home + " answered HTTP 502)."},
+		}, "CYFR's sign-in page did not come at " + home + " (the sign-in page at " + home + " answered HTTP 502)."},
 		{"another site", func(t *testing.T) {
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("Welcome to nginx!")) }))
-		}, home + " does not bring CYFR's sign-in page (the sign-in page at " + home + " names no directory of accounts (missing))."},
+		}, "CYFR's sign-in page did not come at " + home + " (the sign-in page at " + home + " names no directory of accounts (missing))."},
 		{"a certificate for another name", func(t *testing.T) {
 			personsProxy(t, http.NotFoundHandler())
 			proxyClient.Transport.(*http.Transport).TLSClientConfig.ServerName = "elsewhere.test"
-		}, home + " does not bring CYFR's sign-in page (tls: failed to verify certificate"},
+		}, "CYFR's sign-in page did not come at " + home + " (tls: failed to verify certificate"},
 		{"an address this machine cannot reach", func(t *testing.T) {
 			personsProxy(t, http.NotFoundHandler())
 			proxyClient.Transport.(*http.Transport).DialContext = func(context.Context, string, string) (net.Conn, error) {

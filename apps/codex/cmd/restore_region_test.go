@@ -184,9 +184,9 @@ func TestARestoreSettlesTheProxysSite(t *testing.T) {
 		want   string
 		says   string
 	}{
-		"of a proxy":     {"first.example.com", "", site("first.example.com"), "Your proxy has to serve https://first.example.com and forward to 127.0.0.1:4001.\n"},
+		"of a proxy":     {"first.example.com", "", site("first.example.com"), "Your proxy must serve https://first.example.com and forward to 127.0.0.1:4001.\n"},
 		"of none":        {"", "", "<absent>", "Removed " + nginxSiteFile},
-		"over an edited": {"first.example.com", "# mine\n", site("second.example.com") + "# mine\n", nginxSiteFile + " is left as it is, since you changed it"},
+		"over an edited": {"first.example.com", "# mine\n", site("second.example.com") + "# mine\n", nginxSiteFile + ", so it stays as it is"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(*updateScenario) {

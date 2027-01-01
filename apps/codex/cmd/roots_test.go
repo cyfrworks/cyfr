@@ -379,7 +379,7 @@ func TestMissingCertificatesWaitForTheLock(t *testing.T) {
 	r.engine.holder = "update"
 	defer func() { r.engine.holder = "" }()
 	var out bytes.Buffer
-	if err := runRestore(t.Context(), r.dir, true, &out, &out); err == nil || !strings.Contains(err.Error(), "Another cyfr command holds CYFR's lock") {
+	if err := runRestore(t.Context(), r.dir, true, &out, &out); err == nil || !strings.Contains(err.Error(), "Another cyfr command is running") {
 		t.Fatalf("cyfr restore answered %v\n%s", err, out.String())
 	}
 	if fileExists("roots.pem") {

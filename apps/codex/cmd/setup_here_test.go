@@ -28,7 +28,7 @@ func tunnelledTo(private, token string) string {
 
 // hereAlone is what follows a setup link of a CYFR that started on this
 // computer alone.
-const hereAlone = "A browser opens it at this address alone. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there.\n"
+const hereAlone = "It opens in a browser only at this address. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there.\n"
 
 // besides is how a first start over SSH (overSSH) says its setup link of token
 // at both of its addresses: private, and beside it the browser's, at, with

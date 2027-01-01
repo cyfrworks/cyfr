@@ -41,7 +41,7 @@ OPEN="Open $HOME_AT/setup#$TOKEN to set up its first administrator."
 expect "$TOKEN" "the link cyfr up gives" token_of "$OPEN"
 expect "" "no link" token_of
 expect "" "a link at another address" token_of "Open http://h-abcdefghijklmnop.localhost:4000/setup#$TOKEN to set up its first administrator."
-expect "" "a link in another sentence" token_of "The link is made, for once CYFR runs: $HOME_AT/setup#$TOKEN"
+expect "" "a link in another sentence" token_of "The link is made, and it opens once CYFR runs: $HOME_AT/setup#$TOKEN"
 expect "" "two links" token_of "$OPEN" "Open $HOME_AT/setup#$OTHER to set up its first administrator."
 expect "" "the one link twice" token_of "$OPEN" "$OPEN"
 expect "" "a token cut short" token_of "Open $HOME_AT/setup#${TOKEN:1} to set up its first administrator."

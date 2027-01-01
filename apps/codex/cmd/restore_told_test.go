@@ -170,7 +170,7 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 		"it does not start": {as("up", "x"), []string{"The restored CYFR did not start (", "). It is left stopped.\nThe restore itself is done (" + testDeclared + ")"}, "fix the cause and run 'cyfr up'", false, false},
 		"the start is refused": {func(r *restoreScenario, _ func()) {
 			r.engine.startErr = access.Refuse("compose_env_refused", map[string]string{"line": "3"})
-		}, []string{"The restored CYFR did not start (Line 3 of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Correct that line, then run the command again.). It is left stopped.\nThe restore itself is done (" + testDeclared + ")"}, "fix the cause and run 'cyfr up'", false, false},
+		}, []string{"The restored CYFR did not start (Line 3 of `.env` is not written as Docker Compose needs it, so cyfr cannot read or change .env. Correct that line, then run the command again.). It is left stopped.\nThe restore itself is done (" + testDeclared + ")"}, "fix the cause and run 'cyfr up'", false, false},
 		"it does not start, nor stop": {func(r *restoreScenario, _ func()) {
 			r.engine.startErr = errors.New("no")
 			at(" --no-deps ", func(r *restoreScenario, _ func()) { as("stop-all", "x")(r, nil) })(r, nil)

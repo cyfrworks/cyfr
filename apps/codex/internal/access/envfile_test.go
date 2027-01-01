@@ -197,7 +197,7 @@ func TestCheckEnvFile(t *testing.T) {
 		name, extra, code, sentence string
 	}{
 		{"coherent", "", "", ""},
-		{"colon form", "COMPOSE_PROFILES: domain\n", "compose_env_refused", "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
+		{"colon form", "COMPOSE_PROFILES: domain\n", "compose_env_refused", "`.env` sets `COMPOSE_PROFILES`, with which Docker Compose would choose other files or services than cyfr does. Nothing was started. Remove it: cyfr chooses them by CYFR_BROWSER."},
 		{"export form", "export COMPOSE_FILE=x.yml\nCYFR_BROWSER=sideways\n", "compose_env_refused", ""},
 		{"later assignment", "CYFR_BROWSER=sideways\n", "access_unknown_browser", "CYFR_BROWSER is `sideways`. It must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>`, which sets it and the address with it."},
 		{"later assignment restores", "CYFR_BROWSER=sideways\nCYFR_BROWSER=none\n", "", ""},
@@ -237,12 +237,12 @@ func TestUpdateRetirementsApplyOnlyToNamedSettings(t *testing.T) {
 		retired           []string
 	}{
 		{"retired", "CYFR_OLD=secret-value\n", "", []string{"CYFR_OLD"}},
-		{"typo alongside retired", "CYFR_OLD=secret-value\nCYFR_FOO=bar\n", "nothing of CYFR reads CYFR_FOO", []string{"CYFR_OLD"}},
-		{"duplicate retired", "CYFR_OLD=secret-value\nexport CYFR_OLD=again\n", "nothing of CYFR reads CYFR_OLD", []string{"CYFR_OLD"}},
-		{"keyring", "CYFR_CRYPTO_KEYRING=secret-value\n", "a keyring is never kept there", []string{"CYFR_CRYPTO_KEYRING"}},
+		{"typo alongside retired", "CYFR_OLD=secret-value\nCYFR_FOO=bar\n", ".env sets CYFR_FOO, which CYFR does not know", []string{"CYFR_OLD"}},
+		{"duplicate retired", "CYFR_OLD=secret-value\nexport CYFR_OLD=again\n", ".env sets CYFR_OLD, which CYFR does not know", []string{"CYFR_OLD"}},
+		{"keyring", "CYFR_CRYPTO_KEYRING=secret-value\n", "CYFR's keys are never read from there", []string{"CYFR_CRYPTO_KEYRING"}},
 		{"compose control", "COMPOSE_PROFILES=secret-value\n", "compose_env_refused", []string{"COMPOSE_PROFILES"}},
 		{"interpolated trust", "CYFR_TRUSTED_PROXY_HOPS=${HOPS:-1}\n", "access_trust_interpolated", []string{"CYFR_TRUSTED_PROXY_HOPS"}},
-		{"invalid live port", "CYFR_OLD=secret-value\nCYFR_HTTP_PORT=0\n", "CYFR_HTTP_PORT in .env is no port", []string{"CYFR_OLD"}},
+		{"invalid live port", "CYFR_OLD=secret-value\nCYFR_HTTP_PORT=0\n", "CYFR_HTTP_PORT in .env is not a port", []string{"CYFR_OLD"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := CheckUpdateEnv([]byte(base+c.extra), c.retired)
@@ -267,7 +267,7 @@ func TestNormalStartAndAccessRefuseUnknownSettings(t *testing.T) {
 		t.Fatalf("the old release's head did not read during update: %v", err)
 	}
 	h.e.SetUpdateRetirements(nil)
-	if _, err := h.e.Head(); err == nil || !strings.Contains(err.Error(), "nothing of CYFR reads CYFR_OLD") {
+	if _, err := h.e.Head(); err == nil || !strings.Contains(err.Error(), ".env sets CYFR_OLD, which CYFR does not know") {
 		t.Fatalf("clearing retirements left the old name accepted: %v", err)
 	}
 	h.set(map[string]string{"CYFR_FOO": "bar"})
@@ -276,7 +276,7 @@ func TestNormalStartAndAccessRefuseUnknownSettings(t *testing.T) {
 	_, change := h.e.Switch(bg, SwitchRequest{ID: id(1), Target: domainTarget})
 	_, join := h.e.Join(bg, JoinRequest{ID: id(2)})
 	for action, err := range map[string]error{"up": start, "access preview": preview, "access switch": change, "access join": join} {
-		if err == nil || !strings.Contains(err.Error(), "nothing of CYFR reads") || !strings.Contains(err.Error(), "CYFR_FOO") || !strings.Contains(err.Error(), "run 'cyfr update'") {
+		if err == nil || !strings.Contains(err.Error(), ", which CYFR does not know") || !strings.Contains(err.Error(), "CYFR_FOO") || !strings.Contains(err.Error(), "run 'cyfr update'") {
 			t.Errorf("%s did not refuse the typo: %v", action, err)
 		}
 	}

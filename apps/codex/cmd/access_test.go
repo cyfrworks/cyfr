@@ -192,7 +192,7 @@ func TestAccessChangesNothingUnconfirmed(t *testing.T) {
 	askTerminal = func() bool { return false }
 	locks := s.locks
 	err = runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at. Run it again with --yes") || s.locks != locks {
+	if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes") || s.locks != locks {
 		t.Errorf("a change with no terminal and no --yes answered %v (locks %d → %d)", err, locks, s.locks)
 	}
 	if len(s.switches) != 0 || read(t, ".env") != before {
@@ -227,7 +227,7 @@ func TestAccessWithoutAConfirmationShowsTheChangeAndMakesNone(t *testing.T) {
 	askInput = noInput{t}
 	var out bytes.Buffer
 	err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &out)
-	if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at. Run it again with --yes") || ExitStatus(err) != exitFailure {
+	if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes") || ExitStatus(err) != exitFailure {
 		t.Errorf("an unconfirmed change answered %v", err)
 	}
 	if !strings.Contains(out.String(), "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n") {
@@ -317,7 +317,7 @@ func TestAccessRefusalsAreTheirSentences(t *testing.T) {
 		{"an option of another kind", nil, access.BrowserNone, accessOptions{domain: "cyfr.example.com"}, access.Refuse("access_option_outside_browser", map[string]string{"option": "--domain", "browser": "none"}).Message()},
 		{"a publication for a domain", nil, access.BrowserDomain, accessOptions{domain: "cyfr.example.com", publish: access.DefaultPublish}, access.Refuse("access_option_outside_browser", map[string]string{"option": "--publish", "browser": "domain"}).Message()},
 		{"proxy with no stated trust", nil, access.BrowserProxy, accessOptions{domain: "cyfr.example.com"}, access.Refuse("access_proxy_trust_missing", nil).Message()},
-		{"the lock held", func(s *fakeStack) { s.holder = "update" }, access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, "Another cyfr command holds CYFR's lock (`update`)"},
+		{"the lock held", func(s *fakeStack) { s.holder = "update" }, access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, "Another cyfr command is running (`update`)"},
 		{"COMPOSE_* in .env", func(*fakeStack) {
 			f, _ := os.OpenFile(".env", os.O_APPEND|os.O_WRONLY, 0)
 			f.WriteString("COMPOSE_PROFILES=domain,tailnet\n")
@@ -969,7 +969,7 @@ func TestAccessPreviewWithoutATerminalKeepsTheListUnlessNeverBooted(t *testing.T
 			askTerminal = func() bool { return false }
 			var out bytes.Buffer
 			err := runAccess(context.Background(), access.BrowserNone, accessOptions{}, false, &out)
-			if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to confirm the change on.") {
+			if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at.") {
 				t.Fatalf("cyfr access browser none with no terminal answered %v\n%s", err, out.String())
 			}
 			if out.String() != c.want {

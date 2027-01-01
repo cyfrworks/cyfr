@@ -45,7 +45,7 @@ func setupInApp(l link.Link, err error, to string) string {
 	}
 	l.Role, l.Secret = link.Setup, setupMinted
 	return "In the CYFR app, on any computer, paste this under Add a CYFR to " + to + ":\n\n" + l.String() +
-		"\n\nKeep it to yourself: the first person to use it becomes this CYFR's administrator, from anywhere. It is good for an hour.\nThe app: " + appPage
+		"\n\nKeep it to yourself: the first person to use it becomes an administrator of this CYFR, from anywhere. It is good for an hour.\nThe app: " + appPage
 }
 
 // appPage is where a person gets the CYFR app.

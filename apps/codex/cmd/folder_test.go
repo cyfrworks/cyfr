@@ -127,7 +127,7 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "absent")
 	t.Setenv(folderVar, absent)
 	for _, c := range append([]refusedLine{
-		{[]string{"access"}, "name what to do: cyfr access browser none, tailnet, domain or proxy"},
+		{[]string{"access"}, "say what to do: cyfr access browser none, tailnet, domain or proxy"},
 		{[]string{"access", "browser", "tls"}, `cyfr access browser takes none, tailnet, domain or proxy; "tls" is none of them`},
 		{[]string{"access", "browser", "domain", "--domain", "cyfr.example.com", "--new-node"}, "`--new-node` is for joining a tailnet, and this command chooses `domain`"},
 		{[]string{"access", "browser", "domain", "--tailscale-auth-key-file", "key"}, "`--tailscale-auth-key-file` is for joining a tailnet, and this command chooses `domain`"},
