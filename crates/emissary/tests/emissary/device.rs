@@ -21,7 +21,7 @@ use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::testkit::{integer, text, vectors};
 use prima::{Ingress, OpName};
-use sanctum::testing::{Account, alice, bob, carol, is_shown};
+use sanctum::testing::{Account, alice, bob, carol, is_shown, nonce};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -466,7 +466,7 @@ async fn a_device_that_waits_is_told_as_it_is_refused_and_is_let_in_by_the_last_
     let first = device.asks_to_be_let_in().await;
     let refuse = json!({ "device": alice().device_kid() });
     let refused = house.calls(&cookie, "pairing.refuse", &refuse).await;
-    assert_eq!(refused.status, 200, "{refused:?}");
+    assert_eq!(refused.status, 200);
     let told = device.waits().await;
     assert!(told.starts_with("This device was removed here"), "{told}");
     let last = device.asks_to_be_let_in().await;
@@ -1319,9 +1319,10 @@ async fn whoever_asks_is_shown_which_home_it_is_at_every_address_it_has() {
     let house = House::new();
     let proof = vectors("home_proof");
     let now = house.clock.now().0;
+    let same = nonce();
     let asks = async |by: Ingress, home: &str, through: Option<PeerKey>| {
         let at = Address::parse(home).unwrap();
-        let question = Question::new(at, through, [7; 32], READS).unwrap();
+        let question = Question::new(at, through, same, READS).unwrap();
         let ask = Ask::get(&question.target());
         let ask = match (by, through) {
             (_, Some(peer)) => ask.through(peer),
@@ -1348,7 +1349,7 @@ async fn whoever_asks_is_shown_which_home_it_is_at_every_address_it_has() {
     shown(asks(Ingress::Tunnel, &AT_LINK, Some(peer(1))).await);
     let (_, answer) = asks(Ingress::Tunnel, &AT_LINK, Some(peer(2))).await;
     let anothers = Address::parse(&AT_LINK).unwrap();
-    let anothers = Question::new(anothers, Some(peer(1)), [7; 32], READS).unwrap();
+    let anothers = Question::new(anothers, Some(peer(1)), same, READS).unwrap();
     let answer = Answer::read(&document(&answer.json())).unwrap();
     assert!(is_shown(&answer, &anothers, now).is_err());
 

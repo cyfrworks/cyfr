@@ -6,7 +6,7 @@
 
 use std::num::NonZeroU16;
 
-use super::{Curve, Json, key, value};
+use super::{Curve, Json, bytes, key, value};
 use crate::device::Id;
 use crate::device::came::{Came, READS};
 use crate::device::hello::{self, PROTOCOL};
@@ -132,7 +132,8 @@ fn what_lets_a_device_in_is_good_on_no_other_connection() {
     let it = Between::new();
     let keys = it.vectors.section("keys");
     let (lasting, stolen) = (key(&keys["home_1"]), key(&keys["opening_1"]));
-    let (now, nonce) = (1_790_000_000_000, [3; 32]);
+    let nonce = bytes(&it.vectors.section("questions")["link"]["nonce"]);
+    let now = 1_790_000_000_000;
 
     // The thief answers the device's question as the CYFR itself would.
     let asked = Question::new(it.its.clone(), Some(it.alice), nonce, READS).unwrap();
