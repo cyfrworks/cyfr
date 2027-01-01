@@ -488,11 +488,12 @@ impl Programs<'_> {
     }
 
     /// The programs of `rows`, each with every session of it that goes on and
-    /// the last few that ended.
+    /// the last few that ended, but for those that are there for one question.
     pub(crate) fn listed(rows: &impl ScopedRead) -> Result<Vec<program::Program>, Refusal> {
         let programs = rows::programs(rows)?.into_iter().take(MAX_PROGRAMS);
         let listed = programs.map(|it| {
             let sessions = rows::sessions_of(rows, &it.server)?.into_iter();
+            let sessions = sessions.filter(|session| !session.once);
             let (over, open): (Vec<_>, Vec<_>) =
                 sessions.partition(|session| session.state == State::Ended);
             let over = over.into_iter().take(MAX_OVER);

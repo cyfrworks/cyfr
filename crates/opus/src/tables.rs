@@ -763,23 +763,23 @@ arca::statements! { OpusTables;
 
     // A session as its athanor's rows have it, or as the home's own list
     // does where they do not say yet how it ended.
-    SESSION = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no,
+    SESSION = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no, s.once,
         CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
         FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
         WHERE s.session_id = :session_id";
-    SESSION_BY_KEY = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no,
+    SESSION_BY_KEY = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no, s.once,
         CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
         FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
         WHERE s.call_key = :call_key";
     // Those of one program: the ones that go on, the last one opened first,
     // and then the others, the last one that ended first.
-    SESSIONS_OF = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no,
+    SESSIONS_OF = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no, s.once,
         CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
         FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
         WHERE s.server_id = :server_id
         ORDER BY s.ended_no IS NOT NULL, s.ended_no DESC, s.session_id DESC";
     ADD_SESSION = insert opus_sessions (session_id, server_id, way, generation, epoch, folder_id, state,
-        reason, call_key, opened_at, fault_no, ended_no);
+        reason, call_key, opened_at, fault_no, ended_no, once);
     RUNS_SESSION = update opus_sessions set "state = 'open'" where "session_id = :session_id AND state = 'opening'";
     TAKE_SESSION = update opus_sessions set "generation = :generation" where "session_id = :session_id";
     // The first end stands.

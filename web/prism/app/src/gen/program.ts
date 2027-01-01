@@ -61,7 +61,7 @@ export type ProgramListAnswer = { programs: { programs: Array<Program> } };
 export interface ProgramModelsArgs {
   program: Name;
 }
-export type ProgramModelsAnswer = { models: { default?: ModelId; models: Array<Model>; program: Name } } | { unanswered: Unanswered };
+export type ProgramModelsAnswer = { models: { default?: ModelId; models: Array<Model>; program: Name; revision: Revision } } | { unanswered: Unanswered };
 
 /** The hosts a program of yours asked for by name and did not reach. */
 export interface ProgramRefusalsArgs {

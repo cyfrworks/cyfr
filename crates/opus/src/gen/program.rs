@@ -744,6 +744,7 @@ pub mod program {
             default: Option<String>,
             models: Vec<Model>,
             program: String,
+            revision: u64,
         },
         #[serde(rename = "unanswered")]
         Unanswered(Unanswered),

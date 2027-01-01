@@ -5,14 +5,13 @@
 //! stands, and which models it has.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
+use opus::PROGRAMS_CHANGED;
 use opus::ops::{ProgramModels, ProgramStatus};
 use opus::testkit::locus::backends::Operation;
 use opus::testkit::programs::brain::FakeBrain;
 use sanctum::testing::lets_in;
 use tokio::task::JoinSet;
-use tokio::time::timeout;
 
 use super::brain::{COMMAND, hears, saying, starting, thinker};
 use super::*;
@@ -143,7 +142,7 @@ async fn a_person_is_told_the_models_their_program_has() {
         is("nameless", "nameless"),
         is("hers", "Hers, [REDACTED]"),
     ];
-    let expected = json!({ "program": "thinker", "models": models, "default": "sonnet@20250101" });
+    let expected = json!({ "program": "thinker", "revision": 1, "models": models, "default": "sonnet@20250101" });
     assert_eq!(answer, json!({ "models": expected }));
 
     // One that is not among them is not named as the one it takes.
@@ -187,21 +186,7 @@ async fn nobody_asks_a_program_of_somebody_elses() {
     home.signs_for(&shell(), false).await;
     lets_in(&home.sanctum, &bob()).await;
     let (who, me, _) = signs_in(&home.sanctum, &bob()).await;
-    let theirs = Home {
-        sanctum: home.sanctum.clone(),
-        compendium: home.compendium.clone(),
-        opus: home.opus.clone(),
-        backends: home.backends.of(home.backends.home()),
-        locus: home.locus.clone(),
-        turns: home.turns.clone(),
-        clock: home.clock.clone(),
-        tasks: home.tasks.clone(),
-        speaking: home.speaking.clone(),
-        who,
-        me,
-        lease: None,
-        teller: None,
-    };
+    let theirs = home.seen_by(who, me);
     for (of, name, why) in [
         (&theirs, "thinker", (Class::NotFound, "program_not_found")),
         (&home, "none", (Class::NotFound, "program_not_found")),
@@ -256,14 +241,7 @@ async fn a_program_that_is_changed_as_it_is_asked_is_asked_again() {
     let (home, program) = Home::thinking(script).await;
     let _speaks = home.speaks();
     let changes = async {
-        let asked = async {
-            while program.heard("status").is_empty() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        };
-        timeout(Duration::from_secs(20), asked)
-            .await
-            .expect("it is asked");
+        program.until_heard("status").await;
         silent.store(false, Ordering::SeqCst);
         let mut anew = thinker();
         anew.as_object_mut().unwrap().remove("way");
@@ -312,6 +290,109 @@ async fn a_program_that_is_being_installed_is_said_to_be() {
     assert_eq!(program.heard("update").len(), 2);
 }
 
+/// It is this CYFR that installs a program: that goes on once it was begun, though
+/// the page or the app that asked for it is closed, before its installer runs or as it
+/// does. Whoever comes back finds it installed, and it was done once.
+#[tokio::test]
+async fn an_installation_goes_on_whoever_has_gone() {
+    for (signs_out, has_begun) in [(false, false), (false, true), (true, false), (true, true)] {
+        let case = format!("signed out: {signs_out}, as it ran: {has_begun}");
+        let home = Arc::new(Home::live_on(FakeBackends::serve().await).await);
+        let script = |told: &Value| (told["t"] == "update").then(Vec::new);
+        let program = FakeBrain::scripted(&home.backends, COMMAND, script);
+        home.signs_for(&thinker(), false).await;
+        let _speaks = home.speaks();
+        let lets_go = (!has_begun).then(|| home.backends.holds_until(Operation::Open));
+        let asks = {
+            let home = home.clone();
+            tokio::spawn(async move { home.installs("thinker", 1).await.map(drop) })
+        };
+        match has_begun {
+            true => program.until_heard("update").await,
+            false => home.backends.until_heard(Operation::Open).await,
+        }
+
+        if signs_out {
+            sanctum::testing::goes(&home.sanctum, home.me).await;
+        } else {
+            asks.abort();
+        }
+        if let Some(lets_go) = lets_go {
+            lets_go();
+        }
+        program.until_heard("update").await;
+        let (who, me, _) = signs_in(&home.sanctum, &alice()).await;
+        let back = home.seen_by(who, me);
+        let answer = back.asks_how("thinker").await.unwrap();
+        assert_eq!(answer["status"]["is"], "installing", "{case}");
+
+        let told = program.heard("update");
+        let done = json!({ "t": "updated", "id": told[0]["id"], "change": "changed",
+            "before": "1.2.3", "after": "1.3.0" });
+        let (session, _) = home.backends.running().remove(0);
+        let done = Does::line(&done.to_string());
+        home.backends.has(&session, vec![done]);
+        home.backends.until_running(0).await;
+        let answer = back.asks_how("thinker").await.unwrap();
+        assert_eq!(answer["status"]["is"], "available", "{case}");
+        assert_eq!(program.heard("update").len(), 1, "{case}");
+    }
+}
+
+/// It ends with what it is for: the program, or the person whose program it is.
+#[tokio::test]
+async fn an_installation_ends_with_its_program_and_with_its_person() {
+    for is_the_program in [true, false] {
+        let home = Home::live_on(FakeBackends::serve().await).await;
+        let script = |told: &Value| (told["t"] == "update").then(Vec::new);
+        let program = FakeBrain::scripted(&home.backends, COMMAND, script);
+        home.signs_for(&thinker(), false).await;
+        let _speaks = home.speaks();
+        let goes = async {
+            program.until_heard("update").await;
+            if is_the_program {
+                home.deletes("thinker").await.unwrap();
+            } else {
+                sanctum::testing::deny(&home.sanctum, home.me).await;
+            }
+        };
+        let (no, ()) = tokio::join!(home.installs("thinker", 1), goes);
+        assert!(no.is_err(), "of the program: {is_the_program}");
+        home.backends.until_running(0).await;
+    }
+}
+
+/// A question is no session to anybody who looks at the program: neither as it is
+/// asked nor afterwards, and nothing says that the program changed. What was there
+/// for its person stays listed, however often it is asked.
+#[tokio::test]
+async fn what_is_asked_of_a_program_is_listed_nowhere() {
+    let (home, _) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let session = home.opens("thinker").await.unwrap();
+    home.closes("thinker", session).await.unwrap();
+    home.backends.until_running(0).await;
+    let listed = home.lists().await;
+    assert_eq!(listed[0]["ended"].as_array().unwrap().len(), 1);
+    let mut changed = home.sanctum.store().signal(PROGRAMS_CHANGED);
+    changed.mark_unchanged();
+
+    let lets_go = home.backends.holds_until(Operation::Open);
+    let meanwhile = async {
+        home.backends.until_heard(Operation::Open).await;
+        assert_eq!(home.lists().await, listed);
+        lets_go();
+    };
+    let (answer, ()) = tokio::join!(home.asks_how("thinker"), meanwhile);
+    answer.unwrap();
+    for _ in 0..5 {
+        home.asks_which("thinker").await.unwrap();
+    }
+    home.backends.until_running(0).await;
+    assert_eq!(home.lists().await, listed);
+    assert!(!changed.has_changed().unwrap());
+}
+
 /// Of an installation that a restart of this CYFR cut off nothing goes on. What is
 /// there is the program's to say, and it is installed again like any other.
 #[tokio::test]
@@ -337,14 +418,7 @@ async fn an_installation_that_a_restart_cut_off_can_be_begun_again() {
         let home = home.clone();
         tokio::spawn(async move { home.installs("thinker", 1).await.map(drop) })
     };
-    let asked = async {
-        while program.heard("update").is_empty() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    timeout(Duration::from_secs(20), asked)
-        .await
-        .expect("it is installed");
+    program.until_heard("update").await;
     let answer = home.asks_how("thinker").await.unwrap();
     assert_eq!(answer["status"]["is"], "installing");
     // The home's process ends, and nobody waits for anything in it.
