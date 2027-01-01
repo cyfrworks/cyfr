@@ -67,10 +67,11 @@ export function pages(desk) {
       await presses(await until("the name of the home that is shown", async () => /^button: (.+, your CYFRs)$/m.exec(await desk.shows())?.[1]));
       await desk.sees(SAYS.another);
     },
-    /** Puts it away, and chooses nothing. */
+    /** Puts it away, chooses nothing, and reads what is before them again. What comes as fast as the press that closed a menu opens none. */
     async leavesMenu() {
       await desk.keys("Escape");
       await until("the menu's end", async () => !(await desk.shows()).includes(SAYS.another));
+      await desk.sees("your CYFRs");
     },
     /** Adds their first home, for which the app asks as they have none. */
     addsFirst: adds,
