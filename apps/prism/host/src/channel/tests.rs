@@ -719,3 +719,52 @@ fn an_unlock_is_proved_by_a_challenge_to_unlock() {
         assert!(rig.did().is_empty());
     }
 }
+
+/// On one line, with nothing in it that nobody sees, and cut to its bytes at a
+/// character.
+#[test]
+fn a_computer_is_called_what_its_person_can_read() {
+    for (why, written, sent) in [
+        ("one that is shown as it is", "Laptop", "Laptop"),
+        (
+            "one that is no ASCII",
+            "Zo\u{eb}\u{2019}s \u{96fb}\u{8166}",
+            "Zo\u{eb}\u{2019}s \u{96fb}\u{8166}",
+        ),
+        (
+            "as long as one is",
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        ),
+        (
+            "a byte longer",
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        ),
+        (
+            "a character is not cut in two",
+            "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+            "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+        ),
+        (
+            "no space is left at the end",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ),
+        (
+            "lines and more spaces than one",
+            "My\nMac\t Pro ",
+            "My Mac Pro",
+        ),
+        (
+            "what turns the text around, and what is no letter",
+            "Lap\u{202e}pot\u{7}",
+            "Lappot",
+        ),
+        ("none", "", "This computer"),
+        ("nothing anybody sees", "\u{200b} \u{202e}", "This computer"),
+    ] {
+        assert_eq!(super::device_name(written), sent, "{why}");
+        assert!(prima::device::wire::is_name(sent), "{why}");
+    }
+}

@@ -13,72 +13,35 @@
 <body data-page="device">
 <header><span class="mark">CYFR</span></header>
 <main>
+<section id="opening">
+<p>Opening…</p>
+</section>
 <section id="refused" hidden>
 <h1>This page cannot continue</h1>
 <p id="refused-text"></p>
 </section>
 <section id="ask" hidden>
-<h1 id="ask-title">Sign in to the CYFR app?</h1>
-<div id="who" hidden>
-<p>You are <strong class="account" id="who-name"></strong>.</p>
-<p class="hint">“<span id="who-tail"></span>” is the end of your account's ID. Your @name can change, the ID never does.</p>
-</div>
-<dl class="facts">
-<dt>The device calls itself</dt>
-<dd>“<bdi id="device-name"></bdi>”</dd>
-<dt>Its code</dt>
-<dd><code id="device-code"></code></dd>
-</dl>
-<div id="look">
-<p><strong>Do you see the CYFR app on this computer, perhaps behind this window, with the same name and code?</strong></p>
-<p>If you cannot find it, or they differ, press Cancel: somebody else may be trying to get into your account.</p>
-</div>
+<h1 id="ask-title">Sign in to the CYFR app</h1>
+<p class="care">This lets the CYFR app into your account. Go on only if you pressed <strong>Sign in</strong> there just now. If a link, a message or a phone call brought you here, close this page.</p>
+<p id="who" hidden>You are <strong class="account" id="who-name"></strong>.</p>
 <p class="error" id="ask-error" role="alert" hidden></p>
-<div class="choice">
-<div class="ways" id="ways">
-<div>
-<div id="have-title"><h2>I have an @name</h2></div>
-<p>“They match” lets the device with this code into your account. It asks for your passkey, perhaps twice.</p>
-<div class="actions"><button type="button" class="primary" id="match">They match</button></div>
-</div>
-<div id="new-way">
-<h2>I am new to CYFR</h2>
-<p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>
-<p>Get it first. You come back here and compare the name and the code then.</p>
-<div class="actions"><a class="button primary" id="new-link" href="new" data-in-place>Get your @name</a></div>
-</div>
-</div>
-<div class="actions"><button type="button" id="cancel">Cancel</button></div>
-</div>
-<p id="other-way" hidden>Not you? <button type="button" class="text" id="other">Use another @name</button></p>
-<p id="recover-way">No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
+<div class="actions"><button type="button" class="primary wide" id="use-passkey">Use your passkey</button></div>
+<p id="touch" role="status" hidden></p>
+<hr>
+<p id="other-way" hidden>Not you? <button type="button" class="text" id="other">Use another @name</button>.</p>
+<p id="new-way">New to CYFR? <a href="new" id="new-link" data-in-place>Get your @name</a>.</p>
+<p>No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
 </section>
-<section id="added" hidden>
-<h1>Your device is on your account</h1>
-<p>Go back to the CYFR app to finish.</p>
-</section>
-<section id="left" hidden>
-<h1>You are not signed in</h1>
-<p id="left-text"></p>
-<div class="actions"><a class="button primary" id="devices" href="devices" data-in-place>See your devices</a></div>
+<section id="signed" hidden>
+<h1>Return to the CYFR app</h1>
+<p>Go back to the app. There is nothing here to copy or to send to anyone.</p>
 </section>
 <section id="over" hidden>
 <h1>This sign-in ran out of time</h1>
 <p>Start it again in the CYFR app.</p>
 </section>
-<section id="removed" hidden>
-<h1>You are not signed in</h1>
-<p>The device is not on your account any more.</p>
-</section>
-<section id="cancelled" hidden>
-<h1>You are not signed in</h1>
-</section>
-<p class="actions"><a class="button primary" id="return" hidden>Return to the CYFR app</a></p>
-<div id="called-off" hidden>
-<p>If you called this off in the app, remove the device here. It asks for your passkey.</p>
-<div class="actions"><button type="button" id="remove">Remove the device</button></div>
-<p class="error" id="remove-error" role="alert" hidden></p>
-</div>
+<div class="actions"><button type="button" class="primary wide" id="return" hidden>Return to the CYFR app</button></div>
+<p id="opens" hidden>If your browser asks to open CYFR, say yes. If it names anything else, such as “xdg-open”, press Cancel: the app is not on this computer.</p>
 </main>
 <footer>
 <a href="/legal/terms" target="_blank" rel="noopener noreferrer">Terms</a>

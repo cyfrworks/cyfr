@@ -67,8 +67,9 @@ async function main(browser, proxyPort) {
   const unlisted = await greets(onX, X).outcome;
   assert.equal(unlisted.code, 4401, `a device the account does not list is heard: ${JSON.stringify(unlisted.log)}`);
   const added = await addDevice(page, keys, { directory: DIR, device });
-  assert.deepEqual([added.section, added.error, added.shown, await lists()], ["added", null, { name: device.name, code: device.kid.slice(7, 23).match(/.{4}/g).join(" ") }, true]);
-  assert.match(added.link, new RegExp(`^run\\.cyfr\\.app:/account/done\\?attempt=[\\w-]{43}&account=${identifier}&kid=${device.kid}$`));
+  assert.deepEqual([added.section, added.error, added.signed.account, added.signed.entry.key.kid, added.written, await lists()], ["signed", null, identifier, device.kid, 200, true]);
+  const again = await addDevice(page, keys, { directory: DIR, device });
+  assert.deepEqual([again.section, Object.keys(again.signed), again.signed.proof.identifier], ["signed", ["proof"], identifier], "of a key that the account lists the passkey signs that it was used");
   const [waitsAtX, waitsAtY] = [greets(onX, X), greets(onY, Y)];
   const { waited, admitted } = await settleDevice(atX, device, "admit");
   assert.deepEqual([waited.name, admitted], [device.name, { device: device.kid }]);
@@ -79,7 +80,7 @@ async function main(browser, proxyPort) {
   await settleDevice(atY, device, "admit");
   const { channel: chY } = await waitsAtY.outcome;
   assert.ok(chY, "a device its person let in does not stand");
-  step("page: a device whose key they add at the account's page waits at each home until its person lets it in there");
+  step("page: a device whose key their passkey signed for at the account's page waits at each home until its person lets it in there");
 
   // device_confirm
   const [change, idem] = [{ label: "pairing-proof" }, randomUUID()];
@@ -127,7 +128,7 @@ async function main(browser, proxyPort) {
   step(`remove_key: its key gone from the account, both homes end its channel, ${took.join(" and ")} ms after, though nobody tells them`);
 
   // readmit
-  assert.equal((await addDevice(page, keys, { directory: DIR, device })).section, "added");
+  assert.equal((await addDevice(page, keys, { directory: DIR, device })).written, 200);
   const listedAgain = await greets(onX, X).outcome;
   assert.equal(listedAgain.code, 4401, "a device that was removed is let in because the account lists it again");
   /** Has its person sign for letting it back in at X, which nothing does unsigned. */
@@ -149,7 +150,7 @@ async function main(browser, proxyPort) {
   const elapsed = (Date.now() - read) % POLL_MS;
   await sleep(POLL_MS - elapsed + 1_000);
   const taken = await removes();
-  assert.equal((await addDevice(page, keys, { directory: DIR, device })).section, "added");
+  assert.equal((await addDevice(page, keys, { directory: DIR, device })).written, 200);
   const listed = Date.now();
   assert.deepEqual([(await readLog(DIR, identifier)).kinds.slice(-2), await lists()], [["remove_key", "add_key"], true]);
   assert.equal(await Promise.race([chBack.closed, sleep(0).then(() => "open")]), "open", `x.test read the account within the ${listed - taken} ms its key was gone for`);

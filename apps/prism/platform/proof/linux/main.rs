@@ -9,6 +9,8 @@
 #[cfg(target_os = "linux")]
 mod bare;
 #[cfg(target_os = "linux")]
+mod desktop;
+#[cfg(target_os = "linux")]
 mod key;
 #[cfg(target_os = "linux")]
 mod lock;
@@ -32,6 +34,7 @@ fn main() {
         }
         key::proof(&computer);
         prompt::proof(&computer);
+        desktop::proof(&computer);
         lock::proof(&computer);
         bare::proof();
         println!("proved");

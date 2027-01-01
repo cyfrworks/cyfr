@@ -14,7 +14,7 @@ use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::AttemptId;
 use crate::outside::{Clock as _, Millis};
-use crate::signin::{self, ATTEMPT_MS, Attempt, Called, Directory};
+use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
@@ -275,6 +275,7 @@ impl App {
                 Act::Visit(home) => format!("visit {}", home.host()),
                 Act::Guide => "guide".to_owned(),
                 Act::Read(_) => "read".to_owned(),
+                Act::Append(..) => "append".to_owned(),
                 Act::Update(version) => format!("update {version}"),
                 Act::StopUpdate => "stop update".to_owned(),
                 Act::CopyCommand { command, .. } => format!("copy {command}"),
@@ -2543,7 +2544,7 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
 /// However its computer is called, a home reads what the device calls itself,
 /// and it is what the account pages were told.
 #[test]
-fn a_device_calls_itself_the_same_everywhere() {
+fn a_home_is_told_what_the_device_calls_itself() {
     let long = "\u{5bb6}".repeat(30);
     for (written, name) in [
         // As Linux says what a computer is called.
@@ -2563,17 +2564,6 @@ fn a_device_calls_itself_the_same_everywhere() {
         let acts = homes.connect(&home, None, now).unwrap();
         at_the_doors(&mut homes, &mut doors, acts, now);
         assert_eq!(doors[home.as_str()].device_name, name);
-
-        let mut homes = homes_on(
-            written,
-            Keys::new(holder.clone(), watch, Box::new(|_| ())),
-            following(&holder, false),
-        );
-        let shown = homes
-            .sign_in
-            .start(&homes.device, &FakeDraw::default(), now.wall);
-        let is_name = |act: &signin::Act| matches!(act, signin::Act::Show(signin::Step::Waiting { name: it, .. }) if *it == name);
-        assert!(shown.iter().any(is_name), "{shown:?}");
     }
 }
 
@@ -2961,36 +2951,39 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     assert_eq!(app.did(), ["keep", "open"]);
     assert_eq!(app.shown["page"]["step"], "waiting");
+    // The account lists this device's key already: its person is asked for a
+    // passkey, and nothing is written.
     let mut log = FakeLog::new(1);
     log.add(holder.key());
-    let known = holder.key().kid();
-    let attempt = app.homes.sign_in.attempt().unwrap().encoded();
-    let account = log.account();
-    let link =
-        format!("run.cyfr.app:/account/done?attempt={attempt}&account={account}&kid={known}");
+    log.passkey();
+    let id = app.homes.sign_in.attempt().unwrap();
+    let attempt = Attempt { id, expires_at: 0 };
+    let offered = holder.create_pending(&attempt).unwrap().kid();
+    let proof = prima::json::object([("proof", log.proves(&id, &offered).to_json())]);
+    let signed = prima::identity::sign_in::fragment(&proof);
+    let attempt = id.encoded();
+    let link = format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}");
     let now = app.now();
     let acts = app.homes.returned(&link, now);
     app.done(acts);
     assert_eq!(app.did(), ["read"]);
+    // Nothing is dialed before the log has said that it was theirs.
+    assert_eq!(
+        app.homes.connect(&origin("alice"), None, now).err(),
+        Some(SignedOut)
+    );
     let directory = Directory::Answered {
         log: log.values(),
         handle: Called::Held("alice".to_owned()),
     };
     let acts = app.homes.account_read(&log.account(), &directory, now);
     app.done(acts);
-    assert_eq!(app.did(), ["forget", "remember false"]);
+    // It is the account the app was of: the home there is comes before its
+    // person at once.
     assert_eq!(
-        app.shown["page"]["account"],
-        json!({"id": account.to_string(), "name": "alice"})
+        app.did(),
+        ["forget", "remember true", "create 1 alice.example"]
     );
-    // The account lists the key, and still nothing is dialed.
-    assert_eq!(
-        app.homes.connect(&origin("alice"), None, now).err(),
-        Some(SignedOut)
-    );
-    app.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
-    // The home there is comes before its person.
-    assert_eq!(app.did(), ["remember true", "create 1 alice.example"]);
     assert_eq!(app.homes.keys().key(), Some(holder.key()));
     let now = app.now();
     let dialed = app.homes.connect(&origin("alice"), None, now).unwrap();
@@ -3687,6 +3680,7 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 
 mod adding;
 mod carried;
+mod leaving;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }
@@ -3732,7 +3726,7 @@ fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     app.did.clear();
     app.hears_of("2.2.0");
     let said = json!({"page": "update", "step": "asks", "this": "2.1.0", "newer": "2.2.0",
-        "older": ["alice", "bob"], "unknown": ["carol"], "why": null,
+        "older": ["alice", "bob"], "unknown": ["carol"], "unsent": [], "why": null,
         "notes": "github.com/cyfrworks/cyfr/releases"});
     assert_eq!(*app.update(), said);
     assert_eq!(app.shown["showing"]["home"], Json::Null, "it is of no home");
@@ -3800,6 +3794,55 @@ fn an_update_that_is_closed_is_not_installed() {
     app.done(acts);
     assert!(!goes_on);
     assert_eq!(app.shown, Json::Null);
+}
+
+/// The app that starts anew has nothing of what was not sent. So that is said
+/// where its person agrees, and what is written later is asked about once more
+/// before the app ends.
+#[test]
+fn an_update_says_what_is_not_sent_before_it_goes() {
+    let writes = |app: &mut App| app.app(&json!({"t": "draft", "draft": "half a"}));
+    let installs = |app: &mut App| {
+        let now = app.now();
+        let (goes_on, acts) = app.homes.installs(now);
+        app.done(acts);
+        goes_on
+    };
+    let mut app = App::live();
+    writes(&mut app);
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["unsent"], json!(["alice"]));
+    app.begins_update();
+    assert_eq!(app.did(), ["update 2.2.0"]);
+    assert!(installs(&mut app), "they agreed to it");
+
+    // Written while the page stands, which did not say so yet.
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["unsent"], json!([]));
+    app.pass(GUARD_MS);
+    writes(&mut app);
+    app.says_by(
+        Command::SystemSubmit,
+        json!({"t": "submit", "submit": {"page": "update"}}),
+    );
+    assert_eq!(app.update()["unsent"], json!(["alice"]));
+    assert_eq!(app.did(), [""; 0]);
+    app.begins_update();
+    assert_eq!(app.did(), ["update 2.2.0"]);
+
+    // Or while it is fetched.
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    app.begins_update();
+    writes(&mut app);
+    assert!(!installs(&mut app));
+    assert_eq!(
+        (&app.update()["step"], &app.update()["unsent"]),
+        (&json!("asks"), &json!(["alice"]))
+    );
+    app.begins_update();
+    assert!(installs(&mut app));
 }
 
 #[test]

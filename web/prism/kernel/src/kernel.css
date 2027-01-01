@@ -115,8 +115,7 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 [data-goes-on] .answers::before { content: ""; position: absolute; inset: -2px 0 auto; height: 3px; background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat 0 0 / 38% 100%, var(--status-good-soft); animation: slides 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
 @keyframes slides { from { background-position: -60% 0, 0 0; } to { background-position: 160% 0, 0 0; } }
 @media (prefers-reduced-motion: reduce) { [data-goes-on] .answers::before { animation: none; background: var(--accent); opacity: 0.5; } }
-.code, .account { font-size: 1.2rem; font-weight: 600; }
-.code { font-family: var(--font-mono); }
+.account { font-size: 1.2rem; font-weight: 600; }
 /* The answers stay in sight while what is above them scrolls: there is always something to press, and what is agreed to is read above it. */
 .answers {
   position: sticky; bottom: -20px; z-index: 1; justify-content: flex-end; gap: 8px; margin: 12px -20px -20px; padding: 8px 20px 20px;
@@ -166,6 +165,7 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .trouble .head { display: flex; align-items: center; gap: 10px; }
 .trouble .glyph { color: var(--status-bad); }
 .trouble .msg { flex: 1; min-width: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.trouble > .code { display: block; margin-top: 6px; padding-left: 28px; font-size: 1em; }
 .trouble .goes-on { margin-top: 6px; padding-left: 28px; color: var(--ink-muted); font-size: 0.9rem; }
 .trouble details.more { margin-top: 8px; padding-left: 28px; }
 /* A CYFR, as every page of the app's own names one: a tile in its colour with its letters, its name, and where it is. */

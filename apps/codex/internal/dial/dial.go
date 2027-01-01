@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -453,6 +454,10 @@ func relaysOf(l link.Link) ([]relay, error) {
 		if node.InsecureForTests || !isNamed || !hostName.MatchString(node.HostName) || strings.HasSuffix(node.HostName, ".localhost") {
 			return nil, ErrRelay
 		}
+		// None says 443, and of STUN 3478, or by -1 that there is none.
+		if node.DERPPort < 0 || node.DERPPort > math.MaxUint16 || node.STUNPort < -1 || node.STUNPort > math.MaxUint16 {
+			return nil, ErrRelay
+		}
 		it := relay{name: node.HostName, port: uint16(cmp.Or(node.DERPPort, 443))}
 		for _, ip := range []string{node.IPv4, node.IPv6} {
 			if ip == "" || ip == "none" {
@@ -475,12 +480,22 @@ func relaysOf(l link.Link) ([]relay, error) {
 // hostName is a name of the DNS as a certificate has it, in lowercase.
 var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
+// clouds are the addresses by which a cloud's own machine gives keys away, where
+// a router could lead there (contracts/vectors/egress_blocks.json).
+var clouds = []netip.Addr{
+	netip.MustParseAddr("100.100.100.200"),
+	netip.MustParseAddr("168.63.129.16"),
+	netip.MustParseAddr("192.0.0.192"),
+	netip.MustParseAddr("fd00:ec2::254"),
+	netip.MustParseAddr("fd20:ce::254"),
+}
+
 // isAbroad is whether at is an address of another computer that a router
-// leads to.
+// leads to, and no cloud's own.
 func isAbroad(at netip.Addr) bool {
 	at = at.Unmap()
 	isNobodys := at.Is4() && (at.As4()[0] == 0 || at.As4()[0] >= 240)
-	return at.Zone() == "" && !isNobodys && at.IsGlobalUnicast()
+	return at.Zone() == "" && !isNobodys && at.IsGlobalUnicast() && !slices.Contains(clouds, at)
 }
 
 // shared is what providers, and Tailscale's networks, give to computers that
@@ -517,7 +532,9 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 }
 
 // ready gives c the link's address with its relays where they are now, so that
-// the library goes to no other address than one that was looked at.
+// the library looks no name up itself, and goes to no other address than one
+// that was looked at. A proxy looks a relay's name up for itself: where nobody
+// here knows it, the library has no address of it, and goes by the proxy alone.
 func (d *Dialer) ready(ctx context.Context, c *client) error {
 	c.readies.Lock()
 	defer c.readies.Unlock()
@@ -530,14 +547,12 @@ func (d *Dialer) ready(ctx context.Context, c *client) error {
 	}
 	for i, it := range d.relays {
 		node := ci.Region[0].Nodes[i]
-		if len(it.at) > 0 || it.goesByProxy() {
-			continue
-		}
 		all, err := d.find(ctx, it)
-		if err != nil {
+		if err != nil && !it.goesByProxy() {
 			return err
 		}
-		// "none" has the library ask for no address of that kind.
+		// "none" has the library ask for no address of that kind, where the
+		// link says nothing of it too.
 		node.IPv4, node.IPv6 = "none", "none"
 		for _, at := range slices.Backward(all) {
 			if at.Is4() {

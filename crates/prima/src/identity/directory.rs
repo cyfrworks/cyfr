@@ -37,6 +37,12 @@ pub fn page_path(account: &str, from: u64) -> String {
     format!("/directory/v1/{account}?after={after}")
 }
 
+/// Where a directory takes one more entry of `account`'s log, below its
+/// address.
+pub fn append_path(account: &str) -> String {
+    format!("/directory/v1/{account}/append")
+}
+
 /// One page of an account's log.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {

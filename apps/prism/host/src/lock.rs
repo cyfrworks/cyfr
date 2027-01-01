@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(left_by(&store, confirms), 0, "to confirm a change");
 
         let mut begins = SignIn::new(store.clone(), directory(), None);
-        let offers = || assert!(!begins.start("A computer", &SystemDraw, 1).is_empty());
+        let offers = || assert!(!begins.start(&SystemDraw, 1).is_empty());
         assert_eq!(left_by(&store, offers), 0, "to offer a key");
 
         let alone = || {
