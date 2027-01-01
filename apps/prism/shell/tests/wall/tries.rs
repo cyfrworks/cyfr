@@ -156,13 +156,18 @@ fn no_window_to_pick_files(app: &AppHandle) {
 }
 
 fn no_network(app: &AppHandle) {
-    let listens = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+    // A peer is asked for by its number, which finds it where no name is found.
+    // Something else may have one of the two that the number stands for.
+    let both = || {
+        let listens = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+        let hears = UdpSocket::bind(listens.local_addr().ok()?).ok()?;
+        Some((listens, hears))
+    };
+    let (listens, hears) = (0..50).find_map(|_| both()).expect("a port for both");
     listens.set_nonblocking(true).expect("it need not wait");
+    hears.set_nonblocking(true).expect("it need not wait");
     let port = listens.local_addr().expect("its address").port();
     open(app, MAIN);
-    // A peer is asked for by its number, which finds it where no name is found.
-    let hears = UdpSocket::bind(("127.0.0.1", port)).expect("the same port");
-    hears.set_nonblocking(true).expect("it need not wait");
     says(
         app,
         MAIN,
@@ -277,15 +282,7 @@ fn nothing_while_cyfr_asks(app: &AppHandle) {
     close(app, SYSTEM);
     press(app, MAIN);
     hand(&["key"]);
-    if !comes(|| heard(app, MAIN) == r#"["pointerdown","keydown"]"#) {
-        let first = heard(app, MAIN);
-        press(app, MAIN);
-        sleep(NEVER);
-        let then = heard(app, MAIN);
-        panic!(
-            "the page heard {first} once CYFR's window had gone, and {then} after another press"
-        );
-    }
+    hears(app, r#"["pointerdown","keydown"]"#);
 }
 
 /// Before macOS 26 WebKit has no switch that takes the name from a frame whose own
@@ -307,6 +304,7 @@ fn no_pointer_kept(app: &AppHandle) {
          }, true)",
     );
     press(app, MAIN);
+    hears(app, r#"["pointerdown"]"#);
     sleep(NEVER);
     assert_eq!(heard(app, MAIN), r#"["pointerdown"]"#);
 }
@@ -688,6 +686,18 @@ fn says(app: &AppHandle, label: &str, script: &str) {
 /// What the page of `label` heard of its person.
 fn heard(app: &AppHandle, label: &str) -> String {
     asks(app, label, "globalThis.heard").expect("it answers")
+}
+
+/// The application's page comes to have heard just `what`. Where it does not, one
+/// press more says whether it hears its person at all.
+fn hears(app: &AppHandle, what: &str) {
+    if !comes(|| heard(app, MAIN) == what) {
+        let first = heard(app, MAIN);
+        press(app, MAIN);
+        sleep(NEVER);
+        let then = heard(app, MAIN);
+        panic!("the page heard {first}, and {then} after another press");
+    }
 }
 
 fn until(what: &str, is: impl Fn() -> bool) {
