@@ -23,14 +23,13 @@ interface Told {
 /** That nothing was lost and nothing failed, where an Aqua has no key that fits its model: none yet, or none any more since one was removed or a share of one ended. */
 const KEPT = (who: string) => `Your message is in the thread. ${who} doesn’t have a key it can use for this model.`;
 
-/** A program as its person calls it. */
-const named = (program: string | undefined) => (program === undefined ? "The program it uses" : quoted(program));
+const named = (program = "The program it uses") => program;
 
 const THE_CREW: Way = ["Open Your Aqua", { page: "settings", section: "aqua" }];
-const PROGRAMS: Way = ["Open your programs", { page: "automation" }];
+const PROGRAMS: Way = ["Open Programs", { page: "settings", section: "programs" }];
 
 const UNANSWERED: Record<Unanswered, Told> = {
-  key_missing: { says: (who) => `${KEPT(who)} Add one from the model’s provider, then ask again.`, guest: (who) => `${KEPT(who)} Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: ["Add a credential", "credential"] },
+  key_missing: { says: (who) => `${KEPT(who)} Connect a program or a key, then ask again.`, guest: (who) => `${KEPT(who)} Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: ["Set up your Aqua", { page: "settings", section: "aqua" }] },
   key_elsewhere: { says: "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
   key_refused: { says: "The model’s provider didn’t accept the key. Replace it with one that works, then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
   model_unknown: { says: "Its model doesn’t exist at the provider. Choose another.", way: THE_CREW },
@@ -43,9 +42,9 @@ const UNANSWERED: Record<Unanswered, Told> = {
   reagent_missing: { says: "The reagent that asks its model isn’t on this CYFR. Get it under Entries, or choose another.", way: ["Open Entries", { page: "entries" }] },
   reagent_off: { says: "The reagent that asks its model is switched off. Choose a version of it under Entries, then ask again.", way: ["Open Entries", { page: "entries" }] },
   program_missing: { says: "There is no program with the chosen name that it can use. Add that program, or choose another.", way: PROGRAMS },
-  program_not_ready: { says: "The program it uses isn’t installed, doesn’t start, or is too old. Install or update it, or choose a model or another program until then.", way: THE_CREW },
+  program_not_ready: { says: "The program it uses isn’t installed, doesn’t start, or is too old. Install or update it, or choose a model or another program until then.", way: PROGRAMS },
   program_installing: { says: (_who, program) => `Your message is in the thread. ${named(program)} is being installed or updated. Write again once that’s done.`, way: PROGRAMS },
-  program_signed_out: { says: "The program it uses isn’t signed in. Give it a key from its provider under Programs, or choose a model or another program.", way: PROGRAMS },
+  program_signed_out: { says: "The program it uses isn’t signed in. Sign in to it under Programs, or choose a model or another program.", way: PROGRAMS },
   program_denied: { says: "The program it uses asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program.", way: THE_CREW },
   folder_full: { says: "The folder of the program it uses is full. Give it more room under Programs, then ask again.", way: PROGRAMS },
   program_failed: { says: "The program it uses couldn’t continue. Ask again. If that doesn’t help, check it under Programs.", way: PROGRAMS },
@@ -73,7 +72,7 @@ export function lent(asked: string, shares: readonly Offered[], called: (person:
   return { says: `It has no key for ${asked}, the address of its model. ${theirs} Choose a model at that address under Your Aqua, or get a key for ${asked}.`, way: THE_CREW };
 }
 
-/** Why `who` gave no answer, said to who reads it: `runs` where they run this CYFR. It is of `program` where that is being installed. It is `whole` where nothing is at fault: nothing is said before it. */
+/** Why `who` gave no answer, said to who reads it: `runs` where they run this CYFR. It is of `program`, as that is called in a sentence, where that is being installed. It is `whole` where nothing is at fault: nothing is said before it. */
 export const unanswered = (why: Unanswered, runs: boolean, who: string, program?: string): { says: string; way?: Way; whole?: true } => {
   const { says, guest, way } = UNANSWERED[why];
   const said = runs ? says : (guest ?? says);

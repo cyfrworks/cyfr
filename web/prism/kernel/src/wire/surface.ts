@@ -68,7 +68,9 @@ export type HostPage =
   /** `later` where the home cannot do it just now, and is asked again. */
   | { page: "works"; later?: true }
   /** Something is written in threads of `homes`, by their names, and not sent. It is gone once its person is `leaving`, which comes by itself at `deadline`, in milliseconds since 1970, where there is one. */
-  | { page: "unsent"; leaving: "quit" | "sign_out"; homes: string[]; deadline?: number }
+  | { page: "unsent"; leaving: "quit" | "sign_out" | "newer"; homes: string[]; deadline?: number }
+  /** The app goes on once its window is closed, and is `seen` there: in a Mac's Dock, beside the clock of Windows, in the panel of a Linux desktop, or nowhere. */
+  | { page: "stays"; seen: "dock" | "clock" | "panel" | "nowhere" }
   | ({ page: "notice" } & Notice)
   /** A newer release of the app: `this` and `newer` are the two versions, `older` the CYFRs of an older release than the newer one and `unknown` those that have not said theirs, `unsent` those something is written for that is not sent and goes as the app starts anew, each by its name, and `why` what came of it before. */
   | { page: "update"; step: "asks"; this: string; newer: string; older: string[]; unknown: string[]; unsent: string[]; why: string | null; notes: string }
@@ -116,7 +118,9 @@ export type Submission =
   | { page: "update" }
   | { page: "works"; act: { let_go: object } }
   /** To leave all the same. */
-  | { page: "unsent" };
+  | { page: "unsent" }
+  /** To quit, in the place of an app that goes on. */
+  | { page: "stays" };
 
 /** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };

@@ -334,6 +334,9 @@ impl App {
                     format!("create {generation} {}", home.host())
                 }
                 Act::DestroyMain { generation, .. } => format!("destroy {generation}"),
+                Act::HideMain => "hide".to_owned(),
+                Act::GiveWay => "give way".to_owned(),
+                Act::ShowMain => "show".to_owned(),
                 // The platform says so.
                 Act::DestroySystem { instance } => {
                     self.windows[1] += 1;
@@ -441,6 +444,13 @@ impl App {
                 Net::Look | Net::Redeem { .. } => panic!("a home answers it"),
             }
         }
+        // A Mac and GNOME take the window that asks off the screen with the
+        // application's, and tell nobody.
+        let asks = self.homes.surface.instance().is_some();
+        assert!(
+            !(asks && self.homes.is_unseen()),
+            "it asks where nobody sees it"
+        );
     }
 
     /// The network is told by which way a home is reached.
@@ -4380,6 +4390,7 @@ mod confirming;
 mod leaving;
 mod news;
 mod replaced;
+mod sight;
 mod ways;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()

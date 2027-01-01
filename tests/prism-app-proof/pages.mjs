@@ -38,7 +38,7 @@ export const SAYS = {
   named: (host) => `${host}, your CYFRs`,
   live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
-  keyless: "Add an API key so your Aqua can reply",
+  keyless: "Connect a program you have a plan for, or an API key, so your Aqua can reply",
   carries: (name) => `Take ${name} off`,
   sent: (name) => `${name},`,
   // Cards, by what they ask, and what is said of one that was signed.
@@ -50,6 +50,14 @@ export const SAYS = {
   notDone: "That wasn’t done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
+  // The app that goes on once its window is closed, and how it ends.
+  keepsRunning: "CYFR keeps running",
+  keeps: "Keep running when the window is closed",
+  quits: "Quit CYFR?",
+  newer: "Start the newer CYFR?",
+  // What its application says while the host asks something, and the host of a way back that leads to nothing.
+  asks: "A card from this CYFR is open.",
+  notFinished: "Account not connected",
   // Notices of what CYFR asks or says itself, which say no more than this.
   word: "CYFR has something to tell you.",
   signedInAgain: "You’re signed in.",
@@ -143,7 +151,8 @@ export function pages(desk) {
     async begins(title) {
       await desk.presses("summary", "New thread");
       await desk.types("entry", "Title", title);
-      await presses("New thread");
+      // The fold is called as the key in it, and to Windows is one too.
+      await desk.keys("Return");
       await app.isIn(title);
     },
     /** Sees that the thread before them is `title`. */
@@ -179,6 +188,12 @@ export function pages(desk) {
     },
     /** Puts away what the app only tells them. */
     closes: () => presses("Close"),
+
+    /** Has read that the app keeps running once its window is closed. */
+    takesIt: () => presses("OK"),
+    /** Goes on to what they were asked about, whatever is not sent. */
+    quits: () => presses("Quit"),
+    startsNewer: () => presses("Start"),
 
     updates: () => presses("Update"),
     /** Reads that the app is of `version` now, which it says once, and puts that away. */

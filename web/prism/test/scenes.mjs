@@ -202,7 +202,7 @@ await proof(async (keep) => {
   for (const [size, width, height] of SIZES) {
     await begun.resize(width, height);
     await sleep(100);
-    assert.deepEqual(await begun.call(APP, greets), { buttons: ["Add a credential", "Open Your Aqua"], whole: true, still: true }, size);
+    assert.deepEqual(await begun.call(APP, greets), { buttons: ["Set up your Aqua"], whole: true, still: true }, size);
     assert.deepEqual(await begun.call(APP, small), [], size);
     await shoot(`welcome-${size}`, begun);
   }

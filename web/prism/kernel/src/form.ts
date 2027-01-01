@@ -223,9 +223,9 @@ export class FormDialog {
    * off (`called`), it closes. A page of the desktop app's own says which it is (`face`), for how it is laid out, may
    * have something stand over its title (`above`) and after its answers (`below`), which comes after them for the
    * keyboard too, and is one that is looked at before anything is typed in it where it says so (`reads`): the dialog
-   * has the focus then, and no field.
+   * has the focus then, and no field. What else one may press there as well as what closes it stands `beside` that.
    */
-  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close", face, under = false, above = [], below = [], reads = false }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean; face?: string; under?: boolean; above?: HTMLElement[]; below?: HTMLElement[]; reads?: boolean } = {}): Promise<Filled> {
+  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close", face, under = false, above = [], below = [], beside = [], reads = false }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean; face?: string; under?: boolean; above?: HTMLElement[]; below?: HTMLElement[]; beside?: HTMLElement[]; reads?: boolean } = {}): Promise<Filled> {
     this.end("closed", false);
     this.#faces(face, under);
     this.#left = false;
@@ -237,7 +237,7 @@ export class FormDialog {
     const send = el("button", { type: "submit", class: "approve" }, sends);
     const more = next ? [this.guard.button(...next, { class: "approve" }, "guard")] : submit ? [send] : [];
     // What came of a press stands with the answers, which stay in sight however long the form is.
-    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, close, ...more), ...below);
+    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, ...beside, close, ...more), ...below);
     const typed = new Set<HTMLInputElement | HTMLTextAreaElement>();
     form.addEventListener("input", ({ target }) => {
       const field = target as HTMLInputElement | HTMLTextAreaElement;

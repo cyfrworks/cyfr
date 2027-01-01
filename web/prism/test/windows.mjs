@@ -6,7 +6,8 @@
 // that comes back with it answers nothing, whatever in the page had the
 // focus before: a card, the application's frame by its person, or that
 // frame by a script of the application. A press that comes back from the
-// application alone, with no window between, answers at once.
+// application alone, with no window between, answers at once. A page that
+// is in front again reads what was changed in the other window meanwhile.
 //
 //   node build.mjs && node test/windows.mjs
 
@@ -59,12 +60,16 @@ async function another() {
 const comesWith = (on) => Promise.all([page.devtools("Page.bringToFront"), press(on)]);
 const asked = (title) => page.call(KERNEL, says, CARD, title);
 
-async function slice() {
+async function enters() {
   await page.goto(`${home.origin}/login`);
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+}
+
+async function slice() {
+  await enters();
 
   /** A card that is pressed at once as its window comes back, which answers nothing, and again once it has stood, which answers. `before` is what happens in the page first, and `beneath` while the card is up. */
   async function comesBack(title, before = async () => {}, beneath = async () => {}) {
@@ -263,8 +268,28 @@ async function slice() {
     assert.equal(await reads(), true, `closed by ${closed}`);
   }
   step("a form whose list Enter opened is sent by a screen reader's press, however the list was closed");
+}
 
-  console.log(`\n${passed.length} steps passed`);
+/** A program is removed in another window while this one is behind it, with its person at the application. */
+async function behind() {
+  const PROGRAM = { program: "claude-code", way: "brain", command: "cyfr-claude-code claude", folder: { kept: { megabytes: 5120 } } };
+  /** Until the first key in the row of the program says `label`. */
+  const offers = (label, what) =>
+    page.waitFor(APP, what, (label) => [...document.querySelectorAll(".row")].find((row) => row.querySelector("strong")?.textContent === "Claude Code")?.querySelector("button")?.textContent === label, label);
+  await enters();
+  await page.call(APP, click, ".rail button", "Settings");
+  for (const where of ["Your Aqua", "Programs"]) {
+    await home.programs.answers("program.create", PROGRAM);
+    await page.call(APP, click, ".sections button", where);
+    await offers("Install", `the program, in ${where}`);
+    await page.waitFor(KERNEL, "the keyboard at the application", () => document.activeElement?.tagName === "IFRAME");
+    const close = await another();
+    await home.programs.answers("program.delete", PROGRAM);
+    await close();
+    await page.devtools("Page.bringToFront");
+    await offers("Set up", `the program gone from ${where}`);
+  }
+  step("a page that is in front again shows no program that was removed in another window meanwhile");
 }
 
 // Its home and its browser are ended however it goes: done, failed, out of time or told to stop.
@@ -272,7 +297,13 @@ await proof(async (keep) => {
   home = keep(await stubHome({ dist: at("../dist") }));
   page = keep(await browser({ windows: true, flags: ["--disable-popup-blocking"] }));
   ({ sign } = person(page, KERNEL));
-  await slice().catch((why) => {
+  const runs = async () => {
+    await slice();
+    home = keep(await stubHome({ dist: at("../dist"), bare: true, programs: [] }));
+    await behind();
+    console.log(`\n${passed.length} steps passed`);
+  };
+  await runs().catch((why) => {
     console.error(`\nFAILED after ${passed.length} steps`);
     console.error(page.troubles.join("\n"));
     throw why;

@@ -92,6 +92,17 @@ export function keepsFocus(): void {
   document.addEventListener("pointerdown", () => void ([left, next] = [undefined, undefined]), true);
 }
 
+/** Tells `hears` each time this page is before its person again: from another window, or another tab. Returns what ends the telling. */
+export function comesBack(hears: () => void): () => void {
+  const sees = () => void (document.visibilityState !== "hidden" && hears());
+  addEventListener("focus", sees);
+  document.addEventListener("visibilitychange", sees);
+  return () => {
+    removeEventListener("focus", sees);
+    document.removeEventListener("visibilitychange", sees);
+  };
+}
+
 /** What is said of something to whoever does not see it has an id of its own, by which that is described. */
 let worded = 0;
 
@@ -310,6 +321,8 @@ export interface View {
   reach?(live: boolean, restarted: boolean): void;
   /** A call was handed back that is said on this page, or the one that was is gone with its session: the page says so in place, and nothing else of it moves. */
   handed?(): void;
+  /** Its person signed for the program of this name as they set it up here, and it is there now: they go on with that. */
+  added?(program: string): void;
   /** Reads anew what the page lists, where it stands and with all that was typed beside it left alone. Answers whether that is all it shows of the home. */
   anew?(): boolean;
 }

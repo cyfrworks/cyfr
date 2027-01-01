@@ -16,7 +16,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::process::CommandExt as _;
 use std::process::Command;
 
-use gtk::gio::{self, AppInfo};
+use gtk::gio::{self, AppInfo, prelude::AppLaunchContextExt as _};
 use gtk::prelude::{GtkWindowExt as _, ObjectExt as _};
 
 /// Where a start has it: Wayland's name for it, and X11's.
@@ -50,6 +50,25 @@ pub(crate) fn begin() {
     eprintln!("the program could not start itself again: {why}");
 }
 
+/// Has `program` start by `press`, or by nobody's.
+pub(crate) fn gives(program: &mut Command, press: Option<&str>) {
+    for name in GIVEN {
+        match press {
+            Some(press) => program.env(name, press),
+            None => program.env_remove(name),
+        };
+    }
+}
+
+/// The press that was this program's last, for another that it starts. It is of
+/// the thread that has the windows.
+pub(crate) fn hands_on() -> Option<String> {
+    let press = gtk::gdk::Display::default()?.app_launch_context()?;
+    let flags = gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION;
+    let its = AppInfo::create_from_commandline("cyfr", Some("CYFR"), flags).ok()?;
+    press.startup_notify_id(Some(&its), &[]).map(Into::into)
+}
+
 /// Whether this start has a press among its arguments.
 pub(crate) fn is_given() -> bool {
     env::args_os().skip(1).any(|it| of(&it).is_some())
@@ -69,7 +88,8 @@ fn of(argument: &OsStr) -> Option<String> {
     read(OsStr::new(argument.to_str()?.strip_prefix(BESIDE)?))
 }
 
-fn read(press: &OsStr) -> Option<String> {
+/// `press` as it was handed on, where it is one.
+pub(crate) fn read(press: &OsStr) -> Option<String> {
     let press = press.to_str()?;
     let is_one =
         (1..=MAX_BYTES).contains(&press.len()) && press.bytes().all(|byte| byte.is_ascii_graphic());

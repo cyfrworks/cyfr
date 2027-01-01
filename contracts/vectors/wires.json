@@ -23,7 +23,7 @@
       "brain_wire": ["crates/opus"],
       "locus_backends": ["crates/cyfrd", "crates/opus", "crates/prima", "crates/teller"],
       "locus_builds": ["crates/compendium", "crates/opus"],
-      "program_logins": ["crates/opus", "web/prism/app"]
+      "program_logins": ["crates/opus", "web/prism/app", "web/prism/kernel"]
     }},
     {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima"], "files": {
       "canvas_shape": ["crates/compendium", "crates/opus"],
