@@ -57,6 +57,8 @@ async function hello({ desk, hand, password }) {
       await until("the system's question", isAsked);
       await wait(1000);
       await desk.picture("is-it-you");
+      await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", "$t = Add-Type -Name W -PassThru -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(System.IntPtr w, int how);'; Get-Process msedge | ? MainWindowHandle -ne 0 | % { $t::ShowWindowAsync($_.MainWindowHandle, 7) }"]);
+      await wait(500);
       await hand("writes", pin);
       await until("the end of the system's question", async () => !(await isAsked()));
     },
