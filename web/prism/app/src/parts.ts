@@ -888,7 +888,7 @@ export class Rows<Item> {
 }
 
 /** A compact label for metadata or a state, in sentence case. */
-export const pill = (label: string, tone?: "good" | "warn" | "bad"): HTMLElement =>
+export const pill = (label: string, tone?: "good" | "warn" | "wait" | "bad"): HTMLElement =>
   el("span", { class: "pill", "data-tone": tone }, label.charAt(0).toUpperCase() + label.slice(1));
 
 /** How a run, or what starts one, stands. */

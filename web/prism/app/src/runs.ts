@@ -29,8 +29,8 @@ function runReason({ call_refusal, reason }: Run): string | undefined {
 /** How long after the home said that runs changed they are read: once for all that it says until then. */
 const AGAIN_MS = 1_000;
 
-/** The runs of a person, the last first, read anew as they begin and end until `ends` are called. `afresh` is called whenever they are read from the last one on. Whoever has none at all is shown `none`. */
-export function runs(ground: Ground, page: Page, afresh: () => unknown, none: () => HTMLElement, ends: (() => void)[]): Listing {
+/** The runs of a person, the last first, read anew as they begin and end until `ends` are called. `afresh` is called whenever they are read from the last one on. */
+export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: (() => void)[]): Listing {
   const { kernel, go } = ground;
   /** How far the list is shown, or asked for: read anew, it goes as far. */
   let depth = 0;
@@ -71,7 +71,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, none: ()
         button("Details", () => go({ page: "automation", run })),
       );
     },
-    () => (sought.named === undefined && !sought.open ? none() : "No runs match this view."),
+    () => (sought.named === undefined && !sought.open ? "Nothing has run yet. What your Aqua, a schedule or a webhook starts is listed here." : "No runs match this view."),
     // A run has no name. When it started tells it from any other.
     ({ run, started_at }) => [run, when(started_at)],
   );

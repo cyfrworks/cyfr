@@ -596,7 +596,6 @@ test("a page that holds nothing yet says what comes there and has the first thin
   };
   const views: [(on: Ground) => View, title: string, way: string | undefined, asked?: string][] = [
     [(on) => files(on), "No files yet", "Put files here", "pick"],
-    [(on) => automation(on), "Nothing has run yet", "New schedule"],
     [(on) => settings(on, "credentials"), "No credentials yet", "Add a credential", "secret_form"],
     [(on) => settings(on, "shares"), "Nothing shared yet", "Share a credential", "share_form"],
     [(on) => settings(on, "chats"), "No chats yet", "Pair a chat", "pair_form"],
@@ -611,8 +610,8 @@ test("a page that holds nothing yet says what comes there and has the first thin
     // One stands on a page, with one drawing in it, and is heard as what it says.
     assert.deepEqual(said.map((one) => [one.tagged("strong")[0]?.textContent, one.classed("bath").length, one.tagged("button").map(({ textContent }) => textContent)]), [[title, 1, way ? [way] : []]], title);
     assert.equal(said[0]?.classed("nothing-said")[0]?.getAttribute("role"), "status", title);
-    if (way === "New schedule" || way === "Connect a server") {
-      const opens = form(made, way === "New schedule" ? way : words("toolserver.create").title);
+    if (way === "Connect a server") {
+      const opens = form(made, words("toolserver.create").title);
       assert.equal(opens.hasAttribute("open"), false, title);
       said[0]?.button(way).click();
       assert.deepEqual([opens.hasAttribute("open"), document.activeElement === (opens.tagged("input")[0] as unknown)], [true, true], title);
@@ -623,6 +622,8 @@ test("a page that holds nothing yet says what comes there and has the first thin
   const { ground: on } = await ground(none);
   const view = automation(on);
   const made = await shown(view);
+  // Over what else there is to start, it is one sentence.
+  assert.deepEqual([made.classed("nothing-yet").length, made.classed("empty")[0]?.textContent], [0, "Nothing has run yet. What your Aqua, a schedule or a webhook starts is listed here."]);
   const looks = made.tagged("input").find((one) => one.getAttribute("aria-label") === "Filter runs by reagent") as Page;
   looks.value = "weather";
   looks.dispatch("change");
@@ -4100,7 +4101,7 @@ test("a thread is said in, its tiles read and answered where they were put, its 
   kernel.says(SHARED, { tile: { id: fixtureId("til", 1), tile_kind: "question", title: "Move it?", at: 1, author: { aqua: ME } } }, 3);
   await settle();
   const items = () => (made.classed("said")[0] as Page).children as Page[];
-  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "@bob**hello** from bob"], ["theirs", "@bob’s Aquahi"], ["tile", "Your AquaQuestion · T1Waits for an answerMove it?YesNoAnswerDismiss"]]);
+  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "@bob**hello** from bob"], ["theirs", "@bob’s Aquahi"], ["tile", "Your AquaQuestion · T1Waits for an answerMove it?YesNoDismissAnswer"]]);
   assert.equal(items()[2]?.classed("by")[0]?.textContent, "Your Aqua");
   const first = items()[0];
   // The tile is the home's: read where it was put, and answered there as the question that was read.

@@ -3,8 +3,8 @@
 
 // Aqua as a whole in a real browser: in its bath on each page that holds
 // nothing yet, clear of the words beside it and of what is pressed there, and
-// over the edge of what it asks, in room of its own. Where somebody wants
-// less motion it is still.
+// over the edge of what it asks, in room of its own, and nowhere so small that
+// its eyes are lost. Where somebody wants less motion it is still.
 //
 //   node build.mjs && node test/scenes.mjs [folder for pictures]
 
@@ -49,20 +49,24 @@ const stands = () => {
   };
 };
 
+/** In the application: each of Aqua's faces on the screen that is too small for its eyes. */
+const small = () => [...document.querySelectorAll(".aqua-face")].filter((face) => face.checkVisibility()).map((face) => face.getBoundingClientRect()).filter(({ width, height }) => width < 24 || height < 24).map(({ width, height }) => [width, height]);
+
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true }));
-  /** A browser in which its person came in. */
-  const enters = async (options) => {
+  /** A browser in which the person of `home` came in. */
+  const enters = async (options, of = home) => {
     const page = keep(await browser(options));
     await page.resize(1440, 900);
-    await page.goto(`${home.origin}/login`);
+    await page.goto(`${of.origin}/login`);
     await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
     await page.call(KERNEL, click, "button", "Sign in");
     await person(page, KERNEL).sign();
     return page;
   };
-  const page = await enters();
-  const shoot = async (name) => {
+  const its = await enters();
+  const page = its;
+  const shoot = async (name, page = its) => {
     if (!pictures) return;
     for (const scheme of ["light", "dark"]) {
       await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
@@ -80,6 +84,7 @@ await proof(async (keep) => {
       await page.resize(width, height);
       await sleep(80);
       assert.deepEqual(await page.call(APP, stands), { baths: 1, title, clear: true, held: true, whole: true, wide: true }, `${name}, ${size}`);
+      assert.deepEqual(await page.call(APP, small), [], `${name}, ${size}`);
       await shoot(`${name}-${size}`);
     }
     await page.resize(1440, 900);
@@ -95,7 +100,7 @@ await proof(async (keep) => {
   await shoot("canvas-wide");
   step("a canvas with nothing on it has a name and the bath, with the messages beside it in words alone, and the board beneath it is moved all the same");
 
-  for (const [rail, title] of [["Files", "No files yet"], ["Automation", "Nothing has run yet"]]) {
+  for (const [rail, title] of [["Files", "No files yet"]]) {
     await press(rail, ".rail button");
     await isBare(rail.toLowerCase(), title);
   }
@@ -105,6 +110,22 @@ await proof(async (keep) => {
     await press(section, ".sections button");
     await isBare(section.toLowerCase().replace(" ", "-"), title);
   }
+  // While a list is read nobody knows yet where its button will stand: there is none to press.
+  await press("Credentials", ".sections button");
+  await page.waitFor(APP, "the credentials", () => document.querySelector(".nothing-yet") !== null);
+  const pressable = () => [...document.querySelectorAll(".sheet button")].filter((made) => made.textContent === "Add a credential" && made.checkVisibility({ visibilityProperty: true })).length;
+  assert.equal(await page.call(APP, pressable), 1);
+  assert.equal(await page.call(APP, () => {
+    const rows = document.querySelector(".sheet .rows");
+    const loading = document.createElement("p");
+    loading.className = "loading";
+    rows.replaceChildren(loading);
+    return [...document.querySelectorAll(".sheet button")].filter((made) => made.textContent === "Add a credential" && made.checkVisibility({ visibilityProperty: true })).length;
+  }), 0);
+  assert.equal(await page.call(APP, () => {
+    document.querySelector(".sheet .rows").replaceChildren();
+    return document.querySelector(".page-actions button.primary").checkVisibility({ visibilityProperty: true });
+  }), true, "where there is any, the page has its button at the top");
   step("each page that holds nothing yet has one bath, whole and clear of the words and of what is pressed there, on a wide screen, a small laptop and in a hand");
 
   // A press takes the keyboard to what is pressed.
@@ -114,6 +135,12 @@ await proof(async (keep) => {
   assert.equal(await page.call(APP, () => [...document.querySelectorAll(".sections button")].every((made) => made.querySelector("svg")?.getBoundingClientRect().width > 0)), true);
   await page.call(KERNEL, shut, GUARD_MS);
   await page.waitFor(APP, "the keyboard back at what was pressed", () => document.hasFocus() && document.activeElement.textContent === "Security");
+  await page.resize(1024, 700);
+  assert.deepEqual(await page.call(APP, () => {
+    const [nav, last] = [".settings-nav", ".section-group:last-child button:last-child"].map((one) => document.querySelector(one));
+    return [last.textContent, last.getBoundingClientRect().bottom <= innerHeight, nav.scrollHeight <= nav.clientHeight];
+  }), ["People", true, true], "the last of them on a small laptop");
+  await page.resize(1440, 900);
   step("Security is the first of the settings and opens the host's own page, and each has its picture");
 
   await press("Threads", ".rail button");
@@ -124,13 +151,15 @@ await proof(async (keep) => {
   await sleep(400);
   const peeks = () => {
     const [peek, tile] = [".said > li.tile > .peek", ".said > li.tile"].map((one) => document.querySelector(one).getBoundingClientRect());
+    const at = (label) => [...document.querySelectorAll(".said > li.tile button")].find((made) => made.textContent === label).getBoundingClientRect();
     const before = document.querySelector(".said > li.tile").previousElementSibling.getBoundingClientRect();
-    return { on: Math.abs(peek.bottom - tile.top) <= 1.5, clear: before.bottom <= peek.top + 1, within: peek.left >= tile.left && peek.right <= tile.right };
+    return { on: Math.abs(peek.bottom - tile.top) <= 1.5, clear: peek.top + 4 - before.bottom >= 16, beside: Math.abs(at("Dismiss").top - at("Answer").top) < 1, within: peek.left >= tile.left && peek.right <= tile.right };
   };
   for (const [size, width, height] of SIZES) {
     await page.resize(width, height);
     await sleep(100);
-    assert.deepEqual(await page.call(APP, peeks), { on: true, clear: true, within: true }, size);
+    assert.deepEqual(await page.call(APP, peeks), { on: true, clear: true, beside: true, within: true }, size);
+    assert.deepEqual(await page.call(APP, small), [], size);
     await shoot(`question-${size}`);
   }
   await page.resize(1440, 900);
@@ -143,4 +172,20 @@ await proof(async (keep) => {
   await press("Answer", ".said li.tile button");
   await page.waitFor(APP, "what was answered", () => document.querySelector(".said li.tile .tile-answer") !== null && document.querySelector(".peek") === null);
   step("Aqua looks over the edge of what it asks, in room of its own, is still for whoever wants that, and is gone once it is answered");
+
+  const begun = await enters(undefined, keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), unused: true })));
+  await begun.waitFor(APP, "the welcome", () => document.querySelector(".welcome")?.checkVisibility() === true);
+  const greets = () => {
+    const [made, log] = [".welcome", ".message-log"].map((one) => document.querySelector(one));
+    const [{ top, bottom, left, right }, around] = [made, log].map((one) => one.getBoundingClientRect());
+    return { buttons: [...document.querySelectorAll(".thread button")].filter((one) => one.checkVisibility() && /key|credential|chat|Aqua/.test(one.textContent)).map((one) => one.textContent), whole: top >= around.top && bottom <= around.bottom && left >= around.left && right <= around.right, still: made.parentElement.scrollHeight <= made.parentElement.clientHeight };
+  };
+  for (const [size, width, height] of SIZES) {
+    await begun.resize(width, height);
+    await sleep(100);
+    assert.deepEqual(await begun.call(APP, greets), { buttons: ["Add a key", "Open Your Aqua"], whole: true, still: true }, size);
+    assert.deepEqual(await begun.call(APP, small), [], size);
+    await shoot(`welcome-${size}`, begun);
+  }
+  step("whoever sets a CYFR up is welcomed with one thing to do first, whole at each size");
 });
