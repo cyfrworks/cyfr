@@ -179,6 +179,40 @@ test("a window made narrower or wider brings what is said of a thread's stopped 
   }
 });
 
+test("a window made narrow shows the messages where its person is at anything there, also where the browser took the keyboard from it before it said that the window is narrow", async () => {
+  const { ground: on, resized } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const [panes, talk, board] = ["panes", "talk", "board"].map((name) => made.classed(name)[0]) as [Page, Page, Page];
+  const box = talk.tagged("textarea").find((one) => one.getAttribute("aria-label") === "Message") as Page;
+  const note = board.tagged("textarea")[0] as Page;
+  /** On the canvas of a narrow window, and then at `at` of a wide one. */
+  const goes = (at: Page) => {
+    resized("hand");
+    made.button("On the canvas").click();
+    resized("desk");
+    at.focus();
+  };
+  const stands = () => [panes.getAttribute("data-shows"), document.activeElement as unknown];
+  for (const [at, shows] of [[box, "talk"], [made.button("Attach files"), "talk"], [note, "board"], [made.button("Fit"), "board"]] as const) {
+    goes(at);
+    resized("hand");
+    assert.deepEqual([stands()[0], stands()[1] === (at as unknown)], [shows, true], at.says);
+  }
+  goes(box);
+  talk.hidden = true;
+  box.dispatch("focusout");
+  Object.assign(document, { activeElement: document.body });
+  resized("hand");
+  talk.hidden = false;
+  assert.deepEqual([stands()[0], stands()[1] === (box as unknown)], ["talk", true]);
+  // Whoever left it by themselves is at nothing there.
+  goes(box);
+  box.dispatch("focusout");
+  Object.assign(document, { activeElement: document.body });
+  resized("hand");
+  assert.deepEqual([stands()[0], stands()[1] === (document.body as unknown)], ["board", true]);
+});
+
 test("messages that a narrower window brings into sight are no news, and those said once a wider one hides them are", async () => {
   const { ground: on, kernel, resized } = await ground([approve]);
   const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
@@ -242,6 +276,7 @@ test("in a person's own thread nothing offers to ask an Aqua, and what is picked
   assert.equal(points.hidden, false);
   points.button("Leave it out").click();
   assert.equal(points.hidden, true);
+  assert.equal((document.activeElement as unknown as Page).getAttribute("aria-label"), "Message");
   await says(made, "Never mind.");
   row().click();
   await says(made, "What does this do?");
