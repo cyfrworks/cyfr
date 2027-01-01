@@ -62,7 +62,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
       const isLast = turns();
       const shows = async () => {
         const isMine = isLast();
-        why.textContent = `You have no credential ${hostOf(address()) ? `for ${hostOf(address())}` : "for a registry"}. Add one under Settings, Credentials.`;
+        why.textContent = `You have no credential ${hostOf(address()) ? `for ${hostOf(address())}` : "for a registry"}. Add one under Settings → Credentials.`;
         why.hidden = now().length > 0;
         trouble.textContent = "";
         const says = await wrong(one.read() ?? NONE, UNREAD);

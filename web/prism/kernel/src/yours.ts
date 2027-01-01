@@ -107,7 +107,7 @@ function noted(note: Note): [is: string, says: string | undefined, code: string 
 /** What came of it that the person of a CYFR that waits was to let this computer in by their passkey: one sentence, which is `waiting` before they pressed, and what stands under Details. The CYFR's own words are why it waits, or why it did not take what was signed. */
 function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
   const { says: why, new_key: newKey, passkey } = "waits" in note ? note.waits : { says: undefined, new_key: undefined, passkey: undefined };
-  if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here by itself." : "Confirm in your browser. It opens here by itself." };
+  if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here automatically." : "Confirm in your browser. It opens here automatically." };
   if (passkey && "pressed" in passkey) return { says: "Waiting for its answer." };
   if (passkey && "signed" in passkey) return { says: "Confirmed with your passkey. Waiting for its answer." };
   if (passkey && "no_browser" in passkey) return { says: NO_BROWSER };

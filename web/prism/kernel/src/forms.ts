@@ -81,7 +81,7 @@ const BUNDLED = 16;
 const OWN = "external";
 /** What the form to share with is called, read too while it is fetched. */
 export const SHARE = "Share a credential";
-const NOTHING = "You have nothing to share yet. Only an API key that entries can’t see can be shared: add one under Credentials first.";
+const NOTHING = "You have nothing to share yet. Only an API key that reagents and programs can’t read can be shared: add one under Credentials first.";
 const NARROW = "Someone who uses one could reach everything at its host. Limit it to a path such as /v1 under Credentials first.";
 const CHOOSE = "Choose one";
 /** What has to be stored to pair with a bot in the chat app `platform`, and where that is done. */

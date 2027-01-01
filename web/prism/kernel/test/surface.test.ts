@@ -793,7 +793,7 @@ test("over the system's own window the page says which CYFR lets in which comput
   const instead = of("one whose person is at their account's page, as the system had no passkey to give");
   await does(instead, [["Open the page again", { confirm: { home, in_browser: true } }]]);
   shows({ t: "page", page: instead }, null);
-  assert.match(form().textContent, /55d8This computer gave this app no passkey\. Confirm in your browser, and it opens here by itself\.Open the page againCancel/);
+  assert.match(form().textContent, /55d8This computer gave this app no passkey\. Confirm in your browser, and it opens here automatically\.Open the page againCancel/);
 });
 
 test("the host hears once that its person is at something else of the list than what they sent: a menu, what asks them more, or a field", async () => {
@@ -932,7 +932,7 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   }
   // What came of it is said in its place, and the key asks for it again.
   for (const [why, says] of [
-    ["one whose person is at their account's page for that", /55d8Confirm in your browser\. It opens here by itself\.Open the page againCancel/],
+    ["one whose person is at their account's page for that", /55d8Confirm in your browser\. It opens here automatically\.Open the page againCancel/],
     // Whoever pressed, and whoever signed, is asked for nothing more: there is only the way out.
     ["one that is to say what its person signs, as they pressed for it", /55d8Waiting for its answer\.CancelClose/],
     ["one whose person signed it, and which has not answered yet", /55d8Confirmed with your passkey\. Waiting for its answer\.CancelClose/],
@@ -1333,7 +1333,7 @@ test("what the host says is over is only read, and its one key waits for the gua
   shows({ t: "page", page: { page: "notice", notice: "not_kept" } }, null);
   assert.match(form().textContent, /^Couldn’t save your last changeThis computer’s disk may be full\.Trying again…DetailsIf it isn’t saved before you close CYFR, that change will be gone next time\.Close$/);
   shows({ t: "page", page: { page: "notice", notice: "not_finished" } }, null);
-  assert.match(form().textContent, /^Account not connectedConnect it again under Settings, Credentials\./);
+  assert.match(form().textContent, /^Account not connectedConnect it again under Settings → Credentials\./);
   assert.equal((form().elements[0] as FakeElement).hidden, true);
 });
 

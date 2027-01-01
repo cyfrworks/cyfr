@@ -198,7 +198,7 @@ export function aqua(ground: Ground, page: Page): void {
         does(async () => {
           const answer = await page.does(() => kernel.call("crew.set", { name, seen: revision, release: release.revision, ...kept, ...(avatar ? { avatar } : {}) }));
           if (answer && !("changed" in answer)) return true;
-          if (answer && (await shows())) page.say(`${name} or CYFR’s default words changed meanwhile, so nothing was done.`);
+          if (answer && (await shows())) page.say(`${name} or CYFR’s default words changed in the meantime, so nothing was done.`);
           return false;
         });
       const theirs = [text !== undefined && "what you wrote", tools && "the tools you chose", brain && "your choice of model or program"].filter((one) => !!one).join(", ").replace(/, ([^,]*)$/, " and $1");
@@ -266,7 +266,7 @@ export function aqua(ground: Ground, page: Page): void {
       if (!found || mine !== looks) return;
       const { one, of } = found;
       if (!of?.goes) {
-        page.say(`${name} was changed meanwhile, so nothing was done.`);
+        page.say(`${name} was changed in the meantime, so nothing was done.`);
         return again();
       }
       const isThere = document.activeElement === pressed;
@@ -282,7 +282,7 @@ export function aqua(ground: Ground, page: Page): void {
           kernel.call("crew.set", { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(retired ? { retired } : {}), ...(avatar ? { avatar } : {}), ...goes }),
         );
         if (!answer) return void (isOpen = true);
-        if ("changed" in answer) page.say(`${name} or the version in use changed meanwhile, so nothing was done.`);
+        if ("changed" in answer) page.say(`${name} or the version in use changed in the meantime, so nothing was done.`);
         else page.feedback(`${name} follows the version in use from your next message.`);
         again();
       };
@@ -317,7 +317,7 @@ export function aqua(ground: Ground, page: Page): void {
     const made = await wardrobe(ground, page, name, async () => {
       await again();
       // The keyboard is back where the wardrobe was opened from, in the row as it is drawn anew.
-      focuses([...crew.element.querySelectorAll("button")].find((one) => one.getAttribute("aria-label") === `Change the face of ${name}`));
+      focuses([...crew.element.querySelectorAll("button")].find((one) => one.getAttribute("aria-label") === `Change the avatar of ${name}`));
     });
     if (!made || !row.isConnected) return;
     row.replaceChildren(made);
@@ -334,7 +334,7 @@ export function aqua(ground: Ground, page: Page): void {
       const { name, brain, retired, offered, avatar } = member;
       // The list is what the home says each of them wears.
       if (name !== SOUL) wears(name, avatar);
-      const made = row(name, el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), name !== SOUL && button("Change avatar", () => dress(name, again, made), { "aria-label": `Change the face of ${name}` }), button("Change", () => change(name, again)));
+      const made = row(name, el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), name !== SOUL && button("Change avatar", () => dress(name, again, made), { "aria-label": `Change the avatar of ${name}` }), button("Change", () => change(name, again)));
       made.prepend(face(name, { large: true, retired }));
       made.append(later(member, again));
       return made;

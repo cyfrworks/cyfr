@@ -38,7 +38,7 @@ const lost = (again: boolean): [title: string, sentence: string] => ["Your CYFR 
 /** What stands over the home's own words for an answer that came to a card that was over. */
 const LATE = "Your answer came too late";
 /** What is said of a provider's page that led back to nothing that is open here. */
-const NOT_FINISHED = ["Account not connected", "Connect it again under Settings, Credentials."] as const;
+const NOT_FINISHED = ["Account not connected", "Connect it again under Settings → Credentials."] as const;
 /** What is said once where what changed could not be written on the computer. */
 const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it isn’t saved before you close CYFR, that change will be gone next time." } as const;
 /** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. The page that lists the devices is the account service's. */

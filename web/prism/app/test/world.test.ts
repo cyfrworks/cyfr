@@ -762,7 +762,7 @@ test("a lost context is waited for and the world built again in a new one; one t
     return isPrevented;
   };
   assert.equal(lose(), true, "or no context would come back");
-  assert.equal(part("cv-world-note").textContent, "3D stopped. It starts again by itself.");
+  assert.equal(part("cv-world-note").textContent, "3D stopped. It starts again automatically.");
   // Nothing is drawn into a context that is gone, whatever a hand does meanwhile.
   const drawn = worlds[0]?.looks.length;
   ground.dispatch("wheel", { deltaY: 100 });

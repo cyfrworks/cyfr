@@ -67,7 +67,7 @@ const variables = (stored: Stored): Column[] => [
   {
     name: "entry",
     label: "Credential",
-    pick: (_, { entry = "" }, isThere) => picks(stored, isThere, { fits: isShown, stood: () => entry, lacks: () => "No credential of yours may be shown to code. Allow that when you add one." }),
+    pick: (_, { entry = "" }, isThere) => picks(stored, isThere, { fits: isShown, stood: () => entry, lacks: () => "Reagents and programs can’t read any of your credentials. Allow that when you add one." }),
     has: ({ kind }) => kind === "entry",
   },
   {
@@ -123,7 +123,7 @@ const environmentIs = (environment: Environment) => environment.map(({ name, is 
 
 const DID = { installed: "Installed", updated: "Updated", unchanged: "Already up to date", unknown: "Done. The program doesn’t say its version" };
 const NOT_DONE = {
-  failed: "The install or update failed. Check that it may reach its maker’s hosts and that its folder has room, then try again.",
+  failed: "The install or update failed. Check that it can connect to its maker’s hosts and that its folder has room, then try again.",
   signed_out: "Sign in to it first. Press “Sign in”, then try again.",
   unsupported: "It can’t be installed or updated from here. Do it in its terminal, following its maker’s instructions.",
 };
@@ -148,8 +148,8 @@ export async function programChoices({ kernel }: Ground, way: "mcp" | "brain"): 
 
 /** Why a program did not reach a host it asked for by name, and what to do about it. */
 const REFUSED: Record<RefusalReason, string> = {
-  not_named: "It isn’t one of the hosts it may reach.",
-  no_ipv4: "It may reach this host, but the host had no IPv4 address when the program started. Use a host that has one, or restart the program once this one does.",
+  not_named: "It isn’t one of the hosts it can connect to.",
+  no_ipv4: "It can connect to this host, but the host had no IPv4 address when the program started. Use a host that has one, or restart the program once this one does.",
 };
 /** How long after its last answer a terminal that is looked at asks again what its program was refused: a program need not write anything of it. */
 const EVERY = 4000;
@@ -471,7 +471,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     // Whatever was opened or typed while that was read stays as it is.
     const open = unleft();
     if (open) return open;
-    if (!isMine()) return "Something else was opened meanwhile. Press Open it again.";
+    if (!isMine()) return "Something else was opened in the meantime. Press Open it again.";
     const called = calls(all);
     const isHeld = names.every((entry) => all.some((one) => one.entry === entry));
     const is = inspected && "program" in inspected ? inspected.program : undefined;

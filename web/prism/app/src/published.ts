@@ -31,7 +31,7 @@ export function published(page: Page, then: () => unknown): HTMLElement {
     if (!answer) return shown.replaceChildren(button("Try again", () => read(true)));
     const { registries, defaults } = answer.registries;
     const known = [...new Set([...registries.map(({ address }) => address), ...defaults.registries])];
-    if (known.length === 0) return shown.replaceChildren(empty("No registry is chosen. Add one in Settings, under Registries."));
+    if (known.length === 0) return shown.replaceChildren(empty("No registry is chosen. Add one in Settings → Registries."));
     const where = el("select", { "aria-label": "Registry to look in" }, ...known.map((address) => el("option", { value: address }, address)));
     where.value = known[0] ?? "";
     const text = el("input", { type: "search", placeholder: "Search this registry…", "aria-label": "Search this registry" });

@@ -298,7 +298,7 @@ async function main(browser) {
   await signature.waitFor({ timeout: 30_000 });
   const lines = (await app(page).locator(".code pre").innerText()).trim();
   // It says where the tool comes from and how its key is made, for whoever has neither.
-  assert.match(await app(page).locator(".signing").innerText(), /cosign comes from sigstore\.dev, and cosign generate-key-pair makes cosign\.key, and cosign\.pub, the signing key you give the namespace in Settings, under Registries\./);
+  assert.match(await app(page).locator(".signing").innerText(), /cosign comes from sigstore\.dev, and cosign generate-key-pair makes cosign\.key, and cosign\.pub, the signing key you give the namespace in Settings → Registries\./);
   await pictures(page, "signing-step");
   const { bundle } = await ask({ op: "sign", lines });
   await signature.fill(bundle);

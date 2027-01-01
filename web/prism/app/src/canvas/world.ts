@@ -303,7 +303,7 @@ export class WorldView {
     this.#lostNow = true;
     const now = this.#to.clock.now();
     this.#losses = [...this.#losses.filter((at) => now - at < LOSS_WINDOW_MS), now];
-    this.#note.textContent = "3D stopped. It starts again by itself.";
+    this.#note.textContent = "3D stopped. It starts again automatically.";
     this.#waits?.();
     if (this.#losses.length >= LOSSES) return this.#fails("3D keeps stopping on this screen.");
     this.#waits = this.#to.clock.after(RESTORE_MS, () => this.#fails("3D stopped, and didn’t start again."));

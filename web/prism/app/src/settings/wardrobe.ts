@@ -53,7 +53,7 @@ function shuffled({ furs, glows, slots }: Parts): Avatar {
  */
 export async function wardrobe({ kernel }: Ground, page: Page, name: string, done: () => void): Promise<HTMLElement | undefined> {
   const look = async (): Promise<Whole> => (await kernel.call("crew.inspect", { name })).crew.crew;
-  const read = await page.does(async () => [await look(), await drawings()] as const, "The faces couldn’t be read.");
+  const read = await page.does(async () => [await look(), await drawings()] as const, "The avatars couldn’t be read.");
   if (!read) return undefined;
   let [whole] = read;
   const [, parts] = read;
@@ -98,7 +98,7 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
     if (isBusy) return;
     isBusy = true;
     avatar = avatar && ordered(avatar);
-    const answer = await page.does(() => kernel.call("crew.set", wearing(whole, avatar)), "That face wasn’t saved. Choose again.");
+    const answer = await page.does(() => kernel.call("crew.set", wearing(whole, avatar)), "That avatar wasn’t saved. Choose again.");
     isBusy = false;
     if (answer && "changed" in answer) {
       page.say(`${name} was changed elsewhere, so nothing was saved. Choose again.`);

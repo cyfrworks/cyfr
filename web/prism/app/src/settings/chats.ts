@@ -30,7 +30,7 @@ export function chats(ground: Ground, page: Page): void {
       return { items: channels.channels, next: channels.more ? channels.channels.at(-1)?.channel : undefined };
     },
     ({ channel, chat, state, reason, allow_once, made_at }, again, called) => {
-      const details = [chat, reason === "token_unfit" && "Replace its token under Credentials, or pair the chat again", allow_once && "can allow a card once", when(made_at)].filter(Boolean).join(" · ");
+      const details = [chat, reason === "token_unfit" && "Replace its token under Credentials, or connect the chat again", allow_once && "can allow a card once", when(made_at)].filter(Boolean).join(" · ");
       const status = pill(reason && (state === "suspended" || reason === "token_unfit") ? SUSPENDED[reason] : STATES[state], state === "suspended" || reason === "token_unfit" ? "warn" : undefined);
       return row(called, el("div", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
     },

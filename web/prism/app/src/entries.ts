@@ -43,7 +43,7 @@ const KEYS = "cyfr.run/account/publishing";
 const GUIDE = { entry: "s:local.cyfr", file: "skills/builder/references/reagent-guide.md" };
 /** What publishing is refused for, in a publisher's words where a reason is told otherwise to whoever gets an entry, or is in no catalog. */
 const UNPUBLISHED: Record<string, string> = {
-  destination_mismatch: "The credential chosen for this registry can’t publish. Add a publishing key under Credentials, as a registry login that is a publishing key, and choose it in Settings, under Registries.",
+  destination_mismatch: "The credential chosen for this registry can’t publish. Add a publishing key under Credentials, as a registry login that is a publishing key, and choose it in Settings → Registries.",
   // The same call again, where the first is still at work or its answer was kept nowhere: what became of it is the registry's to say.
   answer_lost: "It isn’t known whether this was published. Check whether the registry has this version before you publish it again.",
   call_in_progress: "Your CYFR is still publishing this. Check the registry in a minute before you publish it again.",
@@ -340,7 +340,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     keyless.replaceChildren(el("p", { role: "status" },
       "Publishing needs a publishing key. For registry.cyfr.run, make one at ",
       button(KEYS, () => ground.asks.open(`https://${KEYS}`), { class: "link" }),
-      "; for another registry, make it there. Add it under Credentials as a registry login that is a publishing key, and choose it in Settings, under Registries."));
+      "; for another registry, make it there. Add it under Credentials as a registry login that is a publishing key, and choose it in Settings → Registries."));
     keyless.scrollIntoView({ block: "nearest" });
   };
   /**
@@ -359,7 +359,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
       waits = { named, digest, field };
       panel.replaceChildren(
         el("p", { role: "status" }, says),
-        el("p", {}, el("code", {}, "cosign"), " comes from sigstore.dev, and ", el("code", {}, "cosign generate-key-pair"), " makes cosign.key, and cosign.pub, the signing key you give the namespace in Settings, under Registries."),
+        el("p", {}, el("code", {}, "cosign"), " comes from sigstore.dev, and ", el("code", {}, "cosign generate-key-pair"), " makes cosign.key, and cosign.pub, the signing key you give the namespace in Settings → Registries."),
         el("p", {}, "The release’s digest, which is what you sign: ", el("code", {}, digest)),
         el("div", { class: "code" }, el("pre", {}, el("code", {}, lines)), copyButton("Copy these lines", () => ground.asks.copy(lines))),
         el("p", {}, "Paste the contents of release.sigstore.json, then press Publish this again."),
@@ -386,7 +386,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
       }
       if (signed && signed.digest !== digest) return { instead: () => asks(digest, `Version ${version} is a different release now${pasted === "" ? "" : ", so what you pasted signed the earlier one and was removed"}. Sign this one with the namespace’s signing key, on your own computer:`) };
       if (to_sign && pasted === "") return { instead: () => asks(digest, `Version ${version} has to be signed before it is published: this namespace has a signing key here. Sign it with that key, on your own computer:`) };
-      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings, under Registries."}`;
+      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`;
       return { label: "Make it public", seen: { registry, digest, ...(to_sign ? { signature: pasted } : {}) }, comes };
     };
     const run = async ({ registry, digest, signature: signed }: Shown) => {

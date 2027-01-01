@@ -90,7 +90,7 @@ export function misfit({ name: named, destination, placement }: Entry, { url, me
   if (!to || !destination) return undefined;
   const name = quoted(named);
   const { scheme, port, hosts, paths } = destination;
-  const instead = "Choose another, or add one that fits under Settings, Credentials.";
+  const instead = "Choose another, or add one that fits under Settings → Credentials.";
   if (!goesTo(hosts, to.host)) return `${name} may not be sent to ${to.host}. ${instead}`;
   if (scheme !== to.scheme || port !== to.port) return `${name} is for ${scheme} at port ${port}, and this address is ${to.scheme} at port ${to.port}. ${instead}`;
   if (!methods.every((method) => (destination.methods as string[]).includes(method))) return `${name} is sent with ${destination.methods.join(", ")}, and this uses ${methods.join(" and ")}. ${instead}`;

@@ -2574,9 +2574,9 @@ test("below a program's terminal stand the hosts it did not reach, when and why,
   held.refused = [CRATES, OLD_ONLY];
   await waits();
   assert.deepEqual(refusedOf(terminal).classed("row").map((row) => [row.tagged("code")[0]?.textContent, row.classed("row-meta")[0]?.textContent, row.tagged("button").length]), [
-    ["crates.example", `${when(CRATES.at)} · It isn’t one of the hosts it may reach.`, 1],
+    ["crates.example", `${when(CRATES.at)} · It isn’t one of the hosts it can connect to.`, 1],
     // One that naming it would not let it reach says what would.
-    ["six.example", `${when(OLD_ONLY.at)} · It may reach this host, but the host had no IPv4 address when the program started. Use a host that has one, or restart the program once this one does.`, 0],
+    ["six.example", `${when(OLD_ONLY.at)} · It can connect to this host, but the host had no IPv4 address when the program started. Use a host that has one, or restart the program once this one does.`, 0],
   ]);
   // The same said again moves nothing that is pointed at, and what could not be read leaves what was said.
   const button = refusedOf(terminal).button("Allow this host");
@@ -2933,7 +2933,7 @@ test("where no credential fits, what is missing is said, and one that is stored 
   const [variable] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "KEY", "What it is": "A credential" }])) as [Page];
   const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "xai" }])) as [Page];
   assert.match(key.textContent, /You have no credential that is sent to api\.x\.ai as authorization: Bearer \{\}\. You’ll sign for the new one, and what you filled in here is lost\./);
-  assert.match(variable.textContent, /No credential of yours may be shown to code\./);
+  assert.match(variable.textContent, /Reagents and programs can’t read any of your credentials\./);
   // Another address is another place it has to go to.
   await says(key, "Its address", "https://grok.example/v1");
   assert.match(key.textContent, /sent to grok\.example as/);
@@ -5782,7 +5782,7 @@ test("going by the version in use can be left, and is not done to what was chang
   there.one = { ...ada, revision: 4, text: "You count twice.", brain: { model: { reagent: PINNED, model: "gpt-5.2-mini" } } };
   await press(USE);
   assert.throws(() => made.button(GO));
-  assert.match(made.textContent, /ada was changed meanwhile, so nothing was done\./);
+  assert.match(made.textContent, /ada was changed in the meantime, so nothing was done\./);
   // What else was changed is sent as it is now.
   there.one = { ...there.one, revision: 5, text: "You count thrice." };
   await press(USE);
@@ -5790,13 +5790,13 @@ test("going by the version in use can be left, and is not done to what was chang
   there.answer = { changed: { revision: 6 } };
   await press(GO);
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 5, text: "You count thrice.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2-mini" } }, in_use: digestOf("2.1.0") }]);
-  assert.match(made.textContent, /ada or the version in use changed meanwhile, so nothing was done\./);
+  assert.match(made.textContent, /ada or the version in use changed in the meantime, so nothing was done\./);
   // Someone who names no version by now has nothing to go over to, and neither has one whose reagent was switched off.
   for (const now of [{ one: { ...ada, brain: thinksBy("r:local.openai") } }, { active: undefined }]) {
     const { made, kernel, press, there: held } = await crewOf(ada);
     Object.assign(held, now);
     await press(USE);
-    assert.match(made.textContent, /changed meanwhile, so nothing was done\./);
+    assert.match(made.textContent, /changed in the meantime, so nothing was done\./);
     assert.throws(() => made.button(GO));
     assert.throws(() => made.button(USE));
     assert.deepEqual(kernel.asked("crew.set"), []);
@@ -6294,7 +6294,7 @@ test("words a release has brought since are shown before they are taken", async 
   };
   await take();
   assert.equal(made.classed("ships")[0]?.tagged("pre")[0]?.textContent, "Be very careful.");
-  assert.match(made.classed("trouble").map((one) => one.textContent).join(), /changed meanwhile, so nothing was done/);
+  assert.match(made.classed("trouble").map((one) => one.textContent).join(), /changed in the meantime, so nothing was done/);
   await take();
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "rules", seen: 4, release: 1 }, { name: "rules", seen: 4, release: 5 }]);
   assert.equal(made.classed("ships").length, 0);
@@ -7146,7 +7146,7 @@ test("a chat that is active and silent says why, and what brings it back", async
   const chat = { channel: "std_1", platform: "telegram", state: "active", reason: "token_unfit", allow_once: false, made_at: 1 };
   const { ground: on } = await ground({ "channel.list": { channels: { channels: [chat], more: false } } });
   const made = await shown(settings(on, "chats"));
-  assert.match(made.classed("row")[0]?.textContent ?? "", /Token can’t be used.*Replace its token under Credentials, or pair the chat again/);
+  assert.match(made.classed("row")[0]?.textContent ?? "", /Token can’t be used.*Replace its token under Credentials, or connect the chat again/);
 });
 
 test("toolchains that are not known yet are not said to be none", async () => {
@@ -8768,7 +8768,7 @@ test("a registry that was taken away is told as such where it is searched, and n
   assert.ok(made.textContent.includes(REFUSED.registry_not_chosen));
   assert.deepEqual(kernel.asked("registry.search"), [{ registry: "https://registry.cyfr.run" }]);
   const { ground: bare, kernel: quiet } = await ground(chosen([], [], []));
-  assert.ok((await shown(entries(bare))).textContent.includes("No registry is chosen. Add one in Settings, under Registries."));
+  assert.ok((await shown(entries(bare))).textContent.includes("No registry is chosen. Add one in Settings → Registries."));
   assert.deepEqual(quiet.asked("registry.search"), []);
 });
 
@@ -8928,7 +8928,7 @@ test("a registry's credential is one that its address reads, and one that was ch
   assert.match(await sendsOf(made, "Use a registry"), /^That credential isn’t for this address\. Choose another, or none\./);
   assert.deepEqual(kernel.asked("registry.add"), []);
   await sets(using, "Address", "https://far.example");
-  assert.match(using.textContent, /You have no credential for far\.example\. Add one under Settings, Credentials\./);
+  assert.match(using.textContent, /You have no credential for far\.example\. Add one under Settings → Credentials\./);
   await says(using, "Credential", "None: public entries need none");
   await sendsOf(made, "Use a registry");
   assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://far.example" }]);
@@ -9020,7 +9020,7 @@ test("a version of one's own is published by a second press at its button, to th
   // The first press sends nothing: it reads where the release would go, and says at the button the registry, the version, the release's whole digest and what cannot be taken back.
   await press();
   assert.deepEqual([looked(), sent()], [[{ entry: "r:alice.weather:1.0.0", release: {} }], []]);
-  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it on a card that says the same. Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here. To publish it signed, give your namespace a signing key first, in Settings, under Registries.`);
+  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it on a card that says the same. Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here. To publish it signed, give your namespace a signing key first, in Settings → Registries.`);
   await press();
   assert.deepEqual(sent(), [{ entry: "r:alice.weather:1.0.0", registry: at, digest }]);
   assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${digest}. You sent no signature this time.`));
