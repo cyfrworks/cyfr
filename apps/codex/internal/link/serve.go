@@ -113,7 +113,7 @@ type Config struct {
 	// DERPMap is the relay regions to pick from; nil is tailcat's,
 	// fetched from tailcat.DefaultDERPMapURL (https://tailcat.dev/derpmap.json)
 	// at every start, the region set or not, and the one kept beside
-	// RegionFile where the fetch fails.
+	// RegionFile where none is given.
 	DERPMap *tailcfg.DERPMap
 	// Logf is where the service says what it does; nil is log.Printf.
 	Logf logger.Logf
@@ -237,8 +237,8 @@ type Service struct {
 // link to give out.
 //
 // The relay map is the one tailcat.dev gives, which is then kept beside the
-// region's file. A start that is given none runs by the one kept, since its
-// relays serve without tailcat.dev.
+// region's file. A start that is given none, or one without a relay, runs by the
+// one kept, since its relays serve without tailcat.dev.
 func Start(ctx context.Context, cfg Config) (*Service, error) {
 	kept := tailcfg.DERPRegionID(0)
 	if cfg.RegionFile != "" {
@@ -274,23 +274,17 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	s.gate.now = s.clock.Now
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	ci := tailcat.ConnInfo{RegionID: cmp.Or(kept, cfg.Region, -1)}
-	opts := []any{tailcat.ExpandForServer}
-	relays := keptRelayMap(cfg.RegionFile, s.logf)
-	switch {
-	case cfg.DERPMap != nil:
-		opts = append(opts, cfg.DERPMap)
-	case cfg.RegionFile != "":
-		opts = append(opts, relays)
+	relays := cfg.DERPMap
+	if relays == nil {
+		var err error
+		if relays, err = keptRelayMap(cfg.RegionFile, s.logf).now(ctx, cmp.Or(cfg.mapURL, tailcat.DefaultDERPMapURL)); err != nil {
+			s.cancel()
+			return nil, failed(fmt.Errorf("choose the relay region: %w", err))
+		}
 	}
-	if cfg.mapURL != "" {
-		opts = append(opts, tailcat.DERPMapURL(cfg.mapURL))
-	}
-	if err := ci.Expand(ctx, opts...); err != nil {
+	if err := ci.Expand(ctx, tailcat.ExpandForServer, relays); err != nil {
 		s.cancel()
 		return nil, failed(fmt.Errorf("choose the relay region: %w", err))
-	}
-	if cfg.DERPMap == nil && cfg.RegionFile != "" && !relays.fetched {
-		s.logf("the map of the relays could not be fetched, so the service runs by the one kept in %s", relays.path)
 	}
 	reg := ci.Region[0]
 	s.region = reg.RegionID

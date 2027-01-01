@@ -4,6 +4,8 @@
 package link
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tailscale/tailcat"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/logger"
 )
@@ -62,38 +65,101 @@ func writeRegion(path string, region tailcfg.DERPRegionID) error {
 	return writeWhole(path, fmt.Appendf(nil, "%d\n", region))
 }
 
-// relayMap is the relay map a start last fetched, kept beside the region's
-// file. tailcat asks for the map at every start and takes the kept one, of
-// whatever age, only where it is given none (tailcat.DERPMapCache). What it is
-// given takes the kept one's place, whatever regions it holds.
+// relayMap is the map of Tailscale's relays as a start was last given it, kept
+// beside the region's file. What is kept is a map with a relay in it, whatever
+// regions it holds, and stays until another such one is given.
 type relayMap struct {
-	path string
+	path string // empty keeps none
 	logf logger.Logf
-	// fetched is whether this start was given a map.
-	fetched bool
 }
 
 func keptRelayMap(regionFile string, logf logger.Logf) *relayMap {
-	return &relayMap{path: filepath.Join(filepath.Dir(regionFile), "relays.json"), logf: logf}
-}
-
-// Get is the map kept, as one of no known age, which tailcat takes for no
-// answer until it has asked.
-func (m *relayMap) Get(string) (data []byte, etag string, storedAt time.Time, ok bool) {
-	data, err := os.ReadFile(m.path)
-	return data, "", time.Time{}, err == nil
-}
-
-// Put keeps the map a start was given. One that cannot be kept stops nothing,
-// and is said.
-func (m *relayMap) Put(_ string, data []byte, _ string) error {
-	m.fetched = true
-	err := writeWhole(m.path, data)
-	if err != nil {
-		m.logf("the map of the relays could not be kept in %s: %v", m.path, err)
+	m := &relayMap{logf: logf}
+	if regionFile != "" {
+		m.path = filepath.Join(filepath.Dir(regionFile), "relays.json")
 	}
-	return err
+	return m
 }
+
+// now is the map to run by: the one that is given at url, which is kept then,
+// or the one kept, of whatever age, where none is given. An answer that names
+// no relay, as one that says the site is down, gives none. One that cannot be
+// kept stops nothing, and is said.
+func (m *relayMap) now(ctx context.Context, url string) (*tailcfg.DERPMap, error) {
+	given, why := tailcat.FetchDERPMap(ctx, tailcat.ExpandForServer, tailcat.DERPMapURL(url), asksAnew{})
+	if why == nil && !namesRelay(given) {
+		why = fmt.Errorf("%s names no relay", url)
+	}
+	if why == nil {
+		content, err := json.Marshal(given)
+		if err == nil && m.path != "" {
+			err = writeWhole(m.path, content)
+		}
+		if err != nil {
+			m.logf("the map of the relays could not be kept in %s: %v", m.path, err)
+		}
+		return given, nil
+	}
+	kept, at, err := m.kept()
+	if err != nil {
+		return nil, fmt.Errorf("fetch the map of the relays: %w", why)
+	}
+	m.logf("the map of the relays could not be fetched (%v): it was last given %s ago, so the service runs by the one kept in %s", why, aged(time.Since(at)), m.path)
+	return kept, nil
+}
+
+// kept is the map that is kept, and when it was given.
+func (m *relayMap) kept() (*tailcfg.DERPMap, time.Time, error) {
+	content, err := os.ReadFile(m.path)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	is, err := os.Stat(m.path)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	var kept tailcfg.DERPMap
+	if err := json.Unmarshal(content, &kept); err != nil {
+		return nil, time.Time{}, err
+	}
+	return &kept, is.ModTime(), nil
+}
+
+// namesRelay is whether m has a relay that carries traffic.
+func namesRelay(m *tailcfg.DERPMap) bool {
+	for _, region := range m.Regions {
+		if region == nil {
+			continue
+		}
+		for _, node := range region.Nodes {
+			if node != nil && node.HostName != "" && !node.STUNOnly {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// aged is how long something took, as a log says it: in hours, and in days from
+// two of them on.
+func aged(age time.Duration) string {
+	hours := max(0, int(age.Hours()))
+	switch {
+	case hours < 2:
+		return "less than two hours"
+	case hours < 48:
+		return fmt.Sprintf("%d hours", hours)
+	default:
+		return fmt.Sprintf("%d days", hours/24)
+	}
+}
+
+// asksAnew has tailcat ask for the map at every start: what is kept of it is
+// relayMap's.
+type asksAnew struct{}
+
+func (asksAnew) Get(string) (data []byte, etag string, storedAt time.Time, ok bool) { return }
+func (asksAnew) Put(string, []byte, string) error                                   { return nil }
 
 // writeWhole keeps content at path: a temporary file beside it, synced,
 // renamed into place, and the folder synced, so a crash leaves what was there
