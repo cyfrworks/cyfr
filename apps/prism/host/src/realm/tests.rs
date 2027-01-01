@@ -132,6 +132,12 @@ struct App {
     seen: Vec<String>,
     /// What the person was called for.
     called: Vec<Option<Calls>>,
+    /// The notices that stand, each by its place with its two lines, and how
+    /// many were given.
+    notices: BTreeMap<u64, [String; 2]>,
+    given: usize,
+    /// What the app's icon says.
+    icon: usize,
 }
 
 impl App {
@@ -190,6 +196,9 @@ impl App {
             windows: [0; 2],
             seen: Vec::new(),
             called: Vec::new(),
+            notices: BTreeMap::new(),
+            given: 0,
+            icon: 0,
         }
     }
 
@@ -315,6 +324,7 @@ impl App {
                 }
                 Act::Visit(home) => format!("visit {}", home.host()),
                 Act::Guide => "guide".to_owned(),
+                Act::Licences => "licences".to_owned(),
                 Act::Read(_) => "read".to_owned(),
                 Act::Append(..) => "append".to_owned(),
                 Act::Update(version) => format!("update {version}"),
@@ -346,6 +356,19 @@ impl App {
                 Act::Unread(unread) => format!("unread {unread}"),
                 Act::Calls(what) => {
                     self.called.push(what);
+                    continue;
+                }
+                Act::Tells { place, title, says } => {
+                    self.notices.insert(place, [title, says]);
+                    self.given += 1;
+                    continue;
+                }
+                Act::TellsNoMore { place } => {
+                    assert!(self.notices.remove(&place).is_some(), "it stands");
+                    continue;
+                }
+                Act::Counts(count) => {
+                    assert_ne!(std::mem::replace(&mut self.icon, count), count);
                     continue;
                 }
             };
@@ -778,6 +801,7 @@ fn a_card_of_any_home_is_presented_under_its_own_line() {
 #[test]
 fn a_person_is_called_for_each_card_that_comes_to_ask_and_for_none_twice() {
     let mut app = App::live();
+    app.homes.attended(true);
     let called = |app: &mut App| std::mem::take(&mut app.called);
     let another = Some(Calls::Card);
     app.card("alice", &line(1));
@@ -817,6 +841,7 @@ fn a_person_is_called_for_each_card_that_comes_to_ask_and_for_none_twice() {
 #[test]
 fn a_person_is_called_for_a_page_that_comes_by_itself_while_no_card_asks() {
     let mut app = App::live();
+    app.homes.attended(true);
     let called = |app: &mut App| std::mem::take(&mut app.called);
     let word = Some(Calls::Word);
     // Their device was removed from the home, and the list says so.
@@ -1367,6 +1392,14 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
     presses(&mut app, Entry::Cards);
     assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
     assert_eq!(app.homes.what_waits().aside, 0);
+    // Whose each part of the program is opens beside the app.
+    let before = app.shown.clone();
+    app.did.clear();
+    presses(&mut app, Entry::Licences);
+    assert_eq!(
+        (&app.did, &app.shown),
+        (&vec!["licences".to_owned()], &before)
+    );
     // Signing out takes it and everything else away.
     presses(&mut app, Entry::SignOut);
     assert!(!app.homes.is_signed_in());
@@ -3677,8 +3710,11 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         app.did()
     };
     let not_finished = json!({"page": "notice", "notice": "not_finished"});
+    let awaits = |app: &App| app.homes.awaits(&link, app.now());
     let mut app = begun();
+    assert!(awaits(&app));
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
+    assert!(!awaits(&app), "it came");
     assert!(!app.homes.surface.is_open(), "they came back");
     // The button on its page was pressed twice.
     assert!(returns(&mut app).is_empty() && !app.homes.surface.is_open());
@@ -4105,6 +4141,7 @@ mod adding;
 mod carried;
 mod confirming;
 mod leaving;
+mod news;
 mod ways;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()

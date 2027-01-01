@@ -7,7 +7,8 @@
 #
 # The .deb or .rpm installs with what it asks for from the system's own
 # archive, is of this tree's version, and brings nothing that anybody but root
-# may change. A person who is not root then opens a link of the app's scheme,
+# may change. Its programs are the app's own and cyfr-dial, which starts and
+# refuses what is no link. A person who is not root then opens a link of the app's scheme,
 # as a browser does: the app opens a window, and the engine holds the page's
 # process in namespaces of its own, under a filter of system calls. It trusts
 # the key TRUSTS for its updates (scripts/release/app.py). Removed, it
@@ -78,6 +79,16 @@ while IFS= read -r path; do
   [ "$(stat -c %U:%G "$path")" = root:root ] || refuse "$path is not root's"
   [ -z "$(find "$path" -perm /7022)" ] || refuse "$path has the mode $(stat -c %a "$path")"
 done < <(files)
+
+programs=$(grep '/bin/' "$work/brought" | sort | paste -sd ' ')
+[ "$programs" = '/usr/bin/cyfr-dial /usr/bin/prism' ] || refuse "it brings these programs: $programs"
+for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do
+  grep -q "^$of.*: " /usr/share/cyfr/licences.txt || refuse "its licences do not name $of"
+done
+# It reads a line, and goes nowhere by this one.
+ended=0
+says=$(echo '{}' | runuser -u "$person" -- /usr/bin/cyfr-dial 2>"$work/said") || ended=$?
+[ "$ended $says" = '2 {"refused":"link"}' ] || refuse "cyfr-dial ends with $ended and says: $says $(cat "$work/said")"
 
 ! ldd /usr/bin/prism | grep 'not found' || refuse "a library is missing"
 grep -qaF -- "$trusts" /usr/bin/prism || refuse "the app trusts another key for its updates"

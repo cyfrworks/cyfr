@@ -18,7 +18,7 @@ use prima::identity::grammar::Home;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Request, fragment};
 
 use super::{Act, Homes};
-use crate::links::AttemptId;
+use crate::links::{AttemptId, Return};
 use crate::outside::{Now, Steady};
 use crate::system::page::Passkey;
 use crate::wire::Text;
@@ -58,6 +58,16 @@ impl Homes {
             until: now.steady + LIFETIME_MS,
         });
         self.passkey_came_to(home, Some(Passkey::Opened {}), now, acts);
+    }
+
+    /// Whether `back` is the return of a request that is waited for here.
+    pub(super) fn awaits_confirmed(&self, back: &Return) -> bool {
+        let mut open = self.homes.iter().filter_map(|it| it.confirms.as_ref());
+        open.any(|it| match back {
+            Return::LetIn(answer) => answer.is_to(&it.request),
+            Return::None { attempt } => attempt.is(&it.request.challenge),
+            Return::Done { .. } | Return::Grant { .. } => false,
+        })
     }
 
     /// The home whose request this is, which is waited for no more.
