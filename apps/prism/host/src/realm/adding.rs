@@ -55,7 +55,7 @@ use crate::outside::{Millis, Now};
 use crate::refusals::refused;
 use crate::routes::{Places, Route};
 use crate::sync::{Older, State};
-use crate::system::page::{Going, HomeRow, Note, Notice, Page, Passkey};
+use crate::system::page::{Going, HomeRow, MAX_NAME_CHARS, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
 
 /// A home that is gone to for the page of this number.
@@ -116,13 +116,18 @@ fn is_invitation(admission: Option<&Admission>) -> bool {
 pub(super) const QUIET_MS: Millis = 30_000;
 
 /// What a home is called before its person names it. The name that a home has
-/// in its tunnel says nothing to anybody.
+/// in its tunnel says nothing to anybody, and a host that is longer than a name
+/// may be is called by its end, which says whose it is.
 fn called(home: &Home) -> String {
     let host = home.host();
+    let over = host.chars().count().saturating_sub(MAX_NAME_CHARS);
     if is_this_computer(host) {
         "This computer".to_owned()
     } else if is_private_host(host) {
         "CYFR".to_owned()
+    } else if over > 0 {
+        let end: String = host.chars().skip(over + 1).collect();
+        format!("…{end}")
     } else {
         host.to_owned()
     }

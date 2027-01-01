@@ -14,6 +14,7 @@ use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
 use crate::keys::PublicKey;
 use crate::signin::{Attempt, Called};
+use crate::system::page::MAX_NAME_CHARS;
 use crate::testkit::{Lets, note_of, peer};
 
 pub(super) const CAROL: &str = "https://carol.example";
@@ -1661,4 +1662,25 @@ fn a_home_is_kept_with_its_key() {
     // What one that has no key called the device counts for nothing.
     without.home_key = None;
     assert_eq!(without.known_by(Some(app.holder.key().kid())), None);
+}
+
+/// A host may be longer than what its person may call a home. What the host app
+/// keeps of it is read back all the same, with everything else in the record.
+#[test]
+fn a_home_with_a_long_address_is_kept_as_one_that_is_read_back() {
+    let mut app = App::asks_to_add(Lets::Wait);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    app.stops();
+    let [first, second] = ["a", "b"].map(|it| it.repeat(39));
+    let address = format!("https://carol.{first}.{second}.example");
+    let home = Home::parse(&address).unwrap();
+    let door = FakeHome::new(home.clone(), app.holder.key());
+    app.doors.insert(address.clone(), door);
+    app.adds(&address);
+    assert!(app.homes.kept.has(&account(), &home));
+    assert!(Kept::read(written(&app).as_bytes()).is_ok());
+    let (name, _) = app.keeps().pop().unwrap();
+    assert_eq!(name.chars().count(), MAX_NAME_CHARS);
+    assert!(name.starts_with('…') && name.ends_with(&format!(".{second}.example")));
 }
