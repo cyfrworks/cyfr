@@ -474,3 +474,27 @@ fn a_link_that_is_pressed_behind_something_else_is_offered_after_it() {
     assert!(!app.homes.surface.is_open());
     assert_eq!(app.homes.offered, None);
 }
+
+/// Whoever let a device in at one home, and pressed the link of another meanwhile,
+/// has that link before them still as the first lets the device in.
+#[test]
+fn a_home_that_lets_the_device_in_takes_no_other_ones_page_down() {
+    let mut app = App::homeless();
+    let mut carol = FakeHome::new(origin("carol"), app.holder.key());
+    carol.lets = Lets::Wait;
+    app.doors.insert(CAROL.to_owned(), carol);
+    app.adds(CAROL);
+    app.presses_confirm();
+    let first = link_of(&signed(&app.page_opened()));
+    app.comes_back(LINK);
+    assert_eq!(app.shown["page"]["offered"], LINK);
+    app.comes_back(&first);
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["offered"], LINK);
+    assert_eq!(app.homes.shown(), None);
+    // The same where they sent it, and are led there.
+    app.adds(LINK);
+    assert!(app.leads.is_some());
+    assert_eq!(app.shown["page"]["page"], "homes");
+}

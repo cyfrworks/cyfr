@@ -592,11 +592,14 @@ impl Homes {
                     self.keeps_home(home, |it| it.client = client, acts);
                 }
                 let home = twin.as_ref().unwrap_or(home);
-                let is_first = self.shown().is_none();
+                // One that comes in by itself is shown where its person is at none
+                // and does nothing else with the list.
+                let is_first = self.goes_to_show().is_none();
+                let is_idle = is_first && self.offered.is_none() && self.adding.is_none();
                 if let Some(adding) = adding {
                     self.close_page(adding.page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
-                } else if is_first && let Some(page) = self.switcher_page() {
+                } else if is_idle && let Some(page) = self.switcher_page() {
                     self.close_page(page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
                 } else {
