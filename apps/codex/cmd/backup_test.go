@@ -78,7 +78,7 @@ func TestBackupOfAStoppedCYFRLeavesItStopped(t *testing.T) {
 	if _, err := readSnapshot(s.snapshotDir()); err != nil {
 		t.Errorf("cyfr restore refuses the backup: %v", err)
 	}
-	if !strings.HasSuffix(out, "The stack was not running, so it stays stopped.\n") {
+	if !strings.HasSuffix(out, "CYFR was not running, so it stays stopped.\n") {
 		t.Errorf("cyfr backup ended\n%s", out)
 	}
 }
@@ -89,7 +89,7 @@ func TestBackupThatFailsStartsTheStackAgain(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.edit("backups", "a file where backups/ goes")
 	out, err := s.backup()
-	if err == nil || !strings.HasPrefix(err.Error(), "The snapshot failed: ") || !strings.HasSuffix(err.Error(), ".\nThe stack was started again") {
+	if err == nil || !strings.HasPrefix(err.Error(), "The backup failed: ") || !strings.HasSuffix(err.Error(), ".\nCYFR was started again") {
 		t.Fatalf("a failed snapshot answered %v\n%s", err, out)
 	}
 	if !s.hasCall("ENGINE start backup") {
@@ -103,7 +103,7 @@ func TestBackupRefusesWhileAnotherServerHoldsASlot(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "A slot is still live") || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@other, release 0.8.0)") || !strings.HasSuffix(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "A slot is still live") || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@other, release 0.8.0)") || !strings.HasSuffix(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup with another server's slot answered %v\n%s", err, out)
 	}
 	if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {
@@ -163,7 +163,7 @@ func TestBackupRefusesWhenItsHoldCannotBeRecorded(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.engine.holdErr = errors.New("access: write journal.json: no space left on device")
 	out, err := s.backup()
-	want := "cyfr backup could not record that it stops the running stack (access: write journal.json: no space left on device); the running stack was not touched"
+	want := "cyfr backup could not record that it stops the running stack (access: write journal.json: no space left on device); CYFR was not stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("cyfr backup answered %v, want %q\n%s", err, want, out)
 	}
@@ -421,7 +421,7 @@ func TestBackupLeavesOutARegionThatDoesNotRead(t *testing.T) {
 			if err != nil || snap.parts[linkRegionPart] || snap.region != 0 {
 				t.Errorf("cyfr restore reads the backup as %v (%v), want a whole snapshot with no region part", snap, err)
 			}
-			if !strings.Contains(out, "The stack runs again.\n") {
+			if !strings.Contains(out, "CYFR runs again.\n") {
 				t.Errorf("the stack was not started again:\n%s", out)
 			}
 		})

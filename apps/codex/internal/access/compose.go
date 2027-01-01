@@ -351,7 +351,7 @@ func (e *Engine) checkEffective(h Head, content []byte) error {
 		return err
 	}
 	if _, ok := c.Services[CyfrService]; !ok {
-		return fmt.Errorf("access: the stack's configuration has no %s service", CyfrService)
+		return fmt.Errorf("access: docker-compose.yml has no %s service", CyfrService)
 	}
 	env, err := e.readEnv()
 	if err != nil {

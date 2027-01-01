@@ -292,7 +292,7 @@ func TestUpdateLeavesTheStackStoppedAfterAFailedSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "The snapshot failed") || !strings.Contains(err.Error(), "file exists") {
+		if err == nil || !strings.Contains(err.Error(), "The backup failed") || !strings.Contains(err.Error(), "file exists") {
 			t.Fatalf("update answered %v\n%s", err, out)
 		}
 		if s.hasCall("ENGINE start") || s.hasCall(profiles+"up") {
@@ -319,7 +319,7 @@ func TestUpdateLeavesTheStackStoppedWhenTheNewReleaseFails(t *testing.T) {
 		t.Fatalf("update succeeded\n%s", out)
 	}
 	want := "Release 0.9.0 did not start (cyfr did not become healthy (docker compose up: exit status 1)); the stack is left stopped.\n" +
-		"A service refused to boot, and its log says why:\n  " + fatal + "\n" +
+		"A part of CYFR refused to start, and its log says why:\n  " + fatal + "\n" +
 		"The snapshot of release 0.8.0 is " + s.snapshotDir() + "; restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir()
 	if err.Error() != want {
 		t.Errorf("the refusal is\n%v\nwant\n%s", err, want)
@@ -467,7 +467,7 @@ func TestUpdateRewritesOnlyManagedImageLines(t *testing.T) {
 func TestADeclinedUpdateSaysWhatItChanged(t *testing.T) {
 	cases := []struct{ name, continueAs, closing string }{
 		{"on its own", "", "Nothing changed"},
-		{"after the program step", testVersion, "Nothing else changed (cyfr itself is now release " + testVersion + ")"},
+		{"after the program step", testVersion, "Nothing else changed (the cyfr command is now release " + testVersion + ")"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -475,7 +475,7 @@ func TestADeclinedUpdateSaysWhatItChanged(t *testing.T) {
 			askWith(t, true, strings.NewReader("no\n"))
 			var out bytes.Buffer
 			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{continueAs: c.continueAs})
-			if want := "Update this CYFR? (yes/no) [no]: " + c.closing + ". Run cyfr update again when you want this release.\n"; err != nil || !strings.HasSuffix(out.String(), want) {
+			if want := "Update your CYFR? (yes/no) [no]: " + c.closing + ". Run cyfr update again when you want this release.\n"; err != nil || !strings.HasSuffix(out.String(), want) {
 				t.Fatalf("the declined update answered %v, want it to end %q:\n%s", err, want, out.String())
 			}
 			s.nothingStopped()
@@ -491,7 +491,7 @@ func TestADeclinedUpdateSaysWhatItChanged(t *testing.T) {
 // stack), and in a step before the stop (a configuration that does not
 // read).
 func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
-	const replaced = " (cyfr itself is now release " + testVersion + ")"
+	const replaced = " (the cyfr command is now release " + testVersion + ")"
 	newer := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:1.0.0@"+digestOld)
 	for name, c := range map[string]struct {
 		compose string
@@ -504,7 +504,7 @@ func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
 		"a newer release":  {newer, nil, false, "never moves a CYFR to an older release"},
 		"no bundled stack": {"services:\n  web:\n    image: nginx\n", nil, false, "so this project predates the stack; nothing else was changed" + replaced + ".\n"},
 		"a step before the stop": {string(shippedCompose(t)), map[string]string{"config.out": "not json"}, true,
-			"docker compose's configuration did not read as JSON, so cyfr update cannot snapshot it; nothing else was changed" + replaced},
+			"docker compose's configuration is not valid JSON, so cyfr update cannot snapshot it; nothing else was changed" + replaced},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, []byte(c.compose), nil)
@@ -782,7 +782,7 @@ func TestUpdateRewritesTheReleasesDefaultsInEnv(t *testing.T) {
 	if n := strings.Count(out, report); n != 1 {
 		t.Errorf("the update reported %d times %q:\n%s", n, report, out)
 	}
-	twice := "These .env settings are assigned more than once, so they are yours and cyfr update changed none of their lines:\n" +
+	twice := "These .env settings are there more than once, so cyfr update changed none of their lines:\n" +
 		fmt.Sprintf("  LOCUS_TWICE, lines %d and %d: release 0.9.0 ships LOCUS_TWICE=new\n", line(9), line(10))
 	if n := strings.Count(out, twice); n != 1 {
 		t.Errorf("the update reported %d times %q:\n%s", n, twice, out)
@@ -800,7 +800,7 @@ func TestUpdateRewritesTheReleasesDefaultsInEnv(t *testing.T) {
 
 // editedOffer is what the update says of a docker-compose.yml other than
 // the one release 0.8.0 shipped, before it asks anything.
-const editedOffer = "docker-compose.yml is not the file release 0.8.0 shipped: these lines differ, image lines aside (- the release's, + yours):\n"
+const editedOffer = "docker-compose.yml is not the file release 0.8.0 shipped: these lines differ, apart from its image lines (- the release's, + yours):\n"
 
 // editedRefusal is the update's refusal of an edited docker-compose.yml
 // with no terminal to ask on, --yes or not.
@@ -1608,7 +1608,7 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 			var out bytes.Buffer
 			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{})
 			switch {
-			case c.says == "" && (err != nil || !strings.HasSuffix(out.String(), "Update this CYFR? (yes/no) [no]: Nothing changed. Run cyfr update again when you want this release.\n")):
+			case c.says == "" && (err != nil || !strings.HasSuffix(out.String(), "Update your CYFR? (yes/no) [no]: Nothing changed. Run cyfr update again when you want this release.\n")):
 				t.Fatalf("a declined update answered %v:\n%s", err, out.String())
 			case c.says != "" && (err == nil || err.Error() != c.says):
 				t.Fatalf("the update answered %v, want %q:\n%s", err, c.says, out.String())
@@ -1624,7 +1624,7 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 					t.Errorf("the offer lacks %q:\n%s", line, out.String())
 				}
 			}
-			if asked := strings.Contains(out.String(), "Update this CYFR? (yes/no) [no]: "); asked != c.terminal {
+			if asked := strings.Contains(out.String(), "Update your CYFR? (yes/no) [no]: "); asked != c.terminal {
 				t.Errorf("asked = %v on a terminal = %v:\n%s", asked, c.terminal, out.String())
 			}
 			s.onlyReadTheSchema()
@@ -1793,7 +1793,7 @@ func TestUpdateQuestionEndsOnAnInterrupt(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the question did not end on the interrupt")
 	}
-	if !strings.Contains(out.String(), "Update this CYFR? (yes/no) [no]: ") {
+	if !strings.Contains(out.String(), "Update your CYFR? (yes/no) [no]: ") {
 		t.Errorf("the update did not ask:\n%s", out.String())
 	}
 	s.onlyReadTheSchema()
@@ -1810,11 +1810,11 @@ func TestUpdateRefusesAnotherSchemaBeforeAnythingStops(t *testing.T) {
 	for name, c := range map[string]struct{ out, exit, want string }{
 		"another schema": {"booting\nCYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", "0",
 			"This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
-				"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'.\n" + filesFirst +
+				"This CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'.\n" + filesFirst +
 				"To start over on release 0.9.0, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh"},
 		"another schema, its release unread": {"CYFR_SCHEMA=" + schemaOther + "\n", "0",
 			"This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
-				"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version <its release>'.\n" + filesFirst +
+				"This CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version <its release>'.\n" + filesFirst +
 				"To start over on release 0.9.0, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh"},
 		"no answer":         {"booting\n", "0", unreadable("0 lines starting CYFR_SCHEMA=, want one")},
 		"two answers":       {"CYFR_SCHEMA=" + schemaRelease + "\nCYFR_SCHEMA=" + schemaRelease + "\n", "0", unreadable("2 lines starting CYFR_SCHEMA=, want one")},
@@ -1979,7 +1979,7 @@ func TestUpdateHoldsTheStackUntilItsSwitch(t *testing.T) {
 		if err := os.MkdirAll(s.snapshotDir(), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.run(context.Background()); err == nil || !strings.HasPrefix(err.Error(), "The snapshot failed") {
+		if _, err := s.run(context.Background()); err == nil || !strings.HasPrefix(err.Error(), "The backup failed") {
 			t.Fatalf("update answered %v", err)
 		}
 		order(t, s, "ENGINE hold update", "ENGINE close-serve", profiles+"stop caddy", "ENGINE release")
@@ -2014,7 +2014,7 @@ func TestUpdateHoldsTheStackUntilItsSwitch(t *testing.T) {
 		}
 		s.engine.releaseErr = errors.New("access: remove journal.json: input/output error")
 		_, err := s.run(context.Background())
-		want := "The snapshot failed: mkdir backups/20261016T120000Z: file exists.\n" + unreleased + "; docker-compose.yml is unchanged; no snapshot directory was made. Fix the cause and run 'cyfr update' again"
+		want := "The backup failed: mkdir backups/20261016T120000Z: file exists.\n" + unreleased + "; docker-compose.yml is unchanged; no backup folder was made. Fix the cause and run 'cyfr update' again"
 		if err == nil || err.Error() != want {
 			t.Fatalf("update answered %v, want %q", err, want)
 		}
@@ -2040,7 +2040,7 @@ func TestUpdateHoldsTheStackUntilItsSwitch(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.engine.releaseErr = errors.New("access: remove journal.json: input/output error")
 		_, err := s.run(context.Background())
-		want := "cyfr update could not release its record of the stop (access: remove journal.json: input/output error).\nThe old stack was started again; docker-compose.yml is unchanged"
+		want := "cyfr update could not release its record of the stop (access: remove journal.json: input/output error).\nCYFR was started again as it was; docker-compose.yml is unchanged"
 		if err == nil || err.Error() != want {
 			t.Fatalf("update answered %v, want %q", err, want)
 		}
@@ -2054,7 +2054,7 @@ func TestUpdateHoldsTheStackUntilItsSwitch(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.engine.holdErr = errors.New("access: write journal.json: no space left on device")
 		_, err := s.run(context.Background())
-		want := "cyfr update could not record that it stops the running stack (access: write journal.json: no space left on device); the running stack was not touched, and docker-compose.yml is unchanged"
+		want := "cyfr update could not record that it stops the running stack (access: write journal.json: no space left on device); CYFR was not stopped, and docker-compose.yml is unchanged"
 		if err == nil || err.Error() != want {
 			t.Fatalf("update answered %v, want %q", err, want)
 		}
@@ -2093,7 +2093,7 @@ func TestUpdateRecoveryStartsTheOwnersBuildsAgain(t *testing.T) {
 	s.withProfiles(ownerProfiles)
 	s.answer("network-rm-netb.exit", "1")
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "could not remove the network builds") || !strings.Contains(err.Error(), "The old stack was started again; docker-compose.yml is unchanged") {
+	if err == nil || !strings.Contains(err.Error(), "could not remove the network builds") || !strings.Contains(err.Error(), "CYFR was started again as it was; docker-compose.yml is unchanged") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	s.composeUnchanged()
@@ -2112,7 +2112,7 @@ func TestUpdateRecoveryStartsNoServiceTheBuildsDependOn(t *testing.T) {
 	s.withProfiles(ownerProfiles)
 	s.answer("ps.out", "locus-guard\ncyfrd\ncaddy\nlocus\nbuilder\n")
 	s.answer("network-rm-netb.exit", "1")
-	if out, err := s.run(context.Background()); err == nil || !strings.Contains(err.Error(), "The old stack was started again; docker-compose.yml is unchanged") {
+	if out, err := s.run(context.Background()); err == nil || !strings.Contains(err.Error(), "CYFR was started again as it was; docker-compose.yml is unchanged") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	want := append(started("update"), s.buildsSelection()+"up -d --no-deps builder")
@@ -2351,7 +2351,7 @@ func TestUpdateRefusesARetiredNetworkAnotherProjectUses(t *testing.T) {
 	s.withProfiles(ownerProfiles)
 	s.answer("network-all-netb.out", "ctrnetb\n0123456789abcdef0123\n")
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "cyfr update could not remove the network builds, which release 0.9.0 does not use (container 0123456789ab of another Compose project is attached to it)") || !strings.Contains(err.Error(), "The old stack was started again; docker-compose.yml is unchanged") {
+	if err == nil || !strings.Contains(err.Error(), "cyfr update could not remove the network builds, which release 0.9.0 does not use (container 0123456789ab of another Compose project is attached to it)") || !strings.Contains(err.Error(), "CYFR was started again as it was; docker-compose.yml is unchanged") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	s.composeUnchanged()

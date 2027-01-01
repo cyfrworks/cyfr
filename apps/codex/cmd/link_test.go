@@ -75,7 +75,7 @@ const (
 	waitLine   = "Waiting up to a minute for CYFR's private link; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.\n"
 	// upRest is what follows the link in the ending of cyfr up in
 	// linkScenario, on this machine's own terminal: CYFR's two addresses.
-	upRest = "\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n"
+	upRest = "\n  Open on this computer: " + testPrivate + "/\n  Open in a browser:     https://cyfr.example.com/\n"
 	// lostLink follows the setup link of a first start.
 	lostLink = "Should you lose this link, run `cyfr setup-link` to make its setup link.\n"
 )
@@ -88,7 +88,7 @@ func notReady(why string) string {
 // setHere is how a first start with no browser address says its setup link, at
 // private, the address on this computer.
 func setHere(private, token string) string {
-	return "\nOpen " + private + "/setup#" + token + " to set up its first person.\n" + lostLink
+	return "\nOpen " + private + "/setup#" + token + " to set up its first administrator.\n" + lostLink
 }
 
 // linkScenario is the update scenario's home with its link on, the waits for
@@ -163,7 +163,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	const none = "the link service has not given the server its link"
 	overSSH(t)
 	l := serverLink(t)
-	first := "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink
+	first := "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first administrator.\n" + lostLink
 	here, there := strings.TrimPrefix(setHere(testPrivate, madeToken), "\n"), strings.TrimPrefix(tunnelledTo(testPrivate, madeToken), "\n")
 	for _, c := range []struct {
 		name          string
@@ -174,7 +174,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	}{
 		{name: "a first start", ready: true, where: upRest, rest: first},
 		{name: "a first start, the link not ready", where: upRest, rest: first},
-		{name: "a first start on this computer alone", local: true, ready: true, where: "\n  Prism on this computer: " + testPrivate + "/\n", rest: here},
+		{name: "a first start on this computer alone", local: true, ready: true, where: "\n  Open on this computer: " + testPrivate + "/\n", rest: here},
 		{name: "a first start on this computer alone, over SSH", local: true, remote: true, ready: true, rest: there},
 		{name: "a first start on this computer alone, over SSH, the link not ready", local: true, remote: true, rest: there},
 		{name: "a later start", later: true, ready: true, where: upRest},
@@ -254,7 +254,7 @@ func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 	}{
 		"a first start":   {true, up, appSetup(l, madeToken) + here},
 		"a later start":   {false, up, "\n" + linkPasted(linkLine, l.String())},
-		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, strings.Replace(appSetup(l, madeToken), "set up its first person", "administer this CYFR", 1) + "Open " + testPrivate + "/setup#" + madeToken + " on this computer to administer this CYFR.\n"},
+		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, strings.Replace(appSetup(l, madeToken), "set up its first administrator", "administer this CYFR", 1) + "Open " + testPrivate + "/setup#" + madeToken + " on this computer to administer this CYFR.\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := linkScenario(t, "")

@@ -54,15 +54,15 @@ const newestSaid = 3
 func snapshotsSaid(all bool) string {
 	taken := takenSnapshots(".")
 	if len(taken) == 0 {
-		return "There is no whole snapshot in backups/ in CYFR's folder."
+		return "There is no complete backup in backups/ in CYFR's folder."
 	}
-	said := "The snapshots in backups/, newest first:"
+	said := "The backups in backups/, newest first:"
 	if !all && len(taken) > newestSaid {
 		taken = taken[:newestSaid]
-		said = "The newest snapshots in backups/:"
+		said = "The newest backups in backups/:"
 	}
 	for _, s := range taken {
-		said += fmt.Sprintf("\n  %s  release %s, taken at %s", s.name, s.Version, s.taken())
+		said += fmt.Sprintf("\n  %s  release %s, made %s", s.name, s.Version, s.taken())
 	}
 	return said
 }

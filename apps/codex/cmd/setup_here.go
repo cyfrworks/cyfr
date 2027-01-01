@@ -65,7 +65,7 @@ func setupInBrowser(out io.Writer, head access.Head, words access.Words) string 
 	if machine.remote() {
 		return openHere(out, words) + "\nOr open " + at + " to do it there, once that address answers.\n" + setupLost
 	}
-	return "Open " + at + " to set up its first person.\n" + setupLost
+	return "Open " + at + " to set up its first administrator.\n" + setupLost
 }
 
 // setupHere is how the first person of a CYFR is set up at its address on
@@ -91,9 +91,9 @@ func openHere(out io.Writer, words access.Words) string {
 	link, _ := setupLink(words.Private)
 	if machine.remote() {
 		return tunnelled(words.Private) + "\n" +
-			"Then open " + hyperlink(out, link) + " in a browser there to set up its first person."
+			"Then open " + hyperlink(out, link) + " in a browser there to set up its first administrator."
 	}
-	return "Open " + hyperlink(out, link) + " to set up its first person."
+	return "Open " + hyperlink(out, link) + " to set up its first administrator."
 }
 
 // setupLost is what a person does who has a setup link no more.

@@ -62,9 +62,9 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 		}
 		for _, want := range []string{
 			"This puts back the snapshot of release 0.8.0 taken at ", "(" + r.dir + ").\n",
-			"It replaces everything this CYFR holds now: work made since that snapshot is gone.\n",
-			"To keep what it holds now, stop here and run cyfr backup first.",
-			"  Type " + r.folderName() + ", the name of CYFR's folder, to go on: ",
+			"It replaces everything in this CYFR: what was made since that backup is gone.\n",
+			"To keep what is in it now, stop here and run 'cyfr backup' first.",
+			"  Type " + r.folderName() + ", the name of CYFR's folder, to continue: ",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q typed: the question does not say %q:\n%s", typed, want, out)
@@ -132,7 +132,7 @@ func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 	if err == nil || asks(out) != 1 || read(t, databaseAt) != migratedDatabase {
 		t.Errorf("the restore answered %v, asked %d times:\n%s", err, asks(out), out)
 	}
-	if !strings.HasPrefix(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.\n") {
+	if !strings.HasPrefix(out, "A restore of this backup was cut short. This one starts it over.\n") {
 		t.Errorf("the restore said:\n%s", out)
 	}
 	if strings.Contains(out, "cyfr backup") {
@@ -240,7 +240,7 @@ func TestRestoreInterruptedAtTheQuestionChangesNothing(t *testing.T) {
 // A restore ends on what its people do next; one that leaves the stack
 // stopped says how to start it after that.
 func TestARestoreEndsOnWhatAPersonDoesNext(t *testing.T) {
-	for start, last := range map[bool]string{true: afterRestore, false: afterRestore + "The stack is left stopped (--no-start); start it with 'cyfr up'.\n"} {
+	for start, last := range map[bool]string{true: afterRestore, false: afterRestore + "CYFR is left stopped (--no-start). Start it with 'cyfr up'.\n"} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 		out, err := r.restore(start)
 		if err != nil || !strings.HasSuffix(out, last) {

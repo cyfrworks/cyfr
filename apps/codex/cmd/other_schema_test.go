@@ -83,7 +83,7 @@ func upHere(t *testing.T) error {
 }
 
 const otherSchemaBuilt = "This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
-	"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'"
+	"This CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'"
 
 const filesFirst = "The files in it are on its Files page: download the ones you want before you start over.\n"
 

@@ -141,7 +141,7 @@ func ownPlace(here string) bool {
 // yet is one.
 func plainPlace(here string) error {
 	if ownPlace(here) {
-		return rootsFault{here, "is a place of CYFR's own in its folder"}
+		return rootsFault{here, "is a place that CYFR uses itself"}
 	}
 	root, err := os.OpenRoot(".")
 	if err != nil {
@@ -158,7 +158,7 @@ func plainPlace(here string) error {
 		case err != nil:
 			return err
 		case info.Mode()&fs.ModeSymlink != 0:
-			return rootsFault{at, "is a link, which is not followed there: put the file itself in its place, or have " + access.RootsVar + " name the file it leads to by its whole path"}
+			return rootsFault{at, "is a link, which is not followed there: put the file itself there, or have " + access.RootsVar + " name the file it leads to by its full path"}
 		case last && !info.Mode().IsRegular():
 			return rootsFault{at, "is not a file"}
 		case !last && !info.IsDir():
@@ -181,7 +181,7 @@ func usableRoots(data []byte) error {
 			continue
 		}
 		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return rootsFault{rule: fmt.Sprintf("a certificate in it does not read (%v)", err)}
+			return rootsFault{rule: fmt.Sprintf("a certificate in it could not be read (%v)", err)}
 		}
 		read++
 	}
@@ -189,7 +189,7 @@ func usableRoots(data []byte) error {
 	case begun == 0:
 		return rootsFault{rule: "it holds no certificate (PEM)"}
 	case begun != read:
-		return rootsFault{rule: "a certificate in it is not whole"}
+		return rootsFault{rule: "a certificate in it is not complete"}
 	}
 	return nil
 }
@@ -220,7 +220,7 @@ func (u *updater) rootsReady() error {
 	}
 	if name := rootsFile(values); name != "" {
 		if _, err := theRoots(name); err != nil {
-			return u.redactor().Err(fmt.Errorf("The certificates %s names in .env cannot be a part of a snapshot (%v), so cyfr %s cannot take one; %s", access.RootsVar, quietly(access.SaysRoots(".", values[access.RootsVar]), err), u.command, u.unchanged(nothingWasChanged)))
+			return u.redactor().Err(fmt.Errorf("The certificates that %s names in .env cannot go into a backup (%v), so cyfr %s cannot make one; %s", access.RootsVar, quietly(access.SaysRoots(".", values[access.RootsVar]), err), u.command, u.unchanged(nothingWasChanged)))
 		}
 	}
 	return nil
@@ -261,10 +261,10 @@ func missingRoots(snap *snapshotFiles) error {
 	if outside := snap.rootsOutside(); outside != "" {
 		_, err := theRoots(outside)
 		if err != nil && !snap.rootsPlain {
-			return fmt.Errorf("%s cannot be restored yet: its .env names the certificates in a file outside CYFR's folder (%s), and they do not read there (%v). Nothing was changed. Put the snapshot's copy there first, %s", snap.dir, access.RootsVar, snap.rootsQuiet(err), filepath.Join(snap.dir, rootsPart))
+			return fmt.Errorf("%s cannot be restored yet: its .env names certificates in a file outside CYFR's folder (%s), which could not be read there (%v). Nothing was changed. Copy them there from the backup first, %s", snap.dir, access.RootsVar, snap.rootsQuiet(err), filepath.Join(snap.dir, rootsPart))
 		}
 		if err != nil {
-			return fmt.Errorf("%s cannot be restored yet: its .env names the certificates in %s (%s), outside CYFR's folder, and they do not read there (%v). Nothing was changed. Put the snapshot's copy there first:\n  %s", snap.dir, outside, access.RootsVar, err, shellQuote([]string{"cp", filepath.Join(snap.dir, rootsPart), outside}))
+			return fmt.Errorf("%s cannot be restored yet: its .env names certificates in %s (%s), outside CYFR's folder, which could not be read there (%v). Nothing was changed. Copy them there from the backup first:\n  %s", snap.dir, outside, access.RootsVar, err, shellQuote([]string{"cp", filepath.Join(snap.dir, rootsPart), outside}))
 		}
 		return nil
 	}
@@ -276,7 +276,7 @@ func missingRoots(snap *snapshotFiles) error {
 		return fmt.Errorf("%s cannot be restored yet: its certificates cannot go to %s, where its .env names them (%s): %v. Nothing was changed", snap.dir, snap.rootsSaid(here), access.RootsVar, snap.rootsQuiet(err))
 	}
 	if err := firstUnwritable([]string{filepath.Dir(here)}); err != nil {
-		return fmt.Errorf("cyfr restore cannot put the certificates back: this account may not write %s (%s); nothing was changed", snap.rootsSaid(filepath.Dir(here)), access.RootsVar)
+		return fmt.Errorf("cyfr restore cannot restore the certificates, because this account may not write %s (%s); nothing was changed", snap.rootsSaid(filepath.Dir(here)), access.RootsVar)
 	}
 	return nil
 }
@@ -308,9 +308,9 @@ func (e *earlyRoots) put(snap *snapshotFiles) error {
 		return access.NewRedactor(snap.at).Err(fmt.Errorf("%v; nothing else was changed", err))
 	}
 	if snap.rootsPlain {
-		fmt.Fprintf(e.out, "Put %s back, the certificates %s names, which were not there.\n", here, access.RootsVar)
+		fmt.Fprintf(e.out, "Restored %s, the certificates that %s names, which were missing.\n", here, access.RootsVar)
 	} else {
-		fmt.Fprintf(e.out, "Put the certificates %s names back, which were not there.\n", access.RootsVar)
+		fmt.Fprintf(e.out, "Restored the certificates that %s names, which were missing.\n", access.RootsVar)
 	}
 	return nil
 }
@@ -324,11 +324,11 @@ func (e *earlyRoots) takeBack() {
 		undone, err := e.change.undo()
 		switch {
 		case err != nil:
-			fmt.Fprintf(e.errOut, "Warning: the certificates %s names, which were not there before the restore, could not be taken away again (%v).\n", access.RootsVar, e.snap.rootsQuiet(err))
+			fmt.Fprintf(e.errOut, "Warning: the certificates that %s names, which were missing before the restore, could not be removed again (%v).\n", access.RootsVar, e.snap.rootsQuiet(err))
 		case undone:
-			fmt.Fprintf(e.out, "Took the certificates %s names away again: they were not there before.\n", access.RootsVar)
+			fmt.Fprintf(e.out, "Removed the certificates that %s names again, because they were missing before.\n", access.RootsVar)
 		default:
-			fmt.Fprintf(e.out, "The certificates %s names, which were not there before, are left as they are: somebody changed them since.\n", access.RootsVar)
+			fmt.Fprintf(e.out, "The certificates that %s names, which were missing before, stay as they are, because someone changed them since.\n", access.RootsVar)
 		}
 	}
 	for _, dir := range slices.Backward(e.made) {

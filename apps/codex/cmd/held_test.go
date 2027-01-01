@@ -208,7 +208,7 @@ func TestABackupHoldsTheFilesOfTheStackItStopped(t *testing.T) {
 		out := &doneAt{at: "Taking a snapshot into "}
 		out.then = func() { s.edit(name, saved) }
 		err := runBackup(t.Context(), out, out)
-		if err == nil || !strings.Contains(err.Error(), name+" was saved while cyfr backup worked") || !strings.Contains(err.Error(), "The stack was started again") {
+		if err == nil || !strings.Contains(err.Error(), name+" was saved while cyfr backup worked") || !strings.Contains(err.Error(), "CYFR was started again") {
 			t.Errorf("a save of %s meanwhile: cyfr backup answered %v", name, err)
 		}
 		if fileExists(filepath.Join(s.snapshotDir(), "snapshot.json")) || read(t, name) != saved {
@@ -242,7 +242,7 @@ func TestAFileSavedDuringThePullEndsTheUpdate(t *testing.T) {
 		out := &doneAt{at: "Pulling "}
 		out.then = func() { s.edit(name, text) }
 		err := runHomeUpdate(t.Context(), out, out, updateOptions{yes: true})
-		if want := name + " was saved while cyfr update ran, so nothing was switched; the running stack was not touched. Run 'cyfr update' again"; err == nil || err.Error() != want {
+		if want := name + " was saved while cyfr update ran, so nothing was switched; CYFR was not stopped. Run 'cyfr update' again"; err == nil || err.Error() != want {
 			t.Errorf("%s: the update answered %v, want %q", name, err, want)
 		}
 		if read(t, name) != text {

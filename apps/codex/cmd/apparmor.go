@@ -60,7 +60,7 @@ func appArmorNeeded() bool {
 
 // appArmorLacking is the sentence that says this machine lacks the
 // profile (appArmorNeeded), without its full stop.
-var appArmorLacking = "Locus runs under the AppArmor profile " + apparmor.ProfileName + ", which this machine has not loaded"
+var appArmorLacking = "The part of CYFR that runs reagents and programs needs the AppArmor profile " + apparmor.ProfileName + ", which is not loaded on this machine"
 
 // ensureAppArmor offers this machine the profile built into this cyfr
 // (offerAppArmor) and forgets sudo's login after.
@@ -95,10 +95,10 @@ func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, erro
 		return false, err
 	}
 	if !administers {
-		fmt.Fprintf(out, "Your account, %s, is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n  %s\n", account, loadAppArmor)
-		return false, fmt.Errorf("Nothing was changed. Run `%s` again once they have", again)
+		fmt.Fprintf(out, "Your account, %s, is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:\n  %s\n", account, loadAppArmor)
+		return false, fmt.Errorf("Nothing was changed. Run `%s` again afterwards", again)
 	}
-	if err := rootStep(ctx, out, "These commands load it, as root, the profile built into this cyfr as their input:", appArmorCommands(apparmor.ProfileName), again, "Interrupted; the AppArmor profile was not loaded, so nothing was changed."); err != nil {
+	if err := rootStep(ctx, out, "These commands load it as root. They read the profile from the cyfr command:", appArmorCommands(apparmor.ProfileName), again, "Interrupted; the AppArmor profile was not loaded, so nothing was changed."); err != nil {
 		return true, err
 	}
 	if machine.applyInput(appArmorCommands(apparmor.ProfileName), apparmor.Profile) != nil {
@@ -118,19 +118,19 @@ func retireAppArmor(out io.Writer, old string) {
 		return
 	}
 	if unlockSudo(out, "") != nil || machine.apply(out, []string{"apparmor_parser -R " + apparmor.Target(old), "rm " + apparmor.Target(old)}) != nil {
-		fmt.Fprintf(out, "This machine still holds the AppArmor profile %s, which this CYFR no longer runs under; this command removes it:\n  %s\n", old, appArmorRemoval(old))
+		fmt.Fprintf(out, "This machine still has the AppArmor profile %s, which CYFR no longer uses. This command removes it:\n  %s\n", old, appArmorRemoval(old))
 	}
 }
 
 var appArmorProfileCmd = &cobra.Command{
 	Use:     "apparmor-profile",
-	Short:   "Print the AppArmor profile the Locus services run under",
+	Short:   "Print the AppArmor profile that CYFR needs to run reagents and programs",
 	GroupID: "server",
-	Long: `Prints the AppArmor profile built into this cyfr, the one every Locus container runs under on a host with AppArmor, under its name, which carries its content (` + "`cyfr-locus-`" + ` and 12 hex digits), for root to install and load:
+	Long: `Prints the AppArmor profile that comes with the cyfr command. On a host with AppArmor, CYFR's containers that run reagents and programs need it. Its name says what is in it (` + "`cyfr-locus-`" + ` and 12 hex digits). Root installs and loads it with:
 
   ` + loadAppArmor + `
 
-cyfr up, update, restore and access run those two steps through one sudo at a terminal on Ubuntu 26.04 where the machine has not loaded this name, a first run that installs Docker under the same sudo login as Docker's commands; the keeper names this command when its boot finds it does not run under its release's profile.`,
+On Ubuntu 26.04, cyfr up, update, restore and access do this for you at a terminal, through sudo. Elsewhere, run it yourself.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		_, err := cmd.OutOrStdout().Write(apparmor.Profile)

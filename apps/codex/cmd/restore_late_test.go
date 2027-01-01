@@ -94,9 +94,9 @@ func TestARestoreThatGoesBackLeavesWhatSomebodySavedMeanwhile(t *testing.T) {
 					if got := read(t, name); got != lateEdit {
 						t.Errorf("of what somebody saved in %s is left\n%q\ncyfr restore answered %v", name, got, err)
 					}
-					says := name + " is another than it was a moment ago, and is left as it is"
+					says := name + " was changed a moment ago by someone else, and stays as it is"
 					if when == "after" {
-						says = "every file it had changed in CYFR's folder is as it was, but for " + name + ", which somebody changed since and which is left so"
+						says = "every file it had changed in CYFR's folder is as it was, except for " + name + ", which someone changed since and which stays so"
 					}
 					if !strings.Contains(err.Error(), says) {
 						t.Errorf("cyfr restore answered\n%v\nand does not say\n%s", err, says)

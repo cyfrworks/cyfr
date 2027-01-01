@@ -38,7 +38,7 @@ func TestUpSaysThatNothingRunsWhereLocusIsDown(t *testing.T) {
 		s.engine.locusDown = refusing
 		out, err := firstUp(t, true, "5")
 		endsWithoutLocus(t, err, out)
-		if want := openAlone + "\n  Prism on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t)); !strings.HasSuffix(out, want+"Error: "+refusingSaid+"\n") {
+		if want := openAlone + "\n  Open on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t)); !strings.HasSuffix(out, want+"Error: "+refusingSaid+"\n") {
 			t.Errorf("the first run printed:\n%s\nwant it to end, before why:\n%s", out, want)
 		}
 	})
@@ -147,7 +147,7 @@ func TestARestoreInterruptedAsItWaitsForLocusIsDone(t *testing.T) {
 	r.engine.locusWait = stop
 	var out bytes.Buffer
 	err := runRestore(ctx, r.dir, true, &out, &out)
-	const want = "cyfr restore was interrupted once CYFR ran again; the restore is done. Run `cyfr access status` to see what runs"
+	const want = "cyfr restore was interrupted after CYFR had started again. The restore is done. Run `cyfr access status` to see what runs"
 	if err == nil || err.Error() != want || ExitStatus(err) != exitFailure {
 		t.Errorf("it answered %v (exit %d), want %q", err, ExitStatus(err), want)
 	}

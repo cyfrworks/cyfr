@@ -72,7 +72,7 @@ func TestRestorePutsTheLinksRegionBack(t *testing.T) {
 			if wrote >= 0 && !strings.HasSuffix(log[wrote], " sh "+link.RegionFile+" 7") {
 				t.Errorf("the region's write names %q, want the link service's own file and the snapshot's region", log[wrote])
 			}
-			if !strings.Contains(out, "Putting the link's relay region back...\n") {
+			if !strings.Contains(out, "Restoring the private link's relay region...\n") {
 				t.Errorf("the restore did not say it puts the region back:\n%s", out)
 			}
 		})

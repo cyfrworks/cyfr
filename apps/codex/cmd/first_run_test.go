@@ -187,7 +187,7 @@ func TestTheFirstRunStartsOnThisComputer(t *testing.T) {
 			if accessOf(t) != access.BrowserNone || len(s.engine.joins) != 0 || len(s.engine.switches) != 0 || s.engine.starts != 1 {
 				t.Errorf("the first run joined %v, switched %v, started %d times, reached as %s", s.engine.joins, s.engine.switches, s.engine.starts, accessOf(t))
 			}
-			if !strings.Contains(out, "  Prism on this computer: "+projectPrivate(t)+"/\n"+setHere(projectPrivate(t), setupTokenOf(t))) {
+			if !strings.Contains(out, "  Open on this computer: "+projectPrivate(t)+"/\n"+setHere(projectPrivate(t), setupTokenOf(t))) {
 				t.Errorf("the first run did not start CYFR on this computer:\n%s", out)
 			}
 		})
@@ -448,7 +448,7 @@ func TestTheFirstRunFollowsTheTemplatesPort(t *testing.T) {
 		t.Fatalf("cyfr up: %v\n%s", err, out)
 	}
 	localContextIs(t, "http://127.0.0.1:4123")
-	if !strings.HasSuffix(projectPrivate(t), ":4123") || !strings.Contains(out, "  Prism on this computer: "+projectPrivate(t)+"/\n"+setHere(projectPrivate(t), setupTokenOf(t))) {
+	if !strings.HasSuffix(projectPrivate(t), ":4123") || !strings.Contains(out, "  Open on this computer: "+projectPrivate(t)+"/\n"+setHere(projectPrivate(t), setupTokenOf(t))) {
 		t.Errorf("the first run does not print the home's address and setup link at its port:\n%s", out)
 	}
 }
@@ -531,7 +531,7 @@ func TestTheFirstRunEndsOnTheSetupLinkInABrowser(t *testing.T) {
 					if remote {
 						want += tunnelledTo(projectPrivate(t), setupTokenOf(t))
 					} else {
-						want += "\n  Prism on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t))
+						want += "\n  Open on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t))
 					}
 					if !asks || !strings.HasSuffix(started, want) || strings.Contains(started, "CYFR app") || strings.Contains(started, "cyfr://") {
 						t.Errorf("the first run printed:\n%s\nwant it to begin %q, to end as follows, and to say nothing of an app between:\n%s", out, asked, want)
@@ -596,7 +596,7 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 		t.Errorf("the interrupted first run exits %d (%v), want %d", got, first.err, exitInterrupted)
 	}
 	dir, _ := os.Getwd()
-	if first.err == nil || first.err.Error() != "Interrupted. CYFR is set up in "+dir+" and has not started: run 'cyfr up' to start it." {
+	if first.err == nil || first.err.Error() != "Interrupted. CYFR is set up in "+dir+" and has not started. Run 'cyfr up' to start it." {
 		t.Errorf("the interrupted first run ends with %v", first.err)
 	}
 	if s.engine.starts != 0 {
@@ -615,7 +615,7 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 	if again, _ := os.ReadFile(".env"); !bytes.Equal(again, env) {
 		t.Errorf("cyfr up after the interrupt changed .env:\n%s\nwas:\n%s", again, env)
 	}
-	started := "  Prism on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t))
+	started := "  Open on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t))
 	if !strings.Contains(out, started) || s.engine.starts != 1 {
 		t.Errorf("cyfr up after the interrupt printed (%d starts):\n%s\nwant:\n%s", s.engine.starts, out, started)
 	}
@@ -720,18 +720,18 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 			if out, err := runCommand(t, t.Context(), "internal", "folder-holds-cyfr"); err != nil || out != "no\n" {
 				t.Errorf("folder-holds-cyfr printed %q (%v), want no", out, err)
 			}
-			want := "CYFR's setup in " + dir + " is not finished: run 'cyfr up' to finish it"
+			want := "CYFR's setup in " + dir + " is not finished. Run 'cyfr up' to finish it"
 			for _, args := range [][]string{{"access", "status"}, {"backup"}, {"access", "link", "show"}} {
 				_, err := runCommand(t, t.Context(), args...)
 				if err == nil || err.Error() != want {
 					t.Errorf("cyfr %s answered %v, want %q", strings.Join(args, " "), err, want)
 				}
 			}
-			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping the CYFR server...\nNothing of CYFR runs. "+want+".\n" || !s.hasCall("ENGINE stop down") {
+			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping CYFR...\nNothing of CYFR runs. "+want+".\n" || !s.hasCall("ENGINE stop down") {
 				t.Errorf("cyfr down answered %v, its stop called %v:\n%s", err, s.hasCall("ENGINE stop down"), out)
 			}
 			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "cyfr", State: "running"}}}
-			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping the CYFR server...\nCYFR server stopped. "+want+".\n" {
+			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping CYFR...\nCYFR is stopped. "+want+".\n" {
 				t.Errorf("cyfr down with cyfr running answered %v:\n%s", err, out)
 			}
 			s.engine.status = access.Status{}

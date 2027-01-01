@@ -240,7 +240,7 @@ func (e *Engine) serveImage(ctx context.Context) (string, error) {
 	}
 	svc, ok := c.Services[serveService]
 	if !ok || svc.Image == "" {
-		return "", fmt.Errorf("the stack's configuration has no %s service image", serveService)
+		return "", fmt.Errorf("docker-compose.yml has no %s service image", serveService)
 	}
 	return svc.Image, nil
 }

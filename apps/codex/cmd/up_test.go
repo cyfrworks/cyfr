@@ -78,7 +78,7 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 	s.answer("up.exit", "1")
 	s.answer("logs.out", "starting\ncyfrd: an earlier start's refusal\nstarting\n"+refused+"\n")
 	err := runUp(context.Background(), &bytes.Buffer{}, false)
-	if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+refused) {
+	if err == nil || !strings.HasSuffix(err.Error(), "\nA part of CYFR refused to start, and its log says why:\n  "+refused) {
 		t.Fatalf("cyfr up answered %v, want the boot's refusal", err)
 	}
 	want := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", profiles + "up -d", profiles + "logs --no-color --no-log-prefix --tail 200"}
@@ -121,7 +121,7 @@ func TestUpStartsThroughTheEngine(t *testing.T) {
 	if log := s.log(); !slices.Equal(log, want) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
 	}
-	if !strings.Contains(out.String(), "  Prism on this computer: "+testPrivate+"/\n  Prism in a browser:     https://cyfr.example.com/\n") || strings.Contains(out.String(), "CYFR_HOST") {
+	if !strings.Contains(out.String(), "  Open on this computer: "+testPrivate+"/\n  Open in a browser:     https://cyfr.example.com/\n") || strings.Contains(out.String(), "CYFR_HOST") {
 		t.Errorf("cyfr up does not print the home's address:\n%s", out.String())
 	}
 	if holder := s.engine.held(); holder != "" {
@@ -191,7 +191,7 @@ func TestDownStopsAStackWhoseComposeFilesAreAmbiguous(t *testing.T) {
 			}
 			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 			var out bytes.Buffer
-			if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR server stopped.") {
+			if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR is stopped.") {
 				t.Fatalf("cyfr down beside %s answered %v:\n%s", extra, err, out.String())
 			}
 			if log := s.log(); !slices.Contains(log, "ENGINE stop down all=true") {
@@ -213,7 +213,7 @@ func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
 	}
 	out.Reset()
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
-	if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR server stopped.") {
+	if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR is stopped.") {
 		t.Fatalf("cyfr down in the source checkout cyfr up started answered %v:\n%s", err, out.String())
 	}
 	if log := s.log(); !slices.Contains(log, "ENGINE stop down all=true") {
@@ -229,7 +229,7 @@ func TestDownStopsEverythingUnderTheLock(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	var out bytes.Buffer
-	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping the CYFR server...\nCYFR server stopped.\n" {
+	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping CYFR...\nCYFR is stopped.\n" {
 		t.Fatalf("cyfr down answered %v:\n%s", err, out.String())
 	}
 	if log := s.log(); !slices.Equal(log, []string{"ENGINE lock down", "ENGINE resume", "ENGINE runs", "ENGINE stop down all=true"}) {
@@ -237,7 +237,7 @@ func TestDownStopsEverythingUnderTheLock(t *testing.T) {
 	}
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "exited"}}}
 	out.Reset()
-	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping the CYFR server...\nNothing of CYFR runs.\n" {
+	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping CYFR...\nNothing of CYFR runs.\n" {
 		t.Fatalf("cyfr down of a CYFR already stopped answered %v:\n%s", err, out.String())
 	}
 	payload := map[string]string{"observed": "caddy"}
@@ -699,7 +699,7 @@ func TestUpdateStopsNothingAfterAFailedStartWhileServeDoesNotClose(t *testing.T)
 		engine: closeServeFails{observedEngine{e, docker}, errors.New("no space left on device")},
 		head:   access.Head{Browser: access.BrowserTailnet, Host: "cyfr.tail1234.ts.net", NodeID: "nAAAAAAAAACNTRL", PublicURL: "https://cyfr.tail1234.ts.net", Port: 4000, Profiles: []string{access.BrowserTailnet}}}
 	err = u.stopAfterSwitch(errors.New("cyfr did not become healthy"))
-	want := "Release 0.9.0 did not start (cyfr did not become healthy), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped and the stack may still be running with Serve open; stop it with 'cyfr down'.\nThe snapshot of release 0.8.0 is backups/snapshot; restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore backups/snapshot"
+	want := "Release 0.9.0 did not start (cyfr did not become healthy), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped, and CYFR may still run and be reached through Tailscale; stop it with 'cyfr down'.\nThe snapshot of release 0.8.0 is backups/snapshot; restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore backups/snapshot"
 	if err == nil || err.Error() != want {
 		t.Errorf("the failure cleanup answered %v, want %q", err, want)
 	}
@@ -888,7 +888,7 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 // image a service builds is warned of instead, and the start goes on to
 // build it.
 func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
-	const answered = "The registry answered, so this is not the network: check the image docker-compose.yml names, then "
+	const answered = "The registry answered, so this is not the network. Check the image that docker-compose.yml names, then "
 	for _, c := range []struct {
 		name      string
 		buildable bool
@@ -897,7 +897,7 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 	}{
 		{"cyfr up", false, "manifest unknown", answered + "run cyfr up again"},
 		{"no such image", false, `failed to resolve reference "ghcr.io/x": ghcr.io/x: not found`, answered + "run cyfr up again"},
-		{"no network", false, "Get https://ghcr.io/v2/: dial tcp: lookup ghcr.io: no such host", "Check that this computer reaches the network, then run cyfr up again"},
+		{"no network", false, "Get https://ghcr.io/v2/: dial tcp: lookup ghcr.io: no such host", "Check that this computer is online, then run cyfr up again"},
 		{"an image a service builds", true, "manifest unknown", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

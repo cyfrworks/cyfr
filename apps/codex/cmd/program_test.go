@@ -452,7 +452,7 @@ func TestUpdateGoesOnWhereTheFolderHoldsACYFR(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "absent")
 	t.Setenv(folderVar, absent)
 	out, err = s.run(updateOptions{})
-	if err != nil || !strings.Contains(out, "No CYFR is set up in the folder "+absent+", so there is nothing more to update; run 'cyfr up' to set one up.\n") {
+	if err != nil || !strings.Contains(out, "No CYFR is set up in the folder "+absent+", so there is nothing more to update. Run 'cyfr up' to set one up.\n") {
 		t.Fatalf("cyfr update started beside a compose file, its folder elsewhere, answered %v:\n%s", err, out)
 	}
 	s.unchanged()

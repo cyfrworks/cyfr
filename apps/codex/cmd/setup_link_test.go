@@ -110,11 +110,11 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 		// opens is whether the setup link is said as it opens on this computer.
 		opens bool
 	}{
-		{name: "public", env: scenarioEnv, display: true, after: "\nOpen https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink},
+		{name: "public", env: scenarioEnv, display: true, after: "\nOpen https://cyfr.example.com/setup#" + madeToken + " to set up its first administrator.\n" + lostLink},
 		{name: "public over SSH", env: scenarioEnv, remote: true, after: besides("http://localhost:4000", "https://cyfr.example.com", madeToken, "")},
 		{name: "a proxy that serves nothing yet, over SSH", env: proxy, remote: true, after: besides("http://localhost:4123", "https://cyfr.example.com", madeToken, "")},
 		{name: "tailnet over SSH", env: tailnet, remote: true, after: besides("http://localhost:4000", "https://cyfr.tail1234.ts.net", madeToken, " on your phone or laptop, with Tailscale on,")},
-		{name: "tailnet", env: tailnet, after: "\nOpen https://cyfr.tail1234.ts.net/setup#" + madeToken + " on your phone or laptop, with Tailscale on, to set up its first person.\n" + lostLink},
+		{name: "tailnet", env: tailnet, after: "\nOpen https://cyfr.tail1234.ts.net/setup#" + madeToken + " on your phone or laptop, with Tailscale on, to set up its first administrator.\n" + lostLink},
 		{name: "local with a display", env: local, display: true, opens: true},
 		{name: "local with no display", env: local, opens: true},
 		{name: "local over SSH", env: local, remote: true, opens: true},
@@ -141,10 +141,10 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			}
 			where := ""
 			if !c.remote {
-				where += "  Prism on this computer: http://localhost:" + strconv.Itoa(head.Port) + "/\n"
+				where += "  Open on this computer: http://localhost:" + strconv.Itoa(head.Port) + "/\n"
 			}
 			if head.PublicURL != "" {
-				where += "  Prism in a browser:     " + head.PublicURL + "/\n"
+				where += "  Open in a browser:     " + head.PublicURL + "/\n"
 			}
 			want := "CYFR is running.\n"
 			if where != "" {
@@ -212,7 +212,7 @@ func TestSetupLinkIsSaidForTheAppToo(t *testing.T) {
 			s := setupLinkScenario(t, "running")
 			s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			l := serverLink(t)
-			want := strings.Replace(strings.TrimPrefix(appSetup(l, madeToken), "\n"), "set up its first person", "administer this CYFR", 1)
+			want := strings.Replace(strings.TrimPrefix(appSetup(l, madeToken), "\n"), "set up its first administrator", "administer this CYFR", 1)
 			if ready {
 				s.answer("rpc.out", linkText(l))
 			} else {
@@ -397,7 +397,7 @@ func TestAFailedFirstUpSaysHowTheLinkIsMadeAgain(t *testing.T) {
 	s.answer("up.exit", "1")
 	var out bytes.Buffer
 	err := runUp(t.Context(), &out, false)
-	if err == nil || !strings.HasSuffix(out.String(), "\nNo one is set up on this CYFR yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.\n") {
+	if err == nil || !strings.HasSuffix(out.String(), "\nThis CYFR has no administrator yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.\n") {
 		t.Fatalf("cyfr up answered %v and printed\n%s", err, out.String())
 	}
 	if strings.Contains(out.String()+err.Error(), madeToken) {
@@ -421,7 +421,7 @@ func TestTheFirstSetupLinkIsOneLineOfTheOutput(t *testing.T) {
 			links = append(links, line)
 		}
 	}
-	if want := "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person."; !slices.Equal(links, []string{want}) {
+	if want := "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first administrator."; !slices.Equal(links, []string{want}) {
 		t.Errorf("cyfr up prints the link as %q, want %q", links, want)
 	}
 	if strings.Contains(stderr, madeToken) {

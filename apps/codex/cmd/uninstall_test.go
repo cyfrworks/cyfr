@@ -480,7 +480,7 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 					t.Errorf("%s is gone, though the folder holds it or its target", path)
 				}
 			}
-			want := "CYFR is uninstalled. Left as they were:\n  every file in " + s.dir + ", CYFR's data among them, which this command removes:\n    " + folderRemoval(s.dir) + "\n"
+			want := "CYFR is uninstalled. These stay as they were:\n  every file in " + s.dir + ", CYFR's data among them, which this command removes:\n    " + folderRemoval(s.dir) + "\n"
 			if place == "with the program inside the folder" {
 				want += "  " + s.self + ", " + s.link + ", which resolve into that folder\n"
 			} else if place == "with the program a link in the folder to one outside it" {
@@ -492,7 +492,7 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 			if home == s.home {
 				want += "  whatever else is in " + s.home + "/.cyfr\n"
 			}
-			want += "  the stack's volumes, which this command removes:\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n"
+			want += "  CYFR's Docker volumes, which this command removes:\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n"
 			if !strings.HasSuffix(out, want) {
 				t.Errorf("cyfr uninstall ended\n%s\nwant it to end\n%s", out, want)
 			}
@@ -506,7 +506,7 @@ func TestUninstallRemovesNothingUnconfirmed(t *testing.T) {
 	s := newUninstallScenario(t)
 	before := listing(t, s.dir)
 	_, err := s.run(false)
-	if err == nil || err.Error() != "Nothing was removed: there is no terminal to confirm the uninstall on. Run it again with --yes to uninstall, or at a terminal" {
+	if err == nil || err.Error() != "Nothing was removed: there is no terminal to ask at. Run it again at a terminal, or with --yes to uninstall without asking" {
 		t.Fatalf("cyfr uninstall with no terminal answered %v", err)
 	}
 	s.nothingRemoved(before)
@@ -653,7 +653,7 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 	p.volumes = []string{"cyfr_homes", "cyfr_tailscale"}
 	var b strings.Builder
 	p.show(&b)
-	removed = "Stopping the CYFR server...\nRemoved the stack's containers.\nRemoved the link " + s.link + ".\nRemoved the stack's networks.\nRemoved the stack's images.\nRemoved this program.\nRemoved this program's record of the newest release.\n" +
+	removed = "Stopping CYFR...\nRemoved the stack's containers.\nRemoved the link " + s.link + ".\nRemoved the stack's networks.\nRemoved the stack's images.\nRemoved this program.\nRemoved this program's record of the newest release.\n" +
 		p.left(p.volumes)
 	return b.String(), removed
 }
@@ -697,7 +697,7 @@ func TestUninstallTakesOffAFirstRunNotFinished(t *testing.T) {
 			if err != nil {
 				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 			}
-			plan := "  the CYFR stack of " + s.dir + ": its containers and networks, and the images " + strings.Join(s.images(), ", ") + "\n"
+			plan := "  the CYFR of " + s.dir + ": its containers and networks, and the images " + strings.Join(s.images(), ", ") + "\n"
 			if !strings.HasPrefix(out, "cyfr uninstall removes:\n"+plan) || !strings.Contains(out, "CYFR is uninstalled.") {
 				t.Errorf("cyfr uninstall said\n%s\nwant the plan's first line\n%s", out, plan)
 			}
@@ -721,7 +721,7 @@ func TestUninstallEndingNamesTheVolumesThereAtTheEnd(t *testing.T) {
 		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 	}
 	plan, ending, _ := strings.Cut(out, "CYFR is uninstalled.")
-	if strings.Contains(plan, "volumes") || !strings.Contains(ending, "  the stack's volumes, which this command removes:\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n") {
+	if strings.Contains(plan, "volumes") || !strings.Contains(ending, "  CYFR's Docker volumes, which this command removes:\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n") {
 		t.Errorf("cyfr uninstall did not name, at its end alone, the volumes there then:\n%s", out)
 	}
 }
@@ -738,7 +738,7 @@ func TestUninstallThroughTheDockerGroupSaysTheVolumesNeedANewLogin(t *testing.T)
 	if err != nil {
 		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 	}
-	if want := "  the stack's volumes, which this command removes once you log in again (the docker group applies from your next login):\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n"; !strings.Contains(out, want) {
+	if want := "  CYFR's Docker volumes, which this command removes once you log in again (the docker group applies from your next login):\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n"; !strings.Contains(out, want) {
 		t.Errorf("cyfr uninstall through the docker group printed\n%s\nwant\n%s", out, want)
 	}
 }
@@ -823,7 +823,7 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 			}
 			if c.data {
 				data := s.appData()
-				const lost = "Without it, this computer is a new device to the account signed in to the app, and to each CYFR that let it in by that key, where somebody has to let it in again."
+				const lost = "Without it, this computer is a new device for the account that is signed in to the app, and each CYFR that let it in asks for your passkey again."
 				what := "the CYFR app's own data and its key, in " + data
 				if c.system == "linux" {
 					what = "the CYFR app's own data, in " + data
@@ -853,7 +853,7 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 				if got := parts[i].ending(); got != "  "+want[0]+want[1] {
 					t.Errorf("part %d ends as %q, want %q", i, got, want)
 				}
-				if removes, stays, _ := strings.Cut(plan.String(), "It leaves, as they are:\n"); strings.Contains(removes, want[0]) || !strings.Contains(stays, "  "+want[0]+"\n") {
+				if removes, stays, _ := strings.Cut(plan.String(), "It leaves these as they are:\n"); strings.Contains(removes, want[0]) || !strings.Contains(stays, "  "+want[0]+"\n") {
 					t.Errorf("the plan does not leave %q:\n%s", want[0], plan.String())
 				}
 				if !strings.Contains(left, "  "+want[0]+want[1]) {
@@ -917,7 +917,7 @@ func TestTheInstalledPartsAreNamedWhateverBecameOfTheUninstall(t *testing.T) {
 		openRealEngine(s.docker)
 		askInput = noInput{t}
 		out, err := runCommand(t, t.Context(), "uninstall")
-		if err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\nLeft as they were:\n") || !strings.Contains(out, app) || !strings.Contains(out, data) {
+		if err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\nThese stay as they were:\n") || !strings.Contains(out, app) || !strings.Contains(out, data) {
 			t.Errorf("cyfr uninstall answered %v\n%s", err, out)
 		}
 	})
@@ -1009,12 +1009,12 @@ func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 			switch c.dpkg {
 			case "owns":
 				lines = []string{
-					"  this program, " + runs + ", which the package cyfr-other installed: remove it with the system's package tool ('sudo apt remove cyfr-other')\n",
-					"  this program's link " + s.link + "\n",
-					"  this program, " + runs + ", which goes with the package cyfr-other:\n    sudo apt remove cyfr-other\n",
+					"  the cyfr command, " + runs + ", which the package cyfr-other installed: remove it with the system's package tool ('sudo apt remove cyfr-other')\n",
+					"  the cyfr command's link " + s.link + "\n",
+					"  the cyfr command, " + runs + ", which goes with the package cyfr-other:\n    sudo apt remove cyfr-other\n",
 				}
 			case "fails":
-				lines = []string{"  this program, " + runs + ", since this system's package records could not tell whether a package installed it (dpkg-query --search " + s.self + ": exit status 2)\n"}
+				lines = []string{"  the cyfr command, " + runs + ", since this system's package records could not tell whether a package installed it (dpkg-query --search " + s.self + ": exit status 2)\n"}
 			}
 			for _, line := range lines {
 				if !strings.Contains(out, line) {
@@ -1048,7 +1048,7 @@ func TestUninstallRemovesWhatHoldsNothingOfThePersonsAndNamesTheRest(t *testing.
 				t.Fatal(err)
 			}
 			cache := filepath.Join(own, "version-check.json")
-			said := "this program's folder for this account, " + own
+			said := "the cyfr command's own folder, " + own
 			target := filepath.Join(s.outside, "cyfr-files")
 			if kind == "a link" {
 				if err := os.Rename(own, target); err != nil {
@@ -1057,7 +1057,7 @@ func TestUninstallRemovesWhatHoldsNothingOfThePersonsAndNamesTheRest(t *testing.
 				if err := os.Symlink(target, own); err != nil {
 					t.Fatal(err)
 				}
-				said = "this program's link " + own + ", to " + target
+				said = "the cyfr command's link " + own + ", to " + target
 			}
 			plan, _ := s.plan()
 			if line := "  " + said + ", and this program's record of the newest release in it, " + cache + ", which is all it holds\n"; !strings.Contains(plan, line) || strings.Index(plan, line) > strings.Index(plan, "It leaves") {
@@ -1133,12 +1133,12 @@ func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
 				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 			}
 			for _, says := range []string{
-				"No CYFR is set up in the folder " + folder + ", so there is no stack to stop.\ncyfr uninstall removes:\n  this program, " + s.self + ", and its link " + s.link + "\n",
+				"No CYFR is set up in the folder " + folder + ", so there is no stack to stop.\ncyfr uninstall removes:\n  the cyfr command, " + s.self + ", and its link " + s.link + "\n",
 				"Removed the link " + s.link + ".\n", "Removed this program.\n",
 				"  a CYFR set up in another folder: CYFR_FOLDER=<that folder> cyfr uninstall takes it off\n",
 				"  the CYFR app, the package cyfr\n",
 				"  the CYFR app, the package cyfr, which this command removes:\n    sudo apt-get remove cyfr\n",
-				"Done. Left as they were:\n  Docker, and a CYFR set up in another folder than " + folder + "\n",
+				"Done. These stay as they were:\n  Docker, and a CYFR set up in another folder than " + folder + "\n",
 			} {
 				if !strings.Contains(out, says) {
 					t.Errorf("cyfr uninstall does not say %q:\n%s", says, out)

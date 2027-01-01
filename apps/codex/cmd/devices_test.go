@@ -343,7 +343,7 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 				closing, left = "Nothing else changed", scenarioEnv+deviceLines("", "")
 			}
 			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{}); err != nil || !strings.HasPrefix(out.String(), c.emptied) ||
-				!strings.HasSuffix(out.String(), "Update this CYFR? (yes/no) [no]: "+closing+". Run cyfr update again when you want this release.\n") {
+				!strings.HasSuffix(out.String(), "Update your CYFR? (yes/no) [no]: "+closing+". Run cyfr update again when you want this release.\n") {
 				t.Fatalf("a declined update answered %v:\n%s", err, out.String())
 			}
 			if got := said(out.String()); got != c.says {
@@ -400,10 +400,10 @@ func TestADeclinedUpdateStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) 
 		asks, closes string
 	}{
 		"a machine that lost the devices, at the switch": {false, shippedCompose, deviceLines("/dev/kvm", "/dev/net/tun"),
-			devicesGone("update") + "\n", "Update this CYFR? (yes/no) [no]: ",
+			devicesGone("update") + "\n", "Update your CYFR? (yes/no) [no]: ",
 			"Nothing else changed. Run cyfr update again when you want this release.\n"},
 		"a value cyfr does not write, on its release": {true, func(t *testing.T) []byte { return switched(shippedCompose(t)) }, deviceLines("/dev/null", ""),
-			kvmEnv + " in .env was not a device this machine has for CYFR, so cyfr emptied it.\n", devicesSignInAgain + "\nUpdate this CYFR? (yes/no) [no]: ",
+			kvmEnv + " in .env was not a device this machine has for CYFR, so cyfr emptied it.\n", devicesSignInAgain + "\nUpdate your CYFR? (yes/no) [no]: ",
 			"Nothing else changed. Run cyfr update again when you want each person's programs in a computer of their own.\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -534,9 +534,9 @@ func TestAnUpdateOnItsReleaseAsksBeforeItFirstGivesTheDevices(t *testing.T) {
 		out      string
 		given    bool
 	}{
-		"declined":     {true, "no\n", false, "", text + "Update this CYFR? (yes/no) [no]: Nothing changed. Run cyfr update again when you want each person's programs in a computer of their own.\n", false},
+		"declined":     {true, "no\n", false, "", text + "Update your CYFR? (yes/no) [no]: Nothing changed. Run cyfr update again when you want each person's programs in a computer of their own.\n", false},
 		"no terminal":  {false, "", false, "Nothing changed: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal", text, false},
-		"answered yes": {true, "yes\n", false, "", text + "Update this CYFR? (yes/no) [no]: Starting release 0.9.0...\n", true},
+		"answered yes": {true, "yes\n", false, "", text + "Update your CYFR? (yes/no) [no]: Starting release 0.9.0...\n", true},
 		"--yes":        {false, "", true, "", text + "Starting release 0.9.0...\n", true},
 	} {
 		t.Run(name, func(t *testing.T) {

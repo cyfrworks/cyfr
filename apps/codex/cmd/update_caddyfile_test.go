@@ -145,7 +145,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		s.caddyfiles = map[string]string{"0.9.0": ""}
 		askWith(t, false, strings.NewReader(""))
 		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "Release 0.9.0's scaffold carries no Caddyfile; the running stack was not touched") {
+		if err == nil || !strings.Contains(err.Error(), "Release 0.9.0's scaffold carries no Caddyfile; CYFR was not stopped") {
 			t.Fatalf("the update answered %v\n%s", err, out)
 		}
 		s.nothingStopped()

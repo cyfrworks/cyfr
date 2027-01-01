@@ -38,7 +38,7 @@ func taken(release, at string) string {
 func TestTheSnapshotsAreSaidNewestFirst(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	if got, want := snapshotsSaid(true), "There is no whole snapshot in backups/ in CYFR's folder."; got != want {
+	if got, want := snapshotsSaid(true), "There is no complete backup in backups/ in CYFR's folder."; got != want {
 		t.Errorf("with none it says %q, want %q", got, want)
 	}
 	layRecord(t, dir, "z-moved-here", taken("0.7.0", "2026-12-24T00:00:00Z"))
@@ -94,7 +94,7 @@ func TestABareRestoreListsTheSnapshots(t *testing.T) {
 	t.Setenv(folderVar, s.project)
 	layRecord(t, s.project, "20261227T225658Z", taken("0.9.0", "2026-12-27T22:56:58Z"))
 	err := runCommandLine(t, "restore")
-	if err == nil || !strings.HasPrefix(err.Error(), "Name the snapshot to put back: cyfr restore <snapshot>. Nothing was changed.\nThe snapshots in backups/, newest first:\n  20261227T225658Z  release 0.9.0, taken at ") {
+	if err == nil || !strings.HasPrefix(err.Error(), "Name the backup to restore: cyfr restore <backup>. Nothing was changed.\nThe backups in backups/, newest first:\n  20261227T225658Z  release 0.9.0, taken at ") {
 		t.Fatalf("cyfr restore answered %v", err)
 	}
 	s.nothingStopped()

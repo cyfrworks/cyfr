@@ -156,8 +156,8 @@ func TestABackupRefusesAHomeThatWouldNotReadAgain(t *testing.T) {
 		"data/home/home.json":      "CYFR's description is not at data/home/home.json",
 		"data/home":                "CYFR's database is not at data/home/home.db",
 		"data/teller/keyring.json": "CYFR's keyring is not at data/teller/keyring.json",
-		"data/teller/floor":        "CYFR's keyring's floor is not at data/teller/floor",
-		"data/teller":              "CYFR's keyring's floor is not at data/teller/floor",
+		"data/teller/floor":        "CYFR's record of the keys' version is not at data/teller/floor",
+		"data/teller":              "CYFR's record of the keys' version is not at data/teller/floor",
 	} {
 		t.Run(lost, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -196,7 +196,7 @@ func TestNoSnapshotIsLeftThatARestoreWouldRefuse(t *testing.T) {
 				s.lose(c.at)
 				s.edit(c.at, c.content)
 				out, err := takes(s)
-				if err == nil || !strings.HasPrefix(err.Error(), "The snapshot failed: a restore would refuse what was copied, since "+c.says) {
+				if err == nil || !strings.HasPrefix(err.Error(), "The backup failed: a restore would refuse what was copied, since "+c.says) {
 					t.Fatalf("cyfr %s answered %v, want it to say %q\n%s", command, err, c.says, out)
 				}
 				if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {

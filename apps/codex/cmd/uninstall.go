@@ -23,14 +23,14 @@ import (
 )
 
 func init() {
-	uninstallCmd.Flags().Bool("yes", false, "Uninstall without asking to confirm it")
+	uninstallCmd.Flags().Bool("yes", false, "Uninstall without asking")
 	rootCmd.AddCommand(uninstallCmd)
 }
 
 var uninstallCmd = &cobra.Command{
 	Use:         "uninstall",
 	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderOff},
-	Short:       "Take CYFR's stack and this program off this machine: it stops CYFR as cyfr down does and removes nothing else from your folder",
+	Short:       "Remove CYFR and the cyfr command from this computer. CYFR's folder stays, with your data",
 	GroupID:     "server",
 	Long: `Take CYFR off this machine, with this program. It stops CYFR as cyfr down does and removes nothing else from your folder.
 
@@ -220,9 +220,9 @@ func (p *uninstallPlan) ownWords() string { return "whatever else is in " + p.ow
 // a link as a link, with where it links, which stays.
 func (p *uninstallPlan) ownGoneWords() string {
 	if p.ownLink != "" {
-		return "this program's link " + p.ownGone + ", to " + p.ownLink
+		return "the cyfr command's link " + p.ownGone + ", to " + p.ownLink
 	}
-	return "this program's folder for this account, " + p.ownGone
+	return "the cyfr command's own folder, " + p.ownGone
 }
 
 // removal is the command, in this system's own shell, that removes path
@@ -286,7 +286,7 @@ func resolvesInto(realDir, path string) bool {
 // show says what the uninstall removes and what it leaves.
 func (p *uninstallPlan) show(out io.Writer) {
 	if p.alone {
-		fmt.Fprintf(out, "No CYFR is set up in the folder %s, so there is no stack to stop.\n", p.dir)
+		fmt.Fprintf(out, "No CYFR is set up in the folder %s, so there is nothing to stop.\n", p.dir)
 	}
 	if p.removes() {
 		fmt.Fprintln(out, "cyfr uninstall removes:")
@@ -294,43 +294,43 @@ func (p *uninstallPlan) show(out io.Writer) {
 		fmt.Fprintln(out, "cyfr uninstall finds nothing here to remove.")
 	}
 	if !p.alone {
-		stack := "  the CYFR stack of " + p.dir + ": its containers and networks"
+		stack := "  the CYFR of " + p.dir + ": its containers and networks"
 		if len(p.images) > 0 {
 			stack += ", and the images " + strings.Join(p.images, ", ")
 		}
 		fmt.Fprintln(out, stack)
 	}
 	if p.self != "" {
-		program := "  this program, " + p.self
+		program := "  the cyfr command, " + p.self
 		if p.link {
 			program += ", and its link " + usrLocalLink
 		}
 		fmt.Fprintln(out, program)
 	} else if p.packaged != "" && p.link {
-		fmt.Fprintln(out, "  this program's link "+usrLocalLink)
+		fmt.Fprintln(out, "  the cyfr command's link "+usrLocalLink)
 	}
 	switch {
 	case p.ownGone != "" && p.cache != "":
-		fmt.Fprintf(out, "  %s, and this program's record of the newest release in it, %s, which is all it holds\n", p.ownGoneWords(), p.cache)
+		fmt.Fprintf(out, "  %s, with the cyfr command's note of the newest release, %s, which is all it holds\n", p.ownGoneWords(), p.cache)
 	case p.ownGone != "":
 		fmt.Fprintf(out, "  %s, which holds nothing\n", p.ownGoneWords())
 	case p.cache != "":
-		fmt.Fprintln(out, "  this program's record of the newest release, "+p.cache)
+		fmt.Fprintln(out, "  the cyfr command's note of the newest release, "+p.cache)
 	}
 	if !p.removes() {
 		return
 	}
-	fmt.Fprintln(out, "It leaves, as they are:")
+	fmt.Fprintln(out, "It leaves these as they are:")
 	if p.alone {
-		fmt.Fprintf(out, "  a CYFR set up in another folder: %s=<that folder> cyfr uninstall takes it off\n", folderVar)
+		fmt.Fprintf(out, "  a CYFR in another folder: %s=<that folder> cyfr uninstall removes it\n", folderVar)
 	} else {
-		fmt.Fprintf(out, "  every file in %s, CYFR's data among them, as cyfr down leaves it\n", p.dir)
+		fmt.Fprintf(out, "  every file in %s, with CYFR's data\n", p.dir)
 	}
 	if len(p.inFolder) > 0 {
-		fmt.Fprintf(out, "  %s, which resolve into that folder\n", strings.Join(p.inFolder, ", "))
+		fmt.Fprintf(out, "  %s, which lead into that folder\n", strings.Join(p.inFolder, ", "))
 	}
 	if len(p.volumes) > 0 {
-		fmt.Fprintln(out, "  the stack's volumes")
+		fmt.Fprintln(out, "  CYFR's Docker volumes")
 	}
 	if p.own != "" {
 		fmt.Fprintln(out, "  "+p.ownWords())
@@ -339,14 +339,14 @@ func (p *uninstallPlan) show(out io.Writer) {
 		fmt.Fprintln(out, "  "+part.what)
 	}
 	if p.appArmor != "" {
-		fmt.Fprintf(out, "  this machine's AppArmor profile %s, which every CYFR on it may share\n", p.appArmor)
+		fmt.Fprintf(out, "  the AppArmor profile %s, which another CYFR on this machine may use\n", p.appArmor)
 	}
 	if p.owner != "" {
-		fmt.Fprintf(out, "  this program, %s, which the package %s installed: remove it with the system's package tool ('sudo apt remove %s')\n", p.packaged, p.owner, p.owner)
+		fmt.Fprintf(out, "  the cyfr command, %s, which the package %s installed. Remove it with 'sudo apt remove %s'\n", p.packaged, p.owner, p.owner)
 	} else if p.packaged != "" {
-		fmt.Fprintf(out, "  this program, %s, since this system's package records could not tell whether a package installed it (%s)\n", p.packaged, p.doubt)
+		fmt.Fprintf(out, "  the cyfr command, %s, because cyfr could not tell whether a package installed it (%s)\n", p.packaged, p.doubt)
 	}
-	fmt.Fprintln(out, "  Docker, and every package other software uses")
+	fmt.Fprintln(out, "  Docker and everything else")
 }
 
 // removes is whether the uninstall has anything to remove.
@@ -392,7 +392,7 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 		return fmt.Errorf("cyfr uninstall could not read CYFR's folder (%v); nothing was removed", err)
 	}
 	if p.volumes, err = stackVolumes(ctx); err != nil {
-		return fmt.Errorf("cyfr uninstall could not list the stack's volumes (%v); nothing was removed", err)
+		return fmt.Errorf("cyfr uninstall could not list CYFR's Docker volumes (%v); nothing was removed", err)
 	}
 	return p.carryOut(ctx, out, yes)
 }
@@ -409,7 +409,7 @@ func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) e
 	p.show(out)
 	if !yes {
 		if !askTerminal() {
-			return errors.New("Nothing was removed: there is no terminal to confirm the uninstall on. Run it again with --yes to uninstall, or at a terminal")
+			return errors.New("Nothing was removed: there is no terminal to ask at. Run it again at a terminal, or with --yes to uninstall without asking")
 		}
 		a, err := ask(ctx, bufio.NewReader(askInput), out, "Uninstall CYFR? (yes/no)", "no")
 		if a = strings.ToLower(a); err != nil || (a != "yes" && a != "y") {
@@ -428,7 +428,7 @@ func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) e
 	}
 	if err := r.run(ctx); err != nil {
 		if len(p.parts) > 0 {
-			fmt.Fprint(out, "Of CYFR's, cyfr uninstall leaves these on this computer:\n"+p.partsLeft())
+			fmt.Fprint(out, "cyfr uninstall leaves these parts of CYFR on this computer:\n"+p.partsLeft())
 		}
 		return err
 	}
@@ -437,7 +437,7 @@ func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) e
 	}
 	fmt.Fprint(out, p.left(r.volumes))
 	if r.selfHeld {
-		fmt.Fprintf(out, "Windows keeps a program while it runs, so this one, %s, is still there. Once this command has ended, this one removes it:\n    %s\n", p.self, removal(p.self, false))
+		fmt.Fprintf(out, "Windows cannot delete a program while it runs, so %s is still there. After this command has ended, delete it with:\n    %s\n", p.self, removal(p.self, false))
 	}
 	return nil
 }
@@ -481,14 +481,14 @@ func (p *uninstallPlan) left(volumes []string) string {
 		if p.removes() {
 			b.WriteString("Done. ")
 		}
-		b.WriteString("Left as they were:\n")
-		fmt.Fprintf(&b, "  Docker, and a CYFR set up in another folder than %s\n", p.dir)
+		b.WriteString("These stay as they were:\n")
+		fmt.Fprintf(&b, "  Docker, and any CYFR in another folder than %s\n", p.dir)
 	} else {
-		b.WriteString("CYFR is uninstalled. Left as they were:\n")
-		fmt.Fprintf(&b, "  every file in %s, CYFR's data among them, which this command removes:\n    %s\n", p.dir, folderRemoval(p.dir))
+		b.WriteString("CYFR is uninstalled. These stay as they were:\n")
+		fmt.Fprintf(&b, "  every file in %s, with CYFR's data. This command deletes it:\n    %s\n", p.dir, folderRemoval(p.dir))
 	}
 	if len(p.inFolder) > 0 {
-		fmt.Fprintf(&b, "  %s, which resolve into that folder\n", strings.Join(p.inFolder, ", "))
+		fmt.Fprintf(&b, "  %s, which lead into that folder\n", strings.Join(p.inFolder, ", "))
 	}
 	if p.own != "" {
 		fmt.Fprintln(&b, "  "+p.ownWords())
@@ -496,19 +496,19 @@ func (p *uninstallPlan) left(volumes []string) string {
 	b.WriteString(p.partsLeft())
 	switch {
 	case p.owner != "":
-		fmt.Fprintf(&b, "  this program, %s, which goes with the package %s:\n    sudo apt remove %s\n", p.packaged, p.owner, p.owner)
+		fmt.Fprintf(&b, "  the cyfr command, %s. Remove it with its package, %s:\n    sudo apt remove %s\n", p.packaged, p.owner, p.owner)
 	case p.packaged != "":
-		fmt.Fprintf(&b, "  this program, %s, since this system's package records could not tell whether a package installed it (%s)\n", p.packaged, p.doubt)
+		fmt.Fprintf(&b, "  the cyfr command, %s, because cyfr could not tell whether a package installed it (%s)\n", p.packaged, p.doubt)
 	}
 	if len(volumes) > 0 {
 		removes := "which this command removes"
 		if groupRunning {
 			removes += " once you log in again (" + groupLogin + ")"
 		}
-		fmt.Fprintf(&b, "  the stack's volumes, %s:\n    docker volume rm %s\n", removes, shellQuote(volumes))
+		fmt.Fprintf(&b, "  CYFR's Docker volumes, %s:\n    docker volume rm %s\n", removes, shellQuote(volumes))
 	}
 	if p.appArmor != "" {
-		fmt.Fprintf(&b, "  this machine's AppArmor profile %s, which every CYFR on it may share and this command removes:\n    %s\n", p.appArmor, appArmorRemoval(p.appArmor))
+		fmt.Fprintf(&b, "  the AppArmor profile %s, which another CYFR on this machine may use and this command removes:\n    %s\n", p.appArmor, appArmorRemoval(p.appArmor))
 	}
 	return b.String()
 }

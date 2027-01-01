@@ -638,7 +638,7 @@ func TestAnArchiveNoRestoreWritesIsRefusedWithoutANameInIt(t *testing.T) {
 			r.archive(c.entries...)
 			out, err := r.restore(true)
 			logged := filepath.Join(filepath.Dir(r.dir), "restore-"+filepath.Base(r.dir)+".log")
-			if err == nil || !strings.Contains(err.Error(), "its archive of the folders programs keep "+c.says) || !strings.Contains(err.Error(), "nothing was changed") || !strings.Contains(err.Error(), logged) {
+			if err == nil || !strings.Contains(err.Error(), "its archive of the programs' folders "+c.says) || !strings.Contains(err.Error(), "nothing was changed") || !strings.Contains(err.Error(), logged) {
 				t.Fatalf("cyfr restore answered %v\n%s", err, out)
 			}
 			if strings.Contains(out+err.Error(), secret) {

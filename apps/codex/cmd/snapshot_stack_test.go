@@ -94,7 +94,7 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 			}
 			s.answer("tar.out", archive(t, c.entries...))
 			out, err := s.backup()
-			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), "The snapshot failed") {
+			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), "The backup failed") {
 				t.Fatalf("cyfr backup answered %v, want the snapshot failed, saying %q:\n%s", err, c.says, out)
 			}
 			if entries, _ := os.ReadDir(outside); len(entries) != 0 {
@@ -132,7 +132,7 @@ func TestAFailedStackReadNamesWhatToRun(t *testing.T) {
 	s.answer("tar.exit", "125")
 	s.answer("tar.err", "docker: Error response from daemon: No such image: "+snapshotImage+".\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "a stack that never ran may lack the image: run 'cyfr up' or `"+composeSaid("pull "+readerService)+"` first") || !strings.Contains(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "a stack that never ran may lack the image: run 'cyfr up' or `"+composeSaid("pull "+readerService)+"` first") || !strings.Contains(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 	}
 	s.removedTheStorageRead(t)
@@ -176,7 +176,7 @@ func TestAStalledStackReadIsEnded(t *testing.T) {
 		return func() {}
 	}
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "the stack's read of its storage made no progress for 300ms, so it was ended") || !strings.Contains(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "the stack's read of its data made no progress for 300ms, so it was ended") || !strings.Contains(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 	}
 	s.removedTheStorageRead(t)

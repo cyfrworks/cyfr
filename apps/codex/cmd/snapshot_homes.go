@@ -99,7 +99,7 @@ func keptIn(config composeConfig) (kept *keptHomes, problem string) {
 		declared := mounts[i]
 		resolved := config.resolve([]composeMount{declared})
 		if (declared.Type != "volume" && declared.Type != "bind") || len(resolved) != 1 || resolved[0].Type == "tmpfs" {
-			return nil, fmt.Sprintf("the Locus service %s keeps the folders programs keep on a %s mount at %s, which no snapshot can hold", name, cmp.Or(declared.Type, "nameless"), keptRoot)
+			return nil, fmt.Sprintf("the service %s has the programs' folders on a %s mount at %s, which no backup can hold", name, cmp.Or(declared.Type, "nameless"), keptRoot)
 		}
 		kept = &keptHomes{mount: resolved[0]}
 		if declared.Type == "volume" {
@@ -118,7 +118,7 @@ func keptIn(config composeConfig) (kept *keptHomes, problem string) {
 // no restore can write back (longNames), and says how many sockets it left
 // out, which no archive holds.
 func (u *updater) readHomes(dir string) (int64, string, error) {
-	fmt.Fprintln(u.out, "Reading the folders programs keep...")
+	fmt.Fprintln(u.out, "Copying the programs' folders...")
 	target := dir + string(os.PathSeparator) + "homes"
 	free := context.WithoutCancel(u.ctx)
 	if !u.keptPresent {
@@ -143,7 +143,7 @@ func (u *updater) readHomes(dir string) (int64, string, error) {
 		return 0, "", err
 	}
 	if n := bytes.Count(lines.Bytes(), []byte(": socket ignored\n")); n > 0 {
-		fmt.Fprintf(u.out, "Left out %d socket%s of the folders programs keep, which no snapshot holds.\n", n, map[bool]string{true: "", false: "s"}[n == 1])
+		fmt.Fprintf(u.out, "Left out %d socket%s in the programs' folders, which no backup can hold.\n", n, map[bool]string{true: "", false: "s"}[n == 1])
 	}
 	return size, hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -172,7 +172,7 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // it is of, which the command's tool log alone keeps (keepNamed).
 type homesFault struct{ rule, named string }
 
-func (f homesFault) Error() string { return "its archive of the folders programs keep " + f.rule }
+func (f homesFault) Error() string { return "its archive of the programs' folders " + f.rule }
 
 // keepNamed answers err with the name a homesFault in it is of kept in the
 // command's tool log.
@@ -181,7 +181,7 @@ func (u *updater) keepNamed(err error) error {
 	if !errors.As(err, &fault) || fault.named == "" {
 		return err
 	}
-	return u.keepToolLines(err, "archive of the folders programs keep "+fault.rule, []byte(strconv.Quote(fault.named)))
+	return u.keepToolLines(err, "archive of the programs' folders "+fault.rule, []byte(strconv.Quote(fault.named)))
 }
 
 // checkHomes reads the archive of the folders programs keep whole and refuses
@@ -218,7 +218,7 @@ func checkHomes(f io.Reader, size int64, digest string) error {
 	for {
 		n, err := archive.Read(rest)
 		if len(bytes.Trim(rest[:n], "\x00")) > 0 {
-			return homesFault{rule: "goes on after its end"}
+			return homesFault{rule: "continues after its end"}
 		}
 		if errors.Is(err, io.EOF) {
 			break
@@ -319,7 +319,7 @@ func (u *updater) keptThere(ctx context.Context) (bool, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			return false, nil
 		}
-		return false, fmt.Errorf("cyfr %s cannot tell whether the folder %s, which holds the folders programs keep, is there (%v)", u.command, k.mount.Source, err)
+		return false, fmt.Errorf("cyfr %s cannot tell whether %s, which holds the programs' folders, is there (%v)", u.command, k.mount.Source, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, composeRunTimeout)
 	defer cancel()
@@ -331,7 +331,7 @@ func (u *updater) keptThere(ctx context.Context) (bool, error) {
 	case bytes.Contains(bytes.ToLower(lines.Bytes()), []byte("no such volume")):
 		return false, nil
 	}
-	return false, u.keepToolLines(fmt.Errorf("docker could not say whether the volume %s, which holds the folders programs keep, is there (%v)", k.mount.Source, err), "look for the volume "+k.mount.Source, lines.Bytes())
+	return false, u.keepToolLines(fmt.Errorf("docker could not say whether the volume %s, which holds the programs' folders, is there (%v)", k.mount.Source, err), "look for the volume "+k.mount.Source, lines.Bytes())
 }
 
 // keptReady reads, before a snapshot's first part, whether the folders
@@ -406,7 +406,7 @@ func (u *updater) longNames(ctx context.Context) error {
 	for _, folder := range folders {
 		whose = append(whose, u.keptOwner(ctx, folder))
 	}
-	return fmt.Errorf("the folders programs keep hold a path too long for a restore to put back, in %s; remove it, or reset that program's folder (Reset folder on its program), then run 'cyfr %s' again", strings.Join(whose, " and in "), u.command)
+	return fmt.Errorf("the programs' folders hold a path that is too long to be restored, in %s. Remove it, or choose Reset folder on that program, then run 'cyfr %s' again", strings.Join(whose, " and in "), u.command)
 }
 
 // keptFolder is the person's folder that rel, a name under keptRoot, is in
@@ -424,7 +424,7 @@ func keptFolder(rel string) string {
 // the grammar is said, and the grammar bounds the length and the bytes,
 // not the words.
 func (u *updater) keptOwner(ctx context.Context, folder string) string {
-	unknown := "a folder the keeper has no record of"
+	unknown := "a folder that CYFR has no record of"
 	if folder == "" {
 		return unknown
 	}
@@ -437,7 +437,7 @@ func (u *updater) keptOwner(ctx context.Context, folder string) string {
 			return err
 		}
 		if h.Size > keptRecordMax {
-			return errors.New("the record is larger than the keeper writes one")
+			return errors.New("the record is too large")
 		}
 		_, err = io.Copy(&record, io.LimitReader(tr, keptRecordMax))
 		return err
@@ -451,7 +451,7 @@ func (u *updater) keptOwner(ctx context.Context, folder string) string {
 	if sum := sha256.Sum256([]byte(disk.Athanor)); hex.EncodeToString(sum[:]) != name {
 		return unknown
 	}
-	return "the kept folder of athanor " + strconv.Quote(disk.Athanor)
+	return "the programs' folder of athanor " + strconv.Quote(disk.Athanor)
 }
 
 // athanorID is an athanor's id as every Locus wire gives it and the keeper
@@ -480,7 +480,7 @@ func (r *restorer) makeKeptSource() error {
 	made, err := makeAbsent(k.mount.Source)
 	r.made = append(r.made, made...)
 	if err != nil {
-		return fmt.Errorf("cyfr restore could not make %s, the folder the folders programs keep are mounted from, which is not there (%v)", k.mount.Source, err)
+		return fmt.Errorf("cyfr restore could not make the folder %s, which holds the programs' folders (%v)", k.mount.Source, err)
 	}
 	return nil
 }
@@ -504,7 +504,7 @@ func (r *restorer) writeHomes() error {
 			"--label", "com.docker.compose.volume="+k.volume, k.mount.Source)
 		cancel()
 		if err != nil {
-			return fmt.Errorf("docker could not make the volume %s, which holds the folders programs keep (%v)", k.mount.Source, err)
+			return fmt.Errorf("docker could not make the volume %s, which holds the programs' folders (%v)", k.mount.Source, err)
 		}
 	}
 	free := context.WithoutCancel(r.ctx)
@@ -538,7 +538,7 @@ func (u *updater) checkRoom() error {
 		bytes, err := u.duThroughStack(kept, path)
 		if err != nil {
 			measured = false
-			fmt.Fprintf(u.out, "cyfr %s could not measure the room the snapshot needs (%v), so it goes on without that check.\n", u.command, err)
+			fmt.Fprintf(u.out, "cyfr %s could not measure how much room the backup needs (%v), so it continues without that check.\n", u.command, err)
 			return
 		}
 		needs = append(needs, need{what, bytes})
@@ -546,9 +546,9 @@ func (u *updater) checkRoom() error {
 	// A mount that is not there yet holds nothing, and a run on it would
 	// make it (checkKept read which).
 	if c.kept != nil && u.keptPresent {
-		measure("the folders programs keep", true, keptRoot)
+		measure("the programs' folders", true, keptRoot)
 	}
-	measure("the storage root", false, c.dataPath)
+	measure("CYFR's data", false, c.dataPath)
 	if !measured {
 		return nil
 	}
@@ -572,7 +572,7 @@ func (u *updater) checkRoom() error {
 	for _, n := range needs {
 		parts = append(parts, n.what+" "+sizeWords(n.bytes))
 	}
-	return fmt.Errorf("The snapshot needs about %s in backups/ (%s), and the disk that holds backups/ has %s free; %s. Free at least %s there and run 'cyfr %s' again",
+	return fmt.Errorf("The backup needs about %s in backups/ (%s), and that disk has %s free; %s. Free at least %s there and run 'cyfr %s' again",
 		sizeWords(total), strings.Join(parts, ", "), sizeWords(free), u.unchanged(nothingWasStopped), sizeWords(total-free), u.command)
 }
 
@@ -599,7 +599,7 @@ func (u *updater) duThroughStack(kept bool, path string) (uint64, error) {
 	if err == nil {
 		err = errors.New("du printed no total")
 	}
-	return 0, u.keepToolLines(err, "measure of the room the snapshot needs", lines.Bytes())
+	return 0, u.keepToolLines(err, "measure of the room the backup needs", lines.Bytes())
 }
 
 // sizeWords is n bytes for reading: GiB with one decimal from 1 GiB on,

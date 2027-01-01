@@ -107,7 +107,7 @@ var settings = slices.Concat(headKeys(), []string{
 // (settings), except a setting the update removes. A keyring is always refused.
 func checkSettings(values map[string]string, retired []string) error {
 	if _, set := values[KeyringVar]; set {
-		return fmt.Errorf("%s is set in .env, and a keyring is never kept there: CYFR's is in data/teller, which its teller alone reads. Nothing started. Take the line out of .env; a CYFR of a release that kept its keyring there is not carried over to this one", KeyringVar)
+		return fmt.Errorf("%s is set in .env, and a keyring is never kept there: CYFR's is in data/teller, which its teller alone reads. Nothing started. Take the line from .env; a CYFR of a release that kept its keyring there is not carried over to this one", KeyringVar)
 	}
 	for _, name := range []string{HTTPPortVar, HTTPSPortVar} {
 		if value := strings.TrimSpace(values[name]); value != "" && portOf(value) == "" {
@@ -388,7 +388,7 @@ func addressesOf(c config) (addresses, error) {
 	}
 	cyfrd, ok := c.Services[CyfrService]
 	if !ok {
-		return addresses{}, fmt.Errorf("access: the stack's configuration has no %s service", CyfrService)
+		return addresses{}, fmt.Errorf("access: docker-compose.yml has no %s service", CyfrService)
 	}
 	at := addresses{own: cyfrd.Networks["default"].IPv4Address}
 	if at.own == "" {
@@ -630,7 +630,7 @@ func (e *Engine) place(ctx context.Context, h Head, c config) (fresh bool, err e
 	}
 	image := c.Services[locusService].Image
 	if image == "" {
-		return false, fmt.Errorf("access: the stack's configuration has no %s service with an image, through which cyfr writes CYFR's folders", locusService)
+		return false, fmt.Errorf("access: docker-compose.yml has no %s service with an image, through which cyfr writes CYFR's folders", locusService)
 	}
 	data := filepath.Join(e.dir, "data")
 	if err := os.MkdirAll(data, 0o755); err != nil {
@@ -717,7 +717,7 @@ func (e *Engine) MakeSetupLink(ctx context.Context) (Result, error) {
 	}
 	image := c.Services[CyfrService].Image
 	if image == "" {
-		return Result{}, fmt.Errorf("access: the stack's configuration has no %s service with an image", CyfrService)
+		return Result{}, fmt.Errorf("access: docker-compose.yml has no %s service with an image", CyfrService)
 	}
 	return e.docker.Run(ctx, Call{Deadline: StartDeadline, Args: append(ContainerRun(
 		"--rm", "--network", "none", "--log-driver", "none", "--user", "10001:10001", "--cap-drop", "ALL",

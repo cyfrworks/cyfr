@@ -115,7 +115,7 @@ func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 	s.answer("up.release", "")
 	select {
 	case err := <-result:
-		want := "cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `cyfr setup-link` to make its setup link"
+		want := "cyfr up was interrupted after CYFR had begun to start. CYFR runs, and it has no administrator yet. Run `cyfr setup-link` to make its setup link"
 		if err == nil || err.Error() != want {
 			t.Fatalf("cyfr up answered %v, want %q", err, want)
 		}

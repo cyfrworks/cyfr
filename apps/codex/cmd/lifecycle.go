@@ -51,12 +51,12 @@ import (
 // scaffold, so none of this is a source checkout's.
 func scaffoldDownloadFailure(rel string, err error, again string) error {
 	if errors.Is(err, release.ErrUnverified) {
-		return fmt.Errorf("the scaffold of release %s failed verification, so nothing was extracted: %w", rel, err)
+		return fmt.Errorf("the files of release %s could not be verified, so none was written: %w", rel, err)
 	}
 	if errors.Is(err, scaffold.ErrLinkNotFollowed) {
-		return fmt.Errorf("%w; no scaffold file was written", err)
+		return fmt.Errorf("%w; none of the release's files was written", err)
 	}
-	return fmt.Errorf("CYFR's files for release %s could not be downloaded (%v), so nothing was started. This is most often the network: check that this computer reaches github.com, then run `%s` again", rel, err, again)
+	return fmt.Errorf("CYFR's files for release %s could not be downloaded (%v), so nothing was started. This is usually the network: check that this computer can reach github.com, then run `%s` again", rel, err, again)
 }
 
 // generateInstanceID returns a new CYFR_INSTANCE_ID, the CYFR's id as cyfrd
@@ -139,14 +139,14 @@ func (k *envKeys) mint(key string, generate func() (string, error)) error {
 // .env has none, and refuses a malformed one, and a service id that is none.
 func (k *envKeys) runtime(values map[string]string) error {
 	if id := values[serviceIDVar]; id != "" && !serviceIDPattern.MatchString(id) {
-		return refuseEnv("%s in .env is %q, which is not `wrk_` followed by 1 to 64 letters, digits, `_` or `-`, so Locus's runtime role would not start by it: fix the id and run cyfr up again.", serviceIDVar, id)
+		return refuseEnv("%s in .env is %q, which is not `wrk_` followed by 1 to 64 letters, digits, `_` or `-`, so the part of CYFR that runs things would not start. Correct it and run cyfr up again.", serviceIDVar, id)
 	}
 	root := values[workerRootVar]
 	if root == "" {
 		return k.mint(workerRootVar, generateHexKey)
 	}
 	if !hexKey.MatchString(root) {
-		return refuseEnv("%s in .env is not 64 hexadecimal digits, so CYFR and its Locus could not know each other by it: replace it with `openssl rand -hex 32`, or remove it, and run cyfr up again.", workerRootVar)
+		return refuseEnv("%s in .env is not 64 hexadecimal digits, so CYFR's parts could not recognize each other by it. Replace it with the output of `openssl rand -hex 32`, or delete the line, and run cyfr up again.", workerRootVar)
 	}
 	return nil
 }
@@ -308,7 +308,7 @@ func forceDeployFiles() (err error) {
 		return nil
 	}
 	failed := func(err error) error {
-		return fmt.Errorf("cyfr up --force could not lay CYFR's files down again (%w), so nothing was started. Fix the cause and run 'cyfr up --force' again", err)
+		return fmt.Errorf("cyfr up --force could not put the release's files in place (%w), so nothing was started. Fix the cause and run 'cyfr up --force' again", err)
 	}
 	rel, err := fetchScaffold(version.Version)
 	if err != nil {
@@ -321,7 +321,7 @@ func forceDeployFiles() (err error) {
 	for _, name := range deployFiles {
 		data, ships := rel.File(name)
 		if !ships {
-			return failed(fmt.Errorf("release %s ships no %s", version.Version, name))
+			return failed(fmt.Errorf("release %s has no %s", version.Version, name))
 		}
 		now, err := folderFile{name: name, linked: slices.Contains(scaffold.Switched, name)}.read()
 		if err != nil {
@@ -388,13 +388,13 @@ func refuseUndeclaredRestore() error {
 	case snapshot == "":
 		return errUnreadBar
 	}
-	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in %s), so the stack must not start: the restored database would keep every credential the backup carried. Run `%s` again, which puts every part back from the start and declares it", snapshot, restoreBarrier, in, restoreCommand(snapshot)))
+	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s was cut short (%s is set in %s), so CYFR does not start: it would use every credential from that backup as if nothing had happened. Run `%s` again, which starts the restore over", snapshot, restoreBarrier, in, restoreCommand(snapshot)))
 }
 
 func init() {
-	upCmd.Flags().Bool("no-pull", false, "Do not pull the stack's images: on a first run, every one; on a later start, the ones this machine lacks")
+	upCmd.Flags().Bool("no-pull", false, "Do not pull CYFR's images")
 	upCmd.Flags().Bool("enterprise", false, enterpriseUse)
-	upCmd.Flags().Bool("force", false, "Where CYFR is set up, lay docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release before the start (never .env or .env.example)")
+	upCmd.Flags().Bool("force", false, "Replace docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json with the release's before starting. .env and .env.example stay")
 	rootCmd.AddCommand(upCmd)
 	rootCmd.AddCommand(downCmd)
 }
@@ -452,16 +452,16 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 func refuseOwnFolder(dir string) error {
 	own, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("cyfr cannot tell which folder is your account's own (%v), so CYFR was not set up", err)
+		return fmt.Errorf("cyfr cannot find your home folder (%v), so CYFR was not set up", err)
 	}
 	ownInfo, err := os.Stat(own)
 	if err != nil {
-		return fmt.Errorf("cyfr cannot read your account's own folder %s (%v), so CYFR was not set up", own, err)
+		return fmt.Errorf("cyfr cannot read your home folder %s (%v), so CYFR was not set up", own, err)
 	}
 	if info, err := os.Stat(dir); err != nil || !os.SameFile(info, ownInfo) {
 		return nil
 	}
-	return fmt.Errorf("CYFR cannot be set up in %s itself, because your account keeps its own CYFR files there. Nothing was changed. Set %s to a folder inside it, or remove it to use the folder %s", dir, folderVar, filepath.Join(own, "cyfr"))
+	return fmt.Errorf("CYFR cannot be set up directly in your home folder, %s. Nothing was changed. Set %s to a folder inside it, or unset it to use the folder %s", dir, folderVar, filepath.Join(own, "cyfr"))
 }
 
 // firstRunInterrupted is how a first run interrupted after its first
@@ -474,7 +474,7 @@ func refuseOwnFolder(dir string) error {
 func firstRunInterrupted() interruption {
 	dir, _ := os.Getwd()
 	if state, err := folderHolds(dir); err == nil && state == folderSetUp {
-		return interruption{errors.New("Interrupted. CYFR is set up in " + dir + " and has not started: run 'cyfr up' to start it.")}
+		return interruption{errors.New("Interrupted. CYFR is set up in " + dir + " and has not started. Run 'cyfr up' to start it.")}
 	}
 	return interruption{errors.New("Interrupted. " + setupNotFinished(dir) + ".")}
 }
@@ -718,17 +718,15 @@ func selectedProfiles() []string {
 // has none: the runtime state under data/, the snapshots `cyfr update`
 // takes under backups/ (each holds the keyring and the database), the
 // access engine's state under .cyfr/ and the environment files.
-const projectGitignore = `# CYFR project — all runtime state (every athanor's data and
-# entries, the database, caches) lives under data/.
+const projectGitignore = `# CYFR's data: everyone's files and entries, the database and the keys.
 /data/
-# Snapshots cyfr update takes: each holds the keyring and the database.
+# Backups: each holds CYFR's keys and its database.
 /backups/
-# How CYFR is reached, as cyfr keeps it: the stack's lock, the change
-# in flight, its receipts and the tailnet's serve configuration.
+# What the cyfr command keeps about how CYFR is reached: its lock, a change
+# under way, notes of earlier ones and the tailnet's configuration.
 /.cyfr/
 .env
-# .env's replacement while it is written, which only a write the process
-# died inside leaves: it holds .env's secrets.
+# A new .env that was not written completely. It holds .env's secrets.
 ..env.tmp-*
 `
 
@@ -776,7 +774,7 @@ func fileExists(path string) bool {
 // change of how CYFR is reached warns and goes on (pullWarned).
 // errPullInterrupted is a pull an interrupt ended: nothing of the stack
 // has started or changed.
-var errPullInterrupted = interruption{errors.New("Interrupted while pulling CYFR's images; nothing was started or changed.")}
+var errPullInterrupted = interruption{errors.New("Interrupted while pulling CYFR's images. Nothing was started or changed.")}
 
 func warmPull(ctx context.Context, images []access.StartImage, missing bool, out, errOut io.Writer) error {
 	docker := func(stdout, stderr io.Writer, args ...string) error {
@@ -1059,7 +1057,7 @@ func makeReady(ctx context.Context, o initOptions, out io.Writer) error {
 			u := &updater{ctx: ctx, command: "up --force", version: version.Version, out: io.Discard, errOut: io.Discard}
 			if err := u.readSchema(composeCyfrImage(composeName)); err != nil {
 				if ctx.Err() != nil {
-					return interruption{errors.New("Interrupted; nothing was started or changed.")}
+					return interruption{errors.New("Interrupted. Nothing was started or changed.")}
 				}
 				return err
 			}
@@ -1093,10 +1091,10 @@ func ownFolder(ctx context.Context, out io.Writer) error {
 	if !errors.As(err, &moved) || !askTerminal() {
 		return engineFailure(err)
 	}
-	fmt.Fprintf(out, "What Docker holds as %s is of the CYFR in %s, and that folder %s.\n"+
-		"If that CYFR was moved here, to %s, a yes goes on with it.\n"+
-		"If this folder is a copy, or the other is only away, as on a disk that is not plugged in, answer no. A yes would give this folder what Docker holds of that CYFR, the folders its programs keep and their sign-ins among it, and that CYFR would be refused once its folder is back.\n", moved.Project, moved.From, moved.Why, moved.Dir)
-	said, askErr := ask(ctx, bufio.NewReader(askInput), out, "Was that CYFR moved here? (yes/no)", "no")
+	fmt.Fprintf(out, "Docker already has a CYFR named %s. It belongs to the folder %s, which %s.\n"+
+		"If you moved that folder to %s, answer yes: this folder then continues as that CYFR.\n"+
+		"If this folder is a copy, or the other one is only missing for now, as on a disk that is not plugged in, answer no. After a yes, this folder has that CYFR's programs and their sign-ins, and the CYFR in the other folder can no longer start.\n", moved.Project, moved.From, moved.Why, moved.Dir)
+	said, askErr := ask(ctx, bufio.NewReader(askInput), out, "Did you move that folder here? (yes/no)", "no")
 	if askErr != nil {
 		return interruption{errQuestionInterrupted}
 	}
@@ -1179,9 +1177,9 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 			if !errors.As(err, &failed) {
 				return err
 			}
-			check := "Check that this computer reaches the network"
+			check := "Check that this computer is online"
 			if failed.refused() {
-				check = "The registry answered, so this is not the network: check the image docker-compose.yml names"
+				check = "The registry answered, so this is not the network. Check the image that docker-compose.yml names"
 			}
 			return fmt.Errorf("CYFR did not start: %v. %s, then run cyfr up again", failed, check)
 		}
@@ -1213,9 +1211,9 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 		if firstStart {
 			// What a person needs next on a CYFR no one is set up on is
 			// its setup link, which the interrupt kept from being said.
-			return errors.New("cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `cyfr setup-link` to make its setup link")
+			return errors.New("cyfr up was interrupted after CYFR had begun to start. CYFR runs, and it has no administrator yet. Run `cyfr setup-link` to make its setup link")
 		}
-		return errors.New("cyfr up was interrupted; the start ran to its end and the lock is released. Run `cyfr access status` to see what runs")
+		return errors.New("cyfr up was interrupted after CYFR had begun to start. Run `cyfr access status` to see what runs")
 	}
 	if startErr != nil {
 		if down != nil {
@@ -1246,10 +1244,10 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 	// terminal, since over SSH it opens nothing where the person sits.
 	var where []string
 	if !machine.remote() {
-		where = append(where, "  Prism on this computer: "+hyperlink(out, words.Private+"/"))
+		where = append(where, "  Open on this computer: "+hyperlink(out, words.Private+"/"))
 	}
 	if words.Browser != "" {
-		where = append(where, "  Prism in a browser:     "+hyperlink(out, words.Browser+"/"))
+		where = append(where, "  Open in a browser:     "+hyperlink(out, words.Browser+"/"))
 	}
 	if len(where) > 0 {
 		fmt.Fprintln(out)
@@ -1273,7 +1271,7 @@ func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Wr
 		return ""
 	case setupMinted != "":
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		return setupInApp(l, err, "set up its first person")
+		return setupInApp(l, err, "set up its first administrator")
 	}
 	l, err := readyLink(ctx, e, head, linkGrace, io.Discard)
 	fmt.Fprintln(out)
@@ -1312,7 +1310,7 @@ func bootFatal(ctx context.Context, e stackEngine, head access.Head) string {
 	if fatal == "" {
 		return ""
 	}
-	return "A service refused to boot, and its log says why:\n  " + e.Redactor().Text(fatal)
+	return "A part of CYFR refused to start, and its log says why:\n  " + e.Redactor().Text(fatal)
 }
 
 // composeCyfrImage is the image the compose file at path names for its cyfr
@@ -1345,9 +1343,9 @@ func stackLog(ctx context.Context, e stackEngine, head access.Head) (access.Resu
 var downCmd = &cobra.Command{
 	Use:         "down",
 	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderStops},
-	Short:       "Stop the CYFR stack",
+	Short:       "Stop CYFR",
 	GroupID:     "server",
-	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is CYFR's folder's, started from its compose file and known to Docker by the name in its .env (COMPOSE_PROJECT_NAME), so a folder that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from it. Where CYFR's setup is not finished, it stops what that setup started, or says that nothing of CYFR runs, and that cyfr up finishes the setup.",
+	Long:        "Stop CYFR and remove its containers. Everything in your CYFR stays, and 'cyfr up' starts it again.\n\nIt stops the CYFR in CYFR's folder, ~/cyfr or the full path that CYFR_FOLDER names, and no other. If the setup there is not finished, it stops what the setup started. If another cyfr command was interrupted, it finishes that first.",
 	Example:     "  cyfr down",
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -1386,7 +1384,7 @@ func runDown(ctx context.Context, out io.Writer) error {
 	}
 	said := "Nothing of CYFR runs."
 	if ran {
-		said = "CYFR server stopped."
+		said = "CYFR is stopped."
 	}
 	if state == folderUnfinished {
 		said += " " + setupNotFinished(dir) + "."
@@ -1409,7 +1407,7 @@ func stopStack(ctx context.Context, command string, out io.Writer) (stackEngine,
 	}
 	runs, err := e.Runs(ctx)
 	ran := err != nil || runs
-	fmt.Fprintln(out, "Stopping the CYFR server...")
+	fmt.Fprintln(out, "Stopping CYFR...")
 	if err := answerFailure(e.Stop(context.WithoutCancel(ctx), command, true)); err != nil {
 		unlock()
 		return nil, nil, false, err

@@ -23,7 +23,7 @@ func overSSH(t *testing.T) {
 // tunnelledTo is how a first start over SSH (overSSH) says its setup link of
 // token at the address private, which this computer alone answers at.
 func tunnelledTo(private, token string) string {
-	return "\n" + tunnelled(private) + "\nThen open " + private + "/setup#" + token + " in a browser there to set up its first person.\n" + lostLink
+	return "\n" + tunnelled(private) + "\nThen open " + private + "/setup#" + token + " in a browser there to set up its first administrator.\n" + lostLink
 }
 
 // hereAlone is what follows a setup link of a CYFR that started on this

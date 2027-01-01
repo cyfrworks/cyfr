@@ -54,7 +54,7 @@ func openOnDisplay(address string, noOpen bool, out io.Writer) bool {
 		return false
 	}
 	if err := launchBrowser(address); err != nil {
-		fmt.Fprintf(out, "Could not open a browser here (%v); open the address above.\n", err)
+		fmt.Fprintf(out, "Could not open a browser here (%v). Open the address above.\n", err)
 		return false
 	}
 	return true

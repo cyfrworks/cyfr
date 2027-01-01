@@ -192,7 +192,7 @@ func TestTheBarStandsInItsRecordWhereEnvIsSavedMeanwhile(t *testing.T) {
 	}
 	r := &restorer{snap: &snapshotFiles{dir: "/p/backups/x"}}
 	savedAsLooked(t, ".env", "A=2\n")
-	if said := r.barSaid(); !strings.Contains(said, "cyfr does not start it. The bar could not be put into .env as well (.env is another than it was a moment ago, and is left as it is)") {
+	if said := r.barSaid(); !strings.Contains(said, "cyfr does not start it. The bar could not be put into .env as well (.env was changed a moment ago by someone else, and stays as it is)") {
 		t.Errorf("it says %q", said)
 	}
 	if by, in := standingBar(".env"); by != "/p/backups/x" || in != access.RestoreRecord || read(t, ".env") != "A=2\n" {
@@ -298,7 +298,7 @@ func TestAnEnvSavedBeforeTheSwitchRefusesIt(t *testing.T) {
 			want := scenarioEnv + c.mine
 			if c.mine == "" {
 				want = "<absent>"
-			} else if !strings.Contains(err.Error(), "The old stack was started again; docker-compose.yml is unchanged") {
+			} else if !strings.Contains(err.Error(), "CYFR was started again as it was; docker-compose.yml is unchanged") {
 				t.Errorf("the update answered %v", err)
 			}
 			if got := read(t, ".env"); got != want {
@@ -377,7 +377,7 @@ func TestAnUpdateTakenBackLeavesWhatWasSavedInEnv(t *testing.T) {
 		if strings.Contains(env, appArmorEnv) != strings.Contains(scenarioEnv, appArmorEnv) || strings.Contains(env, "=new") {
 			t.Errorf("a setting the update wrote stays:\n%s", env)
 		}
-		if said := ".env is left as somebody saved it after the update had changed it; the settings the update wrote in it are as they were before, but for LOCUS_LATER, which they set themselves.\n"; !strings.Contains(out, said) {
+		if said := ".env is left as somebody saved it after the update had changed it; the settings the update wrote in it are as they were before, except for LOCUS_LATER, which they set themselves.\n"; !strings.Contains(out, said) {
 			t.Errorf("it does not say %q:\n%s", said, out)
 		}
 	})

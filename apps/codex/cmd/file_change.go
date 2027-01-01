@@ -26,7 +26,7 @@ type fileChange struct{ before, left folderFile }
 var looking = func(name string) {}
 
 // errAnother is of a file that is not what it is expected to be.
-var errAnother = errors.New("is another than it was a moment ago, and is left as it is")
+var errAnother = errors.New("was changed a moment ago by someone else, and stays as it is")
 
 // another is the refusal of such a file.
 func (f folderFile) another() error { return fmt.Errorf("%s %w", f.says(), errAnother) }
@@ -120,7 +120,7 @@ func (r *restorer) butTheirs() string {
 	if len(theirs) == 0 {
 		return ""
 	}
-	return ", but for " + strings.Join(theirs, " and ") + ", which somebody changed since and which is left so"
+	return ", except for " + strings.Join(theirs, " and ") + ", which someone changed since and which stays so"
 }
 
 // lastLook refuses, before the first part of CYFR is replaced, where the project is
@@ -143,7 +143,7 @@ func (r *restorer) lastLook() error {
 		return err
 	}
 	if theirs := r.theirs(); len(theirs) > 0 {
-		return fmt.Errorf("somebody saved %s while the restore worked", strings.Join(theirs, " and "))
+		return fmt.Errorf("someone saved %s during the restore", strings.Join(theirs, " and "))
 	}
 	return nil
 }

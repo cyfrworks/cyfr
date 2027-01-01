@@ -104,7 +104,7 @@ func TestInitInstallsThroughOneSudoAndContinues(t *testing.T) {
 			t.Errorf("the preview lacks %q:\n%s", c, out)
 		}
 	}
-	if notice := "CYFR needs Docker on this machine.\nInstalling what it lacks with these commands, as root:\n  " + strings.Join(want, "\n  ") + "\n" + passwordSentence + rootStepStop + "\n"; !strings.HasPrefix(out, notice) {
+	if notice := "CYFR needs Docker on this machine.\nThese commands install what is missing, as root:\n  " + strings.Join(want, "\n  ") + "\n" + passwordSentence + rootStepStop + "\n"; !strings.HasPrefix(out, notice) {
 		t.Errorf("output:\n%s\nwant it to begin:\n%s", out, notice)
 	}
 	if got := sgRan(t, record); !slices.Equal(got, []string{"up", "--no-pull"}) {
@@ -135,10 +135,10 @@ func TestInitInstallsDockerAndTheProfileUnderOneLogin(t *testing.T) {
 	}{
 		"both lacking": {nil, [][]string{docker, profile}, [][]byte{nil, apparmor.Profile},
 			"CYFR needs Docker on this machine.\n" +
-				"Locus runs under the AppArmor profile " + apparmor.ProfileName + ", which this machine has not loaded.\n" +
-				"Installing what it lacks with these commands, as root, the profile built into this cyfr as the input of the last two:\n"},
+				"The part of CYFR that runs reagents and programs needs the AppArmor profile " + apparmor.ProfileName + ", which is not loaded on this machine.\n" +
+				"These commands install what is missing, as root. The last two read the profile from the cyfr command:\n"},
 		"only Docker lacking": {[]string{apparmor.ProfileName}, [][]string{docker}, [][]byte{nil},
-			"CYFR needs Docker on this machine.\nInstalling what it lacks with these commands, as root:\n"},
+			"CYFR needs Docker on this machine.\nThese commands install what is missing, as root:\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := standInMachine(t)
@@ -522,7 +522,7 @@ func TestInitTellsAnAccountOutsideTheSudoGroupsBothCommands(t *testing.T) {
 	}
 	target := apparmor.Target(apparmor.ProfileName)
 	want := "CYFR needs Docker on this machine.\n" +
-		"Locus runs under the AppArmor profile " + apparmor.ProfileName + ", which this machine has not loaded.\n" +
+		"The part of CYFR that runs reagents and programs needs the AppArmor profile " + apparmor.ProfileName + ", which is not loaded on this machine.\n" +
 		"Your account, " + account + ", is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n" +
 		"  sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
 		"    apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor &&\n" +
@@ -574,8 +574,8 @@ func desktopStandIn(t *testing.T, system string, installed bool, polls int) (s *
 }
 
 const (
-	dockerWaits  = "CYFR goes on when Docker answers. Nothing is written until then; Ctrl+C stops here.\n"
-	dockerAnswer = "Docker answers. Going on.\n"
+	dockerWaits  = "Setup continues when Docker answers. Nothing is written until then. Ctrl+C stops here.\n"
+	dockerAnswer = "Docker answers. Continuing.\n"
 )
 
 // On macOS and Windows without Docker Desktop, the first run offers to open Docker's
@@ -637,7 +637,7 @@ func TestInitWaitsForAnInstalledDockerDesktop(t *testing.T) {
 	if continued || err != nil {
 		t.Fatalf("continued %t, err %v\n%s", continued, err, out)
 	}
-	if want := "Docker Desktop is installed and does not answer yet: start it.\n" + dockerWaits + dockerAnswer; out != want {
+	if want := "Docker Desktop is installed but does not answer yet. Start it.\n" + dockerWaits + dockerAnswer; out != want {
 		t.Errorf("init printed:\n%s\nwant:\n%s", out, want)
 	}
 	if *opened != nil {

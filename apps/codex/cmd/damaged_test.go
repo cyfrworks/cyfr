@@ -460,8 +460,8 @@ func TestADamagedDatabaseIsSaidWhereItIsAskedAbout(t *testing.T) {
 // takes, since whether it reads is not known.
 func TestARestoreAdvisesABackupAsTheDatabaseReads(t *testing.T) {
 	const (
-		first  = "To keep what it holds now, stop here and run cyfr backup first.\n"
-		unsure = "To keep what it holds now, stop here and run cyfr backup first. It takes a snapshot only where the database reads, which cannot be told from here.\n"
+		first  = "To keep what is in it now, stop here and run 'cyfr backup' first.\n"
+		unsure = "To keep what is in it now, stop here and run 'cyfr backup' first. That works only if the database can be read, which cyfr cannot tell from here.\n"
 		keeps  = "Its database is damaged, so cyfr backup cannot copy it."
 	)
 	for name, c := range map[string]struct{ state, log, exit, says string }{
@@ -509,7 +509,7 @@ func TestABackupWhoseStartDoesNotEndWell(t *testing.T) {
 		if err == nil {
 			t.Fatalf("cyfr backup answered no failure\n%s", out)
 		}
-		for _, says := range []string{"The snapshot is whole", access.DatabaseUnread, "`cyfr restore <snapshot>`", "\n  " + filepath.Base(s.snapshotDir()) + "  release 0.8.0"} {
+		for _, says := range []string{"The snapshot is whole", access.DatabaseUnread, "`cyfr restore <backup>`", "\n  " + filepath.Base(s.snapshotDir()) + "  release 0.8.0"} {
 			if !strings.Contains(err.Error(), says) {
 				t.Errorf("cyfr backup answered %v, want it to say %q", err, says)
 			}
@@ -524,7 +524,7 @@ func TestABackupWhoseStartDoesNotEndWell(t *testing.T) {
 		s.engine.startErr = access.ErrWaitStopped
 		s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "restarting"}, {Service: "teller", Name: "p-teller-1", State: "running"}, {Service: "locus", Name: "p-locus-1", State: "exited"}}}
 		out, err := s.backup()
-		const want = "Interrupted. The snapshot is whole. The stack was started again, and cyfr waits no more for it to open. What runs now: cyfrd (restarting), teller (running). `cyfr access status` shows it again, and `cyfr up` waits for it."
+		const want = "Interrupted. The backup is complete. CYFR was started again, and cyfr waits no more for it to open. What runs now: cyfrd (restarting), teller (running). `cyfr access status` shows it again, and `cyfr up` waits for it."
 		if err == nil || err.Error() != want || ExitStatus(err) != exitInterrupted {
 			t.Fatalf("cyfr backup answered %v (exit %d), want %q\n%s", err, ExitStatus(err), want, out)
 		}
@@ -540,7 +540,7 @@ func TestABackupWhoseStartDoesNotEndWell(t *testing.T) {
 		t.Cleanup(func() { leftWithin = saved })
 		leftWithin = 10 * time.Millisecond
 		_, err := s.backup()
-		const want = "Interrupted. The snapshot is whole. The stack was started again, and cyfr waits no more for it to open. `cyfr access status` shows what runs, and `cyfr up` waits for it."
+		const want = "Interrupted. The backup is complete. CYFR was started again, and cyfr waits no more for it to open. `cyfr access status` shows what runs, and `cyfr up` waits for it."
 		if err == nil || err.Error() != want || ExitStatus(err) != exitInterrupted {
 			t.Errorf("cyfr backup answered %v (exit %d), want %q", err, ExitStatus(err), want)
 		}

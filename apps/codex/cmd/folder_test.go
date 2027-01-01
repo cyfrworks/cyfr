@@ -196,7 +196,7 @@ func TestARelativePathNamesWhatItNamedWhereItWasTyped(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := runCommandLine(t, "restore", "snap")
-	want := filepath.Join(started, "snap") + " cannot be restored: it has no snapshot.json, so it is an incomplete snapshot (update writes snapshot.json last); nothing was changed"
+	want := filepath.Join(started, "snap") + " cannot be restored: it has no snapshot.json, so the backup is not complete; nothing was changed"
 	if err == nil || err.Error() != want {
 		t.Errorf("restore snap answered %v, want %q", err, want)
 	}

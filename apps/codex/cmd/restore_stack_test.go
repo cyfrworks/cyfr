@@ -39,7 +39,7 @@ func TestARestoreWhoseWriteStallsIsEnded(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	r.engine.owner = func() error { r.writesStall(); return nil }
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "the stack's write of its storage made no progress for 300ms, so it was ended") {
+	if err == nil || !strings.Contains(err.Error(), "the stack's write of its data made no progress for 300ms, so it was ended") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.barred()

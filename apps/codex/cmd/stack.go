@@ -56,10 +56,10 @@ const (
 // What a declared restore ends at the next start, what it suspends, and what its people
 // do then (architecture/modules/sanctum.md §4.13).
 const (
-	restoreTakesAway = "its next start signs everyone out, and ends the shares and the Always allow answers that the snapshot holds"
+	restoreTakesAway = "next start signs everyone out, and ends the shares and the Always allow answers from the backup"
 	restoreSuspends  = "credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person chooses Use again for their own, under Settings → Security"
 	restoreNext      = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Each device waits until its person confirms it with their passkey. " +
-		"The " + restoreSuspends + ". Someone you removed since the snapshot was taken can sign in again: remove them again."
+		"The " + restoreSuspends + ". Someone you removed after the backup was made can sign in again: remove them again."
 )
 
 // raisedMessage is the last line cyfrd ended with in streams, "cyfrd: " and
@@ -150,23 +150,23 @@ func (u *updater) readConfig() error {
 	defer cancel()
 	args, err := u.composeArgs(ctx, "config", "--format", "json")
 	if err != nil {
-		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
+		return fmt.Errorf("docker compose could not read CYFR's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
 	}
 	raw, err := u.dockerOutput(ctx, args...)
 	if err != nil {
-		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
+		return fmt.Errorf("docker compose could not read CYFR's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
 	}
 	c, _, err := readStack(raw)
 	if err != nil {
-		return fmt.Errorf("%v, so cyfr %s cannot snapshot it; %s", err, u.command, u.unchanged(nothingWasChanged))
+		return fmt.Errorf("%v, so cyfr %s cannot back it up; %s", err, u.command, u.unchanged(nothingWasChanged))
 	}
 	if barredBy, in := standingBar(".env"); barredBy != "" {
-		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in %s), so CYFR may hold the snapshot's data undeclared; run `%s` again before cyfr %s; %s", barredBy, restoreBarrier, in, restoreCommand(barredBy), u.command, u.unchanged(nothingWasChanged))
+		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in %s), so CYFR may be half restored. Run `%s` again before cyfr %s; %s", barredBy, restoreBarrier, in, restoreCommand(barredBy), u.command, u.unchanged(nothingWasChanged))
 	} else if in != "" {
 		return errUnreadBar
 	}
 	if f, err := os.Open(".env"); err != nil {
-		return fmt.Errorf("cyfr %s cannot read .env (%v), which the snapshot copies; %s", u.command, err, u.unchanged(nothingWasChanged))
+		return fmt.Errorf("cyfr %s cannot read .env (%v), which belongs in the backup; %s", u.command, err, u.unchanged(nothingWasChanged))
 	} else {
 		f.Close()
 	}
@@ -180,11 +180,11 @@ func (u *updater) readConfig() error {
 func readStack(raw string) (*stackConfig, string, error) {
 	var config composeConfig
 	if err := json.Unmarshal([]byte(raw), &config); err != nil {
-		return nil, "", errors.New("docker compose's configuration did not read as JSON")
+		return nil, "", errors.New("docker compose's configuration is not valid JSON")
 	}
 	project, err := os.Getwd()
 	if err != nil {
-		return nil, "", fmt.Errorf("CYFR's folder does not read (%v)", err)
+		return nil, "", fmt.Errorf("CYFR's folder could not be read (%v)", err)
 	}
 	for _, at := range []struct{ service, target, folder string }{
 		{access.CyfrService, access.HomeFolder, "home"},
@@ -192,7 +192,7 @@ func readStack(raw string) (*stackConfig, string, error) {
 	} {
 		service, ok := config.Services[at.service]
 		if !ok {
-			return nil, "", fmt.Errorf("the stack's configuration has no %s service", at.service)
+			return nil, "", fmt.Errorf("docker-compose.yml has no %s service", at.service)
 		}
 		mounts, err := service.mounts()
 		if err != nil {
@@ -202,7 +202,7 @@ func readStack(raw string) (*stackConfig, string, error) {
 		// would keep one folder while CYFR lives in another.
 		source, ok := mountedHost(mounts, at.target)
 		if own := filepath.Join(project, "data", at.folder); !ok || resolvedOr(source) != resolvedOr(own) {
-			return nil, "", fmt.Errorf("the %s service has another folder at %s than data/%s", at.service, at.target, at.folder)
+			return nil, "", fmt.Errorf("the %s service has a folder other than data/%[3]s at %[2]s", at.service, at.target, at.folder)
 		}
 	}
 	kept, problem := keptIn(config)
@@ -216,7 +216,7 @@ func readStack(raw string) (*stackConfig, string, error) {
 		kept: kept,
 	}
 	if c.image == "" {
-		return nil, "", errors.New("the stack's configuration has no locus service with an image, through which cyfr reads and writes CYFR's folders")
+		return nil, "", errors.New("docker-compose.yml has no locus service with an image, which cyfr needs to read and write CYFR's folders")
 	}
 	return c, serviceSetting(config.Services[access.CyfrService].Environment, restoreBarrier), nil
 }

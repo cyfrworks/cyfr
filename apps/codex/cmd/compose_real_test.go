@@ -263,7 +263,7 @@ services:
 			}
 			kept, problem := keptIn(staged)
 			if problem != "" || kept == nil || (kept.mount.Type == "bind") != (override != "") {
-				t.Errorf("the folders programs keep are on %+v (%s)", kept, problem)
+				t.Errorf("the programs' folders are on %+v (%s)", kept, problem)
 			}
 			if got := serviceSetting(staged.Services["locus"].Environment, "LOCUS_OF_THE_SNAPSHOT"); got != "1" {
 				t.Errorf("Locus is not given the snapshot's %s", locusEnvFile)

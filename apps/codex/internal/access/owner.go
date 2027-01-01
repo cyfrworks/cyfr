@@ -522,7 +522,7 @@ type Moved struct {
 }
 
 func (m *Moved) Error() string {
-	return fmt.Sprintf("What Docker holds as %s is of the CYFR in %s, and that folder %s. Whether that CYFR was moved to %s is yours to say. Nothing was started or changed. "+
+	return fmt.Sprintf("Docker already has a CYFR named %s. It belongs to the folder %s, which %s. Whether that CYFR was moved to %s is yours to say. Nothing was started or changed. "+
 		"If it was, run `cyfr up` in a terminal, which asks. If it is only away, as on a disk that is not plugged in, this folder is a copy: put the line %s=%s into its .env, which makes it a CYFR of its own", m.Project, m.From, m.Why, m.Dir, ProjectVar, newName())
 }
 

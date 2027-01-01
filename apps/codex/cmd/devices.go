@@ -100,8 +100,8 @@ func newDevices(ctx context.Context, e stackEngine) map[string]string {
 // update or a restore takes them away, since the machine no longer has
 // them, which removes nothing.
 const (
-	devicesSignInAgain = "This machine can run virtual machines. After this update, CYFR checks each time it starts whether it can run each person's programs in a small computer of their own, and does so where it can. The first start that does removes the folder each program keeps today, with its sign-in and whatever it saved there: each person signs their programs in again."
-	devicesUpdateGives = "This machine can run each person's programs in a small computer of their own. `cyfr update` turns that on here, and says first what it removes."
+	devicesSignInAgain = "This machine can run virtual machines. After this update, CYFR runs each person's programs in a small computer of their own whenever it can. The first time it does, it deletes the folder that each program has now, with its sign-in and everything it saved there. Each person then signs in to their programs again."
+	devicesUpdateGives = "This machine can run each person's programs in a small computer of their own. `cyfr update` turns that on, and says first what it deletes."
 )
 
 // warnLocusWall asks the running Locus keeper which wall it uses for each
@@ -111,18 +111,18 @@ const (
 func warnLocusWall(ctx context.Context, e stackEngine, out io.Writer) {
 	wall, err := e.LocusWall(ctx)
 	if err != nil {
-		fmt.Fprintln(out, "Warning: cyfr could not ask the running Locus keeper whether each person's programs run in per-person VMs or in Linux namespaces on the shared kernel; a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+		fmt.Fprintln(out, "Warning: cyfr could not find out whether each person's programs run in a virtual machine of their own, or only in Linux sandboxes that share this machine's kernel. Sandboxes do not protect against flaws in the Linux kernel. Reagents always run in a sandbox.")
 		return
 	}
 	switch wall {
 	case access.WallGiven:
 		return
 	case access.WallNoRoom:
-		fmt.Fprintln(out, "Warning: Locus is running each person's programs in Linux namespaces on the shared kernel rather than per-person VMs (not enough work-pool memory for a VM); a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+		fmt.Fprintln(out, "Warning: each person's programs run in Linux sandboxes that share this machine's kernel, and not in virtual machines, because there is not enough memory for one. Sandboxes do not protect against flaws in the Linux kernel. Reagents always run in a sandbox.")
 	case access.WallLacking:
-		fmt.Fprintln(out, "Warning: Locus is running each person's programs in Linux namespaces on the shared kernel rather than per-person VMs (KVM, /dev/net/tun, guest files, or guard support is unavailable); a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+		fmt.Fprintln(out, "Warning: each person's programs run in Linux sandboxes that share this machine's kernel, and not in virtual machines, because this machine lacks something they need (KVM, /dev/net/tun or CYFR's own files for them). Sandboxes do not protect against flaws in the Linux kernel. Reagents always run in a sandbox.")
 	default:
-		fmt.Fprintln(out, "Warning: cyfr could not ask the running Locus keeper whether each person's programs run in per-person VMs or in Linux namespaces on the shared kernel; a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+		fmt.Fprintln(out, "Warning: cyfr could not find out whether each person's programs run in a virtual machine of their own, or only in Linux sandboxes that share this machine's kernel. Sandboxes do not protect against flaws in the Linux kernel. Reagents always run in a sandbox.")
 	}
 }
 
@@ -130,7 +130,7 @@ func warnLocusWall(ctx context.Context, e stackEngine, out io.Writer) {
 // the devices away from a .env that passed both, the machine no longer
 // having them.
 func devicesGone(command string) string {
-	return "This machine no longer has what a person's own computer needs, so from this " + command + " on each person's programs run in a space of their own here. A program whose folder was made in a person's own computer does not start, and its folder cannot be reset, until the machine has it again and `cyfr update` has run."
+	return "This machine no longer has what the small computers need, so after this " + command + " each person's programs run without them. A program whose folder was made in one does not start, and its folder cannot be reset, until this machine can run them again and you have run `cyfr update`."
 }
 
 // strayDevices are the device settings of values, .env's as read, that
@@ -187,14 +187,14 @@ func emptyStrayDevices(ctx context.Context, out io.Writer, o updateOptions, have
 		return false, nil
 	}
 	if err := env.edit(deviceEdits(values, noDevices()), nil); err != nil {
-		return false, fmt.Errorf("Emptying the devices .env names that this machine does not have failed (%v); %s", err, closing)
+		return false, fmt.Errorf("The devices in .env that this machine does not have could not be removed (%v); %s", err, closing)
 	}
 	if passes(values) {
 		fmt.Fprintln(out, devicesGone("update"))
 		return true, nil
 	}
 	for _, env := range stray {
-		fmt.Fprintf(out, "%s in .env was not a device this machine has for CYFR, so cyfr emptied it.\n", env)
+		fmt.Fprintf(out, "%s in .env named a device that this machine does not have, so cyfr cleared it.\n", env)
 	}
 	return true, nil
 }
@@ -212,7 +212,7 @@ func refuseDevices(command string) error {
 		return nil
 	}
 	if stray := strayDevices(values, machineDevices()); len(stray) > 0 {
-		return fmt.Errorf("%s in .env is not a device this machine has for CYFR, so nothing was started. Run `cyfr update`, which writes what this machine has, then run `%s` again", stray[0], command)
+		return fmt.Errorf("%s in .env names a device that this machine does not have, so nothing was started. Run `cyfr update`, which corrects it, then run `%s` again", stray[0], command)
 	}
 	return nil
 }

@@ -126,7 +126,7 @@ func withSnapshots(err error) error {
 	if err == nil || !unreadIn(err) {
 		return err
 	}
-	return fmt.Errorf("%w. Put a snapshot back with `cyfr restore <snapshot>`. %s", err, snapshotsSaid(false))
+	return fmt.Errorf("%w. Put a snapshot back with `cyfr restore <backup>`. %s", err, snapshotsSaid(false))
 }
 
 // outcomeStartedLocal is the outcome of a start that started the home on
@@ -277,7 +277,7 @@ func describeHold(r access.Receipt) string {
 	switch {
 	case r.Outcome != "failed":
 	case unreadIn(errors.New(line)):
-		line += " Put a snapshot back with `cyfr restore <snapshot>`. " + snapshotsSaid(false)
+		line += " Put a snapshot back with `cyfr restore <backup>`. " + snapshotsSaid(false)
 	default:
 		line += " 'cyfr up' starts it once that is fixed."
 	}

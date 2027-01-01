@@ -697,7 +697,7 @@ func TestARestoreAsksWhoseTheStackIsLast(t *testing.T) {
 			if late == "another CYFR was set up" {
 				want = "this computer already has a CYFR"
 			}
-			if err == nil || own == "" || !strings.Contains(err.Error(), want) || !strings.HasSuffix(err.Error(), "is as it was. This folder holds no CYFR, as before") {
+			if err == nil || own == "" || !strings.Contains(err.Error(), want) || !strings.HasSuffix(err.Error(), "is as it was. There is no CYFR in this folder, as before") {
 				t.Fatalf("cyfr restore answered %v (of the project %q)\n%s", err, own, out)
 			}
 			if after := treeAt(t, dir); len(after) != 0 {

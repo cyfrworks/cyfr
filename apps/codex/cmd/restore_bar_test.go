@@ -14,7 +14,7 @@ import (
 	"github.com/cyfr/codex/internal/access"
 )
 
-const stillBarred = "it stays barred from starting"
+const stillBarred = "it stays blocked from starting"
 
 // Whoever had .env open since before the restore, and saves it, takes no bar away
 // and loses nothing: not where the restore is refused, not where it is not
@@ -59,7 +59,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 					r.liveElsewhere()
 				}
 				_, err := r.restore(true)
-				if err == nil || strings.Contains(err.Error(), stillBarred) || !strings.HasSuffix(err.Error(), "but for .env, which somebody changed since and which is left so. Start the stack again with 'cyfr up'") {
+				if err == nil || strings.Contains(err.Error(), stillBarred) || !strings.HasSuffix(err.Error(), "but for .env, which someone changed since and which stays so. Start CYFR again with 'cyfr up'") {
 					t.Fatalf("live %t: cyfr restore answered %v", live, err)
 				}
 				if !live && !strings.Contains(err.Error(), "somebody saved .env while the restore worked") {
@@ -288,7 +288,7 @@ func TestAFileThatAppearsMeanwhileRefusesTheRestore(t *testing.T) {
 			before := treeOf(t, r.project)
 			r.savedDuring(afterEveryChange, name)
 			_, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), says) || !strings.HasSuffix(err.Error(), "Start the stack again with 'cyfr up'") {
+			if err == nil || !strings.Contains(err.Error(), says) || !strings.HasSuffix(err.Error(), "Start CYFR again with 'cyfr up'") {
 				t.Fatalf("cyfr restore answered %v", err)
 			}
 			if got := read(t, name); got != lateEdit {

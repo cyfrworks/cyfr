@@ -137,7 +137,7 @@ func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
 		s.answer("up.exit", "1")
 		s.answer("logs.out", "starting\n"+said+"\n")
 		err := upHere(t)
-		if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+said) {
+		if err == nil || !strings.HasSuffix(err.Error(), "\nA part of CYFR refused to start, and its log says why:\n  "+said) {
 			t.Errorf("cyfr up answered %v, want %q", err, said)
 		}
 	}
