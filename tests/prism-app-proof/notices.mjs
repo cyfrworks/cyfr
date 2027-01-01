@@ -80,7 +80,7 @@ export async function answered(desk, host, said) {
 }
 
 /** Something is asked while they are at their browser, by `asks`: no window of CYFR's comes before them, and they hear of it. */
-export async function asked(desk, asks, said) {
+export async function asksElsewhere(desk, asks, said) {
   const { notices } = desk;
   const app = pages(desk);
   await desk.goesToBrowser();

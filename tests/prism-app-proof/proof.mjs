@@ -28,7 +28,7 @@ import { extname, join, resolve } from "node:path";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { lock } from "./lock.mjs";
-import { answered, asked, ready } from "./notices.mjs";
+import { answered, asksElsewhere, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { readsPicture, sendsPicture } from "./picture.mjs";
 import { stores } from "./stores.mjs";
@@ -232,7 +232,7 @@ async function slice() {
     await app.writes(HELD);
     await app.sends();
     await until("the model holding its answer", async () => (await home.asked()).at(-1)?.held);
-    await asked(desk, home.release, said);
+    await asksElsewhere(desk, home.release, said);
     await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
     await home.release();
   }
