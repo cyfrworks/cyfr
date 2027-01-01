@@ -1114,7 +1114,7 @@ fn a_place_in_the_clear_is_this_computer_or_none() {
         "https://alice.example:8443",
         "http://localhost:4000",
         "http://127.0.0.1:4000",
-        "http://h-xeypbemm44chehc5.localhost:4000",
+        "http://alice.localhost:4000",
     ] {
         let place = place(home).unwrap();
         assert_eq!(place.origin, home);
@@ -1125,6 +1125,8 @@ fn a_place_in_the_clear_is_this_computer_or_none() {
         "http://alice.example",
         "http://10.0.0.1:4000",
         "http://localhost.example",
+        // A home's by its link, which is not on this computer.
+        "http://h-xeypbemm44chehc5.localhost:4000",
     ] {
         assert!(place(home).is_none(), "{home}");
     }

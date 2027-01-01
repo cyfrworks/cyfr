@@ -227,7 +227,7 @@ This keeps Aqua and Canvas edits fast without opening any bypass into either hos
 | `web/prism/{kernel,shared}/` | `scripts/prism.sh` (including `host_bridge.json` replay and bundle/ring tests), `scripts/rings.sh` in Chromium, Firefox, and WebKit (on `src/`, `static/`, and `test/`, excluding `src/gen/`), `multi-home-smoke`, `update-proof`, `harness` when `bytes.ts` or `hpke.ts` changes, and `codex` when `static/index.html` changes |
 | `crates/canvas` or the `canvas` family, once escalated (§6.3) | `crates/canvas` and its direct dependents; `card-proof` and `prism-native` on catalog changes (plus wire-reader suites on authority escalation); `update-proof` on migrations; `slice-proof` in post-merge `full.yml`; multi-user canvas proof *(Not built yet)* |
 | `apps/locus` | Keeper and runner suites, image and VM suites, arm64 build |
-| `apps/codex` | CLI and `cyfr-link` suites (`compose-proof`, `link-proof`, `update-proof`) |
+| `apps/codex` | CLI, `cyfr-link`, and `cyfr-dial` suites (`compose-proof`, `link-proof`, `update-proof`) |
 | `docker-compose.yml`, `Dockerfile` | `compose-proof`, `teller-proof` |
 | `enterprise/` | Race-enabled Go suite; `release-boot` enterprise script |
 

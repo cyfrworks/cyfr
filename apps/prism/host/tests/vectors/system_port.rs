@@ -18,8 +18,8 @@ use prism_host::sync::State;
 use prism_host::system::card::Card;
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice, Page,
-    SignInAct, SignInPage, Submit, UpdatePage,
+    Fact, Going, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice,
+    Page, SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
@@ -92,6 +92,8 @@ fn note(json: &Json) -> Note {
         "untrusted" => Note::Untrusted {},
         "elsewhere" => Note::Elsewhere { says: says() },
         "refused" => Note::Refused { says: says() },
+        "unreached" => Note::Unreached {},
+        "not_this_time" => Note::NotThisTime {},
         "ended" => Note::Ended {},
         "no_home" => Note::NoHome {},
         "other_directory" => Note::OtherDirectory {},
@@ -117,6 +119,11 @@ fn page_of(json: &Json) -> Page {
                 shown: it["shown"].as_bool().unwrap(),
             }),
             account: json.get("account").map(account),
+            adding: json.get("adding").map(|it| Going {
+                home: string(&it["home"]),
+                name: string(&it["name"]),
+                note: it.get("note").map(note),
+            }),
         },
         "update" => {
             let names = |name: &str| each(&json[name], string);
@@ -128,12 +135,14 @@ fn page_of(json: &Json) -> Page {
                     older: names("older"),
                     unknown: names("unknown"),
                     why: json["why"].as_str().map(str::to_owned),
+                    notes: string(&json["notes"]),
                 },
                 "fetching" => UpdatePage::Fetching { newer },
                 "installing" => UpdatePage::Installing { newer },
                 "fetched" => UpdatePage::Fetched {
                     newer,
                     command: string(&json["command"]),
+                    copied: json.get("copied").is_some(),
                 },
                 other => panic!("{other}"),
             })
@@ -184,6 +193,9 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
+            "updated" => Notice::Updated {
+                version: string(&json["version"]),
+            },
             other => panic!("{other}"),
         }),
         "form" => Page::Form(Box::new(form::Shown {
@@ -234,6 +246,7 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
+            HomesAct::Stop => json!({"stop": {}}),
             HomesAct::Guide => json!({"guide": {}}),
             HomesAct::SignOut => json!({"sign_out": {}}),
         }}),
@@ -706,7 +719,9 @@ impl Desk {
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(true, now)
+                let mut acts = self.surface.locked(true, now);
+                acts.extend(self.surface.undecided(now));
+                acts
             }
             ("leaves", stays) => {
                 let told = self.surface.leaves(self.instance, now);

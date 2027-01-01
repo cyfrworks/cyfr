@@ -285,14 +285,28 @@ test("a page that is read anew keeps its person where they had scrolled to, and 
   assert.equal(main.children[0], second);
 });
 
-test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
+test("the first of a list is there as soon as it was signed for, though the button that it was begun by has the keyboard, which is on the page then", async () => {
   let entries: Json[] = [];
   const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
-  assert.ok(on.body.textContent.includes("You stored none."));
+  const button = on.body.classed("nothing-yet")[0]?.button("Add a credential") as Page;
+  button.focus();
+  button.click();
+  await on.turns();
   entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
   on.home("live", { signed: true });
   await on.turns();
-  assert.deepEqual([on.heading(), on.body.textContent.includes("You stored none."), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
+  assert.deepEqual([on.body.classed("nothing-yet").length, on.body.textContent.includes("cyfr.run key")], [0, true]);
+  assert.equal((document.activeElement as unknown as Page) === on.body.classed("page")[0], true, "the keyboard is on the page");
+});
+
+test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
+  let entries: Json[] = [];
+  const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
+  assert.ok(on.body.textContent.includes("No credentials yet"));
+  entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.deepEqual([on.heading(), on.body.textContent.includes("No credentials yet"), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
   // Where something is typed the page stays, and what it lists is read anew where it stands.
   const types = async (label: string, field: number) => {
     await on.press(label);
@@ -508,7 +522,7 @@ test("each page is a press away, and what one read is read no more once another 
   assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["thread.changes", undefined], ["thread.events", shown], ["tiles.changes", shown]]);
 });
 
-test("whoever has said nothing here yet is told whose CYFR it is, what today's thread is, and the first thing to do, whatever else is there", async () => {
+test("whoever has said nothing here yet is welcomed, and told what their Aqua lacks and the first thing to do, whatever else is there", async () => {
   const none = { threads: { threads: [] } };
   const me = (administrator: boolean) => ({ athanor: { ...reads("athanor.get", {})?.athanor, administrator } });
   const github = { entry: fixtureId("ent", 1), name: "GitHub", kind: "api_key", state: "live", hosts: ["api.github.com"], default: true, disclosable: false };
@@ -525,17 +539,16 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       const lent = offered !== undefined && offered.length > 0;
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;
-      assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", [
-        "Today is your thread with your Aqua, a new one each day.",
+      assert.deepEqual([blank().hidden, told.tagged("strong", "h2")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "Welcome, @me." : "Welcome", [
+        runs ? "A secure alchemy lab for your circle — human and agent" : "Today is your thread with your Aqua, a new one each day.",
         // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
         lent
           ? `${LENT} Then write below.`
           : runs
-            ? "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."
+            ? "Add a model key so your Aqua can reply, or choose another model under Your Aqua."
             : "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.",
-        ...(runs ? ["You let people in, and set what each may take up."] : []),
       ]]);
-      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
+      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), [runs ? "Add a key" : "Add a credential", "Open Your Aqua"]);
       // Once something was said none of it is there: whether a key fits is said by what comes of that.
       composer(at).type("hello");
       await at.press("Send");
@@ -559,7 +572,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
   const model = (hosts: string[]) => ({ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts, default: true, disclosable: false });
   const manifest = { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } };
   const release = { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } };
-  const NEEDS = /needs a key for that/;
+  const NEEDS = /^Add a model key/;
   const READY = "It is set up, with a key for its model. Write below.";
   for (const [entries, offered, changes, brain, says] of [
     [[model(["api.openai.com"])], [], undefined, undefined, READY],
@@ -585,7 +598,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     const told = at.body.classed("first")[0] as Page;
     const said = told.tagged("p")[1]?.textContent ?? "";
     assert.ok(typeof says === "string" ? said === says : says.test(said), said);
-    assert.equal(told.button("Add a credential").hidden, says !== NEEDS);
+    assert.equal(told.button("Add a key").hidden, says !== NEEDS);
   }
 });
 
@@ -2073,8 +2086,21 @@ test("one of the crew to begin a thread with is chosen of those there are, witho
   assert.deepEqual(await opens(), ["Choose one", "scout"]);
   await press("New thread", folded);
   assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
+  const [facing] = folded.classed("facing") as [Page];
+  assert.equal(facing.hidden, true);
   whom.value = "scout";
   whom.dispatch("change");
+  assert.deepEqual([facing.hidden, facing.classed("face").length], [false, 1]);
+  // While the list is read anew nobody is chosen of it: their face is there again once they are.
+  const read = crew;
+  let whole = () => {};
+  crew = (args) => new Promise((answers) => (whole = () => answers(read(args))));
+  await opens();
+  assert.equal(facing.hidden, true);
+  crew = read;
+  whole();
+  await turns();
+  assert.deepEqual([facing.hidden, whom.value], [false, "scout"]);
   await press("New thread", folded);
   assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Give it a title first."]);
   (folded.tagged("input")[0] as Page).value = "Finds";

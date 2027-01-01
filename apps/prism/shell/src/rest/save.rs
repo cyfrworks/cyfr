@@ -65,10 +65,7 @@ pub(crate) fn write(shell: &Shell, asker: Asker, bytes: Vec<u8>) {
 }
 
 fn unsaved() -> GateRejection {
-    undone(
-        "not_saved",
-        "This computer could not save the file there. Nothing was saved.",
-    )
+    undone("not_saved", "Couldn’t save the file there.")
 }
 
 struct Place {

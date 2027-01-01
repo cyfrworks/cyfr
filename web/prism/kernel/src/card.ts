@@ -76,7 +76,7 @@ const MORE = "More below. Read to the end first.";
 const GOES = "Press Cancel again to throw away what you filled in.";
 
 /** What is said of a card that is asked in the place of one that was signed. */
-const CHANGED = "Nothing was done: something changed since you signed, or too long passed. This shows how it stands now.";
+const CHANGED = "Nothing was done: this request changed since you signed, or timed out. Here is how it stands now.";
 
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
