@@ -106,7 +106,7 @@ async function signsOut(host, held) {
   await until("the home's window gone", async () => !(await desk.shows()).includes(host));
   await desk.picture("signed-out");
   await desk.opens("again");
-  await signsIn(held, SAYS.live(host), SAYS.ready);
+  await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
   if (desk.notices) await openAgain(desk);
   await desk.picture("signed-in-again");
   said("signed out with a home open, the app asks its person to sign in, which a start of it leads to, and is at that home again once they have");
