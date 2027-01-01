@@ -200,12 +200,14 @@ fn stays(app: &AppHandle, label: &'static str) {
 }
 
 /// The host is told whether its person is at a window of CYFR's: of what they
-/// have before them it gives no notice.
+/// have before them it gives no notice. The wall's tries have windows and no host.
 fn attends(app: &AppHandle, is: bool) {
-    app.state::<Shell>().with(|homes, _| {
-        homes.attended(is);
-        Vec::new()
-    });
+    if let Some(shell) = app.try_state::<Shell>() {
+        shell.with(|homes, _| {
+            homes.attended(is);
+            Vec::new()
+        });
+    }
 }
 
 /// Whether CYFR can put up no window now, and take none away for another,
