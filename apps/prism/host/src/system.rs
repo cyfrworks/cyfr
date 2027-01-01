@@ -697,12 +697,6 @@ impl Surface {
         }
     }
 
-    /// Whether the page `number` has been before its person for `ms`.
-    pub fn stood(&self, number: u64, ms: Millis, now: Steady) -> bool {
-        let shown = self.shown.as_ref();
-        shown.is_some_and(|it| it.item.number() == Some(number) && now >= it.since + ms)
-    }
-
     /// Whether its document has the page `number` now.
     pub(crate) fn has_up(&self, number: u64) -> bool {
         self.shown.as_ref().and_then(|it| it.item.number()) == Some(number)
