@@ -87,9 +87,13 @@ const TRIES: &[Try] = &[
 const TRY: &str = "PRISM_WALL_TRY";
 /// What a process is for that is another program to one of them.
 const ANOTHER: &str = "another program";
+/// The first window that the engine makes since the machine was started, for which
+/// it may take far longer than for any after it. So it is made before the tries.
+const FIRST: &str = "the engine makes its first window";
 
 /// How long what is to come may take, and how long nothing has to come for.
 const COMES: Duration = Duration::from_secs(20);
+const FIRST_COMES: Duration = Duration::from_secs(120);
 const NEVER: Duration = Duration::from_secs(2);
 
 pub fn main() {
@@ -97,12 +101,19 @@ pub fn main() {
         if name == ANOTHER {
             run(typed_into);
         }
+        if name == FIRST {
+            run(|app| {
+                make_within(app, MAIN, FIRST_COMES);
+            });
+        }
         let (_, tries) = TRIES.iter().find(|(its, _)| *its == name).expect("a try");
         run(*tries);
     }
     make_hand();
     let this = std::env::current_exe().expect("this program");
-    let mut failed = 0;
+    let first = Command::new(&this).env(TRY, FIRST).spawn();
+    let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
+    let mut failed = u32::from(!says_how(FIRST, ended == Some(0)));
     for (name, _) in TRIES {
         let its = Command::new(&this).env(TRY, name).spawn();
         let ended = ends(its.expect("it starts"), COMES * 4);
@@ -601,7 +612,8 @@ fn no_list_by_a_script(app: &AppHandle) {
         only_cyfr(&before, NEVER * 2);
         press(app, SYSTEM);
     }
-    assert!(heard(app, SYSTEM).contains("pointerdown"));
+    let it = heard(app, SYSTEM);
+    assert!(it.contains("pointerdown"), "CYFR's page heard {it}");
     // Nor is anything chosen by it.
     assert_eq!(asks(app, MAIN, "it.value").as_deref(), Some(r#""line 0""#));
 }
@@ -726,7 +738,11 @@ fn shows(app: &AppHandle, label: &str, kind: &str, more: &str) {
 fn nothing_lies_over(app: &AppHandle, opens: impl Fn(&AppHandle)) -> BTreeSet<String> {
     let before = on_screen(id());
     opens(app);
-    until("a window of its own", || !since(&before).is_empty());
+    assert!(
+        comes(|| !since(&before).is_empty()),
+        "nothing opened, and the page heard {}",
+        heard(app, MAIN)
+    );
     alone_over(app, &before, NEVER);
     // Held back by the page until CYFR's window is there, or until about when it
     // comes: that takes the engine a while.
@@ -808,26 +824,29 @@ fn there<T: Send + 'static>(
     app: &AppHandle,
     does: impl FnOnce(&AppHandle) -> T + Send + 'static,
 ) -> T {
+    there_within(app, COMES, does)
+}
+
+fn there_within<T: Send + 'static>(
+    app: &AppHandle,
+    most: Duration,
+    does: impl FnOnce(&AppHandle) -> T + Send + 'static,
+) -> T {
     let (tells, told) = mpsc::channel();
     let its = app.clone();
     app.run_on_main_thread(move || {
         let _ = tells.send(does(&its));
     })
     .expect("the windows have a thread");
-    told.recv_timeout(COMES).expect("it does it")
+    told.recv_timeout(most)
+        .unwrap_or_else(|why| panic!("the windows' thread was not done within {most:?}: {why}"))
 }
 
 /// Opens the window of `label` as the shell does, with a page that notes what
 /// it hears. The application is before its person, as they start it: else what
 /// is on the screen already may lie over it and take the press.
 fn open(app: &AppHandle, label: &'static str) {
-    there(app, move |app| {
-        windows::make(app, label, u64::from(id()), Made).expect("it is made");
-        windows::arrange(app);
-        if let Some(main) = app.get_webview_window(label).filter(|_| label == MAIN) {
-            main.set_focus().expect("it comes to the front");
-        }
-    });
+    make_within(app, label, COMES);
     until("its page", || {
         asks(app, label, "document.readyState").as_deref() == Some(r#""complete""#)
     });
@@ -837,6 +856,16 @@ fn open(app: &AppHandle, label: &'static str) {
         "globalThis.heard = [];
          for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, () => heard.push(kind), true)",
     );
+}
+
+fn make_within(app: &AppHandle, label: &'static str, most: Duration) {
+    there_within(app, most, move |app| {
+        windows::make(app, label, u64::from(id()), Made).expect("it is made");
+        windows::arrange(app);
+        if let Some(main) = app.get_webview_window(label).filter(|_| label == MAIN) {
+            main.set_focus().expect("it comes to the front");
+        }
+    });
 }
 
 /// Takes it away as the shell does, which arranges the windows as it is told
@@ -922,7 +951,8 @@ fn press_with(app: &AppHandle, label: &str, button: &str) {
     let x = (f64::from(at.x) / by + 60.0).round();
     let y = ((f64::from(at.y) + f64::from(size.height) / 2.0) / by).round();
     let on = hand(&[button, &x.to_string(), &y.to_string()]);
-    // Another program's window may lie there: only Windows' hand says so.
+    // Another program's window may lie there, but not at a desktop of its own,
+    // whose hand says nothing.
     if !on.is_empty() {
         eprintln!("a {button} on {}", on.trim_end());
     }
