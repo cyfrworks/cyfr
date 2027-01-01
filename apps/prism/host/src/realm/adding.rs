@@ -45,6 +45,7 @@ use prima::link::{PeerKey, PlainLink, is_private_host};
 use prima::net::is_this_computer;
 use prima::words::titled;
 
+use super::held_back::Look;
 use super::{Act, Enrolled, Homes, Silence, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
@@ -726,7 +727,7 @@ impl Homes {
         let silence = self.homes[at].silence.get_or_insert_with(|| Silence {
             until: now.steady + QUIET_MS,
             says: Note::Unreached {},
-            is_looked_into: false,
+            look: Look::Owed,
         });
         silence.says = says;
     }
@@ -780,7 +781,7 @@ impl Homes {
             let waits = it.note.is_none() || adding.is_some_and(|adding| adding.is_of(&it.home));
             let silence = it.silence.as_ref().filter(|_| waits)?;
             // Once the account is read for it, that is when.
-            let is_read_for = silence.is_looked_into && self.is_held_back(at, silence);
+            let is_read_for = silence.look == Look::Goes && self.is_held_back(at, silence);
             (!is_read_for).then_some(silence.until)
         };
         self.homes.iter().enumerate().filter_map(until).min()

@@ -106,6 +106,7 @@ impl Homes {
         let is_read = kept.is_ok();
         self.kept = kept.unwrap_or_default();
         let (pending, begun) = (self.kept.pending.clone(), self.kept.begun.clone());
+        self.sign_in.clears_keys();
         let mut acts = self.follow_lock(now);
         // The program is another release than it last ran as. A newer one is
         // said once, below. What could not be read is not written over for it.
@@ -240,7 +241,11 @@ impl Homes {
                 }
                 signin::Act::Forget => self.keeps(|kept| kept.pending = None, acts),
                 signin::Act::Remember(account) => {
-                    self.keeps(|kept| kept.account = Some(account), acts);
+                    let begun = self.sign_in.begun().to_vec();
+                    self.keeps(
+                        |kept| (kept.account, kept.begun) = (Some(account), begun),
+                        acts,
+                    );
                 }
                 signin::Act::Open(address) => acts.push(Act::Open(address)),
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
@@ -280,7 +285,7 @@ impl Homes {
             SignInAct::Start => self.sign_in.start(&*self.draw, now.wall),
             SignInAct::Another => self.sign_in.start_another(&*self.draw, now.wall),
             SignInAct::Forget => {
-                if let Err(why) = self.sign_in.drops_keys() {
+                if let Err(why) = self.sign_in.drops_key() {
                     if let Some(page) = self.sign_in_page {
                         let why = not_forgotten(why);
                         let shown = self.surface.finish(page, why, now.steady);
@@ -491,6 +496,8 @@ impl Homes {
         if let Some(page) = self.switcher_page() {
             self.close_page(page, FormEnd::Closed, now, &mut acts);
         }
+        // A page that stands before theirs names no home of theirs any more.
+        acts.extend(self.newer_again(now));
         // They are called once for all of it, and for that.
         let mut goes = acts.split_off(before_any_window);
         goes.retain(|act| !matches!(act, Act::Calls(_)));

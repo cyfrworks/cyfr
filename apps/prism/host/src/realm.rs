@@ -2383,6 +2383,7 @@ impl Homes {
         };
         let mut acts = self.follow_lock(now);
         if self.stands == DeviceState::Unlocked {
+            self.sign_in.clears_keys();
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
         } else {

@@ -187,6 +187,67 @@ fn an_account_that_lists_the_device_no_more_is_forgotten_by_its_persons_word() {
     assert_eq!(app.kept.as_ref().unwrap().account, None);
 }
 
+/// A keyring that was locked as the account said so lets go of the key as soon as it
+/// is open, at a start too. It is the device's no more from the first moment.
+#[test]
+fn a_dead_key_that_is_locked_away_goes_as_that_is_opened() {
+    for at_a_start in [false, true] {
+        let mut app = App::is_in_by_a_link();
+        let log = replaced(&app);
+        app.holder.lock(true);
+        app.asks_after();
+        app.is_told_of(&log);
+        assert_eq!((app.holder.holds(), app.holder.left()), (Holds::Nothing, 1));
+        app.holder.lock(false);
+        if at_a_start {
+            app.starts_again();
+        } else {
+            let now = app.now();
+            let acts = app.homes.device(DeviceState::Unlocked, now);
+            app.done(acts);
+        }
+        assert_eq!(app.holder.left(), 0);
+        assert_eq!(app.shown["page"]["taken"]["how"], "replaced");
+    }
+}
+
+/// So it is with a key that was offered and is on no account: it is locked away as its
+/// person gives the sign-in up, and keeps nobody's account from being forgotten.
+#[test]
+fn a_key_that_was_offered_and_stays_keeps_no_account_here() {
+    let mut app = App::is_in_by_a_link();
+    let log = replaced(&app);
+    app.asks_after();
+    app.is_told_of(&log);
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    app.holder.lock(true);
+    app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
+    app.did();
+    app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
+    assert_eq!((app.kept_by(LINKED), app.keeps()), (None, Vec::new()));
+    assert_eq!(app.kept.as_ref().unwrap().account, None);
+    assert!(!app.did().iter().any(|it| it.contains("key_not_deleted")));
+    assert_eq!((app.holder.holds(), app.holder.left()), (Holds::Nothing, 1));
+    app.holder.lock(false);
+    app.starts_again();
+    assert_eq!(app.holder.left(), 0);
+}
+
+/// What was begun here is of the sign-in that is over, as its person's key is.
+#[test]
+fn what_was_begun_goes_with_the_key() {
+    let mut app = App::is_in_by_a_link();
+    let mut log = replaced(&app);
+    app.asks_after();
+    app.is_told_of(&log);
+    app.signs_in("start", &mut log, "alice");
+    assert_eq!(app.kept.as_ref().unwrap().begun.len(), 1);
+    log.replace(AT);
+    app.asks_after();
+    app.is_told_of(&log);
+    assert!(app.kept.as_ref().unwrap().begun.is_empty());
+}
+
 /// A home that is silent by its link may be so because it knows the account and
 /// not this device any more. So the account is asked, once, and nothing is said of
 /// the home before.
@@ -277,4 +338,38 @@ fn a_silent_home_that_has_not_let_this_key_in_may_not_know_it() {
     }
     app.is_told_of(&log);
     assert_eq!(app.note(), json!({"unplaced": {}}));
+}
+
+/// What was said of a silent home stands while the log is read again, which goes on for
+/// as long as that cannot be: its row says nothing else for that, whatever the next try
+/// there comes to.
+#[test]
+fn a_silence_that_was_said_stands_while_the_account_is_read_again() {
+    for (unmet, says) in [(None, "unplaced"), (Some(Unmet::Unrelayed), "unrelayed")] {
+        let mut app = App::is_in_by_a_link();
+        let mut log = replaced(&app);
+        app.asks_after();
+        app.is_told_of(&log);
+        let door = app.doors.get_mut(LINKED).unwrap();
+        (door.is_away, door.unmet) = (true, unmet);
+        app.signs_in("start", &mut log, "alice");
+        for _ in 0..40 {
+            app.pass(1_000);
+        }
+        assert_eq!(app.note(), Json::Null);
+        app.is_answered(&Directory::Unreachable);
+        let (mut again, mut is_checking) = (0, false);
+        for second in 0..300 {
+            assert_eq!(app.note(), json!({says: {}}), "{second}");
+            app.pass(1_000);
+            if app.homes.sign_in.is_checking() && !is_checking {
+                again += 1;
+            }
+            is_checking = app.homes.sign_in.is_checking();
+            if is_checking && second % 10 == 0 {
+                app.is_answered(&Directory::Unreachable);
+            }
+        }
+        assert!(again > 2, "it is read again");
+    }
 }

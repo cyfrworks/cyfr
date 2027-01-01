@@ -28,8 +28,16 @@ pub(super) struct Silence {
     /// Until when nothing is said.
     pub(super) until: Steady,
     pub(super) says: Note,
-    /// Whether the account was read for it, or is.
-    pub(super) is_looked_into: bool,
+    pub(super) look: Look,
+}
+
+/// How far the account is read for a silence.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    Owed,
+    Goes,
+    /// It was read, or could not be. That it is read again holds nothing back.
+    Done,
 }
 
 impl Homes {
@@ -53,6 +61,10 @@ impl Homes {
         if self.sign_in.is_checking() {
             return;
         }
+        let silences = self.homes.iter_mut().filter_map(|it| it.silence.as_mut());
+        for it in silences.filter(|it| it.look == Look::Goes) {
+            it.look = Look::Done;
+        }
         for home in self.origins() {
             let Some(at) = self.at(&home) else {
                 continue;
@@ -73,9 +85,14 @@ impl Homes {
         silence.is_some_and(|it| now.steady >= it.until && !self.is_held_back(at, it))
     }
 
-    /// Whether the account is to be read first, or is being read.
+    /// Whether the account is to be read first, or is being read for it.
     pub(super) fn is_held_back(&self, at: usize, silence: &Silence) -> bool {
-        self.is_by_link(at) && (!silence.is_looked_into || self.sign_in.is_checking())
+        let is_read_first = match silence.look {
+            Look::Owed => true,
+            Look::Goes => self.sign_in.is_checking(),
+            Look::Done => false,
+        };
+        is_read_first && self.is_by_link(at)
     }
 
     /// The account is read once for each silence that is to be told of.
@@ -86,9 +103,9 @@ impl Homes {
                 continue;
             }
             let silence = self.homes[at].silence.as_mut();
-            let is_due = |it: &&mut Silence| now.steady >= it.until && !it.is_looked_into;
+            let is_due = |it: &&mut Silence| now.steady >= it.until && it.look == Look::Owed;
             if let Some(silence) = silence.filter(is_due) {
-                silence.is_looked_into = true;
+                silence.look = Look::Goes;
                 looks = true;
             }
         }

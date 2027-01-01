@@ -816,7 +816,7 @@ fn a_device_its_account_removed_is_nobodys() {
 fn a_key_its_account_lists_no_more_is_nobodys_wherever_it_is_locked_away() {
     let mut device = Device::signed_out();
     device.holder.lock(true);
-    assert_eq!(device.sign_in.drops_keys(), Err(HolderError::Locked));
+    assert_eq!(device.sign_in.drops_key(), Err(HolderError::Locked));
     assert_eq!(device.holder.holds(), Holds::Own);
     device.sign_in.removed();
     assert_eq!(device.holder.holds(), Holds::Nothing);
@@ -953,6 +953,17 @@ fn whoever_presses_to_have_their_account_forgotten_has_it_forgotten() {
     assert!(device.sign_in.read(&account, &nothing, 1).is_empty());
     assert_eq!(device.sign_in.check(), [Act::Read(account)]);
     is_forgotten(device);
+}
+
+/// Its person opened the keyring and took the key from there by hand, once the press
+/// had found it locked.
+#[test]
+fn an_account_whose_key_is_gone_meanwhile_is_forgotten_as_its_person_asked() {
+    let mut device = Device::signed_out();
+    device.sign_in.check_to_forget();
+    device.holder.destroy_device().unwrap();
+    assert_eq!(device.read(1), [Act::Forget, Act::Show(Step::Start)]);
+    assert_eq!(device.sign_in.account(), None);
 }
 
 /// That an account is closed is signed by nobody, and it may be open again: it

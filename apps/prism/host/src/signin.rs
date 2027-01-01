@@ -847,7 +847,8 @@ impl SignIn {
         self.phase = Phase::Idle;
         let known = self.holder.key().map(|key| key.kid());
         let (Some(known), Some(account)) = (known, &mut self.account) else {
-            return Vec::new();
+            // A key that is not there is listed for nothing.
+            return if forgets { self.removed() } else { Vec::new() };
         };
         let seen = Some((account.seq, account.head));
         match reconcile(directory, &account.identifier, seen, &known, None) {
@@ -872,6 +873,8 @@ impl SignIn {
                     account.handle = handle.after(account.handle.as_ref());
                 }
                 let account = account.clone();
+                // What was begun here was of the sign-in that is over.
+                self.forgets_begun();
                 self.disowns();
                 vec![Act::Forget, Act::Remember(account), Act::Show(Step::Start)]
             }
@@ -1137,21 +1140,25 @@ impl SignIn {
         vec![Act::Remember(account.clone())]
     }
 
-    /// Destroys every key there is, for a person who has the account forgotten
-    /// here. Where one stays the account does too, to be forgotten again, and
+    /// Destroys the device's key, for a person who has the account forgotten
+    /// here. Where it stays the account does too, to be forgotten again, and
     /// where it is locked away this press has its person asked to open that.
-    pub fn drops_keys(&self) -> Result<(), HolderError> {
-        for gone in [self.holder.destroy_device(), self.holder.destroy_pending()] {
-            if let Err(why) = gone
-                && why != HolderError::Absent
-            {
+    pub fn drops_key(&self) -> Result<(), HolderError> {
+        match self.holder.destroy_device() {
+            Ok(()) | Err(HolderError::Absent) => Ok(()),
+            Err(why) => {
                 if why == HolderError::Locked {
                     self.holder.asks_to_open();
                 }
-                return Err(why);
+                Err(why)
             }
         }
-        Ok(())
+    }
+
+    /// What keeps the keys may be open now: what is left there of ones that are
+    /// nobody's goes.
+    pub fn clears_keys(&self) {
+        self.holder.clears();
     }
 
     /// Its person has the account forgotten here: the device is nobody's.

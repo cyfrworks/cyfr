@@ -4193,6 +4193,21 @@ fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     assert_eq!(app.did(), [""; 0], "nothing is done before the answer");
 }
 
+/// It stands before the page that asks them to sign in again.
+#[test]
+fn the_page_of_an_update_names_no_home_of_whoever_is_signed_out() {
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["older"], json!(["alice", "bob"]));
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    let page = app.update();
+    for names in ["older", "unknown", "unsent"] {
+        assert_eq!(page[names], json!([]), "{names}");
+    }
+}
+
 #[test]
 fn the_page_of_an_update_stays_until_the_app_starts_anew() {
     let mut app = App::live();
