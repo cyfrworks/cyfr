@@ -215,7 +215,7 @@ impl FakeHome {
                     audience: self.goes_by.clone(),
                     challenge: self.draws(),
                     expires_at: NOW + 1,
-                    return_to: return_to.expect("an address"),
+                    return_to: Some(return_to.expect("an address")),
                     purpose: sign_in::Purpose::SignIn,
                 };
                 self.asked = Some(request.clone());

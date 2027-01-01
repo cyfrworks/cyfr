@@ -55,7 +55,7 @@ describe("sign_in.json", () => {
       assert.equal(fragment(made), vectors.fragments.answers[name], name)
       composed++
     }
-    assert.equal(composed, 13)
+    assert.equal(composed, 16)
   })
 
   test("parses every answer's fragment back to the answer", () => {
