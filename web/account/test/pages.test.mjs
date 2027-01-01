@@ -1722,6 +1722,46 @@ describe("/account/devices adds a passkey", () => {
   })
 })
 
+describe("a passkey removed elsewhere while a page holds it", () => {
+  const shown = (doc) => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+  const REMOVED = "That passkey was removed. Use another one, or your recovery code."
+
+  // Alice's page, opened with her passkey, and what removes that passkey and
+  // has the browser answer with Bob's from then on.
+  async function opened(page, run) {
+    const net = world({policy: null})
+    const alice = await accountWithPasskey(net)
+    const bob = await accountWithPasskey(net, "bob")
+    await withDevice(alice.env)
+    let answering = alice
+    const asked = []
+    const passkeys = {assert: (options) => (asked.push(options.allow ? "that one" : "any"), answering.passkey.assert(options))}
+    const doc = documentFor(page)
+    await run(doc, {...alice.env, passkeys, leaving: () => {}})
+    const at = (id) => doc.getElementById(id)
+    await at("open").click()
+    assert.deepEqual(shown(doc), ["list"])
+    const removes = async () => {
+      const recovery = await Recovery.open(alice.env, await here(alice.env), alice.code)
+      await recovery.removeKey(identity.keys.passkey_1.kid)
+      answering = bob
+    }
+    return {doc, at, asked, removes, net}
+  }
+
+  test("Your devices asks for another, whatever was pressed, and lists that one's account", async () => {
+    for (const press of [(at) => at("add-passkey").click(), (at) => (at("keys").children[1].children[1].click(), at("keys").children[1].children[2].click())]) {
+      const {doc, at, asked, removes} = await opened("devices", devicesRun)
+      await removes()
+      await press(at)
+      assert.deepEqual([shown(doc), at("ask-error").textContent, asked], [["ask"], REMOVED, ["any"]])
+      await at("open").click()
+      assert.deepEqual([shown(doc), at("keys").children.length, asked], [["list"], 1, ["any", "any"]])
+      await until(() => at("whose").textContent === "@bob")
+    }
+  })
+})
+
 describe("/account/recover", () => {
   test("removes a key, adds a second code, then replaces everything with a new code, each signed by the code", async () => {
     const net = world()
