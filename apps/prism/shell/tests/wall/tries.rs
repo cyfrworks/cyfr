@@ -1029,10 +1029,16 @@ fn out_of_sight_and_back(app: &AppHandle) {
     open(app, MAIN);
     until("the window", is_seen);
     says(app, MAIN, "globalThis.written = 'half a'");
+    let is_told = |says: &str| {
+        let its = asks(app, MAIN, "document.visibilityState");
+        its.as_deref() == Some(says)
+    };
     windows::hides(app);
     until("the window is out of sight", || !is_seen());
+    until("its page knows", || is_told(r#""hidden""#));
     windows::shows_again(app);
     until("it is there again", is_seen);
+    until("its page knows that", || is_told(r#""visible""#));
     assert_eq!(asks(app, MAIN, "written").as_deref(), Some(r#""half a""#));
 
     windows::hides(app);
@@ -1044,8 +1050,10 @@ fn out_of_sight_and_back(app: &AppHandle) {
     });
     sleep(NEVER);
     assert!(!is_seen(), "nobody opened it");
+    until("the new one knows too", || is_told(r#""hidden""#));
     windows::shows_again(app);
     until("the one that was made meanwhile", is_seen);
+    until("and that it is seen", || is_told(r#""visible""#));
 }
 
 /// A card came while its person read that the app goes on: the host's window goes as

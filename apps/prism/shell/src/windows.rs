@@ -204,11 +204,19 @@ fn presses_here(app: &AppHandle) {
 /// Has the window in which CYFR asks be the one that its person has before them,
 /// where there is one by now.
 fn leads_to_what_asks(app: &AppHandle) {
-    if let Some(asking) = app.get_webview_window(SYSTEM) {
-        #[cfg(target_os = "linux")]
+    let Some(asking) = app.get_webview_window(SYSTEM) else {
+        return;
+    };
+    #[cfg(target_os = "linux")]
+    {
         shows(app, &asking);
-        let _ = asking.set_focus();
+        // They pressed at the desktop, and no window of the app's heard of it. An
+        // X11 desktop goes by when that was, and has the app say so.
+        if let (Ok(window), Some(press)) = (asking.gtk_window(), crate::press::now()) {
+            return crate::press::front(&window, Some(&press));
+        }
     }
+    let _ = asking.set_focus();
 }
 
 /// Its person closes the window of `label`: the application's, or the host's where
@@ -225,6 +233,8 @@ fn stays_open(app: &AppHandle, shell: &Shell, label: &str) -> bool {
     if goes_on && crate::tray::is_awaited(app, label) {
         return true;
     }
+    // What is said first comes before them by that press, and is no news to them.
+    presses_here(app);
     let closes = match goes_on {
         true => shell.closes(is_own, crate::tray::seen(app)),
         false => Closes::Ends,
@@ -232,7 +242,6 @@ fn stays_open(app: &AppHandle, shell: &Shell, label: &str) -> bool {
     match closes {
         Closes::Ends => is_kept(app, shell),
         Closes::Held => {
-            presses_here(app);
             leads_to_what_asks(app);
             true
         }
@@ -295,7 +304,21 @@ pub fn hides(app: &AppHandle) {
         }
         #[cfg(not(target_os = "macos"))]
         let _ = main.hide();
+        is_on_screen(&main, false);
     });
+}
+
+/// Tells the page of the application's window whether it `is` on a screen: it
+/// draws then, and counts as one that is looked at. The other two systems tell it
+/// by themselves.
+fn is_on_screen(main: &tauri::WebviewWindow, is: bool) {
+    #[cfg(windows)]
+    let _ = match is {
+        true => main.as_ref().show(),
+        false => main.as_ref().hide(),
+    };
+    #[cfg(not(windows))]
+    let _ = (main, is);
 }
 
 /// Has it be seen again. It takes the keyboard where its person pressed for it, and
@@ -317,6 +340,7 @@ pub fn shows_again(app: &AppHandle) {
         }
         #[cfg(target_os = "macos")]
         prism_platform::hides_no_more();
+        is_on_screen(&main, true);
         let _ = main.show();
         if is_asked_for {
             let _ = main.set_focus();
@@ -757,6 +781,7 @@ pub fn make<R: Resource>(
         let _ = destroys(&window.as_ref().window());
     } else if is_closed {
         // Nobody is called to what they do not see.
+        is_on_screen(&window, false);
     } else if is_away {
         let _ = window.minimize();
     } else if is_behind {

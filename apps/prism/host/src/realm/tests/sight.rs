@@ -337,6 +337,28 @@ fn the_window_comes_back_once_the_app_is_seen_nowhere() {
     }
 }
 
+/// The panel goes while they read that it shows the app: what they read counts, and
+/// not where it is as they have.
+#[test]
+fn what_goes_as_they_read_of_it_has_the_window_come_back() {
+    for closes in [App::closes, |app: &mut App| {
+        assert_eq!(app.closes_it(Seen::Nowhere), Some(true));
+    }] {
+        let mut app = App::live();
+        app.homes.kept.stays = Some(true);
+        assert_eq!(app.closes_it(Seen::Panel), Some(false));
+        app.is_seen(Seen::Nowhere);
+        closes(&mut app);
+        assert_eq!(app.did(), ["hide"]);
+        assert_eq!(app.homes.kept.told_stays, Some(Seen::Panel));
+        app.is_seen(Seen::Nowhere);
+        app.pass(10_000);
+        assert_eq!(app.is_seen(Seen::Nowhere), ["show"]);
+        assert_eq!(app.closes_it(Seen::Nowhere), Some(false));
+        assert!(app.says_so(), "they are told that nothing shows it");
+    }
+}
+
 /// Where nothing shows that the app runs, closing its window ends it, and the menu
 /// says so. Whoever wants it all the same turns it on, and is told that once.
 #[test]

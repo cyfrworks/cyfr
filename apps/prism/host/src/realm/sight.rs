@@ -32,7 +32,8 @@ pub(super) struct Sight {
     is_out: bool,
     /// Where it is seen without one, by the system's word.
     at: Seen,
-    /// Where its person was told that it is, as they closed it.
+    /// Where its person took it to be as they closed it: as the page said that they
+    /// read, or as it was then.
     told: Seen,
     /// Since when it is there no more.
     gone: Option<Steady>,
@@ -108,6 +109,7 @@ impl Homes {
             && !self.surface.is_unmade()
             && let Some((page, shown)) = self.surface.page_first(Page::Stays { seen }, now.steady)
         {
+            self.sight.told = seen;
             self.presented((page, Opened::Stays), shown, now, &mut acts);
             closes = Closes::Held;
         } else {
@@ -115,6 +117,7 @@ impl Homes {
                 closes = Closes::Closed;
                 acts.extend(self.system_dismissed(instance, now));
             }
+            self.sight.told = seen;
             self.goes_out_of_sight(now, &mut acts);
         }
         self.tell(&mut acts);
@@ -126,8 +129,8 @@ impl Homes {
     /// by now, and waits as the rest. A card called them while they sat here.
     pub(super) fn was_told_that_it_stays(&mut self, now: Now, acts: &mut Vec<Act>) {
         if self.hears_of_a_home() {
-            let seen = self.sight.at;
-            self.keeps(|kept| kept.told_stays = Some(seen), acts);
+            let told = self.sight.told;
+            self.keeps(|kept| kept.told_stays = Some(told), acts);
             self.goes_out_of_sight(now, acts);
             let waits = self.surface.owned_anew(now.steady);
             self.surfaced(waits, now, acts);
@@ -141,7 +144,6 @@ impl Homes {
         if !std::mem::replace(&mut self.sight.is_out, true) {
             acts.push(Act::HideMain);
         }
-        self.sight.told = self.sight.at;
         let waits = self.surface.out_of_sight(true, now.steady);
         self.surfaced(waits, now, acts);
     }
