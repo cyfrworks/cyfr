@@ -392,25 +392,24 @@ fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), 
     core.connections.end(tx, kid);
     core.unlocking.end(tx, kid, None);
     rows.signal(DEVICES);
-    // The installation it said hello through is listed no more: nothing
-    // keeps it for a device its person let go.
-    rows.drop_link_peers_by(&kid)?;
     core.link.changed(tx);
     Ok(())
 }
 
 /// Ends every device of `person` that waits, is let in or is suspended, and
-/// that `ends` says.
+/// that `ends` says. The installation it said hello through is listed no more,
+/// and neither is that of one which was out already: nobody lets it back in by
+/// what it was.
 pub(crate) fn end_where(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     person: PersonId,
     ends: impl Fn(&DeviceRow) -> bool,
 ) -> Result<(), Refusal> {
-    let rows = core.rows(tx);
-    for device in rows.devices_of(person)? {
-        let is_out = device.state == DeviceState::Removed && !device.suspended;
-        if !is_out && ends(&device) {
+    let rows = core.rows_mut(tx);
+    for device in rows.devices_of(person)?.into_iter().filter(ends) {
+        rows.drop_link_peers_by(&device.kid, None)?;
+        if !device.is_out() {
             end(core, tx, device)?;
         }
     }
@@ -583,7 +582,8 @@ pub(crate) fn lets_in<O: Operation>(
 }
 
 /// Removes the device `person` names `device`: it is let in no more, and
-/// comes back by nothing but their letting it in.
+/// comes back by nothing but their letting it in. The installation it said
+/// hello through is kept out with it, and is its way back.
 pub(crate) fn removes(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -613,7 +613,7 @@ pub(crate) fn is_removed(
     device: &str,
 ) -> Result<bool, Refusal> {
     match theirs(rows, person, device) {
-        Ok(device) => Ok(device.state == DeviceState::Removed && !device.suspended),
+        Ok(device) => Ok(device.is_out()),
         Err(why) if why == NO_DEVICE => Ok(false),
         Err(why) => Err(why),
     }
@@ -786,7 +786,7 @@ pub struct Waits {
     /// What it shows its person meanwhile: where they answer for it.
     pub message: &'static str,
     kid: Digest,
-    person: PersonId,
+    pub(crate) person: PersonId,
     peer: Option<PeerKey>,
     home: Home,
     ingress: Ingress,

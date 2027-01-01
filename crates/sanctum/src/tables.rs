@@ -258,12 +258,12 @@ arca::statements! { SanctumTables;
     UNREAD_DEVICES = update sanctum_devices set "unread = 1" where "put_out = 1";
     READ_DEVICES = update sanctum_devices set "unread = 0" where "person_id = :person_id AND unread = 1";
     SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "1";
-    // An installation that no device came through, one of somebody the home
-    // lets in no more, and one that stood by a device it does not let in.
+    // An installation that no device came through, and one of somebody the home
+    // lets in no more.
     DROP_STALE_LINK_PEERS = delete sanctum_link_peers
-        where "device_kid IS NULL OR person_id NOT IN (SELECT person_id FROM sanctum_people WHERE state = 'admitted') OR (state = 'standing' AND device_kid NOT IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted'))";
+        where "device_kid IS NULL OR person_id NOT IN (SELECT person_id FROM sanctum_people WHERE state = 'admitted')";
     DROP_LINK_PEERS_OF = delete sanctum_link_peers where "person_id = :person_id";
-    DROP_LINK_PEERS_BY = delete sanctum_link_peers where "device_kid = :device_kid";
+    DROP_LINK_PEERS_BY = delete sanctum_link_peers where "device_kid = :device_kid AND tunnel_key IS NOT :tunnel_key";
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
 
@@ -2240,9 +2240,13 @@ impl RowsMut<'_, '_> {
         self.run(READ_DEVICES, Binds(vec![("person_id", text(person))]))
     }
 
-    /// Lists no installation by the device `kid` any more.
-    pub(crate) fn drop_link_peers_by(&self, kid: &Digest) -> Kept<()> {
-        self.takes(DROP_LINK_PEERS_BY, Binds(vec![("device_kid", text(kid))]))
+    /// Lists no installation by the device `kid` any more, but for `but`.
+    pub(crate) fn drop_link_peers_by(&self, kid: &Digest, but: Option<&PeerKey>) -> Kept<()> {
+        let binds = Binds(vec![
+            ("device_kid", text(kid)),
+            ("tunnel_key", maybe(but, text)),
+        ]);
+        self.takes(DROP_LINK_PEERS_BY, binds)
     }
 
     /// Drops every invitation of `by`'s that nobody has used.
@@ -2651,8 +2655,6 @@ impl RowsMut<'_, '_> {
             DROP_ANSWERS,
             DROP_CODES,
             DROP_INVITATIONS,
-            // While the devices are as they were: an installation is a way
-            // back only for a device that was let in until now.
             DROP_STALE_LINK_PEERS,
             SUSPEND_LINK_PEERS,
             END_EVERY_SESSION,

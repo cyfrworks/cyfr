@@ -27,7 +27,8 @@ Every security statement here specifies three things: **the rule**, **what enfor
 - Another user's session, another home's claims, or any chat platform's claims about user identity.
 - Any payload returned by Locus.
 - A registry, CYFR's own among them. Its certificate says who answers, and nothing of what it answers: without a signer chosen for a namespace (`registry.set`), an entry of it is whatever its registry says it is, and so is which version is the latest. What bounds it then: nothing called `local`, and so nothing that ships with CYFR, is ever got from one; every part is held to the digest its manifest names; a version that is stored never changes; what was got is not used until its person chooses it; and once it is, its manifest and what its person allowed hold it as they hold any other.
-- `cyfr-hostd` and `cyfr-link` for anything beyond network connection origin.
+- `cyfr-hostd` for anything beyond network connection origin.
+- `cyfr-link` for who came by the tunnel and for what passes there, and for nothing else. The tunnel ends in it, so whoever takes it over reads and can change what goes by the private link meanwhile, a session among it, and can come as any installation the home lists. It holds no key of an account or a device, and lets nobody in.
 
 ### 1.3 Stated limits
 

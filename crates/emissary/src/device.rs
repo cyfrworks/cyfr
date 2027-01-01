@@ -397,7 +397,13 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         };
         let let_in = match self.devices().answer(asking, &answer).await {
             Ok(Greeted::LetIn(let_in)) => *let_in,
-            Ok(Greeted::Waits(waits)) => self.waits(&waits).await?,
+            Ok(Greeted::Waits(waits)) => {
+                let tracked = self.at.tracked.as_ref();
+                if let Some(Err(why)) = tracked.map(|tracked| tracked.waits(&waits)) {
+                    return Err(self.refuses(&why).await);
+                }
+                self.waits(&waits).await?
+            }
             Err(why) => return Err(self.refuses(&why).await),
         };
         self.holds(&let_in, true)?;

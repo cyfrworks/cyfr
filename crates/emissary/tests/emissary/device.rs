@@ -15,7 +15,7 @@ use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::testkit::{integer, text, vectors};
 use prima::{Ingress, OpName};
-use sanctum::testing::{Account, alice, bob};
+use sanctum::testing::{Account, alice, bob, carol};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -374,6 +374,24 @@ async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_answ
         assert_eq!((client_id, grant_id), (client.clone(), None));
         assert_eq!(device.closes().await, Close::StandingEnded.code());
     }
+}
+
+/// The same through the link, where the invitation that let it knock is used up by
+/// somebody else meanwhile: it is no stranger by then.
+#[tokio::test]
+async fn a_device_that_waits_through_the_link_waits_on_once_nobody_new_may_come() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let code = house.invites(&cookie).await;
+    let mut device = Device::opens_through(&house, alice(), peer(2)).await;
+    device.signs_in(None).await;
+    assert!(matches!(device.hears().await, FromHome::Waits(_)));
+    house.joins_by(&code, &carol()).await;
+    device.socket.hears_nothing().await;
+    let admit = json!({ "device": alice().device_kid(), "verdict": "admit" });
+    let settled = house.calls(&cookie, "pairing.settle", &admit).await;
+    assert_eq!(settled.status, 200, "{settled:?}");
+    device.admitted().await;
 }
 
 #[tokio::test]
