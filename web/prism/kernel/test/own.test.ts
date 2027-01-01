@@ -559,7 +559,7 @@ test("a place that came by the private link is called that, and not by the name 
 test("an invitation's link is said once, and only an administrator invites", async () => {
   assert.equal((await shown({ "athanor.get": { ok: { athanor: { administrator: false } } } })).button("Invite someone"), undefined);
   const code = Buffer.alloc(32, 7).toString("base64url");
-  const { button, page, answer, pass } = await shown({ "invitation.create": { ok: { invited: { invitation: "i", code, expires_at: 1 } } } });
+  const { button, page, answer, pass } = await shown({ "invitation.create": { ok: { invited: { invitation: "i", code, expires_at: Date.now() + 7 * 86_400_000 } } } });
   pass();
   button("Invite someone").click();
   // The page it was opened from went with its key, which had the focus: the form's field has it now, and not nothing.

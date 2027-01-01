@@ -12,7 +12,7 @@
 import { codeOf } from "../../shared/src/code.ts";
 import { el } from "./dom.ts";
 import type { Filled } from "./form.ts";
-import { CHATS, type Forms, isOwn } from "./forms.ts";
+import { CHATS, type Forms, isOwn, timed } from "./forms.ts";
 import { type Ways, readList, readWays } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { isObject } from "./wire/port.ts";
@@ -88,9 +88,6 @@ function another(ways: Ways | undefined, origin: string, opens: () => unknown, g
   const says = at === undefined ? `A new computer of yours comes by ${link}` : `${signs}Or ${has ? "it comes " : ""}by ${link}`;
   return [el("div", { class: "row" }, el("p", {}, says), gives("Add another computer of yours", opens))];
 }
-
-/** A time, as its reader's clock has it. */
-const timed = (at: unknown): string => new Date(Number(at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** Which sign-ins these are, by their ids. */
 const idsOf = (sessions: readonly Record<string, unknown>[] | undefined): string => (sessions ?? []).map(({ session }) => session).join();
