@@ -121,6 +121,11 @@ Var Holder
 Var Ended
 !define OPEN "${__FILEDIR__}\open.nsh"
 
+; A file that Windows refuses for another reason, such as its rights, is passed
+; over by nobody: a silent installation would put in the rest and say that all is
+; well.
+AllowSkipFiles off
+
 !macro NSIS_HOOK_PREINSTALL
   !include "${OPEN}"
 !macroend

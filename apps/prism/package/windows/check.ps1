@@ -261,6 +261,16 @@ foreach ($file in $app, $dial) {
 }
 Refuses
 
+"gives up where a file of it may not be written"
+icacls $dial /deny "$($me.Identity.Name):(WD,AD,WA,WEA,DE)" /Q | Out-Null
+$code = Run $Installer "/S"
+icacls $dial /reset /Q | Out-Null
+if (-not $code) { throw "the installer passed over $dial, and said that all is well" }
+$code = Run $Installer "/S"
+if ($code) { throw "the installer ended with $code" }
+Installed $Version
+Refuses
+
 "is removed while it is open, with all it wrote"
 Set-Content $written "by this one"
 Set-ItemProperty -LiteralPath $app IsReadOnly $true
