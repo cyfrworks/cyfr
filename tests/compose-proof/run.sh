@@ -2034,7 +2034,8 @@ restore_person_case() {
   cli_run restore-person restore "$snapshot" || status=$?
   [ "$status" -eq 0 ] || fail "cyfr restore exited $status: $(redact_log "$WORK/restore-person.log" | tail -n 20)"
   ! grep -q sudo "$WORK/restore-person.log" || fail "restore mentioned sudo"
-  grep -q "^Declared restore " "$WORK/restore-person.log" || fail "restore did not declare"
+  grep -qE "^Restored \([^ ]+ in CYFR $(env_value CYFR_INSTANCE_ID)\)\. " "$WORK/restore-person.log" ||
+    fail "cyfr restore does not say that it was declared in this CYFR: $(redact_log "$WORK/restore-person.log" | tail -n 20)"
   expect_head none localhost
 
   # Sign in anew (declared restore invalidates old sessions) and verify data
