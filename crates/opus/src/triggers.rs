@@ -407,17 +407,20 @@ pub(crate) fn due_at(
 
 /// Has the feed `id` be due at once, from `from` on: at the first moment that
 /// it was not fired for, as it may have been by what it was set to before, or
-/// by a clock that was ahead.
+/// by a clock that was ahead. What it still runs from before is stopped first,
+/// though nobody has heard yet that it was paused: a feed runs one at a time,
+/// and would start nothing beside that.
 pub(crate) fn at_once(
     rows: &AthanorTx<'_, '_>,
     (id, by): (StandingId, Revision),
     from: u64,
-) -> Read<()> {
+) -> Result<(), Refusal> {
+    while stop(rows, &rows::open(rows, id)?)? {}
     let mut at = from;
     while fired(rows, id, at)? {
         at += 1;
     }
-    due_at(rows, (id, by), Kind::Feed, Some(at))
+    Ok(due_at(rows, (id, by), Kind::Feed, Some(at))?)
 }
 
 /// So many minutes, in words.
@@ -565,7 +568,7 @@ pub(crate) fn wake<'x>(
             if is_decided {
                 return Ok(());
             }
-            return Ok(at_once(rows, (id, by), after)?);
+            return at_once(rows, (id, by), after);
         }
     } else {
         return Ok(());
