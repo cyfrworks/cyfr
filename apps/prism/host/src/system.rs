@@ -703,6 +703,11 @@ impl Surface {
         shown.is_some_and(|it| it.item.number() == Some(number) && now >= it.since + ms)
     }
 
+    /// Whether its document has the page `number` now.
+    pub(crate) fn has_up(&self, number: u64) -> bool {
+        self.shown.as_ref().and_then(|it| it.item.number()) == Some(number)
+    }
+
     /// Whether it was given up.
     pub(crate) fn is_unmade(&self) -> bool {
         matches!(self.document, Document::Unmade)

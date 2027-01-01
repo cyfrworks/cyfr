@@ -188,7 +188,7 @@ async fn goes(app: AppHandle, mut told: UnboundedReceiver<Does>) {
                 if place == ASKS {
                     IS_ASKED.store(false, Ordering::Release);
                     says_to_docks(&bus, waits);
-                    windows::is_not_told(&app);
+                    windows::then(&app, windows::is_not_told);
                 }
             }
         }

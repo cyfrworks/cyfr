@@ -30,6 +30,7 @@ pub mod at;
 
 use crate::presses::{self, Press};
 use crate::shell::held;
+use crate::windows::By;
 use crate::{Shell, windows};
 
 pub(crate) const QUIT: &str = "quit";
@@ -167,10 +168,19 @@ pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
         return chose(app, Some(choice));
     }
     let shell = app.state::<Shell>();
+    // A Mac's bar is there whatever window is, and the picture beside the clock has
+    // some of these too.
+    let by = match cfg!(target_os = "linux") {
+        true => By::Window,
+        false => By::Desktop(None),
+    };
     match Entry::of(event.id().as_ref()) {
+        Some(entry) if entry.opens() => {
+            shell.pressed(by, |homes, now| (true, homes.pressed(entry, now)));
+        }
         Some(entry) => shell.with(|homes, now| homes.pressed(entry, now)),
         None if event.id().as_ref() == QUIT => {
-            windows::is_kept(app, &shell, None);
+            shell.quits(by);
         }
         None if event.id().as_ref() == OPEN => windows::comes(app, None),
         None => {}
