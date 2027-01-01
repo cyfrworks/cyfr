@@ -57,11 +57,6 @@ export const SAYS = {
 /** What their person does on the app's pages, with the hands of `desk`. */
 export function pages(desk) {
   const presses = (called) => desk.presses("button", called);
-  const pressesLine = async (called) => {
-    console.log(`TRIAL ${Date.now()} presses ${called}`);
-    await desk.presses("menu item", called);
-    console.log(`TRIAL ${Date.now()} pressed`);
-  };
   /** Types the link to a home where the page asks for it, which opens it once it has let this computer in. */
   async function adds(host, link) {
     await desk.types("entry", "Link", link);
@@ -99,13 +94,13 @@ export function pages(desk) {
     /** Adds another, by the menu. */
     async adds(host, link) {
       await app.looksAtHomes();
-      await pressesLine(SAYS.another);
+      await desk.presses("menu item", SAYS.another);
       await adds(host, link);
     },
     /** Opens the home at `host`, which is not the one that is shown, by its line of the menu, which is called `line`. */
     async opens(host, line = host) {
       await app.looksAtHomes();
-      await pressesLine(line);
+      await desk.presses("menu item", line);
     },
     /** The same, until it is there. */
     async goes(host, line) {

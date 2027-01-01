@@ -5,7 +5,10 @@
 //! prompt is Windows' own, over the window its person has just pressed in, and
 //! says the card's title.
 
+use std::iter::successors;
 use std::sync::{Arc, mpsc};
+use std::thread::sleep;
+use std::time::Duration;
 
 use prism_host::keys::{Attended, CardFace, Presence, PresenceError, PresenceKind};
 use prism_host::outside::Clock;
@@ -17,12 +20,12 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetForegroundWindow, GetWindowThreadProcessId,
-    PostThreadMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
-    WINDOW_EX_STYLE, WM_QUIT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, FindWindowExW, GetForegroundWindow, GetWindowThreadProcessId,
+    PostMessageW, PostThreadMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SetWindowPos, WINDOW_EX_STYLE, WM_CLOSE, WM_QUIT, WS_POPUP,
 };
 use windows::core::{Error, HSTRING, Interface, PCWSTR, Result, factory, w};
-use windows_future::IAsyncOperation;
+use windows_future::{AsyncStatus, IAsyncAction, IAsyncOperation};
 
 use super::front::front;
 use super::lock::messages;
@@ -58,13 +61,46 @@ async fn asked(called: &str) -> std::result::Result<(), PresenceError> {
     let said = format!("Sign {called} in CYFR");
     // Of somebody who is in another program by now nothing is asked.
     let window = in_front().ok_or(PresenceError::Cancelled)?;
+    let others = prompts().collect::<Vec<_>>();
     let prompt = over(window, &said, UserConsentVerifier::RequestVerificationAsync)
         // A Windows that cannot be asked has no way to tell who is there.
         .map_err(|_| PresenceError::Unavailable)?;
-    // One that was answered has nothing to take away.
     let came = back_at(window, prompt.clone());
-    let came = or_taken_away(came, || drop(prompt.Cancel())).await;
+    let came = or_taken_away(came, || takes_away(prompt.clone(), others.clone())).await;
     came.map_or(Err(PresenceError::Failed), told)
+}
+
+/// How long until a prompt is looked at again that is to go.
+const AGAIN: Duration = Duration::from_millis(50);
+
+/// Has `prompt` go, whose window is there by now or comes yet, and is none of
+/// the `others`. Called off by Windows' own way, it is forgotten, and its window
+/// stays there with nobody behind it. Told to close, it ends as its person
+/// would have it end. One that was answered is over.
+#[expect(unsafe_code, reason = "a message to a window has no safe way in")]
+fn takes_away(prompt: IAsyncOperation<Came>, others: Vec<isize>) {
+    IAsyncAction::spawn(move || {
+        while prompt.Status()? == AsyncStatus::Started {
+            for its in prompts().filter(|it| !others.contains(it)) {
+                let its = Some(HWND(its as *mut _));
+                // SAFETY: the message says no more than that, and one to a
+                // window that is gone goes nowhere.
+                let _ = unsafe { PostMessageW(its, WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            }
+            sleep(AGAIN);
+        }
+        Ok(())
+    });
+}
+
+/// The windows in which Windows Hello asks somebody now, for whichever program.
+#[expect(unsafe_code, reason = "others' windows have no safe way in")]
+fn prompts() -> impl Iterator<Item = isize> {
+    let next = |after: Option<HWND>| {
+        // SAFETY: it only looks.
+        unsafe { FindWindowExW(None, after, w!("Credential Dialog Xaml Host"), None) }.ok()
+    };
+    successors(next(None), move |it| next(Some(*it))).map(|it| it.0 as isize)
 }
 
 /// What came of a prompt.

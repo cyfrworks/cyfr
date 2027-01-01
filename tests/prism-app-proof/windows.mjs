@@ -183,7 +183,7 @@ const WINDOWS = {
     await run("taskkill", ["/f", "/im", "SystemPropertiesPerformance.exe"], { check: false });
     await run("taskkill", ["/f", "/im", "OneDrive.exe"], { check: false });
     await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"]);
-    return Object.assign(its, { hand }, await hello({ desk, hand, password }));
+    return Object.assign(its, await hello({ desk, hand, password }));
   },
 };
 

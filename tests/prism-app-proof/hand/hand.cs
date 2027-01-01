@@ -133,27 +133,13 @@ static class Hand
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char letter);
 
-    [StructLayout(LayoutKind.Sequential)] struct Gui { public int Size, Flags; public nint Active, Focus, Capture, Menu, Move, Caret; public int L, T, R, B; }
-    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Gui into);
-    static void Travels(int x, int y)
-    {
-        GetCursorPos(out var from);
-        var screen = System.Windows.Forms.SystemInformation.PrimaryMonitorSize;
-        const int Steps = 12;
-        for (var step = 1; step <= Steps; step++)
-        {
-            var (atX, atY) = (from.X + (x - from.X) * step / Steps, from.Y + (y - from.Y) * step / Steps);
-            mouse_event(0x8001, (atX * 65536 + screen.Width - 1) / screen.Width, (atY * 65536 + screen.Height - 1) / screen.Height, 0, 0);
-            Thread.Sleep(10);
-        }
-        Thread.Sleep(60);
-    }
-    static int Holds = 60;
     static void Press(int x, int y)
     {
-        Travels(x, y);
+        SetCursorPos(x, y);
+        mouse_event(1, 0, 0, 0, 0);
+        Thread.Sleep(100);
         mouse_event(2, 0, 0, 0, 0);
-        Thread.Sleep(Holds);
+        Thread.Sleep(60);
         mouse_event(4, 0, 0, 0, 0);
         Thread.Sleep(60);
     }
@@ -393,8 +379,6 @@ static class Hand
                 SetCursorPos(at.X, at.Y);
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
-            case "travels": Travels(int.Parse(rest[0]), int.Parse(rest[1])); break;
-            case "holds": Holds = int.Parse(rest[0]); break;
             case "keys": Keys(rest); break;
             case "writes": Writes(rest[0]); break;
             case "windows": lock (Came) return Came.ToArray();

@@ -22,19 +22,19 @@ jobs:
       with:
         name: homes-arm64
         path: homes
-        run-id: '53138937552'
+        run-id: '53148277424'
         github-token: ${{ github.token }}
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: cyfr-windows-x64-test
         path: package
-        run-id: '53138937552'
+        run-id: '53148277424'
         github-token: ${{ github.token }}
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: beside-windows-x64-test
         path: beside
-        run-id: '53138937552'
+        run-id: '53148277424'
         github-token: ${{ github.token }}
     - run: 'set -euo pipefail
 
@@ -43,14 +43,14 @@ jobs:
         tests/prism-app-proof/machine/emulator.sh
 
         '
-    - timeout-minutes: 25
-      run: cargo build --release --manifest-path tests/prism-app-proof/watch/Cargo.toml --target-dir watch-target && mkdir -p pictures && (watch-target/release/watch.exe > pictures/watch.log 2>&1 &) && PROOF_MACHINE=$PWD/homes/machine node tests/prism-app-proof/proof.mjs package/*.exe beside pictures --keep
+    - timeout-minutes: 20
+      run: PROOF_MACHINE=$PWD/homes/machine node tests/prism-app-proof/proof.mjs package/*.exe beside pictures --keep
     - if: always()
       run: cp "$(cygpath "$TEMP")"/cyfr-desk-*/own*.png pictures/ || true
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: always()
       with:
-        name: pictures-menu-x64-${{ matrix.planted }}
+        name: pictures-whole-x64-${{ matrix.planted }}
         path: pictures
     strategy:
       fail-fast: false
@@ -58,7 +58,8 @@ jobs:
         planted:
         - '1'
         - '2'
-    name: menu-x64 ${{ matrix.planted }}
+        - '3'
+    name: whole-x64 ${{ matrix.planted }}
 'on':
   push:
     branches:

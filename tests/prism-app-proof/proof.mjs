@@ -162,24 +162,6 @@ async function slice() {
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
 
-  {
-    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-    await desk.presses("button", "home.test, your CYFRs"); await desk.sees("Add a CYFR…"); await desk.keys("Escape"); await wait(800);
-    const ways = {
-      async press() { await desk.hand("holds", "60"); await desk.presses("button", "home.test, your CYFRs"); },
-      async held() { await desk.hand("holds", "500"); await desk.presses("button", "home.test, your CYFRs"); await desk.hand("holds", "60"); },
-      async key() { await desk.keys("Return"); },
-      async rests() { await desk.hand("holds", "60"); await desk.presses("button", "home.test, your CYFRs"); await wait(3000); },
-    };
-    for (let n = 0; n < 44; n++) {
-      const way = Object.keys(ways)[n % 4];
-      await ways[way](); await wait(700);
-      console.log(`TRIAL ${Date.now()} ${way}`);
-      await desk.hand("travels", "92", "146"); await wait(150); await desk.hand("travels", "95", "147"); await wait(150);
-      await desk.keys("Escape"); await wait(500);
-    }
-    throw new Error("the trial is through");
-  }
   if (!desk.isThere) {
     await sendsPicture(desk, said);
     await opensAgain("home.test");
