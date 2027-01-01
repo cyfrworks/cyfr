@@ -257,8 +257,10 @@ func TestADismissalIsTakenBackByTheNextStandby(t *testing.T) {
 	if claim := claimOf(t, bucket, home); claim.Standby != b.key.ID() {
 		t.Errorf("its claim is %+v", claim)
 	}
-	fails.Store(false)
+	// A try that was answered before that node was lost deletes nothing either: it is refused as the one
+	// before it. A deletion is let through once this one has said that nobody answers, and none comes.
 	b.says(home, "nothing of it is deleted", a.key.ID())
+	fails.Store(false)
 	b.Standbys.Answers = 100 * time.Millisecond
 	if err := b.clear(home); err != nil {
 		t.Fatal(err)
