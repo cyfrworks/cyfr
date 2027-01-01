@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Runs Tauri's command on the shell, for every system a package is made on:
-#   apps/prism/package/tauri.sh build --bundles app --no-sign -- --locked
+#   apps/prism/package/tauri.sh build --bundles app --no-sign --config ../package/mac/links.json -- --locked
 #
 # The app has the version a release of this tree has, and trusts the key that
 # scripts/release/app.py says for its updates, a release's where FOR_RELEASE is

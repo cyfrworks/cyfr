@@ -405,6 +405,7 @@ mod tests {
             account: None,
             adds: false,
             adding: None,
+            offered: None,
         };
         let told = [
             ToSystem::Page {
