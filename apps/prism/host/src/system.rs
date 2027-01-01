@@ -418,8 +418,6 @@ struct Shown {
     item: Item,
     /// Its number among all presentations.
     seq: u64,
-    /// Since when it is presented.
-    since: Steady,
     token: String,
     stage: Stage,
     press: Press,
@@ -1582,7 +1580,6 @@ impl Surface {
         self.shown = Some(Shown {
             item,
             seq,
-            since: now,
             token,
             stage: Stage::Guarded {
                 until: now + GUARD_MS,
