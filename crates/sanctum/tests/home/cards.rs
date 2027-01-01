@@ -2023,6 +2023,7 @@ async fn a_yes_lets_out_the_credential_its_card_named_and_no_other() {
     let mut hers = a_key("Hers", "api_key", KEY, 1);
     hers["destination"]["paths"] = json!(["/v1"]);
     home.stores(&me, hers).await;
+    home.stores(&me, a_key("Later", "api_key", OTHER, 1)).await;
     home.lends_key(person_of(&me), KEY, json!({ "everyone": {} }))
         .await;
     let line = |by: &Caller, number| asks(by, number, "code", credential("openai"));
@@ -2046,9 +2047,10 @@ async fn a_yes_lets_out_the_credential_its_card_named_and_no_other() {
     for (by, line, _) in &asked {
         cards.push(names(by, line).await);
     }
-    // Each has another by now that is used before it.
-    home.stores(&me, a_key("First", "api_key", OTHER, 1)).await;
-    makes(&home.sanctum, id(OTHER), CredentialKind::ApiKey, None, true).await;
+    // Each has another by now that is used before it: she says so of one that she
+    // had, and he stores one of his own.
+    let first = json!({ "entry": OTHER, "default": true });
+    answer(home.update(&me, first).await);
     let his = a_key("His", "api_key", THIRD, 1);
     let card = self::asked(home.put(&him, raw(his.clone())).await);
     answer(home.signs(&him, &bob(), card).await);
