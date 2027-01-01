@@ -1,16 +1,66 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-use std::sync::mpsc::channel;
+//! The windows here are the test's own and are handed in. None is a prompt, and
+//! none of the desktop's is looked for.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
+use std::time::Duration;
 
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WS_CHILD, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DispatchMessageW, IsWindow, MSG, PM_REMOVE, PeekMessageW, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WS_CHILD, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::HSTRING;
 
 use super::*;
+
+const CYFRS: &str = "Sign “Store this credential” in CYFR";
+const ANOTHERS: &str = "Open the vault of another program";
+
+/// Puts up windows as prompts are: each called as all of them are, with what it
+/// says inside. They are of a thread that hears what they are told.
+struct Desktop(Sender<&'static str>, Receiver<isize>);
+
+impl Desktop {
+    #[expect(unsafe_code, reason = "windows have no safe way in")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the windows' own thread, which ends with the test"
+    )]
+    fn new() -> Self {
+        let (asks, asked) = channel();
+        let (tells, told) = channel();
+        thread::spawn(move || {
+            let mut message = MSG::default();
+            loop {
+                match asked.recv_timeout(Duration::from_millis(5)) {
+                    Ok(says) => tells.send(prompt(says)).unwrap(),
+                    Err(why) if why == std::sync::mpsc::RecvTimeoutError::Disconnected => return,
+                    Err(_) => {}
+                }
+                // SAFETY: `message` is written to.
+                while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    // SAFETY: it is a message this thread was just handed.
+                    unsafe { DispatchMessageW(&message) };
+                }
+            }
+        });
+        Self(asks, told)
+    }
+
+    fn shows(&self, says: &'static str) -> HWND {
+        self.0.send(says).unwrap();
+        HWND(self.1.recv().unwrap() as *mut _)
+    }
+}
+
+fn prompt(says: &str) -> isize {
+    let whole = window("Windows Security", WS_POPUP | WS_VISIBLE, None);
+    window(says, WS_CHILD | WS_VISIBLE, Some(whole));
+    whole.0 as isize
+}
 
 #[expect(unsafe_code, reason = "a window has no safe way in")]
 fn window(called: &str, style: WINDOW_STYLE, of: Option<HWND>) -> HWND {
@@ -25,45 +75,57 @@ fn window(called: &str, style: WINDOW_STYLE, of: Option<HWND>) -> HWND {
     .unwrap()
 }
 
-/// None of these is a prompt, and nobody is told to close: what a window says
-/// is read here, whoever's it is.
-#[test]
+/// Which of `these` are there still, once what they were told has come to them.
 #[expect(unsafe_code, reason = "a window has no safe way in")]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "windows are of a thread, which has to hear what they are asked"
-)]
-fn a_window_is_known_by_what_it_says_in_it() {
-    const SAID: &str = "Sign “Store this credential” in CYFR";
-    let (tells, told) = channel();
-    let (ends, ended) = channel::<()>();
-    let has = thread::spawn(move || {
-        let of = |says| {
-            let whole = window("Windows Security", WS_POPUP | WS_VISIBLE, None);
-            window(says, WS_CHILD | WS_VISIBLE, Some(whole));
-            whole.0 as isize
+fn stay<const N: usize>(these: [HWND; N]) -> [bool; N] {
+    thread::sleep(Duration::from_millis(200));
+    // SAFETY: it only looks.
+    these.map(|it| unsafe { IsWindow(Some(it)) }.as_bool())
+}
+
+/// Its person went back to CYFR's prompt, or to the other: the one that was
+/// pressed last lies on top, and comes first.
+#[test]
+fn whichever_lies_on_top_cyfrs_own_is_closed() {
+    let desktop = Desktop::new();
+    for is_cyfrs_on_top in [true, false] {
+        let [own, other] = [CYFRS, ANOTHERS].map(|it| desktop.shows(it));
+        let these = match is_cyfrs_on_top {
+            true => [own, other],
+            false => [other, own],
         };
-        let all = [of(SAID), of("Sign “Open a link” in CYFR"), of("")];
-        tells.send(all).unwrap();
-        let mut message = MSG::default();
-        while ended.try_recv().is_err() {
-            // SAFETY: `message` is written to.
-            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
-                // SAFETY: it is a message this thread was just handed.
-                unsafe { DispatchMessageW(&message) };
-            }
-            thread::sleep(std::time::Duration::from_millis(5));
-        }
-        for it in all {
-            // SAFETY: it is this thread's own window.
-            unsafe { DestroyWindow(HWND(it as *mut _)) }.unwrap();
-        }
-    });
-    let all = told.recv().unwrap();
-    let reads = Reads::out(SAID).unwrap();
-    let says = || all.map(|it| reads.says(HWND(it as *mut _)));
-    assert_eq!(says(), [true, false, false]);
-    ends.send(()).unwrap();
-    has.join().unwrap();
-    assert_eq!(says(), [false; 3], "they are gone");
+        closes_of(these.into_iter(), CYFRS);
+        assert_eq!(stay([own, other]), [false, true]);
+    }
+}
+
+/// The other program asked first, and CYFR's own is not there yet, or does not
+/// say yet what it asks: nothing is closed in its place.
+#[test]
+fn nothing_is_closed_in_the_place_of_one_that_is_still_to_come() {
+    let desktop = Desktop::new();
+    let [other, silent] = [ANOTHERS, ""].map(|it| desktop.shows(it));
+    closes_of([silent, other].into_iter(), CYFRS);
+    assert_eq!(stay([other, silent]), [true; 2]);
+    let own = desktop.shows(CYFRS);
+    closes_of([own, silent, other].into_iter(), CYFRS);
+    assert_eq!(stay([own, other, silent]), [false, true, true]);
+}
+
+/// Windows asks again in another window after a PIN that was wrong.
+#[test]
+fn a_window_that_comes_in_the_place_of_one_is_closed_too() {
+    let desktop = Desktop::new();
+    let other = desktop.shows(ANOTHERS);
+    for _ in 0..2 {
+        let own = desktop.shows(CYFRS);
+        closes_of([own, other].into_iter(), CYFRS);
+        assert_eq!(stay([own, other]), [false, true]);
+    }
+    // One that is gone by now is no reason to close another.
+    let gone = desktop.shows(CYFRS);
+    closes_of([gone].into_iter(), CYFRS);
+    assert_eq!(stay([gone]), [false]);
+    closes_of([gone, other].into_iter(), CYFRS);
+    assert_eq!(stay([other]), [true]);
 }
