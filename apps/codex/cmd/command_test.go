@@ -24,26 +24,50 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// runCommand runs the command line with args, as given, under ctx.
-func runCommand(t *testing.T, ctx context.Context, args ...string) (string, error) {
+// freshCommandLine has the command line be as a process of its own finds it, now and
+// again when the test ends: cobra keeps what one run was given, each flag's value
+// among it, to the next.
+func freshCommandLine(t *testing.T) {
 	t.Helper()
-	// Cobra keeps a flag's value from one execution to the next; each run
-	// here is a process of its own.
-	reset := func() {
-		resetFlags()
-		rootCmd.SetArgs(nil)
-	}
-	reset()
-	t.Cleanup(reset)
 	var forget func(c *cobra.Command)
 	forget = func(c *cobra.Command) {
 		c.SetContext(nil)
+		c.Flags().VisitAll(func(f *pflag.Flag) {
+			if err := f.Value.Set(f.DefValue); err != nil {
+				t.Errorf("--%s of %s does not take its default: %v", f.Name, c.CommandPath(), err)
+			}
+			f.Changed = false
+		})
 		for _, sub := range c.Commands() {
-			sub.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
 			forget(sub)
 		}
 	}
-	forget(rootCmd)
+	fresh := func() {
+		forget(rootCmd)
+		rootCmd.SetArgs(nil)
+	}
+	fresh()
+	t.Cleanup(fresh)
+}
+
+// What one run of the command line was given, the next is not.
+func TestARunIsGivenNothingOfTheOneBefore(t *testing.T) {
+	t.Run("the one before", func(t *testing.T) {
+		if out, err := runCommand(t, t.Context(), "update", "--version", testVersion, "--yes", "--no-interactive", "--help"); err != nil {
+			t.Fatalf("cyfr update --help answered %v\n%s", err, out)
+		}
+	})
+	updateCmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if f.Changed || f.Value.String() != f.DefValue {
+			t.Errorf("--%s is still %q", f.Name, f.Value)
+		}
+	})
+}
+
+// runCommand runs the command line with args, as given, under ctx.
+func runCommand(t *testing.T, ctx context.Context, args ...string) (string, error) {
+	t.Helper()
+	freshCommandLine(t)
 	rootCmd.SetArgs(args)
 	var err error
 	out := captureStdout(t, func() { err = Execute(ctx) })

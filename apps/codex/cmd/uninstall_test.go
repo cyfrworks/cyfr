@@ -1137,7 +1137,6 @@ func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
 			openRealEngine(s.docker)
 			s.installed = []string{appPackage}
 			own := listing(t, filepath.Join(s.home, ".cyfr"))
-			t.Cleanup(func() { _ = uninstallCmd.Flags().Set("yes", "false") })
 			out, err := runCommand(t, t.Context(), "uninstall", "--yes")
 			if err != nil {
 				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
