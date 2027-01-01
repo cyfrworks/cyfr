@@ -129,8 +129,8 @@ const STEPS: readonly Step[] = [
   {
     to: thread,
     only: asks,
-    // What the page of a thread that nothing was said in has them do first: ask whoever invited them, or what it shows in that one's place. Where something was said, the box they write in.
-    targets: () => [".its-aqua .acts button", ".composer"],
+    // What the page of a thread that nothing was said in has them do first: ask whoever invited them, or what it shows in that one's place. Where something was said, the thread's own line of an Aqua that couldn't answer, if there is one. Never the box: what is written there goes to the Aqua that has no key.
+    targets: () => [".its-aqua .acts button", ".turn"],
     keeps: [".composer"],
     says: ({ invited }) => ["Your Aqua needs a key", `Ask ${invited ?? "an administrator of this CYFR"} to share a key with you, or connect one of your own in Settings.`],
   },

@@ -59,10 +59,10 @@ test("the first and the last card say how their Aqua stands: to whoever runs thi
   assert.match(own.first[1], /once it is set up, at the end of this tour/);
   assert.deepEqual([own.last, own.at], [["Set up your Aqua", "Connect a program or a key here. One is enough."], ["#aqua-connect"]]);
   assert.deepEqual(own.places.slice(-2), ["settings", "settings"]);
-  // A guest is told at once, is led to no page of Settings, and ends at what today's thread has them ask, or at the box where that is gone.
+  // A guest is told at once, is led to no page of Settings, and ends at what today's thread has them ask, or at its line of an Aqua that couldn't answer where that is gone.
   const guest = ends({ runs: false, stands: "unset", bar: true, canvas: true, invited: "Mira" });
   assert.equal(guest.first[1], "Your assistant. It answers here once it has a key.");
-  assert.deepEqual([guest.last, guest.at], [["Your Aqua needs a key", "Ask Mira to share a key with you, or connect one of your own in Settings."], [".its-aqua .acts button", ".composer"]]);
+  assert.deepEqual([guest.last, guest.at], [["Your Aqua needs a key", "Ask Mira to share a key with you, or connect one of your own in Settings."], [".its-aqua .acts button", ".turn"]]);
   assert.ok(guest.places.every((page) => page === "thread"));
   // Whoever invited them is gone, or nobody did.
   assert.match(ends({ runs: false, stands: "unset", bar: true, canvas: true }).last[1], /^Ask an administrator of this CYFR to share a key with you/);
@@ -155,9 +155,11 @@ function shown({ file, unset = false, keyed = false, me = { administrator: true 
   acts.append(asks, sets);
   const first = el("div", { class: "its-aqua" }) as unknown as Page;
   first.append(acts);
+  // The thread's own line of a turn, which says that an Aqua couldn't answer and is not there while nothing is to be said.
+  const turn = Object.assign(el("div", { class: "turn", hidden: "" }) as unknown as Page, { rect: box(420, 600, 660, 40) });
   const main = el("main", { tabindex: "-1" }) as unknown as Page;
   const element = around.element as unknown as Page;
-  body.append(element, ...Object.values(parts), first, main);
+  body.append(element, ...Object.values(parts), first, turn, main);
   const [card, ring] = [element.classed("walkthrough-card")[0]!, element.classed("walkthrough-ring")[0]!];
   card.rect = box(0, 0, 352, 150);
   const reads = async () => {
@@ -166,7 +168,7 @@ function shown({ file, unset = false, keyed = false, me = { administrator: true 
     await turns();
   };
   return {
-    body, kernel, appearance, around, element, card, ring, parts, asks, main, went, reads,
+    body, kernel, appearance, around, element, card, ring, parts, asks, first, turn, main, went, reads,
     title: () => card.tagged("h2")[0]!.textContent,
     words: () => card.tagged("p")[0]!.textContent,
     count: () => card.classed("walkthrough-count")[0]!.textContent,
@@ -285,6 +287,15 @@ test("somebody who was invited and has no key is told so at once, and ends on to
   on.asks.hidden = true;
   await turns();
   assert.deepEqual([on.ring.style.left, on.ring.style.width], ["715px", "160px"]);
+  // They have written already, and that page is gone. The box writes to the Aqua that has no key, so nothing has a ring: the card is in the corner, and leads nowhere.
+  on.first.hidden = true;
+  on.passes(700);
+  await turns();
+  assert.deepEqual([on.ring.hasAttribute("data-placed"), on.card.style.left, on.card.style.top, on.keys()], [false, "912px", "634px", ["Back", "Done"]]);
+  // The thread says in a line of its own that their Aqua couldn't answer: the ring is round that.
+  on.turn.hidden = false;
+  await turns();
+  assert.deepEqual([on.ring.hasAttribute("data-placed"), on.ring.style.left, on.ring.style.top], [true, "415px", "595px"]);
 });
 
 test("a thread that has no canvas, and no way to one, has no card for it", async () => {
