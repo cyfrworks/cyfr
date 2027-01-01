@@ -8,7 +8,7 @@
 
 import { basename } from "node:path";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 
 /** What a page or a card says by which it is known. */
 export const SAYS = {

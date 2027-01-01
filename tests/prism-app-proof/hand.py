@@ -21,6 +21,8 @@
 #   ["scrolls", PROGRAM]                     turns the wheel over its dialog, to its end
 #   ["keys", KEY…]                           presses keys, wherever they go
 #   ["writes", TEXT]                         types TEXT, wherever it goes
+#   ["before"]                               whose window is in front, and whose lies where
+#                                            the mouse is, each with what it is called
 import array
 import ctypes
 import json
@@ -148,6 +150,17 @@ class X11:
 
     def writes(self, text):
         self.does("type", "--delay", "20", text)
+
+    def before(self):
+        def asked(*what):
+            return subprocess.run(["xdotool", *what], capture_output=True, text=True).stdout.strip()
+
+        def whose(window):
+            with open(f"/proc/{asked('getwindowpid', window) or 'self'}/comm") as name:
+                return f"{name.read().strip()}: {asked('getwindowname', window)}"
+
+        under = dict(line.split("=") for line in asked("getmouselocation", "--shell").split())["WINDOW"]
+        return {"front": whose(asked("getactivewindow")), "under": whose(under)}
 
 
 def american():
@@ -292,6 +305,14 @@ class Wayland:
         for letter in text:
             self.types(letter)
 
+    def before(self):
+        # A window fills its workspace here, so the one in front is the one under the mouse too.
+        all_there = [self.asked("get_tree")]
+        for it in all_there:
+            all_there += it["nodes"] + it["floating_nodes"]
+        front = next((f"{it['app_id']}: {it['name']}" for it in all_there if it.get("focused") and it.get("pid")), "nobody: nothing")
+        return {"front": front, "under": front}
+
 
 screen = Wayland() if "WAYLAND_DISPLAY" in os.environ else X11()
 
@@ -345,6 +366,8 @@ def does(what, *rest):
         return screen.keys(*rest)
     if what == "writes":
         return screen.writes(*rest)
+    if what == "before":
+        return screen.before()
     name, *rest = rest
     if what == "shows":
         return "\n".join(f"{role}: {text}" for _, role, text in lines(name) if text)
