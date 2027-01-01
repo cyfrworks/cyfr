@@ -389,7 +389,8 @@ fn typed_into(app: &AppHandle) {
 }
 
 /// A home is switched from elsewhere, or its page ends, while its person has
-/// the menu open. Or the menu never came, since another program has one open.
+/// the menu open. Or the menu never came, since
+/// another program has the pointer.
 #[cfg(target_os = "linux")]
 fn nothing_taken_after_a_menu(app: &AppHandle) {
     let nothing = on_screen(id());
@@ -404,19 +405,19 @@ fn nothing_taken_after_a_menu(app: &AppHandle) {
     types_elsewhere(app, |app| open(app, SYSTEM));
     close(app, SYSTEM);
     press(app, MAIN);
-    there(app, |_| has_all(true));
+    there(app, |_| has_pointer(true));
     let before = on_screen(id());
     asks_for_the_menu(app);
     sleep(NEVER);
     assert_eq!(since(&before), [""; 0]);
-    there(app, |_| has_all(false));
+    there(app, |_| has_pointer(false));
     types_elsewhere(app, |app| open(app, SYSTEM));
 }
 
-/// Has the pointer and the keyboard as another program's menu does, or gives
-/// them back. To the X server whoever has a connection of their own is one.
+/// Has the pointer to itself as another program may, or gives it back. To the X
+/// server whoever has a connection of their own is one.
 #[cfg(target_os = "linux")]
-fn has_all(is: bool) {
+fn has_pointer(is: bool) {
     use gtk::gdk::prelude::SeatExt as _;
     use gtk::gdk::{Display, GrabStatus, SeatCapabilities, Window, WindowAttr, WindowType};
     thread_local!(static ITS: Display = Display::open("").expect("the same screen"));
@@ -432,7 +433,14 @@ fn has_all(is: bool) {
     let window = Window::new(root.as_ref(), &attributes);
     window.show();
     ITS.with(Display::sync);
-    let status = seat.grab(&window, SeatCapabilities::ALL, true, None, None, None);
+    let status = seat.grab(
+        &window,
+        SeatCapabilities::ALL_POINTING,
+        true,
+        None,
+        None,
+        None,
+    );
     assert_eq!(status, GrabStatus::Success);
 }
 
