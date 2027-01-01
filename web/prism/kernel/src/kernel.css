@@ -103,12 +103,11 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 /* The desktop app asks in a window of its own, which the dialog fills. */
 .surface dialog { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; box-shadow: none; background: var(--surface-ground); }
 .surface dialog::backdrop { background: var(--surface-ground); }
-/* There the line above has the CYFR's tile, as the list has it, with its name and its whole origin beside it and who is signed in under them. */
-.surface .whose:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, auto) minmax(0, 1fr); align-items: baseline; gap: 0 8px; background: var(--surface-ground); }
-.surface .whose .tile { grid-row: 1 / span 2; align-self: start; width: 34px; height: 34px; margin-right: 4px; font-size: 14px; }
+/* There the line above has the CYFR's tile, as the list has it, and beside it its name, its whole origin and who is signed in, each on a row of its own: a long address has the width of the line, at large letters too. */
+.surface .whose:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 12px; background: var(--surface-ground); }
+.surface .whose .tile { grid-row: 1 / span 3; align-self: start; width: 34px; height: 34px; font-size: 14px; }
 .surface .whose .tile::before { content: attr(data-letters); }
 .surface .whose .name { color: var(--ink-primary); font-size: 0.95rem; font-weight: var(--weight-semibold); }
-.surface .whose .who { grid-column: 2 / -1; }
 .surface .answers { background: var(--surface-ground); }
 /* What is signed for stands in a box of its own, raised from the ground. */
 .surface dialog :is(dl, pre) { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
@@ -232,9 +231,16 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 /* The whole box answers the pointer that is at its key, and no part of it alone. */
 .cyfr:has(> button.opens:hover) { background: var(--surface-subtle); }
 .cyfr .top, .chip { display: flex; align-items: center; gap: 12px; }
+/* Where the row is too narrow for both, as at large letters, what it does goes under its name, which stays. */
+.cyfr .top { flex-wrap: wrap; }
+.cyfr .meta { flex: 1 1 4.5rem; min-width: 4.5rem; }
+.cyfr .meta strong { white-space: normal; overflow-wrap: anywhere; }
+.cyfrs { overflow-x: hidden; }
 .cyfr .does { flex: none; padding: 6px 15px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-raised); font-size: 0.9rem; font-weight: var(--weight-semibold); white-space: nowrap; }
 .cyfr .now { flex: none; padding: 0 6px; color: var(--ink-muted); font-size: 0.87rem; font-weight: var(--weight-medium); white-space: nowrap; }
-.cyfr .stands { display: flex; align-items: flex-start; gap: 8px; padding-left: 52px; color: var(--ink-secondary); font-size: 0.9rem; overflow-wrap: anywhere; }
+.cyfr .stands { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; padding-left: 52px; color: var(--ink-secondary); font-size: 0.9rem; }
+/* What it says shares its line with its mark and wraps in itself, by words: what else stands there goes under it where there is no room. */
+.cyfr .stands > span:not([class]) { flex: 0 1 auto; max-width: calc(100% - 16px); }
 .cyfr .stands > .dot { margin-top: 0.42em; }
 .cyfr .stands > .spin { margin-top: 0.12em; }
 .cyfr .stands > .badge { margin-top: -1px; }
@@ -255,10 +261,25 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .manage > div { position: absolute; z-index: 2; inset-block-start: 100%; inset-inline-end: 0; display: grid; gap: 2px; min-width: 9rem; padding: 6px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
 .manage > div button { border: 0; border-radius: var(--radius-md); text-align: left; font-weight: var(--weight-medium); }
 .manage > div button:hover { background: var(--surface-subtle); }
+.manage[data-up] > div { inset-block: auto 100%; }
 [data-face="list"] form > input { grid-area: 2 / 1; }
 [data-face="list"] .approve { grid-area: 2 / 2; }
 [data-face="list"] .status { grid-row: 3; margin-top: 8px; }
 [data-face="list"] .foot { grid-area: 4 / 1 / auto / -1; }
+/* In a narrow window, as with large letters, the page has less of an edge, and in a low one the whole page scrolls and not the list in it: the rows have the room. */
+@media (max-width: 24rem) {
+  .surface dialog[data-face][open] { padding-inline: 16px; }
+  .cyfr .stands { padding-left: 0; }
+  .cyfr .beside, .cyfr details.more { padding-left: 15px; }
+  .foot { padding-inline: 0 44px; justify-content: flex-start; }
+}
+@media (max-height: 32rem) {
+  .surface dialog[data-face="list"][open] { overflow: auto; }
+  [data-face="list"] form { display: flex; flex: none; }
+  [data-face="list"] form > input { flex: none; }
+  [data-face="list"] .answers { display: flex; }
+  [data-face="list"] .cyfrs { overflow: visible; }
+}
 /* The CYFR a page waits for. */
 .chip { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
 [data-face] form > .lead { margin-block: 0; }
