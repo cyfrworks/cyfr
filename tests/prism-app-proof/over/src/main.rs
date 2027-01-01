@@ -43,6 +43,12 @@ fn asks() {
         let _ = UserConsentVerifier::CheckAvailabilityAsync().and_then(|it| it.join());
         let prompt: windows_future::IAsyncOperation<UserConsentVerificationResult> = unsafe { verifier.RequestVerificationForWindowAsync(HWND(it as *mut _), &HSTRING::from("Sign “Store this credential” in CYFR")) }.unwrap();
         if kind("again") { println!("asked: {}", now()); let was = unsafe { EnableWindow(at(&S), true) }; println!("enabled again, and was {}: {}", if was.as_bool() { "off" } else { "on" }, now()); }
+        for ms in [0u64, 40, 90, 130, 170, 300] { if kind(&format!("early{ms}")) { let it = prompt.clone(); std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            let w = unsafe { FindWindowW(w!("Credential Dialog Xaml Host"), None) }.unwrap_or_default();
+            if w.is_invalid() { println!("none is there after {ms}: {:?}", it.Cancel()); } else { println!("told to close after {ms}: {:?}", unsafe { PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)) }); }
+            for _ in 0..8 { std::thread::sleep(Duration::from_millis(400)); println!("then {:?}, there {}: {}", it.Status().map(|it| it.0), unsafe { FindWindowW(w!("Credential Dialog Xaml Host"), None) }.is_ok(), now()); }
+        }); } }
         if kind("taken") { let it = prompt.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(6000)); println!("taken back: {:?} at {}", it.Cancel(), now()); std::thread::sleep(Duration::from_millis(1500)); println!("then {:?}: {}", it.Status(), now()); }); }
         if kind("closed") { std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(6000)); unsafe { let w = FindWindowW(w!("Credential Dialog Xaml Host"), None).unwrap_or_default(); println!("told to close {}: {:?}", called(w), PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0))); } std::thread::sleep(Duration::from_millis(1500)); println!("then: {}", now()); }); }
         if kind("gone") { std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(6000)); println!("its window goes"); unsafe { let _ = PostMessageW(Some(at(&S)), WM_CLOSE, WPARAM(0), LPARAM(0)); } std::thread::sleep(Duration::from_millis(1500)); println!("then: {}", now()); }); }
