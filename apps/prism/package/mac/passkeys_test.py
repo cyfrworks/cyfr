@@ -5,7 +5,6 @@
 
 import base64
 import datetime
-import hashlib
 import json
 import os
 import pathlib
@@ -48,7 +47,8 @@ def der(one):
 
 
 def known(one):
-    return hashlib.sha1(der(one)).hexdigest().upper()
+    said = subprocess.run(["openssl", "x509", "-noout", "-fingerprint", "-sha1"], input=one, check=True, capture_output=True).stdout
+    return said.decode().strip().partition("=")[2].replace(":", "")
 
 
 (OLD, KEY), (NEW, _) = made(20), made(400)

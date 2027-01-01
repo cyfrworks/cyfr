@@ -33,7 +33,6 @@ usage.
 
 import base64
 import datetime
-import hashlib
 import json
 import os
 import pathlib
@@ -120,7 +119,9 @@ def whose(held):
 
 
 def fingerprint(certificate):
-    return hashlib.sha1(certificate).hexdigest().upper()
+    """What Apple's tools call a certificate by."""
+    said = openssl("x509", "-inform", "DER", "-noout", "-fingerprint", "-sha1", of=certificate).stdout.decode()
+    return said.strip().partition("=")[2].replace(":", "")
 
 
 def ends(certificate):
@@ -162,10 +163,10 @@ def signer(profile, held, at_hand, now):
     ours = {fingerprint(one): one for one in held}
     # One that ran out is at hand no more, and is what there is to say.
     usable = [one for one in ours if one in at_hand] or list(ours)
-    named = [fingerprint(one) for one in profile.get("DeveloperCertificates", [])]
-    meant = [one for one in usable if one in named]
+    named = profile.get("DeveloperCertificates", [])
+    meant = [one for one in usable if ours[one] in named]
     if not meant:
-        refuse(f"the profile is for the certificate {' or '.join(named) or 'of nobody'}, and the one that is stored is "
+        refuse(f"the profile is for the certificate {' or '.join(map(fingerprint, named)) or 'of nobody'}, and the one that is stored is "
                f"{' and '.join(usable) or 'none'}: both have to be of one making{RENEWS.format(app=called())}")
     if len(meant) != 1:
         refuse(f"the profile is for {len(meant)} certificates that are stored, and the app is signed by one: {', '.join(meant)}")
