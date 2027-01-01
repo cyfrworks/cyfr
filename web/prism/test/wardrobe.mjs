@@ -77,11 +77,11 @@ await proof(async (keep) => {
   await page.call(APP, click, ".rail button", "Settings");
   await page.call(APP, click, ".sections button", "Your Aqua");
   await page.waitFor(APP, "the crew", () => document.querySelectorAll(".row img.face").length === 2);
-  const byName = await until("the face by the name", () => page.call(APP, inRow, "scout"));
+  const byName = await until("the face by the name", () => page.call(APP, inRow, "Scout"));
   // Their Aqua has its own face, and no way to another.
-  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".row button")].filter((one) => one.textContent === "Change avatar").map((one) => one.getAttribute("aria-label"))), ["Change the avatar of scout", "Change the avatar of scribe"]);
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".row button.face-key")].map((one) => one.title)), ["Change the avatar of Scout", "Change the avatar of Scribe"]);
 
-  await press(".row button", "Change the avatar of scout");
+  await press(".row button", "Change the avatar of Scout");
   const first = await settled("the wardrobe", ({ open }) => open.join() === "Fur");
   assert.deepEqual([first.says, first.over, first.fits, first.face === byName], ["Avatar, by their name", true, true, true], "it opens on the face the row had");
   await shoot("1-wardrobe-opens");
@@ -162,9 +162,9 @@ await proof(async (keep) => {
   await press(".wardrobe-tones button", "Colour: Wine");
   await settled("its colour again", ({ face }) => face === toned.face);
   await press(".wardrobe button", "Done");
-  await until("the keyboard back at Change avatar", async () => (await focused()) === "Change the avatar of scout");
+  await until("the keyboard back at Change avatar", async () => (await focused()) === "Change the avatar of Scout");
   const kept = await until("the face in the row", async () => {
-    const now = await page.call(APP, inRow, "scout");
+    const now = await page.call(APP, inRow, "Scout");
     return now && now !== byName && now;
   });
   assert.equal(await page.call(APP, () => document.querySelector(".wardrobe")), null);
@@ -174,8 +174,8 @@ await proof(async (keep) => {
   await page.goto(`${home.origin}/`);
   // Its person is on the page they were on.
   await page.waitFor(APP, "the crew again", () => document.querySelectorAll(".row img.face").length === 2);
-  await until("the kept face", async () => (await page.call(APP, inRow, "scout")) === kept);
-  await press(".row button", "Change the avatar of scout");
+  await until("the kept face", async () => (await page.call(APP, inRow, "Scout")) === kept);
+  await press(".row button", "Change the avatar of Scout");
   await settled("the wardrobe again", ({ says }) => says === "Avatar, as you chose it");
   await press(".wardrobe button", "Shuffle");
   const chance = await settled("a face by chance", ({ face }) => face !== toned.face);
@@ -191,7 +191,7 @@ await proof(async (keep) => {
   const over = await settled("the face of the name", ({ says }) => says === "Avatar, by their name");
   assert.deepEqual([over.face === first.face, over.over, chance.face === first.face], [true, true, false]);
   await press(".wardrobe button", "Done");
-  await until("the face by the name in the row", async () => (await page.call(APP, inRow, "scout")) === byName);
+  await until("the face by the name in the row", async () => (await page.call(APP, inRow, "Scout")) === byName);
   step("the home keeps a face across a reload, Shuffle draws another, Enter twice on Start over loses no face, and Start over gives it back to the name");
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");

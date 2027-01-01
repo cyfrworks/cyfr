@@ -197,7 +197,7 @@ async function slice() {
 
   // ── a message, its turn, and its line card ─────────────────
   await page.call(APP, say, "What is the weather?");
-  await page.waitFor(APP, "the turn at its card", () => document.querySelector(".turn").textContent === "Your Aqua is waiting for your answer.Answer");
+  await page.waitFor(APP, "the turn at its card", () => document.querySelector(".turn").textContent === "Ada is waiting for your answer.Answer");
   await answer("Send your OpenAI key?", "Allow once");
   await page.waitFor(APP, "the Aqua's answer", () => document.querySelectorAll(".said li").length === 2);
   assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [said.className, said.textContent])), [
@@ -240,7 +240,7 @@ async function slice() {
   assert.equal(await page.call(APP, () => document.querySelector(".asking").hidden), false);
   await page.call(APP, click, "button", "Stop");
   await page.waitFor(KERNEL, "the withdrawn card to close", () => !document.querySelector("dialog.system").open);
-  await page.waitFor(APP, "the turn over", () => document.querySelector(".turn").textContent === "" && document.querySelector(".said > li:last-child").textContent === "Your Aqua was stopped before it answered.");
+  await page.waitFor(APP, "the turn over", () => document.querySelector(".turn").textContent === "" && document.querySelector(".said > li:last-child").textContent === "Ada was stopped before it answered.");
   step("a turn waiting at a card is stopped from the thread, and its card is withdrawn");
 
   // A card that moves is not answered where it lands: its guard starts anew.

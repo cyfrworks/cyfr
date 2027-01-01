@@ -340,7 +340,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const programs = options.programs && new StubPrograms(options.programs, opens, (session) => terminals.get(session)?.isOver !== false);
   let cardSeq = 0;
   let listsSeq = 0;
-  let turn: { id: string; card?: string } | undefined;
+  let turn: { id: string; card?: string; by?: Json } | undefined;
 
   const load = async () => {
     manifest = JSON.parse(await readFile(`${options.dist}/manifest.json`, "utf8"));
@@ -642,7 +642,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (programs) return { ok: { crew: { aqua: { ...aqua, ...(role.is !== undefined && { is: role.is }) }, members: [...crewed].map(([name, { text, tools = [], ...member }]) => ({ ...member, name, text, tools })) } } };
         // Whoever has said nothing here yet has nobody in their crew, and so no Aqua.
         if (options.unused) return { ok: { crew: { aqua, members: [] } } };
-        return { ok: options.crew ? { crew: { aqua: { ...aqua, is: options.crew[0] }, members: options.crew.map((name, nth) => ({ ...one, name, retired: nth === (options.crew?.length ?? 0) - 1 && nth > 0, ...wears(name) })) } } : listed };
+        return { ok: options.crew ? { crew: { aqua: { ...aqua, is: options.crew[0] }, members: options.crew.map((name, nth) => ({ ...one, name, title: titled(name), retired: nth === (options.crew?.length ?? 0) - 1 && nth > 0, ...wears(name) })) } } : listed };
       }
       // A face that was chosen is kept, as a home keeps it: each choice is a revision.
       case "crew.inspect": {
@@ -652,9 +652,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (!member) return { refusal: refusal("not_found", "crew_member_not_found", "Nobody in your crew has that name.", "handler") };
           return { ok: { crew: { crew: { ...member, name: args.name, offered: false, release: { revision: 1 } } } } };
         }
-        const { crew } = (reads(op, { name: "aqua" }) as Json).crew;
+        const { crew } = (reads(op, { name: "ada" }) as Json).crew;
         const held = faces.get(args.name);
-        return options.crew?.includes(args.name) ? { ok: { crew: { crew: { ...crew, name: args.name, text: `You are ${args.name}.`, revision: held?.revision ?? 1, ...(held?.avatar ? { avatar: held.avatar } : {}) } } } } : { ok: reads(op, args) };
+        return options.crew?.includes(args.name) ? { ok: { crew: { crew: { ...crew, name: args.name, title: titled(args.name), text: `You are ${args.name}.`, revision: held?.revision ?? 1, ...(held?.avatar ? { avatar: held.avatar } : {}) } } } } : { ok: reads(op, args) };
       }
       case "crew.set": {
         if (programs && args.name === "aqua") return { ok: { set: { revision: ++role.revision } } };
@@ -723,7 +723,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const stopped = turn;
         turn = undefined;
         if (stopped.card) end(stopped.card, "withdrawn");
-        say({ turn: { id: stopped.id, state: "stopped" } }, args.thread);
+        say({ turn: { id: stopped.id, state: "stopped", ...stopped.by } }, args.thread);
         return { ok: { stopped: { turn: stopped.id } } };
       }
       case "file.list": {
@@ -846,16 +846,20 @@ export async function stubHome(options: Options): Promise<StubHome> {
     return { entry: { ...(reads(op, args) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } };
   }
 
+  /** What one of a crew that is given by its names is called. */
+  const titled = (name: string) => `${name.slice(0, 1).toUpperCase()}${name.slice(1)}`;
+
   /** One turn of the Aqua's: a model call its person is asked about, then its answer. */
   async function answer(body: string, of: string): Promise<void> {
-    const mine = { id: id("turn") } as { id: string; card?: string };
+    const mine = { id: id("turn") } as { id: string; card?: string; by?: Json };
     // In the thread of one of the crew it is they who answer.
     const { member } = threads.find((thread) => thread.id === of) ?? {};
     // Who of the crew answers: the one the thread is with, as themselves, or whoever is the Aqua, as that. Nobody, while nobody is the Aqua.
-    const is = programs ? role.is : options.unused ? undefined : "ada";
-    const titleOf = (name: string) => (programs ? (crewed.get(name)?.title ?? name) : name === "ada" ? "Ada" : name);
+    const is = programs ? role.is : options.unused ? undefined : (options.crew?.[0] ?? "ada");
+    const titleOf = (name: string) => (programs ? (crewed.get(name)?.title ?? name) : titled(name));
     const who = member !== undefined ? { name: member, title: titleOf(member), as_aqua: false } : is !== undefined ? { name: is, title: titleOf(is), as_aqua: true } : undefined;
     const by = who ? { by: who } : {};
+    mine.by = by;
     turn = mine;
     say({ turn: { id: mine.id, state: "working", ...by } }, of);
     // An Aqua that uses a program is answered by that, as it stands now: one that is not there or not signed in answers nobody, and the turn says which.

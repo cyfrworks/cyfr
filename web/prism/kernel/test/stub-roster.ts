@@ -107,12 +107,12 @@ export function reads(op: string, args: Json): Json | undefined {
     case "session.whose":
       return { whose: { account: "per_0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0ea11ce001" } };
     case "crew.list":
-      return { crew: { aqua: { text: "You are Aqua.", tools: [], revision: 1, shipped: true, is: "ada" }, members: [{ name: "ada", title: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
+      return { crew: { aqua: { text: "You are Aqua.", tools: [], revision: 1, shipped: false, is: "ada" }, members: [{ name: "ada", title: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
     case "crew.inspect": {
       const whole = { name: args.name, revision: 1, retired: false, offered: false };
       if (args.name === "rules") return { crew: { crew: { ...whole, release: { revision: 1, text: "Be kind." } } } };
-      // The role has its own words and what it may use, and whoever of the crew has it thinks for it.
-      if (args.name === "aqua") return { crew: { crew: { ...whole, release: { revision: 1, text: `You write what you are asked to write. ${"You say what you are not sure of, and ask before you guess. ".repeat(6)}`, tools: [] } } } };
+      // The role has its person's own words beside those it comes with, and whoever of the crew has it thinks for it.
+      if (args.name === "aqua") return { crew: { crew: { ...whole, text: "You are Aqua.", release: { revision: 1, text: `You write what you are asked to write. ${"You say what you are not sure of, and ask before you guess. ".repeat(6)}`, tools: [] } } } };
       return { crew: { crew: { ...whole, title: "Ada", release: { revision: 1 }, text: "You write.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, tools: [] } } };
     }
     case "memory.list":
