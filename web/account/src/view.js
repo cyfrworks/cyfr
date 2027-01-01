@@ -162,8 +162,9 @@ export function stillWaits(doc, button, errorId) {
 
 /**
  * Run the `action` of `button`, showing what went wrong in the element
- * `errorId`. One runs at a time: until it is over the page's other buttons
- * are disabled, and `button` does nothing more. It says so and is not
+ * `errorId`. One runs at a time: until it is over the page's other buttons and
+ * its fields are disabled, so that what is shown stays what was asked with, and
+ * `button` does nothing more. It says so and is not
  * disabled, which would take the keyboard's focus from it. A request past
  * its time takes no answer, so its button goes; where the button is not on
  * screen any more, the focus goes to what is said. Where the server said to
@@ -171,7 +172,7 @@ export function stillWaits(doc, button, errorId) {
  */
 export async function attempt(doc, button, errorId, action, holds = () => [button]) {
   if (stillWaits(doc, button, errorId) || button.getAttribute("aria-disabled") === "true") return
-  const others = [...doc.querySelectorAll("main button")].filter((other) => other !== button && !other.disabled)
+  const others = [...doc.querySelectorAll("main :is(button, input, select, textarea)")].filter((other) => other !== button && !other.disabled)
   for (const other of others) other.disabled = true
   button.setAttribute("aria-disabled", "true")
   say(doc, errorId, "")

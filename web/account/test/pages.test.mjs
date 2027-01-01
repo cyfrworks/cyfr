@@ -1917,7 +1917,7 @@ function documentFor(page) {
     for (const [, held] of inner.matchAll(/\bid="([^"]+)"/g)) if (held !== id) elements.get(held).section = section
     return section
   })
-  const buttons = [...html.matchAll(/<button\b[^>]*\bid="([^"]+)"/g)].map(([, id]) => elements.get(id))
+  const controls = [...html.matchAll(/<(?:button|input|select|textarea)\b[^>]*\bid="([^"]+)"/g)].map(([, id]) => elements.get(id))
   const made = (node) => (node.children ?? []).flatMap((child) => [...(child.tag === "button" ? [child] : []), ...made(child)])
   const heard = {}
   const single = {main: new Element("", "main"), 'meta[name="build"]': {content: html.match(/<meta name="build" content="([^"]*)">/)[1]}}
@@ -1927,7 +1927,7 @@ function documentFor(page) {
     activeElement: null,
     addEventListener: (event, handler) => (heard[event] = handler),
     getElementById: (id) => elements.get(id),
-    querySelectorAll: (what = "main > section") => ({"main > section": sections, "main button": [...buttons, ...[...elements.values()].flatMap(made)]})[what],
+    querySelectorAll: (what = "main > section") => ({"main > section": sections, "main :is(button, input, select, textarea)": [...controls, ...[...elements.values()].flatMap(made)]})[what],
     createElement: (tag) => new Element("", tag),
     createTextNode: (textContent) => ({textContent}),
     /** The elements that hold `text`: as their own text, or in any attribute or property of theirs. */
@@ -2207,6 +2207,30 @@ describe("one press at a time", () => {
       await pressed
       assert.equal(doc.getElementById(errorId).textContent, page === "devices" ? NONE_PICKED : NONE_YET, page)
       assert.deepEqual([button["aria-disabled"], doc.activeElement === button], [undefined, true], page)
+    }
+  })
+
+  test("a name and its terms stay as they were asked with until the answer, and can be changed after a refusal", async () => {
+    const net = world()
+    const passkey = await authenticator(identity.keys.passkey_1, null)
+    const {create} = passkey
+    let answers
+    passkey.create = (options) => new Promise((made, refuse) => (answers = {made: () => made(create(options)), refuse: () => refuse(Object.assign(new Error("no"), {name: "NotAllowedError"}))}))
+    const doc = documentFor("new")
+    const at = (id) => doc.getElementById(id)
+    await createdRun(doc, environment(passkey, net))
+    at("name").value = "alice"
+    at("accept").checked = true
+    at("name").handlers.input()
+    const held = () => ["name", "accept"].map((id) => at(id).disabled)
+    for (const end of ["refuse", "made"]) {
+      answers = null
+      const pressed = at("create").click()
+      await until(() => answers)
+      assert.deepEqual(held(), [true, true])
+      answers[end]()
+      await pressed
+      assert.deepEqual([held(), at("show-code").hidden], [[false, false], end === "refuse"])
     }
   })
 

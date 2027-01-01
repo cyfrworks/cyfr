@@ -321,7 +321,7 @@ button.danger {
   color: var(--status-bad);
 }
 
-button:disabled,
+:disabled,
 button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
