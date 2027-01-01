@@ -182,6 +182,7 @@ static class Hand
     delegate bool Each(nint window, nint with);
     [DllImport("user32.dll")] static extern bool EnumWindows(Each each, nint with);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint which);
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out int process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint window, StringBuilder text, int most);
@@ -198,6 +199,9 @@ static class Hand
         EnumWindows((window, _) =>
         {
             if (!IsWindowVisible(window) || !GetWindowRect(window, out var rect) || rect.Right <= rect.Left || rect.Bottom <= rect.Top) return true;
+            // One that became part of another as they were looked through, such as
+            // the page of a card in the card's window, is none of its own.
+            if (GetAncestor(window, 2) != window) return true;
             if (DwmGetWindowAttribute(window, 14, out var cloaked, 4) == 0 && cloaked != 0) return true;
             GetWindowThreadProcessId(window, out var id);
             string whose;
