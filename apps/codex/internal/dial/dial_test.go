@@ -297,6 +297,47 @@ func TestAChangeOfTheNetworkBeginsAnew(t *testing.T) {
 	}
 }
 
+// Who waits for an answer as the network changes waits for the new client's,
+// and not for one that cannot come any more.
+func TestWhoWaitsGoesOnWithTheNewClient(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	_, k := s.lets()
+	s.mu.Lock()
+	s.admits[k.Public()] = false
+	s.mu.Unlock()
+	d, err := onLoopback(s.link, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	first := d.current()
+	opened := make(chan error, 1)
+	began := time.Now()
+	go func() {
+		conn, err := d.Dial(context.Background())
+		if err == nil {
+			conn.Close()
+		}
+		opened <- err
+	}()
+	for asked := 0; asked == 0; time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		asked = s.asked
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	s.admits[k.Public()] = true
+	s.mu.Unlock()
+	d.renew(first)
+	if err := <-opened; err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > announcedWithin*3/4 {
+		t.Errorf("it waited %v", took)
+	}
+}
+
 // watches is whether m tells anybody of a change: one that does not takes no
 // callback.
 func watches(m *netmon.Monitor) bool {

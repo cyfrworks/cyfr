@@ -104,6 +104,9 @@ type Dialer struct {
 type client struct {
 	tailcat.Client
 	heard atomic.Pointer[time.Time]
+	// over is done once another is in its place.
+	over context.Context
+	ends context.CancelFunc
 }
 
 // relay is one of the hosts the link's address names, by its name and as it is
@@ -165,7 +168,9 @@ func outward(state *netmon.State) string {
 }
 
 func (d *Dialer) anew() *client {
-	return &client{Client: tailcat.Client{Server: d.link.Tailcat, Key: d.key, Logf: d.logf}}
+	c := &client{Client: tailcat.Client{Server: d.link.Tailcat, Key: d.key, Logf: d.logf}}
+	c.over, c.ends = context.WithCancel(context.Background())
+	return c
 }
 
 func (d *Dialer) current() *client {
@@ -184,6 +189,12 @@ func (d *Dialer) renew(c *client) {
 	}
 	d.client = d.anew()
 	d.mu.Unlock()
+	c.end()
+}
+
+// end ends c, whoever waits for a connection through it, and every one there is.
+func (c *client) end() {
+	c.ends()
 	c.Close()
 }
 
@@ -195,17 +206,17 @@ func (d *Dialer) Close() {
 	d.client = nil
 	d.mu.Unlock()
 	if c != nil {
-		c.Close()
+		c.end()
 	}
 	d.events.Close()
 }
 
 // Dial opens a connection to the CYFR's port. Where nothing answers through a
 // client, and nothing came through it for anybody else meanwhile, another
-// takes its place and says anew who this is.
+// takes its place and says anew who this is, once. One that is replaced while
+// it is waited for, as by a change of the network, was no try.
 func (d *Dialer) Dial(ctx context.Context) (net.Conn, error) {
-	var why error
-	for range 2 {
+	for tried := false; ; {
 		c := d.current()
 		if c == nil {
 			return nil, net.ErrClosed
@@ -217,16 +228,17 @@ func (d *Dialer) Dial(ctx context.Context) (net.Conn, error) {
 			return conn, nil
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
-		case errors.Is(err, ErrUnreached):
+		case c.over.Err() != nil:
+			continue
+		case errors.Is(err, ErrUnreached) || tried:
 			return nil, err
 		}
-		why = err
-		if at := c.heard.Load(); at != nil && at.After(began) && d.current() == c {
-			return nil, why
+		if at := c.heard.Load(); at != nil && at.After(began) {
+			return nil, err
 		}
+		tried = true
 		d.renew(c)
 	}
-	return nil, why
 }
 
 // through opens a connection through c. A client that nothing came through yet
@@ -239,6 +251,7 @@ func (d *Dialer) through(ctx context.Context, c *client) (net.Conn, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
+	defer context.AfterFunc(c.over, cancel)()
 	looked := make(chan error, 1)
 	if isKnown {
 		looked <- nil
