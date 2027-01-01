@@ -4,7 +4,10 @@
 #
 # Makes the two packages a person installs CYFR from on Linux, of the program
 # that `tauri.sh build --no-bundle` compiled for this machine's processor:
-#   apps/prism/package/linux/package.sh PROGRAM DEB RPM
+#   apps/prism/package/linux/package.sh PROGRAM DIAL DEB RPM
+#
+# DIAL is the folder that ../dial.py filled. Its cyfr-dial lies beside the app's
+# own program, where the app looks for it and root alone may change it.
 #
 # The systems' own tools make them, and not Tauri's bundler: into every package
 # it lays a library, compiled elsewhere, for a scheme that this app has off.
@@ -18,8 +21,8 @@
 # It compiles nothing, and packs no file that a desktop would not read.
 set -euo pipefail
 
-[ "$#" -eq 3 ] || { echo "usage: $0 PROGRAM DEB RPM" >&2; exit 64; }
-program=$(realpath "$1") deb=$(realpath -m "$2") rpm=$(realpath -m "$3")
+[ "$#" -eq 4 ] || { echo "usage: $0 PROGRAM DIAL DEB RPM" >&2; exit 64; }
+program=$(realpath "$1") dial=$(realpath "$2")/cyfr-dial-$(uname -m)-unknown-linux-gnu deb=$(realpath -m "$3") rpm=$(realpath -m "$4")
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 prism=$(cd "$here/../.." && pwd)
 version=$("$prism/../../scripts/release/version.sh")
@@ -43,6 +46,8 @@ mkdir -p "$(dirname "$deb")" "$(dirname "$rpm")"
 
 tree=$work/tree
 install -D -m 755 "$program" "$tree/usr/bin/prism"
+install -D -m 755 "$dial" "$tree/usr/bin/cyfr-dial"
+install -D -m 644 "$dial.licences.txt" "$tree/usr/share/doc/cyfr/cyfr-dial.licences.txt"
 install -D -m 644 "$here/run.cyfr.app.desktop" "$tree/usr/share/applications/run.cyfr.app.desktop"
 jq -r '"MimeType=" + (.plugins["deep-link"].desktop.schemes | map("x-scheme-handler/" + . + ";") | add)' \
   "$here/../links.json" >>"$tree/usr/share/applications/run.cyfr.app.desktop"
@@ -108,7 +113,7 @@ cp -a $tree/. %{buildroot}
 %files
 $(cd "$tree" && find . -type f -printf '/%P\n')
 SPEC
-# The program is packed as it is: neither stripped nor compressed again.
+# The programs are packed as they are: neither stripped nor compressed again.
 rpmbuild -bb --quiet --define "_topdir $work/rpm" --define "_rpmdir $work/made" --define '_rpmfilename made.rpm' \
   --define '__os_install_post %{nil}' --define 'debug_package %{nil}' --define '_build_id_links none' "$work/cyfr.spec" >&2
 

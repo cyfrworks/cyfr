@@ -10,6 +10,9 @@
 # true: tauri.conf.json therefore names neither. The command is the one the
 # lockfile beside this pins, there after `npm ci` in this folder.
 #
+# Where a package is made, DIAL is the folder that dial.py filled: the package
+# has cyfr-dial beside the app's own program, and its licences.
+#
 # Whatever is compiled names its source files as they lie in this tree, and a
 # dependency's by its package: no path of the machine's own is in the program.
 set -euo pipefail
@@ -34,6 +37,13 @@ if command -v cygpath >/dev/null; then
   # Git's shell would take these for paths of its own, and change them.
   export CL MSYS2_ENV_CONV_EXCL=CL
 fi
+brings=()
+if [ -n "${DIAL:-}" ]; then
+  dial=$(cd "$DIAL" && { pwd -W 2>/dev/null || pwd; })
+  target=$(rustc --print host-tuple)
+  [ -f "$dial/cyfr-dial-$target.licences.txt" ] || { echo "$DIAL has no cyfr-dial for $target" >&2; exit 64; }
+  brings=(--config "{\"bundle\":{\"externalBin\":[\"$dial/cyfr-dial\"],\"resources\":{\"$dial/cyfr-dial-$target.licences.txt\":\"cyfr-dial.licences.txt\"}}}")
+fi
 cd "$root/apps/prism/shell"
 exec node "$root/apps/prism/package/node_modules/@tauri-apps/cli/tauri.js" \
-  "$1" --ci --config "{\"version\":\"$version\",\"plugins\":{\"updater\":{\"pubkey\":\"$trusts\"}}}" "${@:2}"
+  "$1" --ci --config "{\"version\":\"$version\",\"plugins\":{\"updater\":{\"pubkey\":\"$trusts\"}}}" ${brings[@]+"${brings[@]}"} "${@:2}"

@@ -10,7 +10,8 @@
 # it is of version 0.0.1, and knows an update by the test key whatever the others
 # do. Each is FOLDER/<which>.deb and .rpm, .dmg or .exe, and `ours` on a Mac also
 # what an update is there. The app holds its documents and its version, so each
-# is a compile of its own.
+# is a compile of its own. DIAL is the folder that apps/prism/package/dial.py
+# filled, which is filled here where it is not said.
 #
 # The documents are there already (npm run build --prefix web/prism), and so is
 # what packs them (npm ci --prefix apps/prism/package). On Linux it needs what
@@ -39,6 +40,14 @@ restores() { rm -rf "$native"; cp -R "$work/native" "$native"; tar -xmf "$work/d
 asked=${FOR_RELEASE:-false}
 trap 'restores; rm -rf "$work"' EXIT
 
+if [ -z "${DIAL:-}" ]; then
+  case "$(uname -s)" in Linux) system=linux ;; Darwin) system=macos ;; *) system=windows ;; esac
+  DIAL=$work/dial
+  python3 -I "$package/dial.py" "$DIAL" "$system"
+fi
+DIAL=$(cd "$DIAL" && pwd)
+export DIAL
+
 for which in "$@"; do
   restores
   export FOR_RELEASE=$asked
@@ -53,7 +62,7 @@ for which in "$@"; do
     Linux)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --no-bundle -- --locked
       strip --strip-debug -o "$work/prism" "$made/prism"
-      "$package/linux/package.sh" "$work/prism" "$folder/$which.deb" "$folder/$which.rpm"
+      "$package/linux/package.sh" "$work/prism" "$DIAL" "$folder/$which.deb" "$folder/$which.rpm"
       ;;
     Darwin)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --bundles app --no-sign -- --locked
