@@ -14,8 +14,11 @@
 use std::ffi::OsString;
 use std::sync::{Mutex, PoisonError};
 
+use prism_host::outside::Now;
+use prism_host::realm::{Act, Homes};
 use tauri::{AppHandle, Manager as _};
 
+use crate::windows::By;
 use crate::{Shell, windows};
 
 /// The links that came before the host could be told of them.
@@ -107,15 +110,67 @@ pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>)
         return;
     }
     let told = app.clone();
+    let is_start = link.is_none();
     app.state::<Early>().tells(link, move |link| {
-        if let Some(shell) = told.try_state::<Shell>() {
-            let is_pressed = windows::is_pressed(press.as_deref());
-            windows::front(&told, press);
-            if let Some(link) = link {
-                shell.returned(&link, is_pressed);
+        let Some(shell) = told.try_state::<Shell>() else {
+            return;
+        };
+        // A page may open any link. One that nobody here waits for has no window
+        // come back that is closed.
+        let is_theirs = link.as_deref().map_or(is_start, |link| shell.awaits(link));
+        let is_pressed = windows::is_pressed(press.as_deref());
+        let given = press.clone();
+        let then = |homes: &mut Homes, now| {
+            let mut acts = Vec::new();
+            if is_start && gives_way(homes, given, is_pressed, now, &mut acts) {
+                return (false, acts);
             }
+            if is_theirs {
+                acts.extend(homes.reopens(now));
+            }
+            if let Some(link) = link {
+                acts.extend(homes.returned(&link, now));
+            }
+            (true, acts)
+        };
+        let by = By::Desktop(press);
+        // Whoever starts the app again means it, and so does whoever comes back
+        // from where it sent them.
+        if is_theirs && is_pressed {
+            shell.pressed(by, then);
+            return;
+        }
+        let comes = is_theirs || !windows::is_closed();
+        shell.with(|homes, now| then(homes, now).1);
+        if comes && is_pressed {
+            shell.after(|turn| windows::brings(turn, by));
+        } else if comes {
+            shell.after(windows::calls_back);
         }
     });
+}
+
+/// By a start they mean the newer app that lies in this one's place, where one does:
+/// answers whether that is begun by it, with the `press`. Else what comes of it is
+/// asked of them first. What a link is of is known to this one alone.
+fn gives_way(
+    homes: &mut Homes,
+    press: Option<String>,
+    is_pressed: bool,
+    now: Now,
+    acts: &mut Vec<Act>,
+) -> bool {
+    #[cfg(target_os = "linux")]
+    if crate::replaced::is() {
+        acts.extend(homes.gives_way(is_pressed, now));
+        if acts.iter().any(|it| matches!(it, Act::GiveWay)) {
+            crate::replaced::pressed(press);
+            return true;
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (homes, press, is_pressed, now, acts);
+    false
 }
 
 #[cfg(test)]

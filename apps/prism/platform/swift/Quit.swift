@@ -8,8 +8,27 @@ import AppKit
 // of them, and the same as its person's session ends. AppKit answers it by ending
 // the program at once.
 
-/// What that event says where the session ends, and nowhere else: why ('why?').
-private let reason: AEKeyword = 0x7768_793F
+/// A name as Apple events have them, of four letters.
+private func named(_ name: StaticString) -> FourCharCode {
+  name.withUTF8Buffer { $0.reduce(0) { $0 << 8 | FourCharCode($1) } }
+}
+
+/// What that event may say: why.
+private let reason: AEKeyword = named("why?")
+
+/// Of those reasons the ones by which the session ends: a log-out, a restart and a
+/// shutdown, each as the Mac asks about it and as it is done. It stays where somebody
+/// quits all there is.
+private let ending: Set<FourCharCode> = [
+  named("logo"), named("rlgo"), named("rrst"), named("rest"), named("rsdn"), named("shut"),
+]
+
+/// Whether `event` says that the session ends. Apple does not say in which of its
+/// two parts the reason stands, or as which of the two kinds of a name.
+private func endsSession(_ event: NSAppleEventDescriptor) -> Bool {
+  let why = event.attributeDescriptor(forKeyword: reason) ?? event.paramDescriptor(forKeyword: reason)
+  return why.map { ending.contains($0.enumCodeValue) || ending.contains($0.typeCodeValue) } ?? false
+}
 
 @MainActor private final class Quits: NSObject {
   let ends: @Sendable @convention(c) () -> Bool
@@ -19,8 +38,7 @@ private let reason: AEKeyword = 0x7768_793F
   }
 
   @objc func came(_ event: NSAppleEventDescriptor, replies: NSAppleEventDescriptor) {
-    let why = event.attributeDescriptor(forKeyword: reason) ?? event.paramDescriptor(forKeyword: reason)
-    if why != nil {
+    if endsSession(event) {
       NSApplication.shared.terminate(nil)
     } else if !ends() {
       // Another program that asked is told that this one goes on.

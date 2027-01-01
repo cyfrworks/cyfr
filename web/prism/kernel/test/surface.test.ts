@@ -1369,6 +1369,29 @@ test("a card that stands for one its person signed says that nothing was done", 
   assert.deepEqual(labels(), ["Cancel", "Sign"]);
 });
 
+test("an app that goes on without its window says so once, where it is seen and how it is ended, and its person may quit there", async () => {
+  const { shows, form, button, answered, labels, document } = surfaced();
+  const says = {
+    dock: "Closing the window keeps CYFR in the Dock, so notifications still reach you. Choose Quit in the Dock, or Quit CYFR in the menu bar, to stop it.",
+    clock: "Closing the window keeps CYFR beside the clock (look under the ^ arrow if hidden), so notifications still reach you. Right-click its icon and choose Quit CYFR to stop it.",
+    panel: "Closing the window keeps CYFR’s icon in the panel, so notifications still reach you. Open its menu and choose Quit CYFR to stop it.",
+    nowhere: "Closing the window keeps CYFR running in the background, so notifications still reach you. Nothing on this desktop shows that it runs. To stop it, open CYFR from your apps and choose Quit CYFR in its menu.",
+  };
+  for (const [seen, sentence] of Object.entries(says)) {
+    const token = shows({ t: "page", page: { page: "stays", seen } }, null);
+    assert.equal(form().textContent, `CYFR keeps running${sentence}To have closing the window quit CYFR, turn off “Keep running when the window is closed” in the CYFR menu.Quit CYFROK`);
+    // It is only read, and its key that says so has the focus.
+    assert.deepEqual([labels(), document.activeElement?.textContent], [["Quit CYFR", "OK"], "OK"]);
+    button("OK").click();
+    await settle();
+    assert.deepEqual(answered.at(-1), { t: "closed", token });
+  }
+  const token = shows({ t: "page", page: { page: "stays", seen: "dock" } }, null);
+  button("Quit CYFR").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "stays" }, token });
+});
+
 test("an update is asked with the CYFRs it would not open, and shown while it is fetched and put in place", async () => {
   const { shows, form, button, answered, labels, document } = surfaced();
   const update = { t: "submit", submit: { page: "update" } };
@@ -1453,6 +1476,9 @@ test("whoever leaves with something not sent is told where it is and when it goe
   button("Cancel").click();
   await settle();
   assert.deepEqual(answered.at(-1), { t: "closed", token: signs });
+  shows({ t: "page", page: { page: "unsent", leaving: "newer", homes: ["Alice"] } }, null);
+  assert.match(form().textContent, /Start the newer CYFR\?You wrote something in “Alice” that isn’t sent yet\. It is lost once the newer CYFR starts\./);
+  assert.deepEqual([labels(), document.activeElement], [["Cancel", "Start"], button("Cancel")]);
 });
 
 test("a sign-out that goes by itself counts the time there is to stay", (t) => {

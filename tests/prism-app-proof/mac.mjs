@@ -67,6 +67,21 @@ const MAC = {
       asks: (address) => run("nscurl", [address]),
       version: () => text(run("defaults", ["read", `${APP}/Contents/Info`, "CFBundleShortVersionString"], { check: false })),
       opens: () => run("open", ["--stdout", join(scratch, "said"), "--stderr", join(scratch, "said"), APP]),
+      /** By its window's own button, which leaves the app in the Dock where its person wants that. */
+      async closesWindow() {
+        await hand("goes", "prism");
+        await wait(500);
+        await hand("closes", "prism");
+      },
+      /** They put its window into the Dock, and quit it there. */
+      async quitsFromAway() {
+        await hand("goes", "prism");
+        await wait(500);
+        await hand("puts away", "prism");
+        await wait(1500);
+        await hand("quits", "prism");
+      },
+      ticks: (entry) => hand("chooses", "CYFR", entry),
       async closes() {
         await hand("goes", "prism");
         await wait(500);
