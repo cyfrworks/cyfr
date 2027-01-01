@@ -247,12 +247,8 @@ func TestServiceDrop(t *testing.T) {
 	open := r.dial(t, c)
 	fmt.Fprintf(open, "GET /before HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
 	readBody(t, open)
-	r.ep.await(t, "peers naming the client", func() bool { return r.ep.lastPeersHas(hexKey(c.PublicKey())) })
 	asked := r.ep.askedCount(hexKey(c.PublicKey()))
-
-	r.ep.list()
-	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(c.PublicKey())})
-	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(c.PublicKey())) })
+	r.drops(t, c.PublicKey())
 
 	fmt.Fprintf(open, "GET /after HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
 	open.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -341,9 +337,7 @@ func TestADroppedPeerLetInAgainNeedsNoRelay(t *testing.T) {
 	before := r.client(t, k)
 	direct(before)
 	before.Close()
-	r.ep.list()
-	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k.Public())})
-	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k.Public())) })
+	r.drops(t, k.Public())
 	clk.Advance(partingWithin)
 	clk.Advance(RefusalMemory)
 
@@ -379,11 +373,11 @@ func TestACutAsTheDeviceEntersAPeerLeavesNothingBehind(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the device looked nobody up")
 	}
-	r.ep.list()
-	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k)})
-	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k)) })
+	r.drops(t, k)
 	clk.Advance(partingWithin)
-	waitUntil(t, "the tunnel to end", func() bool { return !r.holds(c) && !isIn() })
+	if r.holds(c) || isIn() {
+		t.Fatal("the tunnel stands after the cut")
+	}
 	// It is entered at once, and the next look may have it out as soon.
 	close(enters)
 	time.Sleep(300 * time.Millisecond)
@@ -1026,6 +1020,17 @@ func (r *rig) dial(t *testing.T, c *tailcat.Client) net.Conn {
 	}
 	t.Cleanup(func() { conn.Close() })
 	return conn
+}
+
+// drops has the endpoint list nobody any more and say that k is dropped, and
+// waits until the service has taken that: k's second runs by then. The peers are
+// without k before the service first named it, too, so that is waited for first.
+func (r *rig) drops(t *testing.T, k key.NodePublic) {
+	t.Helper()
+	r.ep.await(t, "peers naming the client", func() bool { return r.ep.lastPeersHas(hexKey(k)) })
+	r.ep.list()
+	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k)})
+	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k)) })
 }
 
 // holds is whether the tailcat server still carries c's packets.
