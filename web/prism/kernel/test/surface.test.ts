@@ -1476,7 +1476,7 @@ test("whoever leaves with something not sent is told where it is and when it goe
   await settle();
   assert.deepEqual(answered.at(-1), { t: "closed", token: signs });
   shows({ t: "page", page: { page: "unsent", leaving: "newer", homes: ["Alice"] } }, null);
-  assert.match(form().textContent, /Start the newer CYFR\?You wrote something in “Alice” that is not sent yet\. It is gone once the newer CYFR starts\./);
+  assert.match(form().textContent, /Start the newer CYFR\?You wrote something in “Alice” that isn’t sent yet\. It is lost once the newer CYFR starts\./);
   assert.deepEqual([labels(), document.activeElement], [["Cancel", "Start"], button("Cancel")]);
 });
 
