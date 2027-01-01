@@ -42,7 +42,7 @@ test("what has to be there and is plain has a field, and the rest begins with wh
   const example = { repository: "python/cpython", follow: { branch: "main" }, workflow: "Tests" };
   const made = given(watch, undefined, example);
   const labels = (made.elements as unknown as Page[]).map((one) => one.tagged("span")[0]?.textContent);
-  assert.deepEqual(labels, ["repository", "often", "all", "state", "And with"]);
+  assert.deepEqual(labels, ["repository", "often", "all", "state", "More input"]);
   const [repository, often, all, state, more] = (made.elements as unknown as Page[]).map((one) => one.tagged("input", "select", "textarea")[0]) as [Page, Page, Page, Page, Page];
   // Nothing that has to be there is sent as somebody else's.
   assert.deepEqual([repository.value, repository.getAttribute("placeholder"), JSON.parse(more.value)], ["", "python/cpython", { follow: { branch: "main" } }]);
@@ -56,7 +56,7 @@ test("what has to be there and is plain has a field, and the rest begins with wh
   fails(/^all is missing/);
   all.value = "false";
   state.value = "failed";
-  for (const [typed, why] of [['{"follow": {"branch": 1}}', /^follow, branch, has to be text/], ['{"follow": {"tag": "x"}}', /^follow has to be \{"pull-request"/], ["{}", /^follow is missing/], ['{"follow": {"branch": "x"}, "of": 1}', /^of is nothing it takes/], ["{", /cannot be read/]] as const) {
+  for (const [typed, why] of [['{"follow": {"branch": 1}}', /^follow, branch, has to be text/], ['{"follow": {"tag": "x"}}', /^follow has to be \{"pull-request"/], ["{}", /^follow is missing/], ['{"follow": {"branch": "x"}, "of": 1}', /^of is not something it takes/], ["{", /cannot be read/]] as const) {
     more.value = typed;
     fails(why);
   }
@@ -111,7 +111,7 @@ test("what was typed goes along to another version by its name, from a field int
   // What the other has no place for is there and is said, and what was only begun is not taken along.
   const follows: Described = { name: "api#tell", params: [{ name: "follow", type: { list: "string" } }] };
   const lost = givenOn(follows, given(needs, { text: "hello" }).typed());
-  fails(lost, /^text is nothing it takes/);
+  fails(lost, /^text is not something it takes/);
   assert.deepEqual(givenOn(needs, lost.typed()).read(), { text: "hello" });
   // A choice that is there no more is no choice of the other's, and is not taken for none.
   const picks = (...names: string[]): Described => ({ name: "api#tell", params: [{ name: "state", type: { enum: { name: "state", cases: names.map((name) => ({ name })) } } }] });

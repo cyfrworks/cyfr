@@ -305,15 +305,15 @@ test("a new file of a source whose name was taken meanwhile is written over it o
   elsewhere("src/notes.txt", "Another client's.");
   const open = await makes("src/notes.txt", "My draft.");
   assert.deepEqual([held.files["src/notes.txt"], open.tagged("textarea")[0]?.value, kernel.asked("source.write").length], ["Another client's.", "My draft.", 0]);
-  assert.match(said(open), /There is a src\/notes\.txt in this source already/);
+  assert.match(said(open), /This source already has src\/notes\.txt/);
   assert.equal(open.tagged("pre")[0]?.textContent, "Another client's.");
 
   // It was changed once more since it was shown: that is shown too.
   elsewhere("src/notes.txt", "Theirs again.");
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   assert.deepEqual([held.files["src/notes.txt"], open.tagged("pre")[0]?.textContent], ["Theirs again.", "Theirs again."]);
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   assert.equal(held.files["src/notes.txt"], "My draft.");
 });
@@ -334,7 +334,7 @@ test("a text that comes in pieces is shown whole before it is written over, and 
   };
   const open = await makes("a.txt", "mine");
   assert.equal(open.tagged("pre")[0]?.textContent, long.replace("0", "X"));
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   assert.deepEqual([held.files["a.txt"], kernel.asked("source.write").at(-1)?.at], ["mine", 5]);
 });
@@ -343,8 +343,8 @@ test("what cannot be shown of a source does not look as if it had been, and is n
   const picture = Buffer.from([0x89, 0x50, 0xff, 0xfe]);
   const { held, makes, kernel } = await sourced({ "a.png": picture });
   const open = await makes("a.png", "mine");
-  assert.match(said(open), /There is a a\.png in this source already, 4 bytes/);
-  assert.match(open.textContent, /It is not text, so it is not written over from here/);
+  assert.match(said(open), /This source already has a\.png, 4 bytes/);
+  assert.match(open.textContent, /It is not text, so it can’t be overwritten from here/);
   assert.deepEqual([sends(open), open.tagged("pre")], ["New file", []]);
   open.button("New file").click();
   await rest();
@@ -354,7 +354,7 @@ test("what cannot be shown of a source does not look as if it had been, and is n
 test("what may be written over is the file that was shown, and none that is named after it", async () => {
   const { held, makes } = await sourced({ "a.txt": "a", "b.txt": "b" });
   const open = await makes("a.txt", "mine");
-  assert.equal(sends(open), "Write it all the same");
+  assert.equal(sends(open), "Write it anyway");
   const path = open.tagged("input")[0] as Page;
   path.value = "b.txt";
   path.dispatch("input");
@@ -379,10 +379,10 @@ test("a draft and what stands in its way outlast the rows around them being read
   assert.equal(rows(), 1);
   view.button("More").click();
   await rest();
-  assert.deepEqual([rows(), stands()], [2, [true, "My draft.", "There is a a.txt"]]);
+  assert.deepEqual([rows(), stands()], [2, [true, "My draft.", "This source alre"]]);
   view.button("Use 0.6.0").click();
   await rest();
-  assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "There is a a.txt"]]);
+  assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "This source alre"]]);
 });
 
 test("what was typed of a source and not saved is let go of on a computer that is let in no more", async () => {
@@ -584,7 +584,7 @@ test("a file that was removed elsewhere while it is edited is said to be, and is
   held.revision++;
   open.button("Save").click();
   await rest();
-  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], ["“a.txt” was removed elsewhere since you opened it. Nothing was written, and what you wrote is still here.", "Write it again", "mine"]);
+  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], ["“a.txt” was removed elsewhere since you opened it. Nothing was saved, and what you wrote is still here.", "Write it again", "mine"]);
   // Another is there by then: it is shown, and not written over unseen.
   elsewhere("a.txt", "theirs");
   open.button("Write it again").click();
@@ -592,7 +592,7 @@ test("a file that was removed elsewhere while it is edited is said to be, and is
   assert.deepEqual([held.files["a.txt"], open.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
   delete held.files["a.txt"];
   held.revision++;
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   open.button("Write it again").click();
   await rest();
@@ -611,14 +611,14 @@ test("a file whose whole entry was removed elsewhere while it is edited keeps it
   goes();
   open.button("Save").click();
   await rest();
-  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], [`The whole source of ${ENTRY} was removed elsewhere since you opened it. Nothing was written, and what you wrote is still here.`, "Write it again", "mine"]);
+  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], [`The whole source of ${ENTRY} was removed elsewhere since you opened it. Nothing was saved, and what you wrote is still here.`, "Write it again", "mine"]);
   // It was begun anew elsewhere since, with another file of the name: that is shown, and not written over unseen.
   Object.assign(held, { revision: 1, files: { "a.txt": "theirs" } });
   open.button("Write it again").click();
   await rest();
   assert.deepEqual([held.files["a.txt"], open.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
   goes();
-  open.button("Write it all the same").click();
+  open.button("Write it anyway").click();
   await rest();
   open.button("Write it again").click();
   await rest();
@@ -736,7 +736,7 @@ test("a file that was changed elsewhere while it was edited is shown before it i
   await rest();
   assert.deepEqual([held.files["a.txt"], editor.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
   assert.match(editor.textContent, /“a\.txt” was changed elsewhere since you opened it\./);
-  editor.button("Write it all the same").click();
+  editor.button("Write it anyway").click();
   await rest();
   // A file may be saved with nothing in it, and its editor goes once it is.
   assert.deepEqual([held.files["a.txt"], form(view, "Edit a.txt")], ["", undefined]);

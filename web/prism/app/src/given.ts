@@ -117,7 +117,7 @@ const first = (found: (string | undefined)[]) => found.find((one) => one !== und
 /** The first thing wrong with `given`, of what has the names and types `of`: one that is missing, that nobody knows, or that is of another type. */
 function faults(of: Case[], given: Given, at = ""): string | undefined {
   const other = Object.keys(given).find((name) => !of.some((one) => one.name === name));
-  if (other !== undefined) return `${at}${other} is nothing it takes.`;
+  if (other !== undefined) return `${at}${other} is not something it takes.`;
   return first(of.map(({ name, type = null }) => (Object.hasOwn(given, name) ? fault(type, given[name], `${at}${name}`) : isLeftOut(type) ? undefined : `${at}${name} is missing.`)));
 }
 
@@ -264,10 +264,10 @@ function filling(called: Described, is: Given | undefined, { example, fills, typ
   const began = unread === undefined ? text.value : undefined;
   if (isShown) {
     const says = others.map(({ name, type }) => `${name}${isLeftOut(type) ? ", which may be left out" : ""}: ${isLeftOut(type) ? some(kindOf(type)[1]) : form(type)}.`);
-    elements.push(labelled(own.size > 0 ? "And with" : "With", text, el("span", { class: "quiet" }, `A JSON object. ${says.join(" ")}`)));
+    elements.push(labelled(own.size > 0 ? "More input" : "Input", text, el("span", { class: "quiet" }, `A JSON object. ${says.join(" ")}`)));
   }
   if (elements.length === 0) elements.push(el("p", { class: "quiet" }, `${called.name} is given ${fills === undefined ? "nothing" : "the delivery, and nothing else"}.`));
-  const more = (): Given => (!isShown || text.value === began ? rest : (object(text.value, "What else it is given") as Given));
+  const more = (): Given => (!isShown || text.value === began ? rest : (object(text.value, "More input") as Given));
   return {
     elements,
     typed() {

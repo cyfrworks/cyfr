@@ -170,23 +170,23 @@ test("a reagent, its version and its function are chosen among those there are, 
   assert.deepEqual(offers("Function"), ["Choose one", "api#fetch", "api#read"]);
   assert.throws(read, refused(/Which function/));
   await set("Function", "api#fetch");
-  assert.deepEqual(labels(), ["Reagent", "Version", "Function", "url", "And with"]);
+  assert.deepEqual(labels(), ["Reagent", "Version", "Function", "url", "More input"]);
   assert.throws(read, refused(/^url is missing/));
   await set("url", " https://a.example/ ");
   assert.deepEqual(read(), { entry: "r:local.http", function: "api#fetch", input: { url: " https://a.example/ " } });
-  await set("And with", '{"headers": ["a", 1]}');
+  await set("More input", '{"headers": ["a", 1]}');
   assert.throws(read, refused(/^headers, number 2, has to be text/));
-  await set("And with", '{"header": []}');
-  assert.throws(read, refused(/^header is nothing it takes/));
-  await set("And with", '{"headers": ["a"]}');
+  await set("More input", '{"header": []}');
+  assert.throws(read, refused(/^header is not something it takes/));
+  await set("More input", '{"headers": ["a"]}');
   assert.deepEqual(read()?.input, { headers: ["a"], url: " https://a.example/ " });
   // Another version may take something else of the same function. What it does not take is there to be taken out.
   await set("Version", "1.0.0");
-  assert.deepEqual([field("Function").value, labels()], ["api#fetch", ["Reagent", "Version", "Function", "address", "And with"]]);
+  assert.deepEqual([field("Function").value, labels()], ["api#fetch", ["Reagent", "Version", "Function", "address", "More input"]]);
   await set("address", "a.example");
-  assert.deepEqual(JSON.parse(field("And with").value), { headers: ["a"], url: " https://a.example/ " });
-  assert.throws(read, refused(/^headers is nothing it takes/));
-  await set("And with", "{}");
+  assert.deepEqual(JSON.parse(field("More input").value), { headers: ["a"], url: " https://a.example/ " });
+  assert.throws(read, refused(/^headers is not something it takes/));
+  await set("More input", "{}");
   assert.deepEqual(read(), { entry: "r:local.http:1.0.0", function: "api#fetch", input: { address: "a.example" } });
 });
 
@@ -204,7 +204,7 @@ test("another version keeps the function and what was typed, and one that has ne
   assert.equal(field("Function").value, "api#fetch");
   assert.throws(read, refused(/^address is missing/));
   await set("address", "a.example");
-  assert.throws(read, refused(/^headers is nothing it takes/));
+  assert.throws(read, refused(/^headers is not something it takes/));
   await set("address", "");
   await set("Version", "2.0.0");
   assert.deepEqual(read(), { ...is, input: { url: "https://b.example/", headers: ["a"] } });
@@ -244,7 +244,7 @@ test("a function of one reagent is chosen of no other, while that is read and af
   await set("Function", "api#fetch");
   files?.();
   await rest();
-  assert.deepEqual([field("Function").value, labels().slice(3)], ["api#fetch", ["url", "And with"]]);
+  assert.deepEqual([field("Function").value, labels().slice(3)], ["api#fetch", ["url", "More input"]]);
   await set("Reagent", "r:local.files");
   assert.throws(read, refused(/Which function/));
   await set("Function", "api#read");
@@ -351,9 +351,9 @@ test("what is there already and cannot be read, or is given what it does not tak
   const odd: Reagent = { entry: "r:local.http", function: "api#fetch", input: { url: 7, more: true } };
   const { labels, set, field, read } = chosen({ optional: true }, odd);
   await rest();
-  assert.deepEqual([labels().slice(3), JSON.parse(field("With").value)], [["With"], odd.input]);
+  assert.deepEqual([labels().slice(3), JSON.parse(field("Input").value)], [["Input"], odd.input]);
   assert.equal(read(), odd);
-  await set("With", '{"url": 8}');
+  await set("Input", '{"url": 8}');
   assert.throws(read, refused(/^url has to be text/));
 });
 
