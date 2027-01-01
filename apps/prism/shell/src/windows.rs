@@ -111,6 +111,9 @@ pub(crate) fn starts(app: &AppHandle) {
 /// Whether they pressed at a window of CYFR's as they did last.
 static WERE_AT_ONE: AtomicBool = AtomicBool::new(false);
 
+/// Whether the application's window came to be seen since.
+static IS_NEW: AtomicBool = AtomicBool::new(false);
+
 /// Its person presses for CYFR: on a notice, on its picture or in a menu of that, in
 /// a Mac's Dock or its menu bar, to close a window or to quit, wherever they are, or
 /// back from a page that the app sent them to. They count as being here before a
@@ -120,6 +123,7 @@ static WERE_AT_ONE: AtomicBool = AtomicBool::new(false);
 pub fn pressed(turn: &Turn<'_>) {
     let was = whose::is_now(turn, |it| it.pressed(Instant::now()));
     WERE_AT_ONE.store(was.is_at_one(), Ordering::Release);
+    IS_NEW.store(false, Ordering::Release);
     if let Keyboard::Coming(until) = whose::now() {
         turns::later(turn.app(), until, |_| ());
     }
@@ -257,6 +261,7 @@ pub fn shows_again(turn: &Turn<'_>) {
         #[cfg(not(target_os = "linux"))]
         let _ = main.show();
     }
+    IS_NEW.store(sees.app == Stands::Shown, Ordering::Release);
     if sees.app == Stands::Shown {
         to_the_front(&main);
     } else {
@@ -793,6 +798,7 @@ pub fn make<R: Resource>(
     window = window.focused(stands == Stands::Shown && !cfg!(windows));
     window = window.visible(stands != Stands::Unseen);
     if label == MAIN {
+        IS_NEW.store(stands == Stands::Shown, Ordering::Release);
         IS_GOING.store(false, Ordering::Release);
         IS_LEFT.store(false, Ordering::Release);
         IS_UNREAD.store(false, Ordering::Release);
@@ -1092,6 +1098,8 @@ pub fn brings(turn: &Turn<'_>, by: By) {
         By::Desktop(press) => (press, WERE_AT_ONE.load(Ordering::Acquire)),
         By::Window => (None, true),
     };
+    #[cfg(target_os = "linux")]
+    let is_before_them = were_at_one || IS_NEW.load(Ordering::Acquire);
     // No window of the app's may have heard of the press.
     #[cfg(target_os = "linux")]
     let press = press.or_else(crate::press::now);
@@ -1101,7 +1109,7 @@ pub fn brings(turn: &Turn<'_>, by: By) {
     let (main, asking) = (staying(app), app.get_webview_window(SYSTEM));
     [&main, &asking].into_iter().flatten().for_each(comes_back);
     #[cfg(target_os = "linux")]
-    if press.is_none() && has_front() && !were_at_one {
+    if press.is_none() && has_front() && !is_before_them {
         comes_anew(main.as_ref(), asking.as_ref());
     }
     if let Some(asking) = asking.as_ref().filter(|_| !is_on_its_way) {
@@ -1124,7 +1132,8 @@ pub fn brings(turn: &Turn<'_>, by: By) {
 }
 
 /// Shows both windows as new ones. Wayland brings back none that was put away but
-/// by a press that the desktop handed on, and has a new one before its person.
+/// by a press that the desktop handed on, and has a new one before its person. One
+/// that is new since the press is there already.
 #[cfg(target_os = "linux")]
 fn comes_anew(main: Option<&tauri::WebviewWindow>, asking: Option<&tauri::WebviewWindow>) {
     use gtk::prelude::WidgetExt as _;
