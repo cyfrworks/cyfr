@@ -44,7 +44,8 @@ fn state_name<S: serde::Serializer>(state: &State, serializer: S) -> Result<S::O
 #[serde(rename_all = "snake_case")]
 pub enum Note {
     /// It waits for its person to let this device in, and says where they do.
-    /// There it is listed with `code`, which is the one of this device's key.
+    /// There it is listed with `code`, which is the one of this device's key, as
+    /// it is where it is let in no more.
     Waits {
         says: String,
         code: String,
@@ -72,9 +73,12 @@ pub enum Note {
     /// It did not let this device in.
     Refused {
         says: String,
+        code: String,
     },
     /// It lets this device in no more.
-    Ended {},
+    Ended {
+        code: String,
+    },
     /// What answers there is no home.
     NoHome {},
     /// Its people have their accounts at another directory.

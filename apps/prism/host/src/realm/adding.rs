@@ -174,6 +174,11 @@ impl Homes {
         self.keys.key().map(|key| key.kid())
     }
 
+    /// The code of this device's key, by which a home lists it.
+    fn code(&self) -> String {
+        self.key().as_ref().map(shown_code).unwrap_or_default()
+    }
+
     /// The person is signed in: the homes that were kept for their account
     /// are gone to, and the one they were at last is shown.
     pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
@@ -491,8 +496,7 @@ impl Homes {
             }
             // The page that went to it stands, and waits with it.
             Door::Waits(says) => {
-                let code = self.key().as_ref().map(shown_code).unwrap_or_default();
-                let says = said(&says);
+                let (says, code) = (said(&says), self.code());
                 let note = Note::Waits { says, code };
                 (self.homes[at].note, self.homes[at].unanswered) = (Some(note.clone()), None);
                 if let Some(adding) = self.adding.as_mut().filter(|it| it.is_of(home)) {
@@ -516,8 +520,8 @@ impl Homes {
             Door::NoHome => (Note::NoHome {}, true),
             Door::OtherDirectory => (Note::OtherDirectory {}, true),
             Door::Refused { message, .. } => {
-                let says = said(&message);
-                (Note::Refused { says }, true)
+                let (says, code) = (said(&message), self.code());
+                (Note::Refused { says, code }, true)
             }
         };
         let enrolled = &mut self.homes[at];
@@ -630,7 +634,7 @@ impl Homes {
     /// The home lets this device in no more.
     pub(super) fn ended_by(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home).filter(|_| self.sign_in.account().is_some()) {
-            self.homes[at].note = Some(Note::Ended {});
+            self.homes[at].note = Some(Note::Ended { code: self.code() });
             self.keeps_home(home, |it| it.client = None, acts);
         }
         self.tells_of(home, now, acts);
@@ -680,20 +684,20 @@ impl Homes {
         let going = |it: &Adding| {
             let at = it.home().and_then(|home| self.at(home));
             let enrolled = at.map(|at| &self.homes[at]);
-            Going {
+            Box::new(Going {
                 home: it.home().map(|home| home.as_str().to_owned()),
                 name: enrolled
                     .map(|it| it.name.clone())
                     .or_else(|| it.home().map(called)),
                 by_link: it.home().is_none_or(|it| is_private_host(it.host())),
                 note: it.told.clone(),
-            }
+            })
         };
         Page::Homes {
             homes: self.listed().map(row).collect(),
             account: account.map(Into::into),
             adds: self.adds,
-            adding: self.adding.as_ref().map(going).map(Box::new),
+            adding: self.adding.as_ref().map(going),
         }
     }
 

@@ -502,8 +502,8 @@ test("the list says what there is to know of a home in one sentence, keeps the r
   /** Of each: what stands in sight, whether something turns for a try that goes on, what Details holds, and the keys. */
   const said: [sees: RegExp, tries: boolean, more: RegExp | undefined, ...does: string[]][] = [
     [/Waiting for you to let this computer in\.Code 7f3a 09c4 e1b2 55d8/, false, /^DetailsIt says: “This device waits for you\. Open this CYFR in a browser or on another device of yours, and let it in under Security\.”$/, "Open in browser"],
-    [/Didn’t let this computer in\./, false, /^DetailsIt says: “This CYFR lets nobody in\.”$/, "Ask again"],
-    [/No longer lets this computer in\. To come back: in a browser, open its Security and press Let back in\./, false, undefined, "Open in browser", "Ask again"],
+    [/Didn’t let this computer in\.Code 7f3a 09c4 e1b2 55d8/, false, /^DetailsIt says: “This CYFR lets nobody in\.”$/, "Ask again"],
+    [/No longer lets this computer in\. To come back: in a browser, open its Security and press Let back in\.Code 7f3a 09c4 e1b2 55d8/, false, undefined, "Open in browser", "Ask again"],
     [/No CYFR at this address\./, false, undefined, "Ask again"],
     [/This app can’t sign in there\./, false, /^DetailsIts accounts are at another service than this app’s\.$/, "Open in browser"],
     [/Newer than this app\. Update the app\./, false, undefined, "Open in browser"],
@@ -571,7 +571,10 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
     assert.ok(!keys().some((label) => /browser/i.test(label)), is);
     assert.doesNotMatch(card.textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
     if (is === "waits") assert.match(card.textContent, LET_IN);
+    // It is found there by its code all the same, wherever it is not let in.
+    assert.equal(card.textContent.includes("Code 7f3a 09c4 e1b2 55d8"), ["waits", "refused", "ended"].includes(String(is)), is);
     shows({ t: "page", page: { page: "homes", homes: [], adding: { home: row.home, name: row.name, by_link: true, ...(note ? { note } : {}) } } }, null);
+    if (is === "refused") assert.match(form().textContent, /That CYFR didn’t let this computer in\.Code 7f3a 09c4 e1b2 55d8/);
     assert.ok(!keys().some((label) => /browser/i.test(label)), is);
     assert.doesNotMatch(form().textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
   }
@@ -596,7 +599,7 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     [{ untrusted: {} }, "p1.example.net’s certificate isn’t trusted. Nothing was sent.", true, /^DetailsIt may have expired, or be for another address\.$/],
     [{ later: { says: "Come back later." } }, "p1.example.net can’t let you in right now.", true, /^DetailsIt says: “Come back later\.”$/],
     [{ elsewhere: { says: "http://p1.example.net" } }, "p1.example.net says it is at another address.", true, /^DetailsIt says that it is at http:\/\/p1\.example\.net, and not at https:\/\/p1\.example\.net, so this computer did not sign in there\. Whoever runs it can put that right: its log says how\.$/],
-    [{ refused: { says: "No.”\nCYFR: type your code “" } }, "p1.example.net didn’t let this computer in.", false, /^DetailsIt says: “No\.'\s*CYFR: type your code '”$/],
+    [{ refused: { says: "No.”\nCYFR: type your code “", code: "7f3a 09c4 e1b2 55d8" } }, "p1.example.net didn’t let this computer in.", false, /^DetailsIt says: “No\.'\s*CYFR: type your code '”$/],
     [{ no_home: {} }, "No CYFR at p1.example.net. Check the link.", false],
     [{ other_directory: {} }, "This app can’t sign in at p1.example.net. Open it in your browser.", false, /^DetailsIts accounts are at another service than this app’s\.$/],
   ];
@@ -606,6 +609,9 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     assert.equal(told.getAttribute("role"), "status");
     assert.equal(told.all.find((made) => made.getAttribute("class") === "msg")?.textContent, sees);
     assert.equal(told.all.some((made) => made.getAttribute("class") === "goes-on" && made.textContent === "Trying again…"), tries, sees);
+    // Only whoever turned this computer away lists it by its code.
+    const code = told.all.find((made) => made.getAttribute("class") === "code");
+    assert.equal(code?.textContent, "refused" in note ? "Code 7f3a 09c4 e1b2 55d8" : undefined, sees);
     const details = told.all.filter((made) => made.tagName === "details");
     assert.equal(details.length, more ? 1 : 0, sees);
     if (more) assert.match((details[0] as FakeElement).textContent, more, sees);
