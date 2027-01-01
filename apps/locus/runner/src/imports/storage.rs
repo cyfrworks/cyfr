@@ -42,6 +42,7 @@ use super::{Error, Guest, Opening, Run, Ticket, args, guarded, refused, run_of};
 use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
+use crate::wire::Json;
 use crate::words;
 use zeroize::Zeroizing;
 
@@ -75,8 +76,8 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<Option<u64>, Error>> {
         let run = run_of(accessor);
         let brought = Brought {
-            contents,
             was: Some(was),
+            ..Brought::from(contents)
         };
         operate(&run, "replace", path, Some(brought), |stored| {
             if stored.small("written", Value::as_bool)? {
@@ -137,17 +138,20 @@ pub async fn read(run: &Run, path: String) -> wasmtime::Result<Result<Vec<u8>, E
     operate(run, "read", path, None, Stored::content).await
 }
 
-/// What a call has beside its path: a file's contents, and the digest of what
-/// the file still has to hold, where it is written over no other.
+/// What a call has beside its path: a file's contents, cleared when they are
+/// dropped, and the digest of what the file still has to hold, where it is
+/// written over no other.
 struct Brought {
-    contents: Vec<u8>,
+    contents: Zeroizing<Vec<u8>>,
     was: Option<String>,
 }
 
 impl From<Vec<u8>> for Brought {
     fn from(contents: Vec<u8>) -> Self {
-        let was = None;
-        Self { contents, was }
+        Self {
+            contents: Zeroizing::new(contents),
+            was: None,
+        }
     }
 }
 
@@ -269,7 +273,7 @@ fn first_poll(
     ask_no: u64,
     path: String,
     brought: Option<Brought>,
-) -> Result<(serde_json::Map<String, Value>, Ticket), Error> {
+) -> Result<(Json, Ticket), Error> {
     let (contents, was) = brought.map(|it| (it.contents, it.was)).unzip();
     let was = was.flatten();
     if was.as_ref().is_some_and(|was| Digest::parse(was).is_err()) {
@@ -277,7 +281,7 @@ fn first_poll(
     }
     let lifted = [
         path.len(),
-        contents.as_ref().map_or(0, Vec::len),
+        contents.as_ref().map_or(0, |contents| contents.len()),
         was.as_ref().map_or(0, String::len),
     ];
     let lifted = lifted.iter().sum::<usize>() as u64;
@@ -315,14 +319,14 @@ fn first_poll(
 async fn asked(
     run: &Run,
     action: &'static str,
-    call: serde_json::Map<String, Value>,
+    call: Json,
     ask_no: u64,
     ticket: &Ticket,
 ) -> wasmtime::Result<Result<Stored, Error>> {
     if let Err(refusal) = ticket.admit(answer_room(action)).await {
         return Ok(Err(refusal));
     }
-    let (outcome, opening) = guarded(&run.host, Callback::Storage, &call, ask_no, ticket).await?;
+    let (outcome, opening) = guarded(&run.host, Callback::Storage, call, ask_no, ticket).await?;
     Ok(match outcome {
         Outcome::Answered(Reading::Raw { text, at }) => {
             match crate::wire::members(&text[at.clone()]) {
