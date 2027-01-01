@@ -258,14 +258,14 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
 
   // It has this computer wait for its person: the page waits with it, and the host opens that CYFR once it is let in.
   if (going && waits === "waits") {
-    const { home = "", name = "", by_link: byLink } = going;
+    const { home = "", name = "", origin = home, by_link: byLink } = going;
     // The code is of this computer's own key, and what the account's page names it by: its person compares the two before they use their passkey.
     const [, , code] = noted(going.note as Note);
     // While the account's page is open nothing more is to be pressed here, unless it was put away.
     const opened = "waits" in (going.note as Note) && "opened" in ((going.note as { waits: { passkey?: object } }).waits.passkey ?? {});
     const confirm = opened ? key("Open the page again", { confirm: { home } }, "quiet wide") : key("Confirm with your passkey", { confirm: { home } }, "approve wide");
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
-    const chip = el("div", { class: "chip", role: "status" }, ...named(name, home, byLink), spin("Waiting"));
+    const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), spin("Waiting"));
     void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
     return kept;
   }

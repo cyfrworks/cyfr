@@ -799,10 +799,10 @@ describe("/account/device and /account/devices", () => {
   test("who alone is to go on is said over what they press, whoever is there", async () => {
     const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
     const [, section] = html.match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)
-    const care = "This lets the CYFR app into your account. Go on only if you are signing in to it <strong>on this computer</strong> and it brought you here. If anything else did, close this page."
+    const care = "This lets the CYFR app into your account. Go on only if you are signing in to it <strong>on this computer</strong> and it brought you here. If anything or anyone else did, close this page."
     assert.ok(section.includes(care) && section.indexOf(care) < section.search(/<(button|a)\b/))
     const letsIn = readFileSync(new URL("../src/sign.html", import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
-    const same = "Go on only if you are confirming this in the CYFR app <strong>on this computer</strong> and it brought you here. If anything else did, close this page."
+    const same = "Go on only if you are confirming this in the CYFR app <strong>on this computer</strong> and it brought you here. If anything or anyone else did, close this page."
     assert.ok(letsIn.includes(same) && letsIn.indexOf(same) < letsIn.search(/<(button|a)\b/))
     for (const id of ["name", "code"]) assert.ok(!section.includes(`id="${id}"`), "whoever wrote the link would have written it")
   })

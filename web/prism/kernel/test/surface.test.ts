@@ -621,6 +621,13 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
   shows({ t: "page", page: vectors.pages.find(({ why }: Json) => why === "one that an invitation by its private link leads to, where nobody answers: it may have been used").page }, null);
   assert.match(form().textContent, /Couldn’t connect\. The invitation may have been used\.Trying again….*An invitation works once\. Ask for a new link, or whether that CYFR is running\./);
 
+  // One that is at an address too is named by the way that is signed for, as the account's page names it.
+  const both = vectors.pages.find(({ why }: Json) => String(why).startsWith("one of a home that is at an address, and has the device wait by its private link")).page;
+  shows({ t: "page", page: both }, null);
+  assert.match(form().textContent, /^Waiting to be let inHHarbourPrivate link …nxcpThis computer’s code/);
+  shows({ t: "page", page: { ...both, adding: undefined } }, null);
+  assert.match((form().all.find((made) => made.getAttribute("class") === "cyfr") as FakeElement).textContent, /^HHarbourPrivate link …nxcp/);
+
   let token = shows({ t: "page", page }, null);
   assert.match(form().textContent, /^Waiting to be let inCCYFRPrivate link …nxcpThis computer’s code7f3a 09c4 e1b2 55d8Let this computer in with your passkey\. It opens here then\.DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Confirm with your passkeyCancelClose/);
   wait(GUARD_MS);
