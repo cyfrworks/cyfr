@@ -100,8 +100,8 @@ func newDevices(ctx context.Context, e stackEngine) map[string]string {
 // update or a restore takes them away, since the machine no longer has
 // them, which removes nothing.
 const (
-	devicesSignInAgain = "This machine can run virtual machines. After this update, CYFR runs each person's programs in a small computer of their own whenever it can. The first time it does, it deletes the folder that each program has now, with its sign-in and everything it saved there. Each person then signs in to their programs again."
-	devicesUpdateGives = "This machine can run each person's programs in a small computer of their own. `cyfr update` turns that on, and says first what it deletes."
+	devicesSignInAgain = "After this update, CYFR runs each person's programs in a virtual machine of their own, because this machine can. The first time it does, it deletes the folder that each program has now, with its sign-in and everything it saved there. Each person then signs in to their programs again."
+	devicesUpdateGives = "This machine can run each person's programs in a virtual machine of their own. `cyfr update` turns that on, and says first what it deletes."
 )
 
 // warnLocusWall asks the running Locus keeper which wall it uses for each
@@ -130,7 +130,7 @@ func warnLocusWall(ctx context.Context, e stackEngine, out io.Writer) {
 // the devices away from a .env that passed both, the machine no longer
 // having them.
 func devicesGone(command string) string {
-	return "This machine no longer has what the small computers need, so after this " + command + " each person's programs run without them. A program whose folder was made in one does not start, and its folder cannot be reset, until this machine can run them again and you have run `cyfr update`."
+	return "This machine can no longer run virtual machines, so after this " + command + " each person's programs run without them. A program whose folder was made in one does not start, and its folder cannot be reset, until this machine can run them again and you have run `cyfr update`."
 }
 
 // strayDevices are the device settings of values, .env's as read, that

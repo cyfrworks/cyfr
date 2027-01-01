@@ -157,10 +157,10 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 		t.Fatalf("restore was not killed at config: %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r.project, "docker-compose.yml")); got == compose {
-		t.Fatal("the snapshot's compose, which gives CYFR no bar, was put in place before its configuration was read")
+		t.Fatal("the backup's compose, which gives CYFR no bar, was put in place before its configuration was read")
 	}
 	if copies := r.stages(); len(copies) != 1 || read(t, filepath.Join(copies[0], "snapshot", composePart)) != compose {
-		t.Fatalf("the snapshot's compose was not read in the restore's own copy: %v", copies)
+		t.Fatalf("the backup's compose was not read in the restore's own copy: %v", copies)
 	}
 	if got := read(t, filepath.Join(r.project, "data/blobs/x")); got != "post-update bytes" {
 		t.Fatalf("unexpected data replacement before config: %q", got)
@@ -266,7 +266,7 @@ services:
 				t.Errorf("the programs' folders are on %+v (%s)", kept, problem)
 			}
 			if got := serviceSetting(staged.Services["locus"].Environment, "LOCUS_OF_THE_SNAPSHOT"); got != "1" {
-				t.Errorf("Locus is not given the snapshot's %s", locusEnvFile)
+				t.Errorf("Locus is not given the backup's %s", locusEnvFile)
 			}
 		})
 	}

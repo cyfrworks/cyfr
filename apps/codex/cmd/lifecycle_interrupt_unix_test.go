@@ -184,7 +184,7 @@ func TestUpdateOnASignalBeforeTheSwitchSwitchesNothing(t *testing.T) {
 			}
 			s.composeUnchanged()
 			if got, err := os.ReadFile(filepath.Join(s.snapshotDir(), "snapshot.json")); err != nil || !bytes.Contains(got, []byte(`"complete": true`)) {
-				t.Errorf("the snapshot is not complete: %s (%v)", got, err)
+				t.Errorf("the backup is not complete: %s (%v)", got, err)
 			}
 		})
 	}

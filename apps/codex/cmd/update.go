@@ -891,7 +891,7 @@ func (u *updater) offer(yes bool) (bool, error) {
 	}
 	if a = strings.ToLower(a); a != "yes" && a != "y" {
 		if u.compose.onRelease() {
-			fmt.Fprintf(u.out, "%s. Run 'cyfr update' again when you want each person's programs in a small computer of their own.\n", upperFirst(u.unchanged(nothingChanged)))
+			fmt.Fprintf(u.out, "%s. Run 'cyfr update' again when you want each person's programs in a virtual machine of their own.\n", upperFirst(u.unchanged(nothingChanged)))
 		} else {
 			fmt.Fprintf(u.out, "%s. Run 'cyfr update' again when you want this release.\n", upperFirst(u.unchanged(nothingChanged)))
 		}
@@ -1550,7 +1550,7 @@ func checkRewrite(data []byte, managed []imageLine) error {
 	for _, line := range managed {
 		node := serviceImage(mapValue(services, line.service), 0)
 		if node == nil || node.Value != line.replacement {
-			return fmt.Errorf("%s's image does not read back as %s", line.service, line.replacement)
+			return fmt.Errorf("the image written for %s is not %s", line.service, line.replacement)
 		}
 	}
 	return nil
@@ -1800,7 +1800,7 @@ func (svc composeService) mounts() ([]composeMount, error) {
 		if err := json.Unmarshal(svc.Tmpfs, &one); err == nil {
 			tmpfs = []string{one}
 		} else if err := json.Unmarshal(svc.Tmpfs, &tmpfs); err != nil {
-			return nil, errors.New("a service's tmpfs did not read")
+			return nil, errors.New("a service's tmpfs could not be read")
 		}
 	}
 	for _, entry := range tmpfs {
@@ -2140,7 +2140,7 @@ func (u *updater) planEnvEdits(from string, text []byte) error {
 	if from != u.leaving || shipped == nil {
 		var err error
 		if shipped, err = fetchScaffold(from); err != nil {
-			return fmt.Errorf("cyfr update could not fetch the scaffold files of release %s, which name the settings it shipped in .env.example (%v)", from, err)
+			return fmt.Errorf("cyfr update could not download the files of release %s, which say what its .env.example set (%v)", from, err)
 		}
 	}
 	oldCompose, _ := shipped.File("docker-compose.yml")
@@ -2160,11 +2160,11 @@ func (u *updater) planEnvEdits(from string, text []byte) error {
 	}
 	oldValues, oldOptional, err := access.EnvExample(old)
 	if err != nil {
-		return fmt.Errorf("release %s's .env.example did not read (%v)", from, err)
+		return fmt.Errorf("release %s's .env.example could not be read (%v)", from, err)
 	}
 	newValues, newOptional, err := access.EnvExample(now)
 	if err != nil {
-		return fmt.Errorf("release %s's .env.example did not read (%v)", u.version, err)
+		return fmt.Errorf("release %s's .env.example could not be read (%v)", u.version, err)
 	}
 	gone := retiredNames(oldCompose, newCompose, "services")
 	for _, name := range slices.Sorted(maps.Keys(held)) {
@@ -2674,7 +2674,7 @@ func (u *updater) readRoster() error {
 		err = errors.New("no owners, or nobody named")
 	}
 	if err != nil {
-		return fmt.Errorf("CYFR's answer about who uses its database could not be read (%v). cyfr update never takes that for nobody, and %s", err, u.unchanged(nothingWasChanged))
+		return fmt.Errorf("CYFR's answer about who uses its database could not be read (%v), and %s", err, u.unchanged(nothingWasChanged))
 	}
 	// The release the running cyfr reports holds the refusal whatever the
 	// compose file's tags say (latest, or a set that differs).

@@ -75,7 +75,7 @@ func TestRestorePullsTheSnapshotsImageWhenItIsNotThere(t *testing.T) {
 		r.answer("pull.exit", "1")
 		before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "docker pull "+locusImage+" failed") || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
+		if err == nil || !strings.Contains(err.Error(), "docker pull "+locusImage+" failed") || !strings.Contains(err.Error(), "nothing of the backup was put back") {
 			t.Fatalf("restore answered %v\n%s", err, out)
 		}
 		r.stoppedUndeclared()

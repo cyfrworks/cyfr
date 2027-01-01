@@ -224,7 +224,7 @@ func checkHomes(f io.Reader, size int64, digest string) error {
 			break
 		}
 		if err != nil {
-			return homesFault{rule: fmt.Sprintf("does not read (%v)", err)}
+			return homesFault{rule: fmt.Sprintf("could not be read (%v)", err)}
 		}
 	}
 	if read != size {

@@ -224,11 +224,11 @@ func TestBackupRefusesALinkWhereAManagedFileIs(t *testing.T) {
 		name, want string
 		link       func(s *updateScenario)
 	}{
-		{"the seccomp profile", "keeper.seccomp.json, a scaffold file cyfr backup holds, is not a regular file, so the snapshot cannot hold it; nothing was changed",
+		{"the seccomp profile", "keeper.seccomp.json, a scaffold file cyfr backup holds, is not a regular file, so the backup cannot hold it; nothing was changed",
 			func(s *updateScenario) { s.relink("keeper.seccomp.json") }},
-		{"wit/", "wit, which holds scaffold files cyfr backup holds, is not a directory, so the snapshot cannot hold them; nothing was changed",
+		{"wit/", "wit, which holds scaffold files cyfr backup holds, is not a directory, so the backup cannot hold them; nothing was changed",
 			func(s *updateScenario) { s.relink("wit") }},
-		{"a directory inside wit/", "wit/cyfr, a scaffold file cyfr backup holds, is not a regular file, so the snapshot cannot hold it; nothing was changed",
+		{"a directory inside wit/", "wit/cyfr, a scaffold file cyfr backup holds, is not a regular file, so the backup cannot hold it; nothing was changed",
 			func(s *updateScenario) { s.relink("wit/cyfr") }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -378,7 +378,7 @@ func TestBackupWithNoRegionHoldsNone(t *testing.T) {
 			}
 			dir := s.snapshotDir()
 			if got := read(t, filepath.Join(dir, linkRegionPart)); got != "<absent>" {
-				t.Errorf("the snapshot holds a region, %q", got)
+				t.Errorf("the backup holds a region, %q", got)
 			}
 			snap, err := readSnapshot(dir)
 			if err != nil || snap.parts[linkRegionPart] || snap.region != 0 {
@@ -415,7 +415,7 @@ func TestBackupLeavesOutARegionThatDoesNotRead(t *testing.T) {
 			}
 			dir := s.snapshotDir()
 			if got := read(t, filepath.Join(dir, linkRegionPart)); got != "<absent>" {
-				t.Errorf("the snapshot holds the region that does not read, %q", got)
+				t.Errorf("the backup holds the region that does not read, %q", got)
 			}
 			snap, err := readSnapshot(dir)
 			if err != nil || snap.parts[linkRegionPart] || snap.region != 0 {

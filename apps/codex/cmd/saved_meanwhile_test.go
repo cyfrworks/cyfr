@@ -64,7 +64,7 @@ func theFile(t *testing.T, f folderFile) folderFile {
 func TestAFileSavedWhileItsSuccessorIsWrittenStays(t *testing.T) {
 	for _, linked := range []bool{true, false} {
 		name := map[bool]string{true: caddyfile, false: "roots.pem"}[linked]
-		snapshots := folderFile{name: name, data: []byte("the snapshot's"), mode: 0o600, linked: linked}
+		snapshots := folderFile{name: name, data: []byte("the backup's"), mode: 0o600, linked: linked}
 		none := folderFile{name: name, gone: true, linked: linked}
 		for what, c := range map[string]struct {
 			before string // "" for none
@@ -138,7 +138,7 @@ func TestAFileSavedWhileItsSuccessorIsWrittenStays(t *testing.T) {
 		// Where nothing was, no system lets a file made since be written over.
 		t.Run(name+", made after the last look", func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			if err := errors.Join(os.WriteFile(".tmp", []byte("the snapshot's"), 0o600), os.WriteFile(name, []byte("mine"), 0o600)); err != nil {
+			if err := errors.Join(os.WriteFile(".tmp", []byte("the backup's"), 0o600), os.WriteFile(name, []byte("mine"), 0o600)); err != nil {
 				t.Fatal(err)
 			}
 			if err := snapshots.give(".tmp", name, true); !errors.Is(err, fs.ErrExist) || read(t, name) != "mine" {
@@ -155,7 +155,7 @@ func TestAFileChangedAsSoonAsItIsThereIsTheirs(t *testing.T) {
 		t.Skip("Windows has no such permissions")
 	}
 	t.Chdir(t.TempDir())
-	f := folderFile{name: "roots.pem", data: []byte("the snapshot's"), mode: 0o600, plain: true, saved: true}
+	f := folderFile{name: "roots.pem", data: []byte("the backup's"), mode: 0o600, plain: true, saved: true}
 	for range 12 {
 		changed := make(chan error, 1)
 		go func() {
@@ -305,7 +305,7 @@ func TestAnEnvSavedBeforeTheSwitchRefusesIt(t *testing.T) {
 				t.Errorf(".env holds\n%s\nwant\n%s", got, want)
 			}
 			if got := read(t, filepath.Join(s.snapshotDir(), ".env")); got != scenarioEnv+c.start {
-				t.Errorf("the snapshot's .env holds\n%s", got)
+				t.Errorf("the backup's .env holds\n%s", got)
 			}
 			s.composeUnchanged()
 			if !s.hasCall("ENGINE start") {

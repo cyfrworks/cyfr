@@ -144,11 +144,11 @@ func TestARestorePutsBackWhatItCheckedWhateverBecomesOfTheSnapshot(t *testing.T)
 				locusEnvFile: "LOCUS_X=saved\n", "docker-compose.override.yml": savedOverride,
 			} {
 				if got := read(t, at); got != want {
-					t.Errorf("%s holds %q, want what the snapshot held when it was checked, %q", at, got, want)
+					t.Errorf("%s holds %q, want what the backup held when it was checked, %q", at, got, want)
 				}
 			}
 			if left := r.stages(); len(left) != 0 {
-				t.Errorf("the restore left its copy of the snapshot: %v", left)
+				t.Errorf("the restore left its copy of the backup: %v", left)
 			}
 		})
 	}
@@ -316,7 +316,7 @@ func TestARestoreNeedsTheWholeRecord(t *testing.T) {
 				m["homes_size"], m["homes_sha256"] = len(empty), hex.EncodeToString(sum[:])
 				for _, field := range drop {
 					if _, there := m[field]; !there {
-						t.Fatalf("the snapshot's record has no %s", field)
+						t.Fatalf("the backup's record has no %s", field)
 					}
 					delete(m, field)
 				}
@@ -383,7 +383,7 @@ func TestARestoreRefusesAFileTheSnapshotHasNot(t *testing.T) {
 			r.lose("docker-compose.override.yml")
 			r.edit(name, "# since\n")
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), "CYFR's folder holds "+name+" and the snapshot has none") || !strings.Contains(err.Error(), "Nothing was changed.") {
+			if err == nil || !strings.Contains(err.Error(), "CYFR's folder holds "+name+" and the backup has none") || !strings.Contains(err.Error(), "Nothing was changed.") {
 				t.Fatalf("cyfr restore answered %v\n%s", err, out)
 			}
 			r.nothingStopped()
@@ -396,7 +396,7 @@ func TestARestoreRefusesAFileTheSnapshotHasNot(t *testing.T) {
 			}
 			for _, name := range ownerFiles {
 				if held, has := fileExists(filepath.Join(r.dir, name)), fileExists(name); held != has {
-					t.Errorf("the snapshot has %s: %t, and CYFR's folder: %t", name, held, has)
+					t.Errorf("the backup has %s: %t, and CYFR's folder: %t", name, held, has)
 				}
 			}
 		})
@@ -572,7 +572,7 @@ func TestARestoreGivesEachFileThePermissionsItHad(t *testing.T) {
 	})
 	for name := range saved {
 		if info, err := os.Stat(filepath.Join(r.dir, map[bool]string{true: composePart, false: name}[name == composeName])); err != nil || info.Mode().Perm() != 0o600 {
-			t.Errorf("the snapshot's %s is %v (%v), want 0600", name, info, err)
+			t.Errorf("the backup's %s is %v (%v), want 0600", name, info, err)
 		}
 		r.edit(name, "# since\n")
 		r.chmod(name, 0o666)

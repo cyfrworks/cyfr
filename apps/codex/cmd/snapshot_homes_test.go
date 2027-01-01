@@ -117,7 +117,7 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(volume, keptHome, "0a1b")); err != nil {
 		t.Fatal(err)
 	}
-	keptFile(t, volume, "since/written", "after the snapshot")
+	keptFile(t, volume, "since/written", "after the backup")
 
 	out, err := r.restore(false)
 	if err != nil {
@@ -137,7 +137,7 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 		t.Errorf("the keeper's record reads %q after the restore", got)
 	}
 	if _, err := os.Lstat(filepath.Join(volume, "since")); !os.IsNotExist(err) {
-		t.Errorf("what was written since the snapshot is still there (%v)", err)
+		t.Errorf("what was written since the backup is still there (%v)", err)
 	}
 	head := func(capabilities string) string {
 		return "run --ulimit core=1:1 --rm --name NAME --label cyfr.restore-write=" + projectName(r.project) +
@@ -418,7 +418,7 @@ func TestARoomThatCannotBeMeasuredIsSaidAndTheBackupGoesOn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "cyfr backup could not measure the room the snapshot needs (") || !strings.Contains(out, "so it goes on without that check.") || strings.Contains(out, "a-person-s-folder") || strings.Contains(out, "never ran") {
+	if !strings.Contains(out, "cyfr backup could not measure the room the backup needs (") || !strings.Contains(out, "so it goes on without that check.") || strings.Contains(out, "a-person-s-folder") || strings.Contains(out, "never ran") {
 		t.Errorf("the backup said\n%s", out)
 	}
 	logs, _ := filepath.Glob(filepath.Join(s.project, "backups", "cyfr-backup-*.log"))
@@ -490,7 +490,7 @@ func TestARestoreChecksAndMakesAKeptBind(t *testing.T) {
 	r2.addLocusBind(r2.project)
 	before := read(t, filepath.Join(r2.project, databaseAt))
 	out, err := r2.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "the programs' folders are on the host "+resolvedOr(r2.project)+", which holds the project or the snapshot, so they cannot be emptied and written back") {
+	if err == nil || !strings.Contains(err.Error(), "the programs' folders are on the host "+resolvedOr(r2.project)+", which holds the project or the backup, so they cannot be emptied and written back") {
 		t.Fatalf("restore over a bind holding the project answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r2.project, databaseAt)); got != before {

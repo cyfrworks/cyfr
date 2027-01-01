@@ -84,7 +84,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 				t.Fatalf("cyfr restore answered %v", err)
 			}
 			if got := read(t, blob); got != "blob" {
-				t.Fatalf("the snapshot is not back: %q", got)
+				t.Fatalf("the backup is not back: %q", got)
 			}
 			kept := func(saved string) {
 				t.Helper()
@@ -136,7 +136,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 				if err != nil {
 					t.Fatalf("cyfr restore answered %v\n%s", err, out)
 				}
-				if !strings.Contains(out, "Somebody saved .env while the restore worked. That is left as it is, and is not the snapshot's.\n") {
+				if !strings.Contains(out, "Somebody saved .env while the restore worked. That is left as it is, and is not the backup's.\n") {
 					t.Errorf("the restore said\n%s", out)
 				}
 				if got := read(t, ".env"); got != saved {
@@ -276,10 +276,10 @@ func TestAFileThatAppearsMeanwhileRefusesTheRestore(t *testing.T) {
 		t.Skip("the scenario's docker is a shell script")
 	}
 	for name, says := range map[string]string{
-		locusEnvFile:                  "CYFR's folder holds " + locusEnvFile + " and the snapshot has none",
-		"docker-compose.override.yml": "CYFR's folder holds docker-compose.override.yml and the snapshot has none",
-		"compose.override.yaml":       "CYFR's folder holds compose.override.yaml and the snapshot has none",
-		caddyfile:                     "CYFR's folder holds " + caddyfile + " and the snapshot has none",
+		locusEnvFile:                  "CYFR's folder holds " + locusEnvFile + " and the backup has none",
+		"docker-compose.override.yml": "CYFR's folder holds docker-compose.override.yml and the backup has none",
+		"compose.override.yaml":       "CYFR's folder holds compose.override.yaml and the backup has none",
+		caddyfile:                     "CYFR's folder holds " + caddyfile + " and the backup has none",
 		"compose.yaml":                "the project holds compose.yaml and docker-compose.yml, of which docker compose loads one",
 	} {
 		t.Run(name, func(t *testing.T) {

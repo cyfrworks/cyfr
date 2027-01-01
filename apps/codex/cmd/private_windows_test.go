@@ -105,7 +105,7 @@ func TestSnapshotsArePrivateInAFolderOpenToAll(t *testing.T) {
 	}
 	snapshot := filepath.Join(project, "backups", "20261016T120000Z")
 	if n := heldPrivately(t, snapshot); n < len(snapshotParts) {
-		t.Errorf("the snapshot holds %d files and folders", n)
+		t.Errorf("the backup holds %d files and folders", n)
 	}
 
 	copied := 0

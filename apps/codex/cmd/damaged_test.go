@@ -78,7 +78,7 @@ func TestARestoreOverADamagedDatabaseSetsItAside(t *testing.T) {
 				t.Fatalf("cyfr restore answered %v\n%s", err, out)
 			}
 			if got := folderOf(t, filepath.Join(r.project, "data", "home")); !maps.Equal(got, homeFiles) {
-				t.Errorf("the home holds %q, want the snapshot's %q", got, homeFiles)
+				t.Errorf("the home holds %q, want the backup's %q", got, homeFiles)
 			}
 			asides := r.asides()
 			if len(asides) != 1 {

@@ -95,13 +95,13 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 			s.answer("tar.out", archive(t, c.entries...))
 			out, err := s.backup()
 			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), "The backup failed") {
-				t.Fatalf("cyfr backup answered %v, want the snapshot failed, saying %q:\n%s", err, c.says, out)
+				t.Fatalf("cyfr backup answered %v, want the backup failed, saying %q:\n%s", err, c.says, out)
 			}
 			if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-				t.Errorf("the stream wrote %v outside the snapshot", entries)
+				t.Errorf("the stream wrote %v outside the backup", entries)
 			}
 			if _, err := os.Lstat(filepath.Join(s.project, "backups", "escaped")); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the stream wrote beside the snapshot (%v)", err)
+				t.Errorf("the stream wrote beside the backup (%v)", err)
 			}
 		})
 	}
@@ -118,7 +118,7 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 			t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 		}
 		if _, err := os.Lstat(filepath.Join(s.snapshotDir(), storagePart, "pipe")); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("the snapshot holds the pipe (%v)", err)
+			t.Errorf("the backup holds the pipe (%v)", err)
 		}
 	})
 }
@@ -203,11 +203,11 @@ func TestAnInterruptLetsTheStackReadFinish(t *testing.T) {
 		return func() {}
 	}
 	out, err := s.run(ctx)
-	if err == nil || !strings.Contains(err.Error(), "interrupted during the snapshot (complete at") {
+	if err == nil || !strings.Contains(err.Error(), "interrupted during the backup (complete at") {
 		t.Fatalf("cyfr update answered %v:\n%s", err, out)
 	}
 	if _, err := readSnapshot(s.snapshotDir()); err != nil {
-		t.Errorf("the snapshot is not whole: %v", err)
+		t.Errorf("the backup is not whole: %v", err)
 	}
 	if slices.ContainsFunc(s.log(), func(l string) bool { return strings.HasPrefix(l, "rm --force cyfr-snapshot-read-") }) {
 		t.Errorf("a read that finished was removed by hand:\n%s", strings.Join(s.log(), "\n"))

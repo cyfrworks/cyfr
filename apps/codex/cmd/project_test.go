@@ -402,7 +402,7 @@ func emptyFolder(t *testing.T) (dir, original, snap string, docker *markedDocker
 	write(".env", scenarioEnv+access.ProjectVar+"=cyfr-original\n", 0o600)
 	var out strings.Builder
 	if err := runBackup(t.Context(), &out, &out); err != nil {
-		t.Fatalf("the snapshot: %v\n%s", err, out.String())
+		t.Fatalf("the backup: %v\n%s", err, out.String())
 	}
 	snap = filepath.Join(original, "backups", "20261016T120000Z")
 	dir = filepath.Join(t.TempDir(), "elsewhere")

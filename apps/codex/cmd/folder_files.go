@@ -515,14 +515,14 @@ func (r *restorer) holdFolder() error {
 	}
 	for _, f := range all {
 		if r.held[f.name], err = f.read(); err != nil {
-			return fmt.Errorf("%s does not read (%v)", f.name, err)
+			return fmt.Errorf("%s could not be read (%v)", f.name, err)
 		}
 	}
 	if roots, err := r.snap.rootsFile(); err != nil {
 		return err
 	} else if roots != nil {
 		if r.held[roots.name], err = roots.read(); err != nil {
-			return fmt.Errorf("%s does not read (%v)", roots.says(), r.snap.rootsQuiet(err))
+			return fmt.Errorf("%s could not be read (%v)", roots.says(), r.snap.rootsQuiet(err))
 		}
 	}
 	return nil

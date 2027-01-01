@@ -49,7 +49,7 @@ func TestRestorePutsTheLinksRegionBack(t *testing.T) {
 				t.Fatalf("restore answered %v\n%s", err, out)
 			}
 			if region, err := link.ReadRegion(r.machineRegion()); err != nil || region != 7 {
-				t.Errorf("the link service reads region %d (%v), want the snapshot's 7; the file holds %q", region, err, read(t, r.machineRegion()))
+				t.Errorf("the link service reads region %d (%v), want the backup's 7; the file holds %q", region, err, read(t, r.machineRegion()))
 			}
 			if info, err := os.Stat(r.machineRegion()); err != nil || info.Mode().Perm() != 0600 {
 				t.Errorf("the region file is %v (%v), want its user's alone", info, err)
@@ -70,7 +70,7 @@ func TestRestorePutsTheLinksRegionBack(t *testing.T) {
 				t.Errorf("the region was not written after the other parts (%d after %d), before the declaration (%d) and the start (%d):\n%s", wrote, last, declared, started, strings.Join(log, "\n"))
 			}
 			if wrote >= 0 && !strings.HasSuffix(log[wrote], " sh "+link.RegionFile+" 7") {
-				t.Errorf("the region's write names %q, want the link service's own file and the snapshot's region", log[wrote])
+				t.Errorf("the region's write names %q, want the link service's own file and the backup's region", log[wrote])
 			}
 			if !strings.Contains(out, "Restoring the private link's relay region...\n") {
 				t.Errorf("the restore did not say it puts the region back:\n%s", out)
@@ -166,7 +166,7 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 		r.linkRegion("3\n")
 		r.answer("link-write.exit", "1")
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "Putting the snapshot back failed: the link's relay region could not be written"+regionUnwritten+"") || !strings.Contains(err.Error(), "run `"+restoreCommand(r.dir)+"` again") {
+		if err == nil || !strings.Contains(err.Error(), "Putting the backup back failed: the link's relay region could not be written"+regionUnwritten+"") || !strings.Contains(err.Error(), "run `"+restoreCommand(r.dir)+"` again") {
 			t.Fatalf("restore answered %v\n%s", err, out)
 		}
 		if got := read(t, r.machineRegion()); got != "3\n" {

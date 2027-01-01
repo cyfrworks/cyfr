@@ -198,7 +198,7 @@ func copySnapshot(ctx context.Context, from, to string, out io.Writer) error {
 	defer target.Close()
 	return fs.WalkDir(source.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return fmt.Errorf("its %s does not read (%w)", rel, err)
+			return fmt.Errorf("its %s could not be read (%w)", rel, err)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -211,7 +211,7 @@ func copySnapshot(ctx context.Context, from, to string, out io.Writer) error {
 		case d.Type()&fs.ModeSymlink != 0:
 			link, err := source.Readlink(name)
 			if err != nil {
-				return fmt.Errorf("its %s does not read (%w)", rel, err)
+				return fmt.Errorf("its %s could not be read (%w)", rel, err)
 			}
 			return target.Symlink(link, name)
 		case d.Type().IsRegular():
@@ -230,7 +230,7 @@ const copyPiece = 64 << 20
 // copyWhole copies the file name from source to a new file in target, and
 // refuses one whose size was another at the end than when it was opened.
 func copyWhole(ctx context.Context, source, target *os.Root, name string) error {
-	unread := func(err error) error { return fmt.Errorf("its %s does not read (%w)", filepath.ToSlash(name), err) }
+	unread := func(err error) error { return fmt.Errorf("its %s could not be read (%w)", filepath.ToSlash(name), err) }
 	in, err := source.Open(name)
 	if err != nil {
 		return unread(err)

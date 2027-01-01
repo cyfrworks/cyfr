@@ -123,7 +123,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 	}
 	if minted != nil {
 		if strings.Contains(minted.Error(), restoreAwaited) {
-			minted = errors.New("CYFR takes in the snapshot that was put back when it next starts, and that takes away every setup link made before. Run `cyfr up`, then `cyfr setup-link` again")
+			minted = errors.New("CYFR takes in the backup that was put back when it next starts, and that takes away every setup link made before. Run `cyfr up`, then `cyfr setup-link` again")
 		}
 		return errors.Join(fmt.Errorf("No link was made: %w", minted), started)
 	}

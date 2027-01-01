@@ -129,7 +129,7 @@ func TestUpEnterpriseNamesWhatAMachineOfManyRuns(t *testing.T) {
 // it said it, whichever program that was.
 func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
 	for _, said := range []string{
-		"cyfrd: /srv/cyfr/home/home.json: this program writes to it, and a home is told by one it cannot",
+		"cyfrd: /srv/cyfr/home/home.json: the cyfr command writes to it, and a home is told by one it cannot",
 		"cyfr-teller: the keyring is older than its floor",
 		"[Locus] FATAL: LOCUS_RUNTIME_BIND is no address of this server's.",
 	} {

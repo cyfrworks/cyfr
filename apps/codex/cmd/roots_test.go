@@ -31,7 +31,7 @@ import (
 
 // The certificates of the tests' own authorities: the one the snapshot holds, and
 // the one that took its place since.
-var theirRoots, sinceRoots = sync.OnceValue(func() string { return authority("the snapshot's") }), sync.OnceValue(func() string { return authority("since") })
+var theirRoots, sinceRoots = sync.OnceValue(func() string { return authority("the backup's") }), sync.OnceValue(func() string { return authority("since") })
 
 // authority is a certificate that name signed itself, PEM.
 func authority(name string) string {
@@ -83,7 +83,7 @@ func TestTheCertificatesGoWithTheSnapshot(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := read(t, filepath.Join(r.dir, rootsPart)); !slices.Contains(m.Parts, rootsPart) || got != theirRoots() {
-				t.Fatalf("the snapshot holds %v, with the certificates %q", m.Parts, got)
+				t.Fatalf("the backup holds %v, with the certificates %q", m.Parts, got)
 			}
 			if err := os.WriteFile(at, []byte(sinceRoots()), 0o644); err != nil {
 				t.Fatal(err)
@@ -171,7 +171,7 @@ func TestCertificatesOutsideTheFolderAreNotWritten(t *testing.T) {
 		}
 		compose, env := read(t, "docker-compose.yml"), read(t, ".env")
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "Nothing was changed. Put the snapshot's copy there first:\n  "+shellQuote([]string{"cp", filepath.Join(r.dir, rootsPart), outside})) {
+		if err == nil || !strings.Contains(err.Error(), "Nothing was changed. Put the backup's copy there first:\n  "+shellQuote([]string{"cp", filepath.Join(r.dir, rootsPart), outside})) {
 			t.Fatalf("cyfr restore answered %v\n%s", err, out)
 		}
 		r.nothingStopped()
@@ -614,7 +614,7 @@ func anotherSettingIn(t *testing.T, named string) {
 			env := filepath.Join(r.dir, ".env")
 			raw := strings.Replace(read(t, env), access.RootsVar+"=roots.pem", access.RootsVar+"="+named, 1)
 			if err := os.WriteFile(env, []byte(raw), 0o600); err != nil || !strings.Contains(raw, named) {
-				t.Fatalf("the snapshot's .env names no other setting (%v)", err)
+				t.Fatalf("the backup's .env names no other setting (%v)", err)
 			}
 			return r.restore(true)
 		},

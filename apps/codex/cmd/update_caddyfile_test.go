@@ -204,7 +204,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 			t.Helper()
 			before := treeOf(t, r.project)
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), "CYFR's folder holds Caddyfile and the snapshot has none") {
+			if err == nil || !strings.Contains(err.Error(), "CYFR's folder holds Caddyfile and the backup has none") {
 				t.Fatalf("cyfr restore answered %v\n%s", err, out)
 			}
 			r.nothingStopped()
@@ -294,7 +294,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.lose("Caddyfile") })
 			r.edit(".env.locus", theCaddyfile)
 			r.chmod(".env.locus", r.mode("Caddyfile"))
-			if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder holds .env.locus and the snapshot has none") {
+			if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder holds .env.locus and the backup has none") {
 				t.Fatalf("cyfr restore answered %v\n%s", err, out)
 			}
 		})
@@ -403,7 +403,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 			t.Fatalf("the update laid %q", got)
 		}
 		r.edit("Caddyfile", edited)
-		if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder holds Caddyfile and the snapshot has none") {
+		if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder holds Caddyfile and the backup has none") {
 			t.Fatalf("cyfr restore answered %v\n%s", err, out)
 		}
 		r.nothingStopped()

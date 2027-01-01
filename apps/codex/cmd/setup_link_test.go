@@ -463,7 +463,7 @@ func TestNoSetupLinkIsMadeBeforeARestoreIsTakenIn(t *testing.T) {
 	s.answer("setup-link.err", "cyfrd: a restore of this home is declared, and takes away what is made before the home opens\n")
 	s.answer("setup-link.exit", "78")
 	err := runSetupLink(t.Context(), false, &bytes.Buffer{})
-	const want = "No link was made: CYFR takes in the snapshot that was put back when it next starts, and that takes away every setup link made before. Run `cyfr up`, then `cyfr setup-link` again"
+	const want = "No link was made: CYFR takes in the backup that was put back when it next starts, and that takes away every setup link made before. Run `cyfr up`, then `cyfr setup-link` again"
 	if err == nil || err.Error() != want {
 		t.Fatalf("cyfr setup-link answered %v, want %q", err, want)
 	}

@@ -378,7 +378,7 @@ func readAuthKey(path string) ([]byte, error) {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("the Tailscale auth key file does not read (%v). Nothing was changed", err)
+		return nil, fmt.Errorf("the Tailscale auth key file could not be read (%v). Nothing was changed", err)
 	}
 	key := bytes.TrimSpace(data)
 	if len(key) == 0 || bytes.ContainsAny(key, "\r\n") {
@@ -821,7 +821,7 @@ func oneWord(name string, words, args []string) error {
 var accessStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show how CYFR is reached and what runs, changing nothing",
-	Long:  "Show how CYFR is reached, as .env says, the stack's containers, why CYFR's private link is not connected, the health of the mode's proxy, a change left unfinished and the last change's outcome. It takes no lock and changes nothing, so it answers while another command runs.",
+	Long:  "Show how CYFR is reached, as .env says, CYFR's containers, why CYFR's private link is not connected, the health of the mode's proxy, a change left unfinished and the last change's outcome. It takes no lock and changes nothing, so it answers while another command runs.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()

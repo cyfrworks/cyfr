@@ -79,7 +79,7 @@ func TestAFailedExtractionKeepsItsLinesInAFileBesideTheSnapshot(t *testing.T) {
 		t.Errorf("%s is %v (%v), want mode 0600", logged, info, err)
 	}
 	if _, err := readSnapshot(r.dir); err != nil {
-		t.Errorf("the snapshot no longer reads after the failed restore: %v", err)
+		t.Errorf("the backup no longer reads after the failed restore: %v", err)
 	}
 	// A second failed restore adds its lines to the same file.
 	if _, err := r.restore(false); err == nil {

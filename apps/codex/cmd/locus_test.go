@@ -133,7 +133,7 @@ func TestARestoreSaysThatLocusIsDown(t *testing.T) {
 	r.engine.locusDown = refusing
 	out, err := r.restore(true)
 	endsWithoutLocus(t, err, out)
-	if !strings.Contains(out, "Restored the snapshot of release 0.8.0") {
+	if !strings.Contains(out, "Restored the backup of release 0.8.0") {
 		t.Errorf("the restore printed:\n%s", out)
 	}
 }
@@ -151,7 +151,7 @@ func TestARestoreInterruptedAsItWaitsForLocusIsDone(t *testing.T) {
 	if err == nil || err.Error() != want || ExitStatus(err) != exitFailure {
 		t.Errorf("it answered %v (exit %d), want %q", err, ExitStatus(err), want)
 	}
-	if !strings.Contains(out.String(), "Restored the snapshot of release 0.8.0") || strings.Contains(out.String(), "can run in it") {
+	if !strings.Contains(out.String(), "Restored the backup of release 0.8.0") || strings.Contains(out.String(), "can run in it") {
 		t.Errorf("the restore printed:\n%s", out.String())
 	}
 }

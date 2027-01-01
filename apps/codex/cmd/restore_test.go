@@ -55,7 +55,7 @@ func TestRestoreReplacesLiveEnvWithUnknownSettings(t *testing.T) {
 	}
 	path := filepath.Join(r.project, ".env")
 	if got := read(t, path); got != ofFolder(r.project, string(r.env)) {
-		t.Fatalf("restore put back %q, want the snapshot's .env, of this folder's project", got)
+		t.Fatalf("restore put back %q, want the backup's .env, of this folder's project", got)
 	}
 	if err := access.CheckEnvFile(path); err != nil {
 		t.Fatalf("the restored .env does not pass a normal boot check: %v", err)
@@ -100,7 +100,7 @@ func TestRestoreOfASnapshotOnTheDefaultNetworkRemovesTheProjectsOthers(t *testin
 			t.Errorf("the restore ran %q", line)
 		}
 	}
-	if said := "Removed this project's networks the snapshot's docker-compose.yml does not use: locus.\n"; strings.Count(out, said) != 1 {
+	if said := "Removed this project's networks the backup's docker-compose.yml does not use: locus.\n"; strings.Count(out, said) != 1 {
 		t.Errorf("the restore did not say once %q:\n%s", said, out)
 	}
 }
@@ -142,7 +142,7 @@ func withoutNetworks(t *testing.T, data []byte) []byte {
 // back and docker-compose.yml and .env are as they were.
 func TestRestoreRefusesALiveMemberOfAnyRelease(t *testing.T) {
 	compose := shippedCompose(t)
-	for name, release := range map[string]string{"the snapshot's": `"0.8.0"`, "the running": `"0.9.0"`, "another": `"0.7.0"`} {
+	for name, release := range map[string]string{"the backup's": `"0.8.0"`, "the running": `"0.9.0"`, "another": `"0.7.0"`} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, compose, nil, nil)
 			r.edit(".env", editedEnv)
@@ -249,7 +249,7 @@ func TestARestorePutsTheSnapshotsProfilesInPlaceWithItsComposeFile(t *testing.T)
 				t.Fatalf("restore answered %v\n%s", err, out)
 			}
 			if got != profile {
-				t.Errorf("container.seccomp.json holds %q after the restore, not the snapshot's %q", got, profile)
+				t.Errorf("container.seccomp.json holds %q after the restore, not the backup's %q", got, profile)
 			}
 		})
 	}
@@ -346,7 +346,7 @@ func (r *restoreScenario) refusedAtTheStart(dir string) {
 	r.t.Helper()
 	before := read(r.t, filepath.Join(r.project, "docker-compose.yml"))
 	out, err := r.restore(true)
-	want := "cyfr restore cannot put the snapshot back: this account may not write " + dir + ": permission denied; nothing was changed"
+	want := "cyfr restore cannot put the backup back: this account may not write " + dir + ": permission denied; nothing was changed"
 	if err == nil || err.Error() != want || out != "" {
 		r.t.Fatalf("restore answered %v and printed %q, want %q and nothing printed", err, out, want)
 	}
@@ -561,7 +561,7 @@ func TestRestoreRefusesAConfigurationTheBarCannotReach(t *testing.T) {
 	r.answer("config.nobar", "")
 	before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
+	if err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") || !strings.Contains(err.Error(), "nothing of the backup was put back") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.stoppedUndeclared()
@@ -600,7 +600,7 @@ func TestRestoreRefusesASnapshotEnvTheEngineRefusesBeforeAnythingStops(t *testin
 			}
 			var refusal *access.Refusal
 			if !errors.As(access.CheckEnvFile(snapshotEnv), &refusal) {
-				t.Fatalf("the engine does not refuse the snapshot's .env:\n%s", edited)
+				t.Fatalf("the engine does not refuse the backup's .env:\n%s", edited)
 			}
 			r.edit("data/home/blobs/ab/x", "rewritten")
 			before := read(t, filepath.Join(r.project, "docker-compose.yml"))

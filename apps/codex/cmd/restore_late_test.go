@@ -182,7 +182,7 @@ func TestAChangeIsNotedOnceItIsMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.held[caddyfile] = held
-	if err := r.change(folderFile{name: caddyfile, data: []byte("the snapshot's"), mode: 0o600, linked: true}); err == nil || len(r.changes) != 0 || read(t, caddyfile) != "late" {
+	if err := r.change(folderFile{name: caddyfile, data: []byte("the backup's"), mode: 0o600, linked: true}); err == nil || len(r.changes) != 0 || read(t, caddyfile) != "late" {
 		t.Errorf("it answered %v, noted %d changes and left %q", err, len(r.changes), read(t, caddyfile))
 	}
 
@@ -226,7 +226,7 @@ func TestAFileChangedWhileTheDiskIsWaitedForIsTheirs(t *testing.T) {
 			r := &restorer{updater: updater{engine: &fakeEngine{s: &fakeStack{t: t}, dir: "."}}, snap: &snapshotFiles{}, held: map[string]folderFile{"roots.pem": {name: "roots.pem", gone: true}}}
 			t.Cleanup(func() { syncDir = access.SyncDir })
 			syncDir = func(string) error { return change() }
-			if err := r.change(folderFile{name: "roots.pem", data: []byte("the snapshot's"), mode: 0o600}); err != nil {
+			if err := r.change(folderFile{name: "roots.pem", data: []byte("the backup's"), mode: 0o600}); err != nil {
 				t.Fatal(err)
 			}
 			syncDir = access.SyncDir

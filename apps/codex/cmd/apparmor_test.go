@@ -398,7 +398,7 @@ func TestRestoreSaysHowToLoadTheRestoredReleasesProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	want := "The restored .env names the AppArmor profile " + older + ", which is not loaded on this machine: an update since the snapshot may have taken it off, and release 0.8.0's Locus services start only under it. Load it with release 0.8.0's cyfr (" + installScript + " | CYFR_VERSION=0.8.0 sh installs it):\n  " + fmt.Sprintf(loadAppArmorFormat, older) + "\n"
+	want := "The restored .env names the AppArmor profile " + older + ", which is not loaded on this machine: an update since the backup may have taken it off, and release 0.8.0's Locus services start only under it. Load it with release 0.8.0's cyfr (" + installScript + " | CYFR_VERSION=0.8.0 sh installs it):\n  " + fmt.Sprintf(loadAppArmorFormat, older) + "\n"
 	if !strings.Contains(out, want+"Starting release 0.8.0...\n") {
 		t.Errorf("the restore did not say, before its start, %q:\n%s", want, out)
 	}

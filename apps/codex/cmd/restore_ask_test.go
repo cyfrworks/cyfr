@@ -61,7 +61,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 			t.Fatalf("%q typed: the restore answered %v, want %q\n%s", typed, err, want, out)
 		}
 		for _, want := range []string{
-			"This puts back the snapshot of release 0.8.0 taken at ", "(" + r.dir + ").\n",
+			"This puts back the backup of release 0.8.0 taken at ", "(" + r.dir + ").\n",
 			"It replaces everything in this CYFR: what was made since that backup is gone.\n",
 			"To keep what is in it now, stop here and run 'cyfr backup' first.",
 			"  Type " + r.folderName() + ", the name of CYFR's folder, to continue: ",
@@ -101,7 +101,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, opening := range []string{"This puts back", "Restoring", "\nRestored"} {
-		if want := opening + " the snapshot of release 0.8.0 taken at " + localTime(at); !strings.Contains(out, want) {
+		if want := opening + " the backup of release 0.8.0 taken at " + localTime(at); !strings.Contains(out, want) {
 			t.Errorf("the restore does not say %q:\n%s", want, out)
 		}
 	}

@@ -496,7 +496,7 @@ func checkTaken(dir string, record snapshotManifest, retired []string) error {
 func (r *restorer) checkDeclared() error {
 	values, err := access.ReadEnvValues(r.snap.path(".env"))
 	if err != nil {
-		return fmt.Errorf("the snapshot's .env does not read (%v)", err)
+		return fmt.Errorf("the backup's .env could not be read (%v)", err)
 	}
 	own := values[access.InstanceVar]
 	if len(r.declared) != 1 || r.declared[0].instance != own {

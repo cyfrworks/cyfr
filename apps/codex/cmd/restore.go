@@ -901,10 +901,10 @@ func (r *restorer) freeNetworks() error {
 	if err != nil {
 		return err
 	}
-	if err := r.removeContainers(snapshot, "the snapshot", r.unselectedServices(snapshot)...); err != nil {
+	if err := r.removeContainers(snapshot, "the backup", r.unselectedServices(snapshot)...); err != nil {
 		return err
 	}
-	return r.removeNetworks(snapshot, "the snapshot's docker-compose.yml")
+	return r.removeNetworks(snapshot, "the backup's docker-compose.yml")
 }
 
 // unselectedServices are the services of the compose file data, one way of

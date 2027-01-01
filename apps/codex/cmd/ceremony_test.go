@@ -62,10 +62,10 @@ func TestAnUpdateSnapshotsAStoppedHomeBeforeItSwitches(t *testing.T) {
 		"stop caddy", "stop cyfrd", "stop teller", "stop locus", "stop locus-guard",
 		"run --rm --no-deps -T cyfrd "+testLive, "-cf - -- srv/cyfr/home", "-cf - -- srv/cyfr/teller", "SCAFFOLD WRITE", "ENGINE start update")
 	if got := folderOf(t, filepath.Join(s.snapshotDir(), "home")); !maps.Equal(got, homeFiles) {
-		t.Errorf("the snapshot's home holds %q, want %q", got, homeFiles)
+		t.Errorf("the backup's home holds %q, want %q", got, homeFiles)
 	}
 	if got := folderOf(t, filepath.Join(s.snapshotDir(), "teller")); !maps.Equal(got, tellerFiles) {
-		t.Errorf("the snapshot's teller folder holds %q, want %q", got, tellerFiles)
+		t.Errorf("the backup's teller folder holds %q, want %q", got, tellerFiles)
 	}
 	if got := read(t, "docker-compose.yml"); got != string(switched(shippedCompose(t))) {
 		t.Errorf("docker-compose.yml is not the release's:\n%s", got)
@@ -131,14 +131,14 @@ func TestABackupHoldsTheTellersFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := []string{"home", "teller", "homes", "scaffold", ".env", "compose", "Caddyfile"}; !slices.Equal(m.Parts, want) || m.StorageAdapter != "local" {
-		t.Errorf("the snapshot says it holds %v of a home on %s, want %v on local", m.Parts, m.StorageAdapter, want)
+		t.Errorf("the backup says it holds %v of a home on %s, want %v on local", m.Parts, m.StorageAdapter, want)
 	}
 	if got := folderOf(t, filepath.Join(dir, "teller")); !maps.Equal(got, tellerFiles) {
-		t.Errorf("the snapshot's teller folder holds %q, want %q", got, tellerFiles)
+		t.Errorf("the backup's teller folder holds %q, want %q", got, tellerFiles)
 	}
 	for name, content := range folderOf(t, dir) {
 		if strings.Contains(content, scenarioMaster) && name != "teller/keyring.json" {
-			t.Errorf("the snapshot's %s holds the keyring", name)
+			t.Errorf("the backup's %s holds the keyring", name)
 		}
 	}
 	if strings.Contains(out, scenarioMaster) {
@@ -452,13 +452,13 @@ func TestARestoreThatIsNotDeclaredStaysBarred(t *testing.T) {
 		}, "the home's keyring is older than its floor"},
 		"cyfrd names no restore": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=1\n") }, `did not answer a declaration (it counts "1" declarations and printed 0)`},
 		"cyfrd declares it for no home": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=0\n") },
-			"cyfrd admin restore-declare declared the restore of no CYFR, and it is to be declared in the one CYFR of the snapshot"},
+			"cyfrd admin restore-declare declared the restore of no CYFR, and it is to be declared in the one CYFR of the backup"},
 		"cyfrd declares it for another home": {func(r *restoreScenario) {
 			r.answer("mark.out", "CYFR_RESTORE_ID="+otherHome+":"+testRestored+"\nCYFR_RESTORE_DECLARED=1\n")
-		}, "cyfrd admin restore-declare declared the restore " + testRestored + " in CYFR " + otherHome + ", and it is to be declared in the one CYFR of the snapshot"},
+		}, "cyfrd admin restore-declare declared the restore " + testRestored + " in CYFR " + otherHome + ", and it is to be declared in the one CYFR of the backup"},
 		"cyfrd declares it for another beside it": {func(r *restoreScenario) {
 			r.answer("mark.out", "CYFR_RESTORE_ID=scenarioscenario:"+testRestored+"\nCYFR_RESTORE_ID="+otherHome+":"+testRestored+"\nCYFR_RESTORE_DECLARED=2\n")
-		}, "and it is to be declared in the one CYFR of the snapshot"},
+		}, "and it is to be declared in the one CYFR of the backup"},
 		"cyfrd declares none": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_ID=scenarioscenario:"+testRestored+"\n") }, "CYFR_RESTORE_DECLARED="},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -473,7 +473,7 @@ func TestARestoreThatIsNotDeclaredStaysBarred(t *testing.T) {
 				t.Errorf("an undeclared restore started CYFR:\n%s", strings.Join(r.log(), "\n"))
 			}
 			if got := read(t, databaseAt); got != sqliteBytes {
-				t.Errorf("the database is %q, want the snapshot's", got)
+				t.Errorf("the database is %q, want the backup's", got)
 			}
 			r.barred()
 		})

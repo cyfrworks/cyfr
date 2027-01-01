@@ -32,21 +32,20 @@ var uninstallCmd = &cobra.Command{
 	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderOff},
 	Short:       "Remove CYFR and the cyfr command from this computer. CYFR's folder stays, with your data",
 	GroupID:     "server",
-	Long: `Take CYFR off this machine, with this program. It stops CYFR as cyfr down does and removes nothing else from your folder.
+	Long: `Remove CYFR and the cyfr command from this computer. CYFR's folder stays, with all your data.
 
-cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It stops the stack as cyfr down does, then removes:
-- the stack's networks, the tailnet join's among them, and the images its compose file names (one another container still uses stays, and is said);
-- the link to this program in /usr/local/bin, as root through sudo;
-- this program, by the path it runs from, and its record of the newest release in ~/.cyfr, with ~/.cyfr itself where that record is all it holds. A cyfr a package of the system's installed is left to the system's package tool.
-The program or its link stays when CYFR's folder holds it, or holds what it resolves to.
+It shows what it removes and what it leaves, then asks once; --yes does not ask, and without a terminal and without --yes nothing is removed. Then it removes:
+- CYFR's containers and networks, and its images if no other container uses them;
+- the cyfr command, with its link in /usr/local/bin and its note of the newest release in ~/.cyfr. A cyfr command that a system package installed stays: remove it with the system's package tool.
+If CYFR's folder holds the cyfr command, the command stays.
 
-Where CYFR's folder holds no CYFR, or was never made, it says so and removes this program and its link in /usr/local/bin alone. ~/.cyfr and any stack stay then, as a CYFR set up in another folder may use them: that one is taken off, with all of the above, by CYFR_FOLDER naming its folder.
+If the folder holds no CYFR, only the cyfr command is removed. For a CYFR in another folder, name that folder in CYFR_FOLDER.
 
-CYFR never asks for, reads or keeps a password. When the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with that command as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
+To remove the link, sudo may ask for a password, in its own prompt. cyfr never asks for a password, reads it or saves it. If this account may not use sudo, nothing is removed, and cyfr prints the command for an administrator of the machine.
 
-It leaves every file in CYFR's folder as cyfr down leaves it (` + folderKeeps + `), the stack's volumes, everything else in ~/.cyfr, and the AppArmor profile .env names, which every CYFR on the machine may share. Where an older release installed the CYFR app or a screen service that shows CYFR on this machine's screen, it leaves them, with the app's data and the keys this computer was let in to accounts and CYFRs by. A cyfr inside that app stays with it. It names each by its own path, with what stops working without it and how it is removed, also where it had nothing to remove or a step failed.
+It leaves everything in CYFR's folder (` + folderKeeps + `), CYFR's Docker volumes, everything else in ~/.cyfr, and the AppArmor profile, which another CYFR on this machine may use. It also leaves the CYFR app and its data. For each thing it leaves it says where it is and how to remove it.
 
-Each step is said as it is done; when one fails, the command says what is already gone and what is still here.`,
+It says each step as it does it. If one fails, it says what is already removed and what is still here.`,
 	Example: "  cyfr uninstall\n  cyfr uninstall --yes",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -555,7 +554,7 @@ func (r *uninstallRun) failed(step string, err error) error {
 		fmt.Fprintf(&b, " Already removed: %s.", strings.Join(r.gone, "; "))
 	}
 	if !r.p.alone {
-		fmt.Fprintf(&b, " Every file in %s is still here, so 'cyfr up' starts the stack again.", r.p.dir)
+		fmt.Fprintf(&b, " Every file in %s is still here, so 'cyfr up' starts CYFR again.", r.p.dir)
 	}
 	b.WriteString(" Run 'cyfr uninstall' again to finish.")
 	return errors.New(b.String())
@@ -572,10 +571,10 @@ func (r *uninstallRun) run(ctx context.Context) error {
 	}
 	e, unlock, _, err := stopStack(ctx, "uninstall", r.out)
 	if err != nil {
-		return r.failed("stopping the stack as cyfr down does", err)
+		return r.failed("stopping CYFR", err)
 	}
 	defer unlock()
-	r.done("the stack's containers")
+	r.done("CYFR's containers")
 	if err := r.link(); err != nil {
 		return err
 	}
@@ -636,9 +635,9 @@ func (r *uninstallRun) stack(ctx context.Context, e stackEngine) error {
 		_, err = docker(append([]string{"network", "rm"}, networks...)...)
 	}
 	if err != nil {
-		return r.failed("removing the stack's networks", err)
+		return r.failed("removing CYFR's networks", err)
 	}
-	r.done("the stack's networks")
+	r.done("CYFR's networks")
 	for _, image := range p.images {
 		res, err := docker("image", "rm", image)
 		stderr := string(res.Stderr)
@@ -650,9 +649,9 @@ func (r *uninstallRun) stack(ctx context.Context, e stackEngine) error {
 			return r.failed("removing the image "+image, err)
 		}
 	}
-	r.done("the stack's images")
+	r.done("CYFR's images")
 	if r.volumes, err = listed("volume"); err != nil {
-		return r.failed("listing the stack's volumes", err)
+		return r.failed("listing CYFR's volumes", err)
 	}
 	return nil
 }
@@ -668,18 +667,18 @@ func (r *uninstallRun) program() error {
 	if p.self != "" {
 		switch err := removeProgram(p.self); {
 		case err == nil:
-			r.done("this program")
+			r.done("the cyfr command")
 		case machine.system() == "windows" && errors.Is(err, fs.ErrPermission):
 			r.selfHeld = true
 		default:
-			return r.failed("removing this program "+p.self, err)
+			return r.failed("removing the cyfr command "+p.self, err)
 		}
 	}
 	if p.cache != "" {
 		if err := os.Remove(p.cache); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return r.failed("removing "+p.cache, err)
 		}
-		r.done("this program's record of the newest release")
+		r.done("the cyfr command's note of the newest release")
 	}
 	if p.ownGone != "" {
 		// os.Remove takes a link, not what it links, and an empty folder

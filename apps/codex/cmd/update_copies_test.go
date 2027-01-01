@@ -146,7 +146,7 @@ func TestARecordHoldsEachFieldOnceByItsExactName(t *testing.T) {
 			path := filepath.Join(r.dir, "snapshot.json")
 			was := read(t, path)
 			if _, err := readSnapshot(r.dir); err != nil {
-				t.Fatalf("the snapshot is refused as it was taken: %v", err)
+				t.Fatalf("the backup is refused as it was taken: %v", err)
 			}
 			if err := os.WriteFile(path, []byte(edit(was)), 0o600); err != nil {
 				t.Fatal(err)

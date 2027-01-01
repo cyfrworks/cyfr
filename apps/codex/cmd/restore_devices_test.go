@@ -54,7 +54,7 @@ func TestRestoreKeepsTheDevicesThisMachinesStackRanWith(t *testing.T) {
 			if strings.Contains(out, devicesUpdateGives) || strings.Contains(out, devicesGone("restore")) {
 				said = lines[1]
 			}
-			if !strings.HasPrefix(lines[0], "Restoring the snapshot of release ") || said != c.says {
+			if !strings.HasPrefix(lines[0], "Restoring the backup of release ") || said != c.says {
 				t.Errorf("the restore said %q after its first line, want %q:\n%s", said, c.says, out)
 			}
 		})
@@ -90,7 +90,7 @@ func TestARestoreRunAgainStillNeverFirstGivesTheDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.answer("write.kill", "3 x")
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "Putting the snapshot back failed") {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "Putting the backup back failed") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.barred()

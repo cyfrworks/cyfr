@@ -347,7 +347,7 @@ func (s *snapshotFiles) rootsFile() (*folderFile, error) {
 	}
 	data, err := os.ReadFile(s.path(rootsPart))
 	if err != nil {
-		return nil, fmt.Errorf("its %s does not read (%w)", rootsPart, err)
+		return nil, fmt.Errorf("its %s could not be read (%w)", rootsPart, err)
 	}
 	return &folderFile{name: here, data: data, mode: 0o600, list: s.list(rootsPart, 0o600), saved: true, plain: true, said: s.rootsSaid(here)}, nil
 }
