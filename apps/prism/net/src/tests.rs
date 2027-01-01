@@ -1425,6 +1425,55 @@ fn is_listed(number: &str, name: &str) -> bool {
     listed.contains(name)
 }
 
+/// Says where its link leads, and nothing any more.
+#[derive(Default)]
+struct Hangs(Arc<AtomicU64>, AtomicU64);
+
+impl Starts for Hangs {
+    fn starts(&self) -> std::io::Result<Running> {
+        let (pipe, mut other) = duplex(64 * 1024);
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let counts = Counts(self.0.clone());
+        let ends = async move {
+            let says = json!({"home": format!("http://{BEHIND}:4000")}).to_string() + "\n";
+            other.write_all(says.as_bytes()).await.unwrap();
+            // It has its pipe open, and is ended.
+            std::future::pending::<()>().await;
+        };
+        let hangs = tokio::spawn(ends);
+        let ends = async move {
+            hangs.abort();
+            drop(counts);
+        };
+        Ok(Running {
+            pipe: Box::new(pipe),
+            ends: Box::pin(ends),
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_that_hangs_is_ended_and_begun_anew() {
+    let (starts, home) = (Arc::new(Hangs::default()), format!("http://{BEHIND}:4000"));
+    let dialer = Dialer::to(
+        &Home::parse(&home).unwrap(),
+        by_link(),
+        starts.clone(),
+        Turn::default(),
+        Handle::current(),
+    )
+    .unwrap();
+    let count = |it: &AtomicU64| it.load(Ordering::SeqCst);
+    assert!(dialer.dials().await.is_err());
+    assert_eq!((count(&starts.0), count(&starts.1)), (1, 1));
+    // Nobody asks anything of it meanwhile.
+    sleep(Duration::from_secs(40)).await;
+    assert_eq!((count(&starts.0), count(&starts.1)), (0, 1));
+    assert!(dialer.dials().await.is_err());
+    assert_eq!((count(&starts.0), count(&starts.1)), (1, 2));
+}
+
 /// The process itself, by programs that every such system has.
 #[cfg(unix)]
 #[tokio::test]
@@ -1453,6 +1502,12 @@ async fn a_process_is_started_bare_and_ends_with_its_pipe() {
 
     let none = leads(&by("/nowhere/cyfr-dial"), &by_link()).await;
     assert_eq!(none, Err(Unled::NotStarted));
+    // One that the system would find on its path is not looked for there.
+    STARTED.store(0, Ordering::SeqCst);
+    for name in ["env", "./env", ""] {
+        assert!(by(name).starts().is_err(), "{name}");
+    }
+    assert_eq!(STARTED.load(Ordering::SeqCst), 0);
 }
 
 #[cfg(unix)]
@@ -1478,7 +1533,7 @@ async fn a_process_has_its_time_to_end_and_no_more() {
 
     // One that stays is made to end.
     let Running { mut pipe, ends } = shell.starts().unwrap();
-    let stays = b"echo $$; exec /bin/sleep 600\n";
+    let stays = b"echo $$; exec /bin/sleep 60\n";
     pipe.write_all(stays).await.unwrap();
     let mut number = String::new();
     while !number.ends_with('\n') {

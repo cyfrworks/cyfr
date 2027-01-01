@@ -10,7 +10,8 @@
 //! is one connection to the home. It runs from the first connection that is
 //! asked for until the way is let go of, and ends with its input: so it does
 //! too where this program ends, however it does. Where one ends by itself, the
-//! next connection starts another.
+//! next connection starts another. One that hangs answers no ping of HTTP/2's,
+//! and is ended for that.
 //!
 //! For one home no second runs before the first has ended. A relay knows who is
 //! there by the key alone: two that have the same take the place from each other,
@@ -22,7 +23,7 @@ use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hyper::client::conn::http2;
 use hyper::rt::{Executor, Read as _, Write as _};
@@ -36,7 +37,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, Re
 use tokio::process::{Child, Command};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, oneshot};
-use tokio::time::timeout;
+use tokio::time::{sleep, sleep_until, timeout};
 use zeroize::Zeroizing;
 
 use crate::dial::{Stream, Unmet};
@@ -49,6 +50,11 @@ const SAID_WITHIN: Duration = Duration::from_secs(8);
 /// How long a connection may take to be made, or not to be: the program gives
 /// up sooner by itself, and says why.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(18);
+
+/// How often the program is asked whether it is there, and how long it may take
+/// to answer. One that runs answers that at once, whatever else it waits for.
+const ASKED_EVERY: Duration = Duration::from_secs(15);
+const THERE_WITHIN: Duration = Duration::from_secs(15);
 
 /// How long the program may take to end by itself.
 const LEFT_WITHIN: Duration = Duration::from_secs(2);
@@ -72,7 +78,9 @@ const GIVEN: [&str; 9] = [
 
 /// The program that opens private links.
 pub struct Dial {
-    /// Where it is.
+    /// Where it is, from the root on. What is a name alone is not started: the
+    /// system would look for it on its path, and whatever has that name there
+    /// would be handed the link and the key.
     pub program: PathBuf,
     /// Has the system end the process of this number once this one is gone,
     /// where the end of its input is not enough to go by.
@@ -93,6 +101,9 @@ pub(crate) trait Starts: Send + Sync {
 
 impl Starts for Dial {
     fn starts(&self) -> io::Result<Running> {
+        if !self.program.is_absolute() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         let mut command = Command::new(&self.program);
         command
             .env_clear()
@@ -206,6 +217,31 @@ impl<F: Future<Output: Send> + Send + 'static> Executor<F> for Runs {
     }
 }
 
+/// The clock of this runtime, as hyper goes by one.
+struct Clock;
+
+struct Sleeps(Pin<Box<tokio::time::Sleep>>);
+
+impl Future for Sleeps {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        self.0.as_mut().poll(cx)
+    }
+}
+
+impl hyper::rt::Sleep for Sleeps {}
+
+impl hyper::rt::Timer for Clock {
+    fn sleep(&self, duration: Duration) -> Pin<Box<dyn hyper::rt::Sleep>> {
+        Box::pin(Sleeps(Box::pin(sleep(duration))))
+    }
+
+    fn sleep_until(&self, deadline: Instant) -> Pin<Box<dyn hyper::rt::Sleep>> {
+        Box::pin(Sleeps(Box::pin(sleep_until(deadline.into()))))
+    }
+}
+
 /// Whose turn it is to run for one home. Whoever runs has it until it has ended.
 pub(crate) type Turn = Arc<Mutex<()>>;
 
@@ -262,7 +298,14 @@ impl Dialer {
         // The key and the link led elsewhere than they did before: nobody is
         // met there.
         let speaks = if home == self.home {
-            let speaks = http2::handshake(Runs(self.runtime.clone()), Io(pipe)).await;
+            // One that hangs is ended as one that is gone is missed.
+            let speaks = http2::Builder::new(Runs(self.runtime.clone()))
+                .timer(Clock)
+                .keep_alive_interval(ASKED_EVERY)
+                .keep_alive_timeout(THERE_WITHIN)
+                .keep_alive_while_idle(true)
+                .handshake(Io(pipe))
+                .await;
             speaks.ok()
         } else {
             drop(pipe);
