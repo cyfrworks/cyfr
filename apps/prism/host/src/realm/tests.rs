@@ -3597,6 +3597,43 @@ fn the_security_page_hears_where_its_person_signs_in() {
     assert_eq!(app.frame("alice", "unsub")["id"], last);
 }
 
+/// What its person always allows is none of any stream's: the page is told to
+/// read it again as a card of theirs there ends with that, here or elsewhere,
+/// and by no other end and no other home's.
+#[test]
+fn the_security_page_hears_that_something_is_always_allowed() {
+    let mut app = App::live();
+    opens(&mut app, "security");
+    let is_told = |app: &mut App| {
+        let told = app.heard.iter().any(|it| it["t"] == "changes");
+        app.heard.clear();
+        told
+    };
+    app.heard.clear();
+    let ends = |nth: u8, verdict: &str| {
+        let mut card = line(nth);
+        for (name, is) in [
+            ("revision", json!(1)),
+            ("state", json!("settled")),
+            ("verdict", json!(verdict)),
+            ("verdicts", json!([])),
+        ] {
+            card[name] = is;
+        }
+        card
+    };
+    for (nth, verdict) in [(1, "allow_once"), (2, "deny")] {
+        app.card("alice", &ends(nth, verdict));
+        assert!(!is_told(&mut app), "{verdict}");
+    }
+    app.card("alice", &ends(3, "allow_always"));
+    assert!(is_told(&mut app));
+    app.closes();
+    app.heard.clear();
+    app.card("alice", &ends(4, "allow_always"));
+    assert!(!is_told(&mut app));
+}
+
 /// Where the system gives this app the passkeys of the account pages it is asked
 /// for one, twice on a new computer, and the page says each time what it is for.
 /// The browser is the other way, at each step.

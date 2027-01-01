@@ -65,7 +65,7 @@ func (e *Engine) lockFolder(command string) (func(), error) {
 		}
 		if !time.Now().Before(end) {
 			f.Close()
-			return nil, &ErrBusy{Holder: "a process that wrote no holder record", PID: lockOwner(e.path(lockFile))}
+			return nil, &ErrBusy{Holder: "a cyfr command that did not say which", PID: lockOwner(e.path(lockFile))}
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -213,7 +213,7 @@ func (e *Engine) still() error {
 		return nil
 	}
 	if now, err := os.Stat(e.path(lockFile)); err != nil || !os.SameFile(*locked, now) {
-		return fmt.Errorf("access: %s is no longer the folder that this command locked, so nothing is changed there. Run it again", e.dir)
+		return fmt.Errorf("access: %s is no longer the folder that this command locked, so nothing was changed there. Run it again", e.dir)
 	}
 	return nil
 }

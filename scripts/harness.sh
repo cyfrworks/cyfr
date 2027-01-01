@@ -19,6 +19,7 @@ tests=(
   'node --test tests/lib/accounts-test.mjs'
   'python3 -I tests/registry-stand-in/standin_test.py'
   'python3 -I apps/prism/package/mac/passkeys_test.py'
+  'python3 -I apps/prism/package/mac/package_test.py'
   'bash tests/install-screen-proof/printed-test.sh'
   'bash tests/install-screen-proof/published-test.sh'
 )

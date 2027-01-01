@@ -467,17 +467,17 @@ arca::statements! { OpusTables;
     ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
     DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
 
-    FEED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun,
+    FEED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun, f.result_run = f.last_run AS is_kept,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.standing_id = :standing_id";
-    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun,
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun, f.result_run = f.last_run AS is_kept,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name > :after ORDER BY f.name LIMIT :most";
-    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun,
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at, f.last_run IS NOT NULL AS has_begun, f.result_run = f.last_run AS is_kept,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
@@ -488,11 +488,11 @@ arca::statements! { OpusTables;
         ORDER BY f.revision LIMIT :most";
     ADD_FEED = insert opus_feeds (standing_id, name, binding, entry, version, result, revision, result_at, last_at, last_run,
         source_scopes);
-    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, source_scopes = :source_scopes, result = NULL, revision = NULL, result_at = NULL, last_at = NULL, last_run = NULL"
+    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, source_scopes = :source_scopes, result = NULL, revision = NULL, result_at = NULL, result_run = NULL, last_at = NULL, last_run = NULL"
         where "standing_id = :standing_id";
     FEED_DEFINED = update opus_feeds set "defined = :defined" where "standing_id = :standing_id";
     FEED_TURNED = update opus_feeds set "source_scopes = :source_scopes" where "standing_id = :standing_id";
-    KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at"
+    KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at, result_run = :result_run"
         where "standing_id = :standing_id";
     FEED_STARTED = update opus_feeds set "last_at = :last_at, last_run = :last_run"
         where "standing_id = :standing_id";

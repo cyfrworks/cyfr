@@ -276,8 +276,8 @@ func TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths(t *testing.T) {
 			manifest: snapshotManifest{Scaffold: []string{bad}},
 		}
 		err := checkScaffoldPart(snap)
-		if err == nil || !strings.Contains(err.Error(), "which is no path in the project") {
-			t.Errorf("checkScaffoldPart(%q) = %v, want 'which is no path in the project'", bad, err)
+		if err == nil || !strings.Contains(err.Error(), "which is not inside CYFR's folder") {
+			t.Errorf("checkScaffoldPart(%q) = %v, want 'which is not inside CYFR's folder'", bad, err)
 		}
 	}
 }

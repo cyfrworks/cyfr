@@ -17,7 +17,12 @@ set -eu
 #                               newest release that is not a pre-release,
 #                               or while none is published the newest
 #                               pre-release)
-#   CYFR_INSTALL_DIR          - installation directory (default: /usr/local/bin or ~/.local/bin)
+#   CYFR_INSTALL_DIR          - installation directory (default: ~/.local/bin)
+#
+# cyfr is installed for the person who runs this, and for nobody else on the
+# computer. Where their shell does not find it by its name, they are asked once
+# whether a line is added to their own shell file, and the last thing printed
+# is what makes it work in the terminal that is open.
 #
 # The installer uses curl over HTTPS. Before extracting the archive, it
 # verifies the release workflow's cosign signature for this version on
@@ -77,11 +82,12 @@ main() {
 
     printf "\ncyfr v%s installed successfully to %s/%s\n" "$version" "$install_dir" "$binary"
 
-    cyfr="cyfr"
-    up_words="$(words "$@")"
-    check_path "$install_dir" || cyfr="$install_dir/$binary"
+    here=""
+    if ! found_by_name "$install_dir" "$install_target"; then
+        add_to_path "$(CDPATH= cd -- "$install_dir" && pwd)"
+    fi
 
-    set_up "$cyfr" "$install_target" "$@"
+    set_up "$install_target" "$@"
 }
 
 # has_tty is whether /dev/tty opens: a terminal to ask at, though the
@@ -92,28 +98,43 @@ has_tty() {
     (: </dev/tty) 2>/dev/null
 }
 
+# at_a_terminal is whether a person is there to be asked, and reads what is
+# printed.
+at_a_terminal() {
+    [ -t 1 ] && has_tty
+}
+
 # The install's last step: where CYFR's folder holds no CYFR, as cyfr
-# answers, and a terminal opens that the script also writes to, cyfr up
-# runs on it and sets CYFR up; otherwise the last line names cyfr up. $1
-# is cyfr as the person runs it, $2 the installed file, the rest cyfr up's
-# arguments, the script's own. An interrupt (Ctrl-C) reaches cyfr up, which
-# says what it left: the script waits for it, so cyfr's words come last
-# and its status is the script's, and the exit trap still runs.
+# answers, and a person is at the terminal, cyfr up runs on it and sets CYFR up;
+# otherwise the last line is how they do. $1 is the installed file, the rest
+# cyfr up's arguments, the script's own. An interrupt (Ctrl-C) reaches cyfr up,
+# which says what it left: the script waits for it, its status is the script's,
+# and the exit trap still runs. What the open terminal needs to find cyfr by its
+# name (add_to_path) comes last of all, whatever became of cyfr up: what cyfr
+# says to run next is run by that name.
 set_up() {
-    named="$1" installed="$2"
-    shift 2
+    installed="$1"
+    shift
+    up="cyfr up$(words "$@")"
     holds="$("$installed" internal folder-holds-cyfr </dev/null 2>/dev/null)" || holds=""
-    if [ "$holds" = yes ]; then
-        printf "\nCYFR is set up on this computer: %s up starts it.\n" "$named"
-    elif [ "$holds" = no ] && [ -t 1 ] && has_tty; then
-        printf "\nSetting CYFR up: %s up%s\n\n" "$named" "$(words "$@")"
+    if [ "$holds" = no ] && at_a_terminal; then
+        printf "\nSetting up CYFR: %s\n\n" "$up"
         status=0
         trap : INT
         "$installed" up "$@" </dev/tty || status=$?
         trap - INT
+        [ -z "$here" ] || printf "\nTo use cyfr in this terminal, paste this:\n  %s\n" "$here"
         return "$status"
+    fi
+    if [ "$holds" = yes ]; then
+        printf "\nCYFR is set up on this computer. To start it"
     else
-        printf "\nNext: at a terminal, run %s up%s to set CYFR up and start it.\n" "$named" "$(words "$@")"
+        printf "\nNext, at a terminal, to set up CYFR and start it"
+    fi
+    if [ -n "$here" ]; then
+        printf ", paste this:\n  %s%s%s\n" "$here" "$then" "$up"
+    else
+        printf ":\n  %s\n" "$up"
     fi
 }
 
@@ -227,14 +248,14 @@ resolve_version() {
         tags="$(printf '%s\n' "$listed" | tr -d '\n' | grep -oE '"tag_name":[[:space:]]*"[^"]*"' | wc -l | tr -d ' ')"
         if [ "$tags" -eq 0 ]; then
             [ "$(printf '%s' "$listed" | tr -d ' \t\r\n')" = "[]" ] && break
-            printf "Error: the release listing could not be read whole: page %s holds no release, so the newest release cannot be known; nothing was installed. Try again, or set CYFR_VERSION to the version to install (https://github.com/%s/releases lists them)\n" "$page" "$GITHUB_REPO" >&2
+            printf "Error: the list of releases could not be read completely: page %s has no release, so the newest release cannot be known; nothing was installed. Try again, or set CYFR_VERSION to the version to install (https://github.com/%s/releases lists them)\n" "$page" "$GITHUB_REPO" >&2
             exit 1
         fi
         response="$response
 $listed"
         [ "$tags" -ge 100 ] || break
         if [ "$page" -eq 10 ]; then
-            printf "Error: the release listing could not be read whole: it holds more than 1000 releases, so the newest release cannot be known; nothing was installed. Set CYFR_VERSION to the version to install (https://github.com/%s/releases lists them)\n" "$GITHUB_REPO" >&2
+            printf "Error: the list of releases could not be read completely: it has more than 1000 releases, so the newest release cannot be known; nothing was installed. Set CYFR_VERSION to the version to install (https://github.com/%s/releases lists them)\n" "$GITHUB_REPO" >&2
             exit 1
         fi
         page=$((page + 1))
@@ -500,23 +521,16 @@ extract() {
     esac
 }
 
+# The folder is made only once the nearest one that is there is looked at: a link
+# may lead out of the person's home, and then nothing is made there.
 resolve_install_dir() {
-    if [ -n "${CYFR_INSTALL_DIR:-}" ]; then
-        mkdir -p "$CYFR_INSTALL_DIR"
-        echo "$CYFR_INSTALL_DIR"
-        return
-    fi
-
-    # Apple Silicon Homebrew prefix
-    if [ -d "/opt/homebrew/bin" ] && [ -w "/opt/homebrew/bin" ]; then
-        echo "/opt/homebrew/bin"
-    elif [ -d "/usr/local/bin" ] && [ -w "/usr/local/bin" ]; then
-        echo "/usr/local/bin"
-    else
-        dir="${HOME}/.local/bin"
-        mkdir -p "$dir"
-        echo "$dir"
-    fi
+    dir="${CYFR_INSTALL_DIR:-$HOME/.local/bin}"
+    near="$dir"
+    while [ ! -e "$near" ] && [ ! -L "$near" ]; do near="$(dirname -- "$near")"; done
+    real="$(resolve_path "$near")" || exit 1
+    in_home "$dir" "$real"
+    mkdir -p "$dir"
+    echo "$dir"
 }
 
 # The physical path $1 leads to, through at most 40 links at its leaf.
@@ -547,8 +561,18 @@ resolve_path() {
     return 1
 }
 
-# The binary goes where the destination leads. Refuse a path owned by a system
-# package before any downloads.
+# Where the person named no folder, refuses a place $1 that leads to $2, out of
+# their home: what is there may be everybody's.
+in_home() {
+    [ -z "${CYFR_INSTALL_DIR:-}" ] || return 0
+    own="$(CDPATH= cd -P -- "$HOME" && pwd)"
+    case "$2" in "$own" | "${own%/}"/*) return 0 ;; esac
+    printf "Error: %s leads to %s, which is not in your home folder; nothing was installed. Remove that link, or set CYFR_INSTALL_DIR to the folder you want.\n" "$1" "$2" >&2
+    exit 1
+}
+
+# The binary goes where the destination leads. Before any downloads, refuse a
+# path owned by a system package, and one that leads out of the person's home.
 resolve_install_target() {
     dest="$1"
     real="$(resolve_path "$dest")" || exit 1
@@ -556,6 +580,7 @@ resolve_install_target() {
         printf "Error: %s is %s, which a package of this system's installed, and this script does not change it; nothing was installed. Remove that package first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
         exit 1
     fi
+    in_home "$dest" "$real"
     printf '%s\n' "$real"
 }
 
@@ -586,50 +611,100 @@ install_binary() (
     $elevate mv -f -- "$stage_dir/$name" "$dest_dir/"
 )
 
-# A script cannot change the PATH of the shell that started it, so a cyfr
-# that lands outside PATH is linked into /usr/local/bin, which PATH holds
-# here and now. The file stays the person's, so `cyfr update` replaces it
-# without root. It fails where cyfr is left off PATH, having said so and
-# named its full path; a login reads ~/.profile, which on Ubuntu puts
-# ~/.local/bin on PATH where it exists.
-check_path() {
-    dir="$1"
-    case ":${PATH}:" in
-        *":${dir}:"*) return 0 ;;
-    esac
-    link_onto_path "$dir" && return 0
-    printf "\ncyfr is not on your PATH.\n"
-    if [ "$dir" = "$HOME/.local/bin" ] && grep -qs '\.local/bin' "$HOME/.profile"; then
-        printf "Run it as %s/cyfr; after you log in again, cyfr is found by its name.\n" "$dir"
-    else
-        printf "Run it as %s/cyfr.\n" "$dir"
+# found_by_name is whether cyfr, by its name, is the one installed in folder $1
+# as file $2. Another stays as it is, and is told of.
+found_by_name() {
+    found="$(command -v cyfr 2>/dev/null)" || return 1
+    if [ "${found%/*}" = "$1" ] || [ "$(resolve_path "$found" 2>/dev/null)" = "$2" ]; then
+        return 0
     fi
+    printf "\nAnother cyfr is already at %s. It stays as it is.\n" "$found"
     return 1
 }
 
-link_onto_path() {
-    [ -z "${CYFR_INSTALL_DIR:-}" ] || return 1
-    [ -d /usr/local/bin ] || return 1
-    case ":${PATH}:" in
-        *":/usr/local/bin:"*) ;;
-        *) return 1 ;;
+# What ends the line that is written into a person's shell file, by which it is
+# found again: by this script, which writes it once, and by cyfr uninstall, which
+# takes it away (apps/codex/cmd/shellpath.go).
+PATH_MARK="# added by the CYFR installer"
+
+# add_to_path has a person's own shell find what is in folder $1: in each new
+# terminal by a line in their shell file, where they say yes, and in the one that
+# is open by the line it sets in here, which they paste. then is what stands
+# between that and the next command. With nobody to ask it changes nothing and
+# prints the line for the file too.
+add_to_path() {
+    dir="$1" then=" && "
+    case "$dir" in
+        "$HOME"/*) folder="\$HOME${dir#"$HOME"}" ;;
+        *) folder="$dir" ;;
     esac
-    # A link an earlier install made already leads to the installed file.
-    [ "$(readlink /usr/local/bin/cyfr 2>/dev/null)" != "$1/cyfr" ] || return 0
-    command -v sudo >/dev/null 2>&1 || return 1
-    has_tty || return 1
-    printf "\nLinking cyfr into /usr/local/bin, which is on your PATH, with sudo:\n  sudo ln -sf %s/cyfr /usr/local/bin/cyfr\n" "$1"
-    # Ctrl-C at sudo's prompt ends the install, which has installed cyfr
-    # and done nothing else: the ending names the cyfr up that goes on,
-    # whether CYFR's folder holds a CYFR or not.
-    linking="$1/cyfr"
-    trap 'printf "\n\nInterrupted. cyfr is installed as %s, and is not on your PATH; nothing else was done.\nNext: run %s up%s to set CYFR up or start it.\n" "$linking" "$linking" "$up_words"; exit 130' INT
-    linked=0
-    say_password
-    sudo ln -sf "$1/cyfr" /usr/local/bin/cyfr </dev/tty || linked=1
-    trap - INT
-    [ "$linked" = 0 ] || return 1
-    printf "Linked /usr/local/bin/cyfr to %s/cyfr, so cyfr is on your PATH.\n" "$1"
+    # No shell takes every name as it stands in a line.
+    case "${folder#"\$HOME"}" in
+        *[!A-Za-z0-9_./@+,=-]*)
+            printf "\ncyfr is not on your PATH. Run it as %s/cyfr.\n" "$dir"
+            return 0 ;;
+    esac
+    here="export PATH=\"$folder:\$PATH\""
+    case "${SHELL:-}" in
+        */zsh) file="${ZDOTDIR:-$HOME}/.zshrc" ;;
+        */bash) file="$(bash_file)" ;;
+        */fish)
+            file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
+            here="set -gx PATH \"$folder\" \$PATH" then="; and " ;;
+        *) return 0 ;;
+    esac
+    line="$here $PATH_MARK"
+    grep -qsxF -- "$line" "$file" && return 0
+    shown="$(pasted "$file")"
+    if ! at_a_terminal; then
+        printf "\nTo add cyfr to your PATH:\n  echo '%s' >> %s\n" "$line" "$shown"
+        return 0
+    fi
+    printf "\nAdd cyfr to your PATH? [Y/n] "
+    read -r answer </dev/tty || { echo; return 0; }
+    case "$answer" in
+        '' | [Yy] | [Yy][Ee][Ss]) ;;
+        *) return 0 ;;
+    esac
+    if write_line "$file" "$line"; then
+        printf "Added to %s, for every new terminal.\n" "$shown"
+    else
+        printf "%s couldn't be changed. To add it yourself:\n  echo '%s' >> %s\n" "$shown" "$line" "$shown"
+    fi
+}
+
+# File $1 as it is pasted into any of these shells: short where they all take it
+# so, and in quotes where it has anything else in it.
+pasted() {
+    path="$1"
+    case "$path" in "$HOME"/*) path="~${path#"$HOME"}" ;; esac
+    case "${path#"~"}" in
+        *[!A-Za-z0-9_./@+,=-]*) printf "'%s'\n" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *) printf '%s\n' "$path" ;;
+    esac
+}
+
+# The file that bash reads in a new terminal: on a Mac each is a login, which
+# reads the first of these that is there.
+bash_file() {
+    if [ "$(detect_os)" = darwin ]; then
+        for name in .bash_profile .bash_login .profile; do
+            [ ! -e "$HOME/$name" ] || { echo "$HOME/$name"; return; }
+        done
+        echo "$HOME/.bash_profile"
+    else
+        echo "$HOME/.bashrc"
+    fi
+}
+
+# Writes line $2 at the end of file $1, and changes nothing of what is there,
+# whose last line may have no end.
+write_line() {
+    {
+        mkdir -p "$(dirname -- "$1")" && touch -- "$1" &&
+            { [ -z "$(tail -c 1 -- "$1")" ] || echo >>"$1"; } &&
+            printf '%s\n' "$2" >>"$1"
+    } 2>/dev/null
 }
 
 main "$@"

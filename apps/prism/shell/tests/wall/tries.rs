@@ -6,7 +6,7 @@ use std::io::{BufRead as _, BufReader, ErrorKind};
 use std::net::{TcpListener, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Child, Command, Stdio, exit, id};
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread::sleep;
@@ -51,6 +51,11 @@ const TRIES: &[Try] = &[
     (
         "each press has CYFR's menu come, wherever the one before was let go",
         each_press_counts,
+    ),
+    #[cfg(windows)]
+    (
+        "no press on CYFR's menu goes through to the page",
+        nothing_through_the_menu,
     ),
     (
         "a key is one press for a page that is slow with it too",
@@ -243,7 +248,12 @@ fn ends(mut child: Child, most: Duration) -> Option<i32> {
 
 /// Has the windows' own thread run, and `tries` beside it.
 fn run(tries: fn(&AppHandle)) -> ! {
-    let app = tauri::Builder::default()
+    let app = tauri::Builder::default();
+    #[cfg(windows)]
+    let app = app.on_menu_event(|_, _| {
+        CHOSEN.fetch_add(1, Ordering::Relaxed);
+    });
+    let app = app
         .manage(menu::Waiting::default())
         .invoke_handler(tauri::generate_handler![bridge_post])
         .build(tauri::generate_context!(test = true))
@@ -265,6 +275,10 @@ fn run(tries: fn(&AppHandle)) -> ! {
     });
     unreachable!("a try ends the process")
 }
+
+/// How many lines of a menu were chosen.
+#[cfg(windows)]
+static CHOSEN: AtomicUsize = AtomicUsize::new(0);
 
 // ── what is tried ───────────────────────────────────────────
 
@@ -555,6 +569,34 @@ fn each_press_counts(app: &AppHandle) {
     for _ in 0..8 {
         comes_for_the_next("the menu, each time");
     }
+}
+
+/// They read the menu before they go on to a line of it, as anybody does. Each
+/// press on a line chooses it. Of each that the menu came by the page hears, and
+/// of none on the menu.
+#[cfg(windows)]
+fn nothing_through_the_menu(app: &AppHandle) {
+    open(app, MAIN);
+    let asks = "addEventListener('click', () => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {}))";
+    says(app, MAIN, asks);
+    let before = on_screen(id());
+    for _ in 0..12 {
+        press(app, MAIN);
+        until("the menu", || !since(&before).is_empty());
+        sleep(NEVER / 4);
+        let window = app.get_webview_window(MAIN).expect("it is open");
+        let page = window.inner_position().expect("it is somewhere");
+        let large = window.scale_factor().expect("its screen has one");
+        // Its first line, in from the corner that it has under the name.
+        let [x, y] = [(page.x, 40.0), (page.y, 74.0)].map(|(at, to)| f64::from(at) + to * large);
+        press_at("press", x, y);
+        until("the menu is gone", || since(&before).is_empty());
+        sleep(NEVER / 4);
+    }
+    let heard = heard(app, MAIN).matches("pointerdown").count();
+    let chosen = CHOSEN.load(Ordering::Relaxed);
+    let what = "how many lines were chosen, and how many presses the page heard";
+    assert_eq!([chosen, heard], [12; 2], "{what}");
 }
 
 /// An engine hands out a key once more that a page made nothing of, whenever that
@@ -1632,9 +1674,14 @@ fn press_with(app: &AppHandle, label: &str, button: &str) {
         true => window.scale_factor().expect("its screen has one"),
         false => 1.0,
     };
-    let x = (f64::from(at.x) / by + 60.0).round();
-    let y = ((f64::from(at.y) + f64::from(size.height) / 2.0) / by).round();
-    let on = hand(&[button, &x.to_string(), &y.to_string()]);
+    let x = f64::from(at.x) / by + 60.0;
+    let y = (f64::from(at.y) + f64::from(size.height) / 2.0) / by;
+    press_at(button, x, y);
+}
+
+fn press_at(button: &str, x: f64, y: f64) {
+    let [x, y] = [x, y].map(|it| it.round().to_string());
+    let on = hand(&[button, &x, &y]);
     // Another program's window may lie there, but not at a desktop of its own,
     // whose hand says nothing.
     if !on.is_empty() {

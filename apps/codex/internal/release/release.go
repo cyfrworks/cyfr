@@ -40,7 +40,7 @@ var ErrNoRelease = errors.New("no CYFR release is published yet")
 
 // ErrIncomplete is Latest's answer when the listing's last page it may read
 // is full: a release past it could be the one to take, so none is taken.
-var ErrIncomplete = errors.New("the release listing could not be read whole: it holds more than 1000 releases")
+var ErrIncomplete = errors.New("the list of releases could not be read completely: it has more than 1000 releases")
 
 // apiURL is the GitHub releases endpoint for the CYFR repo, read a page
 // at a time. It is a package variable so tests can point it at an

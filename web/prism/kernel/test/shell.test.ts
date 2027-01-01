@@ -240,7 +240,7 @@ test("a link's page says in the middle of it what the link does and where its pe
   for (const { page, door, word, says } of links) {
     const kernel = await document_({ page, fragment: word });
     const [outside] = kernel.stage.elements as [FakeElement];
-    assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [["h2", says], ["p", does[page as keyof typeof does]], ["p", "You sign in with your account at accounts.example and come back here."], ["button", says]], page);
+    assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [["h2", says], ["p", does[page as keyof typeof does]], ...(page === "/invite" ? [["p", "Whoever runs the computer this CYFR is on could read what you keep here."]] : []), ["p", "You sign in with your account at accounts.example and come back here."], ["button", says]], page);
     // Its button is the one in the bar: it asks the link's door, and leaves for the account's pages.
     (outside.elements.at(-1) as FakeElement).click();
     await settle();
@@ -1804,13 +1804,14 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   await settle();
   assert.deepEqual([key("Pause").disabled, page.activeElement === key("Pause")], [false, true]);
 
-  // Its row is drawn anew once it is done, with another of its keys having the focus by then.
+  // Its row is drawn anew once it is done and read, and another of its keys, which had the focus by then, goes with that.
   kernel.clock.advance(GUARD_MS);
   key("Pause").click();
   const [again] = await reads();
   focuses(key("Let it allow once"));
+  Object.assign(channel, { state: "suspended", reason: "paused", allow_once: true });
   kernel.home.say({ t: "ret", id: again?.id, ok: { done: {} } });
-  await settle();
+  await reads();
   assert.deepEqual([key("Pause"), ...flickers()], [undefined, ...STAYS]);
 
   // Continue is disabled while an invitation is asked for, with the field beside it.
@@ -2977,5 +2978,36 @@ test("whoever closes a form while it asks hears how that ended, over nothing the
       assert.deepEqual([over.title(), over.kernel.signIn.hidden], [undefined, another], `${waits ? "it waited" : "it was on its way"}, ${another ? "another" : "none"}`);
       over.kernel.end();
     }
+  }
+});
+
+test("a press that is sent again to a home that began anew is answered: on the question where it waits yet, and else in the bar by its name", async () => {
+  const OF = {
+    busy: { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" },
+    expired: { class: "conflict", reason: "card_settled", message: "This card has expired.", stage: "handler" },
+    lost: { class: "uncertain", reason: "answer_lost", message: "What was asked may or may not have happened.", stage: "once" },
+  };
+  for (const [what, refusal] of Object.entries(OF)) {
+    const kernel = await document_();
+    const { home, clock, system, status } = kernel;
+    home.greet("app1", "act_1");
+    const show = () => home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...line } });
+    show();
+    home.say({ t: "ret", id: home.sent.findLast(({ op }) => op === "athanor.get")?.id, ok: { athanor: { ...SAM, name: "sam" } } });
+    await settle();
+    clock.advance(GUARD_MS);
+    system.querySelectorAll("button").find((made) => made.textContent === "Deny")?.click();
+    const first = home.sent.find(({ op }) => op === "system.settle") as Json;
+    home.last.heard.close();
+    clock.advance(8_000);
+    home.greet("app1", "act_2");
+    const second = home.sent.find(({ op }) => op === "system.settle") as Json;
+    assert.deepEqual([second.idem, system.open], [first.idem, false]);
+    const isThere = what === "busy";
+    if (isThere) show();
+    home.say({ t: "ret", id: second.id, refusal });
+    await settle();
+    assert.deepEqual([system.open && system.textContent.includes(refusal.message), status.textContent], isThere ? [true, ""] : [false, `${line.title}: ${refusal.message}`], what);
+    kernel.end();
   }
 });
