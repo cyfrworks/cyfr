@@ -22,7 +22,11 @@ import (
 type loginDirectory struct {
 	Path      string `json:"path"`
 	Attribute string `json:"attribute"`
-	Pages     []struct {
+	Unsaid    struct {
+		Status int    `json:"status"`
+		Reason string `json:"reason"`
+	} `json:"unsaid"`
+	Pages []struct {
 		Name      string `json:"name"`
 		HTML      string `json:"html"`
 		Directory string `json:"directory"`
@@ -133,6 +137,33 @@ func TestReadRefuses(t *testing.T) {
 	}
 	if _, err := Read(context.Background(), nil, srv.URL+"/login"); err == nil {
 		t.Fatal("an address with a path was read")
+	}
+}
+
+// A CYFR whose proxy does not say the scheme is told from any other page that
+// does not come, by the refusal the vectors give it.
+func TestReadTellsAProxyThatSaysNoScheme(t *testing.T) {
+	v := readLoginDirectory(t)
+	for name, c := range map[string]struct {
+		status int
+		body   string
+		unsaid bool
+	}{
+		"the refusal":        {v.Unsaid.Status, `{"class":"unavailable","reason":"` + v.Unsaid.Reason + `"}`, true},
+		"another refusal":    {v.Unsaid.Status, `{"class":"unavailable","reason":"busy"}`, false},
+		"another status":     {http.StatusForbidden, `{"reason":"` + v.Unsaid.Reason + `"}`, false},
+		"a proxy's own page": {v.Unsaid.Status, "<h1>" + v.Unsaid.Reason + "</h1>", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(c.status)
+				_, _ = w.Write([]byte(c.body))
+			}))
+			defer srv.Close()
+			if _, err := Read(context.Background(), nil, srv.URL); err == nil || errors.Is(err, ErrSchemeUnsaid) != c.unsaid {
+				t.Fatalf("got %v; want it told apart: %v", err, c.unsaid)
+			}
+		})
 	}
 }
 

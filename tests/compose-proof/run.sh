@@ -1155,7 +1155,7 @@ proxy_trust_refused() {
 }
 
 bind_checks() {
-  local kind="$1" port publish publication bound answer gateway hostip why front service id
+  local kind="$1" port publish publication bound answer gateway hostip why front service id path
   port="$(env_value CYFR_PORT)"
   publish="$(env_value CYFR_PROXY_PUBLISH)"
 
@@ -1188,6 +1188,19 @@ bind_checks() {
   fi
   why="$(proxy_publication_holds "$kind" "$publish" "$(docker inspect "$cyfr_id" --format '{{json .NetworkSettings.Ports}}')" \
     "$port" "$publication" "$(proxy_publish)")" || fail "in $kind: $why"
+  if [ "$kind" = proxy ]; then
+    for path in /login /api/health; do
+      answer="$(curl -sS -m 10 -H 'host: proof-home.example' -w ' %{http_code}' "http://$publish$path")"
+      [[ "$answer" == *'"reason":"scheme_unsaid"'*' 503' ]] || fail "a proxy that says no scheme is answered '$answer' at $path"
+    done
+    for _ in {1..20}; do
+      answer="$(docker logs "$cyfr_id" 2>&1 | grep -c 'does not say in X-Forwarded-Proto' || true)"
+      [ "$answer" = 0 ] || break
+      sleep 0.5
+    done
+    [ "$answer" = 1 ] || fail "cyfrd's log says $answer times, not once, that a proxy says no scheme"
+    ok "a proxy that says no scheme serves nobody, and the log says so once"
+  fi
   for id in $(docker ps -q --no-trunc --filter "label=com.docker.compose.project=$RUN"); do
     [ "$id" = "$cyfr_id" ] && continue
     service="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")"

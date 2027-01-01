@@ -45,14 +45,14 @@ use prima::identity::grammar::Home as Address;
 use prima::link::{CONTROL_HOST, private_host};
 use prima::op::{Door, Reduces};
 use prima::task::{Canceller, Tasks, Token};
-use prima::{AcceptedIngress, Ingress, OpName};
+use prima::{AcceptedIngress, Ingress, OpName, Refusal};
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
 pub use places::{Place, Places};
 pub use shell::{InvalidBundle, ShellBundle};
-use site::Reached;
+use site::{ANOTHER_HOST, Reached, SCHEME_UNSAID};
 pub use site::{Dials, Site};
 pub use socket::MAX_SYNC_FRAME_BYTES;
 
@@ -102,6 +102,8 @@ struct Home {
     /// without an answer, one for each name and scheme: the port of one is
     /// whoever asks to say.
     unsigned: watch::Sender<Vec<Address>>,
+    /// Whether anybody came through a proxy that does not say by which scheme.
+    is_scheme_unsaid: watch::Sender<bool>,
 }
 
 /// One connection, socket or chat, for as long as this is kept.
@@ -145,8 +147,9 @@ impl Home {
         });
     }
 
-    /// Where a request that came in by `ingress` was made to, or none when that
-    /// is not a name of this home there. What comes through the link is for the
+    /// Where a request that came in by `ingress` was made to, and why it is
+    /// answered nothing where that is no name of this home's there or a proxy does
+    /// not say by which scheme. What comes through the link is for the
     /// name the home has by its own key, and the link service's own channel,
     /// which `is_control`, for the one it calls any home by: it does not know
     /// this one's.
@@ -156,16 +159,21 @@ impl Home {
         is_control: bool,
         target: &Uri,
         headers: &HeaderMap,
-    ) -> Option<Reached> {
+    ) -> Result<Reached, Refusal> {
         let own = match ingress {
             Ingress::Tunnel if is_control => Some(CONTROL_HOST.to_owned()),
             Ingress::Tunnel => {
-                let home_key = self.sanctum.home_proof().home_key().await.ok()?;
-                Some(private_host(&home_key))
+                let home_key = self.sanctum.home_proof().home_key().await;
+                Some(private_host(&home_key.map_err(|_| ANOTHER_HOST)?))
             }
             Ingress::Loopback | Ingress::Proxy | Ingress::HomeSocket => None,
         };
-        self.site.reached(ingress, own.as_deref(), target, headers)
+        let reached = self.site.reached(ingress, own.as_deref(), target, headers);
+        if reached == Err(SCHEME_UNSAID) {
+            let told = |known: &mut bool| !std::mem::replace(known, true);
+            self.is_scheme_unsaid.send_if_modified(told);
+        }
+        reached
     }
 
     fn closing(&self) -> Token {
@@ -205,6 +213,7 @@ impl Emissary {
             strangers: places::Strangers::of(of_a_peer),
             counts: telemetry::Counts::default(),
             unsigned: watch::Sender::default(),
+            is_scheme_unsaid: watch::Sender::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));
         Self { home, chat }
@@ -252,6 +261,12 @@ impl Emissary {
     /// stands in front of the home may be telling it another.
     pub fn unsigned(&self) -> watch::Receiver<Vec<Address>> {
         self.home.unsigned.subscribe()
+    }
+
+    /// Whether anybody came through a proxy that does not say by which scheme, and
+    /// was answered nothing for it, since this opening began.
+    pub fn is_scheme_unsaid(&self) -> watch::Receiver<bool> {
+        self.home.is_scheme_unsaid.subscribe()
     }
 
     /// Carries every paired chat, until the home takes nothing new. `cyfrd`

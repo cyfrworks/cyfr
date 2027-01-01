@@ -147,6 +147,8 @@ The ingress tag comes strictly from the listener that accepted the connection, a
 
 **A proxy leads to none of the machine's own names.** The `Proxy` listener is also the one that a home in a container is published by on its own machine, at `localhost` and `127.0.0.1`, which are what says that somebody is there ([sanctum.md](sanctum.md), freshness). Whoever is comes with nothing between. So at one of a computer's own names `Site::reached` refuses a request on that listener as another host's where it carries `X-Forwarded-For` or `X-Forwarded-Proto`, whatever they say: a proxy passes on the `Host` that somebody elsewhere wrote.
 
+**A proxy says by which scheme a browser came,** once in `X-Forwarded-Proto`, as `http` or `https`. At the name it serves, the `Proxy` listener answers every request that does not say so with `scheme_unsaid` (`503`), and the home's log says it once. One that sends neither header would bring somebody elsewhere to `localhost` as if they sat at the machine, and nothing in such a request shows it. So a silent proxy serves nobody at its own name either, until whoever runs it has it speak (`README.md`, *Your own proxy*). **Stated limit:** while one stands there silent, whoever writes `Host: localhost` through it is taken for somebody at the machine.
+
 An IPv4 address counts by itself, also when it is written as an IPv6 one, and an IPv6 address by the network of 64 bits it is in.
 
  HTTP calls, `/sync` `call` frames, and chat commands all enter the same dispatch roster, and every refusal returns a typed `Refusal`, never an empty response.

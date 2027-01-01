@@ -390,6 +390,23 @@ async fn leaves(mut unsigned: watch::Receiver<Vec<Address>>, token: Token) -> Ex
     }
 }
 
+/// Says once that whoever comes through the proxy in front is answered nothing, and
+/// what its operator does about it.
+async fn unsaid(mut is_unsaid: watch::Receiver<bool>, token: Token) -> Exit {
+    let found = tokio::select! {
+        () = token.cancelled() => return Exit::Done,
+        found = is_unsaid.wait_for(|it| *it) => found.is_ok(),
+    };
+    if found {
+        eprintln!(
+            "cyfrd: the proxy in front of this home does not say in X-Forwarded-Proto whether a \
+             browser came by http or https, so nobody who comes through it is answered. CYFR's \
+             README has the lines for it, under \"Your own proxy\""
+        );
+    }
+    Exit::Done
+}
+
 /// A line for each reason that `now` counts twice as many turns by as were told
 /// of before, which `said` keeps: the first at once, and however many there are,
 /// few lines.
@@ -635,6 +652,10 @@ impl Home {
             .run("unexplained", work(unexplained, explains));
         let unsigned = self.emissary.unsigned();
         self.scopes.files.run("unsigned", work(unsigned, leaves));
+        let is_unsaid = self.emissary.is_scheme_unsaid();
+        self.scopes
+            .files
+            .run("scheme-unsaid", work(is_unsaid, unsaid));
         let given_up = (self.sanctum.store().clone(), self.given_up.clone(), dumps);
         self.scopes.files.run("given-up", work(given_up, tells));
         let emissary = self.emissary.clone();

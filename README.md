@@ -247,7 +247,7 @@ Choose the address once. Another address signs every browser out. Accounts and p
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only where the domain's own 80 and 443 reach them.
 
-**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto` the desktop app cannot sign in, and where that or the port in `Host` is another than the browser has, nobody can: the app then names both addresses, and `docker compose logs cyfrd` the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto` CYFR answers nobody who comes through it, and says so there and in `docker compose logs cyfrd`. Where that or the port in `Host` is another than the browser has, nobody can sign in: the app then names both addresses, and the log the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -275,6 +275,23 @@ server {
     }
 }
 ```
+
+HAProxy passes on `Host` and the WebSocket upgrade by itself, and neither `X-Forwarded` header until it is told to. This is its part for the same CYFR, in `haproxy.cfg`:
+
+```haproxy
+frontend cyfr_https
+    mode http
+    bind :8443 ssl crt /etc/ssl/private/cyfr.example.com.pem
+    option forwardfor
+    http-request set-header X-Forwarded-Proto https
+    default_backend cyfr
+
+backend cyfr
+    mode http
+    server cyfr 127.0.0.1:4001
+```
+
+A proxy that passes on TCP alone, and not HTTP, can say none of this, so CYFR answers nobody through it.
 
 **The link.** The CYFR app also opens CYFR by a private link, from any network, with no address and no open port. It is off. `cyfr access link on` turns it on and prints the link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them, which sees who connects and never what is said. `cyfr access link expect <name>` has a computer of that person's ask to come in, for ten minutes, where they have no other that could let it in. `cyfr access link rotate` makes a new link and tells it to every computer that is connected. `cyfr access link off` turns it off.
 

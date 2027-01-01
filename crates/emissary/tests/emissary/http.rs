@@ -730,16 +730,13 @@ async fn a_browser_that_came_by_tls_is_kept_to_it() {
             );
         }
         for (status, ask) in asks() {
-            for scheme in [None, Some("http")] {
-                let ask = ask.clone().host(host);
-                let ask = match scheme {
-                    None => ask,
-                    Some(scheme) => ask.header("x-forwarded-proto", scheme),
-                };
-                let reply = house.asks(ingress, ask).await;
-                let told = (reply.status, reply.header(KEEPS));
-                assert_eq!(told, (status, None), "{host} by {scheme:?}");
-            }
+            let ask = ask.host(host).header("x-forwarded-proto", "http");
+            let reply = house.asks(ingress, ask).await;
+            assert_eq!(
+                (reply.status, reply.header(KEEPS)),
+                (status, None),
+                "{host}"
+            );
         }
     }
     for (ingress, host, status) in [
@@ -762,6 +759,48 @@ async fn a_browser_that_came_by_tls_is_kept_to_it() {
             "{host}"
         );
     }
+}
+
+/// A proxy that does not say by which scheme a browser came serves nobody at the
+/// name it is for, whatever is asked, and whoever runs it reads there and in the
+/// home's log what is missing. At the computer's own names nothing stands between.
+#[tokio::test]
+async fn a_proxy_that_says_no_scheme_serves_nobody_and_its_operator_is_told() {
+    let house = House::new();
+    let said = prima::testkit::vectors("login_directory").section("unsaid");
+    let reason = said["reason"].as_str().unwrap();
+    let mut is_unsaid = house.emissary.is_scheme_unsaid();
+    for host in ["127.0.0.1:4000", "home.localhost"] {
+        let here = house.asks(Ingress::Proxy, Ask::get("/login").host(host));
+        assert_eq!(here.await.status, 200, "{host}");
+    }
+    let elsewhere = Ask::get("/login").host("evil.example");
+    assert_eq!(house.asks(Ingress::Proxy, elsewhere).await.status, 421);
+    assert!(!is_unsaid.has_changed().unwrap(), "no proxy of its own yet");
+
+    let from = ("x-forwarded-for", "203.0.113.9");
+    for ask in [
+        Ask::get("/login"),
+        Ask::get("/sync"),
+        Ask::get("/nothing/is/here"),
+        Ask::post("/auth/sign-in", &json!({})),
+        Ask::post("/api/v2/call/athanor.get", &json!({})),
+        Ask::get("/login").header("x-forwarded-proto", "wss"),
+    ] {
+        let ask = ask.host("proxied.example").header(from.0, from.1);
+        let reply = house.asks(Ingress::Proxy, ask).await;
+        assert_eq!(json!(reply.status), said["status"]);
+        assert_eq!(reply.why(), refused("unavailable", reason));
+        let message = reply.json()["message"].as_str().unwrap().to_owned();
+        assert!(message.contains("X-Forwarded-Proto"), "{message}");
+        assert!(message.contains("README"), "{message}");
+    }
+    assert!(is_unsaid.has_changed().unwrap());
+    assert!(*is_unsaid.borrow_and_update());
+    // It is told of once.
+    let again = Ask::get("/").host("proxied.example");
+    assert_eq!(house.asks(Ingress::Proxy, again).await.status, 503);
+    assert!(!is_unsaid.has_changed().unwrap());
 }
 
 /// What ends TLS on a machine of a home's own says the same in the home's
