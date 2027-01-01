@@ -737,7 +737,7 @@ func TestANameLeadsToNoOwnAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, is := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "10.1.2.3", "192.168.1.1", "fd00::1", "169.254.169.254", "0.0.0.0"} {
+	for _, is := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "10.1.2.3", "192.168.1.1", "fd00::1", "169.254.169.254", "0.0.0.0", "0.0.0.1", "100.64.0.1", "255.255.255.255"} {
 		d, err := Open(l, key.NewNode())
 		if err != nil {
 			t.Fatal(err)
@@ -804,6 +804,8 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		"on the cable":                   {func(n *node) { n.IPv6 = "fe80::1" }, false},
 		"at everybody":                   {func(n *node) { n.IPv4 = "255.255.255.255" }, false},
 		"at nobody":                      {func(n *node) { n.IPv4 = "0.0.0.0" }, false},
+		"at one of nobody's":             {func(n *node) { n.IPv4 = "0.0.0.1" }, false},
+		"in a Tailscale network":         {func(n *node) { n.IPv4 = "100.64.0.1" }, true},
 		"at no address":                  {func(n *node) { n.IPv4 = "relay" }, false},
 	} {
 		l, err := link.ParseLink(linkBy(row.change))

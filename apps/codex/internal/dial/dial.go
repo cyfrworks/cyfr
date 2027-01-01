@@ -479,7 +479,18 @@ var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]
 // leads to.
 func isAbroad(at netip.Addr) bool {
 	at = at.Unmap()
-	return at.Zone() == "" && (at.IsGlobalUnicast() || at.IsPrivate())
+	isNobodys := at.Is4() && (at.As4()[0] == 0 || at.As4()[0] >= 240)
+	return at.Zone() == "" && !isNobodys && at.IsGlobalUnicast()
+}
+
+// shared is what providers, and Tailscale's networks, give to computers that
+// the internet does not reach (RFC 6598).
+var shared = netip.MustParsePrefix("100.64.0.0/10")
+
+// isPrivate is whether at is of a network that not everybody reaches.
+func isPrivate(at netip.Addr) bool {
+	at = at.Unmap()
+	return at.IsPrivate() || shared.Contains(at)
 }
 
 // find is where r is. Of a name it is the public addresses the name has: a
@@ -495,7 +506,7 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 	}
 	var public []netip.Addr
 	for _, at := range all {
-		if at = at.Unmap(); isAbroad(at) && !at.IsPrivate() {
+		if at = at.Unmap(); isAbroad(at) && !isPrivate(at) {
 			public = append(public, at)
 		}
 	}
