@@ -15,7 +15,7 @@ jobs:
       - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-platform --all-targets -- -D warnings
       - run: |
           D=apps/prism/platform/src/windows/presence; cp -r $D keep
-          t() { timeout 200 cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism-platform --lib presence 2>&1 | grep -E "^test |panicked|never|left:|right:|waited|no longer|test result|^error" || echo "not through"; }
+          t() { timeout 200 cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism-platform --lib presence 2>&1 | grep -E "^test |panicked|never|left:|right:|has been running|waited|no longer|test result|^error" || echo "not through"; }
           echo "== as it is"; for n in 1 2 3; do t; done
           p() { cp keep/question.rs keep/prompts.rs $D/; python -c "import sys; p=sys.argv[1]; s=open(p,encoding='utf8').read(); assert s.count(sys.argv[2]) == 1; open(p,'w',encoding='utf8',newline='').write(s.replace(sys.argv[2],sys.argv[3]))" "$D/$2" "$3" "$4"; echo "== planted: $1"; t; }
           p "closed once alone" question.rs "            desk.closes(said);" "            if until - Instant::now() > D::GIVEN_UP - AGAIN / 2 { desk.closes(said); }"
@@ -25,3 +25,6 @@ jobs:
           p "asked though taken back" question.rs "if !self.is_waited_for() || line" "if line"
           p "the end takes nothing back" question.rs "            question.takes_back();" "            drop(question);"
           p "whichever is there" prompts.rs "&self.says) }.is_ok()" "&self.says) }.is_ok() || !window.is_invalid()"
+          p "only the one on top" prompts.rs "these.filter(|it| reads.says(*it))" "these.take(1).filter(|it| reads.says(*it))"
+          p "the lowest" prompts.rs "these.filter(|it| reads.says(*it))" "these.last().into_iter()"
+          p "nothing is told" prompts.rs "WM_CLOSE, WPARAM(0)" "WM_CLOSE + 0x8000, WPARAM(0)"

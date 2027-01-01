@@ -28,12 +28,17 @@ const READS_MS: u32 = 1_000;
 /// Tells the prompt to close that says what CYFR `said`, as its person would
 /// close it. Called off by Windows' own way a question is forgotten, and its
 /// window stays there with nobody behind it. Where none says it, none is told.
-#[expect(unsafe_code, reason = "a message to a window has no safe way in")]
 pub fn closes(said: &str) {
+    closes_of(there(), said);
+}
+
+/// Of `these` windows tells each to close that says what CYFR `said`.
+#[expect(unsafe_code, reason = "a message to a window has no safe way in")]
+fn closes_of(these: impl Iterator<Item = HWND>, said: &str) {
     let Ok(reads) = Reads::out(said) else {
         return;
     };
-    for its in there().filter(|it| reads.says(*it)) {
+    for its in these.filter(|it| reads.says(*it)) {
         // SAFETY: the message says no more than that, and one to a window that
         // is gone is refused.
         let _ = unsafe { PostMessageW(Some(its), WM_CLOSE, WPARAM(0), LPARAM(0)) };
