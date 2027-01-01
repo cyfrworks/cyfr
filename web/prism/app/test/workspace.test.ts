@@ -20,7 +20,7 @@ import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, given, refusal } from "./home.ts";
 import { batch, later, view } from "./canvas.ts";
-import { type Page, comesToFront, happens, page, scrolled, settle, painted } from "./page.ts";
+import { type Page, comesToFront, happens, happensOn, isTaken, page, scrolled, settle, painted } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -3188,6 +3188,86 @@ test("the list is as long after a change as its person read it, with what is new
     await at.tick();
     assert.deepEqual([titles(list).slice(0, 4), (document.activeElement as unknown) === list.button("Work 2")], [["Today", "Work 4", "Work 3", "Work 2"], true], first);
   }
+});
+
+test("what had the keyboard as a card came has it again once that is gone, and nothing has it that its person had left by then", async () => {
+  const at = await opened();
+  const { words } = composer(at);
+  const send = at.body.button("Send");
+  const has = () => document.activeElement as unknown;
+  for (const after of [false, true]) {
+    words().focus();
+    // One card, and another behind it.
+    for (let nth = 0; nth < 2; nth++) {
+      isTaken(after);
+      await at.turns();
+      assert.equal(has(), document.body, "nothing is taken from the card");
+      comesToFront(true);
+      assert.equal(has(), words());
+    }
+
+    // They pressed beside the box, or left it by Escape, and then the card came.
+    for (const ends of ["mouseup", "keyup"]) {
+      words().focus();
+      Object.assign(document, { activeElement: document.body });
+      words().dispatch("focusout");
+      happensOn(ends);
+      comesToFront(false);
+      comesToFront(true);
+      assert.equal(has(), document.body, ends);
+    }
+
+    // They left the page by Tab, and come in again at its other end. A Tab that led to something on the page is another.
+    for (const [{ key, ...held }, isKept] of [[{ key: "Tab" }, false], [{ key: "Tab", ctrlKey: true }, true], [{ key: "a" }, true]] as [{ key: string; ctrlKey?: true }, boolean][]) {
+      send.focus();
+      happensOn("keydown", { key, ...held });
+      isTaken(after);
+      comesToFront(true);
+      assert.equal(has(), isKept ? send : document.body, key);
+    }
+    happensOn("keydown", { key: "Tab" });
+    words().focus();
+    isTaken(after);
+    comesToFront(true);
+    assert.equal(has(), words());
+
+    // They pressed beside the box, and let go of it off the page, where nothing tells of that.
+    words().focus();
+    happensOn("mousedown");
+    Object.assign(document, { activeElement: document.body });
+    words().dispatch("focusout");
+    isTaken(after);
+    comesToFront(true);
+    assert.equal(has(), document.body);
+    // In the box itself a press takes nothing from it, as of whoever marks a word and goes off the page with that.
+    words().focus();
+    for (const does of ["mousedown", "pointermove"]) happensOn(does);
+    isTaken(after);
+    comesToFront(true);
+    assert.equal(has(), words());
+
+    // They come back by a press: what they press has the keyboard, and no more than that.
+    isTaken(after);
+    happensOn("pointerdown");
+    comesToFront(true);
+    assert.equal(has(), document.body);
+  }
+
+  // Another window has the keyboard, and a browser keeps what has it here, until a card comes meanwhile: of that nothing is told.
+  for (const comes of [false, true]) {
+    words().focus();
+    words().dispatch("focusout");
+    comesToFront(false);
+    if (comes) Object.assign(document, { activeElement: document.body });
+    comesToFront(true);
+    assert.equal(has(), words());
+  }
+  // What got it here meanwhile keeps it.
+  words().dispatch("focusout");
+  comesToFront(false);
+  send.focus();
+  comesToFront(true);
+  assert.equal(has(), send);
 });
 
 test("while the page has not the focus, neither one that opens nor a list that is drawn anew takes it, and what was at hand has it once the page does", async (t) => {

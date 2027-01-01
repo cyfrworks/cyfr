@@ -148,8 +148,9 @@ export function directory(url, fetchFn) {
       let after = -1
       for (let pages = 0; pages < MAX_PAGES; pages++) {
         const {status, json, wait} = await call(fetchFn, `${base}/${identifier}?after=${after}`)
-        if (status === 410) refuse("gone")
-        if (status === 404) refuse("not_found")
+        // Anything between may answer so too: the account service alone says what it has.
+        if (status === 410 && json?.error === "gone") refuse("gone")
+        if (status === 404 && json?.error === "not_found") refuse("not_found")
         if (status === 429) refused("rate_limited", wait)
         if (status !== 200 || !isObject(json) || json.identifier !== identifier || json.from !== after + 1 || !Array.isArray(json.entries)) refuse("invalid_page")
         entries.push(...json.entries)

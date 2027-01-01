@@ -49,14 +49,6 @@
                 "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "offered": true,
                 "release": {
-                  "brain": {
-                    "program": {
-                      "access": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      "effort": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      "model": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                    }
-                  },
                   "revision": 9007199254740991,
                   "text": {
                     "$repeat": [
@@ -171,11 +163,37 @@
         "crew": {
           "least": {
             "crew": {
+              "aqua": {
+                "revision": 0,
+                "shipped": false,
+                "text": "",
+                "tools": []
+              },
               "members": []
             }
           },
           "most": {
             "crew": {
+              "aqua": {
+                "is": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "offered": true,
+                "revision": 9007199254740991,
+                "shipped": true,
+                "text": {
+                  "$repeat": [
+                    "a",
+                    16384
+                  ]
+                },
+                "tools": {
+                  "$repeat": [
+                    [
+                      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    ],
+                    48
+                  ]
+                }
+              },
               "members": {
                 "$repeat": [
                   [
@@ -207,10 +225,8 @@
                         }
                       },
                       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      "offered": true,
                       "retired": true,
                       "revision": 9007199254740991,
-                      "shipped": true,
                       "text": {
                         "$repeat": [
                           "a",
@@ -301,6 +317,148 @@
           },
           "expect": "refused",
           "why": "after a number"
+        }
+      ]
+    },
+    "crew.make_aqua": {
+      "answers": {
+        "changed": {
+          "least": {
+            "changed": {}
+          },
+          "most": {
+            "changed": {
+              "is": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        },
+        "made": {
+          "least": {
+            "made": {}
+          },
+          "most": {
+            "made": {}
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "name": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "was": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "name left out"
+        },
+        {
+          "args": {
+            "name": null
+          },
+          "expect": "refused",
+          "why": "name null"
+        },
+        {
+          "args": {
+            "name": ""
+          },
+          "expect": "refused",
+          "why": "name empty"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "name one character past its most"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "name at its most"
+        },
+        {
+          "args": {
+            "name": 1
+          },
+          "expect": "refused",
+          "why": "name a number"
+        },
+        {
+          "args": {
+            "name": "a"
+          },
+          "expect": "accepted",
+          "why": "was left out"
+        },
+        {
+          "args": {
+            "name": "a",
+            "was": null
+          },
+          "expect": "refused",
+          "why": "was null"
+        },
+        {
+          "args": {
+            "name": "a",
+            "was": ""
+          },
+          "expect": "refused",
+          "why": "was empty"
+        },
+        {
+          "args": {
+            "name": "a",
+            "was": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "was one character past its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "was": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "was at its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "was": 1
+          },
+          "expect": "refused",
+          "why": "was a number"
         }
       ]
     },
