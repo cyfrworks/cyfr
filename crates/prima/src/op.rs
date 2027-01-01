@@ -204,8 +204,6 @@ pub enum Fresh {
     CredentialSharing,
     /// Erasing an archived athanor, or what it keeps on disk.
     DiskRemoval,
-    /// Letting a device back in.
-    PairingReadmission,
     /// Removing a device.
     PairingRevocation,
     /// Making a person an administrator of the home.
@@ -226,13 +224,12 @@ pub enum Fresh {
 
 impl Fresh {
     /// Every row, in the order of their words.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 13] = [
         Self::ChannelPairing,
         Self::CredentialEntry,
         Self::CredentialIssuance,
         Self::CredentialSharing,
         Self::DiskRemoval,
-        Self::PairingReadmission,
         Self::PairingRevocation,
         Self::PlatformAdminMarking,
         Self::ProgramDefinition,
@@ -251,7 +248,6 @@ impl Fresh {
             Self::CredentialIssuance => "credential_issuance",
             Self::CredentialSharing => "credential_sharing",
             Self::DiskRemoval => "disk_removal",
-            Self::PairingReadmission => "pairing_readmission",
             Self::PairingRevocation => "pairing_revocation",
             Self::PlatformAdminMarking => "platform_admin_marking",
             Self::ProgramDefinition => "program_definition",

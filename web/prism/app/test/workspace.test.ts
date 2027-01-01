@@ -3523,6 +3523,6 @@ test("a browser is offered for every home but one that only its private link lea
   const { names } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/link.json", import.meta.url), "utf8")) as { names: { address: string }[] };
   assert.ok(names.length > 0);
   for (const { address } of names) assert.equal(isBrowsed(address), false, address);
-  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-xeypbemm44chehc5.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
+  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-hm66mhqsq43xng7g77b4uinxcp.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
   assert.equal(isBrowsed(""), false, "before the host has said it");
 });

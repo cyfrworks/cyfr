@@ -17,7 +17,7 @@ use prima::task::Exit;
 use sanctum::asking::Leave;
 use sanctum::ops::{
     AthanorErase, ChannelRevoke, DecisionHandlers, DecisionList, DoorDemote, DoorHandlers,
-    PairingHandlers, PairingSettle, SystemCard,
+    PairingHandlers, PairingRefuse, SystemCard,
 };
 use sanctum::testing::{Decision, decisions, tallied};
 
@@ -57,14 +57,14 @@ impl Home {
     async fn turns_away(&self, caller: &Caller, key: &str, device: &str) -> Outcome {
         let (first, again) = (self.sanctum.clone(), self.sanctum.clone());
         let gate = self.sanctum.gate();
-        let args = keyed(key, json!({ "device": device, "verdict": "refuse" }));
+        let args = keyed(key, json!({ "device": device }));
         let first = move |call| -> BoxFuture<'static, _> {
-            Box::pin(async move { PairingHandlers::settle(&*first, call).await })
+            Box::pin(async move { PairingHandlers::refuse(&*first, call).await })
         };
         let again = move |call| -> BoxFuture<'static, _> {
-            Box::pin(async move { PairingHandlers::settle_repeat(&*again, call).await })
+            Box::pin(async move { PairingHandlers::refuse_repeat(&*again, call).await })
         };
-        gate.answer::<PairingSettle>(caller, args, first, again)
+        gate.answer::<PairingRefuse>(caller, args, first, again)
             .await
     }
 
@@ -546,7 +546,7 @@ async fn nothing_on_the_way_holds_up_what_takes_authority_away() {
         let home = home_in_a_file();
         let me = home.alice().await;
         let account = home.adds_device(alice(), "alice-recovery");
-        drop(home.lets_device_in(&me, &account).await);
+        drop(home.lets_device_in(&account).await);
         let given = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
         let turned_down = asked(home.put(&me, raw(a_key("Other", "api_key", BOT, 1))).await);
         let shown = home.card(&me, given).await;

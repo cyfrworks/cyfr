@@ -15,6 +15,7 @@ use prism_host::keys::{HolderError, PublicKey, SignInRequest, Unattended};
 use prism_host::links::AttemptId;
 use prism_host::lock::DeviceState;
 use prism_host::outside::{SystemClock, SystemDraw};
+use prism_host::prima::device::came::{Came, READS};
 use prism_host::prima::identity::grammar::{Address, Home};
 use prism_host::prima::identity::sign_in::{Purpose, Request};
 use prism_host::signin::Attempt;
@@ -102,10 +103,11 @@ fn sign_in_request() -> SignInRequest {
         audience: home.clone(),
         challenge: [7; 32],
         expires_at: 1,
-        return_to: Address::parse("https://alice.example/sign-in"),
+        return_to: Some(Address::parse("https://alice.example/sign-in").unwrap()),
         purpose: Purpose::SignIn,
     };
-    SignInRequest::of(request, &home).unwrap()
+    let came = Came::to(&home, None, READS).unwrap();
+    SignInRequest::of(request, &home, came).unwrap()
 }
 
 pub fn attempt() -> Attempt {

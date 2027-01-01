@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The link (`contracts/vectors/link.json`): the keys a home and the link
-//! service know each other and each installation by, what they say over
-//! `cyfr-link-control/v1`, what an installation shows to be let in by, and
-//! the private name a home's tunnel key gives it.
+//! The link (`contracts/vectors/link.json`): its text, the keys a home and the
+//! link service know each other and each installation by, what they say over
+//! `cyfr-link-control/v1`, and the private name a home has by its link.
 //!
 //! A peer is an installation of the CYFR application, known by the tunnel
 //! public key it made for this home. The tunnel proves that it holds the
@@ -15,7 +14,10 @@ use std::num::NonZeroU16;
 
 use sha2::{Digest as _, Sha256};
 
+use crate::device::whose::HomeKey;
+use crate::device::wire::Admission;
 use crate::digest::{decode_hex, encode_hex};
+use crate::identity::grammar::Home;
 use crate::json::{self, Members, Value, object};
 use crate::secret::{Secret, eq_ct};
 
@@ -24,6 +26,8 @@ pub const PROTOCOL: &str = "cyfr-link-control/v1";
 /// Where the link service opens its control channel, on the tunnel's
 /// listener.
 pub const CONTROL_PATH: &str = "/link/control";
+/// The host its request names: the service does not know the home's own name.
+pub const CONTROL_HOST: &str = "cyfr-link.localhost";
 /// Carries the link's secret, on the control channel's request alone.
 pub const SECRET_HEADER: &str = "x-cyfr-link-secret";
 /// Names the peer of every other request the link service passes on.
@@ -33,14 +37,17 @@ pub const PEER_HEADER: &str = "x-cyfr-link-peer";
 /// among them.
 pub const CONNECTIONS_HEADER: &str = "x-cyfr-link-connections";
 
-/// What an installation's request to be let in begins with.
-const REQUEST: &str = "cyfr-join/1/";
-/// What a key's code and check are the digest of, before the key.
-const JOIN: &[u8] = b"cyfr join v1";
-const CODE_DIGITS: usize = 16;
-const CHECK_DIGITS: usize = 8;
-/// How much of a key's name follows `h-`.
-const NAME_CHARS: usize = 16;
+/// What every link begins with.
+pub const LINK: &str = "cyfr://link/";
+/// The page of a directory's that a home hands a link out by, for whoever may
+/// have no CYFR app yet.
+pub const PAGE: &str = "/open";
+/// The version this release reads and writes: another wire has another.
+const VERSION: &str = "1";
+/// The most bytes a link is written in, without what it brings.
+pub const MAX_LINK_BYTES: usize = 1_024;
+/// How much of a key's name follows `h-`: 130 bits of its digest.
+const NAME_CHARS: usize = 26;
 
 /// A tunnel public key: 32 bytes, written as 64 lowercase hexadecimal
 /// digits and no other way.
@@ -119,8 +126,10 @@ impl Path {
 /// What the link service says over the control channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FromService {
-    /// The home's link, once, when the channel opens.
-    Link(String),
+    /// Where the home's tunnel is, said first and once: a service whose tunnel
+    /// is elsewhere is another, and opens a channel of its own. The home writes
+    /// its link of that (`PlainLink::of`).
+    Link { port: NonZeroU16, address: String },
     /// A key that is not connected asks to be.
     Admit(PeerKey),
     /// Every peer the service holds, each with the path it takes.
@@ -161,10 +170,13 @@ impl FromService {
         let value = json::read(frame.as_bytes()).ok()?;
         match value.get("type")?.as_text()? {
             "link" => {
-                let link = message(&value, &["text"])?.get("text")?.as_text()?;
-                // Whoever is told it is told it on a line.
-                let is_line = !link.contains(char::is_control);
-                is_line.then(|| Self::Link(link.to_owned()))
+                let members = message(&value, &["port", "address"])?;
+                let port = u16::try_from(members.get("port")?.as_integer()?).ok()?;
+                let (port, address) = (NonZeroU16::new(port)?, members.get("address")?.as_text()?);
+                is_address(address).then(|| Self::Link {
+                    port,
+                    address: address.to_owned(),
+                })
             }
             "admit" => key_of(message(&value, &["key"])?).map(Self::Admit),
             "peers" => {
@@ -192,7 +204,11 @@ impl FromService {
 
     pub fn write(&self) -> String {
         json::write(&match self {
-            Self::Link(link) => object([("type", text("link")), ("text", text(link))]),
+            Self::Link { port, address } => object([
+                ("type", text("link")),
+                ("port", Value::Integer(u64::from(port.get()).into())),
+                ("address", text(address)),
+            ]),
             Self::Admit(key) => object([("type", text("admit")), ("key", text(&key.hex()))]),
             Self::Peers(peers) => {
                 let keys = peers.iter().map(|(key, _)| text(&key.hex()));
@@ -234,59 +250,165 @@ impl FromEndpoint {
     }
 }
 
-/// What an installation shows beside its request to be let in, for its
-/// person to type where they are signed in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JoinCode {
-    /// 16 lowercase hexadecimal digits, which find the request.
-    pub code: String,
-    /// The 8 after them, which the person compares.
-    pub check: String,
+/// Why a text leads nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoLink {
+    /// It is a link of a later version than this release reads.
+    Newer,
+    NotOne,
 }
 
-impl JoinCode {
-    /// The code and check of `key`: the first digits of SHA-256 of
-    /// `cyfr join v1` and the key's 32 bytes.
-    pub fn of(key: &PeerKey) -> Self {
-        let digest = Sha256::new()
-            .chain_update(JOIN)
-            .chain_update(key.0)
-            .finalize();
-        let digits = encode_hex(&digest);
-        let (code, rest) = digits.split_at(CODE_DIGITS);
-        Self {
-            code: code.to_owned(),
-            check: rest[..CHECK_DIGITS].to_owned(),
+/// Whether `text` has the form of a tunnel's address, which is tailcat's own
+/// of today. A link of version 1 is kept for years, and is read in that form
+/// whatever form a later tailcat writes. What it names is for
+/// `cyfr-dial` to read (`apps/codex/internal/link`), which goes there.
+fn is_address(text: &str) -> bool {
+    let spells = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    text.strip_prefix("tc")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(spells))
+}
+
+/// A link that leads to a home, and brings nothing that lets anybody in:
+/// `cyfr://link/1/<port>/<address>/<home key>`.
+///
+/// It says nothing of itself: whoever has it can knock.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PlainLink {
+    text: String,
+    home_key: HomeKey,
+    port: NonZeroU16,
+}
+
+impl fmt::Debug for PlainLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a link")
+    }
+}
+
+impl PlainLink {
+    /// The link to the home whose lasting key is `home_key`, by its tunnel at
+    /// `address`. None for an address that is none, or that makes it too long.
+    pub fn of(port: NonZeroU16, address: &str, home_key: HomeKey) -> Option<Self> {
+        let text = format!("{LINK}{VERSION}/{port}/{address}/{home_key}");
+        (is_address(address) && text.len() <= MAX_LINK_BYTES).then_some(Self {
+            text,
+            home_key,
+            port,
+        })
+    }
+
+    pub fn parse(text: &str) -> Result<Self, NoLink> {
+        match Given::parse(text)? {
+            Given {
+                link,
+                admission: None,
+            } => Ok(link),
+            Given { .. } => Err(NoLink::NotOne),
         }
     }
 
-    /// The code a person typed, read without case, spaces or dashes, or
-    /// none when what is left is no code.
-    pub fn typed(typed: &str) -> Option<String> {
-        let kept = typed.chars().filter(|c| !matches!(c, ' ' | '-'));
-        let code: String = kept.map(|c| c.to_ascii_lowercase()).collect();
-        let is_code = code.len() == CODE_DIGITS
-            && code.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        is_code.then_some(code)
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// The key that whoever is there has to show before anything is said to
+    /// them.
+    pub const fn home_key(&self) -> &HomeKey {
+        &self.home_key
+    }
+
+    /// The same home's, once its tunnel is at `address`.
+    pub fn moved(&self, address: &str) -> Option<Self> {
+        Self::of(self.port, address, self.home_key)
+    }
+
+    /// The address the home has by it.
+    pub fn home(&self) -> String {
+        private_address(&self.home_key, self.port)
+    }
+
+    /// The link as a home hands it out, by `PAGE` at the origin of its
+    /// `directory`, with the code of an `invitation` where it brings one. What
+    /// follows the page's `#` is what follows `LINK`, with a slash for the `#` of
+    /// that, and no browser sends it anywhere. A setup link is never given to a
+    /// page.
+    pub fn page(&self, directory: &Home, invitation: Option<&str>) -> String {
+        let rest = &self.text[LINK.len()..];
+        let brings = invitation.map(|code| format!("/invite/{code}"));
+        let brings = brings.unwrap_or_default();
+        format!("{}{PAGE}#{rest}{brings}", directory.as_str())
     }
 }
 
-/// The request of the installation whose key is `key`, as it shows it.
-pub fn request(key: &PeerKey) -> String {
-    format!("{REQUEST}{key}")
+/// What a person was given: a link, and what lets them in where it is a setup
+/// link or an invitation. `cyfr-dial` is handed the link alone, and nobody is
+/// told whose page it came by: any page can hold any link.
+#[derive(Debug)]
+pub struct Given {
+    pub link: PlainLink,
+    pub admission: Option<Admission>,
 }
 
-/// The key a request names, read without the space around it.
-pub fn request_key(text: &str) -> Option<PeerKey> {
-    PeerKey::parse(text.trim().strip_prefix(REQUEST)?)
+impl Given {
+    /// What `text` is, a link as `LINK` begins one or as a page has it
+    /// (`PlainLink::page`). One of a later version is that, whatever follows its
+    /// version.
+    pub fn parse(text: &str) -> Result<Self, NoLink> {
+        if let Some(rest) = text.strip_prefix(LINK) {
+            return Self::versioned(rest);
+        }
+        let (page, rest) = text.split_once('#').ok_or(NoLink::NotOne)?;
+        let directory = page.strip_suffix(PAGE).and_then(Home::parse);
+        if directory.is_none() || rest.contains('#') {
+            return Err(NoLink::NotOne);
+        }
+        Self::versioned(&rest.replacen("/invite/", "/invite#", 1))
+    }
+
+    /// The link that `rest` is, which follows `LINK`.
+    fn versioned(rest: &str) -> Result<Self, NoLink> {
+        let (version, rest) = rest.split_once('/').ok_or(NoLink::NotOne)?;
+        let is_number = !version.starts_with('0') && version.bytes().all(|b| b.is_ascii_digit());
+        if version.is_empty() || !is_number {
+            return Err(NoLink::NotOne);
+        }
+        if version != VERSION {
+            return Err(NoLink::Newer);
+        }
+        Self::of(rest).ok_or(NoLink::NotOne)
+    }
+
+    /// The link of which `rest` follows the version.
+    fn of(rest: &str) -> Option<Self> {
+        let (body, secret) = match rest.split_once('#') {
+            Some((body, secret)) => (body, Some(secret)),
+            None => (rest, None),
+        };
+        let mut parts = body.split('/');
+        let (port, address, key) = (parts.next()?, parts.next()?, parts.next()?);
+        let (role, more) = (parts.next(), parts.next());
+        let number: NonZeroU16 = port.parse().ok()?;
+        if number.to_string() != port || more.is_some() {
+            return None;
+        }
+        let admission = match (role, secret) {
+            (None, None) => None,
+            (Some("setup"), Some(token)) => Some(Admission::setup(token)?),
+            (Some("invite"), Some(code)) => Some(Admission::invitation(code)?),
+            (_, _) => return None,
+        };
+        let link = PlainLink::of(number, address, HomeKey::parse(key)?)?;
+        Some(Self { link, admission })
+    }
 }
 
-/// The private name the home whose tunnel key is `public` has: `h-` and
-/// the first 16 characters of the lowercase, unpadded base32 (RFC 4648) of
-/// the key's SHA-256.
-pub fn private_name(public: &PeerKey) -> String {
+/// The private name of the home whose lasting key is `home_key`: `h-` and the
+/// first 26 characters of the lowercase, unpadded base32 (RFC 4648) of the
+/// key's SHA-256. It is the home's for as long as the key is, whatever tunnel
+/// leads to it.
+pub fn private_name(home_key: &HomeKey) -> String {
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-    let digest = Sha256::digest(public.0);
+    let digest = Sha256::digest(home_key.as_bytes());
     let mut name = String::from("h-");
     // Five bits a character, from the first bit on.
     for at in 0..NAME_CHARS {
@@ -296,6 +418,11 @@ pub fn private_name(public: &PeerKey) -> String {
         name.push(char::from(ALPHABET[usize::from(five)]));
     }
     name
+}
+
+/// The host that the home whose lasting key is `home_key` has by its link.
+pub fn private_host(home_key: &HomeKey) -> String {
+    format!("{}.localhost", private_name(home_key))
 }
 
 /// Whether `host` is a name that some home has by its link
@@ -311,11 +438,11 @@ pub fn is_private_host(host: &str) -> bool {
 
 /// The address that home has on `port` of an installation's own machine,
 /// as a browser writes an origin: no port where it is http's own.
-pub fn private_address(public: &PeerKey, port: NonZeroU16) -> String {
-    let name = private_name(public);
+pub fn private_address(home_key: &HomeKey, port: NonZeroU16) -> String {
+    let host = private_host(home_key);
     match port.get() {
-        80 => format!("http://{name}.localhost"),
-        port => format!("http://{name}.localhost:{port}"),
+        80 => format!("http://{host}"),
+        port => format!("http://{host}:{port}"),
     }
 }
 
@@ -324,52 +451,43 @@ mod tests {
     use super::*;
     use crate::testkit::{integer, text, vectors};
 
-    fn key(case: &serde_json::Value, member: &str) -> PeerKey {
-        PeerKey::parse(text(&case[member])).unwrap_or_else(|| panic!("{case}"))
+    fn home_key(case: &serde_json::Value) -> HomeKey {
+        HomeKey::parse(text(&case["home_key"])).unwrap_or_else(|| panic!("{case}"))
+    }
+
+    fn port(case: &serde_json::Value) -> NonZeroU16 {
+        let port = u16::try_from(integer(&case["port"])).unwrap();
+        NonZeroU16::new(port).unwrap()
     }
 
     #[test]
     fn the_file_is_read_whole() {
         vectors("link").assert_sections(
             &[
+                "keys",
                 "names",
                 "refused",
                 "control",
                 "messages",
                 "message_refusals",
-                "requests",
-                "request_refusals",
+                "links",
+                "link_refusals",
+                "pages",
+                "page_refusals",
                 "secrets",
                 "secret_refusals",
             ],
-            // What a link's text is made of is the application's to read.
-            &["about", "links", "link_refusals"],
+            // What is said to `cyfr-dial` is the application's.
+            &["about", "dials", "pipe"],
         );
     }
 
     #[test]
-    fn a_tunnel_key_names_its_home() {
+    fn a_tunnel_key_is_spelled_one_way() {
         let vectors = vectors("link");
-        for case in vectors.cases("names") {
-            let public = key(case, "public");
-            assert_eq!(public.to_string(), text(&case["public"]));
-            assert_eq!(private_name(&public), text(&case["name"]), "{case}");
-            let port = u16::try_from(integer(&case["port"])).unwrap();
-            let port = NonZeroU16::new(port).unwrap();
-            assert_eq!(private_address(&public, port), text(&case["address"]));
-            let host = format!("{}.localhost", text(&case["name"]));
-            assert!(is_private_host(&host) && is_private_host(&host.to_uppercase()));
-        }
-        for host in [
-            "localhost",
-            "h-one.localhost",
-            "h-xeypbemm44chehc1.localhost",
-            "h-xeypbemm44chehc55.localhost",
-            "xeypbemm44chehc5.localhost",
-            "h-xeypbemm44chehc5",
-            "h-xeypbemm44chehc5.localhost.example",
-        ] {
-            assert!(!is_private_host(host), "{host}");
+        for case in vectors.cases("keys") {
+            let said = text(&case["public"]);
+            assert_eq!(PeerKey::parse(said).unwrap().to_string(), said);
         }
         for case in vectors.cases("refused") {
             assert_eq!(PeerKey::parse(text(&case["value"])), None, "{case}");
@@ -377,9 +495,35 @@ mod tests {
     }
 
     #[test]
+    fn a_homes_lasting_key_names_it() {
+        for case in vectors("link").cases("names") {
+            let key = home_key(case);
+            assert_eq!(private_name(&key), text(&case["name"]), "{case}");
+            assert_eq!(private_address(&key, port(case)), text(&case["address"]));
+            let host = format!("{}.localhost", text(&case["name"]));
+            assert!(is_private_host(&host) && is_private_host(&host.to_uppercase()));
+        }
+        let name = "h-abcdefghijklmnopqrstuvwxyz";
+        assert!(is_private_host(&format!("{name}.localhost")));
+        for host in [
+            "localhost".to_owned(),
+            "h-one.localhost".to_owned(),
+            name.to_owned(),
+            format!("{name}.localhost.example"),
+            format!("{name}2.localhost"),
+            format!("{}.localhost", &name[..27]),
+            format!("{}1.localhost", &name[..27]),
+            format!("{}.localhost", &name[2..]),
+        ] {
+            assert!(!is_private_host(&host), "{host}");
+        }
+    }
+
+    #[test]
     fn the_control_channel_is_named_as_the_service_names_it() {
         let control = vectors("link").section("control");
         assert_eq!(CONTROL_PATH, text(&control["path"]));
+        assert_eq!(CONTROL_HOST, text(&control["host"]));
         assert_eq!(PROTOCOL, text(&control["protocol"]));
         assert_eq!(SECRET_HEADER, text(&control["secret_header"]));
         assert_eq!(PEER_HEADER, text(&control["peer_header"]));
@@ -440,17 +584,23 @@ mod tests {
     fn what_is_no_message_of_the_services_is_none() {
         let key = "6b".repeat(32);
         for frame in [
-            // A link is told on a line, and this would be two, or none.
-            r#"{"type":"link","text":"cyfr://link/1\nCYFR_ROSTER={}"}"#.to_owned(),
-            r#"{"type":"link","text":"cyfr://link/1\r"}"#.to_owned(),
-            r#"{"type":"link","text":"cyfr://\u001b[2Jlink"}"#.to_owned(),
             String::new(),
             "[]".to_owned(),
             r#"{"type":"link"}"#.to_owned(),
-            r#"{"type":"link","text":1}"#.to_owned(),
-            r#"{"type":"link","text":"cyfr://link/1","more":1}"#.to_owned(),
-            r#"{"type":"link","text":"a","text":"b"}"#.to_owned(),
-            r#"{"type":"link","text":"a"}{"type":"link","text":"a"}"#.to_owned(),
+            r#"{"type":"link","port":4000}"#.to_owned(),
+            r#"{"type":"link","address":"tcAA"}"#.to_owned(),
+            r#"{"type":"link","port":0,"address":"tcAA"}"#.to_owned(),
+            r#"{"type":"link","port":65536,"address":"tcAA"}"#.to_owned(),
+            r#"{"type":"link","port":"4000","address":"tcAA"}"#.to_owned(),
+            r#"{"type":"link","port":4000,"address":1}"#.to_owned(),
+            // What is told goes into a link as it stands.
+            r#"{"type":"link","port":4000,"address":""}"#.to_owned(),
+            r#"{"type":"link","port":4000,"address":"tc"}"#.to_owned(),
+            r#"{"type":"link","port":4000,"address":"AA"}"#.to_owned(),
+            r#"{"type":"link","port":4000,"address":"tcA/A"}"#.to_owned(),
+            r#"{"type":"link","port":4000,"address":"tcA\nA"}"#.to_owned(),
+            r#"{"type":"link","port":4000,"address":"tcAA","more":1}"#.to_owned(),
+            r#"{"type":"link","port":4000,"address":"tcAA","port":4030}"#.to_owned(),
             format!(r#"{{"type":"admit","key":"{}"}}"#, key.to_uppercase()),
             format!(r#"{{"type":"admit","key":"nodekey:{key}"}}"#),
             format!(r#"{{"type":"admit","key":"{key}","admit":true}}"#),
@@ -466,41 +616,80 @@ mod tests {
     }
 
     #[test]
-    fn a_request_names_its_key_and_shows_its_code() {
+    fn a_link_is_read_by_its_form() {
         let vectors = vectors("link");
-        for case in vectors.cases("requests") {
-            let key = key(case, "key");
-            let asked = text(&case["request"]);
-            assert_eq!(request(&key), asked);
-            assert_eq!(request_key(asked), Some(key));
-            assert_eq!(request_key(&format!("  {asked}\n")), Some(key));
-            let shown = JoinCode::of(&key);
-            assert_eq!(shown.code, text(&case["code"]), "{case}");
-            assert_eq!(shown.check, text(&case["check"]), "{case}");
+        for case in vectors.cases("links") {
+            let said = text(&case["text"]);
+            let given = Given::parse(said).unwrap_or_else(|why| panic!("{why:?}: {case}"));
+            let of = PlainLink::of(port(case), text(&case["tailcat"]), home_key(case));
+            assert_eq!(of.as_ref(), Some(&given.link));
+            assert_eq!(given.link.home_key(), &home_key(case));
+            assert_eq!(given.link.home(), text(&case["home"]));
+            let plain = given.link.as_str();
+            assert_eq!(PlainLink::parse(plain).as_ref().unwrap(), &given.link);
+            let (role, secret) = match &given.admission {
+                Some(Admission::Setup(token)) => ("setup", token.expose_secret().as_str()),
+                Some(Admission::Invitation(code)) => ("invite", code.expose_secret().as_str()),
+                None => ("", ""),
+            };
+            assert_eq!(role, text(&case["role"]), "{case}");
+            assert_eq!(secret, text(&case["secret"]), "{case}");
+            if role.is_empty() {
+                assert_eq!(plain, said);
+            } else {
+                assert_eq!(PlainLink::parse(said), Err(NoLink::NotOne), "{case}");
+                assert_eq!(format!("{plain}/{role}#{secret}"), said);
+            }
+            // It is in no word that is printed of it.
+            assert!(!format!("{given:?}").contains(text(&case["tailcat"])));
         }
-        for case in vectors.cases("request_refusals") {
-            assert_eq!(request_key(text(&case["text"])), None, "{case}");
+        let mut by_address = 0;
+        for case in vectors.cases("link_refusals") {
+            let read = Given::parse(text(&case["text"])).map(drop);
+            if case["by_address"] == true {
+                // Whoever opens it finds that.
+                by_address += 1;
+                assert_eq!(read, Ok(()), "{case}");
+                continue;
+            }
+            let newer = case["newer"].as_bool().unwrap();
+            let why = if newer { NoLink::Newer } else { NoLink::NotOne };
+            assert_eq!(read, Err(why), "{case}");
         }
+        assert_eq!(by_address, 3);
+        let key = HomeKey::of([7; 32]);
+        let long = |more: usize| format!("{LINK}{VERSION}/4000/tc{}/{key}", "A".repeat(more));
+        let most = MAX_LINK_BYTES - long(0).len();
+        let longest = Given::parse(&long(most)).unwrap().link;
+        assert!(Given::parse(&long(most + 1)).is_err());
+        // What it brings comes on top.
+        let code = crate::b64::encode_url(&[7; 32]);
+        let whole = format!("{}/invite#{code}", longest.as_str());
+        assert_eq!(Given::parse(&whole).unwrap().link, longest);
     }
 
     #[test]
-    fn a_typed_code_is_read_without_case_spaces_or_dashes() {
-        let code = Some("c654e7180920bd4f".to_owned());
-        for typed in [
-            "c654e7180920bd4f",
-            "C654-E718-0920-BD4F",
-            " c654 e718 0920 bd4f ",
-        ] {
-            assert_eq!(JoinCode::typed(typed), code, "{typed}");
+    fn a_page_hands_out_the_same_link_and_never_one_that_sets_up() {
+        let vectors = vectors("link");
+        for case in vectors.cases("pages") {
+            let (said, whole) = (text(&case["page"]), text(&case["text"]));
+            let given = Given::parse(said).unwrap_or_else(|why| panic!("{why:?}: {case}"));
+            let invitation = match &given.admission {
+                Some(Admission::Invitation(code)) => Some(code.expose_secret().as_str()),
+                Some(Admission::Setup(_)) => panic!("{case}"),
+                None => None,
+            };
+            let directory = Home::parse(text(&case["directory"])).unwrap();
+            assert_eq!(given.link.page(&directory, invitation), said);
+            let plain = given.link.as_str();
+            let same = invitation.map(|code| format!("{plain}/invite#{code}"));
+            assert_eq!(same.as_deref().unwrap_or(plain), whole);
         }
-        for typed in [
-            "",
-            "c654e7180920bd4",
-            "c654e7180920bd4f0",
-            "g654e7180920bd4f",
-            "c654_e7180920bd4f",
-        ] {
-            assert_eq!(JoinCode::typed(typed), None, "{typed}");
+        for case in vectors.cases("page_refusals") {
+            let newer = case["newer"].as_bool().unwrap();
+            let why = if newer { NoLink::Newer } else { NoLink::NotOne };
+            let read = Given::parse(text(&case["text"])).map(drop);
+            assert_eq!(read, Err(why), "{case}");
         }
     }
 

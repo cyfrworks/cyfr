@@ -11,7 +11,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { confirmCard, deviceOf, greetDevice, newDevice, readmitDevice, settleDevice } from "../browser/device.mjs";
+import { confirmCard, deviceOf, greetDevice, letsIn, newDevice, refuseDevice } from "../browser/device.mjs";
+import { passkeyAnswers } from "../lib/home.mjs";
 import { Cell } from "./fixture.mjs";
 
 const [folder, ...names] = process.argv.slice(2);
@@ -23,36 +24,44 @@ const [admits, refuses] = names.map((name, nth) => {
   const { home } = session;
   const device = deviceOf(account);
   const greets = () => greetDevice(device, { identifier: account.identifier, base: home.origin, upgrades: () => home.upgrade("/device/websocket") });
-  return { session, home, device, greets };
+  /** Has it say hello and wait, until their passkey signs on it that it is let in, and answers its channel and what was signed. */
+  const comesIn = async () => {
+    const { channel, outcome } = greets();
+    const { waits, request } = await letsIn(channel, (request) => passkeyAnswers(account, request));
+    const came = await outcome;
+    assert.ok(waits && came.channel, `a device its person let in does not stand: ${came.code} ${JSON.stringify(came.refused)}`);
+    return { channel: came.channel, request };
+  };
+  return { session, home, device, greets, comesIn };
 });
 
-/** Holds a device to being let in by nothing, until its person signs for it. */
-async function isOut({ session, device, greets }) {
-  const out = await greets().outcome;
-  assert.equal(out.code, 4401);
-  assert.ok(out.refused.message);
-  await readmitDevice(session, device);
-  const { channel } = await greets().outcome;
-  assert.ok(channel, "a device its person let back in does not stand");
+/** Holds a device that is out to asking its person nothing where they are signed in, and to being let back in where it is. */
+async function isOut({ session, greets, comesIn }) {
+  const out = greets();
+  await out.channel.waits;
+  assert.deepEqual((await session.call("pairing.waiting", {})).waiting.devices, []);
+  out.channel.close();
+  const { channel, request } = await comesIn();
+  assert.equal(request.removed, true);
   channel.close();
 }
 
-// One its person refuses is told so where it waits, and stays out.
+// One its person refuses is told so where it waits, and waits on as one that is out.
 const waits = refuses.greets();
-assert.deepEqual((await settleDevice(refuses.session, refuses.device, "refuse")).refused, { device: refuses.device.kid });
-const refused = await waits.outcome;
-assert.equal(refused.code, 4401);
-assert.ok(refused.refused.message);
+const { waited, refused: answered } = await refuseDevice(refuses.session, refuses.device);
+assert.deepEqual([waited.name, answered], [refuses.device.name, { device: refuses.device.kid }]);
+for (const until = Date.now() + 30_000; waits.channel.told.length < 2; await new Promise((resolve) => setTimeout(resolve, 50))) assert.ok(Date.now() < until, "a device that was refused is not told so");
+assert.match(waits.channel.told[1], /^This device was removed here, /);
+// It gets nothing while it waits: what it asks the home ends its channel.
+assert.equal((await waits.channel.intent("athanor.get")).error.class, "closed");
+assert.equal(await waits.channel.closed, 4401);
 await isOut(refuses);
 
-const { session, home, device, greets } = admits;
+const { session, home, device, comesIn } = admits;
 const change = { label: "signed on a device" };
 
-const first = greets();
-const { waited, admitted } = await settleDevice(session, device, "admit");
-assert.deepEqual([waited.name, admitted], [device.name, { device: device.kid }]);
-const { channel } = await first.outcome;
-assert.ok(channel, "the device its person let in does not stand");
+const { channel, request } = await comesIn();
+assert.deepEqual([request.audience, request.removed], [home.origin, undefined]);
 
 // The person asks for a change where they are signed in, and signs for it on the device.
 const idem = randomUUID();

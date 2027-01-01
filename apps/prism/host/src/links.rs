@@ -12,6 +12,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use prima::Secret;
 use prima::identity::Identifier;
+use prima::identity::sign_in::{PasskeyAnswer, parse_fragment};
 use prima::net::is_this_computer;
 use prima::task::BoxFuture;
 
@@ -20,6 +21,10 @@ use crate::signin::Signed;
 
 /// The private-use scheme every package registers (RFC 8252 §7.1).
 pub const SCHEME: &str = "run.cyfr.app";
+
+/// The scheme of a home's private link (`prima::link`), which every package
+/// registers too: one that is pressed is shown to its person (`Homes::returned`).
+pub const HOME_SCHEME: &str = "cyfr";
 
 /// The page that says how a CYFR of one's own is installed and started. It is
 /// the one address a key of the host's own pages opens, and no page says it.
@@ -300,6 +305,9 @@ pub enum Return {
         account: Identifier,
         signed: Signed,
     },
+    /// What they had a passkey sign to let this device in at a home, which is
+    /// found by its challenge.
+    LetIn(Box<PasskeyAnswer>),
     /// No passkey was used.
     None { attempt: AttemptId },
     /// A provider's code for one grant.
@@ -313,6 +321,7 @@ impl std::fmt::Debug for Return {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Done { .. } => "a finished sign-in",
+            Self::LetIn(_) => "what lets a device in",
             Self::None { .. } => "a sign-in without a passkey",
             Self::Grant { .. } => "a provider's code",
         })
@@ -338,6 +347,11 @@ impl Return {
                     account,
                     signed,
                 })
+            }
+            "account/let-in" => {
+                let [answer] = parameters(query, ["answer"])?;
+                let answer = PasskeyAnswer::read(&parse_fragment(&answer).ok()?).ok()?;
+                Some(Self::LetIn(Box::new(answer)))
             }
             "account/none" => {
                 let [attempt] = parameters(query, ["attempt"])?;
@@ -412,8 +426,8 @@ mod tests {
             "example.com",
             "http://example.com",
             "http://localhost.example.com",
-            "http://h-xeypbemm44chehc5.localhost:4000/x",
-            "http://H-XEYPBEMM44CHEHC5.localhost/",
+            "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000/x",
+            "http://H-HM66MHQSQ43XNG7G77B4UINXCP.localhost/",
             "ftp://example.com",
             "javascript:alert(1)",
             "file:///etc/passwd",

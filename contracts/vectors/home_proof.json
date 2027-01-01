@@ -1,0 +1,622 @@
+{
+  "comment": "The vectors pinning Prima's device::whose, by which a home shows a device which one it is, and device::came, how far the two read of each other. A home has one Ed25519 key that lasts. Its teller makes it, keeps it and uses it (teller_wire.json, vouch), and it signs statements and nothing else, ever. It is for life: no message names another, and whoever has it is the home. A statement names a key that answers for the home until a time, which is at most statement_most_ms after it was made: sig is the lasting key's signature over the JCS bytes of protocol (cyfr-home-key/v1), key and until. The key it names is drawn for one opening of the home and kept nowhere. A home has the next statement made well before the last is over, within hours, since whoever takes that key has it until then. It answers by none that is over by its own clock, and has another made first where that was put right. A device knows a home by the public half of the lasting key: by the link it was given (link.json), or as it was let in (device.json, admitted). Each connection that a device opens to a home begins with GET target, before the device says anything else on it: path with nonce, 32 bytes drawn for that connection in unpadded base64url, and reads, in that order. The home answers 200, whoever asks, with protocol, statement, reads and sig: the named key's signature over signed, the JCS bytes of protocol (cyfr-home-proof/v1), home, nonce, device_reads, home_reads and, at a link's address (http://h-<26 characters>.localhost) and nowhere else, peer, the tunnel public key the request came by, in 64 lowercase hexadecimal digits. home is the address as the request names it, whose host is one that the listener it came to answers by. Its port is the asker's word, since a home on a person's own computer does not know by which it is reached. The device holds the answer to the question as it knows it itself: the address it went to, its own tunnel key, the nonce it drew and how far it reads. It says nothing else on a connection that does not answer so. Where it knows no key for the home yet, it keeps the answer and holds it to the key that the home names as it lets the device in. What the device signs in its turn names peer and device_reads too (device.json, device_cert.json), so neither side's word is good on a connection that somebody else made. reads numbers what either side reads of the other, from 1 on: this protocol, cyfr-device/v1 and what goes over that. A later release that says something more has the next number, and reads whatever an earlier one says down to the lowest it still speaks. Both speak the lower of the two, as spoken has it for releases with these numbers, and a member that nobody knows is refused, everywhere. Where that is lower than one of them still speaks, it says too_old: a home as it closes the device's channel (device.json), a device to its person. So the form of the question is for ever: the word and that number. What an answer proves: by a link, that the home itself is at the other end, since whoever passes the question on comes by a tunnel key of their own. At a domain, that the home answers to that name: whoever holds the name and a certificate for it while the home still answers to it can pass the question on, and what holds there is TLS. At this computer's own address, that the home runs there or is asked by a program that has the port. Every side reproduces target and signed of each question, makes each statement and answer anew by the keys they name, reads each answer and writes it back to the same map, and comes to the result of each case at now_ms, in the order another_key, over (at until and tolerance_ms after it), too_far (where until is more than furthest_ms off: the most a statement is made for, and as much for a slow clock), another_question. no_questions are addresses with a peer or without one, and numbers, that make no question; no_queries ask nothing; answer_refusals are no answers, and a refusal that names a field carries it as field.",
+  "protocol": "cyfr-home-proof/v1",
+  "statement_protocol": "cyfr-home-key/v1",
+  "path": "/auth/whose",
+  "nonce_bytes": 32,
+  "reads": 1,
+  "least": 1,
+  "statement_most_ms": 86400000,
+  "furthest_ms": 172800000,
+  "tolerance_ms": 300000,
+  "spoken": [
+    {
+      "reads": 1,
+      "least": 1,
+      "theirs": 1,
+      "speaks": 1
+    },
+    {
+      "reads": 1,
+      "least": 1,
+      "theirs": 4,
+      "speaks": 1
+    },
+    {
+      "reads": 4,
+      "least": 2,
+      "theirs": 3,
+      "speaks": 3
+    },
+    {
+      "reads": 4,
+      "least": 2,
+      "theirs": 2,
+      "speaks": 2
+    },
+    {
+      "reads": 4,
+      "least": 2,
+      "theirs": 1,
+      "error": "too_old"
+    }
+  ],
+  "keys": {
+    "home_1": {
+      "seed": "udcn9fD70sEKo19-C0sFjC9-df6eu9mFERPQfOrszYA",
+      "public": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+    },
+    "home_2": {
+      "seed": "z9KdSvve1CflbGvjLQa1s_HvIs_nYE9vQbMhvJzfsFw",
+      "public": "5WjSlp3AC_X9aEIf1BWe5x1YhMA0UiRLH0aH0QeJcvI"
+    },
+    "opening_1": {
+      "seed": "EUTXmdg1_N4QIOKGWpByALzCJTZDJYhi1MPoiGbg3AQ",
+      "public": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4"
+    },
+    "opening_2": {
+      "seed": "An3COSQMifsLImzJRIuws4jB5didbfQI_eQWeBclZEg",
+      "public": "BsJnpgiehMRqJd18cfVt0z3PlolxPZQT7UIRWEXTgDI"
+    }
+  },
+  "statements": [
+    {
+      "by": "home_1",
+      "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+      "signed": "{\"key\":\"vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4\",\"protocol\":\"cyfr-home-key/v1\",\"until\":1790021600000}",
+      "statement": {
+        "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+        "until": 1790021600000,
+        "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+      }
+    }
+  ],
+  "questions": {
+    "domain": {
+      "home": "https://alice.example",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "reads": 1,
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=1",
+      "home_reads": 1,
+      "signed": "{\"device_reads\":1,\"home\":\"https://alice.example\",\"home_reads\":1,\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "domain_again": {
+      "home": "https://alice.example",
+      "nonce": "fVMwa_uDZsILXiBDnwnOq9jDDaUecsv5Yl8BDYfkl9Q",
+      "reads": 1,
+      "target": "/auth/whose?nonce=fVMwa_uDZsILXiBDnwnOq9jDDaUecsv5Yl8BDYfkl9Q&reads=1",
+      "home_reads": 1,
+      "signed": "{\"device_reads\":1,\"home\":\"https://alice.example\",\"home_reads\":1,\"nonce\":\"fVMwa_uDZsILXiBDnwnOq9jDDaUecsv5Yl8BDYfkl9Q\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "another_domain": {
+      "home": "https://lapsed.example",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "reads": 1,
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=1",
+      "home_reads": 1,
+      "signed": "{\"device_reads\":1,\"home\":\"https://lapsed.example\",\"home_reads\":1,\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "this_computer": {
+      "home": "http://localhost:4000",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "reads": 1,
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=1",
+      "home_reads": 1,
+      "signed": "{\"device_reads\":1,\"home\":\"http://localhost:4000\",\"home_reads\":1,\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "link": {
+      "home": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "reads": 1,
+      "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=1",
+      "home_reads": 1,
+      "signed": "{\"device_reads\":1,\"home\":\"http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000\",\"home_reads\":1,\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"peer\":\"a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "link_by_another": {
+      "home": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "reads": 1,
+      "peer": "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934",
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=1",
+      "home_reads": 1,
+      "signed": "{\"device_reads\":1,\"home\":\"http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000\",\"home_reads\":1,\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"peer\":\"bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "a_later_device": {
+      "home": "https://alice.example",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "reads": 3,
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=3",
+      "home_reads": 1,
+      "signed": "{\"device_reads\":3,\"home\":\"https://alice.example\",\"home_reads\":1,\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "a_later_home": {
+      "home": "https://alice.example",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "reads": 1,
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=1",
+      "home_reads": 2,
+      "signed": "{\"device_reads\":1,\"home\":\"https://alice.example\",\"home_reads\":2,\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    }
+  },
+  "answers": {
+    "domain": {
+      "question": "domain",
+      "statement_by": "home_1",
+      "by": "opening_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
+      }
+    },
+    "domain_again": {
+      "question": "domain_again",
+      "statement_by": "home_1",
+      "by": "opening_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "udwxKSwadx3jJqGKqnD4gVOE6w4o4HjmQ23zUTo4Vg1EfjdmbVSGFTKFaRQ10T-UaHdfZ0H5FLLfNuSPnupPDA"
+      }
+    },
+    "another_domain": {
+      "question": "another_domain",
+      "statement_by": "home_1",
+      "by": "opening_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "XsV6GL_IQwzt7X22Jv1qeS94affDZM-aGhViOlAINNWTk5WEyJuO-a4RNqqiwVfTM3nuY6UfPp0iBUxq60jgAQ"
+      }
+    },
+    "this_computer": {
+      "question": "this_computer",
+      "statement_by": "home_1",
+      "by": "opening_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "97Qa89s9tdwTw7fE1UMygaxMLnW89f8o4N4I6sARB9c7Nu3qFk4z4VXJRaGQ6lu7MRytBLk37ARyU6rdfIQSDQ"
+      }
+    },
+    "link": {
+      "question": "link",
+      "statement_by": "home_1",
+      "by": "opening_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "k1rmS11AZpbixzXm9MfMgocODAR5c91JMFpYvZYns4xvqQariNlqbB8k4rb41VH5puuArSGJ7JfX-dJZaBkCDA"
+      }
+    },
+    "link_by_another": {
+      "question": "link_by_another",
+      "statement_by": "home_1",
+      "by": "opening_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "aqk8BuSqoVfs94kmWzQmoY6FR_6Ws0WQNLYhYIt44eh9v5pplQf2BJC0NxH5Zatieo0WoIngQNDJAQxw2XQaAQ"
+      }
+    },
+    "a_later_device": {
+      "question": "a_later_device",
+      "statement_by": "home_1",
+      "by": "opening_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "UkO9Wthv-CPD0YRO6EKKb-CJ5n2csF17rdn7Pb6ybCC3nYmoKo0X1TrT0Svdeo5k8T8wEH-ioLkAsY9JAut9BA"
+      }
+    },
+    "a_later_home": {
+      "question": "a_later_home",
+      "statement_by": "home_1",
+      "by": "opening_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 2,
+        "sig": "m9kq-OMZpSEt1HBj5SygNPeIHdePygGq87nKWOxutwhr-oGARXkggCAooTv6M-ywL8pfSIrg5U0QdKp8vqhRAg"
+      }
+    },
+    "of_another_home": {
+      "question": "domain",
+      "statement_by": "home_2",
+      "by": "opening_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "B6KnQrc1LVAT6KwFOatA4c4vdt7g7_CJTV1vPePcuJMNUoQEXtlwGKB11Y5l2wdQn5IVGP8FMeP7iEuJhomaCw"
+        },
+        "reads": 1,
+        "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
+      }
+    },
+    "by_another_opening": {
+      "question": "domain",
+      "statement_by": "home_1",
+      "by": "opening_2",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "cCZqxVor9bnCgrTbv7GYByKLhrn3AZvbnJX1eh3mL0GjfHzDpvBXoiRcn6K1FFLAqf0Hd9l4bk9uuaFs1F39BA"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "the home at its domain",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1790000001000,
+      "result": "ok"
+    },
+    {
+      "name": "the home on its own computer",
+      "key": "home_1",
+      "question": "this_computer",
+      "answer": "this_computer",
+      "now_ms": 1790000001000,
+      "result": "ok"
+    },
+    {
+      "name": "the home by its link, asked by the tunnel key it was gone to by",
+      "key": "home_1",
+      "question": "link",
+      "answer": "link",
+      "now_ms": 1790000001000,
+      "result": "ok"
+    },
+    {
+      "name": "a device that reads more than the home",
+      "key": "home_1",
+      "question": "a_later_device",
+      "answer": "a_later_device",
+      "now_ms": 1790000001000,
+      "result": "ok"
+    },
+    {
+      "name": "a home that reads more than the device",
+      "key": "home_1",
+      "question": "a_later_home",
+      "answer": "a_later_home",
+      "now_ms": 1790000001000,
+      "result": "ok"
+    },
+    {
+      "name": "a device that is ten minutes slow, just after the statement was made",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1789999400000,
+      "result": "ok"
+    },
+    {
+      "name": "one that is an hour fast, just before the next one is made",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1790014400000,
+      "result": "ok"
+    },
+    {
+      "name": "the last moment of a statement, by a clock that is as far ahead as may be",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1790021899999,
+      "result": "ok"
+    },
+    {
+      "name": "a statement that is over",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1790021900000,
+      "error": "over"
+    },
+    {
+      "name": "a clock that is as far behind as may be",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1789848800000,
+      "result": "ok"
+    },
+    {
+      "name": "a statement that ends further off than any may",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1789848799999,
+      "error": "too_far"
+    },
+    {
+      "name": "another home at the address",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "of_another_home",
+      "now_ms": 1790000001000,
+      "error": "another_key"
+    },
+    {
+      "name": "a key that the home did not name",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "by_another_opening",
+      "now_ms": 1790000001000,
+      "error": "another_question"
+    },
+    {
+      "name": "an answer to the word of another connection",
+      "key": "home_1",
+      "question": "domain_again",
+      "answer": "domain",
+      "now_ms": 1790000001000,
+      "error": "another_question"
+    },
+    {
+      "name": "a lapsed domain that passes the question on to the home at its own",
+      "key": "home_1",
+      "question": "another_domain",
+      "answer": "domain",
+      "now_ms": 1790000001000,
+      "error": "another_question"
+    },
+    {
+      "name": "a program on this computer that passes the question on to the home by its link",
+      "key": "home_1",
+      "question": "this_computer",
+      "answer": "link",
+      "now_ms": 1790000001000,
+      "error": "another_question"
+    },
+    {
+      "name": "whoever has the key of the link and passes the question on by a tunnel key of their own",
+      "key": "home_1",
+      "question": "link",
+      "answer": "link_by_another",
+      "now_ms": 1790000001000,
+      "error": "another_question"
+    },
+    {
+      "name": "whoever passes the question on as one that reads less",
+      "key": "home_1",
+      "question": "a_later_device",
+      "answer": "domain",
+      "now_ms": 1790000001000,
+      "error": "another_question"
+    }
+  ],
+  "no_questions": [
+    {
+      "name": "a link's address without a tunnel key",
+      "home": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
+      "reads": 1
+    },
+    {
+      "name": "a domain with a tunnel key",
+      "home": "https://alice.example",
+      "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
+      "reads": 1
+    },
+    {
+      "name": "this computer with a tunnel key",
+      "home": "http://localhost:4000",
+      "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
+      "reads": 1
+    },
+    {
+      "name": "one that reads nothing",
+      "home": "https://alice.example",
+      "reads": 0
+    }
+  ],
+  "no_queries": [
+    {
+      "name": "nothing",
+      "query": ""
+    },
+    {
+      "name": "no number",
+      "query": "nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw"
+    },
+    {
+      "name": "no word",
+      "query": "reads=1"
+    },
+    {
+      "name": "the two in the other order",
+      "query": "reads=1&nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw"
+    },
+    {
+      "name": "a word of 16 bytes",
+      "query": "nonce=LXEWQrcmsEQBYnyp-6wy9Q&reads=1"
+    },
+    {
+      "name": "a padded word",
+      "query": "nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw=&reads=1"
+    },
+    {
+      "name": "a number in another spelling",
+      "query": "nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=01"
+    },
+    {
+      "name": "a signed number",
+      "query": "nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=+1"
+    },
+    {
+      "name": "zero",
+      "query": "nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=0"
+    },
+    {
+      "name": "something beside them",
+      "query": "nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw&reads=1&a=b"
+    }
+  ],
+  "answer_refusals": [
+    {
+      "name": "no protocol",
+      "error": "missing_field",
+      "field": "protocol",
+      "answer": {
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
+      }
+    },
+    {
+      "name": "another protocol",
+      "error": "wrong_protocol",
+      "answer": {
+        "protocol": "cyfr-home-proof/v2",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
+      }
+    },
+    {
+      "name": "no statement",
+      "error": "missing_field",
+      "field": "statement",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "reads": 1,
+        "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
+      }
+    },
+    {
+      "name": "a statement with no end",
+      "error": "invalid_field",
+      "field": "statement",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
+      }
+    },
+    {
+      "name": "a statement that says something more",
+      "error": "invalid_field",
+      "field": "statement",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA",
+          "home": "https://alice.example"
+        },
+        "reads": 1,
+        "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
+      }
+    },
+    {
+      "name": "one that reads nothing",
+      "error": "invalid_field",
+      "field": "reads",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 0,
+        "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
+      }
+    },
+    {
+      "name": "a signature of 63 bytes",
+      "error": "invalid_field",
+      "field": "sig",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+      }
+    },
+    {
+      "name": "an unknown field",
+      "error": "unknown_field",
+      "field": "home",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "statement": {
+          "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
+        },
+        "reads": 1,
+        "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ",
+        "home": "https://alice.example"
+      }
+    }
+  ]
+}

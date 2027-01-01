@@ -1139,7 +1139,7 @@ func TestAReceiptReadsAsItsOperationEnded(t *testing.T) {
 // switch starts it: Caddy's for a domain, said as the first run says it.
 func TestAccessPullsTheImagesItsNewHeadStartsThatThisMachineLacks(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.edit(".env", "CYFR_BROWSER=none\nCYFR_PORT=4000\n"+testLinkLine)
+	s.edit(".env", "CYFR_BROWSER=none\nCYFR_PORT=4000\n"+testHomeLine)
 	caddy := ""
 	for _, image := range imagesFromCompose("docker-compose.yml", access.Profiles(access.BrowserDomain, true)) {
 		if strings.HasPrefix(image, "caddy:") {

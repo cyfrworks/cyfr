@@ -45,8 +45,7 @@ import (
 // CYFR does not answer. What the bytes say is nobody's here. The program ends
 // with its input.
 
-// maxLine is the longest line the app says: a link's text is a few hundred
-// characters.
+// maxLine is the longest line the app says: a link is at most 1,024 bytes.
 const maxLine = 8 << 10
 
 // maxOpen is how many connections the app has at once.
@@ -99,8 +98,8 @@ func carry(in io.ReadCloser, out io.WriteCloser, open func(link.Link, key.NodePr
 		return fmt.Errorf("%w: %s", ErrRefused, why)
 	}
 	defer d.Close()
-	public, own := l.Public(), link.Public(k.Public().Raw32())
-	if err := say(out, leads{Home: public.Address(l.Port), Own: own.String(), Server: public.String()}); err != nil {
+	own := link.Public(k.Public().Raw32())
+	if err := say(out, leads{Home: l.Home.Address(l.Port), Own: own.String(), Server: l.Public().String()}); err != nil {
 		return err
 	}
 	over := &pipe{Reader: from, Writer: out, in: in, out: out, over: make(chan struct{})}
@@ -125,7 +124,7 @@ func carry(in io.ReadCloser, out io.WriteCloser, open func(link.Link, key.NodePr
 // address is the one address l leads to, with its port in every case, as an
 // HTTP/2 client says where it wants to go.
 func address(l link.Link) string {
-	return fmt.Sprintf("http://%s.localhost:%d", l.Public().Name(), l.Port)
+	return fmt.Sprintf("http://%s.localhost:%d", l.Home.Name(), l.Port)
 }
 
 // read is what the first line says, or the word for why it leads nowhere. What

@@ -5,7 +5,6 @@ package link
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,14 +34,15 @@ const (
 type Role string
 
 // Link is a server's link,
-// cyfr://link/<version>/<port>/<tailcat address>[/setup|/invite][#<secret>]:
+// cyfr://link/<version>/<port>/<tailcat address>/<home key>[/setup|/invite][#<secret>]:
 // the port its private address carries, its tailcat address in the
-// self-contained form with the relay region inside, and the role and
-// its secret, if any. contracts/vectors/link.json holds its parses and
-// refusals.
+// self-contained form with the relay region inside, the key that whoever is
+// there has to show, which names it, and the role and its secret, if any.
+// contracts/vectors/link.json holds its parses and refusals.
 type Link struct {
 	Port    int
 	Tailcat tailcat.Addr
+	Home    HomeKey
 	Role    Role
 	Secret  string
 }
@@ -58,12 +58,14 @@ var errNotALink = errors.New("not a CYFR link")
 
 const scheme = "cyfr://link/"
 
+// maxLink is the most bytes a link is written in, without what it brings.
+const maxLink = 1024
+
 var (
 	versionText = regexp.MustCompile(`^[1-9][0-9]*$`)
 	portText    = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
 	tailcatText = regexp.MustCompile(`^tc[A-Za-z0-9_-]+$`)
 	tokenText   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	codeText    = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 )
 
 // String is the link's text.
@@ -75,6 +77,8 @@ func (l Link) String() string {
 	b.WriteString(strconv.Itoa(l.Port))
 	b.WriteString("/")
 	b.WriteString(string(l.Tailcat))
+	b.WriteString("/")
+	b.WriteString(l.Home.String())
 	if l.Role != Reach {
 		b.WriteString("/")
 		b.WriteString(string(l.Role))
@@ -84,14 +88,36 @@ func (l Link) String() string {
 	return b.String()
 }
 
-// Public is the public key of the server l leads to, whose link ParseLink read
-// or the service made.
+// Public is the tunnel's public key at the server l leads to, whose link
+// ParseLink read.
 func (l Link) Public() Public {
 	ci, err := tailcat.ParseAddr(l.Tailcat)
 	if err != nil {
 		return Public{}
 	}
 	return Public(ci.ServerPublic.Raw32())
+}
+
+// Moved is the tailcat address that the server at l has once its tunnel key is
+// keyText's (KeyVar's text) and its link service started again: it keeps its
+// relay.
+func (l Link) Moved(keyText string) (tailcat.Addr, error) {
+	ci, err := tailcat.ParseAddr(l.Tailcat)
+	if err != nil {
+		return "", refuse("its address does not read")
+	}
+	private, psk, err := ParseKey(keyText)
+	if err != nil {
+		return "", err
+	}
+	var node key.NodePrivate
+	if err := node.UnmarshalText([]byte("privkey:" + hex.EncodeToString(private[:]))); err != nil {
+		return "", errKeyText
+	}
+	ci.ServerPublic = tailcat.NodePublic{NodePublic: node.Public()}
+	ci.ServerDiscoPublic = tailcat.DiscoPublicForNode(node)
+	ci.PresharedKey = tailcat.PresharedKey(psk)
+	return ci.Addr(), nil
 }
 
 // ParseLink reads a link's text. A link of a higher version is refused
@@ -112,8 +138,11 @@ func ParseLink(text string) (Link, error) {
 	}
 	body, secret, hasSecret := strings.Cut(rest, "#")
 	parts := strings.Split(body, "/")
-	if len(parts) < 2 || len(parts) > 3 {
-		return l, refuse("it has not a port and an address and at most a role")
+	if len(parts) < 3 || len(parts) > 4 {
+		return l, refuse("it has not a port, an address and a key and at most a role")
+	}
+	if len(scheme)+len(version)+1+len(strings.Join(parts[:3], "/")) > maxLink {
+		return l, refuse("it is too long")
 	}
 	if !portText.MatchString(parts[0]) {
 		return l, refuse("its port is not a port")
@@ -126,8 +155,11 @@ func ParseLink(text string) (Link, error) {
 		return l, err
 	}
 	l.Tailcat = tailcat.Addr(parts[1])
-	if len(parts) == 3 {
-		if l.Role = Role(parts[2]); l.Role == Reach {
+	if l.Home, ok = ParseHomeKey(parts[2]); !ok {
+		return l, refuse("its key is not 32 bytes of unpadded base64url")
+	}
+	if len(parts) == 4 {
+		if l.Role = Role(parts[3]); l.Role == Reach {
 			return l, refuse("its role is neither setup nor invite")
 		}
 	}
@@ -141,7 +173,8 @@ func ParseLink(text string) (Link, error) {
 			return l, refuse("its setup token is not 64 lowercase hexadecimal digits")
 		}
 	case Invite:
-		if !hasSecret || !inviteCode(secret) {
+		// An invitation's code is spelled as a key is.
+		if _, ok := ParseHomeKey(secret); !hasSecret || !ok {
 			return l, refuse("its invitation code is not 32 bytes of unpadded base64url")
 		}
 	default:
@@ -172,26 +205,18 @@ func selfContained(text string) error {
 	return nil
 }
 
-// inviteCode is whether text is an invitation's code as a CYFR spells it:
-// 32 bytes in unpadded base64url, in their one spelling.
-func inviteCode(text string) bool {
-	if !codeText.MatchString(text) {
-		return false
-	}
-	b, err := base64.RawURLEncoding.Strict().DecodeString(text)
-	return err == nil && len(b) == 32
-}
-
 func refuse(why string) error { return fmt.Errorf("%w: %s", errNotALink, why) }
 
 // The control channel, cyfr-link-control/v1: one WebSocket from the link
-// service to ControlPath on the endpoint's tunnel listener, offering
-// ControlProtocol and carrying CYFR_LINK_SECRET in SecretHeader and no
-// PeerHeader. Every other request the service sends there carries exactly
+// service to ControlPath on the endpoint's tunnel listener, as ControlHost,
+// offering ControlProtocol and carrying CYFR_LINK_SECRET in SecretHeader and
+// no PeerHeader. Every other request the service sends there carries exactly
 // one PeerHeader, the tunnel peer's public key in 64 lowercase hex.
 // contracts/vectors/link.json pins the names and the messages.
 const (
-	ControlPath     = "/link/control"
+	ControlPath = "/link/control"
+	// ControlHost is no name of the server's, which the service does not know.
+	ControlHost     = "cyfr-link.localhost"
 	ControlProtocol = "cyfr-link-control/v1"
 	SecretHeader    = "X-Cyfr-Link-Secret"
 	PeerHeader      = "X-Cyfr-Link-Peer"
@@ -209,13 +234,14 @@ const (
 	Away = "away"
 )
 
-// The service's messages: its link when the channel opens, a key to
+// The service's messages: where the tunnel is when the channel opens, a key to
 // admit, and the peers it holds every PeersEvery and on change, each key
 // with its path at the same index.
 type (
 	linkMessage struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type    string `json:"type"`
+		Port    int    `json:"port"`
+		Address string `json:"address"`
 	}
 	admitMessage struct {
 		Type string `json:"type"`

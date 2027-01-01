@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/cyfr/codex/internal/link"
 )
 
 // Target is the browser address a person asks for, with proxy the trust
@@ -298,21 +296,6 @@ func ReadHead(values map[string]string) (Head, error) {
 		}
 	}
 	return h, nil
-}
-
-// linkOf is the tunnel key CYFR_LINK_PUBLIC's text is, or the refusal of a
-// start whose tunnel key is missing (access_link_missing) or is not a public
-// key (access_link_invalid).
-func linkOf(text string) (link.Public, *Refusal) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return link.Public{}, Refuse("access_link_missing", nil)
-	}
-	public, ok := link.ParsePublic(text)
-	if !ok {
-		return link.Public{}, Refuse("access_link_invalid", nil)
-	}
-	return public, nil
 }
 
 // kindHead is the head the kind's settings make, once each is the one

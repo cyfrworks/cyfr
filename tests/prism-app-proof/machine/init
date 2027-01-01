@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# The first process of the proof's small Linux. It finds in /told what
+# machine.mjs says of each home, and begins them, each in a view of its own of
+# the files, where each part of it is as `slice-proof/stack.mjs` has it. All it
+# says goes to the console, where that reads it.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mkdir -p /proc /sys /dev /run /tmp
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+exec >/dev/console 2>&1
+mkdir -p /dev/shm && mount -t tmpfs tmpfs /dev/shm
+mount -t tmpfs tmpfs /tmp && chmod 1777 /tmp
+mount -t tmpfs tmpfs /run
+for module in /modules/*; do insmod "$module"; done
+ip link set lo up
+card=$(ls /sys/class/net | grep -v '^lo$' | head -1)
+ip address add 10.0.2.15/24 dev "$card"
+ip link set "$card" up
+ip route add default via 10.0.2.2
+for told in /told/*; do unshare --mount /home.sh "${told##*/}" & done
+wait
+# The kernel stops where its first process ends.
+exec sleep infinity
