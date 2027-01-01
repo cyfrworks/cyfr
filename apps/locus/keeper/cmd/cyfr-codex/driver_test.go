@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"github.com/cyfr/locus/keeper/internal/drivertest"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"golang.org/x/sys/unix"
 )
@@ -169,32 +170,9 @@ func (s *wireSession) next() map[string]any {
 		}
 		return e
 	case <-time.After(20 * time.Second):
-		s.t.Fatalf("no event in time\n%s", s.stands())
+		s.t.Fatalf("no event in time\n%s", drivertest.Stands(s.output(), s.stderr.String(), s.home, "asked", "answered"))
 	}
 	return nil
-}
-
-// stands is where a session stood when nothing more came of it: the last
-// events its driver wrote, the end of its standard error, its stand-in's
-// among it, and what the stand-in was asked and answered, which it keeps as
-// each arrives. So a wait that ends unanswered says which side it waited on.
-func (s *wireSession) stands() string {
-	last := func(text string) string {
-		lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-		lines = lines[max(0, len(lines)-20):]
-		for n, line := range lines {
-			if len(line) > 300 {
-				lines[n] = line[:300] + "…"
-			}
-		}
-		return "  " + strings.Join(lines, "\n  ")
-	}
-	kept := func(name string) string {
-		held, _ := os.ReadFile(filepath.Join(s.home, name))
-		return last(string(held))
-	}
-	return fmt.Sprintf("the driver wrote:\n%s\nits standard error:\n%s\nits program was asked:\n%s\nand was answered:\n%s",
-		last(s.output()), last(s.stderr.String()), kept("asked"), kept("answered"))
 }
 
 func (s *wireSession) expect(t string) map[string]any {
