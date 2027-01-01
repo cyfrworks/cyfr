@@ -81,6 +81,8 @@ await proof(async (keep) => {
     return { at: log.scrollHeight - log.scrollTop - log.clientHeight < 2, seen: last.bottom <= box.bottom + 1 && last.bottom > box.top };
   };
   assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
+  // WebKit remembers no height that a line has later than its first: it lays out all of them.
+  assert.equal(await page.call(APP, () => getComputedStyle(document.querySelector(".said").firstElementChild).contentVisibility), ENGINE === "webkit" ? "visible" : "auto");
   step(`a thread of ${LINES} opens at its end, with each line put in once, and drawn no more often than the screen is`);
 
   // ── one more ────────────────────────────────────────────────

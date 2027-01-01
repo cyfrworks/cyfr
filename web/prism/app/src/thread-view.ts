@@ -315,8 +315,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let wide = 0;
   /**
    * Hears of each line, and of the thread itself, that it has another size, before that is on the screen. A line that was
-   * laid out says how high it is, and is laid out no more while it is out of sight: a long thread would take longer with
-   * each line. No height is guessed, so nobody's place moves as they come to it. In another width each is laid out anew.
+   * laid out is so no more while it is out of sight, and is as high as the browser remembers it: a long thread would take
+   * longer with each line. No height is guessed, so nobody's place moves as they come to it. In another width each is laid out anew.
    */
   const sizes = new ResizeObserver((changed) => {
     const width = changed.find(({ target }) => target === said)?.contentRect.width;
@@ -329,12 +329,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         sizes.observe(element);
       }
     } else {
-      for (const { target, contentRect: { height } } of changed) {
-        // Nothing has a height where the messages are not shown.
-        if (target === said || height === 0) continue;
-        (target as HTMLElement).style.containIntrinsicBlockSize = `${height}px`;
-        target.classList.add("laid");
-      }
+      // Nothing has a height where the messages are not shown.
+      for (const { target, contentRect: { height } } of changed) if (target !== said && height > 0) target.classList.add("laid");
     }
     if (follows) toEnd();
   });
