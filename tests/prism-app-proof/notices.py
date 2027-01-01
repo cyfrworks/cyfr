@@ -59,7 +59,7 @@ def there(bus, _name):
 
 def told(_bus, _sender, _at, _interface, _signal, given):
     entry, says = given.unpack()
-    if entry == "application://run.cyfr.app.desktop":
+    if entry == "application://works.cyfr.prism.desktop":
         writes(icon=says["count"] if says["count-visible"] else 0)
 
 

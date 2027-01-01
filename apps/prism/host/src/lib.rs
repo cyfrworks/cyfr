@@ -14,6 +14,7 @@
 #[cfg(all(feature = "testkit", not(debug_assertions)))]
 compile_error!("prism-host's `testkit` feature is for tests: a release build must not enable it");
 
+pub mod app;
 pub mod assets;
 pub mod bridge;
 pub mod by_link;
