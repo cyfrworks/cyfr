@@ -151,7 +151,6 @@ BROWSER_COOKIE=""
 SETUP_TOKEN=""
 MARK=""
 SNAPSHOT=""
-RESTORE=""
 RESTORE_ARGS=()
 TREE_VERSION=""
 OLD_VERSION=""
@@ -1798,9 +1797,7 @@ interrupt_case() {
 backup_take() {
   cli_ok "$1" backup
   grep -qxF "The stack runs again." "$WORK/$1.log" || fail "cyfr backup did not restart stack: $(redact_log "$WORK/$1.log" | tail -n 20)"
-  SNAPSHOT="$(sed -n "s/^The snapshot of release .* is in \(.*\); 'cyfr restore .*' puts it back\.\$/\1/p" "$WORK/$1.log")"
-  RESTORE="$(sed -n "s/^The snapshot of release .* is in .*; '\(.*\)' puts it back\.\$/\1/p" "$WORK/$1.log")"
-  [ -f "$SNAPSHOT/snapshot.json" ] || fail "cyfr backup named no snapshot: $(redact_log "$WORK/$1.log" | tail -n 20)"
+  printed_restore "$1"
   await_open
 }
 
@@ -2024,7 +2021,6 @@ restore_person_case() {
   step "restore-person: cyfr backup, then write post-backup note"
   backup_take backup-person
   snapshot="$SNAPSHOT"
-  [ "$RESTORE" = "cyfr restore $snapshot" ] || fail "unexpected restore wording: '$RESTORE'"
   expect_head none localhost
 
   helper note-add "$(python3 -I -c 'import json, sys; print(json.dumps({
