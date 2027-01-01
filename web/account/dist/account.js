@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 6ce1f6f85a88c637
+// Built from web/account/src by web/account/build.mjs: 8c3f118be255b704
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "6ce1f6f85a88c637";
+  var BUILD = "8c3f118be255b704";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -2859,11 +2859,21 @@
       return;
     }
     only(doc, "enter");
-    const isAppOver = app && untilOver(doc, env2, app.expiresAt, () => {
+    let isAdded = false;
+    const addedLate = () => {
+      say(doc, "over-note", "");
+      only(doc, "added-late");
+      $(doc, "start-again").className = "button primary";
+    };
+    const isLate = (app || request) && untilOver(doc, env2, app ? app.expiresAt : request.expires_at, () => {
       const isLeft = doc.activeElement === $(doc, "have-link");
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true;
-      say(doc, "over-note", "The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.");
-      showWayToApp(doc, app);
+      if (app) showWayToApp(doc, app);
+      else showWayBack(doc, request);
+      if (change) $(doc, "late-says").textContent = "The request ran out of time meanwhile. Go back and ask for it again:";
+      if (isAdded) return addedLate();
+      const what = app ? "The sign-in in the CYFR app" : change ? "The request" : "The sign-in";
+      say(doc, "over-note", `${what} ran out of time. You can still add a passkey here, and then ${change ? "go back and ask for it again" : "start it again there"}.`);
       $(doc, "start-again").className = "button";
       if (isLeft) focusOn($(doc, "over-note"));
     });
@@ -2951,22 +2961,23 @@
       if (app && passkeys2.length === 1 && memory.account() === null) memory.expects({ identifier: recovery2.identifier, key: passkeys2[0] });
     });
     const go = $(doc, "continue");
-    const goOn = () => attempt(
-      doc,
-      go,
-      "return-error",
-      () => goBack(request, env2, () => sign(request, env2, { identifier: recovery2.identifier, key: recovery2.landed.key }))
-    );
+    const goOn = () => attempt(doc, go, "return-error", async () => {
+      try {
+        await goBack(request, env2, () => sign(request, env2, { identifier: recovery2.identifier, key: recovery2.landed.key }));
+      } catch (error) {
+        if (!isLate()) throw error;
+      }
+    });
     go.addEventListener("click", goOn);
     const make = $(doc, "make-passkey");
     make.addEventListener("click", async () => {
       await attempt(doc, make, "make-error", () => recovery2.pending ? recovery2.submit() : recovery2.addPasskey());
       if (recovery2.landed?.kind !== "add_key") return;
       remembered(env2.storage).keep({ identifier: recovery2.identifier, key: recovery2.landed.key });
-      if (app && !isAppOver()) return goToDevice(env2, device);
-      say(doc, "over-note", "");
-      only(doc, app ? "added-late" : "added");
-      if (app) return void ($(doc, "start-again").className = "button primary");
+      if (isLate()) return addedLate();
+      if (app) return goToDevice(env2, device);
+      isAdded = true;
+      only(doc, "added");
       if (request.purpose === "sign_in") await goOn();
     });
     const addPasskey = $(doc, "add-passkey");

@@ -4071,13 +4071,47 @@ describe("/account/recover on the way to a CYFR", () => {
       await press("make-passkey")
       assert.equal(net.logs.get(identifier).length, 3, "the passkey is added all the same")
       assert.deepEqual(went, [], during)
-      assert.deepEqual(shown(), ["added"])
-      assert.match(text("return-error"), /has expired/)
+      assert.deepEqual([shown(), text("late-says")], [["added-late"], "The sign-in ran out of time meanwhile. Start it again with your new passkey:"], "no button for a request that takes no answer")
       assert.equal(doc.getElementById("start-again").hidden, false)
       assert.equal(doc.getElementById("start-again").href, request.return)
-      assert.equal(doc.getElementById("continue").hidden, true, "no button for a request that takes no answer")
       assert.deepEqual(ceremonies(browser), asked)
     }
+  })
+
+  test("a request that runs out while somebody only looks is said to have, before the passkey is added and after it, and one is added all the same", async (t) => {
+    t.mock.timers.enable({apis: ["setTimeout"]})
+    const says = {
+      sign_in: ["The sign-in ran out of time. You can still add a passkey here, and then start it again there.", "The sign-in ran out of time meanwhile. Start it again with your new passkey:", "Start again at https://alice.example"],
+      confirm: ["The request ran out of time. You can still add a passkey here, and then go back and ask for it again.", "The request ran out of time meanwhile. Go back and ask for it again:", "Go back to https://alice.example"]
+    }
+    for (const [name, [before, after, leads]] of Object.entries(says)) {
+      const {env, went, request, shown, text, press, doc, net, identifier} = await recovering(name)
+      const at = (id) => doc.getElementById(id)
+      const ends = () => {
+        env.clock.now = request.expires_at
+        t.mock.timers.tick(60_000)
+      }
+      const back = () => [at("start-again").hidden, text("start-again"), at("start-again").href, at("start-again").className]
+      assert.deepEqual([shown(), at("over-note").hidden], [["make"], true])
+      ends()
+      assert.deepEqual([shown(), text("over-note"), at("make-for").hidden, at("have-way").hidden, back()], [["make"], before, true, true, [false, leads, request.return, "button"]], name)
+      await press("make-passkey")
+      assert.deepEqual([shown(), at("over-note").hidden, text("late-says"), back(), went], [["added-late"], true, after, [false, leads, request.return, "button primary"], []], name)
+      assert.equal(net.logs.get(identifier).length, 3, "the passkey is added")
+    }
+    // A change waits for its person once the passkey is added; a prompt that is open then gives nothing.
+    const {env, browser, went, request, shown, text, press} = await recovering("confirm")
+    await press("make-passkey")
+    assert.deepEqual(shown(), ["added"])
+    let refuses
+    browser.assert = () => new Promise((_gives, no) => (refuses = no))
+    const pressed = press("continue")
+    await until(() => refuses)
+    env.clock.now = request.expires_at
+    t.mock.timers.tick(60_000)
+    refuses(Object.assign(new Error("closed"), {name: "NotAllowedError"}))
+    await pressed
+    assert.deepEqual([shown(), text("return-error"), went], [["added-late"], "", []])
   })
 
   test("a device added in another tab, before the passkey is asked for or while its prompt waits, is under it: one passkey, and back", async () => {
