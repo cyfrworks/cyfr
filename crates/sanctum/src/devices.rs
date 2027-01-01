@@ -1204,6 +1204,7 @@ impl Devices {
             let its = known.as_ref().filter(|row| row.person == id);
             let returns = its.is_some_and(|row| row.suspended);
             let is_new = known.is_none();
+            let waited = its.is_some_and(|row| row.state == DeviceState::Waiting);
             let mut device = known.unwrap_or(DeviceRow {
                 kid: asking.kid,
                 person: id,
@@ -1254,7 +1255,7 @@ impl Devices {
                         rows.signal(DEVICES);
                     }
                     if let Some(by) = asking.by {
-                        link::waits_at(&held, tx, by, (&person, &mut device))?;
+                        link::waits_at(&held, tx, by, (&person, &mut device), waited)?;
                     }
                     let message = match asking.invitation {
                         _ if returns => format!("{RESTORED} {LETS_BACK_IN}"),

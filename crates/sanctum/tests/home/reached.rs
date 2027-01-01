@@ -643,10 +643,17 @@ async fn a_computer_that_waits_already_leaves_the_door_to_the_next_one() {
         waits(home.greets_through(peer(1), &bob_and_device(), None).await);
         assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
     }
+    // Nor is one that waits at an address, and comes by the link as well.
     let another = home.adds_device(bob(), "bob-recovery");
+    drop(home.waits(&another).await);
     waits(home.greets_through(peer(2), &another, None).await);
-    assert_eq!(home.reach(&peer(3)).await, Reach::Refused);
-    assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
+    assert_eq!(home.reach(&peer(3)).await, Reach::Joining);
+    let another = home.adds_device(another, "bob-recovery");
+    waits(home.greets_through(peer(3), &another, None).await);
+    assert_eq!(home.reach(&peer(4)).await, Reach::Refused);
+    for byte in 1..=3 {
+        assert_eq!(home.reach(&peer(byte)).await, Reach::Kept);
+    }
 }
 
 /// Whoever opened the door for somebody closes what they opened and nothing else,

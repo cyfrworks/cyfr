@@ -485,12 +485,14 @@ pub(crate) fn hears(
 /// else comes in by it. One that is listed is one computer's, and is that of the key
 /// it comes by now: of a new key it is what it was of the one before, so what its
 /// person says of either is said of that computer. Only where the one before is let
-/// in still it stays that one's, until this one is.
+/// in still it stays that one's, until this one is. Whether it `waited` here before
+/// this hello, at any address, is the caller's to say.
 pub(crate) fn waits_at(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     by: CameBy,
     (person, device): (&PersonRow, &mut DeviceRow),
+    waited: bool,
 ) -> Kept<()> {
     if !core.link.is_last(tx, by, device.kid) {
         return Ok(());
@@ -519,9 +521,9 @@ pub(crate) fn waits_at(
     }
     // The computer that was expected has come. One that has its place here, its
     // own or the one it had under another key, needs nobody to expect it. Nor is
-    // one that its person removed any that was.
+    // one that its person removed, or that waited already, any that was.
     let has_its_place = known.is_some_and(|row| row.person == person.id);
-    if !has_its_place && !device.is_out() {
+    if !has_its_place && !waited && !device.is_out() {
         core.link.expects_no_more(tx, &person.account, None);
     }
     Ok(())
