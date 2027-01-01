@@ -13,7 +13,6 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
@@ -231,12 +230,14 @@ async fn nothing_a_run_was_given_is_given_back_as_it_was() {
         &call("test:probe/api@0.1.0#in-turn", json!({ "ops": ops })),
     );
     let (goes_on, waits) = std::sync::mpsc::channel();
-    let is_sent = Arc::new(AtomicBool::default());
-    let (calls, sent) = (Arc::new(Mutex::new(Vec::new())), is_sent.clone());
+    let (begins, mut begun) = tokio::sync::mpsc::unbounded_channel();
+    let (sends, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    let calls = Arc::new(Mutex::new(Vec::new()));
     let (runner, _relay, _control) = here_fetching(
         &job,
         Box::new(move |call, _| match call.op.as_str() {
             "tool_call" if call.args["name"] == "begins" => {
+                let _ = begins.send(());
                 waits.recv().expect("it is looked at");
                 Reply::Ok(json!(""))
             }
@@ -245,24 +246,17 @@ async fn nothing_a_run_was_given_is_given_back_as_it_was() {
             _ => Reply::Error("guest_error", json!({ "type": "t", "message": "No." })),
         }),
         Box::new(move |_, _| {
-            sent.store(true, Ordering::Release);
+            let _ = sends.send(());
             Vec::new()
         }),
         calls.clone(),
     )
     .await;
-    // How often a run has begun.
-    let begun = || {
-        let calls = calls.lock().expect("the calls");
-        let begins = calls.iter().filter(|call| call.args["name"] == "begins");
-        begins.count()
-    };
     let engine = runner.engine.clone();
     let component = engine.kept(Digest::of(&job.reagent)).expect("its compile");
     // First as far as it goes, and then no further than each step of that.
-    let (mut steps, mut runs_made) = (usize::MAX, 0);
+    let mut steps = usize::MAX;
     while steps > 0 {
-        is_sent.store(false, Ordering::Release);
         let runner = cyfr_runner::attempt::Runner {
             engine: engine.clone(),
             relay: runner.relay.clone(),
@@ -273,16 +267,12 @@ async fn nothing_a_run_was_given_is_given_back_as_it_was() {
         };
         let run = Arc::new(run_on(runner, &job));
         let mut runs = Box::pin(engine.run(&component, run.clone(), job.input.clone().into()));
-        runs_made += 1;
-        let begins = async {
-            while begun() < runs_made {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-        };
         tokio::select! {
             ended = &mut runs => panic!("{ended:?}"),
-            () = begins => {}
+            _ = begun.recv() => {}
         }
+        // What the run before had sent came before this one began.
+        while sent.try_recv().is_ok() {}
         left();
         goes_on.send(()).expect("it waits");
         let mut taken = 0;
@@ -296,14 +286,9 @@ async fn nothing_a_run_was_given_is_given_back_as_it_was() {
                 Poll::Pending
             }
         });
-        let sends = async {
-            while !is_sent.load(Ordering::Acquire) {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-        };
         tokio::select! {
             () = takes => {}
-            () = sends => {}
+            _ = sent.recv() => {}
         }
         assert_eq!(left(), 0, "as it made its calls, {taken} steps on");
         drop(runs);
