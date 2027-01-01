@@ -183,6 +183,8 @@ enum Seat {
         of: PersonId,
         device: Digest,
         is_out: bool,
+        /// The number of its connection (`Link::begins`).
+        nth: u64,
     },
 }
 
@@ -452,11 +454,6 @@ impl Roster {
         let all = all.filter(|((of, _), _)| of == account);
         all.map(|(_, expected)| *expected)
             .max_by_key(|expected| expected.until)
-    }
-
-    /// Numbers a connection that a device comes by, after every one before it.
-    pub(crate) fn number(&self) -> u64 {
-        self.state().number()
     }
 
     /// Takes the hello that the device `kid` said over the connection `nth`, which came
@@ -777,6 +774,14 @@ impl Link {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.core.link.state()
+    }
+
+    /// The number of a connection that begins, after every one that began before it: what
+    /// a device says goes by that order (`Devices::over`). Whoever carries connections
+    /// draws it as the first thing that is done for one, whichever way it came, before
+    /// anything is waited for. One of which nothing comes holds off nobody.
+    pub fn begins(&self) -> u64 {
+        self.state().number()
     }
 
     /// How far `peer` reaches now.
@@ -1227,12 +1232,6 @@ pub struct Tracked {
 }
 
 impl Tracked {
-    /// What a device comes by that says hello over this socket: the installation, and
-    /// the number of the connection.
-    pub(crate) const fn came_by(&self) -> (PeerKey, u64) {
-        (self.peer, self.id)
-    }
-
     /// Ready once the peer may hold this socket no more: it is refused, or
     /// it is joining and this was not opened as a joining peer's.
     pub async fn ended(&mut self) {
@@ -1273,8 +1272,12 @@ impl Tracked {
         let mut state = self.link.state();
         let held = state.sockets.get(&self.peer).into_iter().flatten();
         let held = held.filter(|held| held.id == self.id);
-        let (of, device, is_out) = (waits.person, waits.kid, waits.is_out);
-        let seat = Seat::Waits { of, device, is_out };
+        let seat = Seat::Waits {
+            of: waits.person,
+            device: waits.kid,
+            is_out: waits.is_out,
+            nth: waits.nth,
+        };
         // One whose peer stands waits on a socket of its own.
         if held
             .map(|held| held.seat)
@@ -1284,20 +1287,22 @@ impl Tracked {
         }
         let others = state.seated_as(|seat| match seat {
             Seat::Waits {
-                of: whose,
-                device: other,
+                of,
+                device,
                 is_out: false,
-            } => whose == of && other != device,
+                ..
+            } => of == waits.person && device != waits.kid,
             _ => false,
         });
-        if !is_out && others >= MAX_WAITING_EACH {
+        if !waits.is_out && others >= MAX_WAITING_EACH {
             return Err(WAITING_FULL);
         }
         self.seats(&mut state, seat);
-        let is_its =
-            |held: &Held| matches!(held.seat, Seat::Waits { device: its, .. } if its == device);
-        let newest = state.newest(&device).by_link;
-        state.ends(|_, held| is_its(held) && held.id != newest);
+        let newest = state.newest(&waits.kid).by_link;
+        state.ends(|_, held| {
+            matches!(held.seat, Seat::Waits { device, nth, .. }
+                if device == waits.kid && nth != newest)
+        });
         Ok(())
     }
 

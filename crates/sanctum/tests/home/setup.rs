@@ -150,25 +150,17 @@ impl Home {
         admission: Option<Admission>,
     ) -> Result<Greeted, Refusal> {
         let hello = account.device_hello(name, admission);
-        greets(&self.by(by), by, account, hello).await
+        let devices = self.sanctum.devices().through(by);
+        greets(&devices, by, account, hello).await
     }
 
-    /// How `account`'s device waits for its person, that said hello over the socket
-    /// `tracked` of the installation `by`.
-    async fn waits_over(&self, tracked: &Tracked, by: PeerKey, account: &Account) -> Waits {
-        let devices = self.sanctum.devices().through(tracked);
-        let hello = account.device_hello("Laptop", None);
-        let Ok(Greeted::Waits(waits)) = greets(&devices, by, account, hello).await else {
+    /// How `account`'s device waits for its person, that says hello through the
+    /// installation `by`.
+    async fn waits_by(&self, by: PeerKey, account: &Account) -> Waits {
+        let Ok(Greeted::Waits(waits)) = self.greets_through(by, account, None).await else {
             panic!("it waits for its person")
         };
         waits
-    }
-
-    /// What answers a device that came through the link by the installation `by`,
-    /// over a socket that nothing else is asked of.
-    pub(super) fn by(&self, by: PeerKey) -> sanctum::Devices {
-        let tracked = self.sanctum.link().track(by, Reach::Provisional);
-        self.sanctum.devices().through(&tracked.unwrap())
     }
 
     /// Alice's device says hello with `admission` through the installation a
@@ -203,7 +195,7 @@ impl Home {
 
     /// How the device that waits at her installation stands by now.
     async fn settled(&self, waits: &mut Waits) -> Result<Settled, Refusal> {
-        let devices = self.by(peer(1));
+        let devices = self.sanctum.devices().through(peer(1));
         devices.settled(waits).await
     }
 
@@ -379,7 +371,7 @@ async fn a_device_sets_a_home_up_by_the_token_its_hello_brings() {
     let token = home.sanctum.mint_setup_token().await.unwrap();
     let brought = |said: &str| Some(Admission::Setup(Secret::new(said.to_owned())));
     let hello = |admission| {
-        let devices = home.by(peer(1));
+        let devices = home.sanctum.devices().through(peer(1));
         let hello = alice().device_hello("Laptop", admission);
         async move {
             let asking = devices.hello(&linked(), Ingress::Tunnel, hello)?;
@@ -562,7 +554,7 @@ async fn a_peer_stands_for_as_long_as_its_person_and_its_device_are_let_in() {
     let home = home_of_both();
     let link = home.sanctum.link();
     let token = home.sanctum.mint_setup_token().await.unwrap();
-    let devices = home.by(peer(1));
+    let devices = home.sanctum.devices().through(peer(1));
     let hello = alice().device_hello("Laptop", Some(Admission::Setup(token)));
     let asking = devices.hello(&linked(), Ingress::Tunnel, hello).unwrap();
     let answer = alice().device_answers(asking.request(), Some(peer(1)));
@@ -574,7 +566,7 @@ async fn a_peer_stands_for_as_long_as_its_person_and_its_device_are_let_in() {
 
     // Bob comes by an invitation, and his device through another peer.
     let (_, code) = invites(&home, &admin).await;
-    let devices = home.by(peer(2));
+    let devices = home.sanctum.devices().through(peer(2));
     let invited = Some(Admission::Invitation(Secret::new(code)));
     let hello = bob_and_device().device_hello("Phone", invited);
     let asking = devices.hello(&linked(), Ingress::Tunnel, hello).unwrap();
@@ -1335,7 +1327,7 @@ async fn a_device_that_waits_takes_no_strangers_place_and_stays_until_it_is_answ
             assert_eq!(link.admit(peer(byte)).await, Some(true));
         }
         assert!(link.track(peer(9), Reach::Joining).is_err());
-        let mut waits = home.waits_over(&held[0], peer(1), &alice()).await;
+        let mut waits = home.waits_by(peer(1), &alice()).await;
         held[0].waits(&waits).unwrap();
         held.push(link.track(peer(9), Reach::Joining).unwrap());
 
@@ -1411,7 +1403,7 @@ async fn devices_that_are_out_keep_no_other_one_outside() {
     invites(&home, &me).await;
     let waits_at = async |byte: u8, device: &Account| {
         let tracked = link.track(peer(byte), Reach::Joining).unwrap();
-        let waits = home.waits_over(&tracked, peer(byte), device).await;
+        let waits = home.waits_by(peer(byte), device).await;
         let seated = tracked.waits(&waits);
         (tracked, waits, seated)
     };
@@ -1464,7 +1456,7 @@ async fn a_device_waits_by_the_connection_it_opened_last() {
         let me = home.alice().await;
         invites(&home, &me).await;
         let waits = async |tracked: Tracked, byte: u8, device: &Account| {
-            let waits = home.waits_over(&tracked, peer(byte), device).await;
+            let waits = home.waits_by(peer(byte), device).await;
             tracked.waits(&waits).unwrap();
             tracked
         };
@@ -1509,35 +1501,31 @@ async fn an_older_hello_that_is_answered_late_changes_nothing() {
         };
         invites(&home, &me).await;
         let link = home.sanctum.link();
-        let [older, last] = [1, 2].map(|byte| link.track(peer(byte), Reach::Joining).unwrap());
-        let says = async |tracked: &Tracked, byte: u8, name: &str| {
-            let devices = home.sanctum.devices().through(tracked);
-            greets(
-                &devices,
-                peer(byte),
-                &device,
-                device.device_hello(name, None),
-            )
-            .await
+        // One that began after both, and of which nothing comes, holds off neither.
+        let [older, last, _] = [(); 3].map(|()| link.begins());
+        let says = async |nth: u64, by: PeerKey, name: &str| {
+            let devices = home.sanctum.devices().through(by).over(nth);
+            greets(&devices, by, &device, device.device_hello(name, None)).await
         };
-        let reach = match says(&last, 2, "Laptop now").await.unwrap() {
+        let held = link.track(peer(2), Reach::Joining).unwrap();
+        let reach = match says(last, peer(2), "Laptop now").await.unwrap() {
             Greeted::Waits(waits) => {
-                last.waits(&waits).unwrap();
+                held.waits(&waits).unwrap();
                 Reach::Kept
             }
             Greeted::LetIn(_) => {
-                last.let_in();
+                held.let_in();
                 Reach::Standing(person_of(&me))
             }
         };
-        let last = (!is_gone).then_some(last);
-        let late = says(&older, 1, "Laptop before").await;
+        let held = (!is_gone).then_some(held);
+        let late = says(older, peer(1), "Laptop before").await;
         assert_eq!(why(late), (Class::Unavailable, "came_again".to_owned()));
         assert_eq!(home.reach(&peer(2)).await, reach, "{is_let_in}, {is_gone}");
         assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
         assert!(home.keeps("Laptop now") && !home.keeps("Laptop before"));
-        if let Some(mut last) = last {
-            assert!(goes_on(&mut last).await);
+        if let Some(mut held) = held {
+            assert!(goes_on(&mut held).await);
         }
     }
 }
@@ -1611,6 +1599,52 @@ async fn an_older_channel_names_no_other_installation_than_a_later_one_did() {
     assert_eq!(home.reach(&peer(3)).await, Reach::Refused);
 }
 
+/// A connection is as old as its beginning. At an address the home reads its rows
+/// before it asks for a proof, however long that takes, and one that begins by the link
+/// meanwhile is the later one.
+#[tokio::test]
+async fn a_connection_is_no_later_for_what_the_home_reads_for_it() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let me = home.alice().await;
+    let devices = home.sanctum.devices();
+    let let_in = home.lets_device_in(&alice()).await;
+    devices.closed(&let_in.caller).await.unwrap();
+    let certificate = let_in.certificate.expect("it was issued one");
+    let client = certificate.terms().client_id.clone();
+    invites(&home, &me).await;
+
+    // Whoever reads here waits for these.
+    let mut reads = Vec::new();
+    for _ in 0..3 {
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let mut read = Box::pin(home.sanctum.store().read(move |_| {
+            let _ = wait.recv_timeout(WITHIN);
+            Ok::<_, Refusal>(())
+        }));
+        assert!(at_once(read.as_mut()).is_none());
+        reads.push((done, read));
+    }
+    let connects = devices.connect(ORIGIN, Ingress::Proxy, (&client, READS), *certificate);
+    let mut connects = std::pin::pin!(connects);
+    assert!(at_once(connects.as_mut()).is_none(), "its rows are read");
+    let by_link = home.sanctum.devices().through(peer(2));
+    let hello = alice().device_hello("Laptop", None);
+    let asking = by_link.hello(&linked(), Ingress::Tunnel, hello).unwrap();
+    for (done, read) in reads {
+        drop(done);
+        read.await.unwrap();
+    }
+
+    let proving = connects.await.unwrap();
+    let proof = alice().device_proves(proving.challenge());
+    let older = devices.proven(proving, &proof).await.unwrap();
+    assert_eq!(devices.tunnel(&older.caller, peer(1)).await, Ok(true));
+    let answer = alice().device_answers(asking.request(), Some(peer(2)));
+    let later = by_link.answer(asking, &answer).await;
+    assert!(matches!(later, Ok(Greeted::LetIn(_))));
+    assert_eq!(home.reach(&peer(2)).await, Reach::Standing(person_of(&me)));
+}
+
 /// Nor does one that waited by the link as its person let it in at an address, and said
 /// there that it comes by another since. By the same one it is let in at both.
 #[tokio::test]
@@ -1682,7 +1716,7 @@ async fn four_devices_of_one_person_wait_at_once_and_four_of_anothers() {
     for byte in 1..=5 {
         let another = home.adds_device(alice(), "alice-recovery");
         let tracked = link.track(peer(byte), Reach::Joining).unwrap();
-        let waits = home.waits_over(&tracked, peer(byte), &another).await;
+        let waits = home.waits_by(peer(byte), &another).await;
         let seated = tracked.waits(&waits);
         if byte < 5 {
             seated.unwrap();
@@ -1694,12 +1728,12 @@ async fn four_devices_of_one_person_wait_at_once_and_four_of_anothers() {
         held.push(tracked);
     }
     let his = link.track(peer(6), Reach::Joining).unwrap();
-    let waits = home.waits_over(&his, peer(6), &bob_and_device()).await;
+    let waits = home.waits_by(peer(6), &bob_and_device()).await;
     his.waits(&waits).unwrap();
     // One that leaves gives its place back, and whoever found none comes again.
     drop(held.remove(0));
     let last = last.expect("the fifth found none");
-    let waits = home.waits_over(&held[3], peer(5), &last).await;
+    let waits = home.waits_by(peer(5), &last).await;
     held[3].waits(&waits).unwrap();
 }
 
@@ -1793,7 +1827,7 @@ async fn a_device_a_restore_put_out_waits_where_it_came_by_until_its_person_lets
     // Her device says hello with nothing but its key, and waits for her. What
     // it was let in by before is good for nothing, and so is a token of the
     // home's own.
-    let (devices, at) = (home.by(peer(1)), linked());
+    let (devices, at) = (home.sanctum.devices().through(peer(1)), linked());
     let client = old.terms().client_id.clone();
     let connects = devices.connect(&at, Ingress::Tunnel, (&client, READS), *old);
     assert_eq!(why(connects.await), not_let_in());
@@ -1810,7 +1844,7 @@ async fn a_device_a_restore_put_out_waits_where_it_came_by_until_its_person_lets
     assert_eq!(home.reach(&peer(1)).await, Reach::Standing(her));
     // It connects under the certificate it was issued now.
     let certificate = back.certificate.clone().expect("it is issued another");
-    let devices = home.by(peer(1));
+    let devices = home.sanctum.devices().through(peer(1));
     let client = certificate.terms().client_id.clone();
     let asked = devices.connect(&at, Ingress::Tunnel, (&client, READS), *certificate);
     let proving = asked.await.unwrap();
@@ -2677,7 +2711,7 @@ async fn a_device_that_waits_gives_its_place_back_and_outlasts_every_report() {
     }
     assert_eq!(link.admit(peer(17)).await, Some(false));
     let mut held = link.track(peer(1), Reach::Joining).unwrap();
-    let waits = home.waits_over(&held, peer(1), &alice()).await;
+    let waits = home.waits_by(peer(1), &alice()).await;
     held.waits(&waits).unwrap();
     assert_eq!(link.admit(peer(17)).await, Some(true), "its place is free");
     assert_eq!(link.admit(peer(1)).await, Some(true), "and it needs none");

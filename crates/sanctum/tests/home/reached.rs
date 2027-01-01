@@ -169,7 +169,7 @@ async fn what_a_device_signs_as_it_says_hello_is_good_as_it_came_alone() {
     let me = home.alice().await;
     invites(&home, &me).await;
     for (signed_by, came_by) in [(peer(1), peer(2)), (peer(2), peer(2))] {
-        let devices = home.by(came_by);
+        let devices = home.sanctum.devices().through(came_by);
         let hello = alice().device_hello("Laptop", None);
         let asking = devices.hello(&linked(), Ingress::Tunnel, hello).unwrap();
         let answer = alice().device_answers(asking.request(), Some(signed_by));
@@ -185,7 +185,7 @@ async fn what_a_device_signs_as_it_says_hello_is_good_as_it_came_alone() {
     let devices = home.sanctum.devices();
     let bare = devices.hello(&linked(), Ingress::Tunnel, hello());
     assert!(bare.is_err());
-    let devices = home.by(peer(1));
+    let devices = devices.through(peer(1));
     assert!(devices.hello(ORIGIN, Ingress::Proxy, hello()).is_err());
 }
 

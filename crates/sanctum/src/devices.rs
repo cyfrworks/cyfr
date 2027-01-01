@@ -45,7 +45,7 @@ use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
 use crate::handlers::{At, elsewhere};
 use crate::letting::{asks_no_more, still_theirs, tells_no_more};
-use crate::link::{self, Tracked};
+use crate::link::{self, Link};
 use crate::live::whose;
 use crate::ops::PairingRemove;
 use crate::ops::system::{AnsweredOn, AnsweredOnKind};
@@ -1134,15 +1134,20 @@ fn let_in(rows: &Rows<'_, '_>, kid: Digest) -> Result<(PersonRow, DeviceRow), Re
 pub struct Devices {
     pub(crate) core: Arc<Core>,
     client: Client,
-    /// What whoever has the channel came through the link by: the installation, and
-    /// the number of the connection.
-    by: Option<(PeerKey, u64)>,
+    /// The installation whoever has the channel came through the link by.
+    peer: Option<PeerKey>,
+    /// The number of their connection.
+    nth: Option<u64>,
 }
 
 impl Devices {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        let (client, by) = (Client::default(), None);
-        Self { core, client, by }
+        Self {
+            core,
+            client: Client::default(),
+            peer: None,
+            nth: None,
+        }
     }
 
     /// The same for whoever reaches the home from `client`: their tries
@@ -1151,23 +1156,26 @@ impl Devices {
         Self { client, ..self }
     }
 
-    /// The same for a device whose channel came through the link over the socket
-    /// `tracked`: once the device is let in, the installation that holds it is
+    /// The same for a device whose channel came through the link by the
+    /// installation `peer`: once the device is let in, the installation is
     /// listed as its person's, for as long as the device is.
-    pub fn through(self, tracked: &Tracked) -> Self {
-        let by = Some(tracked.came_by());
-        Self { by, ..self }
+    pub fn through(self, peer: PeerKey) -> Self {
+        let peer = Some(peer);
+        Self { peer, ..self }
     }
 
-    fn peer(&self) -> Option<PeerKey> {
-        self.by.map(|(peer, _)| peer)
+    /// The same for a device whose channel is the `nth` connection that began
+    /// (`Link::begins`): of two that it has, what it says over the later one counts.
+    pub fn over(self, nth: u64) -> Self {
+        let nth = Some(nth);
+        Self { nth, ..self }
     }
 
-    /// The number of the connection that a device begins with what it says now. Through
-    /// the link it began as its socket was opened, and elsewhere it does now.
+    /// The number of the connection. One that nobody drew before begins with what is
+    /// said now.
     fn nth(&self) -> u64 {
-        let number = || self.core.link.number();
-        self.by.map_or_else(number, |(_, nth)| nth)
+        self.nth
+            .unwrap_or_else(|| Link::new(self.core.clone()).begins())
     }
 
     /// Takes the hello of a device the home has no certificate of, and asks
@@ -1177,11 +1185,12 @@ impl Devices {
     /// that calls itself what its person could not be shown is refused,
     /// whether or not it is known.
     pub fn hello(&self, origin: &str, ingress: Ingress, hello: Hello) -> Result<Asking, Refusal> {
+        let nth = self.nth();
         if !is_name(&hello.display_name) {
             return Err(NOT_A_NAME);
         }
         let request = sign_in_at(&self.core, origin)?;
-        let came = Came::to(&request.audience, self.peer(), hello.reads).ok_or(NOT_LET_IN)?;
+        let came = Came::to(&request.audience, self.peer, hello.reads).ok_or(NOT_LET_IN)?;
         let (invitation, setup) = match &hello.admission {
             Some(Admission::Invitation(code)) => (Some(known_by(code)), None),
             Some(Admission::Setup(token)) => {
@@ -1197,7 +1206,7 @@ impl Devices {
             invitation,
             setup,
             came,
-            nth: self.nth(),
+            nth,
             home: request.audience.clone(),
             request,
             ingress,
@@ -1475,8 +1484,10 @@ impl Devices {
         certificate: Option<Box<Certificate>>,
         tried: Tried,
     ) -> Result<Proving, Refusal> {
+        // Before anything is waited for.
+        let nth = self.nth();
         let kid = kid_of(client).ok_or(NOT_LET_IN)?;
-        let came = Came::to(&home, self.peer(), reads).ok_or(NOT_LET_IN)?;
+        let came = Came::to(&home, self.peer, reads).ok_or(NOT_LET_IN)?;
         let is_its = |it: &Certificate| it.terms().kid == kid && it.terms().client_id == *client;
         if !certificate.as_deref().is_none_or(is_its) {
             return Err(NOT_LET_IN);
@@ -1507,7 +1518,7 @@ impl Devices {
             certificate,
             home,
             ingress,
-            nth: self.nth(),
+            nth,
         })
     }
 

@@ -32,6 +32,7 @@ use prima::device::unlock::REFRESH_INTERVAL_MS;
 use prima::device::wire::{self, Close, FromDevice, FromHome, Intent, Standing};
 use prima::identity::grammar::Home as Address;
 use prima::json::{self, Value};
+use prima::link::PeerKey;
 use prima::{CardId, Class, GateRejection, Ingress, Reason, Refusal};
 use sanctum::{
     Asking, Client, DEVICES, Ends, Greeted, LetIn, PersonCaller, Proving, RawCall, Settled,
@@ -88,6 +89,10 @@ pub(crate) struct At {
     pub(crate) ingress: Ingress,
     /// Where the device is, for its tries to be counted by.
     pub(crate) client: Client,
+    /// The number of the connection, drawn as it began (`sanctum::Link::begins`).
+    pub(crate) nth: u64,
+    /// The installation it came through the link by.
+    pub(crate) peer: Option<PeerKey>,
     /// The socket it came through the link over, which ends once the installation
     /// that holds it may hold it no more.
     pub(crate) tracked: Option<Tracked>,
@@ -218,9 +223,10 @@ fn error_of(rejection: &GateRejection) -> json::Members {
 
 impl<W: AsyncWrite + Unpin> Channel<W> {
     fn devices(&self) -> sanctum::Devices {
-        let devices = self.home.sanctum.devices().at(self.at.client);
-        match &self.at.tracked {
-            Some(tracked) => devices.through(tracked),
+        let devices = self.home.sanctum.devices();
+        let devices = devices.at(self.at.client).over(self.at.nth);
+        match self.at.peer {
+            Some(peer) => devices.through(peer),
             None => devices,
         }
     }
