@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 // CYFR's folder is the absolute path CYFR_FOLDER names, else cyfr under
@@ -251,16 +249,7 @@ func inFolder(dir string, words []string) []string {
 // its own would, under t's context, and answers its error.
 func runCommandLine(t *testing.T, args ...string) error {
 	t.Helper()
-	var forget func(c *cobra.Command)
-	forget = func(c *cobra.Command) {
-		c.SetContext(nil)
-		c.Flags().Visit(func(f *pflag.Flag) { _ = f.Value.Set(f.DefValue); f.Changed = false })
-		for _, sub := range c.Commands() {
-			forget(sub)
-		}
-	}
-	forget(rootCmd)
-	t.Cleanup(func() { forget(rootCmd); rootCmd.SetArgs(nil) })
+	freshCommandLine(t)
 	rootCmd.SetArgs(args)
 	return Execute(t.Context())
 }

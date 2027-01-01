@@ -230,12 +230,13 @@ func TestSetupLinkIsSaidForTheAppToo(t *testing.T) {
 
 // A CYFR that is stopped already is left so, its link made for once it runs. The
 // CYFR app takes none then, since the private link is up with CYFR alone: where
-// that is on, what makes one for it is said.
+// that is on, what makes one for it is said, and what the link goes through: whoever
+// sets CYFR up in the browser is told of it here alone.
 func TestSetupLinkLeavesAStoppedCYFRStopped(t *testing.T) {
 	for name, c := range map[string]struct{ link, more string }{
 		"the private link off": {},
 		"the private link on": {"CYFR_LINK=on\nCYFR_LINK_SECRET=" + linkSecret + "\n",
-			"For a link for the CYFR app, on any computer, run `cyfr setup-link` again once CYFR runs. This one then stops working.\n"},
+			"For a link for the CYFR app, on any computer, run `cyfr setup-link` again once CYFR runs. This one then stops working.\n" + throughTailscale + "\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := setupLinkScenario(t, "exited")
@@ -331,7 +332,6 @@ func TestSetupLinkStartsCYFRAgainWhateverHappens(t *testing.T) {
 // nothing.
 func TestTheSetupLinkCommand(t *testing.T) {
 	setupLinkScenario(t, "running")
-	t.Cleanup(func() { _ = setupLinkCmd.Flags().Set("yes", "false") })
 	askTerminal = func() bool { return false }
 	out, err := runCommand(t, t.Context(), "setup-link", "--yes")
 	if err != nil || !strings.HasSuffix(out, madeLink) {

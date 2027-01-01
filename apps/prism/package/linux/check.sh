@@ -96,7 +96,10 @@ says=$(echo '{}' | runuser -u "$person" -- /usr/bin/cyfr-dial 2>"$work/said") ||
 
 xargs -d '\n' python3 -I "$root/scripts/ci/app-name.py" <"$work/brought" >&2 || refuse "what it brings is called by another name too"
 
-! ldd /usr/bin/prism | grep 'not found' || refuse "a library is missing"
+for program in $programs; do
+  needs=$(ldd "$program" 2>&1) || [ "${needs//[[:space:]]/}" = notadynamicexecutable ] || refuse "what $program needs could not be told: $needs"
+  ! grep 'not found' <<<"$needs" || refuse "$program lacks a library"
+done
 grep -qaF -- "$trusts" /usr/bin/prism || refuse "the app trusts another key for its updates"
 # What a software centre reads of it.
 told=/usr/share/metainfo/$called.metainfo.xml
