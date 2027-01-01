@@ -38,6 +38,7 @@ async fn filled() -> (Folder, Filled) {
     home.directory.names(&alice().identifier, "alice");
     home.alice().await;
     testing::reads_names(&home.sanctum).await;
+    home.sanctum.ways().told().await.unwrap();
     let filled = fill(&home.sanctum, &bob()).await;
     (closed(home).await, filled)
 }
@@ -120,7 +121,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             raised(&mut row, "security_rev");
         }
         "sanctum_door" if row["kind"] == "invitation" => return None,
-        "sanctum_answers" => return None,
+        "sanctum_answers" | "sanctum_ways" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
             // One that was let in or waited then is let back in with a passkey,
@@ -167,15 +168,17 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             }
             set(&mut row, "state", &state);
         }
-        // An installation is its device's way back. One of a device that was
-        // let in no more, and one that none came through, is listed no more.
+        // An installation is its device's way back. One of a device that its
+        // person removed before is out with that still, and one that none came
+        // through is listed no more.
         "sanctum_link_peers" => {
             let removed = prima::digest::Digest::of(b"device 3").to_string();
-            let is_out = row["state"] == "standing" && row["device_kid"] == removed;
-            if is_out || row["device_kid"] == "NULL" {
+            if row["device_kid"] == "NULL" {
                 return None;
             }
-            set(&mut row, "state", "suspended");
+            if row["device_kid"] != removed {
+                set(&mut row, "state", "suspended");
+            }
         }
         // A token nobody opened is spent, at the time of the restore.
         "sanctum_setup" if row["spent_at"] == "NULL" => {

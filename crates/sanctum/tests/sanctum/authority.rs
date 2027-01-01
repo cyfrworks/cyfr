@@ -898,7 +898,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 53] = [
+    let roster: [(&str, &str); 56] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -922,10 +922,12 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("door.allow", "person home write external"),
         ("door.demote", "person home write external reduces"),
         ("door.deny", "person home write external reduces"),
+        ("door.expect", "person home write external kernel"),
         ("door.list", "person home read external"),
         ("door.promote", "person home write external fresh"),
         ("invitation.create", "person home write external kernel"),
         ("invitation.revoke", "person home write external reduces"),
+        ("pairing.expect", "person athanor write external kernel"),
         (
             "pairing.readmit",
             "person athanor write external kernel fresh",
@@ -960,6 +962,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("session.whose", "person athanor read external kernel"),
         ("settings.get", "person home read external"),
         ("settings.update", "person home write external"),
+        ("settings.ways", "person home read external"),
         (
             "share.audience",
             "person athanor write external kernel fresh",

@@ -207,6 +207,8 @@ const REMOVED_AND_ERASED: Refusal = Refusal::new(
     Reason::new("removed"),
     "This CYFR's administrators took you out of it, and what you kept was erased.",
 );
+/// Said after that to one of them who brings an invitation.
+const NO_WAY_BACK: &str = "No invitation changes that, and yours was not used. Only they can, with “Let back in” at your name, under People.";
 /// Said to whoever signs in at a home that nobody set up yet.
 const NOT_SET_UP: Refusal = Refusal::new(
     Class::SetupRequired,
@@ -790,6 +792,7 @@ pub(crate) fn keep(
         },
         devices::with_its_key,
     )?;
+    devices::gone_for_good(&rows, person, state)?;
     Ok(state.clone())
 }
 
@@ -799,7 +802,7 @@ pub(crate) fn keep(
 /// invitations they gave that nobody has used. So does what others shared with
 /// them by name, for good. So does what they said yes to that was not done
 /// yet: each call they signed for or allowed once, and each account they are at
-/// a provider's page for.
+/// a provider's page for. Nor is a computer of theirs expected any more.
 pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     end_sessions(core, tx, person)?;
@@ -815,6 +818,9 @@ pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> R
     // is whoever holds a socket that an installation of theirs opened, or one
     // to join by an invitation of theirs.
     core.rights.end_person(tx, person);
+    if let Some(row) = rows.person(person)? {
+        core.link.expects_no_more(tx, &row.account, None);
+    }
     core.link.changed(tx);
     Ok(())
 }
@@ -1188,14 +1194,36 @@ fn make_athanor(
     Ok(rows.emit(made.id, record)?)
 }
 
+/// Everyone the home knows, in the order of their accounts.
+pub(crate) fn everyone(rows: &Rows<'_, '_>) -> Kept<Vec<PersonRow>> {
+    let mut known: Vec<PersonRow> = Vec::new();
+    loop {
+        let after = known.last().map_or("", |person| person.account.as_str());
+        let page = rows.people_after(after)?;
+        if page.is_empty() {
+            return Ok(known);
+        }
+        known.extend(page);
+    }
+}
+
 /// What `person`, whom the home lets in no more, is told of that, whichever
-/// way they come: with what became of what they kept.
-fn removed(rows: &Rows<'_, '_>, person: &PersonRow) -> Kept<Refusal> {
+/// way they come: with what became of what they kept, and, where they `brought`
+/// an invitation, that it is no way back and what is.
+fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
     let athanor = rows.athanor_of(person.id)?;
-    Ok(match athanor.map(|it| it.state) {
+    let why = match athanor.map(|it| it.state) {
         Some(AthanorState::Live | AthanorState::Archived) => REMOVED,
         Some(AthanorState::Purging) => REMOVED_AND_ERASING,
         None => REMOVED_AND_ERASED,
+    };
+    Ok(if brought {
+        Refusal {
+            message: format!("{} {NO_WAY_BACK}", why.message).into(),
+            ..why
+        }
+    } else {
+        why
     })
 }
 
@@ -1235,7 +1263,7 @@ impl Arrival {
         }
         let (id, begins) = match known {
             Some(row) if !row.admitted => {
-                return Err(removed(&rows, &row)?);
+                return Err(removed(&rows, &row, self.invitation.is_some())?);
             }
             Some(row) => {
                 // Whoever signed is believed by what the home has read of
@@ -1315,7 +1343,7 @@ impl Arrival {
             let known = rows.person_of(&self.account)?;
             let out = known.filter(|row| !row.admitted);
             return Err(match out {
-                Some(row) => removed(rows, &row)?,
+                Some(row) => removed(rows, &row, false)?,
                 None => NOT_ADMITTED,
             });
         }

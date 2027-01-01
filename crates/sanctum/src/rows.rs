@@ -301,6 +301,13 @@ pub(crate) enum EndedBy {
     Key(Option<String>),
 }
 
+impl DeviceRow {
+    /// Whether its person removed it, or it ended: it does not even wait.
+    pub(crate) fn is_out(&self) -> bool {
+        self.state == DeviceState::Removed && !self.suspended
+    }
+}
+
 /// The home's setup token, as it is kept: its digest alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SetupRow {

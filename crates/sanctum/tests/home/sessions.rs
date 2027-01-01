@@ -6,6 +6,7 @@
 
 use prima::SessionId;
 use prima::device::Id;
+use prima::device::came::READS;
 use prima::device::cert::Certificate;
 use prima::device::proof::{Binding, Challenge, Proof};
 use prima::device::unlock::{SESSION_LIFETIME_MS, TICKET_LIFETIME_MS};
@@ -138,7 +139,7 @@ impl Home {
     ) -> Result<Greeted, Refusal> {
         let devices = self.sanctum.devices();
         let asking = devices.hello(origin, Ingress::Loopback, hello)?;
-        let answer = account.device_answers(asking.request());
+        let answer = account.device_answers(asking.request(), None);
         devices.answer(asking, &answer).await
     }
 
@@ -187,7 +188,12 @@ impl Home {
     ) -> Result<LetIn, Refusal> {
         let devices = self.sanctum.devices();
         let client = certificate.terms().client_id.clone();
-        let asked = devices.connect(origin, Ingress::Loopback, &client, certificate.clone());
+        let asked = devices.connect(
+            origin,
+            Ingress::Loopback,
+            (&client, READS),
+            certificate.clone(),
+        );
         let proving = asked.await?;
         let proof = account.device_proves(proving.challenge());
         devices.proven(proving, &proof).await
@@ -195,7 +201,9 @@ impl Home {
 
     async fn renews(&self, account: &Account, origin: &str, client: &Id) -> Result<LetIn, Refusal> {
         let devices = self.sanctum.devices();
-        let proving = devices.renew(origin, Ingress::Loopback, client).await?;
+        let proving = devices
+            .renew(origin, Ingress::Loopback, (client, READS))
+            .await?;
         let proof = account.device_proves(proving.challenge());
         devices.proven(proving, &proof).await
     }
@@ -499,7 +507,7 @@ async fn a_device_connects_under_the_last_certificate_it_was_issued_and_renews_b
     // A certificate is no proof: its device's key is, over the challenge of
     // this very connection.
     let devices = home.sanctum.devices();
-    let asks = || devices.renew(ORIGIN, Ingress::Loopback, &client);
+    let asks = || devices.renew(ORIGIN, Ingress::Loopback, (&client, READS));
     let (one, two) = (asks().await.unwrap(), asks().await.unwrap());
     let of_two = alice.device_proves(two.challenge());
     not_let_in(&why_not(devices.proven(one, &of_two).await));
@@ -512,7 +520,7 @@ async fn a_device_connects_under_the_last_certificate_it_was_issued_and_renews_b
     // A proof to renew is none to connect.
     let current = certificate_of(&home.renews(&alice, ORIGIN, &client).await.unwrap());
     let renewing = asks().await.unwrap();
-    let connecting = devices.connect(ORIGIN, Ingress::Loopback, &client, current);
+    let connecting = devices.connect(ORIGIN, Ingress::Loopback, (&client, READS), current);
     let proof = alice.device_proves(renewing.challenge());
     not_let_in(&why_not(
         devices.proven(connecting.await.unwrap(), &proof).await,
@@ -536,7 +544,13 @@ async fn nobody_learns_why_a_device_is_none_of_theirs() {
     };
     let renews = |client: Id| {
         let devices = home.sanctum.devices();
-        async move { why_not(devices.renew(ORIGIN, Ingress::Loopback, &client).await) }
+        async move {
+            why_not(
+                devices
+                    .renew(ORIGIN, Ingress::Loopback, (&client, READS))
+                    .await,
+            )
+        }
     };
     // Named by a person: what `caller` is told of `device`.
     let told = |caller: &Caller, device: Value| {
@@ -599,7 +613,12 @@ async fn nobody_learns_why_a_device_is_none_of_theirs() {
     // Bob's device with Alice's certificate, and one that names hers.
     let hers = certificate_of(&let_in);
     let as_bobs = devices
-        .connect(ORIGIN, Ingress::Loopback, &client(&bob), hers.clone())
+        .connect(
+            ORIGIN,
+            Ingress::Loopback,
+            (&client(&bob), READS),
+            hers.clone(),
+        )
         .await;
     assert_eq!(why_not(as_bobs), unknown);
     assert_eq!(
@@ -1312,7 +1331,7 @@ async fn a_device_that_proves_its_key_again_on_its_channel_goes_on_as_it_was() {
     // It asks for another certificate and proves its key: the connection
     // it has goes on, until the end of the one it is issued.
     home.clock.advance_ms(1_000);
-    let proving = devices.again(&one.caller, None).await.unwrap();
+    let proving = devices.again(&one.caller, None, READS).await.unwrap();
     let proof = alice.device_proves(proving.challenge());
     let stands = devices.proven_again(&one.caller, proving, &proof).await;
     let stands = stands.unwrap();
@@ -1327,12 +1346,15 @@ async fn a_device_that_proves_its_key_again_on_its_channel_goes_on_as_it_was() {
     assert!(home.acts(&unlocked.caller).await);
     assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_ok());
     // Under the certificate it has now it proves its key as often.
-    let proving = devices.again(&one.caller, Some(*issued)).await.unwrap();
+    let proving = devices
+        .again(&one.caller, Some(*issued), READS)
+        .await
+        .unwrap();
     let proof = alice.device_proves(proving.challenge());
     let stands = devices.proven_again(&one.caller, proving, &proof).await;
     assert!(stands.unwrap().certificate.is_none());
     // The one before it is none it stands under.
-    let stale = devices.again(&one.caller, Some(certificate_of(&one)));
+    let stale = devices.again(&one.caller, Some(certificate_of(&one)), READS);
     let proving = stale.await.unwrap();
     let proof = alice.device_proves(proving.challenge());
     let refused = devices.proven_again(&one.caller, proving, &proof).await;
@@ -1344,7 +1366,7 @@ async fn a_device_that_proves_its_key_again_on_its_channel_goes_on_as_it_was() {
     assert!(!home.acts(&device).await);
     assert!(!home.acts(&unlocked.caller).await);
     assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_err());
-    not_let_in(&why_not(devices.again(&one.caller, None).await));
+    not_let_in(&why_not(devices.again(&one.caller, None, READS).await));
 }
 
 #[tokio::test]
@@ -1562,7 +1584,7 @@ async fn whoever_begins_here_by_a_device_comes_in_by_the_door() {
     let devices = home.sanctum.devices();
     let hello = bob.device_hello(LAPTOP, invited(&code));
     let asking = devices.hello(ORIGIN, Ingress::Loopback, hello).unwrap();
-    let forged = alice.device_answers(asking.request());
+    let forged = alice.device_answers(asking.request(), None);
     not_let_in(&why_not(devices.answer(asking, &forged).await));
 
     // An invitation lets its device in with whoever it is for, once.

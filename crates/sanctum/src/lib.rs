@@ -69,6 +69,8 @@ mod tally;
 #[cfg(feature = "testkit")]
 pub mod testing;
 mod vault;
+mod ways;
+mod whose;
 mod witness;
 
 use std::sync::Arc;
@@ -106,7 +108,7 @@ pub use gate::{
     Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
 };
 pub use grants::{Addresses, CameBack};
-pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};
+pub use link::{Channel as LinkChannel, Knock, LINK_REFUSED, Link, Moved, Reach, Tracked};
 pub use outward::{OutwardHttp, Unattached, Unheard};
 pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken,
@@ -126,6 +128,8 @@ pub use shares::SHARE_USED_UP;
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
 pub use vault::{VAULT, Vault, VaultEntry};
+pub use ways::{Opened, Ways};
+pub use whose::Whose;
 pub use witness::{Notice, Witness};
 
 /// Sanctum's tables, the records its commits owe and its own consumer of
@@ -187,9 +191,13 @@ struct Core {
     connections: Arc<devices::Connections>,
     unlocking: Arc<devices::Unlocking>,
     installation: devices::Installation,
+    /// What this opening shows devices that it is the home's by.
+    answering: whose::Answering,
     /// What this opening knows of the link: its control channels, the
     /// sockets peers hold and who is joining.
     link: Arc<link::Roster>,
+    /// How the home is reached.
+    ways: ways::Known,
     witnessing: witness::Witnessing,
 }
 
@@ -303,7 +311,9 @@ impl Sanctum {
             connections: Arc::default(),
             unlocking: Arc::default(),
             installation: devices::Installation::default(),
+            answering: whose::Answering::default(),
             link: Arc::default(),
+            ways: ways::Known::of(ports.ways),
             witnessing: witness::Witnessing::by(ports.witness),
         });
         let gate = Gate::new(core.clone(), ports.handlers);
@@ -409,6 +419,16 @@ impl Sanctum {
         Vault::new(self.core.clone())
     }
 
+    /// How the home is reached.
+    pub fn ways(&self) -> Ways {
+        Ways::new(self.core.clone())
+    }
+
+    /// How the home shows a device which one it is.
+    pub fn home_proof(&self) -> Whose {
+        Whose::new(self.core.clone())
+    }
+
     /// `person`'s own athanor, for an attempt of a run or a step of a turn
     /// that goes on after whoever started it has gone: a browser that
     /// signed out ends none of what it began. Nothing of a session is asked.
@@ -498,8 +518,15 @@ impl Sanctum {
     /// opens. A call that opening admitted and never ended is left as it
     /// is: its row has no ending, and whoever makes it again is told that
     /// what became of it is not known.
+    ///
+    /// A home whose teller does not say by which key it is known opens to
+    /// nobody: no device of anyone's would say a word to it.
     pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async {
+            self.core.vouched().await?;
+            self.ways().told().await?;
+            Ok(())
+        })
     }
 
     /// Owes every live athanor the record that has it follow the release this

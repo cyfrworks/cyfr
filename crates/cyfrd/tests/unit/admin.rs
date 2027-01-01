@@ -54,7 +54,14 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
         domains.effect("call", Box::pin(std::future::pending()));
     }
     let view = Arc::new(View::new(opening.store.clone(), root.clone()));
-    let sanctum = AllowGate::default().sanctum(Parts::default());
+    let ways = sanctum::Opened {
+        app: prima::identity::grammar::Home::parse("https://cyfr.run"),
+        ..sanctum::Opened::default()
+    };
+    let sanctum = AllowGate::default().sanctum(Parts {
+        ways,
+        ..Parts::default()
+    });
     let socket = Socket::bind(&at).ok().unwrap();
     let mode = std::fs::metadata(&at).unwrap();
     assert_eq!(mode.permissions().mode() & 0o777, 0o600);
@@ -79,13 +86,30 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     // The link lets whoever has it reach the home: it is told by itself, for
     // as long as there is one, and in nothing else.
     assert_eq!(asked(&at, b"link-text\n").await, no_link);
-    const LINK: &str = "cyfr://link/1/4000/tcpGFwW";
-    let channel = sanctum.link().channel_open(LINK.to_owned());
-    let link = json!({ "link": LINK }).to_string();
+    let refused = json!({ "refused": "the home has no link that could lead there" });
+    assert_eq!(
+        asked(&at, b"link-moves tcGFwWp\n").await,
+        refused.to_string()
+    );
+    let port = std::num::NonZeroU16::new(4000).unwrap();
+    let channel = sanctum.link();
+    let channel = channel.channel_open(port, "tcpGFwW").await.unwrap();
+    let link = format!(
+        "cyfr://link/1/4000/tcpGFwW/{}",
+        sanctum::testing::home_key()
+    );
+    let link = json!({ "link": link }).to_string();
     assert_eq!(asked(&at, b"link-text\n").await, link);
     for what in [&b"roster\n"[..], b"dump\n"] {
         assert!(!asked(&at, what).await.contains("cyfr://"));
     }
+    // Whom a computer could be of is said where nobody is named, and how many
+    // were told where the link is about to lead.
+    let here = json!({ "here": [] }).to_string();
+    assert_eq!(asked(&at, b"expect \n").await, here);
+    assert_eq!(asked(&at, b"expect alice\n").await, here);
+    let moved = json!({ "told": 0, "later": 0, "by_hand": 0 }).to_string();
+    assert_eq!(asked(&at, b"link-moves tcGFwWp\n").await, moved);
     drop(channel);
     assert_eq!(asked(&at, b"link-text\n").await, no_link);
     // One that says nothing keeps the next waiting for so long, and no longer.
@@ -328,7 +352,7 @@ fn a_browser_finds_a_home_by_the_name_of_whoever_is_before_it() {
     let home = json!({ "fd": 4, "hosts": ["home-01.example"] });
     let proxy = json!({ "bind": "127.0.0.1:4001", "hosts": ["home.example"] });
     let tunnel = json!({
-        "socket": "/run/cyfr-link/a.sock", "hosts": ["h-a.localhost"], "secret": "0a".repeat(32),
+        "socket": "/run/cyfr-link/a.sock", "secret": "0a".repeat(32),
     });
     let found = |text: &str| Some(text.to_owned());
     let local = json!({ "loopback": loopback });

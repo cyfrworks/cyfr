@@ -14,6 +14,10 @@ export interface SettingsUpdateArgs {
 }
 export type SettingsUpdateAnswer = { updated: { revision: number } };
 
+/** How this CYFR is reached. */
+export type SettingsWaysArgs = Record<string, never>;
+export type SettingsWaysAnswer = { ways: { app: boolean; browser?: string; network?: string } };
+
 export interface Caps {
   athanor_bytes?: number;
   pairs_per_person?: number;
@@ -24,6 +28,7 @@ export interface Caps {
 export interface Operations {
   "settings.get": { args: SettingsGetArgs; answer: SettingsGetAnswer };
   "settings.update": { args: SettingsUpdateArgs; answer: SettingsUpdateAnswer };
+  "settings.ways": { args: SettingsWaysArgs; answer: SettingsWaysAnswer };
 }
 
 export interface Streams {
@@ -44,6 +49,13 @@ export const operations = {
         "caps": "The most anyone may have"
       },
       "title": "Change settings"
+    }
+  },
+  "settings.ways": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "How this CYFR is reached"
     }
   }
 } as const;

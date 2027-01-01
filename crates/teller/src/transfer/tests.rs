@@ -581,21 +581,29 @@ fn a_revision_is_another_for_any_change_but_of_what_was_taken_away() {
     changed(&|it| {
         it.as_object_mut().unwrap().remove("policy.json");
     });
-    // How often authority was taken away is none of what they are to be copied
-    // for, and the opening it was taken away in is.
-    let served = |generation: u64, reduced: u64| {
+    // The key the home is known by for life, as it is made.
+    changed(&|it| {
+        let keys = text(&it["keyring.json"]).replacen('{', r#"{"home_key":"BwcH","#, 1);
+        it["keyring.json"] = json!(keys.replace("BwcH", &b64::encode_url(&[7; 32])));
+    });
+    // How often authority was taken away and which key answers in an opening is
+    // none of what they are to be copied for, and the opening itself is.
+    let served = |generation: u64, more: &str| {
         let mut files = files.clone();
-        let taken = match reduced {
-            0 => String::new(),
-            _ => format!(r#","authority_rev":{reduced}"#),
-        };
-        let floor = format!(r#"{{"home":"abcdefghijklmnop","generation":{generation}{taken}}}"#);
+        let floor = format!(r#"{{"home":"abcdefghijklmnop","generation":{generation}{more}}}"#);
         files["floor"] = json!(floor);
         of(&files)
     };
-    assert_eq!(served(43, 1), served(43, 0));
-    assert_eq!(served(43, 7), served(43, 0));
-    assert_ne!(served(44, 7), served(43, 7));
+    let more = [
+        r#","authority_rev":1"#,
+        r#","authority_rev":7"#,
+        r#","vouched":"a""#,
+        r#","authority_rev":7,"vouched":"b""#,
+    ];
+    for more in more {
+        assert_eq!(served(43, more), served(43, ""), "{more}");
+        assert_ne!(served(44, more), served(43, more), "{more}");
+    }
 }
 
 /// Only a key's own name is one to seal to, and only a point of the curve.

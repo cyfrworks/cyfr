@@ -22,6 +22,7 @@ use crate::cards::FactKind;
 use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
+use crate::people::everyone;
 use crate::rows::{
     AthanorRow, AthanorState, CardKind, CardRow, CardState, DeviceRow, EntryState, Kept, PersonRow,
     StandingState,
@@ -68,6 +69,8 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
     // No chat acts any more: whoever carries one lets go of it now.
     rows.signal(CHANNELS);
     rows.spend_setup(tx.now().0)?;
+    // What its devices were told since the snapshot is later than what is in it.
+    rows.drop_ways()?;
     let people = everyone(rows)?;
     let let_in = people.iter().filter(|person| person.admitted);
     let let_in: Vec<_> = let_in.map(|person| person.id).collect();
@@ -102,19 +105,6 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
 
 fn drawn() -> Kept<[u8; 10]> {
     entropy::bytes().map_err(|_| StoreError::Internal)
-}
-
-/// Everyone the home knows, in the order of their accounts.
-fn everyone(rows: &RowsMut<'_, '_>) -> Kept<Vec<PersonRow>> {
-    let mut known: Vec<PersonRow> = Vec::new();
-    loop {
-        let after = known.last().map_or("", |person| person.account.as_str());
-        let page = rows.people_after(after)?;
-        if page.is_empty() {
-            return Ok(known);
-        }
-        known.extend(page);
-    }
 }
 
 /// Things of one kind, by their names.

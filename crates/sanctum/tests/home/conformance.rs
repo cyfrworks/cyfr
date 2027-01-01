@@ -26,16 +26,16 @@ use sanctum::authority::{self, StandingKind};
 use sanctum::cards::Withdrawal;
 use sanctum::ops::{
     AthanorErase, AthanorGet, AthanorHandlers, ChannelCreate, ChannelList, ChannelRevoke,
-    ChannelUpdate, DecisionHandlers, DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorHandlers,
-    DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke, PairingHandlers,
-    PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionChanges, SessionEnd,
-    SessionHandlers, SessionList, SessionLock, SessionRevoke, SessionRevokeOthers, SessionUnlock,
-    SessionWhose, SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate,
-    ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate,
-    SharedThreadEveryone, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
-    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultProviders,
-    VaultRevoke, VaultUpdate,
+    ChannelUpdate, DecisionHandlers, DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorExpect,
+    DoorHandlers, DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke,
+    PairingExpect, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle, PairingWaiting,
+    SessionChanges, SessionEnd, SessionHandlers, SessionList, SessionLock, SessionRevoke,
+    SessionRevokeOthers, SessionUnlock, SessionWhose, SettingsGet, SettingsHandlers,
+    SettingsUpdate, SettingsWays, ShareAudience, ShareCreate, ShareHandlers, ShareList,
+    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
+    SharedThreadList, SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
+    SystemAnswers, SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize,
+    VaultList, VaultProviders, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -352,10 +352,12 @@ fn answered() -> Vec<Bound> {
         DoorAllow: DoorHandlers::allow;
         DoorDemote: DoorHandlers::demote;
         DoorDeny: DoorHandlers::deny;
+        DoorExpect: DoorHandlers::expect;
         DoorList: DoorHandlers::list;
         DoorPromote: DoorHandlers::promote / promote_repeat;
         InvitationCreate: InvitationHandlers::create;
         InvitationRevoke: InvitationHandlers::revoke;
+        PairingExpect: PairingHandlers::expect;
         PairingReadmit: PairingHandlers::readmit / readmit_repeat;
         PairingRemove: PairingHandlers::remove / remove_repeat;
         PairingSettle: PairingHandlers::settle / settle_repeat;
@@ -369,6 +371,7 @@ fn answered() -> Vec<Bound> {
         SessionWhose: SessionHandlers::whose;
         SettingsGet: SettingsHandlers::get;
         SettingsUpdate: SettingsHandlers::update;
+        SettingsWays: SettingsHandlers::ways;
         ShareAudience: ShareHandlers::audience / audience_repeat;
         ShareCreate: ShareHandlers::create / create_repeat;
         ShareList: ShareHandlers::list;
@@ -464,6 +467,7 @@ fn args(name: &str, of: &Things) -> Value {
         | "session.unlock"
         | "session.whose"
         | "settings.get"
+        | "settings.ways"
         | "share.list"
         | "shared_thread.everyone"
         | "shared_thread.list"
@@ -481,9 +485,11 @@ fn args(name: &str, of: &Things) -> Value {
         "door.deny" | "door.demote" | "door.promote" => {
             json!({ "account": of.other.1 })
         }
+        "door.expect" => json!({ "account": of.other.1, "open": true }),
         "door.list" => json!({ "show": "people" }),
         "invitation.create" => json!({ "label": format!("Guest {number}") }),
         "invitation.revoke" => json!({ "invitation": of.invitation }),
+        "pairing.expect" => json!({ "open": true }),
         "pairing.readmit" | "pairing.remove" => json!({ "device": of.devices[name] }),
         "pairing.settle" => json!({ "device": of.devices[name], "verdict": "refuse" }),
         // One that no device signed: `Home::asker` has one that was.

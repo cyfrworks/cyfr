@@ -136,6 +136,79 @@ pub mod settings {
             None
         }
     }
+    /// How this CYFR is reached.
+    pub struct SettingsWays;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SettingsWaysArgs {}
+    ::prima::object_only!(SettingsWaysArgs);
+    impl ::std::fmt::Debug for SettingsWaysArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SettingsWaysArgs")
+        }
+    }
+    impl ::prima::op::Bounded for SettingsWaysArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum SettingsWaysAnswer {
+        #[serde(rename = "ways")]
+        Ways {
+            app: bool,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            browser: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            network: Option<String>,
+        },
+    }
+    ::prima::object_only!(SettingsWaysAnswer);
+    impl ::std::fmt::Debug for SettingsWaysAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SettingsWaysAnswer")
+        }
+    }
+    impl ::prima::Operation for SettingsWays {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("settings.ways");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_card: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Home,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: None,
+            labels: &[],
+            whether: &[],
+            as_written: &[],
+            summary: "How this CYFR is reached.",
+            args_schema: None,
+            title: "How this CYFR is reached",
+            sentence: None,
+        };
+        type Args = SettingsWaysArgs;
+        type Answer = SettingsWaysAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Caps {
@@ -222,13 +295,19 @@ pub mod settings {
             '_,
             Result<SettingsUpdateAnswer, ::prima::Refusal>,
         >;
+        /// How this CYFR is reached.
+        fn ways(
+            &self,
+            call: ::sanctum::Admitted<SettingsWays>,
+        ) -> ::prima::task::BoxFuture<'_, Result<SettingsWaysAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `settings`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<SettingsGet>().with::<SettingsUpdate>()
+        catalog.with::<SettingsGet>().with::<SettingsUpdate>().with::<SettingsWays>()
     }
 }
 pub use settings::{
     SettingsGet, SettingsGetAnswer, SettingsGetArgs, SettingsHandlers, SettingsUpdate,
-    SettingsUpdateAnswer, SettingsUpdateArgs,
+    SettingsUpdateAnswer, SettingsUpdateArgs, SettingsWays, SettingsWaysAnswer,
+    SettingsWaysArgs,
 };

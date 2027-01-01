@@ -15,7 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use arca::{Head, Lane, Store, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
 use prima::confirm::{Detail, Record};
+use prima::device::came::Came;
 use prima::device::cert::{Certificate, Held, Terms};
+use prima::device::hello;
 use prima::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
 use prima::device::unlock::{SESSION_LIFETIME_MS, TICKET_BYTES, Ticket, Unredeemed};
 use prima::device::wire::{Admission, Hello, MAX_DISPLAY_NAME_BYTES, Standing, is_name};
@@ -84,6 +86,8 @@ const UNREAD_SINCE: Refusal = Refusal::new(
 );
 /// What a device that waits shows its person: where they answer for it.
 const LET_IT_IN: &str = "This device waits for you. Open this CYFR in a browser or on another device of yours, and let it in under Security.";
+/// The same where it brought an invitation, which lets in nobody who is here.
+const LET_IT_IN_YOURSELF: &str = "You are in this CYFR already, so your invitation was not used. This device waits for you. Open this CYFR in a browser or on another device of yours, and let it in under Security.";
 /// The same of one that a restore put out.
 const LET_IT_BACK_IN: &str = "This CYFR was restored, so this device waits for you. Open this CYFR in a browser or on another device of yours, and let it back in under Security.";
 /// What a card says that is signed for with a passkey alone, under this name.
@@ -265,6 +269,13 @@ impl Connections {
         });
     }
 
+    /// Whether the device `kid` is connected.
+    pub(crate) fn has(&self, kid: &Digest) -> bool {
+        let held = lock(&self.0);
+        held.iter()
+            .any(|it| it.kid == *kid && !it.going.revoked.is_cancelled())
+    }
+
     /// Whether `connection` was the last of its device at its address, now
     /// that it is over.
     fn close(&self, connection: &Connection) -> bool {
@@ -403,9 +414,6 @@ fn end(
     core.connections.end(tx, kid);
     core.unlocking.end(tx, kid, None);
     rows.signal(DEVICES);
-    // The installation it said hello through is listed no more: nothing
-    // keeps it for a device its person let go.
-    rows.drop_link_peers_by(&kid)?;
     core.link.changed(tx);
     Ok(())
 }
@@ -430,10 +438,21 @@ pub(crate) fn end_where(
 ) -> Result<(), Refusal> {
     let rows = core.rows(tx);
     for device in rows.devices_of(person)? {
-        let is_out = device.state == DeviceState::Removed && !device.suspended;
-        if !is_out && ends(&device) {
+        if !device.is_out() && ends(&device) {
             let by = by(&rows, &device)?;
             end(core, tx, device, by)?;
+        }
+    }
+    Ok(())
+}
+
+/// Lists no installation any more of a device of `person`'s whose own key their
+/// account, as `state` has it, does not list: nobody can let that back in, and
+/// the computer may have another key by now.
+pub(crate) fn gone_for_good(rows: &RowsMut<'_, '_>, person: PersonId, state: &State) -> Kept<()> {
+    for device in rows.devices_of(person)? {
+        if key_of(state, &device.kid).is_none() {
+            rows.drop_link_peers_by(&device.kid, None)?;
         }
     }
     Ok(())
@@ -605,7 +624,8 @@ pub(crate) fn lets_in<O: Operation>(
 }
 
 /// Removes the device `found`'s person names `device`: it is let in no more,
-/// and comes back by nothing but their letting it in.
+/// and comes back by nothing but their letting it in. The installation it said
+/// hello through stays listed for it, and is its way back.
 pub(crate) fn removes(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -696,7 +716,7 @@ pub(crate) fn is_removed(
     device: &str,
 ) -> Result<bool, Refusal> {
     match theirs(rows, person, device) {
-        Ok(device) => Ok(device.state == DeviceState::Removed && !device.suspended),
+        Ok(device) => Ok(device.is_out()),
         Err(why) if why == NO_DEVICE => Ok(false),
         Err(why) => Err(why),
     }
@@ -951,8 +971,9 @@ pub struct Asking {
     /// The digest of the setup token it brought. One spelled as none is
     /// kept as what no token hashes to, and opens nothing.
     setup: Option<Digest>,
-    /// The installation it came through the link by.
-    peer: Option<PeerKey>,
+    /// How it came, as the home sees it: by which installation through the
+    /// link, if by one. What it signs names the same.
+    came: Came,
     request: Request,
     home: Home,
     ingress: Ingress,
@@ -972,7 +993,7 @@ pub struct Waits {
     /// What it shows its person meanwhile: where they answer for it.
     pub message: &'static str,
     kid: Digest,
-    person: PersonId,
+    pub(crate) person: PersonId,
     peer: Option<PeerKey>,
     home: Home,
     ingress: Ingress,
@@ -1147,6 +1168,7 @@ impl Devices {
             return Err(NOT_A_NAME);
         }
         let request = sign_in_at(&self.core, origin)?;
+        let came = Came::to(&request.audience, self.peer, hello.reads).ok_or(NOT_LET_IN)?;
         let (invitation, setup) = match &hello.admission {
             Some(Admission::Invitation(code)) => (Some(known_by(code)), None),
             Some(Admission::Setup(token)) => {
@@ -1161,7 +1183,7 @@ impl Devices {
             name: hello.display_name,
             invitation,
             setup,
-            peer: self.peer,
+            came,
             home: request.audience.clone(),
             request,
             ingress,
@@ -1193,8 +1215,14 @@ impl Devices {
         core.count(&Vec::from_iter(tries))?;
         let reading = reading(core, &asking.account, &asking.home).await?;
         let now = core.store.now().0;
-        let (request, home) = (&asking.request, &asking.home);
-        let signer = answer.verify(request, &reading.state, home, now, &Curves);
+        let request = &asking.request;
+        let signer = hello::verify(
+            answer,
+            (request, &asking.came),
+            &reading.state,
+            now,
+            &Curves,
+        );
         let is_its = signer.is_ok_and(|key| key.kid() == asking.kid);
         if !is_its {
             return Err(NOT_LET_IN);
@@ -1216,12 +1244,14 @@ impl Devices {
             let (rows, now) = (held.rows_mut(tx), tx.now());
             let person = rows.person(id)?.ok_or(NOT_LET_IN)?;
             let at = (&asking.home, asking.ingress);
-            // Whom the installation is kept for, if a restore suspended it.
-            let kept = match &asking.peer {
-                Some(peer) => rows.link_peer(peer)?.filter(|row| row.suspended),
+            // Whom the installation is kept for, if its device is not let in.
+            let kept = match asking.came.peer() {
+                Some(peer) => link::kept_for(&rows, peer)?,
                 None => None,
             };
-            if kept.is_some_and(|row| row.person != id || row.device != Some(asking.kid)) {
+            if kept.is_some_and(|row| {
+                row.person != id || row.suspended && row.device != Some(asking.kid)
+            }) {
                 return Err(if begins { link::ANOTHERS } else { NOT_LET_IN });
             }
             let known = rows.device(&asking.kid)?;
@@ -1232,6 +1262,7 @@ impl Devices {
             }
             let returns = returning.is_some();
             let is_new = known.is_none();
+            let waited = its.is_some_and(|row| row.state == DeviceState::Waiting);
             let mut device = known.unwrap_or(DeviceRow {
                 kid: asking.kid,
                 person: id,
@@ -1252,6 +1283,14 @@ impl Devices {
             if device.state == DeviceState::Removed && !returns {
                 return Err(let_out(device.ended_by.as_ref()));
             }
+            // By the link none waits that nobody expects there.
+            if let Some(peer) = asking.came.peer()
+                && device.state != DeviceState::Admitted
+                && !begins
+                && !link::hears(&held, &rows, peer, (&person.account, id), now.0)?
+            {
+                return Err(NOT_LET_IN);
+            }
             // Its person knows it by the name they let it in by, and whatever it
             // calls itself later is told beside that.
             if device.state == DeviceState::Waiting {
@@ -1271,17 +1310,25 @@ impl Devices {
                 DeviceState::Waiting | DeviceState::Removed => {
                     rows.set_device(&device)?;
                     rows.signal(DEVICES);
+                    if let Some(peer) = asking.came.peer() {
+                        link::waits_at(&held, tx, peer, (&person, device.kid, waited))?;
+                    }
+                    let message = match asking.invitation {
+                        _ if returns => LET_IT_BACK_IN,
+                        Some(_) => LET_IT_IN_YOURSELF,
+                        None => LET_IT_IN,
+                    };
                     return Ok(Greeted::Waits(Waits {
-                        message: if returns { LET_IT_BACK_IN } else { LET_IT_IN },
+                        message,
                         kid: device.kid,
                         person: id,
-                        peer: asking.peer,
+                        peer: asking.came.peer().copied(),
                         home: asking.home,
                         ingress: asking.ingress,
                     }));
                 }
             };
-            if let Some(peer) = &asking.peer {
+            if let Some(peer) = asking.came.peer() {
                 link::came_through(&held, tx, peer, id, Some(device.kid))?;
             }
             let let_in = connected(&held, tx, &device, (issued, true), at)?;
@@ -1322,19 +1369,20 @@ impl Devices {
         settled.await
     }
 
-    /// Asks the device the home calls `client` to prove its key, to connect
-    /// at `origin` under `certificate`.
+    /// Asks the device the home calls `client`, which reads as far as `reads`,
+    /// to prove its key, to connect at `origin` under `certificate`.
     pub async fn connect(
         &self,
         origin: &str,
         ingress: Ingress,
-        client: &Id,
+        (client, reads): (&Id, u64),
         certificate: Certificate,
     ) -> Result<Proving, Refusal> {
         let home = Home::parse(origin).ok_or(NOT_LET_IN)?;
         let certificate = Some(Box::new(certificate));
         let tried = Tried::from(self.client, Kind::Device);
-        self.asks((home, ingress), client, certificate, tried).await
+        self.asks((home, ingress), (client, reads), certificate, tried)
+            .await
     }
 
     /// Asks the same device to prove its key for another certificate. The
@@ -1343,11 +1391,12 @@ impl Devices {
         &self,
         origin: &str,
         ingress: Ingress,
-        client: &Id,
+        (client, reads): (&Id, u64),
     ) -> Result<Proving, Refusal> {
         let home = Home::parse(origin).ok_or(NOT_LET_IN)?;
         let tried = Tried::from(self.client, Kind::Device);
-        self.asks((home, ingress), client, None, tried).await
+        self.asks((home, ingress), (client, reads), None, tried)
+            .await
     }
 
     /// Asks the device of `held`, which is let in on its channel, to prove
@@ -1358,6 +1407,7 @@ impl Devices {
         &self,
         held: &PersonCaller,
         certificate: Option<Certificate>,
+        reads: u64,
     ) -> Result<Proving, Refusal> {
         let device = held.device().ok_or(NOT_LET_IN)?;
         let tried = Tried {
@@ -1366,18 +1416,19 @@ impl Devices {
         };
         let at = (device.home().clone(), held.ingress);
         let client = client_of(&device.kid)?;
-        self.asks(at, &client, certificate.map(Box::new), tried)
-            .await
+        let certificate = certificate.map(Box::new);
+        self.asks(at, (&client, reads), certificate, tried).await
     }
 
     async fn asks(
         &self,
         (home, ingress): (Home, Ingress),
-        client: &Id,
+        (client, reads): (&Id, u64),
         certificate: Option<Box<Certificate>>,
         tried: Tried,
     ) -> Result<Proving, Refusal> {
         let kid = kid_of(client).ok_or(NOT_LET_IN)?;
+        let came = Came::to(&home, self.peer, reads).ok_or(NOT_LET_IN)?;
         let is_its = |it: &Certificate| it.terms().kid == kid && it.terms().client_id == *client;
         if !certificate.as_deref().is_none_or(is_its) {
             return Err(NOT_LET_IN);
@@ -1396,8 +1447,8 @@ impl Devices {
             found.await?
         };
         let purpose = match certificate {
-            Some(_) => Purpose::Connect,
-            None => Purpose::Renew,
+            Some(_) => Purpose::Connect(came),
+            None => Purpose::Renew(came),
         };
         let now = self.core.store.now().0;
         let nonce = entropy::bytes::<NONCE_BYTES>()?;
@@ -1564,6 +1615,23 @@ impl Devices {
             Ok(())
         });
         refreshed.await
+    }
+
+    /// Lists `peer` as the installation by which the device of `caller` comes
+    /// through the link, in the place of the one it had before, and says whether
+    /// it is: one that is another device's, whoever's that is and however it
+    /// stands, stays so, and this one draws itself another.
+    pub async fn tunnel(&self, caller: &PersonCaller, peer: PeerKey) -> Result<bool, Refusal> {
+        let device = caller.device().ok_or(NOT_LET_IN)?.clone();
+        let (core, person) = (self.core.clone(), caller.person());
+        let listed = self.core.store.write(Lane::Control, move |tx| {
+            let rows = core.rows(tx);
+            if device.going.is_over(tx.now()) || !stands(&rows, device.kid, person)? {
+                return Err(NOT_LET_IN);
+            }
+            Ok(link::comes_by(&core, tx, &peer, person, device.kid)?)
+        });
+        listed.await
     }
 
     /// Says that the channel of `caller`'s device closed. With the last of

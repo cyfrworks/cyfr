@@ -16,6 +16,7 @@ use prima::entry::EntryKind;
 use prima::identity::grammar::{self, Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json::{self, Members, Value};
+use prima::link::is_private_host;
 use prima::op::{Fresh, Reduces, Resource, TurnCard};
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, SessionOwner};
@@ -1163,8 +1164,10 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
 /// Where its person answers `row` with what the surface it is shown on `may`
 /// not: the home's own page, at the address a confirmation is signed at,
 /// and for any other card at the one its person last signed in at and still
-/// may use. None where the surface may give every verdict there is now, and
-/// where its person is signed in nowhere.
+/// may use, or that a browser opens where they came by the home's link
+/// (`Core::opened_by_a_browser`). None where the surface may give every verdict
+/// there is now, where its person is signed in nowhere, and where the app alone
+/// has the card before it.
 fn link(
     core: &Core,
     rows: &Rows<'_, '_>,
@@ -1177,7 +1180,7 @@ fn link(
         return Ok(None);
     }
     let home = if row.kind == CardKind::Fresh {
-        Some(request_of(row)?.audience)
+        Some(request_of(row)?.audience).filter(|home| !is_private_host(home.host()))
     } else {
         let athanor = rows.athanor(row.athanor)?;
         let sessions = match athanor {
@@ -1186,7 +1189,8 @@ fn link(
         };
         let going = sessions.iter().filter(|session| now < session.expires_at);
         let last = going.max_by_key(|session| (session.opened_at, session.id));
-        last.and_then(|session| Home::parse(&session.address))
+        let at = last.and_then(|session| Home::parse(&session.address));
+        at.and_then(|home| core.opened_by_a_browser(home))
     };
     Ok(home.map(|home| format!("{}/#{}", home.as_str(), row.id)))
 }
@@ -1387,7 +1391,8 @@ fn is_confirmed(
     let defining = defining(core, tx, &change.basis, decl, asked);
     let defining = defining.map_err(|why| why.at(Stage::Fresh))?;
     let replacing = crate::handlers::replacing(core, tx, &change.basis, decl, asked)?;
-    let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
+    let whose = (found.athanor, change.basis.session.as_ref());
+    let through = crate::grants::confirming(core, &rows, whose, decl, asked)?;
     let (lent, lending) = crate::handlers::lending(&rows, found, decl, asked)?;
     // No operation is of more than one of the four.
     let stood = defining.stood.or(replacing.stood);
@@ -3379,8 +3384,8 @@ fn attempt_of(row: &CardRow) -> Option<Execution> {
 }
 
 /// Where `found`'s person is, as they know it: a device by the name
-/// they let it in by, a browser by the address it is at, a chat by what it is
-/// called.
+/// they let it in by, in whichever session it opened, a browser by the address
+/// it is at, a chat by what it is called.
 pub(crate) fn answered_on(rows: &Rows<'_, '_>, found: &Found) -> Kept<Option<AnsweredOn>> {
     let named = match (found.via, found.through) {
         (Some(chat), _) => {
@@ -3388,7 +3393,14 @@ pub(crate) fn answered_on(rows: &Rows<'_, '_>, found: &Found) -> Kept<Option<Ans
             called.map(|called| (On::Chat, called))
         }
         (None, Some(Through::Device(kid))) => rows.device(&kid)?.map(|it| (On::Device, it.name)),
-        (None, Some(Through::Session(id))) => rows.session(id)?.map(|it| (On::Browser, it.address)),
+        (None, Some(Through::Session(id))) => match rows.session(id)? {
+            Some(it) => {
+                let device = it.device.map(|kid| rows.device(&kid)).transpose()?;
+                let device = device.flatten().map(|it| (On::Device, it.name));
+                Some(device.unwrap_or((On::Browser, it.address)))
+            }
+            None => None,
+        },
         (None, None) => None,
     };
     Ok(named.map(|(kind, name)| AnsweredOn { kind, name }))

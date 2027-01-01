@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use arca::{Store, WallTime};
 use hyper::body::Bytes;
+use prima::device::came;
 use prima::device::cert::Certificate;
 use prima::device::proof::LIFETIME_MS as PROOF_MS;
 use prima::device::proof::Proof;
@@ -200,6 +201,14 @@ fn closes(why: &Refusal) -> Close {
     }
 }
 
+/// Whether the home speaks anything that a device does which reads as far as
+/// `reads`. One it has nothing in common with is told so as its channel closes.
+fn speaks_with(reads: u64) -> Result<(), Over> {
+    came::spoken(reads)
+        .map(drop)
+        .map_err(|_| Some(Close::TooOld))
+}
+
 /// `rejection` as the members an answer's error has.
 fn error_of(rejection: &GateRejection) -> json::Members {
     let written = serde_json::to_string(rejection).unwrap_or_default();
@@ -347,6 +356,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
             let (origin, ingress) = (self.at.origin.clone(), self.at.ingress);
             match self.hears_within(within).await? {
                 FromDevice::Hello(hello) => {
+                    speaks_with(hello.reads)?;
                     let asking = match self.devices().hello(&origin, ingress, *hello) {
                         Ok(asking) => asking,
                         Err(why) => return Err(self.refuses(&why).await),
@@ -361,14 +371,19 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 FromDevice::Connect {
                     client_id,
                     certificate,
+                    reads,
                 } => {
-                    let devices = self.devices();
-                    let asked = devices.connect(&origin, ingress, &client_id, *certificate);
+                    speaks_with(reads)?;
+                    let (devices, by) = (self.devices(), (&client_id, reads));
+                    let asked = devices.connect(&origin, ingress, by, *certificate);
                     return self.proves(asked.await).await;
                 }
-                FromDevice::Renew { client_id, .. } => {
-                    let asked = self.devices().renew(&origin, ingress, &client_id).await;
-                    return self.proves(asked).await;
+                FromDevice::Renew {
+                    client_id, reads, ..
+                } => {
+                    speaks_with(reads)?;
+                    let (devices, by) = (self.devices(), (&client_id, reads));
+                    return self.proves(devices.renew(&origin, ingress, by).await).await;
                 }
                 // It is answered, and the channel waits on for a proof.
                 FromDevice::Intent(intent) => {
@@ -379,7 +394,10 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                     self.says(&answer).await.map_err(|_| None)?;
                 }
                 FromDevice::SignInAnswer(_)
+                | FromDevice::LetIn
+                | FromDevice::LetInAnswer(_)
                 | FromDevice::Proof(_)
+                | FromDevice::Tunnel(_)
                 | FromDevice::Capabilities(_) => return Err(Some(Close::Unproven)),
             }
         }
@@ -397,7 +415,18 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         };
         let let_in = match self.devices().answer(asking, &answer).await {
             Ok(Greeted::LetIn(let_in)) => *let_in,
-            Ok(Greeted::Waits(waits)) => self.waits(&waits).await?,
+            Ok(Greeted::Waits(waits)) => {
+                let tracked = self.at.tracked.as_ref();
+                if let Some(Err(why)) = tracked.map(|tracked| tracked.waits(&waits)) {
+                    return Err(self.refuses(&why).await);
+                }
+                self.waits(&waits).await?
+            }
+            Err(why) => return Err(self.refuses(&why).await),
+        };
+        // It knows the home by this key from here on, or knew it already.
+        let home_key = match self.home.sanctum.home_proof().home_key().await {
+            Ok(home_key) => home_key,
             Err(why) => return Err(self.refuses(&why).await),
         };
         self.holds(&let_in, true)?;
@@ -406,6 +435,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 client_id: let_in.standing.client_id.clone(),
                 certificate,
                 standing: let_in.standing,
+                home_key,
             },
             None => FromHome::Standing(let_in.standing),
         };
@@ -541,6 +571,10 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         let takes_away = Arc::new(Semaphore::new(1));
         let closing = self.home.closing();
         let store = self.home.sanctum.store().clone();
+        // How the home is reached comes first of all, and each time it changes.
+        let mut ways = self.home.sanctum.ways().changed();
+        ways.mark_changed();
+        let mut last_told = None;
         let mut refresh = Instant::now() + REFRESH_EVERY;
         let mut last_heard = Instant::now();
         let mut proving: Option<(Proving, Instant)> = None;
@@ -561,18 +595,30 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 () = closing.cancelled() => Next::Ends(Close::Closing),
                 () = sleep_until(refresh) => Next::Refresh,
                 () = reached_at(unproven) => Next::Unproven,
+                Ok(()) = ways.changed() => Next::Ways,
                 Some(answer) = answered.recv() => Next::Answer(answer),
                 heard = self.inbox.recv() => Next::Heard(heard),
             };
             match next {
                 Next::Heard(Some(Ok(Incoming::Text(text)))) => {
                     last_heard = Instant::now();
-                    let devices = self.home.sanctum.devices();
+                    let devices = self.devices();
                     let asked = match read(&text) {
                         Some(FromDevice::Intent(intent)) => {
                             let waits = (&calls, &takes_away);
                             let called = self.calls(&caller, *intent, waits, &answers);
                             if called.await.is_err() {
+                                return None;
+                            }
+                            continue;
+                        }
+                        // By which installation it would come through the link.
+                        Some(FromDevice::Tunnel(key)) => {
+                            let listed = devices.tunnel(&caller, key).await;
+                            let Ok(is_its) = listed else {
+                                return Some(Close::TryAgain);
+                            };
+                            if self.says(&FromHome::Listed(is_its)).await.is_err() {
                                 return None;
                             }
                             continue;
@@ -596,13 +642,20 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                             FromDevice::Renew { client_id, .. }
                             | FromDevice::Connect { client_id, .. },
                         ) if client_id != own => return Some(Close::Unproven),
-                        Some(FromDevice::Renew { .. }) => devices.again(&caller, None).await,
-                        Some(FromDevice::Connect { certificate, .. }) if greeted => {
-                            devices.again(&caller, Some(*certificate)).await
+                        Some(
+                            FromDevice::Renew { reads, .. } | FromDevice::Connect { reads, .. },
+                        ) if speaks_with(reads).is_err() => return Some(Close::TooOld),
+                        Some(FromDevice::Renew { reads, .. }) => {
+                            devices.again(&caller, None, reads).await
                         }
+                        Some(FromDevice::Connect {
+                            certificate, reads, ..
+                        }) if greeted => devices.again(&caller, Some(*certificate), reads).await,
                         Some(
                             FromDevice::Hello(_)
                             | FromDevice::SignInAnswer(_)
+                            | FromDevice::LetIn
+                            | FromDevice::LetInAnswer(_)
                             | FromDevice::Connect { .. },
                         )
                         | None => return Some(Close::Malformed),
@@ -628,6 +681,18 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                     }
                 }
                 Next::Unproven => proving = None,
+                Next::Ways => match self.home.sanctum.ways().told().await {
+                    Ok(told) if last_told.as_ref() == Some(&told) => {}
+                    Ok(told) => {
+                        last_told = Some(told.clone());
+                        if self.says(&FromHome::Ways(told)).await.is_err() {
+                            return None;
+                        }
+                    }
+                    // A device that was told nothing keeps the ways it has, and
+                    // hears of them as it comes again.
+                    Err(why) => return Some(self.closes(&why)),
+                },
                 Next::Ends(Close::StandingEnded) => return self.revokes().await,
                 Next::Ends(why) => {
                     if why == Close::Renew {
@@ -742,6 +807,8 @@ enum Next {
     Ends(Close),
     /// The challenge it was given went unanswered for too long.
     Unproven,
+    /// How the home is reached is to be told.
+    Ways,
     Refresh,
 }
 

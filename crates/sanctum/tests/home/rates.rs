@@ -7,20 +7,21 @@
 use std::net::IpAddr;
 
 use prima::confirm::Reference;
+use prima::device::came::READS;
 use prima::teller::CredentialKind;
 use prima::{EntryId, Reason, SessionId, ShareId, SharedThreadId};
 use sanctum::Client;
 use sanctum::ops::{
     AthanorErase, AthanorGet, ChannelCreate, ChannelList, ChannelRevoke, ChannelUpdate,
-    DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorList, DoorPromote, InvitationCreate,
-    InvitationHandlers, InvitationRevoke, PairingHandlers, PairingReadmit, PairingRemove,
-    PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock, SessionRevoke,
-    SessionRevokeOthers, SessionUnlock, SessionWhose, SettingsGet, SettingsHandlers,
-    SettingsUpdate, ShareAudience, ShareCreate, ShareList, ShareRevoke, SharedThreadAdd,
-    SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers, SharedThreadList,
-    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
-    SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultIntake,
-    VaultList, VaultProviders, VaultRevoke, VaultUpdate,
+    DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorExpect, DoorList, DoorPromote,
+    InvitationCreate, InvitationHandlers, InvitationRevoke, PairingExpect, PairingHandlers,
+    PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionEnd, SessionList,
+    SessionLock, SessionRevoke, SessionRevokeOthers, SessionUnlock, SessionWhose, SettingsGet,
+    SettingsHandlers, SettingsUpdate, SettingsWays, ShareAudience, ShareCreate, ShareList,
+    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
+    SharedThreadList, SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
+    SystemAnswers, SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize,
+    VaultIntake, VaultList, VaultProviders, VaultRevoke, VaultUpdate,
 };
 
 use super::*;
@@ -232,10 +233,12 @@ async fn every_operation(
         DoorAllow: json!({ "account": "a", "seen": 0 }),
         DoorDemote: json!({ "account": "a" }),
         DoorDeny: json!({ "account": "a" }),
+        DoorExpect: json!({ "account": "a", "open": true }),
         DoorList: json!({ "show": "people" }),
         DoorPromote: json!({ "account": "a" }),
         InvitationCreate: json!({ "label": "a" }),
         InvitationRevoke: json!({ "invitation": "a" }),
+        PairingExpect: json!({ "open": true }),
         PairingReadmit: json!({ "device": "a" }),
         PairingRemove: json!({ "device": "a" }),
         PairingSettle: json!({ "device": "a", "verdict": "refuse" }),
@@ -249,6 +252,7 @@ async fn every_operation(
         SessionWhose: json!({}),
         SettingsGet: json!({}),
         SettingsUpdate: json!({ "caps": {}, "revision": 0 }),
+        SettingsWays: json!({}),
         ShareAudience: json!({ "share": share, "audience": { "person": person } }),
         ShareCreate: json!({ "subject": entry, "audience": { "person": person } }),
         ShareList: json!({}),
@@ -1013,12 +1017,14 @@ async fn so_often_a_device_tries_to_be_let_in_from_one_place_in_a_minute() {
         let devices = devices(from);
         let hello = alice().device_hello("Laptop", None);
         let asking = devices.hello(ORIGIN, Ingress::Loopback, hello).unwrap();
-        let answer = sessions::bob_and_device().device_answers(asking.request());
+        let answer = sessions::bob_and_device().device_answers(asking.request(), None);
         devices.answer(asking, &answer).await.map(drop)
     };
     let renews = async |from: Client| {
         let devices = devices(from);
-        let asked = devices.renew(ORIGIN, Ingress::Loopback, &client).await;
+        let asked = devices
+            .renew(ORIGIN, Ingress::Loopback, (&client, READS))
+            .await;
         asked.map(drop)
     };
     for place in [from(1), through(1)] {
@@ -1032,7 +1038,12 @@ async fn so_often_a_device_tries_to_be_let_in_from_one_place_in_a_minute() {
         assert_eq!(forged(place).await, Err(too_often(left)));
         assert_eq!(renews(place).await, Err(too_often(left)));
         let connects = devices(place);
-        let connects = connects.connect(ORIGIN, Ingress::Loopback, &client, certificate.clone());
+        let connects = connects.connect(
+            ORIGIN,
+            Ingress::Loopback,
+            (&client, READS),
+            certificate.clone(),
+        );
         assert_eq!(connects.await.map(drop), Err(too_often(left)));
         assert_eq!(home.directory.asked(), [] as [String; 0]);
     }
@@ -1044,7 +1055,7 @@ async fn so_often_a_device_tries_to_be_let_in_from_one_place_in_a_minute() {
     // of its own: whoever is where it is spent none of them.
     let again = async || {
         let devices = devices(from(1));
-        devices.again(&let_in.caller, None).await.map(drop)
+        devices.again(&let_in.caller, None, READS).await.map(drop)
     };
     for _ in 0..DEVICE_TRIES {
         assert_eq!(again().await, Ok(()));

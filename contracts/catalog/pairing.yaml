@@ -5,6 +5,48 @@ family: pairing
 owner: sanctum
 
 operations:
+  # Another computer of the caller's comes by the private link, where nobody
+  # knocks who is let in nowhere. Once this is asked for, the home hears the
+  # hello of a device of the caller's account there, and of nobody else's, for
+  # ten minutes or until one has come, or until it is called off. It lets
+  # nobody in: whoever comes waits until the caller lets it in, so it asks for no fresh confirmation, and calling it off
+  # takes no authority away. At an address a browser opens, a computer says
+  # hello at any time.
+  pairing.expect:
+    summary: Add another computer of yours, or call that off.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [open]
+      properties:
+        # Whether one is expected from now on, or no longer.
+        open: { type: boolean }
+    answers:
+      expected:
+        type: object
+        additionalProperties: false
+        required: [links, expires_at]
+        properties:
+          links: { $ref: "#/$defs/Links" }
+          expires_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      called_off:
+        type: object
+        additionalProperties: false
+        properties: {}
+    comes_to: { expected: done, called_off: done }
+    words:
+      title: Add another computer
+      sentence: It asks to be let in as you, and you let it in here.
+      labels: { open: Expect one }
+
   pairing.readmit:
     summary: Let a device of yours back in.
     effect: write
@@ -125,12 +167,38 @@ operations:
         required: [devices]
         properties:
           devices: { type: array, maxItems: 64, items: { $ref: "#/$defs/Waiting" } }
+          # For as long as a computer of theirs is expected by the private
+          # link: since when and until when, and who said so, the person, an
+          # administrator of this CYFR (`door.expect`) or whoever runs its
+          # server.
+          expected: { $ref: "#/$defs/Expected" }
     words:
       title: Devices that wait
 
 $defs:
+  # How others reach this CYFR, each where that way is on: a browser and the
+  # app at its address, the same for who is in the operator's own network
+  # alone, and the app by the private link. None where it is reached from its
+  # own computer alone.
+  Links:
+    type: object
+    additionalProperties: false
+    properties:
+      browser: { type: string, minLength: 1, maxLength: 2048 }
+      network: { type: string, minLength: 1, maxLength: 2048 }
+      # The link by the page of the home's directory (link.json, `pages`): at
+      # most 1,024 bytes of link, and what it brings.
+      app: { type: string, minLength: 1, maxLength: 2048 }
   # The id of the device's key, as the account's log names it.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }
+  Expected:
+    type: object
+    additionalProperties: false
+    required: [at, until, by]
+    properties:
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      until: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      by: { type: string, enum: [you, administrator, server] }
   Waiting:
     type: object
     additionalProperties: false

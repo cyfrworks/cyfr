@@ -517,7 +517,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 
 ### 4.8 Connecting a provider account
 
-A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider.
+A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider. An app that came by the private link is at a name where no browser finds the home, so the form names the address that `settings.ways` says a browser opens, or that there is none, and so does the page that tells a script or a chat app where to write. An invitation's page shows the link the home made for it: to an address of everybody's, else the private link by its directory's page, else an address in its operator's own network.
 
 ```text
  host ─ vault.authorize {…, returns} ─► Sanctum ─ begin ─► Teller keeps the PKCE verifier

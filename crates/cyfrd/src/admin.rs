@@ -2,10 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a home's operator asks of it from its own machine, as its own user:
-//! `cyfrd admin`, and the socket by which five of its commands ask a home that
+//! `cyfrd admin`, and the socket by which seven of its commands ask a home that
 //! is open. The socket speaks no HTTP. `roster` and `dump` are told counts, ids
-//! and times, the home's own names for why something failed, and `link-text` a
-//! credential: the link lets whoever has it reach the home. `retry` and
+//! and times, the home's own names for why something failed, and `link-text` and
+//! `expect` a credential: the link lets whoever has it knock. `expect` has a
+//! computer of one person's do so for ten minutes, and lets nobody in, and
+//! `link-moves` tells the home's devices where its tunnel is about to be. `retry` and
 //! `dismiss` see to a record that a consumer gave up on, and take its place
 //! among the home's records, which is a number and all that is ever taken. What
 //! each command prints is `cyfr`'s and `cyfr-hostd`'s to read.
@@ -13,17 +15,18 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fmt::Arguments;
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, Read as _, Write as _};
 use std::os::unix::net::UnixStream as StdStream;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use arca::{Holder, Opening, Parked, ReserveState, Store, Unseen, schema_fingerprint};
+use prima::link::PlainLink;
 use prima::secret::Secret;
 use prima::{Generation, Ingress, Seq};
 use rustix::process::geteuid;
-use sanctum::{Foundation, Link, Notice};
+use sanctum::{Foundation, Knock, Link, Notice};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -45,8 +48,9 @@ pub(crate) const RELEASE: &str = env!("CARGO_PKG_VERSION");
 /// How long the home takes to tell, and how long whoever asks waits.
 const TELLS_WITHIN: Duration = Duration::from_secs(2);
 const WAITS: Duration = Duration::from_secs(10);
-/// The most that is read of what is asked: a word, and a number of a record.
-const MAX_ASKED: u64 = 32;
+/// The most that is read of what is asked: a word, and a number of a record, a
+/// name or a tunnel's address.
+const MAX_ASKED: u64 = 2 * 1024;
 /// How many records are listed of those that one consumer gave up on, the first
 /// first. It is said how many there are.
 const LISTED: usize = 20;
@@ -57,6 +61,8 @@ const UNANSWERED: &str = "the home did not answer";
 const ROSTER: &str = "roster";
 const DUMP: &str = "dump";
 const LINK_TEXT: &str = "link-text";
+const LINK_MOVES: &str = "link-moves";
+const EXPECT: &str = "expect";
 const RETRY: &str = "retry";
 const DISMISS: &str = "dismiss";
 
@@ -179,7 +185,47 @@ impl View {
     /// The link that the link service brought, which lets whoever has it reach
     /// the home: it is told to who asks for it by name, and in nothing else.
     fn link_text(&self) -> Value {
-        json!({ "link": self.link.get().and_then(Link::link) })
+        let link = self.link.get().and_then(Link::link);
+        json!({ "link": link.as_ref().map(PlainLink::as_str) })
+    }
+}
+
+impl View {
+    /// Has a computer knock at the link for a while that is of whoever is `named`,
+    /// or of the one person who is here (`Link::expect`). None while the home is
+    /// not open.
+    async fn expects(&self, named: &str) -> Option<Value> {
+        let named = Some(named.trim()).filter(|named| !named.is_empty());
+        let named = named.map(|named| named.trim_start_matches('@').to_owned());
+        Some(match self.link.get()?.expect(named).await {
+            Ok(Knock::Expected {
+                whose,
+                link,
+                page,
+                until,
+            }) => json!({
+                "whose": whose,
+                "link": link.as_ref().map(PlainLink::as_str),
+                "page": page,
+                "until": opus::utc(until),
+            }),
+            Ok(Knock::Whose(here)) => json!({ "here": here }),
+            Err(why) => json!({ "unavailable": why.message }),
+        })
+    }
+
+    /// Tells the home's devices that its tunnel is about to be at `address`
+    /// (`Link::moves`).
+    async fn link_moves(&self, address: &str) -> Option<Value> {
+        Some(match self.link.get()?.moves(address).await {
+            Ok(Some(moved)) => json!({
+                "told": moved.told,
+                "later": moved.later,
+                "by_hand": moved.by_hand,
+            }),
+            Ok(None) => json!({ "refused": "the home has no link that could lead there" }),
+            Err(why) => json!({ "unavailable": why.message }),
+        })
     }
 }
 
@@ -282,10 +328,18 @@ async fn tells(mut stream: UnixStream, view: &View) -> std::io::Result<()> {
         DUMP => view.dump(),
         LINK_TEXT => view.link_text(),
         // Whatever else is asked is not answered.
-        asked => match view.sees_to(asked).await {
-            Some(told) => told,
-            None => return Ok(()),
-        },
+        asked => {
+            let (what, of) = asked.split_once(' ').unwrap_or((asked, ""));
+            let told = match what {
+                EXPECT => view.expects(of).await,
+                LINK_MOVES => view.link_moves(of).await,
+                _ => view.sees_to(asked).await,
+            };
+            match told {
+                Some(told) => told,
+                None => return Ok(()),
+            }
+        }
     };
     stream.write_all(told.to_string().as_bytes()).await?;
     stream.shutdown().await
@@ -311,6 +365,10 @@ pub(crate) fn admin(args: &[&str]) -> Result<(), Stop> {
         process::harden()?;
         return sees_to(&Description::read(source)?, what, seq);
     }
+    if let [EXPECT, "--description", source, "--whose", named] = args {
+        process::harden()?;
+        return expects(&Description::read(source)?, named);
+    }
     let [what, "--description", source] = args else {
         return Err(usage());
     };
@@ -319,6 +377,8 @@ pub(crate) fn admin(args: &[&str]) -> Result<(), Stop> {
         ROSTER => roster,
         DUMP => dump,
         LINK_TEXT => link_text,
+        LINK_MOVES => link_moves,
+        EXPECT => |d| expects(d, ""),
         "restore-declare" => restore_declare,
         "setup-link" => setup_link,
         "check" => check,
@@ -486,10 +546,7 @@ fn setup_link(d: &Description) -> Result<(), Stop> {
 /// Nothing yet where the link service is let in and has not brought it: who
 /// waits for it asks again.
 fn link_text(d: &Description) -> Result<(), Stop> {
-    if d.link_secret.is_none() {
-        let why = "the description: listeners.tunnel is missing: no link service is let in";
-        return Err(Stop::Refused(why.to_owned()));
-    }
+    is_linked(d)?;
     let told = asks(d, LINK_TEXT)?;
     let link = told["link"].as_str().unwrap_or_default();
     // Whoever reads the answer reads it by its lines.
@@ -498,6 +555,49 @@ fn link_text(d: &Description) -> Result<(), Stop> {
         return Err(Stop::Faulted(why.to_owned()));
     }
     says(format_args!("CYFR_LINK_TEXT={link}"))
+}
+
+/// Fails where the home is told of no tunnel.
+fn is_linked(d: &Description) -> Result<(), Stop> {
+    if d.link_secret.is_some() {
+        return Ok(());
+    }
+    let why = "the description: listeners.tunnel is missing: no link service is let in";
+    Err(Stop::Refused(why.to_owned()))
+}
+
+/// What `told` says went wrong, if anything did.
+fn is_done(told: Value) -> Result<Value, Stop> {
+    if let Some(why) = told["refused"].as_str() {
+        return Err(Stop::Refused(why.to_owned()));
+    }
+    match told["unavailable"].as_str() {
+        Some(why) => Err(Stop::Unavailable(format!("nothing was done: {why}"))),
+        None => Ok(told),
+    }
+}
+
+/// Has a computer of whoever is `named` knock at the link, or says who is here.
+/// The link in its answer is a credential, as `link-text`'s is.
+fn expects(d: &Description, named: &str) -> Result<(), Stop> {
+    is_linked(d)?;
+    if named.contains(char::is_control) {
+        return Err(Stop::Refused("that is no name".to_owned()));
+    }
+    let told = is_done(asks(d, &format!("{EXPECT} {named}"))?)?;
+    says(format_args!("CYFR_EXPECTED={told}"))
+}
+
+/// Tells the home's devices where its tunnel is about to be, which comes by
+/// standard input: whoever lists the programs here would read it in an argument.
+fn link_moves(d: &Description) -> Result<(), Stop> {
+    is_linked(d)?;
+    let mut address = String::new();
+    let read = std::io::stdin().lock().take(MAX_ASKED);
+    let read = std::io::BufReader::new(read).read_line(&mut address);
+    read.map_err(|why| Stop::Refused(format!("no address was read: {why}")))?;
+    let told = asks(d, &format!("{LINK_MOVES} {}", address.trim_end()))?;
+    says(format_args!("CYFR_LINK_TOLD={}", is_done(told)?))
 }
 
 #[cfg(test)]

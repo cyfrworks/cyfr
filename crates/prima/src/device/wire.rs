@@ -9,52 +9,69 @@
 //! fields.
 //!
 //! A device the home does not know yet opens with `Hello`, is answered
-//! `SignInRequest`, answers that, and is `Admitted` with its first
-//! certificate, or `Refused`. One whose person has to answer for it `Waits`
-//! before either. One that has a certificate opens with `Connect` and proves
-//! its key.
+//! `SignInRequest`, answers that (`hello`), and is `Admitted` with its first
+//! certificate and the home's key, or `Refused`. One whose person has to answer
+//! for it `Waits` before either, and may ask there for what a passkey of theirs
+//! lets it in by (`LetIn`, `LetInRequest`, `LetInAnswer`). One that has a certificate opens with `Connect`
+//! and proves its key. Whatever it opens with says how far it reads, and it signs
+//! that too: a home that speaks nothing any more that it reads closes the
+//! channel (`Close::TooOld`).
+//!
+//! Once it stands it is told the `Ways` to the home first of all, and again
+//! whenever they change. It says by which `Tunnel` it would come by the home's
+//! link, where it came another way.
 
 use crate::digest::Digest;
 use crate::identity::Identifier;
-use crate::identity::grammar::Invalid;
-use crate::identity::sign_in::{DeviceAnswer, Request};
+use crate::identity::grammar::{Home, Invalid};
+use crate::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Purpose, Request};
 use crate::json::{self, Members, Value, object};
+use crate::link::{PeerKey, PlainLink};
+use crate::net::{Leads, leads};
 use crate::secret::{Secret, from_wire};
 use crate::{Class, OpName, StreamName, b64};
 
+use super::came::{TooOld, reads};
 use super::cert::Certificate;
 use super::fields::{
-    Fields, Id, digest, id, identifier, invalid, is_line, line, number, text, time,
+    Fields, Id, digest, home, id, identifier, invalid, is_line, line, number, text, time,
 };
 use super::proof::{Challenge, Proof};
+use super::whose::HomeKey;
 
 /// The protocol every message names.
 pub const PROTOCOL: &str = "cyfr-device/v1";
 
 /// Every type a device sends.
-pub const DEVICE_TYPES: [&str; 7] = [
+pub const DEVICE_TYPES: [&str; 10] = [
     "capabilities",
     "connect",
     "hello",
     "intent",
+    "let_in",
+    "let_in_answer",
     "proof",
     "renew",
     "sign_in_answer",
+    "tunnel",
 ];
 
 /// Every type a home sends.
-pub const HOME_TYPES: [&str; 11] = [
+pub const HOME_TYPES: [&str; 14] = [
     "admitted",
     "answer",
     "certificate",
     "challenge",
     "event",
     "grant",
+    "let_in_request",
+    "listed",
     "refused",
     "revoke",
     "sign_in_request",
     "standing",
     "waits",
+    "ways",
 ];
 
 /// What marks an intent as more than one step. The channel carries none.
@@ -69,6 +86,8 @@ const MAX_CAPABILITY_BYTES: usize = 32;
 pub const MAX_DISPLAY_NAME_BYTES: usize = 64;
 const MAX_PROJECTED_BYTES: usize = 128;
 const MAX_SUBJECT_BYTES: usize = 128;
+/// The most addresses a home tells.
+const MAX_ADDRESSES: usize = 4;
 const SETUP_TOKEN_DIGITS: usize = 64;
 const INVITATION_BYTES: usize = 32;
 
@@ -87,16 +106,19 @@ pub enum Close {
     TryAgain,
     /// The home itself is closing.
     Closing,
+    /// The home speaks nothing any more that the device reads (`came::TooOld`).
+    TooOld,
 }
 
 impl Close {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Malformed,
         Self::Unproven,
         Self::StandingEnded,
         Self::Renew,
         Self::TryAgain,
         Self::Closing,
+        Self::TooOld,
     ];
 
     /// The WebSocket close code.
@@ -108,6 +130,7 @@ impl Close {
             Self::Renew => 4408,
             Self::TryAgain => 1013,
             Self::Closing => 1001,
+            Self::TooOld => 4426,
         }
     }
 
@@ -119,6 +142,7 @@ impl Close {
             Self::Renew => "renew",
             Self::TryAgain => "try_again",
             Self::Closing => "closing",
+            Self::TooOld => TooOld.name(),
         }
     }
 
@@ -269,6 +293,8 @@ pub struct Hello {
     pub holder: Holder,
     pub display_name: String,
     pub admission: Option<Admission>,
+    /// How far it reads (`came::READS`), here and as it connects and renews.
+    pub reads: u64,
 }
 
 /// One operation a device calls.
@@ -287,20 +313,37 @@ pub struct Intent {
 pub enum FromDevice {
     Hello(Box<Hello>),
     SignInAnswer(Box<DeviceAnswer>),
+    /// Asks for what its person signs to let it in, while it waits for them
+    /// (`FromHome::Waits`). Each is answered a request of its own, and the one
+    /// before is good no more, whichever connection that was made on. So a
+    /// device asks once its person does, and never by itself as it comes again:
+    /// that would end the request they are signing.
+    LetIn,
+    /// What they signed, with a passkey: their account's pages handed it to the
+    /// app on this computer. It is answered `Admitted`, or refused as an answer
+    /// to a hello is.
+    LetInAnswer(Box<PasskeyAnswer>),
     Connect {
         client_id: Id,
         certificate: Box<Certificate>,
+        reads: u64,
     },
     /// Asks for a new certificate. The old one only finds the device and is
     /// proof of nothing.
     Renew {
         client_id: Id,
         certificate: Option<Box<Certificate>>,
+        reads: u64,
     },
     Proof(Box<Proof>),
     /// What the device can do, by name.
     Capabilities(Vec<String>),
     Intent(Box<Intent>),
+    /// The one tunnel key this device goes to the home's link by, in the place
+    /// of the one it said before and of no other device's. Without this a device
+    /// that said hello another way could not come by the link: nobody knocks
+    /// there whose key the home does not know. It is answered `Listed`.
+    Tunnel(PeerKey),
 }
 
 /// How a device stands with the home.
@@ -323,17 +366,120 @@ pub struct StreamGrant {
     pub expires_at: u64,
 }
 
+/// How far ahead of a device's clock the time of its home's `Ways` may be.
+const AHEAD_MS: u64 = 24 * 60 * 60 * 1_000;
+
+const fn is_taken(at: u64, now: u64) -> bool {
+    at <= now.saturating_add(AHEAD_MS)
+}
+
+/// How a home is reached from anywhere, as it tells the devices it lets in.
+///
+/// It says where to look, and nothing of who is there: a way is the home's once
+/// whoever is there has shown it (`whose`), by the one key the device knows the
+/// home by. A device goes to another way once it has lost the one it uses, and no
+/// sooner for being told of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ways {
+    /// When any of this last changed (`next_at`).
+    pub at: u64,
+    /// Where a browser opens it too, the one to take first at the front.
+    pub addresses: Vec<Home>,
+    /// Its link, where that is on.
+    pub link: Option<PlainLink>,
+}
+
+impl Ways {
+    /// The time a home gives a change it makes at `now`, `last` being the one it
+    /// gave before: later than that, though its clock was put back. One from so
+    /// far ahead that no device took it counts for nothing. That a home was
+    /// restored is a change.
+    pub fn next_at(last: Option<u64>, now: u64) -> u64 {
+        let taken = last.filter(|last| is_taken(*last, now));
+        taken.map_or(now, |last| now.max(last.saturating_add(1)))
+    }
+
+    /// Whether a device that knows the home by `key` takes these for its, `had`
+    /// being the ones it has: later ones, or the very same again. Older ones are
+    /// of a home that was put back, ones from far ahead would silence every later
+    /// word, and a link that names another key leads to another home.
+    pub fn is_news(&self, key: &HomeKey, had: Option<&Self>, now: u64) -> bool {
+        let is_its = self.link.as_ref().is_none_or(|link| link.home_key() == key);
+        let is_later = had.is_none_or(|had| self.at > had.at || self == had);
+        is_its && is_later && self.is_taken(now)
+    }
+
+    /// Whether a device takes them at `now`, as far as their time goes. A home
+    /// whose own are none by its clock, which was ahead as it told them, tells
+    /// them anew.
+    pub const fn is_taken(&self, now: u64) -> bool {
+        is_taken(self.at, now)
+    }
+
+    /// The addresses a device goes to, `first` being where its person added the
+    /// home: one in a private network only where that was one.
+    pub fn open_to(&self, first: &Home) -> impl Iterator<Item = &Home> {
+        let is_private = leads(first.host()) == Leads::Private;
+        let goes = move |it: &&Home| is_private || leads(it.host()) != Leads::Private;
+        self.addresses.iter().filter(goes)
+    }
+
+    fn read(fields: Fields<'_>) -> Result<Self, Invalid> {
+        let abroad = |value: &Value| {
+            let address = home(value)?;
+            let is_way = address.as_str().starts_with("https://");
+            (is_way && leads(address.host()) != Leads::Nowhere).then_some(address)
+        };
+        Ok(Self {
+            at: fields.need("at", time)?,
+            addresses: fields.need("addresses", |value| {
+                let given = value.as_list().filter(|all| all.len() <= MAX_ADDRESSES)?;
+                let all: Vec<Home> = given.iter().map(abroad).collect::<Option<_>>()?;
+                let mut each = all.iter().enumerate();
+                let once = each.all(|(at, it)| !all[..at].contains(it));
+                once.then_some(all)
+            })?,
+            link: fields.may("link", |value| PlainLink::parse(value.as_text()?).ok())?,
+        })
+    }
+
+    fn members(&self) -> Members {
+        let addresses = self.addresses.iter().map(|it| it.as_str().into());
+        let own = [
+            ("at", number(self.at)),
+            ("addresses", Value::List(addresses.collect())),
+        ];
+        let mut members = message("ways", own);
+        if let Some(link) = &self.link {
+            members.insert("link".to_owned(), link.as_str().into());
+        }
+        members
+    }
+}
+
 /// A message a home sends.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FromHome {
     SignInRequest(Box<Request>),
+    /// What the device's person signs to let it in. The device opens their
+    /// account's pages with it once it has held it to what it knows: the address
+    /// it went to and its own key.
+    LetInRequest(Box<Request>),
     Admitted {
         client_id: Id,
         certificate: Box<Certificate>,
         standing: Standing,
+        /// The key that the home is known by, at every address and for life
+        /// (`whose`). Where the device knew one already, it is that.
+        home_key: HomeKey,
     },
-    /// The device proved its key and waits for its person. The message is what
-    /// it shows them meanwhile: where they answer for it.
+    /// Whether the tunnel key the device said last is listed as its own. One that
+    /// is another device's is not, and stays that one's: the device draws itself
+    /// another and says that.
+    Listed(bool),
+    /// The device proved its key and waits for its person, who lets it in from
+    /// another place of theirs, or here by a passkey (`FromDevice::LetIn`). The
+    /// message is what it shows them meanwhile: where else they answer for it.
     Waits(String),
     /// Why a hello or its answer let nobody in. The channel closes on it.
     Refused {
@@ -360,6 +506,7 @@ pub enum FromHome {
         client_id: Id,
         grant_id: Option<Id>,
     },
+    Ways(Ways),
 }
 
 /// The members of a message of one of `own` types, and which it is.
@@ -456,14 +603,15 @@ impl FromDevice {
                 Self::Capabilities(fields.need("capabilities", |value| names(value, capability))?)
             }
             "connect" => {
-                holds(fields, &["client_id", "certificate"], &[])?;
+                holds(fields, &["client_id", "certificate", "reads"], &[])?;
                 Self::Connect {
                     client_id: fields.need("client_id", id)?,
                     certificate: fields.need("certificate", certificate)?,
+                    reads: fields.need("reads", reads)?,
                 }
             }
             "hello" => {
-                let own = ["kid", "identifier", "holder_kind", "display_name"];
+                let own = ["kid", "identifier", "holder_kind", "display_name", "reads"];
                 holds(fields, &own, &["admission"])?;
                 Self::Hello(Box::new(Hello {
                     kid: fields.need("kid", digest)?,
@@ -474,6 +622,7 @@ impl FromDevice {
                         Some(name.to_owned())
                     })?,
                     admission: fields.may("admission", Admission::read)?,
+                    reads: fields.need("reads", reads)?,
                 }))
             }
             "intent" => {
@@ -496,16 +645,31 @@ impl FromDevice {
                     confirmation: fields.may("confirmation_id", id)?,
                 }))
             }
+            "let_in" => {
+                holds(fields, &[], &[])?;
+                Self::LetIn
+            }
+            "let_in_answer" => {
+                holds(fields, &["answer"], &[])?;
+                Self::LetInAnswer(fields.need("answer", |value| {
+                    PasskeyAnswer::read(value).ok().map(Box::new)
+                })?)
+            }
             "proof" => {
                 holds(fields, &["proof"], &[])?;
                 Self::Proof(fields.need("proof", |value| Proof::read(value).ok().map(Box::new))?)
             }
             "renew" => {
-                holds(fields, &["client_id"], &["certificate"])?;
+                holds(fields, &["client_id", "reads"], &["certificate"])?;
                 Self::Renew {
                     client_id: fields.need("client_id", id)?,
                     certificate: fields.may("certificate", certificate)?,
+                    reads: fields.need("reads", reads)?,
                 }
+            }
+            "tunnel" => {
+                holds(fields, &["key"], &[])?;
+                Self::Tunnel(fields.need("key", |value| PeerKey::parse(value.as_text()?))?)
             }
             _ => {
                 holds(fields, &["answer"], &[])?;
@@ -521,11 +685,14 @@ impl FromDevice {
         match self {
             Self::Hello(_) => "hello",
             Self::SignInAnswer(_) => "sign_in_answer",
+            Self::LetIn => "let_in",
+            Self::LetInAnswer(_) => "let_in_answer",
             Self::Connect { .. } => "connect",
             Self::Renew { .. } => "renew",
             Self::Proof(_) => "proof",
             Self::Capabilities(_) => "capabilities",
             Self::Intent(_) => "intent",
+            Self::Tunnel(_) => "tunnel",
         }
     }
 
@@ -540,6 +707,7 @@ impl FromDevice {
                         ("identifier", text(hello.identifier)),
                         ("holder_kind", hello.holder.name().into()),
                         ("display_name", hello.display_name.as_str().into()),
+                        ("reads", number(hello.reads)),
                     ],
                 );
                 if let Some(admission) = &hello.admission {
@@ -548,21 +716,28 @@ impl FromDevice {
                 members
             }
             Self::SignInAnswer(answer) => message(kind, [("answer", answer.to_json())]),
+            Self::LetIn => message(kind, []),
+            Self::LetInAnswer(answer) => message(kind, [("answer", answer.to_json())]),
+            Self::Tunnel(key) => message(kind, [("key", text(key))]),
             Self::Connect {
                 client_id,
                 certificate,
+                reads,
             } => message(
                 kind,
                 [
                     ("client_id", text(client_id)),
                     ("certificate", certificate.to_json()),
+                    ("reads", number(*reads)),
                 ],
             ),
             Self::Renew {
                 client_id,
                 certificate,
+                reads,
             } => {
-                let mut members = message(kind, [("client_id", text(client_id))]);
+                let own = [("client_id", text(client_id)), ("reads", number(*reads))];
+                let mut members = message(kind, own);
                 if let Some(certificate) = certificate {
                     members.insert("certificate".to_owned(), certificate.to_json());
                 }
@@ -629,11 +804,13 @@ impl FromHome {
         let (kind, fields) = opened(value, &HOME_TYPES, &DEVICE_TYPES)?;
         Ok(match kind {
             "admitted" => {
-                holds(fields, &["client_id", "certificate", "standing"], &[])?;
+                let own = ["client_id", "certificate", "standing", "home_key"];
+                holds(fields, &own, &[])?;
                 Self::Admitted {
                     client_id: fields.need("client_id", id)?,
                     certificate: fields.need("certificate", certificate)?,
                     standing: fields.need("standing", Standing::read)?,
+                    home_key: fields.need("home_key", |value| HomeKey::parse(value.as_text()?))?,
                 }
             }
             "answer" => {
@@ -677,6 +854,18 @@ impl FromHome {
                     subject: fields.may("subject", subject)?,
                 }))
             }
+            "let_in_request" => {
+                holds(fields, &["request"], &[])?;
+                let of_one = |value: &Value| {
+                    let request = Request::read(value).ok();
+                    request.filter(|it| matches!(it.purpose, Purpose::LetIn { .. }))
+                };
+                Self::LetInRequest(Box::new(fields.need("request", of_one)?))
+            }
+            "listed" => {
+                holds(fields, &["is"], &[])?;
+                Self::Listed(fields.need("is", Value::as_bool)?)
+            }
             "refused" => {
                 holds(fields, &["error"], &[])?;
                 let (class, message) = fields.need("error", refusal)?;
@@ -691,9 +880,11 @@ impl FromHome {
             }
             "sign_in_request" => {
                 holds(fields, &["request"], &[])?;
-                Self::SignInRequest(
-                    fields.need("request", |value| Request::read(value).ok().map(Box::new))?,
-                )
+                let of_one = |value: &Value| {
+                    let request = Request::read(value).ok();
+                    request.filter(|it| it.purpose == Purpose::SignIn)
+                };
+                Self::SignInRequest(Box::new(fields.need("request", of_one)?))
             }
             "waits" => {
                 holds(fields, &["message"], &[])?;
@@ -702,6 +893,10 @@ impl FromHome {
                     return Err(invalid("message").into());
                 }
                 Self::Waits(said.to_owned())
+            }
+            "ways" => {
+                holds(fields, &["at", "addresses"], &["link"])?;
+                Self::Ways(Ways::read(fields)?)
             }
             _ => {
                 holds(fields, &Standing::FIELDS, &[])?;
@@ -714,6 +909,7 @@ impl FromHome {
     pub const fn kind(&self) -> &'static str {
         match self {
             Self::SignInRequest(_) => "sign_in_request",
+            Self::LetInRequest(_) => "let_in_request",
             Self::Admitted { .. } => "admitted",
             Self::Waits(_) => "waits",
             Self::Refused { .. } => "refused",
@@ -724,25 +920,32 @@ impl FromHome {
             Self::Stream(_) => "grant",
             Self::Event { .. } => "event",
             Self::Revoke { .. } => "revoke",
+            Self::Ways(_) => "ways",
+            Self::Listed(_) => "listed",
         }
     }
 
     pub fn to_json(&self) -> Value {
         let kind = self.kind();
         Value::Object(match self {
-            Self::SignInRequest(request) => message(kind, [("request", request.to_json())]),
+            Self::SignInRequest(request) | Self::LetInRequest(request) => {
+                message(kind, [("request", request.to_json())])
+            }
             Self::Admitted {
                 client_id,
                 certificate,
                 standing,
+                home_key,
             } => message(
                 kind,
                 [
                     ("client_id", text(client_id)),
                     ("certificate", certificate.to_json()),
                     ("standing", object(standing.members())),
+                    ("home_key", text(home_key)),
                 ],
             ),
+            Self::Listed(is) => message(kind, [("is", Value::Bool(*is))]),
             Self::Waits(said) => message(kind, [("message", said.as_str().into())]),
             Self::Refused {
                 class,
@@ -780,6 +983,7 @@ impl FromHome {
                 }
                 members
             }
+            Self::Ways(ways) => ways.members(),
             Self::Event { grant_id, payload } => message(
                 kind,
                 [

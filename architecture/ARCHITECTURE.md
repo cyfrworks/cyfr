@@ -312,6 +312,7 @@ The Gate returns `Admitted<Op>`, the sole capability accepted by handlers. Insid
 | `SignIn` | `POST /auth/sign-in` | Account key signature over this home's challenge | Browser |
 | `Setup` | `POST /auth/setup` | Home's one-use setup token, posted by the kernel from `/setup#…` | Browser |
 | `Invite` | `POST /auth/invite` | One-use invitation code from `/invite#…` | Browser |
+| `HomeProof` | `GET /auth/whose` | Nothing: it lets nobody in. Whoever asks is shown which home this is, by a signature over what they drew and how they came | — |
 | `DeviceUnlock` | `POST /auth/device/complete` | One-use ticket that `session.unlock` issued over the device channel, posted by the native host itself | Browser |
 | `DeviceChannel` | `GET /device/websocket` | Per-connection proof of the device's key, under the certificate it has or for a new one. On a device's first connection its hello carries its key's ID, its account, its `holder_kind`, and any setup token or invitation code; the home answers with its sign-in challenge, the device signs it, and admission issues its first certificate, under which the same connection continues | Machine |
 | `OAuthCallback` | `GET` / `POST /auth/oauth/callback` | `GET` serves the kernel document, static and reading no cookie; `POST` submits the one-use `state` and `code` of one pending grant, accepted only under the session that asked for it | `GET`: — · `POST`: browser |
@@ -322,7 +323,7 @@ The Gate returns `Admitted<Op>`, the sole capability accepted by handlers. Insid
 | `Health` | `GET /api/health`, `/api/health/ready` | Process liveness/readiness only | — |
 | `Telemetry` | `GET /api/health/metrics` (loopback listener only) | Listener binding; counts and timings only, no identifiers | — |
 
-**Non-HTTP admin socket.** `cyfrd`'s admin socket is a local Unix socket inside the home's runtime directory restricted to the home's OS user. It answers three fixed queries (`roster`, `dump`, `link-text`) and does two things about an outbox record that a consumer gave up on, by its number (`retry`, `dismiss`), for `cyfrd admin` without HTTP, the Gate, or an `AdmissionEntry` ([cyfr-host.md](modules/cyfr-host.md) §3.1).
+**Non-HTTP admin socket.** `cyfrd`'s admin socket is a local Unix socket inside the home's runtime directory restricted to the home's OS user. It answers three fixed queries (`roster`, `dump`, `link-text`), does two things about an outbox record that a consumer gave up on, by its number (`retry`, `dismiss`), and two about the link, which let nobody in (`expect`, `link-moves`), for `cyfrd admin` without HTTP, the Gate, or an `AdmissionEntry` ([cyfr-host.md](modules/cyfr-host.md) §3.1).
 
 *Browser* and *machine* `Origin` rules are defined in [SECURITY.md](SECURITY.md) §8.1. The two operation doors enforce the rule matching whichever credential is presented. Emissary's route table ([emissary.md](modules/emissary.md) §3.2) and `prima::AdmissionEntry` bind directly to `contracts/admission.json`, and an automated check asserts parity across `contracts/admission.json`, code, and this table.
 

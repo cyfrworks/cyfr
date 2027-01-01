@@ -25,8 +25,8 @@ fn is_worked(name: &str, json: &Json, keys: &Json, signer: &str, issued_at: u64)
     let binding = challenge.binding().clone();
     let session = challenge.session().cloned();
     let purpose = match (challenge.purpose(), session) {
-        ("connect", None) => Purpose::Connect,
-        ("renew", None) => Purpose::Renew,
+        ("connect", None) => Purpose::Connect(*challenge.came().unwrap()),
+        ("renew", None) => Purpose::Renew(*challenge.came().unwrap()),
         ("unlock", Some(session)) => Purpose::Unlock { session },
         ("lock", Some(session)) => {
             assert_eq!(challenge.expires_at(), None);
@@ -64,10 +64,10 @@ fn a_connections_proof_is_held_to_its_challenge() {
     assert_eq!(vectors.texts("purposes"), PURPOSES[..2]);
 
     let challenges = challenges(&vectors);
-    assert_eq!(challenges.len(), 7);
+    assert_eq!(challenges.len(), 11);
     let issued_at = integer(vectors.section("issued_at"));
     let proofs = vectors.section("proofs").as_object().unwrap();
-    assert_eq!(proofs.len(), 3);
+    assert_eq!(proofs.len(), 5);
     for (name, json) in proofs {
         let signer = if name == "by_another_key" {
             "device_2"
@@ -76,11 +76,16 @@ fn a_connections_proof_is_held_to_its_challenge() {
         };
         is_worked(name, json, vectors.section("keys"), signer, issued_at);
         let read = Proof::read(&value(json)).unwrap();
-        assert_eq!(*read.challenge(), challenges[read.challenge().purpose()]);
+        let of = if name == "by_another_key" {
+            "connect"
+        } else {
+            name
+        };
+        assert_eq!(*read.challenge(), challenges[of]);
     }
 
     let cases = vectors.cases("proof_cases");
-    assert_eq!(cases.len(), 12);
+    assert_eq!(cases.len(), 16);
     for case in cases {
         let held = &challenges[text(&case["held"])];
         let came = proven(
@@ -99,7 +104,7 @@ fn a_connections_proof_is_held_to_its_challenge() {
 fn a_malformed_challenge_is_refused() {
     let vectors = vectors("device_cert");
     let cases = vectors.cases("challenge_refusals");
-    assert_eq!(cases.len(), 3);
+    assert_eq!(cases.len(), 7);
     for case in cases {
         let why = Challenge::read(&value(&case["challenge"])).unwrap_err();
         assert_eq!(said(&why), refusal(case), "{}", case["name"]);
@@ -166,6 +171,7 @@ fn a_mismatch_names_the_first_field_that_differs() {
             "home" => Json::from("https://hub.example"),
             "purpose" => {
                 held.as_object_mut().unwrap().remove("session_id");
+                held["device_reads"] = Json::from(1);
                 Json::from("renew")
             }
             other => panic!("{other}"),

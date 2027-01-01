@@ -85,6 +85,8 @@ mod older;
 mod places;
 #[path = "home/rates.rs"]
 mod rates;
+#[path = "home/reached.rs"]
+mod reached;
 #[path = "home/removal.rs"]
 mod removal;
 #[path = "home/restore.rs"]
