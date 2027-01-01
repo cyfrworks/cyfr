@@ -228,7 +228,7 @@ Only headers listed in `wit/host.wit` are forwarded; signature headers are never
 
 ### 4.8 OAuth callback
 
-A provider grant returns by one protocol for both of Prism's hosts, pinned by `oauth_return.json` ([prism.md](prism.md) §4.8). The provider's registered redirect is always this home's own `https://<home>/auth/oauth/callback`, so a native client adds no redirect at any provider.
+A provider grant returns by one protocol for both of Prism's hosts, pinned by `oauth_return.json` ([prism.md](prism.md) §4.8). The provider's registered redirect is this home's own `/auth/oauth/callback`, at an address that a browser opens ([sanctum.md](sanctum.md) §4.9), so a native client adds no redirect at any provider.
 
 - **`state`** is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. The home stores its hash, and it is good once; the pending grant is Sanctum's ([sanctum.md](sanctum.md)).
 - **`GET /auth/oauth/callback`** serves the static kernel document and reads no cookie. The page clears its own address at once and reads nothing but the prefix of `state`. For `b.` it posts `{state, code}` itself, with the `SameSite=Strict` session cookie and exact `Origin`. For `n.` it shows one button, *Return to the CYFR app*, whose link is `run.cyfr.app:/oauth?state=…&code=…` and carries nothing else; the native host that receives it posts `{state, code}` under its own session and the home's exact `Origin`.
