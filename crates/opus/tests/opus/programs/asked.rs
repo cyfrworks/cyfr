@@ -180,9 +180,11 @@ async fn a_program_that_refuses_says_why_in_its_own_words() {
 /// Each is asked of a program of one's own, and of one for thinking.
 #[tokio::test]
 async fn nobody_asks_a_program_of_somebody_elses() {
-    let (home, program) = Home::with_brain().await;
+    let home = Home::live_on(FakeBackends::serve().await).await;
+    let program = FakeBrain::plays(&home.backends, COMMAND);
     let _speaks = home.speaks();
-    home.creates(&shell()).await.unwrap();
+    home.signs_for(&thinker(), false).await;
+    home.signs_for(&shell(), false).await;
     lets_in(&home.sanctum, &bob()).await;
     let (who, me, _) = signs_in(&home.sanctum, &bob()).await;
     let theirs = Home {

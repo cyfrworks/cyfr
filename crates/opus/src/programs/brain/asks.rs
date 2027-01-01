@@ -41,7 +41,7 @@ use crate::ops::{
 };
 use crate::programs::held::{Holds, lock};
 use crate::programs::output::Line;
-use crate::programs::rows::{self, Session as Row};
+use crate::programs::rows::{self, Program, Session as Row};
 use crate::programs::sessions::{BEING_INSTALLED, Does, Enter, Wants};
 use crate::programs::{NOT_KNOWN, ProgramUser, Programs};
 
@@ -145,7 +145,16 @@ impl Programs<'_> {
         by: &ProgramUser,
         name: &str,
     ) -> Result<BrainAnswer<BrainModels>, Refusal> {
-        let said = self.is_asked(by, name, Question::Models).await?;
+        let program = self.opus.thinks(name, &by.enter).await?;
+        self.offers(by, &program).await
+    }
+
+    async fn offers(
+        &self,
+        by: &ProgramUser,
+        program: &Program,
+    ) -> Result<BrainAnswer<BrainModels>, Refusal> {
+        let said = self.is_asked(by, program, Question::Models).await?;
         answer(said.event, |event| match event {
             Event::Models(listing) => Some(listing.into()),
             _ => None,
@@ -159,16 +168,17 @@ impl Programs<'_> {
         by: &ProgramUser,
         name: &str,
     ) -> Result<BrainAnswer<BrainStatus>, Refusal> {
-        Ok(self.stands(by, name).await?.0)
+        let program = self.opus.thinks(name, &by.enter).await?;
+        Ok(self.stands(by, &program).await?.0)
     }
 
     /// The same, and the revision the program was at.
     async fn stands(
         &self,
         by: &ProgramUser,
-        name: &str,
+        program: &Program,
     ) -> Result<(BrainAnswer<BrainStatus>, u64), Refusal> {
-        let said = self.is_asked(by, name, Question::Status).await?;
+        let said = self.is_asked(by, program, Question::Status).await?;
         let status = answer(said.event, |event| match event {
             Event::Status(status) => Some(status.into()),
             _ => None,
@@ -188,7 +198,7 @@ impl Programs<'_> {
         let installs = || self.opus.held.installs(&now.server);
         let asked = match installs() {
             true => None,
-            false => Some(self.stands(&by, &program).await),
+            false => Some(self.stands(&by, &now).await),
         };
         // Whoever asked just before that began heard of what is no more.
         let Some(asked) = asked.filter(|_| !installs()) else {
@@ -251,7 +261,7 @@ impl Programs<'_> {
         if self.opus.held.installs(&now.server) {
             return Err(BEING_INSTALLED);
         }
-        let listed = match self.models(&by, &program).await? {
+        let listed = match self.offers(&by, &now).await? {
             BrainAnswer::Answered(listed) => listed,
             BrainAnswer::Refused(refused) => {
                 return Ok(ProgramModelsAnswer::Unanswered(unanswered(
@@ -270,19 +280,18 @@ impl Programs<'_> {
         })
     }
 
-    /// What the program `name` answers `question`, to whoever asks it that now.
+    /// What `program` answers `question`, to whoever asks it that now.
     async fn is_asked(
         &self,
         by: &ProgramUser,
-        name: &str,
+        program: &Program,
         question: Question,
     ) -> Result<Said, Refusal> {
-        let program = self.opus.thinks(name, &by.enter).await?;
-        let (held, server) = (&self.opus.held, program.server);
+        let (held, server) = (&self.opus.held, program.server.clone());
         let mark = held.mark(&server);
         let asked = held.asking.one((server, program.revision, mark, question));
         let asks = || {
-            self.asks(by, name, |id| {
+            self.asks(by, &program.name, |id| {
                 let query = Query { id, keys: None };
                 match question {
                     Question::Models => Command::Models(query),
