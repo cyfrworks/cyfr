@@ -279,8 +279,13 @@ impl Outward {
             if is_use {
                 drop(of.whose.goes(&of.opus, tx, &of.server)?);
             }
-            limits.timeout_ms = renewed.lasts(limits.timeout_ms, tx.now())?;
-            Ok::<_, Refusal>((of.leave(tx, line)?, limits))
+            let allowed = of.leave(tx, line)?;
+            // It lasts as what goes with it does: another call may have renewed
+            // that meanwhile.
+            if allowed.attaches() == renewed.attaches() {
+                limits.timeout_ms = renewed.lasts(limits.timeout_ms, tx.now())?;
+            }
+            Ok::<_, Refusal>((allowed, limits))
         });
         let (allowed, limits) = allowed.await?;
         let attach = Attach {

@@ -510,6 +510,17 @@ async fn goes_on(sanctum: &Sanctum, entry: EntryId, is_entered: bool) {
     renewed.await;
 }
 
+/// Has an account be renewed with a token that lasts until `expires_at`.
+pub async fn lasts_until(sanctum: &Sanctum, entry: EntryId, expires_at: u64) {
+    renews(sanctum, entry).await;
+    let made = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.expires_at = Some(expires_at);
+        rows.set_entry(&row)
+    });
+    made.await;
+}
+
 /// Has an account be renewed as one that may do `scopes`.
 pub async fn may_do(sanctum: &Sanctum, entry: EntryId, scopes: &[&str]) {
     renews(sanctum, entry).await;
