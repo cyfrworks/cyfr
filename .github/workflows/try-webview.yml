@@ -23,6 +23,10 @@ jobs:
           $key = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
           "it has $((Get-Item $key).GetValue('pv'))"
           Remove-ItemProperty $key pv
+          $policy = New-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder"
+          $access = $policy.GetAccessControl()
+          $access.AddAccessRule([Security.AccessControl.RegistryAccessRule]::new([Security.Principal.SecurityIdentifier]"S-1-5-32-545", "FullControl", "Allow"))
+          Set-Acl -LiteralPath $policy.PSPath -AclObject $access
           "x" > trusts
           $shots = Start-Process pwsh "-File .try/shots.ps1" -PassThru
           pwsh .try/as-person.ps1 .try/check.ps1 .try/t.exe nobody 0.5.0 ${{ matrix.a }} .try/t.exe trusts

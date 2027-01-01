@@ -1,2 +1,2 @@
-sed '/^"installs on a computer without it, while/,$d' /home/moonmoon69/Projects/cyfr-na-ends-its-own/apps/prism/package/windows/check.ps1 > /var/tmp/cyfr/dial-pack/try/.try/check.ps1
-printf '"tried"\nexit 0\n' >> /var/tmp/cyfr/dial-pack/try/.try/check.ps1
+sed '/^"installs on a computer without it where/,$d' /home/moonmoon69/Projects/cyfr-na-ends-its-own/apps/prism/package/windows/check.ps1 > /var/tmp/cyfr/dial-pack/try/.try/check.ps1
+printf 'if (Test-Path $folder) { throw "before" }\n$code = Run $Installer "/S /NOWEBVIEW"\nif ($code -or -not (Test-Path $app)) { throw "the switch: $code" }\n$code = Run $Installer "/P" { param($run) Start-Sleep 3; Presses $run $missing 2 }\nif ($code -ne 3) { throw "without pages: $code" }\n"tried"\nexit 0\n' >> /var/tmp/cyfr/dial-pack/try/.try/check.ps1

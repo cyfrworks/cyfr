@@ -50,6 +50,8 @@ $uninstaller = Join-Path $folder "uninstall.exe"
 $data = Join-Path $local "run.cyfr.app"
 # As the app has its key and its homes there.
 $written = Join-Path $data "written"
+# And what the app itself writes as it starts: which release it is.
+$keeps = Join-Path $data "kept.json"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CYFR"
 $scheme = "HKCU:\Software\Classes\run.cyfr.app"
 $shortcuts = @("Programs", "DesktopDirectory" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "CYFR.lnk" })
@@ -218,7 +220,7 @@ function Removed($arguments, $kept) {
   $left = Left
   "left behind after ${arguments}:"
   $left | ForEach-Object { "  $_" }
-  $more = @($left | Where-Object { $_ -notmatch $always -and -not ($kept -and $_ -in $data, $written) })
+  $more = @($left | Where-Object { $_ -notmatch $always -and -not ($kept -and $_ -in $data, $written, $keeps) })
   if ($more) { throw "more is left than was to be: $($more -join '; ')" }
   if ((Test-Path -LiteralPath $written) -ne $kept) { throw "$written is there: $(-not $kept)" }
 }
@@ -257,6 +259,17 @@ Without "given up later" "" {
   Presses $run $waits 4
   Presses $run $waits 2
 }
+# It comes to its next page, and is given up there.
+function GivesUp($run) {
+  Presses $run "Destination Folder" 2
+  if (-not $run.WaitForExit(10000)) { $run.Kill(); throw "the installer did not end" }
+  if (Test-Path $entry) { throw "the installer went on by itself" }
+}
+function GoesOn {
+  $run = Start-Process $Installer -PassThru
+  Presses $run $first 1
+  GivesUp $run
+}
 "goes on once WebView2 is there"
 $run = Start-Process $Installer -PassThru
 Presses $run $first 1
@@ -264,10 +277,27 @@ Presses $run $missing 1
 Until "the installer did not wait" 30 { [Of.Windows]::That($run.Id, $waits) -ne [IntPtr]::Zero }
 New-Item "HKCU:\SOFTWARE\$webview" -Force | New-ItemProperty -Name pv -Value "1.0.0.0" | Out-Null
 Presses $run $waits 4
-Presses $run "Destination Folder" 2
-if (-not $run.WaitForExit(10000)) { $run.Kill(); throw "the installer did not end" }
-if (Test-Path $entry) { throw "the installer went on by itself" }
+GivesUp $run
 Get-Process $script:browser.Name.Replace(".exe", "") -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+Remove-Item "HKCU:\SOFTWARE\$webview"
 
+"goes on where a company has said which WebView2 its programs take"
+$policy = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder"
+$env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = "C:\of a company"
+GoesOn
+$env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $null
+foreach ($name in "run.cyfr.app", "prism.exe", "*") {
+  New-ItemProperty -LiteralPath $policy -Name $name -Value "C:\of a company" | Out-Null
+  GoesOn
+  [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($policy.Substring(6), $true).DeleteValue($name)
+}
+New-ItemProperty -LiteralPath $policy -Name "another.exe" -Value "C:\of a company" | Out-Null
+Without "for another program" "/S"
+
+if (Test-Path $folder) { throw "before" }
+$code = Run $Installer "/S /NOWEBVIEW"
+if ($code -or -not (Test-Path $app)) { throw "the switch: $code" }
+$code = Run $Installer "/P" { param($run) Start-Sleep 3; Presses $run $missing 2 }
+if ($code -ne 3) { throw "without pages: $code" }
 "tried"
 exit 0
