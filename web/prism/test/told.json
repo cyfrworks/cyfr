@@ -1018,6 +1018,146 @@
       "name": "flex-div-mixed",
       "html": "<div style=\"display:flex\"><div>SAYSa <span>SAYSb</span> <b>SAYSc</b></div></div>",
       "told": true
+    },
+    {
+      "name": "description-button",
+      "html": "<button aria-description=\"SAYS\">Thread</button>",
+      "told": false
+    },
+    {
+      "name": "describedby-hidden",
+      "html": "<button aria-describedby=\"a1\">Thread</button><p id=\"a1\" hidden>SAYS</p>",
+      "told": true
+    },
+    {
+      "name": "describedby-visible",
+      "html": "<button aria-describedby=\"a2\">Thread</button><p id=\"a2\">SAYS</p>",
+      "told": true
+    },
+    {
+      "name": "describedby-displaynone",
+      "html": "<button aria-describedby=\"a3\">Thread</button><span id=\"a3\" style=\"display:none\">SAYS</span>",
+      "told": true
+    },
+    {
+      "name": "describedby-ariahidden",
+      "html": "<button aria-describedby=\"a4\">Thread</button><span id=\"a4\" aria-hidden=\"true\">SAYS</span>",
+      "told": true
+    },
+    {
+      "name": "describedby-inside-hidden",
+      "html": "<button aria-describedby=\"a5\">Thread<span id=\"a5\" hidden>SAYS</span></button>",
+      "told": true
+    },
+    {
+      "name": "describedby-inside-unseen",
+      "html": "<button aria-describedby=\"a6\">Thread<span id=\"a6\" style=\"position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)\">SAYS</span></button>",
+      "told": true
+    },
+    {
+      "name": "describedby-two",
+      "html": "<button aria-describedby=\"a7 a8\">Thread</button><p id=\"a7\" hidden>SAYSa</p><p id=\"a8\" hidden>SAYSb</p>",
+      "told": true
+    },
+    {
+      "name": "describedby-late",
+      "html": "<button id=\"b9\">Thread</button><p id=\"a9\" hidden></p><script>setTimeout(()=>{document.getElementById(\"a9\").textContent=\"SAYS\";document.getElementById(\"b9\").setAttribute(\"aria-describedby\",\"a9\")},1500)</script>",
+      "told": true
+    },
+    {
+      "name": "describedby-changes",
+      "html": "<button aria-describedby=\"a10\">Thread</button><p id=\"a10\" hidden>before</p><script>setTimeout(()=>{document.getElementById(\"a10\").textContent=\"SAYS\"},1500)</script>",
+      "told": true
+    },
+    {
+      "name": "described-by-title",
+      "html": "<button title=\"SAYS\">Thread</button>",
+      "told": true
+    },
+    {
+      "name": "title-same-as-name",
+      "html": "<button title=\"Thread SAYS\">Thread SAYS</button>",
+      "told": true
+    },
+    {
+      "name": "inside-unseen",
+      "html": "<button>Thread<span style=\"position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)\">, SAYS</span></button>",
+      "told": true
+    },
+    {
+      "name": "label-full",
+      "html": "<button aria-label=\"Thread, SAYS\">Thread</button>",
+      "told": true
+    },
+    {
+      "name": "tab-description",
+      "html": "<div role=\"tablist\"><button role=\"tab\" aria-description=\"SAYS\">Messages</button></div>",
+      "told": false
+    },
+    {
+      "name": "tab-describedby",
+      "html": "<div role=\"tablist\"><button role=\"tab\" aria-describedby=\"a11\">Messages</button></div><p id=\"a11\" hidden>SAYS</p>",
+      "told": true
+    },
+    {
+      "name": "link-description",
+      "html": "<a href=\"#\" aria-description=\"SAYS\">Thread</a>",
+      "told": false
+    },
+    {
+      "name": "link-describedby",
+      "html": "<a href=\"#\" aria-describedby=\"a12\">Thread</a><p id=\"a12\" hidden>SAYS</p>",
+      "told": true
+    },
+    {
+      "name": "input-description",
+      "html": "<input aria-label=\"Message\" aria-description=\"SAYS\">",
+      "told": false
+    },
+    {
+      "name": "input-describedby",
+      "html": "<input aria-label=\"Message\" aria-describedby=\"a13\"><p id=\"a13\" hidden>SAYS</p>",
+      "told": true
+    },
+    {
+      "name": "div-description",
+      "html": "<div role=\"group\" aria-label=\"g\" aria-description=\"SAYS\">x</div>",
+      "told": false
+    },
+    {
+      "name": "details-description",
+      "html": "<details><summary aria-description=\"SAYS\">More</summary>x</details>",
+      "told": false
+    },
+    {
+      "name": "details-describedby",
+      "html": "<details><summary aria-describedby=\"a14\">More</summary>x</details><p id=\"a14\" hidden>SAYS</p>",
+      "told": true
+    },
+    {
+      "name": "img-description",
+      "html": "<span role=\"img\" aria-label=\"i\" aria-description=\"SAYS\"></span>",
+      "told": false
+    },
+    {
+      "name": "describedby-in-template-row",
+      "html": "<ul><li><button aria-describedby=\"a15\">Thread<span class=\"news\"></span></button><span id=\"a15\" hidden>SAYS</span></li></ul>",
+      "told": true
+    },
+    {
+      "name": "describedby-nothing",
+      "html": "<button aria-describedby=\"is-SAYS\">Thread</button>",
+      "told": false
+    },
+    {
+      "name": "describedby-one-of-two",
+      "html": "<button aria-describedby=\"b1 gone\">Thread</button><p id=\"b1\" hidden>SAYS</p>",
+      "told": true
+    },
+    {
+      "name": "description-and-describedby",
+      "html": "<button aria-description=\"SAYSa\" aria-describedby=\"b2\">Thread</button><p id=\"b2\" hidden>SAYSb</p>",
+      "told": false
     }
   ]
 }

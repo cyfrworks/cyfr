@@ -114,6 +114,14 @@ class Posts {
 
 const user = (content, uuid) => ({ type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null });
 
+// What is said of a message to the session: where it came from, and none of its
+// words, which may be as long as a post is.
+function said(message) {
+  if (!message.isReplay) return message;
+  const { kind, subkind, senderTaskId } = message.origin ?? {};
+  return { type: message.type, isReplay: true, origin: { kind, subkind, senderTaskId } };
+}
+
 // The one query of this process.
 let running;
 
@@ -265,6 +273,9 @@ async function start(job, commands) {
     ...(job.effort && { effort: job.effort }),
     permissionMode: job.mode,
     includePartialMessages: true,
+    // Claude Code says each message to the session as its model is given it,
+    // and where it came from: another session may have written it.
+    extraArgs: { 'replay-user-messages': null },
     hooks: {
       Stop: [{
         hooks: [async ({ session_crons: timers = [] }) => {
@@ -283,7 +294,7 @@ async function start(job, commands) {
     if (!opened) return;
     if (message.type === 'system' && message.subtype === 'init') busy = true;
     if (message.type === 'result') busy = false;
-    say({ t: 'message', message });
+    say({ t: 'message', message: said(message) });
   }).then(() => 'Claude Code ended', words).then((why) => ({ why }));
   try {
     const listed = await query.supportedModels();

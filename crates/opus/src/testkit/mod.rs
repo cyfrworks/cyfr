@@ -76,6 +76,7 @@ pub const BEFORE_RIGHTS: &str = "
     DROP INDEX opus_trees_ended;
     ALTER TABLE opus_live DROP COLUMN ended_at;
     ALTER TABLE opus_runs DROP COLUMN not_allowed;
+    DROP TABLE opus_unheard;
     DELETE FROM migrations WHERE domain = 'opus_' AND number >= 14;
 ";
 

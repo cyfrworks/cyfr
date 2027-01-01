@@ -77,7 +77,7 @@ if (unkept) {
   missing.push(...expects([['--tools', ''], ['--strict-mcp-config', true], ['--setting-sources', 'user']]));
   if (JSON.parse(flag('--settings') ?? '{}').disableAllHooks !== true) missing.push('--settings disableAllHooks');
 } else {
-  missing.push(...expects([['--include-partial-messages', true]]));
+  missing.push(...expects([['--include-partial-messages', true], ['--replay-user-messages', true]]));
 }
 if (missing.length) fail(`missing ${missing.join(' ')}`);
 
@@ -225,7 +225,7 @@ async function call(name, tool, input, extra = {}) {
       return done('(Bash completed with no output)');
     }
   }
-  const { result: answered } = await servers.get(name).request('tools/call', { name: tool, arguments: input });
+  const { result: answered } = await servers.get(name).request('tools/call', { name: tool, arguments: input, _meta: { 'claudecode/toolUseId': id } });
   const text = answered.content.map((block) => block.text).join('');
   return done(text, answered.isError === true);
 }
@@ -250,6 +250,12 @@ async function turn({ message, uuid }) {
   } else if (words === 'read notes') {
     const { text, isError } = await call(dynamic(), 'files', { action: 'read', path: 'notes.txt' });
     reply(`${isError ? 'CYFR refused' : 'The file says'}: ${text}`);
+  } else if (words === 'another wrote') {
+    // Another session's message, as it is taken up in the middle of a turn.
+    const from = { kind: 'peer', from: 'uds:/tmp/cc-socks/7.sock', name: 'Docs', body: 'Is it green?' };
+    out({ type: 'user', message: { role: 'user', content: 'Is it green?' }, parent_tool_use_id: null, isReplay: true, isSynthetic: true, origin: from });
+    await call(dynamic(), 'files', { action: 'read', path: 'notes.txt' });
+    reply('It is.');
   } else if (words === 'tools') {
     const named = (loaded) => tools(loaded).filter((name) => /__(echo_env|files)$/.test(name)).join(', ') || 'none';
     reply(`Tools in the prompt: ${named(true)}. Found by a search: ${named(false)}.`);
