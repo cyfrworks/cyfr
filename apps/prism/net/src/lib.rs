@@ -414,7 +414,7 @@ impl Transport for Network {
     }
 
     fn dial(&self, home: &Home, socket: Socket) {
-        self.0.there(home, |reached| {
+        let begun = self.0.there(home, |reached| {
             let (orders, taken) = mpsc::unbounded_channel();
             reached.sockets.insert(socket.line, (socket, orders));
             let way = reached.way.clone();
@@ -422,6 +422,14 @@ impl Transport for Network {
             let carries = carries(self.0.clone(), way, (home.clone(), socket), taken);
             self.0.runtime.spawn(carries);
         });
+        // No way leads there, and nobody waits to hear that.
+        if begun.is_none() {
+            let (shared, at) = (self.0.clone(), home.clone());
+            self.0.runtime.spawn(async move {
+                let tells = move |homes: &mut Homes, now| homes.closed(&at, socket, None, now);
+                shared.tell(tells).await;
+            });
+        }
     }
 
     fn send(&self, home: &Home, socket: Socket, text: &str) {

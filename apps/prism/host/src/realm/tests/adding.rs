@@ -1339,7 +1339,7 @@ impl App {
     }
 
     /// The application that was shown is gone. Answers whose is next.
-    fn goes_on(&mut self) -> String {
+    pub(super) fn goes_on(&mut self) -> String {
         let (going, now) = (self.homes.generation, self.now());
         let acts = self.homes.main_gone(going, now);
         self.done(acts);
@@ -1457,9 +1457,18 @@ fn a_home_that_is_here_keeps_its_key_by_another_link() {
     app.adds(&other);
     let asked = app.is_led(Ok(()));
     assert_eq!(asked.key, by.key, "by another it would be a new one there");
+    // What works stays, until the device came in by the other.
+    assert!(app.through.is_empty());
+    assert_eq!(app.kept_by(LINKED), Some(by.clone()));
+    let linked = Home::parse(LINKED).unwrap();
+    let at = app.homes.at(&linked).unwrap();
+    let (socket, now) = (app.homes.homes[at].socket(Line::Device), app.now());
+    let acts = app.homes.closed(&linked, socket, None, now);
+    app.done(acts);
+    app.comes_to_nothing(&linked, Unmet::Unrelayed);
+    app.pass(8_000);
     let kept = app.kept_by(LINKED).unwrap();
     assert_eq!((kept.link.as_str(), &kept.key), (&*other, &by.key));
-    assert!(app.through.iter().all(|(_, it)| *it == kept) && !app.through.is_empty());
     assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
     assert_eq!(app.homes.shown().unwrap().as_str(), LINKED);
 }

@@ -173,6 +173,8 @@ pub enum Out {
     /// The home is known by this key from now on.
     Knows(HomeKey),
     Door(Door),
+    /// The home let the device in by its key, over the channel there is.
+    Stands,
     /// The home says how it is reached.
     Ways(Box<Ways>),
     /// What its person signs, on their account's pages, to let the device in.
@@ -422,6 +424,12 @@ impl Channel {
         self.key.as_ref()
     }
 
+    /// Whether what lets its person in is brought to the home, which has not said
+    /// yet what comes of it.
+    pub const fn brings(&self) -> bool {
+        self.admission.is_some()
+    }
+
     /// Whether the home is gone to by nobody.
     pub fn is_off(&self) -> bool {
         matches!(self.link, Link::Off)
@@ -603,8 +611,8 @@ impl Channel {
             Unmet::Untrusted => (0, Door::Untrusted),
             Unmet::Unrelayed => (0, Door::Unrelayed),
             // Nobody knows yet that a home is there.
-            Unmet::Another if self.key.is_none() => return self.shut(Out::Door(Door::NoHome)),
-            Unmet::Another => (0, Door::Another),
+            Unmet::NoHome if self.key.is_none() => return self.shut(Out::Door(Door::NoHome)),
+            Unmet::NoHome | Unmet::Another => (0, Door::Another),
             Unmet::TooOld => (LATER_MS, Door::TooOld(Older::Home)),
         };
         self.dial_later(least, now);
@@ -802,7 +810,7 @@ impl Channel {
     }
 
     /// Whether the device is let in, over the channel there is.
-    fn is_in(&self) -> bool {
+    pub fn is_in(&self) -> bool {
         matches!(self.link, Link::In { .. })
     }
 
@@ -821,7 +829,7 @@ impl Channel {
     /// The device is let in.
     fn enter(&mut self, now: Steady) -> Vec<Out> {
         self.link = Link::In { since: now };
-        self.unlock(now)
+        [Out::Stands].into_iter().chain(self.unlock(now)).collect()
     }
 
     // ----- The person's passkey, while the device waits.

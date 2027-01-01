@@ -77,7 +77,10 @@ pub enum Unmet {
     /// This computer does not reach the relay that the home's link goes
     /// through.
     Unrelayed,
-    /// Whoever answers does not show that it is this home, and was told nothing.
+    /// Whoever answers knows nothing of homes, and was told nothing.
+    NoHome,
+    /// Whoever answers does not show that it is this home, or that it is one, and
+    /// was told nothing.
     Another,
     /// The home speaks nothing that this app still does.
     TooOld,

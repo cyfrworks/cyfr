@@ -88,6 +88,7 @@ impl Rig {
                 Out::Leave => self.did.push("leave".to_owned()),
                 Out::Knows(key) => assert_eq!(key, self.home.home_key()),
                 Out::Door(door) => self.did.push(format!("{door:?}")),
+                Out::Stands => {}
                 Out::Ways(ways) => self.did.push(format!("ways {}", ways.at)),
                 Out::Listed(is_its) => self.did.push(format!("listed {is_its}")),
                 Out::Confirm(_) => self.did.push("confirm".to_owned()),
@@ -783,6 +784,7 @@ fn who_does_not_show_that_it_is_the_home_is_told_of() {
     let mut rig = Rig::new(true);
     for (why, door, within) in [
         (Unmet::Another, Door::Another, 250),
+        (Unmet::NoHome, Door::Another, 500),
         (Unmet::TooOld, Door::TooOld(Older::Home), LATER_MS),
     ] {
         rig.told(|channel, device, now| {
@@ -795,11 +797,17 @@ fn who_does_not_show_that_it_is_the_home_is_told_of() {
             Vec::new()
         });
     }
-    // Where no home is known yet, somebody else's page is none.
+    // Where no home is known yet, somebody else's page is none. What answers as
+    // one and is none is told of, and tried again: this computer's date may be
+    // wrong.
     let mut rig = Rig::new(false);
     rig.told(|channel, device, now| {
         channel.start(None, device, now);
         let out = channel.unmet(Unmet::Another, now);
+        assert_eq!(out, [Out::Door(Door::Another)]);
+        channel.stop();
+        channel.start(None, device, now);
+        let out = channel.unmet(Unmet::NoHome, now);
         assert_eq!(out, [Out::Leave, Out::Door(Door::NoHome)]);
         assert!(channel.is_off());
         Vec::new()

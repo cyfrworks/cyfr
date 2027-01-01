@@ -48,7 +48,7 @@ use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
 use crate::refusals::{Fault, refused};
-use crate::routes::{Places, Routes};
+use crate::routes::{Places, Route, Routes};
 use crate::saving::Saving;
 use crate::signin::{SignIn, Step};
 use crate::sync::frame::Answer;
@@ -382,6 +382,8 @@ struct Enrolled {
     /// because another device has the one before.
     drawn: Option<Drawn>,
     redrawn: u64,
+    /// The way by which its person was given what lets them in, where they were.
+    brought_by: Option<Route>,
     /// As the person named it.
     name: String,
     /// What there is to say of it beside how it is connected.
@@ -824,6 +826,7 @@ impl Homes {
             home,
             drawn: None,
             redrawn: 0,
+            brought_by: None,
             name: name.to_owned(),
             note: None,
             confirms: None,
