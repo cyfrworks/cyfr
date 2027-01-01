@@ -365,7 +365,7 @@ await proof(async (keep) => {
   });
   await page.call(APP, () => document.querySelector(".said-below").click());
   await page.call(APP, () => document.querySelector('.composer [title="Attach files"]').click());
-  await page.waitFor(KERNEL, "the host asking for files", () => document.querySelector("header aside").textContent.includes("Choose files from this device?"));
+  await page.waitFor(KERNEL, "the host asking for files", () => !document.querySelector("header aside").hidden && document.querySelector("header aside").textContent.includes("Choose files from this device?"));
   await pressOnceFree("header aside button", "Choose");
   await page.waitFor(APP, "the picture beside the words", () => document.querySelector(".composer .chosen").textContent.includes("cat.png"));
   home.late = 1_500;
