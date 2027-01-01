@@ -45,7 +45,9 @@
 #
 # Beside it: that each job of suites.yml that runs an image of this tree's
 # runs the one release.yml pushed when it is a release's, by the artifact the
-# merge reads too (.github/actions/candidate-image), and builds none;
+# merge reads too (.github/actions/candidate-image), and builds none; that
+# the desktop app's job tries the app's windows and runs its proof, and fails
+# with either;
 # .goreleaser.yml, codex-ci.yml's rehearsal of it, suites.yml's
 # publication test, and that every image CI builds, it builds through
 # .github/actions/image-build, with the Locus image's upgrade layer keyed on
@@ -598,6 +600,14 @@ RUNS = {
 HOSTING_PROOFS = {
     "tests/release-boot/enterprise.sh": "hosting", "tests/release-boot/enterprise-image.sh": "hosting",
     "tests/multi-home-smoke/run.sh": "homes"}
+# The desktop app, whole. What a page is kept from by the windows that the app
+# makes is tried on Linux here and nowhere else: `cargo test` passes it over
+# there (apps/prism/shell/tests/wall), and says so to nobody who looks for it.
+DESKTOP_TEST = {"env": {"RELEASE_BOOT_IMAGE": HOME}, "run": """\
+sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
+tests/prism-app-proof/tries.sh
+node tests/prism-app-proof/proof.mjs packages/ours.deb packages "$RUNNER_TEMP/pictures" --x11
+"""}
 RUNS_NONE = {
     "workspace", "workspace-tests", "parts", "prism-native", "prism-native-documents", "prism-native-systems", "enterprise", "enterprise-moves", "keeper", "home-image", "runner", "runner-release",
     "test-programs", "directlaunch", "directlaunch-builds", "seed", "tooling", "tooling-host", "codex", "hostd", "harness",
@@ -675,6 +685,10 @@ def check_candidate(suites, action):
               for name, job in suites["jobs"].items() for step in job.get("steps", []) if proof in str(step.get("run"))]
     if proofs != [(proof, name, HOSTS) for proof, name in HOSTING_PROOFS.items()]:
         return f"suites.yml proves the hosting daemon by {proofs}, not each of {sorted(HOSTING_PROOFS)} once, on {HOSTS}"
+    desktop = suites["jobs"]["desktop"]
+    app = [{k: v for k, v in step.items() if k != "name"} for step in desktop["steps"] if str(step.get("name", "")).startswith("Test")]
+    if app != [DESKTOP_TEST] or {"defaults", "continue-on-error", "strategy"} & set(desktop):
+        return f"suites.yml's desktop tests the app by {app}, not by its windows' tries and its proof, each with a failure that counts"
     its = [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["update"]["steps"]]
     reason = len(its) < 2 or '--record "$RUNNER_TEMP/proved-against"' not in str(its[-2].get("run")) or step_differs(its[-1], PROVED_AGAINST)
     if reason:
@@ -3399,6 +3413,10 @@ def step_of(job, holds):
     return next(s for s in job["steps"] if holds(s))
 
 
+def app_test(job):
+    return step_of(job, lambda s: "tries.sh" in str(s.get("run")))
+
+
 def swap(job, holds, step):
     """The job's step that `holds`, made `step`."""
     def change(its):
@@ -3445,6 +3463,14 @@ CANDIDATE_MUTANTS = [
     ("another image given the home's name", add("chat", {"run": "docker tag alpine cyfr:ci"}, -1)),
     ("the slice on programs of its own", on_suite("slice", lambda j: step_of(j, lambda s: "proof.mjs" in str(s.get("run"))).pop("env"))),
     ("the home beside a Locus on programs of its own", on_suite("slice", lambda j: step_of(j, lambda s: "locus.sh" in str(s.get("run")))["env"].pop("RELEASE_BOOT_IMAGE"))),
+    ("the tries of the app's windows gone", on_suite("desktop", lambda j: app_test(j).update({"run": app_test(j)["run"].replace("tests/prism-app-proof/tries.sh\n", "")}))),
+    ("the tries of the app's windows with a failure that does not count", on_suite("desktop", lambda j: app_test(j).update({"run": app_test(j)["run"].replace("tries.sh", "tries.sh || true")}))),
+    ("the desktop app's proof gone", on_suite("desktop", lambda j: app_test(j).update({"run": app_test(j)["run"].rsplit("node ", 1)[0]}))),
+    ("the desktop app's test that may fail", on_suite("desktop", lambda j: app_test(j).update({"continue-on-error": True}))),
+    ("the desktop app's test left out", on_suite("desktop", lambda j: app_test(j).update({"if": "false"}))),
+    ("the desktop app's test in a shell that runs nothing", on_suite("desktop", lambda j: app_test(j).update({"shell": "true {0}"}))),
+    ("the desktop's job in a shell that goes on after a failure", on_suite("desktop", lambda j: j.update({"defaults": {"run": {"shell": "bash {0}"}}}))),
+    ("the desktop's job that may fail", on_suite("desktop", lambda j: j.update({"continue-on-error": True}))),
     ("the custody of a teller of its own", on_suite("custody", lambda j: step_of(j, lambda s: "proof.py" in str(s.get("run"))).update(
         run="python3 -I crates/teller/tests/custody-proof/proof.py --runs 1"))),
     ("a runner of its own", drop("locus-bins", lambda s: "runner.sh take" in str(s.get("run")))),

@@ -14,6 +14,8 @@
 //   ["picture", FILE]
 //                  has a picture of the screen in FILE
 //   ["unheld"]     of each page's process of the app's, what does not hold it
+//   ["before"]     whose window is in front, and whose lies where the mouse is,
+//                  each with what it is called
 //
 // The lock's own desktop takes keys from the system alone. So the same program
 // is started once more by the system, and starts itself there:
@@ -216,6 +218,26 @@ static class Hand
         return found;
     }
 
+    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point at);
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(Point at);
+    struct Point { public int X, Y; }
+
+    static object Before()
+    {
+        static string Whose(nint window)
+        {
+            if (window == 0) return "nobody: nothing";
+            window = GetAncestor(window, 2);
+            GetWindowThreadProcessId(window, out var id);
+            var title = new StringBuilder(200);
+            GetWindowTextW(window, title, 200);
+            try { return $"{Process.GetProcessById(id).ProcessName}: {title}"; } catch (ArgumentException) { return $"one that ended: {title}"; }
+        }
+        GetCursorPos(out var mouse);
+        return new { front = Whose(GetForegroundWindow()), under = Whose(WindowFromPoint(mouse)) };
+    }
+
     static readonly List<string> Came = [];
 
     /// Notes every window that comes to be there, however short.
@@ -345,7 +367,7 @@ static class Hand
             case "types": Presses(rest[0], rest[1], rest[2]); Writes(rest[3]); break;
             case "measures":
                 var of = Until($"the {rest[1]} \"{rest[2]}\" of {rest[0]}", () => Things(rest[0]).Find(it => it.Role == rest[1] && it.Text == rest[2]));
-                return new[] { of.Wide, of.High };
+                return new[] { of.X - of.Wide / 2, of.Y - of.High / 2, of.Wide, of.High };
             case "scrolls":
                 var at = Until($"a dialog of {rest[0]}", () => Things(rest[0]).Find(it => it.Role == "dialog"));
                 SetCursorPos(at.X, at.Y);
@@ -354,6 +376,7 @@ static class Hand
             case "keys": Keys(rest); break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
+            case "before": return Before();
             case "picture": Pictured(rest[0]); break;
             case "locked": return IsLocked();
             case "locks": if (!LockWorkStation()) throw new Win32Exception(); break;
