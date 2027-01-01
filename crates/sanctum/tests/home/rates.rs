@@ -14,12 +14,13 @@ use sanctum::ops::{
     AthanorErase, AthanorGet, ChannelCreate, ChannelList, ChannelRevoke, ChannelUpdate,
     DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorList, DoorPromote, InvitationCreate,
     InvitationHandlers, InvitationRevoke, PairingHandlers, PairingReadmit, PairingRemove,
-    PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock, SessionUnlock,
-    SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareList,
-    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
-    SharedThreadList, SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
-    SystemAnswers, SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize,
-    VaultIntake, VaultList, VaultProviders, VaultRevoke, VaultUpdate,
+    PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock, SessionRevoke,
+    SessionRevokeOthers, SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate,
+    ShareAudience, ShareCreate, ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate,
+    SharedThreadEveryone, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
+    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
+    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultIntake, VaultList,
+    VaultProviders, VaultRevoke, VaultUpdate,
 };
 
 use super::*;
@@ -242,6 +243,8 @@ async fn every_operation(
         SessionEnd: json!({ "session": SessionId::mint(1, [1; 10]) }),
         SessionList: json!({}),
         SessionLock: json!({ "proof": {} }),
+        SessionRevoke: json!({ "session": SessionId::mint(1, [1; 10]) }),
+        SessionRevokeOthers: json!({}),
         SessionUnlock: json!({}),
         SettingsGet: json!({}),
         SettingsUpdate: json!({ "caps": {}, "revision": 0 }),

@@ -29,6 +29,8 @@ const SUSPENDED = new Map<unknown, string>([
   ["athanor_archived", "suspended while its athanor was archived"],
 ]);
 
+/** The code of a device by its key's id, as the device shows it itself and its person's account lists it. */
+const codeOf = (kid: string): string => kid.replace(/^sha256:/, "").slice(0, 16).match(/.{1,4}/g)?.join(" ") ?? "";
 /** What the row of a sign-in says that a paired device opened, in the place of a key that signs it out. */
 const COMES_BACK = ". It signs in again by itself: to shut it out, remove it under Devices.";
 /** What stands beneath the sign-ins where a device is paired, or may be: one that is off or locked has no row there. */
@@ -72,10 +74,11 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const { home } = forms;
   /** A button that changes something: a press that was on its way before the page was there changes nothing, and neither does one before the kernel's line says who is signed in, but where it only takes something away. */
   const gives = (label: string, run: () => unknown, takes?: "takes") => forms.guard.button(label, () => void run(), {}, takes ? "guard" : "all");
-  /** One thing, how it stands, and what its person can do about it. What somebody called it is `quoted`, since what is said of it goes on in the same sentence. Of its name the first `most` letters are the ones it is found by, or all of them. */
-  const row = (of: unknown, name: unknown, stands: string, acts: Act[], most = Infinity): Row => ({ of, name, made: (called) => {
+  /** One thing, how it stands, and what its person can do about it. What somebody called it is `quoted`, since what is said of it goes on in the same sentence. Of its name the first `most` letters are the ones it is found by, or all of them. Where it is found by a `code`, that is first and apart: its name is its own to choose, and may hold another. */
+  const row = (of: unknown, name: unknown, stands: string, acts: Act[], { most = Infinity, code }: { most?: number; code?: string } = {}): Row => ({ of, name, made: (called) => {
     const keys = el("div", { class: "beside" });
-    const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, called.slice(0, most)), called.slice(most), stands), keys);
+    const line = (says: string) => el("p", {}, ...(code === undefined ? [el("strong", {}, called.slice(0, most)), called.slice(most)] : [el("strong", {}, `Code ${code}`), `, called ${called}`]), says);
+    const made = el("div", { class: "row" }, line(stands), keys);
     for (const [label, op, args, takes] of acts) {
       const does = gives(label, async () => {
         does.disabled = true;
@@ -87,7 +90,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
         does.disabled = false;
         // What it says now moves the rows beneath it under the pointer.
         forms.guard.arm();
-        if (!("refusal" in outcome)) made.replaceChildren(el("p", {}, el("strong", {}, called.slice(0, most)), called.slice(most), ": done."));
+        if (!("refusal" in outcome)) made.replaceChildren(line(": done."));
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
       }, takes);
@@ -115,8 +118,8 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     return seen === undefined ? "" : `, which calls itself ${quoted(seen)} now,`;
   };
   const devices = [
-    ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), " asks to sign in as you", [["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }]])),
-    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]])),
+    ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), ", asks to sign in as you", [["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }]], { code: codeOf(String(device)) })),
+    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} is paired, and opens this CYFR as you`, [["Remove", "pairing.remove", { device }, "takes"]])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
   ];
@@ -132,9 +135,12 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   /** Where its person is signed in, as the home `listed` it. */
   const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
     const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
-      row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [["Sign out", "session.end", { session }, "takes"]]));
+      row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
+    const isElsewhere = (listed ?? []).some(({ here, device }) => here !== true && !comesBack(device));
+    const all = "Everywhere else";
     return [
       ...part("Where you are signed in", sessions, "Nowhere.", [!listed && "Your sign-ins"]),
+      ...(!isElsewhere ? [] : [row("others", all, " you are signed in", [["Sign out everywhere else", "session.revoke_others", {}, "takes"]]).made(all)]),
       ...(sessions.length < MOST_SIGN_INS ? [] : [el("p", {}, "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.")]),
     ];
   };
@@ -183,7 +189,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     const forget: Act = ["Forget", "system.forget", { answer }, "takes"];
     // An answer has no name: whom it is for and what about tells it from any other.
-    return row(answer, `${caller} always allowed: ${about}`, "", [forget, ...broaden], String(caller).length);
+    return row(answer, `${caller} always allowed: ${about}`, "", [forget, ...broaden], { most: String(caller).length });
   });
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
     const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
@@ -195,9 +201,11 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const filled = forms.ask("Security", "What may act for you here.", [
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
     ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
+    ...(waiting?.length || known?.some(({ state }) => state === "suspended") ? [el("p", {}, "A device that waits for you shows its code itself, in its list of your CYFRs. Let it in only where both are the same.")] : []),
     signIns,
     old,
     el("p", {}, `Each is one browser at one address, or a paired device. Signing out a browser closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${home.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
+    ...(home.shownIn === "browser" ? [el("p", {}, `Signing out another place, or removing a device, takes your passkey. Without one here, do it in the CYFR app${home.accounts && `, or use your recovery code at ${home.accounts}`}.`)] : []),
     ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, STAYS_PAIRED)]),
     ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "You are signed in on this computer. Signing out closes every CYFR in this app, and drops what you wrote in them and did not send."), gives("Sign out of this app", signsOut, "takes"))] : []),
     // The home spells out what an answer is about, as on the card: every space of it counts.

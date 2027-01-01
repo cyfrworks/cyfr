@@ -75,7 +75,8 @@
         "publication",
         "question_always_any",
         "registry_choice",
-        "restore_reenable"
+        "restore_reenable",
+        "session_revocation"
       ]
     },
     "Cases": {

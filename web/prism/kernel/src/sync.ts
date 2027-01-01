@@ -12,7 +12,8 @@ import { type Outcome, unreadable } from "./outcome.ts";
 import { count, fault, isObject, place } from "./wire/port.ts";
 import { type Call, readRejection, refused, uuidv7 } from "./wire/rejection.ts";
 
-export type Socket = { send(text: string): void; close(): void };
+/** A socket to the home. One that is closing takes nothing more, and says so: what had arrived before may still be read from it. */
+export type Socket = { send(text: string): boolean; close(): void };
 /** What a socket tells whoever opened it. */
 export type Heard = { open(): void; message(data: unknown): void; close(): void };
 /** Opens a socket to the home. */
@@ -255,11 +256,15 @@ export class Sync {
     let room = 8 - [...this.#calls.values()].filter(({ sent, text }) => sent && text).length;
     for (const own of [true, false]) for (const [id, asked] of this.#calls) {
       if (asked.sent || asked.own !== own || (asked.text && room === 0)) continue;
+      const { left } = asked;
       [asked.sent, asked.left] = [true, true];
-      if (asked.text) {
-        this.#socket?.send(asked.text);
-        room--;
-      } else void this.#post(asked.call).then((outcome) => this.#answer(id, outcome));
+      // What it did not take never left, and is asked on the next. It is said to have left before, so that nothing that goes wrong meanwhile has it asked twice.
+      if (asked.text && !this.#socket?.send(asked.text)) {
+        [asked.sent, asked.left] = [false, left];
+        return;
+      }
+      if (asked.text) room--;
+      else void this.#post(asked.call).then((outcome) => this.#answer(id, outcome));
     }
   }
 

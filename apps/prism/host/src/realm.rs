@@ -36,6 +36,7 @@ use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
+use crate::by_link::ByLink;
 use crate::catalog::{Catalog, Operation};
 use crate::channel::Channel;
 use crate::commands::{Command, MAIN, SYSTEM};
@@ -75,6 +76,12 @@ pub enum Act {
     Net {
         home: Home,
         net: Net,
+    },
+    /// Has `cyfr-dial` say where a link leads. `Homes::led` is told, by this
+    /// number.
+    Lead {
+        number: u64,
+        by: ByLink,
     },
     /// Makes the `main` WebView of this generation, for this home. Where it
     /// cannot be made, `Homes::main_failed` is told.
@@ -362,6 +369,8 @@ enum Turn {
 
 struct Enrolled {
     home: Home,
+    /// By what it is reached, where no address leads to it.
+    by: Option<ByLink>,
     /// As the person named it.
     name: String,
     /// What there is to say of it beside how it is connected.
@@ -760,13 +769,21 @@ impl Homes {
 
     // ----- The homes.
 
-    /// Adds a home, which calls this device `client` where it let it in
-    /// before. Nothing is dialed before `connect`.
-    pub fn enroll(&mut self, home: Home, name: &str, client: Option<Id>) -> Result<(), Unenrolled> {
+    /// Adds a home, which is reached `by` its link where no address leads to
+    /// it, and calls this device `client` where it let it in before. Nothing is
+    /// dialed before `connect`.
+    pub fn enroll(
+        &mut self,
+        home: Home,
+        by: Option<ByLink>,
+        name: &str,
+        client: Option<Id>,
+    ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
-        if !home.as_str().starts_with("https://") && !is_this_computer(home.host()) {
+        let is_sealed = home.as_str().starts_with("https://") || by.is_some();
+        if !is_sealed && !is_this_computer(home.host()) {
             return Err(Unenrolled::InTheClear);
         }
         if self.homes.len() >= MAX_LISTED {
@@ -779,6 +796,7 @@ impl Homes {
         sync.sub(CARDS_OWNER, Lane::System, cards());
         self.homes.push(Enrolled {
             home,
+            by,
             name: name.to_owned(),
             note: None,
             channel: Channel::new(client, self.draw.clone()),

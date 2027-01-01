@@ -5,11 +5,12 @@
 // what it shows as its home changes.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { checkedCall } from "../../test/checked-calls.ts";
 import { type TestContext, test } from "node:test";
 import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
-import { type Home, portTransport } from "../src/bridge.ts";
+import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { threadView } from "../src/thread-view.ts";
@@ -3217,4 +3218,12 @@ test("an unread thread makes no claim about history, and a newly created thread 
   await turns();
   assert.equal(empty()?.hidden, true);
   assert.match(body.classed("said")[0]?.textContent ?? "", /Hello/);
+});
+
+test("a browser is offered for every home but one that only its private link leads to", () => {
+  const { names } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/link.json", import.meta.url), "utf8")) as { names: { address: string }[] };
+  assert.ok(names.length > 0);
+  for (const { address } of names) assert.equal(isBrowsed(address), false, address);
+  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-xeypbemm44chehc5.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
+  assert.equal(isBrowsed(""), false, "before the host has said it");
 });

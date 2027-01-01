@@ -18,10 +18,10 @@ use crate::signin::{self, ATTEMPT_MS, Attempt, Called, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
-    FakePresence, FakeTransport, Holds, at_the_doors, confirm_signing, directory, following,
+    FakePresence, FakeTransport, Holds, Lets, at_the_doors, confirm_signing, directory, following,
     wait_for,
 };
-use crate::transport::Socket;
+use crate::transport::{Socket, Unmet};
 use crate::wire::Text;
 
 const ACT: &str = "act_01a09fee-045b-770b-b745-a62792bb8800";
@@ -88,6 +88,10 @@ struct App {
     doors: BTreeMap<String, FakeHome>,
     /// The homes that were left since.
     left: Vec<String>,
+    /// By what link the network was told that a home is reached.
+    through: Vec<(String, ByLink)>,
+    /// The last link that was asked where it leads, and its number.
+    leads: Option<(u64, ByLink)>,
     /// What each home was sent and has not answered, in order.
     sent: BTreeMap<&'static str, VecDeque<Json>>,
     posts: VecDeque<(Home, Post)>,
@@ -132,7 +136,7 @@ impl App {
             let door = FakeHome::new(origin(name), holder.key());
             let client = Some(door.client());
             doors.insert(origin(name).as_str().to_owned(), door);
-            homes.enroll(origin(name), name, client).unwrap();
+            homes.enroll(origin(name), None, name, client).unwrap();
         }
         Self {
             homes,
@@ -143,6 +147,8 @@ impl App {
             holder,
             doors,
             left: Vec::new(),
+            through: Vec::new(),
+            leads: None,
             sent: ["alice", "bob", "carol"]
                 .map(|name| (name, VecDeque::new()))
                 .into(),
@@ -242,6 +248,10 @@ impl App {
                     self.prompts.push(face);
                     continue;
                 }
+                Act::Lead { number, by } => {
+                    self.leads = Some((number, by));
+                    continue;
+                }
                 Act::CreateMain { generation, home } => {
                     format!("create {generation} {}", home.host())
                 }
@@ -305,6 +315,7 @@ impl App {
                     self.did.push("abort".to_owned());
                 }
                 Net::Leave => self.left.push(name),
+                Net::Through(by) => self.through.push((name, by)),
                 Net::Dial(_) | Net::Close(_) => {}
                 Net::Look | Net::Redeem { .. } => panic!("a home answers it"),
             }
@@ -407,6 +418,23 @@ impl App {
         let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
         let acts = self.homes.system_gone(instance, now);
         self.done(acts);
+    }
+
+    /// The home `name` lets the device in no more, and says so again as it says
+    /// hello once more.
+    fn is_put_out_by(&mut self, name: &str) {
+        let home = origin(name);
+        self.doors.get_mut(home.as_str()).unwrap().lets = Lets::Nobody;
+        for close in [Close::StandingEnded, Close::Unproven] {
+            let at = self.homes.at(&home).unwrap();
+            let socket = self.homes.homes[at].socket(Line::Device);
+            let why = Closed {
+                code: close.code(),
+                reason: String::new(),
+            };
+            let acts = self.homes.closed(&home, socket, Some(&why), self.now());
+            self.done(acts);
+        }
     }
 
     /// The person closes the window of what the host asks, which goes by that.
@@ -1578,18 +1606,20 @@ fn a_home_that_is_removed_takes_everything_with_it() {
     app.done(acts);
     assert_eq!(app.did(), [format!("create {} bob.example", old + 1)]);
     // Enrolled again, it has none of what it had.
-    app.homes.enroll(origin("alice"), "alice", None).unwrap();
+    app.homes
+        .enroll(origin("alice"), None, "alice", None)
+        .unwrap();
     app.listens();
     app.shows("alice");
     assert!(app.told().iter().all(|it| it.get("draft").is_none()));
     assert_eq!(
-        app.homes.enroll(origin("bob"), "bob", None),
+        app.homes.enroll(origin("bob"), None, "bob", None),
         Err(Unenrolled::Already)
     );
     // In the clear nobody is gone to but this very computer.
     let mut enroll = |home: &str| {
         let home = Home::parse(home).unwrap();
-        app.homes.enroll(home, "one", None)
+        app.homes.enroll(home, None, "one", None)
     };
     assert_eq!(enroll("http://carol.example"), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://10.0.0.1:4000"), Err(Unenrolled::InTheClear));
@@ -1635,17 +1665,7 @@ fn nothing_the_application_asks_opens_over_a_card() {
 #[test]
 fn the_list_of_homes_opens_whatever_became_of_the_session() {
     let goes: [fn(&mut App); 3] = [
-        |app| {
-            let (home, now) = (origin("alice"), app.now());
-            let at = app.homes.at(&home).unwrap();
-            let socket = app.homes.homes[at].socket(Line::Device);
-            let why = Closed {
-                code: Close::StandingEnded.code(),
-                reason: String::new(),
-            };
-            let acts = app.homes.closed(&home, socket, Some(&why), now);
-            app.done(acts);
-        },
+        |app| app.is_put_out_by("alice"),
         |app| {
             app.watch.enter(DeviceState::KeyLocked);
             let now = app.now();
@@ -2489,7 +2509,7 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
         let acts = app.homes.closed(&home, socket, Some(&why), now);
         app.done(acts);
     };
-    let is_ended = |app: &mut App| closes(app, Close::StandingEnded);
+    let is_ended = |app: &mut App| app.is_put_out_by("bob");
     // Its channel is lost, and waits to be dialed again.
     let channel_goes = |app: &mut App| closes(app, Close::Closing);
     let nothing = |_: &mut App| {};
@@ -2505,11 +2525,12 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
             }
             end(&mut app);
             let bobs = app.left.iter().filter(|it| *it == "bob").count();
-            assert_eq!(bobs, 1, "{nth}");
+            // One that is put out asks why, and that is left too.
+            assert_eq!(bobs, if nth == 2 { 2 } else { 1 }, "{nth}");
             // What ends after it has nothing left to end.
             if nth == 2 {
                 signs_out(&mut app);
-                assert_eq!(app.left.iter().filter(|it| *it == "bob").count(), 1);
+                assert_eq!(app.left.iter().filter(|it| *it == "bob").count(), 2);
             }
         }
     }
@@ -2532,7 +2553,7 @@ fn a_device_calls_itself_the_same_everywhere() {
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_on(written, keys, following(&holder, true));
         let (home, now) = (origin("alice"), FakeClock::at(1_000).now());
-        homes.enroll(home.clone(), "alice", None).unwrap();
+        homes.enroll(home.clone(), None, "alice", None).unwrap();
         let door = FakeHome::new(home.clone(), holder.key());
         let mut doors = BTreeMap::from([(home.as_str().to_owned(), door)]);
         let acts = homes.connect(&home, None, now).unwrap();
@@ -2614,8 +2635,12 @@ fn who_is_not_vouched_for_is_told_by_either_socket() {
         nth: socket.nth - 1,
         ..socket
     };
-    assert!(app.homes.untrusted(&home, Some(before), now).is_empty());
-    let acts = app.homes.untrusted(&home, Some(socket), now);
+    assert!(
+        app.homes
+            .unmet(&home, Some(before), Unmet::Untrusted, now)
+            .is_empty()
+    );
+    let acts = app.homes.unmet(&home, Some(socket), Unmet::Untrusted, now);
     app.done(acts);
     assert_eq!(
         app.row_of(origin("alice").as_str())["note"],
@@ -2655,20 +2680,9 @@ fn an_account_that_is_closed_takes_no_key() {
 #[test]
 fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     let mut app = App::live();
-    let ends = |app: &mut App| {
-        let (home, now) = (origin("alice"), app.now());
-        let at = app.homes.at(&home).unwrap();
-        let socket = app.homes.homes[at].socket(Line::Device);
-        let why = Closed {
-            code: Close::StandingEnded.code(),
-            reason: String::new(),
-        };
-        let acts = app.homes.closed(&home, socket, Some(&why), now);
-        app.done(acts);
-    };
-    ends(&mut app);
+    app.is_put_out_by("alice");
     assert_eq!(app.did(), ["read"]);
-    assert_eq!(std::mem::take(&mut app.left), ["alice"]);
+    assert_eq!(std::mem::take(&mut app.left), ["alice", "alice"]);
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
     assert_eq!(home["home"]["state"], "signed_out");
@@ -2727,7 +2741,9 @@ fn what_one_sign_in_asked_is_never_answered_in_the_next() {
     app.homes.sign_in = following(&app.holder, true);
     app.homes.keys.follow(&app.homes.sign_in);
     let client = Some(app.doors[home.as_str()].client());
-    app.homes.enroll(home.clone(), "alice", client).unwrap();
+    app.homes
+        .enroll(home.clone(), None, "alice", client)
+        .unwrap();
     app.sent.get_mut("alice").unwrap().clear();
     app.connects("alice", ACT, 9);
     app.shows("alice");
@@ -2920,7 +2936,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.homes = homes_of(keys, following(&holder, false));
     let client = app.doors[origin("alice").as_str()].client();
     app.homes
-        .enroll(origin("alice"), "alice", Some(client))
+        .enroll(origin("alice"), None, "alice", Some(client))
         .unwrap();
     let now = app.now();
     assert_eq!(
@@ -3706,7 +3722,9 @@ fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     let door = FakeHome::new(origin("carol"), app.holder.key());
     let client = Some(door.client());
     app.doors.insert(origin("carol").as_str().to_owned(), door);
-    app.homes.enroll(origin("carol"), "carol", client).unwrap();
+    app.homes
+        .enroll(origin("carol"), None, "carol", client)
+        .unwrap();
     app.sent.insert("carol", VecDeque::new());
     app.did.clear();
     app.hears_of("2.2.0");
