@@ -67,8 +67,11 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
     services.scrollIntoView?.({ block: "nearest" });
     focuses(services.querySelector("button"));
   };
-  /** In its row, or where that is folded at what there is to do by now. */
-  const at = (title: string) => (isLeading || folded.open ? inRow(rowsOf, title) : asks.disabled ? folded.querySelector("summary") : asks) ?? undefined;
+  /** In its row, or where there is nothing more to do in that or it is folded away, at what there is to do by now. */
+  const at = (title: string): HTMLElement | undefined => {
+    if (isLeading || folded.open) return inRow(rowsOf, title) ?? (isLeading ? which : undefined);
+    return asks.disabled ? (folded.querySelector("summary") ?? undefined) : asks;
+  };
   const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => (changed(), reads()), keys: toKeys, at }));
   page.added = async (name) => {
     await reads();

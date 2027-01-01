@@ -3527,6 +3527,20 @@ test("what is connected is there to choose in the second step, with the models t
   view.end?.();
 });
 
+test("whoever says not now to a program is at the choice of the second step, which has it by then", async () => {
+  const is: Record<string, Json> = { "claude-code": { is: "missing" } };
+  const install = ({ program }: Json) => ((is[program] = { is: "available", account: { is: "signed_in" } }), { done: { program, did: "installed" } });
+  const { made, view } = await aquaPage({ programs: [knownOne()], is, more: { "program.install": install } });
+  rowOf(made, "Claude Code").button("Install").click();
+  await turnsOf();
+  windowOn(made).button("Not now").click();
+  await turnsOf();
+  // Its row has nothing more to press.
+  assert.deepEqual([windowOn(made), rowOf(made, "Claude Code").tagged("button").length, offeredTo(made)], [undefined, 0, ["Claude Code"]]);
+  assert.equal(document.activeElement, made.classed("choice")[0]?.tagged("select")[0] as unknown);
+  view.end?.();
+});
+
 test("a key that goes where a service is asked connects it, a shared one too, and one that is added is seen at once", async () => {
   const openai = stored(2, "openai", { hosts: ["api.openai.com"] });
   const own = await aquaPage({ keys: [openai] });
