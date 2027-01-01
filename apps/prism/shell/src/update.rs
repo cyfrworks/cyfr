@@ -198,6 +198,9 @@ async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdate
     if goes_on {
         #[cfg(target_os = "macos")]
         exchanged(app, &update, bytes, &newer)?;
+        // The installer opens the newer app, which is before them by their press here.
+        #[cfg(windows)]
+        prism_platform::hands_on_front();
         #[cfg(not(target_os = "macos"))]
         verified.install(bytes).map_err(not_installed)?;
     }
