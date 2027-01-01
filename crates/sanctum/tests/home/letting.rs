@@ -436,6 +436,24 @@ async fn what_tells_of_a_device_is_put_away_by_each_place_for_itself() {
     }
 }
 
+/// A call that puts it away and is made again, since its answer was lost, is
+/// answered as it was: with the revision that stands everywhere else. So it is
+/// after the device was removed, which ended what told of it.
+#[tokio::test]
+async fn what_was_put_away_is_answered_alike_as_often_as_it_is_asked() {
+    let (home, alice) = (home(), alice());
+    let me = home.alice().await;
+    drop(home.lets_device_in(&alice).await);
+    let told = home.news(&me).await.pop().unwrap();
+    let args = json!({"card": told.card, "revision": told.revision, "verdict": "dismiss"});
+    let puts_away = async || answer(home.settle(&me, keyed("once", args.clone())).await);
+    let first = puts_away().await;
+    assert_eq!(first["settled"]["revision"], told.revision);
+    assert_eq!(puts_away().await, first);
+    home.removes_device(&me, &alice).await;
+    assert_eq!(puts_away().await, first);
+}
+
 /// It is written down as what its person did, by a name of its own, since nobody
 /// calls it. What let nothing in is not.
 #[tokio::test]
