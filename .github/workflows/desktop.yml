@@ -40,6 +40,24 @@ on:
         description: Whether it is a release's
         type: boolean
         default: false
+    # What signs it for macOS, and nothing else there is. GitHub looks each up
+    # where it is read, so what the environment `signing` has is there for the
+    # jobs in it alone.
+    secrets:
+      APPLE_CERTIFICATE:
+        required: true
+      APPLE_CERTIFICATE_PASSWORD:
+        required: true
+      APPLE_PROVISIONING_PROFILE:
+        required: true
+      APPLE_TEAM_ID:
+        required: true
+      APPLE_API_KEY:
+        required: true
+      APPLE_API_KEY_ID:
+        required: true
+      APPLE_API_ISSUER:
+        required: true
     outputs:
       packages:
         description: The number of the artifact that has every package
