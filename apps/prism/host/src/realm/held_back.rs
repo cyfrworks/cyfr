@@ -82,12 +82,14 @@ impl Homes {
     pub(super) fn looks_into_silence(&mut self, now: Now, acts: &mut Vec<Act>) {
         let mut looks = false;
         for at in 0..self.homes.len() {
-            let is_by_link = self.is_by_link(at);
+            if !self.is_by_link(at) {
+                continue;
+            }
             let silence = self.homes[at].silence.as_mut();
             let is_due = |it: &&mut Silence| now.steady >= it.until && !it.is_looked_into;
             if let Some(silence) = silence.filter(is_due) {
                 silence.is_looked_into = true;
-                looks |= is_by_link;
+                looks = true;
             }
         }
         if looks {

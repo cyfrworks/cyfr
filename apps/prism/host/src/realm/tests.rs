@@ -3131,7 +3131,7 @@ fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     app.done(acts);
     assert_eq!(app.did(), ["read"]);
     reads(&mut app, &log);
-    assert_eq!(app.did(), ["remember false", "destroy 1"]);
+    assert_eq!(app.did(), ["destroy 1", "remember false"]);
     assert_eq!(
         (app.left.as_slice(), app.holder.holds()),
         (&["bob".to_owned()][..], Holds::Nothing)
@@ -3513,7 +3513,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     };
     acts.extend(app.homes.account_read(&log.account(), &directory, now));
     app.done(acts);
-    assert_eq!(app.did(), ["read", "destroy 1"]);
+    assert_eq!(app.did(), ["read", "destroy 1", "remember false"]);
     assert_eq!(app.holder.holds(), Holds::Nothing);
 }
 
