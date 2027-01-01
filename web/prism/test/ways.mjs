@@ -218,11 +218,12 @@ await proof(async (keep) => {
 
   // ── nothing was said yet, and its Aqua has no key ─────────
   const LENT = "It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
-  const FIRST = {
-    runs: ["This CYFR is yours to run", "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."],
-    guest: ["Welcome", "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own."],
-    lent: ["Welcome", `${LENT} Then write below.`],
-  };
+  /** What stands first in the CYFR at `host`, to each. */
+  const FIRST = (host) => ({
+    runs: ["Welcome to CYFR,your secure personal foundry.", "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."],
+    guest: [`Welcome to ${host}`, "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own."],
+    lent: [`Welcome to ${host}`, `${LENT} Then write below.`],
+  });
   const UNANSWERED = {
     runs: ["Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again.", "Add a credential"],
     guest: ["Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.", "Add a credential"],
@@ -241,11 +242,18 @@ await proof(async (keep) => {
     const first = () => {
       const told = document.querySelector(".message-empty .first");
       const seen = (made) => made.checkVisibility();
-      return told?.checkVisibility() ? [told.querySelector("strong").textContent, [...told.querySelectorAll("p")].filter(seen).map((made) => made.textContent)[1], [...told.querySelectorAll("button")].filter(seen).map((made) => made.textContent).slice(0, 2)] : undefined;
+      return told?.checkVisibility() ? [told.querySelector("h2").textContent, [...told.querySelectorAll(".its-aqua p")].filter(seen).map((made) => made.textContent)[1], [...told.querySelectorAll(".its-aqua button")].filter(seen).map((made) => made.textContent).slice(0, 2)] : undefined;
     };
-    await at.waitFor(APP, "what stands first", (says) => document.querySelector(".message-empty .first")?.textContent.includes(says), FIRST[who][1]);
-    assert.deepEqual(await at.call(APP, first), [...FIRST[who], ["Add a credential", "Open Your Aqua"]], who);
-    await shoot(`first-${who}`, at);
+    const stands = FIRST(new URL(home.origin).host)[who];
+    await at.waitFor(APP, "what stands first", (says) => document.querySelector(".message-empty .first")?.textContent.includes(says), stands[1]);
+    assert.deepEqual(await at.call(APP, first), [...stands, ["Add a credential", "Open Your Aqua"]], who);
+    assert.deepEqual(await at.call(APP, () => [...document.querySelectorAll(".people-here > li")].map((made) => made.textContent)), ["@bobMessage"], who);
+    for (const [width, height] of [[1024, 600], [400, 640], [1440, 900]]) {
+      await at.resize(width, height);
+      await sleep(80);
+      assert.deepEqual(await at.call(APP, wide), [], `${width} by ${height}`);
+      await shoot(`first-${who}-${width}x${height}`, at);
+    }
     await at.call(APP, say, "Hello, where do I find Mira?");
     const turn = () => {
       const told = document.querySelector(".turn");

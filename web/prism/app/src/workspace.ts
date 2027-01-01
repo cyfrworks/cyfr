@@ -190,6 +190,10 @@ export function workspace(transport: Transport): void {
       copy: (text) => void kernel.copy(text).catch(says),
     },
     go: (place) => go(place, true),
+    get called() {
+      return homeName.textContent ?? "";
+    },
+    writes: async (person) => go({ page: "thread", thread: await threads.pairs(person) }, true),
     secures: (way) => leads(way, "security"),
     handed(op) {
       const kept = handed;

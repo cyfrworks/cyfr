@@ -510,7 +510,7 @@ test("each page is a press away, and what one read is read no more once another 
   assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["thread.changes", undefined], ["thread.events", shown], ["tiles.changes", shown]]);
 });
 
-test("whoever has said nothing here yet is told whose CYFR it is, what today's thread is, and the first thing to do, whatever else is there", async () => {
+test("whoever has said nothing here yet is told which CYFR it is, who else is there, what today's thread is, and the first thing to do, whatever else is there", async () => {
   const none = { threads: { threads: [] } };
   const me = (administrator: boolean) => ({ athanor: { ...reads("athanor.get", {})?.athanor, administrator } });
   const github = { entry: fixtureId("ent", 1), name: "GitHub", kind: "api_key", state: "live", hosts: ["api.github.com"], default: true, disclosable: false };
@@ -527,7 +527,8 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       const lent = offered !== undefined && offered.length > 0;
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;
-      assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", [
+      const its = told.classed("its-aqua")[0] as Page;
+      assert.deepEqual([blank().hidden, told.tagged("h2")[0]?.textContent, its.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "Welcome to CYFR,your secure personal foundry." : "Welcome to Home", [
         "Today is your thread with your Aqua, a new one each day.",
         // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
         lent
@@ -535,9 +536,11 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
           : runs
             ? "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."
             : "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.",
-        ...(runs ? ["You let people in, and set what each may take up."] : []),
       ]]);
-      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
+      // Whoever came to it is told first who else is there, and whoever set it up what their Aqua needs.
+      const [aqua, here] = [["Add a credential", "Open Your Aqua"], ["Message", ...(runs ? ["Invite someone", "Limits"] : [])]];
+      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), runs ? [...aqua, ...here] : [...here, ...aqua]);
+      assert.deepEqual(told.classed("people-here")[0]?.children.map((row) => (row as Page).textContent), ["@bobMessage"]);
       // Once something was said none of it is there: whether a key fits is said by what comes of that.
       composer(at).type("hello");
       await at.press("Send");
@@ -555,6 +558,33 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       assert.ok(turn.button(way));
     }
   }
+});
+
+test("whoever has said nothing here yet writes to one who is there by a press, is told of more than are named, and runs a CYFR with nobody else in it", async () => {
+  const person = (nth: number) => ({ person: fixtureId("usr", nth), name: `p${nth}` });
+  const everyone = (count: number) => ({ everyone: { people: Array.from({ length: count }, (_, nth) => person(nth + 1)), more: false } });
+  const thread = fixtureId("sth", 1);
+  const first = async (administrator: boolean, count: number, more: Record<string, unknown> = {}) => {
+    const at = await opened(1200, { "thread.list": { threads: { threads: [] } }, "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator } }, "shared_thread.everyone": everyone(count), ...more });
+    return { at, here: at.body.classed("here")[0] as Page };
+  };
+  const many = await first(false, 7, { "shared_thread.pair": { paired: { thread } } });
+  assert.deepEqual([many.here.classed("people-here")[0]?.children.map((row) => (row as Page).textContent), many.here.classed("quiet")[0]?.textContent], [["@p1Message", "@p2Message", "@p3Message", "@p4Message", "@p5Message"], "And 2 more. “Begin a thread” has them all."]);
+  assert.equal(many.here.button("Message").getAttribute("aria-label"), "Message @p1");
+  many.here.button("Message").click();
+  await settle();
+  assert.deepEqual([many.at.asked("shared_thread.pair"), many.at.heading()], [[{ person: person(1).person }], "@p1"]);
+  // One that is not opened says so, and its person is where they were.
+  const not = await first(false, 1, { "shared_thread.pair": undefined });
+  not.here.button("Message").click();
+  await settle();
+  assert.deepEqual([not.at.heading(), not.here.classed("trouble")[0]?.textContent], ["Today", "No shared_thread.pair."]);
+  // To a guest nobody else is nothing to say, and whoever runs it has somebody come.
+  assert.equal((await first(false, 0)).here.hidden, true);
+  const alone = await first(true, 0);
+  assert.deepEqual([alone.here.hidden, alone.here.classed("quiet")[0]?.textContent], [false, "Nobody yet."]);
+  alone.here.button("Invite someone").click();
+  assert.deepEqual(alone.at.posted.findLast(({ t }) => t === "host")?.act, "security");
 });
 
 test("whoever has said nothing here yet, and has set up what their Aqua thinks with, is asked for no key", async () => {
@@ -584,7 +614,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     vault.entries = entries;
     at.home("live", { signed: true });
     await settle();
-    const told = at.body.classed("first")[0] as Page;
+    const told = at.body.classed("its-aqua")[0] as Page;
     const said = told.tagged("p")[1]?.textContent ?? "";
     assert.ok(typeof says === "string" ? said === says : says.test(said), said);
     assert.equal(told.button("Add a credential").hidden, says !== NEEDS);

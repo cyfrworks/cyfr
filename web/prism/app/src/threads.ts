@@ -724,6 +724,16 @@ export class Threads {
     if (at !== undefined) focuses(this.#links.get(at));
   }
 
+  /** The thread its person has with `whom`, which begins where they have none yet. */
+  async pairs(whom: string): Promise<string> {
+    const { thread } = (await this.#ground.kernel.call("shared_thread.pair", { person: whom })).paired;
+    // One the two have already keeps what they titled it, and whether it is put away: the list says that.
+    this.#said.set(thread, { ...this.#said.get(thread), kind: "pair", with: whom, others: [whom], seated: 2 });
+    if (!this.#sits?.includes(thread)) this.#sits?.push(thread);
+    void this.read();
+    return thread;
+  }
+
   /** Begins a thread: one's own, one with a member of the crew, one to share, or one with another person. */
   #begin(): HTMLElement {
     const { kernel, go } = this.#ground;
@@ -778,12 +788,7 @@ export class Threads {
           return void this.read();
         }
         if (whom !== undefined && kind.value === "pair") {
-          const { paired } = await kernel.call("shared_thread.pair", { person: whom });
-          // One the two have already keeps what they titled it, and whether it is put away: the list says that.
-          this.#said.set(paired.thread, { ...this.#said.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
-          if (!this.#sits?.includes(paired.thread)) this.#sits?.push(paired.thread);
-          open(paired.thread);
-          return void this.read();
+          return open(await this.pairs(whom));
         }
         const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" && member !== undefined && { member }) });
         await this.read();

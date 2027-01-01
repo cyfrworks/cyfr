@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// What a person meets who has said nothing here yet: whose CYFR this is, and
-// the first thing to do in it.
+// What a person meets who has said nothing here yet: where they are, who else
+// is there, and what their Aqua needs before it answers.
 
 import { button, el } from "./dom.ts";
 import { aquaFace } from "../../shared/src/aqua.ts";
 import { keyed } from "./keyed.ts";
 import type { Ground } from "./parts.ts";
+import { why } from "./thread.ts";
 import { lent } from "./unanswered.ts";
+import { welcome } from "./welcome.ts";
 
 /** What today's thread is, for whoever asks at its title too. */
 export const TODAY = "Today is your thread with your Aqua, a new one each day.";
@@ -21,6 +23,39 @@ async function ready(ground: Ground): Promise<{ says: string; lacks: boolean } |
   // Whether one that goes there is taken is known once it is asked: the answer says so then.
   if (is.fits) return { says: "It is set up, with a key for its model. Write below.", lacks: false };
   return is.lent.length > 0 ? { says: `${lent(is.asked, is.lent, (person) => ground.people.name(person)).says} Then write below.`, lacks: true } : undefined;
+}
+
+/** How many of the others are named: the rest are counted, and found where a thread is begun. */
+const NAMED = 5;
+
+/** Who else is here, each with the way to write to them, and to whoever runs this CYFR the way to have somebody come. */
+function others(ground: Ground, runs: boolean): HTMLElement {
+  const { people, go } = ground;
+  const trouble = el("p", { class: "trouble", role: "alert" });
+  const list = el("ul", { class: "people-here" });
+  const more = el("p", { class: "quiet" });
+  const invites: HTMLElement = button("Invite someone", () => ground.secures(invites));
+  const here = el("section", { class: "here", hidden: "" },
+    el("h3", {}, "Who else is here"), list, more, trouble,
+    runs && el("div", { class: "acts" }, invites, button("Limits", () => go({ page: "settings", section: "home" }))));
+  const row = (person: string): HTMLElement => {
+    const writes = button("Message", () => {
+      trouble.textContent = "";
+      return ground.writes(person).catch((error) => void (trouble.textContent = why(error, "That thread could not be opened.")));
+    });
+    people.says(writes, () => writes.setAttribute("aria-label", `Message ${people.name(person)}`));
+    return el("li", {}, people.shows(person), writes);
+  };
+  // Where it cannot be read who is here, nothing is said of it: this is no page of theirs.
+  void people.others().then((found) => {
+    const all = found();
+    list.replaceChildren(...all.slice(0, NAMED).map(([person]) => row(person)));
+    list.hidden = all.length === 0;
+    more.textContent = all.length === 0 ? "Nobody yet." : all.length > NAMED ? `And ${all.length - NAMED} more. “Begin a thread” has them all.` : "";
+    more.hidden = more.textContent === "";
+    here.hidden = all.length === 0 && !runs;
+  }, () => undefined);
+  return here;
 }
 
 /** `again` looks anew whether it is set up: something was done since. */
@@ -43,16 +78,14 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
     });
   };
   again();
-  return {
-    again,
-    element: el("div", { class: "first" },
-      aquaFace(),
-      el("strong", {}, runs ? "This CYFR is yours to run" : "Welcome"),
-      el("p", {}, TODAY),
-      stands,
-      el("div", { class: "acts" }, add, button("Open Your Aqua", () => go({ page: "settings", section: "aqua" }))),
-      runs && el("p", { class: "quiet" }, "You let people in, and set what each may take up."),
-      runs && el("div", { class: "acts" }, button("People", () => go({ page: "settings", section: "people" })), button("Limits", () => go({ page: "settings", section: "home" }))),
-    ),
-  };
+  const aqua = el("section", { class: "its-aqua" },
+    el("p", {}, TODAY),
+    stands,
+    el("div", { class: "acts" }, add, button("Open Your Aqua", () => go({ page: "settings", section: "aqua" }))),
+  );
+  // Whoever set it up has their Aqua to make ready first, and whoever came to it wants to know where they are, and who is there.
+  const parts = runs
+    ? [welcome(), aqua, others(ground, runs)]
+    : [el("header", { class: "welcome" }, aquaFace("welcome-face"), el("h2", {}, `Welcome to ${ground.called}`)), others(ground, runs), aqua];
+  return { again, element: el("div", { class: "first" }, ...parts) };
 }
