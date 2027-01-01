@@ -1305,7 +1305,7 @@ test("what the host says is over is only read, and its one key waits for the gua
   // Where it was called off, and what is so still.
   const undone = "“tomas-pc” is still not let in here.";
   shows({ t: "page", page: { page: "notice", notice: "card", title: "Let this device back in", why: "settled_elsewhere", verdict: "cancel", answered_on: { kind: "device", name: "home-pc" }, undone } });
-  assert.match(form().textContent, /Called off on “home-pc”.*“tomas-pc” is still not let in here\..*Card.*Let this device back in/);
+  assert.match(form().textContent, /Cancelled on “home-pc”.*“tomas-pc” is still not let in here\..*Card.*Let this device back in/);
   assert.doesNotMatch(form().textContent, /Nothing more to do/);
   shows({ t: "page", page: { page: "notice", notice: "card", title: "Send", why: "expired" } });
   assert.match(form().textContent, /Too late to answer.*Nothing was allowed\./);
@@ -1360,7 +1360,7 @@ test("what cannot be done just now is said on one line, which its person closes,
 test("a card that stands for one its person signed says that nothing was done", () => {
   const { shows, card, labels } = surfaced();
   shows({ t: "card", card: fresh, own: true, again: true });
-  assert.match(card.textContent, /Nothing was done: this request changed since you signed, or timed out\. Here is how it stands now\./);
+  assert.match(card.textContent, /Nothing was done: this request changed after you signed, or timed out\. This is how it stands now\./);
   assert.deepEqual(labels(), ["Cancel", "Sign"]);
 });
 

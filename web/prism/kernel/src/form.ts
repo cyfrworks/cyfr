@@ -177,7 +177,7 @@ export class FormDialog {
    * While the home is out of reach it says that, as the bar does, and not that anything is done.
    */
   works(is: { publishes: boolean; lost: boolean }): void {
-    this.stands(is.lost ? RECONNECTS : AT_WORK, "How it ended is said here.", ...(is.publishes && !is.lost ? ["Publishing can take a few minutes. Leave this tab open: you can go on in another."] : []));
+    this.stands(is.lost ? RECONNECTS : AT_WORK, "The result shows here.", ...(is.publishes && !is.lost ? ["Publishing can take a few minutes. Keep this tab open: you can continue in another."] : []));
   }
 
   /** Says something that goes on and that its person cannot call off. It has no key, a second Escape brings it straight back, and it stays until something else is shown or it is ended. */

@@ -502,7 +502,7 @@ test("a call answered with another card once its person signed waits for that on
     if (!isShownFirst) first.shows();
     // The card speaks, and no form says that nothing came of it.
     assert.deepEqual([first.page.form.open, first.page.system.open], [false, true]);
-    assert.match(first.page.system.textContent, /Nothing was done: this request changed since you signed, or timed out\. Here is how it stands now\./);
+    assert.match(first.page.system.textContent, /Nothing was done: this request changed after you signed, or timed out\. This is how it stands now\./);
     // What the card says it is called is kept with the call, whichever of the two is heard first.
     assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? ""), { [NEXT]: { ...kept, again: true, title: shown.title } });
 
@@ -554,27 +554,27 @@ test("whoever comes back from signing for a publication hears how it ended: wher
   const args = { entry: "r:alice.weather:1.0.0", registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}`, signature: "{}" };
   const { signature: _, ...made } = args;
   const where = `${args.entry} at ${args.registry}, as ${args.digest}`;
-  const look = `Look whether ${args.registry} has ${args.entry} before you publish it again.`;
+  const look = `Check whether ${args.registry} has ${args.entry} before you publish it again.`;
   const no = (reason: string, message: string, class_ = "conflict") => ({ refusal: { class: class_, reason, message, stage: "handler" } });
   const NOT_YET = "This version is public, but its signature is not beside it yet. Publish it again to finish.";
   const UNKNOWN = "The registry took this version, and it is public. No answer came about its signature, so whether that is beside it is not known. Publish it again to make sure.";
   const DOWN = "The registry took this version down. It is not public there, and takes nothing more.";
   const cases: [outcome: Json, title: string, says: string][] = [
-    [{ ok: { published: { ...made, signed: true } } }, "Published, signed", `${where}. Its signature is public beside it.`],
+    [{ ok: { published: { ...made, signed: true } } }, "Published, signed", `${where}. Its signature is public too.`],
     // What this call did: a signature that stands beside the version from a call before is not said to be missing.
     [{ ok: { published: { ...made, signed: false } } }, "The version is public", `You sent no signature this time. It is ${where}.`],
     [no("signature_not_published", NOT_YET, "unavailable"), "Published, without its signature", `${NOT_YET} It is ${where}.`],
     [no("signatures_full", "This one was not added."), "Published, without this signature", `This one was not added. It is ${where}.`],
-    [no("signature_unknown", UNKNOWN, "uncertain"), "Published, signature not known", `${UNKNOWN} It is ${where}.`],
+    [no("signature_unknown", UNKNOWN, "uncertain"), "Published, signature unknown", `${UNKNOWN} It is ${where}.`],
     [no("release_not_taken", DOWN), "The registry took this version down", `${DOWN} It is ${where}.`],
-    [no("release_not_there", "It has none such."), "The registry has this version no more", `It has none such. It is ${where}.`],
+    [no("release_not_there", "It has none such."), "The registry no longer has this version", `It has none such. It is ${where}.`],
     // The same call again, of which the home cannot say what the first came to: never that it was done.
-    [no("call_in_progress", "This is still being done. Ask again in a moment.", "unavailable"), "Whether this was published is not known", `Your CYFR is still publishing it. ${look}`],
-    [no("answer_lost", "What was asked may or may not have happened.", "uncertain"), "Whether this was published is not known", look],
-    [no("confirmation_used", "This confirmation was already used."), "Whether this was published is not known", `Another window sent it, and what became of it is said there. ${look}`],
+    [no("call_in_progress", "This is still being done. Ask again in a moment.", "unavailable"), "This may have been published", `Your CYFR is still publishing it. ${look}`],
+    [no("answer_lost", "What was asked may or may not have happened.", "uncertain"), "This may have been published", look],
+    [no("confirmation_used", "This confirmation was already used."), "This may have been published", `Another window sent it, and shows what happened. ${look}`],
     // Once the release was handed over, anything but that it was taken or a plain no is not known.
-    [no("release_unknown", "No clear answer.", "uncertain"), "Whether this was published is not known", `The registry was handed it and gave no clear answer. ${look}`],
-    [no("send_uncertain", "The request may or may not have been sent.", "uncertain"), "Whether this was published is not known", `No answer came from the registry. ${look}`],
+    [no("release_unknown", "No clear answer.", "uncertain"), "This may have been published", `The registry gave no clear answer. ${look}`],
+    [no("send_uncertain", "The request may or may not have been sent.", "uncertain"), "This may have been published", `No answer came from the registry. ${look}`],
     // Nothing is public of what the registry refused, or could not answer before the release was handed over.
     [no("registry_unavailable", "The registry gave no answer just now. Try again later.", "unavailable"), "That was not done", "The registry gave no answer just now. Try again later."],
     [no("publishing_refused", "The registry did not take this.", "forbidden"), "That was not done", "The registry did not take this."],
@@ -615,14 +615,14 @@ async function comesBack(kept: Json, session = SESSION) {
 
 test("the application is told once that what its person signed for is done, and of no other ending: another card, one that is not known, and one that is still at work", async () => {
   const cases: [from: string | undefined, outcome: Json, isDone: boolean, isHanded: boolean, says: string[]][] = [
-    ["app1", { ok: { removed: {} } }, true, false, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]],
+    ["app1", { ok: { removed: {} } }, true, false, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]],
     // What the kernel asked for itself, as a credential that is stored, is on the application's pages too.
-    [undefined, { ok: { removed: {} } }, true, false, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]],
+    [undefined, { ok: { removed: {} } }, true, false, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]],
     ["app1", { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: OTHER_CARD } }, false, false, []],
     ["app1", { refusal: { class: "uncertain", reason: "answer_lost", message: "What was asked may or may not have happened.", stage: "once" } }, false, false, ["That may have been done", "What was asked may or may not have happened."]],
     ["app1", { refusal: { class: "conflict", reason: "confirmation_used", message: "Used.", stage: "handler" } }, false, false, ["This was done in another window."]],
     // One that is made again while the first is at work was not refused: it is not handed back to be sent once more.
-    ["app1", { refusal: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" } }, false, false, ["Your CYFR is still doing this", "How it ends is not said here. In a moment, open the page again and look whether it is there, before you do it again."]],
+    ["app1", { refusal: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" } }, false, false, ["Your CYFR is still doing this", "Open the page again in a moment, and check whether it is there before you do it again."]],
     ["app1", { refusal: { class: "conflict", reason: "changed", message: "It was changed.", stage: "handler" } }, false, true, ["That was not done", "It was changed."]],
   ];
   for (const [from, outcome, isDone, isHanded, says] of cases) {
@@ -646,7 +646,7 @@ test("the application is told once that what its person signed for is done, and 
 });
 
 test("while what was signed for is at work its word stands over the page and in the bar until it has ended: nothing closes it, nothing is begun meanwhile, and how it ended takes its place", async () => {
-  const WORKS = ["Your CYFR is working on it…", "How it ended is said here."];
+  const WORKS = ["Your CYFR is working on it…", "The result shows here."];
   const begins = async () => {
     const back = await comesBack({ from: "app1" });
     const app = application(back);
@@ -675,7 +675,7 @@ test("while what was signed for is at work its word stands over the page and in 
   }
   assert.deepEqual(done.stands(), [true, WORKS, "true", "Working…"]);
   await done.ends({ ok: { removed: {} } });
-  const ENDED = [true, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"], null, ""];
+  const ENDED = [true, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"], null, ""];
   assert.deepEqual(done.stands(), ENDED);
   // Escape that was on its way to the word of something at work, which nothing closes, does not close how it ended: not the first, and not a second, which closes a dialog whatever its page says.
   assert.deepEqual([done.form.dispatch("cancel").defaultPrevented, ...done.stands()], [true, ...ENDED]);
@@ -746,19 +746,19 @@ test("while what was signed for is at work its word stands over the page and in 
 
 test("a publication that is at work says that it can take minutes and where its person can go on, but not while the connection is lost, and nothing else that is signed for does", async () => {
   const args = { entry: "r:alice.weather:1.0.0", registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}` };
-  const LONG = "Publishing can take a few minutes. Leave this tab open: you can go on in another.";
+  const LONG = "Publishing can take a few minutes. Keep this tab open: you can continue in another.";
   const back = await comesBack({ op: "entry.publish", args, title: "Publish this", from: "app1" });
   application(back);
   const says = () => back.form.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
-  assert.deepEqual(says(), ["Your CYFR is working on it…", "How it ended is said here.", LONG]);
+  assert.deepEqual(says(), ["Your CYFR is working on it…", "The result shows here.", LONG]);
   back.home.last.heard.close();
   await settle();
   // Another tab does not reach the home either.
-  assert.deepEqual(says(), ["Reconnecting…", "How it ended is said here."]);
+  assert.deepEqual(says(), ["Reconnecting…", "The result shows here."]);
   back.clock.advance(250);
   back.home.greet("app1", "act_1", SESSION);
   await settle();
-  assert.deepEqual(says(), ["Your CYFR is working on it…", "How it ended is said here.", LONG]);
+  assert.deepEqual(says(), ["Your CYFR is working on it…", "The result shows here.", LONG]);
   back.end();
   const other = await comesBack({ from: "app1" });
   application(other);
@@ -775,13 +775,13 @@ test("a card that somebody else raises while what was signed for is at work stan
   assert.deepEqual([back.system.open, back.form.open], [true, true]);
   back.home.say({ t: "ret", id: back.calls()[1]?.id, ok: { removed: {} } });
   await settle();
-  assert.deepEqual([back.system.open, back.said()], [true, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]]);
+  assert.deepEqual([back.system.open, back.said()], [true, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]]);
   back.clock.advance(GUARD_MS);
   back.system.querySelectorAll("button").find((made) => made.textContent === "Deny")?.click();
   await settle();
   back.home.say({ t: "ret", id: back.home.sent.at(-1)?.id, ok: {} });
   await settle();
-  assert.deepEqual([back.system.open, back.form.open, back.said()], [false, true, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]]);
+  assert.deepEqual([back.system.open, back.form.open, back.said()], [false, true, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]]);
   back.end();
 });
 
@@ -965,7 +965,7 @@ test("a card says how long it may still be answered, and so does the count once 
   count.click();
   for (const later of [0, 600_000]) {
     passes(later);
-    assert.equal(time(), "Its time is over. Waiting for this CYFR to say what came of it.");
+    assert.equal(time(), "Time’s up. Waiting for this CYFR to say what happened.");
   }
   kernel.clock.advance(GUARD_MS);
   press("Later");
@@ -1003,7 +1003,7 @@ test("a card that was set aside goes from the count by itself once its time is o
 
 test("a card's time is the home's: where this device's clock is wrong it shows another, and the home alone says whether an answer came in time", async (t) => {
   const now = Date.UTC(2026, 11, 31, 9, 0);
-  for (const [wrong, says] of [[1_200_000, /^Its time is over\. Waiting for this CYFR/], [-1_200_000, /^This can be answered until /]] as const) {
+  for (const [wrong, says] of [[1_200_000, /^Time’s up\. Waiting for this CYFR/], [-1_200_000, /^This can be answered until /]] as const) {
     const clock = t.mock.method(Date, "now", () => now + wrong);
     const kernel = await document_();
     kernel.home.greet();
@@ -1092,13 +1092,13 @@ test("back with a signature, the kernel says that what was signed for is done, w
   assert.deepEqual([again.op, again.idem, again.confirmation], ["pairing.remove", "k1", CARD]);
   kernel.home.say({ t: "ret", id: again.id, ok: { removed: { device: "key-1" } } });
   await settle();
-  assert.deepEqual([kernel.form.open, kernel.said()], [true, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]]);
+  assert.deepEqual([kernel.form.open, kernel.said()], [true, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]]);
   kernel.end();
 });
 
 test("a signature that comes back into another session settles nothing and makes no call, and one that comes back late by the browser's clock is the home's to judge", async () => {
   const theirs = await comesBack({}, OTHER);
-  assert.deepEqual([theirs.calls(), theirs.said()], [[], ["That was not done", "You signed in again since you asked for this, so it was not done. Ask for it again."]]);
+  assert.deepEqual([theirs.calls(), theirs.said()], [[], ["That was not done", "You signed in again after you asked for this, so it was not done. Ask for it again."]]);
   assert.equal(theirs.store.getItem("cyfr.waiting"), "{}");
   theirs.end();
 
@@ -1854,13 +1854,13 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   const of = (label: string) => next.form.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
   next.clock.advance(GUARD_MS);
   of("Add another").click();
-  const away = of("Take away");
+  const away = of("Remove");
   const other = globalThis.document as unknown as FakeDocument;
   other.activeElement = away;
   next.form.dispatch("focusin", { target: away });
   away.click();
   await settle();
-  assert.deepEqual([of("Take away"), other.activeElement === next.form], [undefined, true]);
+  assert.deepEqual([of("Remove"), other.activeElement === next.form], [undefined, true]);
   next.end();
 });
 
@@ -2291,7 +2291,7 @@ test("a tab with no room to keep a call to sign for answers the application and 
   await until(() => replies().length === 1);
   assert.deepEqual([replies()[0]?.refusal.reason, replies()[0]?.refusal.message], [
     "not_kept",
-    "Your CYFR asks you to sign for this, but this browser could not remember what for. Cancel what it asks, and try again.",
+    "This browser could not keep what your CYFR asks you to sign. Cancel the card, and try again.",
   ]);
   const other = "card_01a09fee-045b-770b-b745-a62792bb8799";
   const kept = t.mock.method(Map.prototype, "set");

@@ -809,7 +809,7 @@ test("a locked computer is said to be locked, nothing says that anybody is signe
   const stood = said();
   const states: [Home["state"], string][] = [
     ["locked", "This computer is locked. Unlock it to go on."],
-    ["key_locked", "This computer’s keyring is locked. Unlock it to go on."],
+    ["key_locked", "This computer’s keyring is locked. Unlock it to continue."],
     ["signed_out", "This CYFR does not let this computer in. Press its name at the top, then “Your CYFRs”, to see why."],
   ];
   for (const [nth, [state, says]] of states.entries()) {

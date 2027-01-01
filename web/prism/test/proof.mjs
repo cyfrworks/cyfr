@@ -125,7 +125,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   assert.equal(await page.call(KERNEL, () => [document.querySelector("dialog.form").firstElementChild.className, document.querySelector("dialog.form .whose").textContent].join(": ")), `whose: ${home.origin} @me (…a11ce001)`, "a form stands under the kernel's own line");
   await page.call(KERNEL, send, GUARD_MS);
-  await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Telegram takes a Chat bot token for api.telegram.org. Store what is missing first: in Settings, under Credentials.");
+  await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Telegram needs a Chat bot token for api.telegram.org. Add what is missing under Settings → Credentials first.");
   assert.equal(home.heard.some((text) => text.includes('"channel.pair"')), false, "the home was asked to pair nothing");
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   step("an API key is no bot: with no chat credential stored, there is nothing to pair");
@@ -427,7 +427,7 @@ async function slice() {
       lines.add(now.lines);
       assert.deepEqual([now.at, now.held], [first.at, ""], `the answers stay where they are and as they are with ${seconds} seconds left, ${width} pixels wide`);
     }
-    assert.equal((await counts(-5)).says, "Its time is over. Waiting for this CYFR to say what came of it.");
+    assert.equal((await counts(-5)).says, "Time’s up. Waiting for this CYFR to say what happened.");
   }
   // It was tried where that matters: the time is written on one line at one moment and on more at another.
   assert.ok(lines.has(1) && lines.has(2), [...lines].join());

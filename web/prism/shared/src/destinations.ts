@@ -25,7 +25,7 @@ const PATH = /^\/$|^(?:\/(?!\.{1,2}(?:\/|$))[\w.~!$&'()*+,=:@-]+)+\/?$/;
 /** Why `host` is none, and what to write in its place. */
 function noHost(host: string): string {
   const [, scheme = "", name = "", port = "", path = ""] = /^([a-z][a-z\d+.-]*:\/\/)?([^/:?#]*)(:\d*)?(.*)$/.exec(host) ?? [];
-  const more = [scheme, port && "the port", path && "what stands behind the name"].filter(Boolean);
+  const more = [scheme, port && "the port", path && "the path"].filter(Boolean);
   return more.length > 0 && isHost(name) ? `write ${name}, without ${more.join(" and ")}.` : "write a name such as api.example.com, or *.example.com for every name under it.";
 }
 
@@ -37,7 +37,7 @@ export function misdirected({ hosts, methods, paths }: Typed): string | undefine
   const host = hosts.find((one) => !isHost(one));
   if (host !== undefined || hosts.length === 0) return `“Hosts it may be sent to”: ${noHost(host ?? "")}`;
   if (methods.length === 0 || !methods.every((one) => METHODS.includes(one))) return `“Methods” takes one or more of ${METHODS.join(", ")}.`;
-  if (!paths.every((one) => PATH.test(one))) return "“Paths”: write what stands behind the host, such as /v1. It begins with / and has no ?, #, % or space.";
-  if (paths.some((one) => one.length > LONGEST_PATH)) return `“Paths”: one is longer than ${LONGEST_PATH} letters. Write only its beginning.`;
+  if (!paths.every((one) => PATH.test(one))) return "“Paths”: write the path after the host, such as /v1. It begins with / and has no ?, #, % or space.";
+  if (paths.some((one) => one.length > LONGEST_PATH)) return `“Paths”: one is longer than ${LONGEST_PATH} characters. Write only its beginning.`;
   return undefined;
 }

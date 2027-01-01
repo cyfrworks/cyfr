@@ -81,7 +81,7 @@ export const runsOut = ({ deadline }: Card): number | undefined => (deadline ===
 /** The longest that `lasts` says of each kind. What it stands in keeps room for them, so that nothing moves as one takes the place of another. */
 export const LONGEST = [`for ${SHORT_MS / 1_000} more seconds`, "until 30 Sept, 00:00"] as const;
 /** What a card says once its time is over: the longest of all it says of its time. */
-const OVER = "Its time is over. Waiting for this CYFR to say what came of it.";
+const OVER = "Time’s up. Waiting for this CYFR to say what happened.";
 
 /** What a card longer than its window says until its person has had its end before them. */
 const MORE = "More below. Read to the end first.";
@@ -91,7 +91,7 @@ export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card,
   if (state === "expired") return ["Too late to answer", undone ?? "Nothing was allowed."];
   if (state === "withdrawn") return ["No longer asked", undone ?? ""];
   const where = on === undefined ? "somewhere else" : on.kind === "device" ? `on ${quoted(on.name)}` : on.kind === "browser" ? `in a browser at ${on.name}` : `in ${on.name}`;
-  if (verdict === "cancel" || verdict === "deny") return [`${verdict === "deny" ? "Denied" : "Called off"} ${where}`, undone ?? "It was not done."];
+  if (verdict === "cancel" || verdict === "deny") return [`${verdict === "deny" ? "Denied" : "Cancelled"} ${where}`, undone ?? "It was not done."];
   return [`${verdict === "sign" ? "Signed" : "Answered"} ${where}`, "Nothing more to do here."];
 }
 /** What is said once before a card is cancelled that goes with what its person filled in to a form. */
@@ -100,7 +100,7 @@ const GOES = "Press Cancel again to throw away what you filled in.";
 /** The most letters of a name that stand on a key. */
 const MOST_ON_A_KEY = 20;
 /** What is said of a card that is asked in the place of one that was signed. */
-const CHANGED = "Nothing was done: this request changed since you signed, or timed out. Here is how it stands now.";
+const CHANGED = "Nothing was done: this request changed after you signed, or timed out. This is how it stands now.";
 
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {

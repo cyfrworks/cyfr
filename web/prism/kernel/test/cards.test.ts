@@ -427,7 +427,7 @@ test("a card that ends elsewhere as it is asked is said to have, with where and 
   const on = { kind: "device", name: "home-pc" } as const;
   const undone = "“tomas-pc” is still let in here.";
   for (const [ends, says] of [
-    [{ state: "settled", verdict: "cancel", answered_on: on, undone }, `Called off on “home-pc” ${undone}`],
+    [{ state: "settled", verdict: "cancel", answered_on: on, undone }, `Cancelled on “home-pc” ${undone}`],
     [{ state: "settled", verdict: "deny", answered_on: { kind: "chat", name: "Telegram “42”" } }, "Denied in Telegram “42” It was not done."],
     [{ state: "settled", verdict: "sign", answered_on: { kind: "browser", name: "https://home.example" } }, "Signed in a browser at https://home.example Nothing more to do here."],
     [{ state: "settled", verdict: "allow_once" }, "Answered somewhere else Nothing more to do here."],
@@ -1312,7 +1312,7 @@ test("what was signed is not used in another session than asked for it: nothing 
   const theirs = back(OTHER);
   assert.deepEqual(kept(), {});
   const { outcome } = await theirs.signed(CARD, 3, "c2lnbmVk");
-  assert.deepEqual("refusal" in outcome && [outcome.refusal.reason, outcome.refusal.message], ["session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again."]);
+  assert.deepEqual("refusal" in outcome && [outcome.refusal.reason, outcome.refusal.message], ["session_changed", "You signed in again after you asked for this, so it was not done. Ask for it again."]);
   assert.equal(later.sent.some(({ t }) => t === "call"), false);
 });
 
@@ -1523,7 +1523,7 @@ test("a call that another card is asked for is signed for again in the tab that 
     // What it says of the change came under the pointer: its approving answer waits anew.
     button("Sign").click();
     assert.equal(left.length, 0);
-    assert.equal(dialog.textContent.includes("this request changed since you signed"), isKept);
+    assert.equal(dialog.textContent.includes("this request changed after you signed"), isKept);
     wait(GUARD_MS);
     button("Sign").click();
     assert.equal(left.length, isKept ? 1 : 0);
@@ -1582,7 +1582,7 @@ test("a card that is signed for where the tab has room for nothing more is not l
   };
   button("Sign").click();
   assert.deepEqual(left, []);
-  assert.match(dialog.textContent, /This browser could not keep what you are about to sign for\./);
+  assert.match(dialog.textContent, /This browser could not keep what you are about to sign\./);
   store.setItem = (key, value) => void store.held.set(key, value);
   wait(GUARD_MS);
   cancels({ button, wait });

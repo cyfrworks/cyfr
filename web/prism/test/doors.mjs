@@ -102,7 +102,7 @@ await proof(async (keep) => {
   await shown("Open this link on the new computer");
   const own = await looks();
   assert.deepEqual([own.says[1], own.keys, own.named, own.fits, asked("pairing.expect")], [PLAIN_LINK, ["Call it off", "Close", "Copy"], true, true, [{ open: true }]]);
-  assert.match(own.says[2], /^A new computer of yours can ask to come in by this link until \d.*, or until one has come\.$/);
+  assert.match(own.says[2], /^One new computer of yours can ask to be let in with this link until \d.*\.$/);
   // The keyboard is at what there is to do with the link, and the link is copied by it.
   assert.equal(own.focus, "Copy");
   await shoot("3-the-link-for-a-computer-of-yours");
@@ -110,7 +110,7 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "that it was copied", () => /Copied|Select it and copy it/.test(document.querySelector("dialog.form[open] .status")?.textContent ?? ""));
   await press("Call it off");
   await shown("Called off");
-  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["What was allowed for a new computer of yours is taken back. One that has asked already still waits."], [{ open: true }, { open: false }]]);
+  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["What was allowed for a new computer of yours is taken back. One that already asked still waits."], [{ open: true }, { open: false }]]);
   await shoot("4-called-off");
   await press("Close");
   step("Security opens the door for another computer of one's own by the keys alone, shows the link and until when, copies it, and closes the door again");
@@ -136,8 +136,8 @@ await proof(async (keep) => {
   await press("Get a link");
   await shown("Send them this link");
   const theirs = await looks();
-  assert.deepEqual([theirs.says[1], theirs.says.at(-1), theirs.keys, theirs.named, theirs.fits], [PLAIN_LINK, "It lets nobody in by itself: they confirm with their own passkey on the new computer. While it works, their Security page says that an administrator made it.", ["Call it off", "Close", "Copy"], true, true]);
-  assert.match(theirs.says[2], /^A new computer of @bob \(…\w+\) can ask to come in by this link until \d.*, or until one has come\.$/);
+  assert.deepEqual([theirs.says[1], theirs.says.at(-1), theirs.keys, theirs.named, theirs.fits], [PLAIN_LINK, "The link alone lets nobody in: they confirm with their own passkey. While it works, their Security page shows that an administrator made it.", ["Call it off", "Close", "Copy"], true, true]);
+  assert.match(theirs.says[2], /^One new computer of @bob \(…\w+\) can ask to be let in with this link until \d.*\.$/);
   assert.deepEqual(asked("door.expect"), [{ account: "bob", open: true }]);
   await shoot("6-the-link-for-somebody");
 
@@ -154,7 +154,7 @@ await proof(async (keep) => {
   await page.resize(1280, 860);
   await press("Call it off");
   await shown("Called off");
-  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["What administrators allowed for a new computer of @bob (…bob) is taken back. One that has asked already still waits."], { account: "bob", open: false }]);
+  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["What administrators allowed for a new computer of @bob (…bob) is taken back. One that already asked still waits."], { account: "bob", open: false }]);
   await press("Close");
   step("an administrator opens the door for somebody else's new computer, is told what that does not do, and the link is whole in a narrow window and with large letters");
 

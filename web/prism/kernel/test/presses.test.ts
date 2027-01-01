@@ -53,7 +53,7 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     // What there is to do after a form is over: it opens another form, copies or leaves for a provider's page, and sends nothing itself. It has the focus as its page comes.
     ["form.ts", "...next", '"guard"'],
     // Changes what is typed in a form, and sends nothing.
-    ["forms.ts", '"Take away"', '"nothing"'],
+    ["forms.ts", '"Remove"', '"nothing"'],
     ["forms.ts", '"Add another"', '"nothing"'],
     // Closes the door that was opened for a new computer: it only takes something away.
     ["forms.ts", '"Call it off"', '"guard"'],

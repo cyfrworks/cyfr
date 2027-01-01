@@ -565,7 +565,7 @@ test("an invitation's link is said once, and only an administrator invites", asy
   // The page it was opened from went with its key, which had the focus: the form's field has it now, and not nothing.
   assert.equal((globalThis.document as unknown as { activeElement: unknown }).activeElement, page.querySelectorAll("input")[0]);
   // Who was removed is let back in, and by no link: the form says so before one is made in vain.
-  assert.match(page.textContent, /Whoever was removed does not come back by it: press “Let back in”/);
+  assert.match(page.textContent, /To bring back someone who was removed, use People instead\./);
   (page.querySelectorAll("input")[0] as FakeElement).value = " Sam ";
   // The form has stood for its guard.
   const stood = performance.now() + GUARD_MS;
