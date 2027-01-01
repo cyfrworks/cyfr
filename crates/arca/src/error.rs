@@ -45,38 +45,51 @@ impl fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
+/// What a transaction that ran past its time is refused for.
+const RAN_OVER: Reason = Reason::new("store_timeout");
+
+/// Whether `why` is of a transaction that ran past its time. It was undone, and
+/// so the same may be asked for again.
+pub fn ran_over(why: &Refusal) -> bool {
+    why.reason == RAN_OVER
+}
+
 impl From<StoreError> for Refusal {
     fn from(why: StoreError) -> Self {
         let (class, reason, message) = match why {
             StoreError::NotOwner => (
                 Class::NotOwner,
-                "home_not_owned",
+                Reason::new("home_not_owned"),
                 "This home was opened again. Try once more.",
             ),
-            StoreError::Timeout => (Class::Timeout, "store_timeout", "That took too long."),
+            StoreError::Timeout => (Class::Timeout, RAN_OVER, "That took too long."),
             StoreError::Unavailable => (
                 Class::Unavailable,
-                "store_unavailable",
+                Reason::new("store_unavailable"),
                 "The home could not save that just now.",
             ),
             StoreError::Depleted => (
                 Class::Unavailable,
-                "storage_depleted",
+                Reason::new("storage_depleted"),
                 "This home is almost out of disk space.",
             ),
             StoreError::StorageQuota => return crate::blob::OVER_QUOTA,
             StoreError::Constraint { .. } => (
                 Class::Conflict,
-                "store_conflict",
+                Reason::new("store_conflict"),
                 "Something else changed this first.",
             ),
             StoreError::Corrupt { .. } => (
                 Class::Corrupt,
-                "store_corrupt",
+                Reason::new("store_corrupt"),
                 "What was stored could not be read.",
             ),
-            StoreError::Internal => (Class::Internal, "store_failed", "Something went wrong."),
+            StoreError::Internal => (
+                Class::Internal,
+                Reason::new("store_failed"),
+                "Something went wrong.",
+            ),
         };
-        Self::new(class, Reason::new(reason), message)
+        Self::new(class, reason, message)
     }
 }

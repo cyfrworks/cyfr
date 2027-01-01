@@ -80,7 +80,7 @@ impl Opus {
                     () = ended.cancelled() => {}
                     () = opus.dials(&locus, &tasks) => {}
                 }
-                locus.is(At::Nowhere);
+                locus.is(At::Over);
                 Exit::Done
             })
         })
