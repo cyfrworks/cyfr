@@ -35,7 +35,7 @@ function drawn() {
 
 /** Sees it drawn in the width of a message: one that is not drawn has a name too, and not its shape. */
 async function sees(desk) {
-  const [wide, high] = await desk.measures("image", NAME);
+  const [, , wide, high] = await desk.measures("image", NAME);
   assert.ok(wide > WIDE / 2 && Math.abs(wide / high - WIDE / HIGH) < 0.05, `the picture is drawn ${wide} by ${high}`);
 }
 
@@ -44,8 +44,13 @@ export async function sendsPicture(desk, said) {
   await app.attaches(await desk.saves(NAME, drawn()));
   await app.sends();
   await sees(desk);
+  if (desk.isThere) await desk.sees(`You said: Attached file: "${NAME}".`);
+  // It has its height after the thread went to its end, and is not left half behind the box that is written in, nor is what is said to it.
+  const [[, above, , high], [, foot]] = [await desk.measures("image", NAME), await desk.measures("entry", "Message")];
   await desk.picture("the-picture-that-is-sent");
-  said("a picture is picked in the system's own window, sent, and shown at once");
+  assert.ok(above + high < foot, `the picture ends at ${above + high}, and the box begins at ${foot}`);
+  assert.doesNotMatch(await desk.shows(), /New messages further down/);
+  said("a picture is picked in the system's own window, sent, and shown at once, with what is said to it");
 }
 
 export async function readsPicture(desk, said) {

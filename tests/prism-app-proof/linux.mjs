@@ -20,10 +20,11 @@ import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { theirs, until } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
 import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import * as screens from "./screens.mjs";
+import { HAND_MS, byHand, noted, until } from "./waits.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = join(HERE, "../..");
@@ -32,15 +33,25 @@ const text = async (done) => (await done).stdout.toString().trim();
 const laid = (from, to) => ["--mount", `type=bind,src=${from},dst=${to},readonly`];
 
 const PLATFORM = join(ROOT, "apps/prism/platform/proof/linux");
+/** Builds an image, and answers by what it goes. Most of it comes from a system's archives, and one that does not answer is asked again. */
+async function imageOf(...of) {
+  for (let times = 1; ; times++) {
+    const { code, stdout, stderr } = await run("docker", ["build", "--quiet", ...of], { check: false });
+    if (code === 0) return stdout.toString().trim();
+    if (times === 3) throw new Error(`the desktop could not be built:\n${stderr.toString().trim().split("\n").slice(-20).join("\n")}`);
+    console.error("the desktop could not be built, and is tried again");
+    await new Promise((resolve) => setTimeout(resolve, 20_000));
+  }
+}
 /** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, the locker of its own, and how it is told of an authority, of a package and of the version it has. */
 const SYSTEMS = {
   ".deb": {
     async built() {
-      const [machine] = (await text(run("docker", ["build", "--quiet", "--target", "app", PLATFORM]))).split("\n");
+      const [machine] = (await imageOf("--target", "app", PLATFORM)).split("\n");
       // Docker takes an image to build from by a name alone.
       const name = `cyfr-prism-platform:${machine.slice("sha256:".length, 23)}`;
       await run("docker", ["tag", machine, name]);
-      return text(run("docker", ["build", "--quiet", "--build-arg", `MACHINE=${name}`, HERE]));
+      return imageOf("--build-arg", `MACHINE=${name}`, HERE);
     },
     locker: "xss-lock",
     believes: "cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates",
@@ -48,7 +59,7 @@ const SYSTEMS = {
     version: "dpkg-query --show --showformat '${Version}' cyfr",
   },
   ".rpm": {
-    built: () => text(run("docker", ["build", "--quiet", "--build-context", `platform=${PLATFORM}`, "--file", join(HERE, "fedora.Dockerfile"), HERE])),
+    built: () => imageOf("--build-context", `platform=${PLATFORM}`, "--file", join(HERE, "fedora.Dockerfile"), HERE),
     locker: "xfce4-screensaver",
     believes: "cp /tls/root.crt /etc/pki/ca-trust/source/anchors/proof.crt && update-ca-trust",
     // Each way, over a newer one and over itself. rpm asks for a signature that
@@ -141,9 +152,9 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       return did;
     });
     done = comes.catch(() => {});
-    return comes;
+    return noted(byHand(does), HAND_MS, comes);
   }
-  const app = async () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
+  const isRunning = async () => (await text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }))) !== "";
   const tabs = new Set();
   let pictured = 0;
 
@@ -191,7 +202,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.presses("button", label);
     },
     shows: () => hand("shows", "prism"),
-    /** How wide and how high what is called so is drawn. */
+    /** Where what is called so begins, and how wide and how high it is drawn. */
     measures: (role, called) => hand("measures", "prism", role, called),
     /** Puts a file into their own folder, and says where it is. */
     async saves(called, bytes) {
@@ -217,7 +228,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       // They go to its window, which has not the keyboard where it opened under the locker.
       await screen.activates();
       await desk.keys("alt+F4");
-      await until("the app's end", async () => (await app()) === "");
+      await until("the app's end", async () => !(await isRunning()));
     },
     /** Has their browser go to `address`. */
     browses: (address) => ada("xdg-open", address),
@@ -266,7 +277,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
     async tab(where, credentials = []) {
       const [at] = (await text(run("docker", ["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name]))).split(" ");
-      const page = await until("the browser's DevTools", () => theirs(`${at}:9223`, where).catch((why) => (String(why).includes("fetch failed") ? undefined : Promise.reject(why))));
+      const page = await until("the browser's DevTools", () => theirs(`${at}:9223`, where).catch((why) => (String(why).includes("fetch failed") ? undefined : Promise.reject(why))), OPEN_MS);
       tabs.add(page);
       await page.devtools("WebAuthn.enable");
       const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
@@ -287,10 +298,13 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.presses("button", "Open CYFR", "Google Chrome");
       await screen.comesBack?.();
     },
-    /** Whether the app is there still, and what it said, for whoever looks into a failure. */
+    isRunning,
+    /** Whose window is in front, and whose lies where they pressed last. */
+    before: () => hand("before"),
+    /** What the app itself said, for whoever looks into a failure. */
     async log() {
-      const noted = text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "short-precise", "_SYSTEMD_USER_UNIT=prism.service", "+", "USER_UNIT=prism.service"], { check: false }));
-      return [(await app()) === "" ? "the app is not there any more" : "the app is there still", await screen.said?.(), await noted].filter(Boolean).join("\n");
+      const unit = text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "short-precise", "_SYSTEMD_USER_UNIT=prism.service", "+", "USER_UNIT=prism.service"], { check: false }));
+      return [await screen.said?.(), await unit].filter(Boolean).join("\n");
     },
     async leaves() {
       hands.stdin.end();

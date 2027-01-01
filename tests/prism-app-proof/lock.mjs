@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 import { pages, SAYS } from "./pages.mjs";
 
 /** What a credential is called whose storing the lock comes between. */
