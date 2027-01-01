@@ -118,6 +118,12 @@ interface Dated {
 
 /** The longest that what came waits to be drawn where no screen is. */
 const UNSEEN_MS = 250;
+/** How long what somebody did by hand still moves the thread: a turn of the wheel and a key go on as a glide. */
+const HAND_MS = 500;
+/** What has the keyboard this soon after Tab has it by that. */
+const TAB_MS = 50;
+/** The keys that move what is read, each by its way. Space goes down, and up with Shift. */
+const WAYS: Record<string, number> = { PageUp: -1, ArrowUp: -1, Home: -1, PageDown: 1, ArrowDown: 1, End: 1, " ": 1 };
 const zoneNow = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
@@ -270,7 +276,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Whether the canvas has its place in the thread. */
   let isOpen = false;
   /** Whether its person gave it that place: what they opened stays, whatever the home then says. */
-  let byHand = false;
+  let isTheirs = false;
   /** Whether a pointer is held down in the messages: a selection may be being drawn. */
   let isHeld = false;
   /** Whether something lies on a canvas that has not come, and neither it nor the word of it is there yet. */
@@ -347,15 +353,43 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     (setTimeout(sees, UNCOVERED_MS) as { unref?(): void }).unref?.();
   });
 
-  const isAtEnd = () => said.scrollHeight - said.scrollTop - said.clientHeight < 48;
+  /** How much of the thread is below what they see. */
+  const left = () => said.scrollHeight - said.scrollTop - said.clientHeight;
+  const isAtEnd = () => left() < 48;
   /** Whether its person is at the end of the thread, and stays there whatever comes or gets its height later: a picture, a text, an answer that is still written. */
   let follows = true;
-  /** Where the thread stood when that was last looked at. */
-  let top = 0;
+  /** Where the thread stood when that was last looked at, and how high its lines and its own box were. */
+  let [top, lines, box] = [0, 0, 0];
+  function notes(is: boolean): void {
+    [follows, top, lines, box] = [is, said.scrollTop, said.scrollHeight, said.clientHeight];
+  }
+  /** When its person last moved the thread by hand, and which way: up (-1), down (1), or wherever what they went to is (0). */
+  let hand = { at: -Infinity, way: 0 };
+  const byHand = (way: number) => void (hand = { at: performance.now(), way });
+  /** A wheel over the messages. With Ctrl it makes the page larger, and sideways it moves a line alone. */
+  const wheeled = ({ deltaY, ctrlKey }: WheelEvent) => void (deltaY !== 0 && !ctrlKey && byHand(Math.sign(deltaY)));
+  /** How high up the one finger was that lies on the messages: what it draws down goes up. */
+  let finger: number | undefined;
+  function fingered({ touches }: TouchEvent): void {
+    const [at, was] = [touches.length === 1 ? touches[0]?.clientY : undefined, finger];
+    finger = at;
+    if (at !== undefined && was !== undefined && at !== was) byHand(Math.sign(was - at));
+  }
+  /** When Tab went down last. */
+  let tabbed = -Infinity;
+  /** A key that moves what is read, where it is no field's or button's own. */
+  function steers({ key, shiftKey, target }: KeyboardEvent): void {
+    if (key === "Tab") tabbed = performance.now();
+    const [at, way] = [target as HTMLElement, WAYS[key]];
+    if (way === undefined || !(said.contains(at) || at.contains(said)) || at.closest("input, textarea, select") || (key === " " && at.closest("button, summary"))) return;
+    byHand(key === " " && shiftKey ? -1 : way);
+  }
+  /** Whether a move of the thread by `went` is their hand's: they hold its scroll bar, or moved it that way a moment ago. */
+  const isByHand = (went: number) => isHeld || (performance.now() - hand.at < HAND_MS && [0, Math.sign(went)].includes(hand.way));
   function toEnd(): void {
     reads = undefined;
     said.scrollTop = said.scrollHeight;
-    [follows, top] = [true, said.scrollTop];
+    notes(true);
   }
   /** Where its person reads, as lines went that they had before them: the first that was in view, how far below the edge it stood, and the `last` of the thread. They are had there again, and stay there until somebody moves the thread or all of it is before them. */
   let reads: { place: number; below: number; last: number } | undefined;
@@ -385,16 +419,30 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       const isThere = at === place && height + stood > 0;
       said.scrollTop += from - said.getBoundingClientRect().top - (isThere ? stood : Math.max(stood, 0));
     }
-    top = said.scrollTop;
-    if (([...shown.keys()].at(-1) ?? 0) >= last && isAtEnd()) [reads, follows] = [undefined, true];
+    const isThrough = ([...shown.keys()].at(-1) ?? 0) >= last && isAtEnd();
+    if (isThrough) reads = undefined;
+    notes(isThrough);
   }
-  /** Looks where they are. Away from the end they follow it only where the thread itself put them, and a line has grown since: from any other place somebody went there. Where the messages are not shown they are where they were. */
+  /**
+   * Looks where they are. What their hand does counts at once: up, however little, they follow the thread no more, and
+   * down they do once they are at its end. Any other move that comes with another size of the lines or of their box is
+   * the browser's, and whoever followed the thread does so yet: it pulls the thread up as there is less to scroll, and
+   * may hold a line in its place, and says so only once something else may have grown. Without another size somebody
+   * went there in a way that no hand is seen in, as by a search or a screen reader. Where the messages are not shown
+   * they are where they were.
+   */
   function looksWhere(): void {
     if (said.clientHeight === 0) return;
-    // Nobody moved it since: the lines that are there may not be all yet.
-    if (reads && Math.abs(said.scrollTop - top) <= 1) return;
+    const went = said.scrollTop - top;
+    if (Math.abs(went) <= 1) {
+      // Nobody moved it, or so slowly that it is told only with the next look. Where nothing is left below, they are at the end, unless not all lines are there yet.
+      if (!reads && !follows && left() < 2) notes(true);
+      return;
+    }
     reads = undefined;
-    [follows, top] = [isAtEnd() || (follows && Math.abs(said.scrollTop - top) <= 1), said.scrollTop];
+    const isThere = went > 0 ? isAtEnd() : left() < 2;
+    const isOther = said.scrollHeight !== lines || said.clientHeight !== box;
+    notes(isThere || (follows && !isByHand(went) && (isAtEnd() || isOther)));
   }
   function scrolled(): void {
     looksWhere();
@@ -680,7 +728,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function unfolds(by: "hand" | "home"): void {
     comes.hidden = true;
     isComing = false;
-    byHand ||= by === "hand";
+    isTheirs ||= by === "hand";
     if (!isOpen) {
       // Whoever followed the thread is at its end after it: every line is laid out anew as the canvas takes its room.
       const followed = follows;
@@ -739,7 +787,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Takes an empty canvas away again: the messages have the whole width. */
   function folds(): void {
-    isOpen = byHand = false;
+    isOpen = isTheirs = false;
     board.hidden = tabs.hidden = panel.hidden = true;
     element.classList.remove("drawn");
     wayIn.setAttribute("aria-pressed", "false");
@@ -761,7 +809,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     else lain.delete(of);
     comes.hidden = true;
     // It stood open as this page last knew it, and the home says that nothing lies there now. What its person opened, or is in, stays.
-    if (!some && isFirst && isOpen && !byHand && !board.contains(document.activeElement)) folds();
+    if (!some && isFirst && isOpen && !isTheirs && !board.contains(document.activeElement)) folds();
     ways();
     // In a hand, what came to lie there since the thread was opened is new to whoever looks at the messages, until they have looked.
     if (some && !isFirst && ground.posture() === "hand" && panes.getAttribute("data-shows") !== "board") news(true);
@@ -1277,6 +1325,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   addEventListener("focus", sees);
   document.addEventListener("visibilitychange", sees);
   said.addEventListener("scroll", scrolled);
+  said.addEventListener("wheel", wheeled, { passive: true });
+  for (const touched of ["touchstart", "touchmove"] as const) said.addEventListener(touched, fingered, { passive: true });
+  addEventListener("keydown", steers, true);
+  // What Tab goes to is brought into view, up or down.
+  said.addEventListener("focusin", () => void (performance.now() - tabbed < TAB_MS && byHand(0)));
   said.addEventListener("pointerdown", () => void (isHeld = true));
   addEventListener("pointerup", released);
   addEventListener("pointercancel", released);
@@ -1329,6 +1382,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       removeEventListener("pointercancel", released);
       removeEventListener("pointermove", unheld);
       document.removeEventListener("selectionchange", settles);
+      removeEventListener("keydown", steers, true);
       still();
       document.removeEventListener("visibilitychange", sees);
       for (const seen of SEEN) removeEventListener(seen, moved);

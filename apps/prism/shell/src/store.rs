@@ -103,7 +103,7 @@ mod tests {
     impl Folder {
         fn new(name: &str) -> Self {
             let own = format!("prism-store-{}-{name}", std::process::id());
-            Self(std::env::temp_dir().join(own).join("run.cyfr.app"))
+            Self(std::env::temp_dir().join(own).join(prism_host::app::NAME))
         }
 
         fn open(&self) -> (Store, Result<Kept, Unread>) {

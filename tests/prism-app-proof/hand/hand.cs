@@ -11,8 +11,6 @@
 //                  it is and what it is called
 //   ["locked"]     whether Windows says that the session is locked
 //   ["locks"]      locks it, as the key for it does
-//   ["writes", TEXT]
-//                  types TEXT, wherever it goes
 //   ["picture", FILE]
 //                  has a picture of the screen in FILE
 //   ["unheld"]     of each page's process of the app's, what does not hold it
@@ -81,17 +79,15 @@ static class Hand
         var asks = new CacheRequest { TreeScope = TreeScope.Subtree, TreeFilter = Automation.ControlViewCondition, AutomationElementMode = AutomationElementMode.None };
         foreach (var property in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.LocalizedControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty, AutomationElement.IsPasswordProperty, ValuePattern.ValueProperty })
             asks.Add(property);
-        void Looks(AutomationElement at, string within)
+        void Looks(AutomationElement at)
         {
-            var role = RoleOf(at);
-            // What stands in a window's bar of menus is a menu, closed or open.
-            if (within is "menu bar" && role is "menu item") role = "menu";
             var box = at.Cached.BoundingRectangle;
             if (!box.IsEmpty && box.Width > 0 && box.Height > 0 && !at.Cached.IsOffscreen)
             {
+                var role = RoleOf(at);
                 found.Add(new(role, Said(at, role), (int)(box.X + box.Width / 2), (int)(box.Y + box.Height / 2), (int)box.Width, (int)box.Height));
             }
-            foreach (AutomationElement child in at.CachedChildren) Looks(child, role);
+            foreach (AutomationElement child in at.CachedChildren) Looks(child);
         }
         var programs = Programs(name);
         foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
@@ -99,7 +95,7 @@ static class Hand
             for (var again = true; again;)
             {
                 again = false;
-                try { if (programs.Contains(window.Current.ProcessId)) Looks(window.GetUpdatedCache(asks), ""); }
+                try { if (programs.Contains(window.Current.ProcessId)) Looks(window.GetUpdatedCache(asks)); }
                 catch (Exception why) when (why is ElementNotAvailableException or COMException) { }
                 // What Windows' own reader comes to where the window changed as it was read.
                 catch (IndexOutOfRangeException) { again = true; Thread.Sleep(20); }
@@ -177,12 +173,26 @@ static class Hand
 
     static void Presses(string name, string role, string called)
     {
-        // What opens and closes a part of a page is a button to Windows.
-        if (role is "summary") role = "button";
         // A field's name goes on with what stands in it, and so does one that is told with … at its end.
         var goesOn = role == "entry" || called.EndsWith('…');
         var at = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && (it.Text == called || goesOn && it.Text.StartsWith(called.TrimEnd('…')))));
         Press(at.X, at.Y);
+    }
+
+    /// Has it pressed by no hand, as Narrator has it.
+    static void Acts(string name, string role, string called)
+    {
+        var what = $"the {role} \"{called}\" of {name}";
+        Until(what, () => Things(name).Find(it => it.Role == role && it.Text == called));
+        var its = new AndCondition(new PropertyCondition(AutomationElement.NameProperty, called), new PropertyCondition(AutomationElement.ControlTypeProperty, Roles.First(it => it.Value == role).Key));
+        var programs = Programs(name);
+        foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+        {
+            if (!programs.Contains(window.Current.ProcessId) || window.FindFirst(TreeScope.Descendants, its) is not { } found) continue;
+            ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+            return;
+        }
+        throw new Never($"a press of {what} by no hand");
     }
 
     // ── the screen, from outside ──────────────────────────────
@@ -370,6 +380,7 @@ static class Hand
             case "shows": return Shows(rest[0]);
             case "sees": Until($"\"{rest[1]}\" in {rest[0]}", () => Things(rest[0]).Exists(it => it.Text.Contains(rest[1])) ? "it" : null); break;
             case "presses": Presses(rest[0], rest[1], rest[2]); break;
+            case "acts": Acts(rest[0], rest[1], rest[2]); break;
             case "types": Presses(rest[0], rest[1], rest[2]); Writes(rest[3]); break;
             case "measures":
                 var of = Until($"the {rest[1]} \"{rest[2]}\" of {rest[0]}", () => Things(rest[0]).Find(it => it.Role == rest[1] && it.Text == rest[2]));
@@ -380,7 +391,6 @@ static class Hand
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
             case "keys": Keys(rest); break;
-            case "writes": Writes(rest[0]); break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
             case "before": return Before();

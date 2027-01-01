@@ -20,7 +20,7 @@ use crate::outside::Draw;
 use crate::signin::Signed;
 
 /// The private-use scheme every package registers (RFC 8252 §7.1).
-pub const SCHEME: &str = "run.cyfr.app";
+pub const SCHEME: &str = crate::app::NAME;
 
 /// The scheme of a home's private link (`prima::link`), which every package
 /// registers too: one that is pressed is shown to its person (`Homes::returned`).
@@ -493,7 +493,7 @@ mod tests {
     #[test]
     fn a_return_link_has_one_of_three_shapes() {
         let (of, signed) = signed();
-        let done = format!("run.cyfr.app:/account/done?attempt={ATTEMPT}&signed={signed}");
+        let done = format!("{SCHEME}:/account/done?attempt={ATTEMPT}&signed={signed}");
         let Some(Return::Done {
             attempt,
             account,
@@ -503,9 +503,9 @@ mod tests {
             panic!("{done}");
         };
         assert_eq!((attempt.encoded(), account), (ATTEMPT.to_owned(), of));
-        let none = format!("run.cyfr.app:/account/none?attempt={ATTEMPT}");
+        let none = format!("{SCHEME}:/account/none?attempt={ATTEMPT}");
         assert!(matches!(Return::parse(&none), Some(Return::None { .. })));
-        let oauth = format!("run.cyfr.app:/oauth?state=n.{ATTEMPT}&code=4%2F0Ab");
+        let oauth = format!("{SCHEME}:/oauth?state=n.{ATTEMPT}&code=4%2F0Ab");
         let Some(Return::Grant { state, code }) = Return::parse(&oauth) else {
             panic!("expected valid oauth grant return link");
         };
@@ -514,9 +514,9 @@ mod tests {
 
         for (idx, link) in [
             String::new(),
-            done.replace("run.cyfr.app", "run.cyfr.app.evil"),
+            done.replace(SCHEME, &format!("{SCHEME}.evil")),
             done.replace(":/account", "://account"),
-            done.replace("run.", "RUN."),
+            done.replace(SCHEME, &SCHEME.to_uppercase()),
             format!("{done}&extra=1"),
             format!("{done}&signed={signed}"),
             done.replace("&signed=", "&entry="),
@@ -534,7 +534,7 @@ mod tests {
             oauth.replace("4%2F0Ab", &"a".repeat(MAX_CODE_CHARS + 1)),
             format!("{oauth}&scope=x"),
             format!("{oauth}#x"),
-            "run.cyfr.app:/thread?id=1".to_owned(),
+            format!("{SCHEME}:/thread?id=1"),
             "https://cyfr.run/account/done".to_owned(),
         ]
         .into_iter()
@@ -549,7 +549,7 @@ mod tests {
 
     #[test]
     fn nothing_a_link_brings_is_printed() {
-        let link = format!("run.cyfr.app:/account/none?attempt={ATTEMPT}");
+        let link = format!("{SCHEME}:/account/none?attempt={ATTEMPT}");
         assert!(!format!("{:?}", Return::parse(&link)).contains(ATTEMPT));
         let state = GrantState::parse(&format!("n.{ATTEMPT}")).unwrap();
         assert!(!format!("{state:?}").contains(ATTEMPT));

@@ -32,6 +32,7 @@ fn a_prompt_nobody_waits_for_any_more_is_taken_away() {
 /// Only what Windows calls verified is a person.
 #[test]
 fn each_answer_of_windows_is_told_for_what_it_is() {
+    type Came = UserConsentVerificationResult;
     for (came, is) in [
         (Came::Verified, Ok(())),
         (Came::Canceled, Err(PresenceError::Cancelled)),
@@ -40,7 +41,10 @@ fn each_answer_of_windows_is_told_for_what_it_is() {
         (Came::DeviceNotPresent, Err(PresenceError::Unavailable)),
         (Came::NotConfiguredForUser, Err(PresenceError::Unavailable)),
         (Came::DisabledByPolicy, Err(PresenceError::Unavailable)),
-        (Came(99), Err(PresenceError::Unavailable)),
+        (
+            UserConsentVerificationResult(99),
+            Err(PresenceError::Unavailable),
+        ),
     ] {
         assert_eq!(told(came), is, "{came:?}");
     }

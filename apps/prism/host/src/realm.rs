@@ -247,8 +247,10 @@ pub enum Calls {
     Card,
     /// A page of the host's own has something to say to them.
     Word,
-    /// Their home is open, by what they did outside this app.
-    Ready,
+    /// They signed in again, in the browser. No home has answered by that.
+    SignedIn,
+    /// A home let this computer in, and is before them as they come.
+    LetIn,
     /// They are signed in no more.
     SignedOut,
 }
@@ -717,6 +719,9 @@ pub struct Homes {
     waited: (usize, usize),
     /// What they were called for last, while that is so.
     called: Option<Calls>,
+    /// What came of something they did elsewhere, until they come: it is so still
+    /// once something else is over that asked meanwhile.
+    came: Option<Calls>,
     /// Whose asking called them lately, each until when (`news.rs`). What is the
     /// host's own is no home's.
     callers: Vec<(Option<Home>, Steady)>,
@@ -820,6 +825,7 @@ impl Homes {
             leaving: None,
             waited: (0, 0),
             called: None,
+            came: None,
             callers: Vec::new(),
             calls_later: false,
             is_attended: false,
@@ -2132,15 +2138,14 @@ impl Homes {
         let was = self.called;
         self.called = match was {
             _ if cards > 0 => Some(Calls::Card),
-            // It is so until they come, whatever else is over by then.
-            _ if pages == 0 => was.filter(|it| *it == Calls::Ready),
+            _ if pages == 0 => self.came,
             Some(Calls::SignedOut) => was,
-            Some(Calls::Card | Calls::Word | Calls::Ready) | None => Some(Calls::Word),
+            _ => Some(Calls::Word),
         };
         let is_another = match self.called {
             Some(Calls::Card) => cards > had_cards,
             Some(Calls::Word) => pages > had_pages,
-            Some(Calls::SignedOut | Calls::Ready) | None => false,
+            Some(Calls::SignedOut | Calls::SignedIn | Calls::LetIn) | None => false,
         };
         if is_another || self.called != was || self.calls_later {
             self.calls_for(was, now, acts);

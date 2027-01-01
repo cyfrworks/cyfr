@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use prism_host::commands::{
     Command, DOCUMENT_START, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of,
 };
-use prism_host::links::{HOME_SCHEME, SCHEME};
+use prism_host::links::HOME_SCHEME;
 use serde_json::{Value, json};
 
 fn shell(path: &str) -> PathBuf {
@@ -156,17 +156,17 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
     assert!(updater.is_subset(&set(may)), "{updater:?}");
 }
 
-/// A package has the system hand the app the links the host reads, and those
-/// of no other scheme. On a Mac what comes back from the browser comes to the
-/// session that opened it, and by no scheme that is the system's to hand on.
+/// Every package has the system hand the app a CYFR's links. Where what comes
+/// back from the browser comes so too, `package/links.sh` puts the app's own
+/// before them, which the check of each such package looks for. On a Mac it comes
+/// to the session that opened it, and by no scheme that is the system's to hand
+/// on.
 #[test]
-fn a_package_registers_the_hosts_schemes() {
+fn a_package_registers_the_links_of_a_home() {
     let registered =
         |schemes: &[&str]| json!({"plugins": {"deep-link": {"desktop": {"schemes": schemes}}}});
     let links = json_of("../package/links.json");
-    assert_eq!(links, registered(&[SCHEME, HOME_SCHEME]));
-    let on_a_mac = json_of("../package/mac/links.json");
-    assert_eq!(on_a_mac, registered(&[HOME_SCHEME]));
+    assert_eq!(links, registered(&[HOME_SCHEME]));
 }
 
 #[test]

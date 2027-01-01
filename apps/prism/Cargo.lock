@@ -3063,7 +3063,6 @@ dependencies = [
  "sha2",
  "webview2-com",
  "windows",
- "windows-future",
  "zbus",
  "zeroize",
 ]

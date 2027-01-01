@@ -43,7 +43,7 @@ fn signed_as(account: Identifier, request: &Request) -> PasskeyAnswer {
 /// The link by which the account's page hands it back.
 fn link_of(answer: &PasskeyAnswer) -> String {
     format!(
-        "run.cyfr.app:/account/let-in?answer={}",
+        "{SCHEME}:/account/let-in?answer={}",
         fragment(&answer.to_json())
     )
 }
@@ -159,7 +159,7 @@ fn a_device_that_waits_is_let_in_by_a_passkey_there() {
     app.called.clear();
     app.comes_back(&link_of(&signed(&request)));
     let called = std::mem::take(&mut app.called);
-    assert_eq!(called, [None, Some(Calls::Ready)], "they are there yet");
+    assert_eq!(called, [None, Some(Calls::LetIn)], "they are there yet");
     assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
     assert!(!app.homes.surface.is_open());
     // The link that is pressed once more changes nothing, and alarms nobody.
@@ -441,7 +441,7 @@ fn what_was_signed_for_another_home_is_brought_to_none() {
 fn the_app_waits_for_what_its_person_was_sent_to_sign() {
     let none = |request: &Request| {
         let attempt = prima::b64::encode_url(&request.challenge);
-        format!("run.cyfr.app:/account/none?attempt={attempt}")
+        format!("{SCHEME}:/account/none?attempt={attempt}")
     };
     let awaits = |app: &App, request: &Request| {
         let links = [link_of(&signed(request)), none(request)];
@@ -480,7 +480,7 @@ fn a_request_that_is_over_is_waited_for_no_more() {
         app.presses_confirm();
         let request = app.page_opened();
         let attempt = prima::b64::encode_url(&request.challenge);
-        let none = format!("run.cyfr.app:/account/none?attempt={attempt}");
+        let none = format!("{SCHEME}:/account/none?attempt={attempt}");
         let signed = link_of(&signed(&request));
         let awaits = |app: &App| [&none, &signed].map(|it| app.homes.awaits(it, app.now()));
         assert_eq!(awaits(&app), [true, true]);
@@ -759,11 +759,11 @@ fn what_is_signed_is_signed() {
         (app, request)
     };
     let (mut app, request) = begun();
-    for account in [1, 2] {
-        let other = signed_as(FakeLog::new(account).account(), &request);
+    for person in [1, 2] {
+        let other = signed_as(FakeLog::new(person).account(), &request);
         app.comes_back(&link_of(&other));
-        assert!(!app.says_unasked(), "{account}");
-        assert_eq!(app.passkey(), json!({"signed": {}}), "{account}");
+        assert!(!app.says_unasked(), "{person}");
+        assert_eq!(app.passkey(), json!({"signed": {}}), "{person}");
     }
     locked(false, &mut app);
     // It is the one that the system gave, and not the page's after it.
@@ -1368,7 +1368,7 @@ fn what_is_no_link_to_a_home_is_offered_by_nobody() {
     for link in [
         "https://alice.example",
         "file:///etc/passwd",
-        "run.cyfr.app:/elsewhere",
+        &format!("{SCHEME}:/elsewhere"),
         "cyfr://link/1/4000/tc A",
         "cyfr://link/\u{202e}",
         &long,

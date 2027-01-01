@@ -92,6 +92,7 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Code k1, called “<b>Phone”, asks to sign in as you", ["Refuse"]],
       ["Code k4, called “Tablet”, which calls itself “Kitchen” now, put out by a restore", ["Remove"]],
       [`Code k3, called “Laptop” ${paired(OPENED - 86_400_000, OPENED)}`, ["Remove"]],
+      ["Code k5, called “Lost laptop”, out since its key or its passkey was taken off your account; it may ask to come back", ["Remove"]],
       ["Code k2, called “Old laptop”, removed", []],
       ["A new computer signs in at https://home.example. Or by the private link, where this CYFR has one: get it here.", ["Add another computer of yours"]],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
@@ -128,6 +129,7 @@ test("each thing is done by the one operation it says, on that thing", async () 
     [signedIn(OPENED - 86_400_000), "Sign out", ["session.revoke", { session: "ses_01a09fee-045b-770b-b745-a62792bb8802" }]],
     ["<b>Phone", "Refuse", ["pairing.refuse", { device: "k1" }]],
     ["Tablet", "Remove", ["pairing.remove", { device: "k4" }]],
+    ["Lost laptop", "Remove", ["pairing.remove", { device: "k5" }]],
     ["Laptop", "Remove", ["pairing.remove", { device: "k3" }]],
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
@@ -541,7 +543,7 @@ test("every button of the page is pressed while the line does not say who is sig
   };
   const before = await all(false);
   // What refuses, removes, pauses, stops or forgets is done whoever is signed in. Nothing that gives back, broadens, goes on or invites is.
-  assert.deepEqual(before.sent, ["Forget", "Forget", "Forget", "Pause", "Refuse", "Remove", "Remove", "Sign out", "Sign out", "Sign out everywhere else", "Stop it allowing once", "Stop it allowing once"]);
+  assert.deepEqual(before.sent, ["Forget", "Forget", "Forget", "Pause", "Refuse", "Remove", "Remove", "Remove", "Sign out", "Sign out", "Sign out everywhere else", "Stop it allowing once", "Stop it allowing once"]);
   assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
   // Once the line says who is signed in, the rest is done too.
   const after = await all(true);

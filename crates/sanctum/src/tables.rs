@@ -294,10 +294,11 @@ arca::statements! { SanctumTables;
     WAYS = query "SELECT addresses, link, at FROM sanctum_ways WHERE id = 1";
     ADD_WAYS = insert sanctum_ways (id, addresses, link, at);
     SET_WAYS = update sanctum_ways set "addresses = :addresses, link = :link, at = :at" where "id = 1";
-    DROP_WAYS = delete sanctum_ways where "id = 1";
-    LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
-    ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, at);
-    SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
+    LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, was_let_in, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
+    LINK_PEERS_BY = query "SELECT tunnel_key, person_id, device_kid, state, was_let_in, at FROM sanctum_link_peers WHERE device_kid = :device_kid";
+    LINK_PEERS_OF = query "SELECT tunnel_key, person_id, device_kid, state, was_let_in, at FROM sanctum_link_peers WHERE person_id = :person_id";
+    ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, was_let_in, at);
+    SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, was_let_in = :was_let_in, at = :at" where "tunnel_key = :tunnel_key";
     // The invitations that would let someone in now: each within its time,
     // and given by someone who administers the home still.
     INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1 AND NOT (p.paused = 2 AND p.read_at = 0)";
@@ -1398,6 +1399,7 @@ impl Record for LinkPeerRow {
             person: read.parsed("person_id", PersonId::parse)?,
             device: read.maybe_parsed("device_kid", Digest::parse)?,
             suspended,
+            was_let_in: read.flag("was_let_in")?,
             at: read.number("at")?,
         })
     }
@@ -1414,6 +1416,7 @@ fn link_peer(row: &LinkPeerRow) -> Binds {
         ("person_id", text(row.person)),
         ("device_kid", maybe(row.device, text)),
         ("state", text(state)),
+        ("was_let_in", flag(row.was_let_in)),
         ("at", number(row.at)),
     ])
 }
@@ -1971,6 +1974,16 @@ impl Rows<'_, '_> {
     /// The installation that came through the link by `key`.
     pub(crate) fn link_peer(&self, key: &PeerKey) -> Kept<Option<LinkPeerRow>> {
         self.one(LINK_PEER, Binds(vec![("tunnel_key", text(key))]))
+    }
+
+    /// The installations that are listed by the device `kid`.
+    pub(crate) fn link_peers_by(&self, kid: &Digest) -> Kept<Vec<LinkPeerRow>> {
+        self.many(LINK_PEERS_BY, Binds(vec![("device_kid", text(kid))]))
+    }
+
+    /// The installations that are listed as `person`'s.
+    pub(crate) fn link_peers_of(&self, person: PersonId) -> Kept<Vec<LinkPeerRow>> {
+        self.many(LINK_PEERS_OF, Binds(vec![("person_id", text(person))]))
     }
 
     /// How many invitations would let someone in at `now`.
@@ -2560,12 +2573,6 @@ impl RowsMut<'_, '_> {
         }
         binds.push(("id", number(1)));
         self.run(ADD_WAYS, Binds(binds))
-    }
-
-    /// Forgets what the home's devices were told: whatever they are told next is
-    /// news to them.
-    pub(crate) fn drop_ways(&self) -> Kept<()> {
-        self.takes(DROP_WAYS, Binds(Vec::new()))
     }
 
     /// Keeps `row` as how the home is set up.
