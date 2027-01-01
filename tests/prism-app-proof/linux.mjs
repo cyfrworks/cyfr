@@ -49,7 +49,10 @@ const SYSTEMS = {
   ".rpm": {
     built: () => text(run("docker", ["build", "--quiet", "--build-context", `platform=${PLATFORM}`, "--file", join(HERE, "fedora.Dockerfile"), HERE])),
     believes: "cp /tls/root.crt /etc/pki/ca-trust/source/anchors/proof.crt && update-ca-trust",
-    installs: "rpm --upgrade --force",
+    // Each way, over a newer one and over itself. rpm asks for a signature that
+    // no package for Linux has; dnf does not, by which a person installs it
+    // (`apps/prism/package/linux/check.sh`) and updates it here.
+    installs: "rpm --upgrade --force --nosignature",
     version: "rpm --query --queryformat '%{VERSION}' cyfr",
   },
 };
