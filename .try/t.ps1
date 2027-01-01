@@ -28,8 +28,8 @@ function Timed($args_) { $w = [Diagnostics.Stopwatch]::StartNew(); $r = Start-Pr
 "another program reads it, and lets go after 4 s"; Lay; $reader = Start-Process pwsh "-NoProfile -Command `$f=[IO.File]::Open('$in\cyfr-dial.exe','Open','Read','Read'); Start-Sleep 7; `$f.Dispose(); Start-Sleep 600" -PassThru -WindowStyle Hidden; Start-Sleep 3; Timed "/S"; "  the reader goes on: $(-not $reader.HasExited)"
 "another program reads it and lets go never"; Lay; $f = [IO.File]::Open("$in\cyfr-dial.exe", "Open", "Read", "Read"); Timed "/S"; "  this one goes on"
 "the same, with a window"; $r = Start-Process $t -PassThru
-for ($i = 0; $i -lt 100 -and ($b = [Win]::Box($r.Id)) -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 200 }
-"  after {0:n1} s: {1}" -f ($i / 5), [Win]::Says($b)
+for ($i = 0; $i -lt 200 -and ($b = [Win]::Box($r.Id)) -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 200 }
+if ($b -eq [IntPtr]::Zero) { "  no message" } else { "  after {0:n1} s: {1}" -f ($i / 5), [Win]::Says($b) }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($s.Width, $s.Height); [Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$PWD\box.png")
 $f.Dispose(); [Win]::Press($b, 4); Start-Sleep 3; "  Retry, once it let go: file there: $(Test-Path "$in\cyfr-dial.exe")"
 "the one in another folder goes on: $(-not $stays.HasExited)"
