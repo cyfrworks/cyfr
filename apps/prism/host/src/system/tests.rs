@@ -2070,8 +2070,8 @@ fn carried() -> Desk {
 
 /// What was signed for a call of this app stands until what came of the call
 /// is shown, which takes its place in the same window, and for a moment at the
-/// longest. It is answered: nothing is pressed on it, and it is in nobody's
-/// way.
+/// longest. It is answered: nothing is pressed on it, and it keeps nobody
+/// from asking.
 #[test]
 fn a_card_that_was_signed_stands_for_what_comes_of_it() {
     let mut desk = carried();
@@ -2083,9 +2083,32 @@ fn a_card_that_was_signed_stands_for_what_comes_of_it() {
     assert!(desk.verdict("sign").is_empty());
     let now = desk.now();
     let alices = Some(place("alice"));
-    let (_, acts) = desk.surface.queue_page(alices, security(), now);
+    let (number, acts) = desk.surface.queue_page(alices, security(), now);
+    assert!(
+        desk.heard(acts).is_empty(),
+        "what only waits takes no place"
+    );
+    let (alice, came) = (home("alice"), Next::Page(number));
+    // Of another card it is nothing, and of this one it takes the place.
+    assert!(
+        desk.surface
+            .comes_of(&alice, card_id(2), came, now)
+            .is_empty()
+    );
+    let acts = desk.surface.comes_of(&alice, card_id(1), came, now);
     assert_eq!(desk.heard(acts), ["shown"], "and no window goes");
     assert_eq!(desk.shown["page"]["page"], "form");
+    // So does another card that is asked for the same, as it comes.
+    let mut desk = carried();
+    let now = desk.now();
+    let waits = Waits::default();
+    assert!(desk.surface.own(&alice, card_id(3), waits, now).is_empty());
+    let acts = desk
+        .surface
+        .comes_of(&alice, card_id(1), Next::Card(card_id(3)), now);
+    assert!(desk.heard(acts).is_empty(), "it is not here yet");
+    assert_eq!(desk.card("alice", confirmation(3)), ["shown"]);
+    assert_eq!(desk.shown["card"]["title"], "Card 3");
     // Nothing came in its time.
     let mut desk = carried();
     assert!(desk.pass(CARRIED_MS - 1).is_empty());
@@ -2130,12 +2153,9 @@ fn what_stands_for_what_comes_after_it_is_over() {
     assert!(desk.pass(60_000).is_empty(), "it is not asked again");
     let mut desk = carried();
     assert_eq!(desk.closed(), ["closed answered", "destroyed"]);
-    // The device locks: the signature is given, and the card stands its
-    // moment.
+    // Nothing stands before a device that is locked.
     let mut desk = carried();
-    assert!(desk.locks().is_empty());
-    assert!(desk.surface.shown.is_some());
-    assert_eq!(desk.pass(CARRIED_MS), ["closed answered", "destroyed"]);
+    assert_eq!(desk.locks(), ["closed answered", "destroyed"]);
     // Its home is out of reach, or the session is over: nothing comes of
     // that home now, and nothing is said of a prompt, since none was cut
     // short.
@@ -2150,11 +2170,33 @@ fn what_stands_for_what_comes_after_it_is_over() {
         assert_eq!(desk.heard(acts), gone);
         assert!(desk.pass(60_000).is_empty());
     }
-    // Another card is asked at once, in the same window.
+    // Whatever else waits is another matter. It takes no place that stands
+    // for something else, and is shown as after anything that closed: a card
+    // of another home, for which its person is called as for any, and what
+    // the application opens.
     let mut desk = carried();
-    assert_eq!(desk.card("bob", line(2)), ["shown"]);
+    assert!(desk.card("bob", line(2)).is_empty());
+    assert_eq!(desk.shown["card"]["title"], "Card 1");
+    assert_eq!((desk.surface.cards(), desk.surface.pages()), (1, 0));
+    assert_eq!(desk.pass(CARRIED_MS), ["closed answered", "shown"]);
     assert_eq!(desk.shown["card"]["title"], "Card 2");
-    assert_eq!(desk.surface.waiting(&home("alice")), 0);
+    let mut desk = carried();
+    let now = desk.now();
+    let (_, acts) = desk
+        .surface
+        .open_page(place("alice"), security(), now)
+        .unwrap();
+    assert!(desk.heard(acts).is_empty());
+    assert_eq!((desk.surface.cards(), desk.surface.pages()), (0, 1));
+    assert_eq!(desk.pass(CARRIED_MS), ["closed answered", "shown"]);
+    assert_eq!(desk.shown["page"]["page"], "form");
+    // What its person asks for before everything ends it at once.
+    let mut desk = carried();
+    let now = desk.now();
+    let first = Page::Works { later: false };
+    let (_, acts) = desk.surface.page_first(first, now).unwrap();
+    assert_eq!(desk.heard(acts), ["closed answered", "shown"]);
+    assert_eq!(desk.shown["page"]["page"], "works");
     // The document ends by itself: the card is not shown in another.
     let mut desk = carried();
     assert!(desk.falls().is_empty());
@@ -2163,16 +2205,19 @@ fn what_stands_for_what_comes_after_it_is_over() {
 }
 
 /// A form that ended for a card which its home has yet to send stands until
-/// the card is here and takes its place, so that the window stays. Whoever
+/// that card is here and takes its place, so that the window stays. Whoever
 /// asked for the form was told how it ended, and nothing is heard of it again.
 #[test]
 fn a_page_that_ended_for_a_card_stands_until_the_card_is_here() {
+    let ends = |desk: &mut Desk, page: u64| {
+        let now = desk.now();
+        let acts = desk.surface.yields(page, &home("alice"), card_id(1), now);
+        desk.heard(acts)
+    };
     let yields = || {
         let mut desk = Desk::new();
         let page = desk.page(security());
-        let now = desk.now();
-        let acts = desk.surface.yields(page, now);
-        assert!(desk.heard(acts).is_empty(), "it stands");
+        assert!(ends(&mut desk, page).is_empty(), "it stands");
         desk
     };
     let mut desk = yields();
@@ -2195,12 +2240,39 @@ fn a_page_that_ended_for_a_card_stands_until_the_card_is_here() {
     assert_eq!(desk.closed(), ["closed answered", "destroyed"]);
     let mut desk = yields();
     assert!(desk.dismisses().is_empty());
-    // The card was here before the form ended: nothing stands.
+    // A card of another home that waited behind the form is another matter.
+    // The form's own takes its place, though it came later, and the other is
+    // asked after it.
     let mut desk = Desk::new();
     let page = desk.page(security());
-    assert!(desk.card("bob", line(1)).is_empty());
+    assert!(desk.card("bob", line(2)).is_empty());
     let now = desk.now();
-    let acts = desk.surface.yields(page, now);
+    let waits = Waits::default();
+    assert!(
+        desk.surface
+            .own(&home("alice"), card_id(1), waits, now)
+            .is_empty()
+    );
+    assert!(desk.card("alice", confirmation(1)).is_empty());
+    assert_eq!(ends(&mut desk, page), ["shown"]);
+    assert_eq!(desk.shown["card"]["title"], "Card 1");
+    assert_eq!(desk.surface.waiting(&home("bob")), 1);
+    // Where the form's own never comes, the other is shown once the form is
+    // over, as after anything that closed.
+    let mut desk = Desk::new();
+    let page = desk.page(security());
+    assert!(desk.card("bob", line(2)).is_empty());
+    assert!(ends(&mut desk, page).is_empty());
+    assert_eq!(desk.shown["page"]["page"], "form");
+    assert_eq!(desk.pass(CARRIED_MS), ["closed answered", "shown"]);
+    assert_eq!(desk.shown["card"]["title"], "Card 2");
+    // What came of the call that the card is for takes the form's place too.
+    let mut desk = yields();
+    let now = desk.now();
+    let alices = Some(place("alice"));
+    let (number, acts) = desk.surface.queue_page(alices, security(), now);
+    assert!(desk.heard(acts).is_empty());
+    let (alice, came) = (home("alice"), Next::Page(number));
+    let acts = desk.surface.comes_of(&alice, card_id(1), came, now);
     assert_eq!(desk.heard(acts), ["shown"]);
-    assert!(desk.shown["card"].is_object());
 }
