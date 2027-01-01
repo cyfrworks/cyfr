@@ -156,11 +156,25 @@ export function wears(name: string, avatar: Avatar | undefined): void {
   }
 }
 
-/** Reads what each of the crew wears, all of them: a face that stands on a page before that is by its name until then. */
+/** What each of the crew is called, by what they are known by, and who of them is the person's Aqua, as the crew was read last. */
+const titles = new Map<string, string>();
+let aqua: string | undefined;
+/** What the one of the crew who is known as `name` is called, or that where it is not read yet. */
+export const calledAs = (name: string): string => titles.get(name) ?? name;
+/** What whoever is the person's Aqua is called. Nothing while nobody is. */
+export const aquaCalled = (): string | undefined => (aqua === undefined ? undefined : calledAs(aqua));
+/** The crew was read: `members` are called so, and the Aqua `is` that one of them. */
+export function crewed(members: readonly { name: string; title: string }[], is: string | undefined): void {
+  for (const { name, title } of members) titles.set(name, title);
+  aqua = is;
+}
+
+/** Reads what each of the crew wears and is called, all of them, and who is the Aqua: a face that stands on a page before that is by its name until then. */
 export async function dressed(kernel: Pick<Kernel, "call">): Promise<void> {
   const seen = new Set<string>();
   for (let after: string | undefined, pages = 0; pages < 8; pages++) {
     const { crew } = await kernel.call("crew.list", after ? { after } : {});
+    crewed(crew.members, crew.aqua.is);
     for (const { name, avatar } of crew.members) {
       seen.add(name);
       wears(name, avatar);

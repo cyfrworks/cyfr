@@ -5,7 +5,7 @@
 
 import { words } from "../catalog.ts";
 import { button, el, focuses, sure } from "../dom.ts";
-import { face, wears } from "../faces.ts";
+import { crewed, face, wears } from "../faces.ts";
 import { aquaFace } from "../../../shared/src/aqua.ts";
 import type { Aqua, Brain, Member, Whole } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
@@ -358,6 +358,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
       programs = listed?.programs.programs ?? [];
       titles = new Map(programs.map((one) => [one.program, titleOf(one, programs)]));
       role = crew.aqua;
+      crewed(crew.members, crew.aqua.is);
       called = new Map([...(after ? called : []), ...crew.members.map(({ name, title }): [string, string] => [name, title])]);
       connected.fresh();
       return { items: crew.members, next: crew.next };

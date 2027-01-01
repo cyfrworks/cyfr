@@ -12,7 +12,7 @@ import { fromBase64, joined } from "./blobs.ts";
 import type { Draft, Outcome, Wording } from "./drafts.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
-import type { Attached, Author, PlacedTile, ThreadEvent, TurnChange } from "./gen/thread.ts";
+import type { Attached, Author, By, PlacedTile, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused, saysNothing } from "./kernel.ts";
 import { told } from "./refusals.ts";
 import { zone } from "./starting.ts";
@@ -26,12 +26,16 @@ export interface Said {
   mine: boolean;
   body: string;
   author?: Author;
+  /** Who of its person's crew wrote it, as the home says it of what was said in their own threads. */
+  by?: By;
   at?: number;
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` where it is not known who that was. Of a tile that is that it was put there: the tile itself is read of the home by whoever draws it. A turn that was `stopped` stands where that was, under what it was asked. */
-export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { tile: PlacedTile } | { stopped: true });
+/** What stands at a place in the thread. That a turn was stopped is by who would have answered it, where the home said who. */
+export type Item = { place: number } & ({ said: Said } | { tile: PlacedTile } | { stopped: true; by?: By });
+/** Who of its person's crew `item` is by: the home says so of each thing in their own threads. Nobody, of what is from before that, was said while nobody was their Aqua, or stands in a thread that others share. */
+export const byOf = (item: Item): By | undefined => ("said" in item ? item.said.by : "tile" in item ? item.tile.by : item.by);
 
 export interface State {
   /** The thread, once it is known: today's is, once something was said in it. */
@@ -79,12 +83,7 @@ export async function attachment(kernel: Pick<Kernel, "call">, file: FileOf, ove
   return joined(pieces);
 }
 
-/** A turn that is not over, or is taken up again once its person has answered. */
-const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting", "paused"];
 
-/** Whether it is something an Aqua said. */
-const isWord = (item: Item): boolean => "said" in item && item.said.author !== undefined && "aqua" in item.said.author;
-const madeAt = (item: Item & ({ said: Said } | { tile: PlacedTile })): number => ("said" in item ? (item.said.at ?? 0) : item.tile.at);
 
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;
@@ -274,42 +273,17 @@ export class Thread {
     // What the home sends of it is its word that the person may read it, whatever it said before.
     if (this.state.isOver || this.state.isUnopened) this.#set({ isOver: undefined, isUnopened: undefined, trouble: undefined });
     if ("turn" in event) return this.#turns(event.turn, place);
-    if ("tile" in event) return this.#hear({ place, ...this.#whose({ place, tile: event.tile }), tile: event.tile });
-    const { id, author, body, at, attachments } = event.message;
+    if ("tile" in event) return this.#hear({ place, tile: event.tile });
+    const { id, author, body, at, attachments, by } = event.message;
     const mine = "person" in author && (!isShared(this.state.thread) || author.person === this.me);
-    const said = { id, mine, body, author, at, ...(attachments ? { attachments } : {}) };
-    this.#hear({ place, ...("aqua" in author ? this.#whose({ place, said }) : {}), said });
-  }
-
-  /**
-   * Whose `item` is, of those who answer here. A turn says its last words with its end, right before it. Of all else the home
-   * does not say which turn it came of: it may be any that was begun by then and changed since, or goes on, as one that waits
-   * while another is answered. Where those are not all of one, it is nobody's.
-   */
-  #whose(item: Parameters<typeof madeAt>[0]): { member?: string; unsigned?: true } {
-    const { place } = item;
-    const next = this.#changes.find((change) => change.place > place);
-    const between = () => this.state.items.filter((one) => one.place > place && one.place < (next?.place ?? 0) && isWord(one)).length;
-    const isLast = "said" in item && next?.turn.state === "answered" && between() === next.place - place - 1;
-    const of = isLast ? [next] : this.#changes.filter((change) => change.begun <= madeAt(item) && (change.place > place || GOES_ON.includes(change.turn.state)));
-    const [who, ...others] = new Set(of.map(({ turn }) => turn.member));
-    if (of.length === 0 || others.length > 0) return { unsigned: true };
-    return who === undefined ? {} : { member: who };
+    this.#hear({ place, said: { id, mine, body, author, at, ...(by && { by }), ...(attachments ? { attachments } : {}) } });
   }
 
   #turns(turn: TurnChange, place: number): void {
     const begun = givenAt(turn.id);
     this.#changes = [...this.#changes.filter((change) => change.turn.id !== turn.id), { place, turn, begun }].sort((one, other) => one.place - other.place);
-    const items = this.state.items.map((item) => {
-      // What was there before the turn is none of its.
-      if ("stopped" in item || madeAt(item) < begun || !("tile" in item || isWord(item))) return item;
-      const { member, unsigned, ...is } = item;
-      const of = this.#whose(item);
-      // What was signed rightly is the thing it was, and is not drawn anew.
-      return of.unsigned !== unsigned || of.member !== member ? ({ ...is, ...of } as Item) : item;
-    });
-    this.#set({ turn: this.#changes.at(-1)?.turn ?? turn, items });
-    if (turn.state === "stopped") this.#hear({ place, stopped: true, ...(turn.member !== undefined && { member: turn.member }) });
+    this.#set({ turn: this.#changes.at(-1)?.turn ?? turn });
+    if (turn.state === "stopped") this.#hear({ place, stopped: true, ...(turn.by && { by: turn.by }) });
   }
 
   /** Nothing is held of it any more: it is read from its start. */

@@ -841,7 +841,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const mine = { id: id("turn") } as { id: string; card?: string };
     // In the thread of one of the crew it is they who answer.
     const { member } = threads.find((thread) => thread.id === of) ?? {};
-    const by = member ? { member } : {};
+    // Who of the crew answers: the one the thread is with, as themselves, or whoever is the Aqua, as that. Nobody, while nobody is the Aqua.
+    const is = programs ? role.is : "ada";
+    const titleOf = (name: string) => (programs ? (crewed.get(name)?.title ?? name) : name === "ada" ? "Ada" : name);
+    const who = member !== undefined ? { name: member, title: titleOf(member), as_aqua: false } : is !== undefined ? { name: is, title: titleOf(is), as_aqua: true } : undefined;
+    const by = who ? { by: who } : {};
     turn = mine;
     say({ turn: { id: mine.id, state: "working", ...by } }, of);
     // An Aqua that uses a program is answered by that, as it stands now: one that is not there or not signed in answers nobody, and the turn says which.
@@ -851,7 +855,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       const why = !stands ? "program_missing" : stands.is !== "available" ? "program_not_ready" : stands.account?.is === "signed_out" ? "program_signed_out" : undefined;
       turn = undefined;
       if (why) return void say({ turn: { id: mine.id, state: "failed", why, program, ...by } }, of);
-      say({ message: { at: Date.now(), author: { aqua: ME }, body: `You said: ${body}`, id: id("msg") } }, of);
+      say({ message: { at: Date.now(), author: { aqua: ME }, body: `You said: ${body}`, id: id("msg"), ...by } }, of);
       return void say({ turn: { id: mine.id, state: "answered", ...by } }, of);
     }
     if (options.unused) {
@@ -870,7 +874,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     turn = undefined;
     if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed", why: "provider_silent", ...by } }, of);
     const reply = messageSendHasWords(body) ? `You said: ${body}` : "You sent an attachment.";
-    say({ message: { at: Date.now(), author: { aqua: ME }, body: reply, id: id("msg") } }, of);
+    say({ message: { at: Date.now(), author: { aqua: ME }, body: reply, id: id("msg"), ...by } }, of);
     say({ turn: { id: mine.id, state: "answered", ...by } }, of);
   }
 

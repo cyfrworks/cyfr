@@ -28,10 +28,10 @@ import { keyed } from "./keyed.ts";
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, SAVED, bytes, facts, picker, row, when } from "./parts.ts";
 import { nothingYet } from "./nothing.ts";
-import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
+import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, byOf, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { TODAY, first } from "./first.ts";
-import { face } from "./faces.ts";
+import { aquaCalled, calledAs, face } from "./faces.ts";
 import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
@@ -158,15 +158,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Who answers here. Nothing is sent before it is known. */
   const isKnown = () => (is.answers ?? "known") === "known";
   /** Who answers what is said here next: the one of the crew it is with, as long as they are there. Nobody is named before that is known. */
-  const answering = () => (!isKnown() || (named !== undefined && !is.listed) ? undefined : is.listed?.member !== undefined && is.listed.retired !== true ? is.listed.member : "your Aqua");
-  /** Whether one of the crew may answer here: so it is in a thread of the person's own that is of no day, for as long as the home has not said that it is with nobody. */
-  const mayBeCrews = () => named !== undefined && !isShared(named) && (is.listed ? is.listed.member !== undefined : is.day === undefined);
-  /** Who said or placed `item`, of those that are not this page's person. Where one of the crew may have, that is nobody's before it is known whose. */
-  const signs = ({ member, unsigned }: Item, author: Author | undefined) => (unsigned && mayBeCrews() && author && "aqua" in author ? "" : people.by(author, member));
-  /** Whose face stands beside that: nobody's, where it is not known whose it is. */
-  const faced = (item: Item, author: Author | undefined) => (signs(item, author) === "" ? undefined : people.faced(author, item.member));
-  /** Who answers what was said here last. */
-  const answered = (turn = thread.state.turn) => turn?.member ?? "Your Aqua";
+  const answering = () => (!isKnown() || (named !== undefined && !is.listed) ? undefined : is.listed?.member !== undefined && is.listed.retired !== true ? calledAs(is.listed.member) : aquaCalled());
+  /** Who said or placed `item`, of those that are not this page's person. */
+  const signs = (item: Item, author: Author | undefined) => people.by(author, byOf(item));
+  /** Whose face stands beside that. */
+  const faced = (item: Item, author: Author | undefined) => people.faced(author, byOf(item));
+  /** Who answers what was said here last: by their own name, whether as themselves or as the Aqua. */
+  const answered = (turn = thread.state.turn) => turn?.by?.title ?? "Your Aqua";
   /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
   let keyless: { turn: string; found?: { asked: string; lent: Offered[] } | "none" } | undefined;
   /** The turn that found its program being installed, and what that is called, once it was read. */
@@ -181,12 +179,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** The turn whose program was told of last. */
   let toldOf: string | undefined;
   /** Has every page know that the program of a turn that failed for it may stand in another way: *Programs* says nothing else than the thread did. */
-  function tellsOf({ id, program, member }: NonNullable<State["turn"]>): void {
+  function tellsOf({ id, program, by }: NonNullable<State["turn"]>): void {
     if (toldOf === id) return;
     toldOf = id;
     const standings = standingsOf(ground.kernel);
     if (program !== undefined) return standings.failed(program, id);
-    void keyed(ground, member).then((is) => void (is && "program" in is && standings.failed(is.program, id)), () => undefined);
+    void keyed(ground, by?.name).then((is) => void (is && "program" in is && standings.failed(is.program, id)), () => undefined);
   }
   function whyNot(last: State["turn"], who: string): { says: string; way?: Way; whole?: true } | undefined {
     if (last?.why === undefined) return undefined;
@@ -205,7 +203,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (last.why !== "key_missing") return unanswered(last.why, runs, who);
     if (keyless?.turn !== last.id) {
       const mine: NonNullable<typeof keyless> = (keyless = { turn: last.id });
-      void keyed(ground, last.member).catch(() => undefined).then((is) => {
+      void keyed(ground, last.by?.name).catch(() => undefined).then((is) => {
         if (keyless !== mine) return;
         mine.found = is && "asked" in is && is.lent.length > 0 ? { asked: is.asked, lent: is.lent } : "none";
         const anew = () => draw(thread.state);
@@ -951,7 +949,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (elsewhere?.of !== asked) attends(asked);
     // The list was read before the one it is with was retired, or brought back.
     const { turn: last } = state;
-    if (is.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.member === undefined) !== (is.listed.retired === true)) {
+    if (is.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.by?.as_aqua !== false) !== (is.listed.retired === true)) {
       relisted = last.id;
       kept.stale?.();
     }
@@ -968,7 +966,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     turn.setAttribute("data-standing", waits ? "waiting" : "");
     at.hidden = !isOnIt;
     rises.toggleAttribute("hidden", waits !== undefined);
-    const of = (waits ?? state.turn)?.member ?? SOUL;
+    const of = (waits ?? state.turn)?.by?.name ?? SOUL;
     if (isOnIt && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
     composes();
     stop.hidden = !thread.working;
@@ -1017,7 +1015,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const drawItem = (item: Item): Shown => ({ item, ...("said" in item ? drawSaid(item.said, item) : "tile" in item ? drawTile(item.tile, item) : drawStopped(item)) });
 
   /** That a turn was stopped stands with what it was asked, whatever is asked after it. */
-  const drawStopped = ({ member }: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${member ?? "Your Aqua"} was stopped before it answered.`), named() {}, dated() {} });
+  const drawStopped = (item: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${byOf(item)?.title ?? "Your Aqua"} was stopped before it answered.`), named() {}, dated() {} });
 
   function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {
     const { id, mine, author, at, attachments = [] } = message;
@@ -1381,12 +1379,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     adopt: (of) => thread.adopt(of),
     stands(now) {
       if (isOut && !now.over) return kept.changed({ over: false });
-      const might = mayBeCrews();
       is = now;
-      if (might !== mayBeCrews()) {
-        for (const { named } of shown.values()) named();
-        canvas?.named();
-      }
       // Today's is empty for as long as there is none.
       if (named === undefined) empty = is.empty !== undefined && thread.state.items.length === 0;
       if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)).element);
