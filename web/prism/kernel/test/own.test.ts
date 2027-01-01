@@ -88,6 +88,7 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Code k1, called “<b>Phone”, asks to sign in as you", ["Refuse"]],
       ["Code k4, called “Tablet”, which calls itself “Kitchen” now, put out by a restore", ["Remove"]],
       ["“Laptop” is paired, and opens this CYFR as you", ["Remove"]],
+      ["A new computer of yours comes in by a link that you open the door for.", ["Add another computer of yours"]],
       ["Code k2, called “Old laptop”, removed", []],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
       [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],

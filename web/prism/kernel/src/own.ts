@@ -12,7 +12,7 @@
 import { el } from "./dom.ts";
 import type { Filled } from "./form.ts";
 import { CHATS, type Forms } from "./forms.ts";
-import { readList } from "./home.ts";
+import { type Ways, readList, readWays } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { isObject } from "./wire/port.ts";
 import { isByLink } from "../../shared/src/address.ts";
@@ -69,6 +69,20 @@ function opened(expected: unknown): HTMLElement[] {
   return [el("p", {}, `${OPENED_BY[String(expected.by)] ?? "Somebody"} opened the door for a new computer of yours, until ${until}.`)];
 }
 
+/**
+ * The way to another computer of one's own. By the private link a new
+ * computer knocks only while the door is open, so there is a key that opens
+ * it. A home tells how it is reached to whoever administers it alone: where
+ * it did not say, the key is there all the same, and what it opens says
+ * whether there is a link. Where it said that there is none, a new computer
+ * signs in at its address as any does, which is said instead.
+ */
+function another(ways: Ways | undefined, opens: () => unknown, gives: (label: string, run: () => unknown) => HTMLElement): HTMLElement[] {
+  if (!ways || ways.app) return [el("div", { class: "row" }, el("p", {}, "A new computer of yours comes in by a link that you open the door for."), gives("Add another computer of yours", opens))];
+  const at = ways.browser ?? ways.network;
+  return [el("p", {}, at === undefined ? "To add another computer, this CYFR needs a way that others reach: “cyfr access”, on the computer it runs on." : `To add another computer, sign in at ${at} there. It then asks here to be let in.`)];
+}
+
 /** Which sign-ins these are, by their ids. */
 const idsOf = (sessions: readonly Record<string, unknown>[] | undefined): string => (sessions ?? []).map(({ session }) => session).join();
 
@@ -109,7 +123,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     return made;
   } });
 
-  const [asking, known, answers, entries, chats, schedules, feeds, webhooks, signedIn, me] = await Promise.all([
+  const [asking, known, answers, entries, chats, schedules, feeds, webhooks, signedIn, me, ways] = await Promise.all([
     home.call("pairing.waiting", {}),
     readList(home, "session.list", "listed", "device", "devices"),
     readList(home, "system.answers", "answers", "answer"),
@@ -120,6 +134,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     readList(home, "webhook.list", "webhooks", "webhook"),
     home.call("session.list", {}),
     home.call("athanor.get", {}),
+    readWays(home),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
   const asks = "ok" in asking && isObject(asking.ok) && isObject(asking.ok.waiting) ? asking.ok.waiting : undefined;
@@ -214,6 +229,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
     ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
     ...opened(asks?.expected),
+    ...another(ways, () => forms.addComputer(), gives),
     ...(waiting?.length || known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app there, which shows the same code.")] : []),
     signIns,
     old,
@@ -226,7 +242,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     ...part("Chats", reaching, "None reaches your Aqua.", [!chats && "Your chats"]),
     ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
     ...part("Credentials a restore suspended", suspended, "None.", [!entries && "Your credentials"]),
-    ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite())] : []),
+    ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(ways?.app ? [gives("Open the door for a new computer", () => forms.expects())] : [])] : []),
   ], undefined, { called });
   // What could not be read is said where it would stand, and what to do about it here.
   if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";

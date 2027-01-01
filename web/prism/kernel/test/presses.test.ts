@@ -55,6 +55,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     // Changes what is typed in a form, and sends nothing.
     ["forms.ts", '"Take away"', '"nothing"'],
     ["forms.ts", '"Add another"', '"nothing"'],
+    // Closes the door that was opened for a new computer: it only takes something away.
+    ["forms.ts", '"Call it off"', '"guard"'],
     // What its person does about one thing on the Security page: what only takes something away waits as a no does.
     ["own.ts", "label", 'takes ? "guard" : "all"'],
     // Takes up again the cards that were set aside: it answers none of them.
