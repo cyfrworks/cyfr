@@ -92,13 +92,18 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 	if row.State == store.StandbyCleared {
 		if row.Primary == e.self && has(dismiss) {
 			// The other node takes it away once nothing is left there that it is of.
-			return e.reads(row, there)
+			_, err := e.reads(row, there)
+			return err
 		}
 		if row.Primary == e.self && !has(refused) {
 			// Of a home that is this node's no more there is nothing to say but that.
 			opening, err := e.keyed(e.ctx, row)
 			if err != nil {
-				return errors.Join(err, e.reads(row, there))
+				more, unread := e.reads(row, there)
+				if unread == nil && !more {
+					return nil // Nobody waits for that any more.
+				}
+				return errors.Join(err, unread)
 			}
 			_, err = e.answers(e.ctx, row, dismiss, said{Generation: opening}, dismiss, there...)
 			return err
@@ -120,27 +125,38 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 
 // reads has it be known what the other node has yet of a home that it stands by for no more, by what
 // is there of the standby. One that is trusted here no more is no node of this one's: it is said of that
-// as the standby is cleared, and not for ever, as of a machine that is gone for good.
-func (e *Standbys) reads(row store.Stand, there []string) error {
+// as the standby is cleared, and not for ever, as of a machine that is gone for good. more is whether
+// anything of it is there still.
+func (e *Standbys) reads(row store.Stand, there []string) (more bool, err error) {
 	yet := ""
-	_, err := e.Rows.Trusted(row.Node)
-	if err == nil {
+	if _, err = e.Rows.Trusted(row.Node); err == nil {
 		yet, err = e.left(e.ctx, row, there)
+		more = yet != ""
+	} else if errors.Is(err, store.ErrUntrusted) {
+		more, err = true, nil
 	}
-	if err != nil && !errors.Is(err, store.ErrUntrusted) {
-		return err
+	if err != nil {
+		return false, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.yet[row.ID] = yet
-	return nil
+	return more, nil
 }
 
 // left is what the operator of the home's own node is told of what the other node has yet of the home,
 // which stands by for it no more, and what is to be typed there. As long as anything is there of the
-// standby that node has not done with it: it takes that away last.
+// standby that node has not done with it: it takes that away last. What was listed may be gone since, and
+// then that node has nothing of the home, and nothing is said.
 func (e *Standbys) left(ctx context.Context, row store.Stand, there []string) (string, error) {
-	if !slices.Contains(there, dismiss) {
+	told, err := e.box.Kept.Read(ctx, row.ID, dismiss)
+	if err != nil {
+		return "", err
+	}
+	if told == nil {
+		if is, err := e.box.Asks(ctx, row.ID, "", there...); err != nil || !is {
+			return "", err
+		}
 		return fmt.Sprintf("the node %s is not told yet that it stands by no more, and has its copy still, what opens the home too: whether that is here is not known, since the home's teller could not be asked. It is asked again, and that node told, by itself", row.Node), nil
 	}
 	yet := fmt.Sprintf("the node %s has not deleted its copy yet, which may have what opens the home. It does so by itself once it hears of this, if it can. ", row.Node)
@@ -175,6 +191,9 @@ func (e *Standbys) gone(ctx context.Context, row store.Stand) string {
 				return ""
 			}
 			yet, err = e.left(ctx, row, there[row.ID])
+			if err == nil && yet == "" {
+				return ""
+			}
 		}
 		if err != nil {
 			yet = fmt.Sprintf("whether the node %s has deleted its copy is not known: %s", row.Node, letters.Printed(err.Error()))

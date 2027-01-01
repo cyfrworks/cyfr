@@ -588,6 +588,66 @@ func TestABarredCopyIsToldOfWhileItIsAskedFor(t *testing.T) {
 	}
 }
 
+// busy is a node of which it is not known at the moment whether what opens a home is there.
+type busy struct{ Homes }
+
+func (busy) Keys(context.Context, string) error { return homes.ErrAwake }
+
+// The operator is told that the other node has its copy still where that is so, and not by a list from before
+// that one took it away.
+func TestACopyThatIsGoneIsNotSaidToBeThere(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	if err := a.clear(home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+	row := a.stand(home)
+	// Each does here what a test has it do alone.
+	a.Standbys.Stop()
+	b.Standbys.Stop()
+	config := a.Standbys.Config
+	config.Homes = busy{config.Homes}
+	says := func(e *Standbys) string {
+		all, err := e.List()
+		if err != nil || len(all) != 1 {
+			t.Fatalf("there is %+v, %v", all, err)
+		}
+		return all[0].Why
+	}
+	for _, listed := range []string{appoint, dismiss} {
+		looks := still(config)
+		defer looks.Stop()
+		if err := looks.clears(row, []string{listed}); err != nil || says(looks) != "" {
+			t.Errorf("by %s, which is gone: %v, and it says %q", listed, err, says(looks))
+		}
+		if err := looks.says(t.Context(), of(row), listed, said{}); err != nil {
+			t.Fatal(err)
+		}
+		err := looks.clears(row, []string{listed})
+		if want := listed == appoint; errors.Is(err, homes.ErrAwake) != want || !strings.Contains(says(looks), map[bool]string{true: "has its copy still", false: "has not deleted its copy yet"}[want]) {
+			t.Errorf("by %s, which is there: %v, and it says %q", listed, err, says(looks))
+		}
+		// Whoever had it cleared waits no longer, and it goes as they are to be told how far it is.
+		looks.Answers = -1
+		takesAway := sync.OnceFunc(func() {
+			if err := looks.box.Delete(t.Context(), row.ID, kinds...); err != nil {
+				t.Error(err)
+			}
+		})
+		bucket.Breaks(func(r *http.Request) int {
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/"+dismiss) {
+				takesAway()
+			}
+			return 0
+		})
+		if told := looks.gone(t.Context(), row); told != "" || len(lettersIn(bucket)) > 0 {
+			t.Errorf("by %s, which goes: it is told %q, and there is %v", listed, told, lettersIn(bucket))
+		}
+		bucket.Breaks(nil)
+	}
+}
+
 // The node that has the home is lost, and the one that stands by for it was put back, or was not.
 // Somebody who has the bucket's key alone writes a claim that names a node nobody knows: what the
 // one that stands by has of the home is the last there is, and stays.

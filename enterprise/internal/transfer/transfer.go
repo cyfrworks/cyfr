@@ -1068,8 +1068,10 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 		}
 		return nil // The node the home left takes it away once it has heard.
 	case has(abandon):
-		if sent {
-			return nil // The other node does once it has heard.
+		// The other node does once it has heard. One that said no itself and was sent nothing that opens the
+		// home has nothing more to hear. Else it learns by this who has that, before its own key goes (had).
+		if sent && (!has(refused) || has(bundle)) {
+			return nil
 		}
 	case sent && !has(refused) && (has(prepare) || has(importKey)):
 		return e.answers(row, abandon, e.has(e.ctx, row), abandon, prepare, importKey)

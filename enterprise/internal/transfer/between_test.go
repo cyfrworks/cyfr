@@ -454,6 +454,72 @@ func TestAQuestionThatWasTakenBackIsNotAnswered(t *testing.T) {
 	}
 }
 
+// The other node said no, and is away. The node that the home stays at knows nothing of that transfer any more,
+// since hostd.db was put back, or said itself at that moment that nothing comes of it. It takes all away that
+// was said, which that other node has no use for. But where it had sent what opens the home, that one learns
+// by what is there who has the home, before the key to that goes: then all stays until it is back.
+func TestWhatWasRefusedIsTakenAwayByTheNodeThatIsThere(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct{ isKnown, isSent bool }{
+		"put back":                     {false, false},
+		"put back, and it was sent":    {false, true},
+		"at that moment":               {true, false},
+		"at that moment, and was sent": {true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			a.Transfers.Stop()
+			b.Transfers.Stop()
+			stays, other := still(a.Transfers.Config), still(b.Transfers.Config)
+			defer stays.Stop()
+			defer other.Stop()
+			row := store.Transfer{ID: newID(), Home: home, Host: host, From: a.key.ID(), To: b.key.ID()}
+			of := &under{Transfer: row}
+			says := func(by *Transfers, kind string, body said) {
+				if err := by.says(t.Context(), of, kind, body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			says(stays, prepare, said{Bytes: 1})
+			if test.isSent {
+				none := int64(0)
+				says(stays, bundle, said{KID: "a key", Bundle: []byte("sealed"), Generation: 1, AuthorityRev: &none})
+			}
+			if err := other.ended(row); err != nil {
+				t.Fatal(err)
+			}
+			says(other, refused, said{Why: "there is no room"})
+			if test.isKnown {
+				if err := stays.ended(row); err != nil {
+					t.Fatal(err)
+				}
+				says(stays, abandon, said{})
+			}
+			for range 3 {
+				if err := stays.looks(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			left := lettersIn(bucket)
+			if test.isSent != slices.Contains(left, "group/transfers/"+row.ID+"/"+bundle) || !test.isSent && len(left) > 0 {
+				t.Errorf("while the other node is away there is %v", left)
+			}
+			if test.isSent && !slices.Contains(left, "group/transfers/"+row.ID+"/"+abandon) {
+				t.Errorf("the other node is not told: there is %v", left)
+			}
+			a.is(host)
+			// It is back.
+			if err := other.looks(); err != nil {
+				t.Fatal(err)
+			}
+			if left := lettersIn(bucket); len(left) > 0 {
+				t.Errorf("once it is back there is %v", left)
+			}
+		})
+	}
+}
+
 // The other node said no and did not hear that this arrived. It is no all the same:
 // once the first has taken all away, what it asked is said again, with room for the
 // home by then, and the home does not come.
