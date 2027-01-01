@@ -24,7 +24,7 @@ use crate::curves::Curves;
 use crate::keys::PublicKey;
 use crate::outside::Now;
 use crate::realm::{Act, Homes};
-use crate::transport::{Line, Net};
+use crate::transport::{Line, Net, Unmet};
 use crate::wire::Text;
 
 /// What the home's clock says, whatever anybody else's does.
@@ -76,6 +76,9 @@ pub struct FakeHome {
     pub heard: Vec<String>,
     /// The directory its page names, or none where nobody answers there.
     pub names: Option<Result<Address, Unnamed>>,
+    /// Whether nobody is met there, and why, where the network knows that.
+    pub is_away: bool,
+    pub unmet: Option<Unmet>,
     /// All that was said to it, as it came.
     pub texts: Vec<String>,
 }
@@ -120,6 +123,8 @@ impl FakeHome {
             open: Vec::new(),
             heard: Vec::new(),
             names: Some(Ok(super::directory())),
+            is_away: false,
+            unmet: None,
             texts: Vec::new(),
         }
     }
@@ -353,6 +358,17 @@ pub fn at_the_doors(
         };
         let door = doors.get_mut(home.as_str()).expect("a home there is");
         next.extend(match net {
+            Net::Look | Net::Dial(_) if door.is_away => {
+                let socket = match net {
+                    Net::Dial(socket) => Some(socket),
+                    _ => None,
+                };
+                match (door.unmet, socket) {
+                    (Some(why), _) => homes.unmet(&home, socket, why, now),
+                    (None, Some(socket)) => homes.closed(&home, socket, None, now),
+                    (None, None) => homes.looked(&home, None, now),
+                }
+            }
             Net::Look => homes.looked(&home, door.names.clone(), now),
             Net::Dial(socket) if socket.line == Line::Device => homes.opened(&home, socket, now),
             Net::Send(socket, Text(text)) if socket.line == Line::Device => {
