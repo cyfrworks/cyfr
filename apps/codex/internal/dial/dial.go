@@ -17,9 +17,10 @@
 //     changes.
 //
 // It listens on no TCP port, and takes no connection the server's end opens.
-// It tells the server's end the public address the relay's STUN sees and none
-// of this computer's own (TellNoLocalAddress), so that a direct path inside
-// one network is the router's to make. The library's log goes nowhere.
+// Once the server's end has let it through, it tells that end alone, sealed to
+// its key, the public address the relay's STUN sees and those this computer has
+// on its own networks: cyfr-link tells none of its own, so a direct path inside
+// one network begins with the server's end. The library's log goes nowhere.
 package dial
 
 import (
@@ -40,7 +41,6 @@ import (
 	_ "unsafe" // for netmonNew
 
 	"github.com/tailscale/tailcat"
-	"tailscale.com/envknob"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/tshttpproxy"
 	"tailscale.com/types/key"
@@ -79,11 +79,6 @@ var netmonNew func(*eventbus.Bus, logger.Logf) (*netmon.Monitor, error)
 func init() {
 	netmonNew = func(*eventbus.Bus, logger.Logf) (*netmon.Monitor, error) { return netmon.NewStatic(), nil }
 }
-
-// TellNoLocalAddress keeps the addresses this computer has on its own networks
-// from the server's end. It holds for the whole process, before the first
-// Dialer.
-func TellNoLocalAddress() { envknob.Setenv("TS_DEBUG_OMIT_LOCAL_ADDRS", "true") }
 
 // Dialer is the way to one CYFR by its link.
 type Dialer struct {

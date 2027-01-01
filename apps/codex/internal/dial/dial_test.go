@@ -28,7 +28,6 @@ import (
 
 	"github.com/tailscale/tailcat"
 	"tailscale.com/derp/derpserver"
-	"tailscale.com/envknob"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/stun/stuntest"
 	"tailscale.com/tailcfg"
@@ -390,43 +389,30 @@ func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
 	}
 }
 
-// The server's end is told no address this computer has on its own networks,
-// and would be without that.
-func TestNoLocalAddressIsTold(t *testing.T) {
-	const knob = "TS_DEBUG_OMIT_LOCAL_ADDRS"
-	defer envknob.Setenv(knob, "")
+// The server's end is told where this computer is on its own networks, beside
+// the public address, and only once that end has let it through.
+func TestTheServersEndIsToldTheWayInside(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
-	told := func() string {
-		_, k := s.lets()
-		var mu sync.Mutex
-		var said strings.Builder
-		d, err := open(s.link, k, nil, func(format string, args ...any) {
-			mu.Lock()
-			defer mu.Unlock()
-			if line := fmt.Sprintf(format, args...); strings.Contains(line, "endpoints changed: ") {
-				said.WriteString(line)
-			}
-		})
-		if err != nil {
-			t.Fatal(err)
+	_, k := s.lets()
+	told := make(chan string, 64)
+	d, err := open(s.link, k, nil, func(format string, args ...any) {
+		if line := fmt.Sprintf(format, args...); strings.Contains(line, "endpoints changed: ") {
+			told <- line
 		}
-		defer d.Close()
-		says(t, opens(t, d), "one")
-		for until := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			mu.Lock()
-			told := said.String()
-			mu.Unlock()
-			if strings.Contains(told, "(stun)") || time.Now().After(until) {
-				return told
-			}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	says(t, opens(t, d), "one")
+	within := time.After(20 * time.Second)
+	for line := ""; !strings.Contains(line, "(stun)") || !strings.Contains(line, "(local)"); {
+		select {
+		case line = <-told:
+		case <-within:
+			t.Fatalf("it tells of itself %q", line)
 		}
-	}
-	if with := told(); !strings.Contains(with, "(local)") || !strings.Contains(with, "(stun)") {
-		t.Fatalf("a client tells of itself %q: the test sees nothing", with)
-	}
-	TellNoLocalAddress()
-	if without := told(); strings.Contains(without, "(local)") || !strings.Contains(without, "(stun)") {
-		t.Errorf("the server's end was told %q", without)
 	}
 }
 
