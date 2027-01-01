@@ -605,7 +605,6 @@ install_case() {
          verify_signature() { echo signature >> '$fixture/verification.runs'; [ \"\$fail_check\" != signature ]; }
          verify_checksum() { echo checksum >> '$fixture/verification.runs'; [ \"\$fail_check\" != checksum ]; }
          extract() { echo extract >> '$fixture/verification.runs'; }
-         resolve_install_dir() { mkdir -p \"\$HOME/.local/bin\"; echo \"\$HOME/.local/bin\"; }
          install_binary() { cp '$fake_cyfr' \"\$2\"; }
          main ${script_args:-}" "$4"
 }
@@ -853,14 +852,28 @@ for leads in cyfr folder; do
     rm -rf "$everybody"
     mkdir "$everybody"
     printf 'everybody' >"$everybody/cyfr"
-    if [ "$leads" = cyfr ]; then link="mkdir -p '$bin'; ln -s '$everybody/cyfr' '$bin/cyfr'"; else link="mkdir -p '$fixture/home/.local'; ln -s '$everybody' '$bin'"; fi
+    if [ "$leads" = cyfr ]; then at=/cyfr link="mkdir -p '$bin'; ln -s '$everybody/cyfr' '$bin/cyfr'"; else at="" link="mkdir -p '$fixture/home/.local'; ln -s '$everybody' '$bin'"; fi
     install_case "a default place that leads out of the home ($leads) is refused before anything is downloaded" fail "$link" \
-        "Error: $bin/cyfr leads to $everybody/cyfr, which is not in your home folder; nothing was installed. Remove that link, or set CYFR_INSTALL_DIR to the folder you want."
+        "Error: $bin$at leads to $everybody$at, which is not in your home folder; nothing was installed. Remove that link, or set CYFR_INSTALL_DIR to the folder you want."
     if [ "$(cat "$everybody/cyfr")" != everybody ] || [ -n "$(runs sudo)" ] || [ -n "$(runs verification)" ]; then
         printf 'FAIL: what a link out of the home leads to is touched: %s\n' "$(ls -l "$everybody")"
         failures=$((failures + 1))
     fi
 done
+# Nothing is made out there either, where the folder has no bin yet, or is itself
+# not there.
+for leads in there gone; do
+    rm -rf "$everybody"
+    [ "$leads" = gone ] || mkdir "$everybody"
+    install_case "a ~/.local that leads out of the home ($leads) is refused before anything is made" fail "ln -s '$everybody' '$fixture/home/.local'" \
+        "Error: $bin leads to $everybody, which is not in your home folder; nothing was installed. Remove that link, or set CYFR_INSTALL_DIR to the folder you want."
+    if [ -n "$(ls -A "$everybody" 2>/dev/null)" ] || { [ "$leads" = gone ] && [ -e "$everybody" ]; } || [ -n "$(runs verification)" ]; then
+        printf 'FAIL: something is made where a ~/.local out of the home leads to: %s\n' "$(ls -lA "$everybody")"
+        failures=$((failures + 1))
+    fi
+done
+install_case "a folder that the person named is made, also out of their home" ok "mkdir '$everybody'; ln -s '$everybody' '$fixture/home/mine'; CYFR_INSTALL_DIR='$fixture/home/mine/bin'" \
+    "cyfr v1.2.3 installed successfully to $fixture/home/mine/bin/cyfr"
 install_case "a link within the home is followed" ok "mkdir -p '$bin' '$fixture/home/tools'; ln -s ../../tools/cyfr '$bin/cyfr'" \
     "cyfr v1.2.3 installed successfully to $bin/cyfr"
 if ! [ -L "$bin/cyfr" ] || ! [ -x "$fixture/home/tools/cyfr" ]; then

@@ -521,8 +521,14 @@ extract() {
     esac
 }
 
+# The folder is made only once the nearest one that is there is looked at: a link
+# may lead out of the person's home, and then nothing is made there.
 resolve_install_dir() {
     dir="${CYFR_INSTALL_DIR:-$HOME/.local/bin}"
+    near="$dir"
+    while [ ! -e "$near" ] && [ ! -L "$near" ]; do near="$(dirname -- "$near")"; done
+    real="$(resolve_path "$near")" || exit 1
+    in_home "$dir" "$real"
     mkdir -p "$dir"
     echo "$dir"
 }
@@ -555,9 +561,18 @@ resolve_path() {
     return 1
 }
 
+# Where the person named no folder, refuses a place $1 that leads to $2, out of
+# their home: what is there may be everybody's.
+in_home() {
+    [ -z "${CYFR_INSTALL_DIR:-}" ] || return 0
+    own="$(CDPATH= cd -P -- "$HOME" && pwd)"
+    case "$2" in "$own" | "${own%/}"/*) return 0 ;; esac
+    printf "Error: %s leads to %s, which is not in your home folder; nothing was installed. Remove that link, or set CYFR_INSTALL_DIR to the folder you want.\n" "$1" "$2" >&2
+    exit 1
+}
+
 # The binary goes where the destination leads. Before any downloads, refuse a
-# path owned by a system package, and one that leads out of the person's home
-# where they named no folder: what is there may be everybody's.
+# path owned by a system package, and one that leads out of the person's home.
 resolve_install_target() {
     dest="$1"
     real="$(resolve_path "$dest")" || exit 1
@@ -565,15 +580,7 @@ resolve_install_target() {
         printf "Error: %s is %s, which a package of this system's installed, and this script does not change it; nothing was installed. Remove that package first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
         exit 1
     fi
-    own="$(CDPATH= cd -P -- "$HOME" && pwd)"
-    case "$real" in
-        "${own%/}"/*) ;;
-        *)
-            if [ -z "${CYFR_INSTALL_DIR:-}" ]; then
-                printf "Error: %s leads to %s, which is not in your home folder; nothing was installed. Remove that link, or set CYFR_INSTALL_DIR to the folder you want.\n" "$dest" "$real" >&2
-                exit 1
-            fi ;;
-    esac
+    in_home "$dest" "$real"
     printf '%s\n' "$real"
 }
 
