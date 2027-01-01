@@ -38,7 +38,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   /** What was read last of each. Where one could not be read, what was known of it stands, and nothing where that was nothing. */
   let programs: readonly Program[] = [];
   let isListed = false;
-  let aqua: { is: Keyed | undefined; brain?: Brain | undefined; release?: Brain | undefined } | undefined;
+  let aqua: { is: Keyed | undefined } | undefined;
   /** The keys that are shared with the person and go to none of the services. */
   let apart: Offered[] = [];
   /** Whether a key of the person's own, or one that is shared with them, goes where each service is asked. */
@@ -158,7 +158,8 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
         const program = programs.find(({ program }) => program === brain.program.name);
         if (!program) return void state.replaceChildren(...(isListed ? [pill("Program removed", "warn")] : []));
         const is = stand(standings, program, () => true, (act) => does(program, act));
-        state.replaceChildren(is.state, is.version);
+        // Its version is the page of the programs' to say.
+        state.replaceChildren(is.state);
         next.replaceChildren(is.next);
         why.replaceChildren(is.why);
         return void (drawn = is.draws);
@@ -173,8 +174,8 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     draws();
     return { state, next, why };
   }
-  const toCredentials = button("Open Credentials", () => ground.go({ page: "settings", section: "credentials" }));
-  const ways = el("div", { class: "acts" }, button("Open Programs", () => ground.go({ page: "settings", section: "programs" })), toCredentials);
+  const toCredentials = button("Credentials", () => ground.go({ page: "settings", section: "credentials" }), { class: "link" });
+  const ways = el("p", { class: "quiet" }, "Connect another under ", button("Programs", () => ground.go({ page: "settings", section: "programs" }), { class: "link" }), " or ", toCredentials, ".");
 
   // ── the two of them ────────────────────────────────────────
 
@@ -189,7 +190,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   };
   const rowsOf = el("div", { class: "connects" }, there, services);
   const first = step(1, "Connect a program or a key", "One is enough.", rowsOf);
-  const second = step(2, "Add your first crew member", "It is your Aqua. You can add others later.");
+  const second = step(2, "Add your first crew member", "It becomes your Aqua. You can add others later.");
   const steps = el("ol", { class: "steps", hidden: "" }, first.element, second.element);
   const nowhere = away(ground, standings, () => standings.again(ordered()));
   /** What could not be read, for as long as that is so. What is known of it stands as it was. */
@@ -241,7 +242,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   async function hears(): Promise<void> {
     const isLast = latest();
     const read = <Made>(run: Promise<Made>) => run.then((is) => ({ is }), () => undefined);
-    const [list, is, keys] = await Promise.all([read(kernel.call("program.list", {})), read(usedBy(ground).then(async (uses) => ({ ...uses, is: uses.nobody ? ({ nobody: true } as const) : await keyedAs(ground, uses.brain ?? uses.release) }))), read(keysOf(ground))]);
+    const [list, is, keys] = await Promise.all([read(kernel.call("program.list", {})), read(usedBy(ground).then(async (uses) => ({ is: uses.nobody ? ({ nobody: true } as const) : await keyedAs(ground, uses.brain) }))), read(keysOf(ground))]);
     if (!isLast()) return last;
     if (is) aqua = is.is;
     if (keys) {

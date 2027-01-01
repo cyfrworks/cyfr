@@ -223,7 +223,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     const { program: name } = program;
     doing = "using";
     draws();
-    const isDone = await page.does(() => uses(ground, { program: { name } }, name), undefined, say);
+    const isDone = await page.does(() => uses(ground, { program: { name } }, title), undefined, say);
     doing = undefined;
     if (isDone === false) say("Your Aqua was changed elsewhere just now. Press Use it again.");
     if (isDone) void changed();

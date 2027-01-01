@@ -460,6 +460,11 @@ button.home-way:hover { background: var(--surface-subtle); }
 .face { flex: none; box-sizing: content-box; width: 30px; height: 30px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 30%; background: var(--face-ground); }
 .face.large { width: 46px; height: 46px; }
 .face.retired { filter: grayscale(1); }
+/* A face that is pressed for another: the key is the face, and nothing beside it. */
+.row button.face-key { flex: none; min-height: 0; padding: 0; border: 0; border-radius: 30%; background: none; line-height: 0; }
+.row button.face-key:hover { background: none; }
+.row button.face-key:hover > .face { border-color: var(--border-strong); }
+.member-stands { display: contents; }
 /* The wardrobe: the face as it is, what to change of it, and each choice as the face would be with it. */
 .row.dressing { display: block; }
 .row.dressing:hover { background: none; }

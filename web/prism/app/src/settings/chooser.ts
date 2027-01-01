@@ -15,8 +15,8 @@ import type { Control, Ground } from "../parts.ts";
 import type { Models } from "../standing.ts";
 import { reagentAt } from "../starting.ts";
 
-/** What stands in the place of what nobody chose. */
-export const AS_IT_COMES = "CYFR’s default";
+/** How a service of its person's own is asked, by the one reagent that asks as it does: said where a reagent of one's own is chosen. */
+const ELSEWHERE = "To use another service that works like OpenAI, set its address in the defaults of r:local.openai under Entries, and add a key for it under Credentials.";
 
 /** What `brain` is, in words: a model and the reagent that asks it, or a program by what `titles` has its maker call it. */
 export const thinksWith = (brain: Brain, titles?: Map<string, string>) => ("model" in brain ? `${brain.model.model}, through ${brain.model.reagent}` : (titles?.get(brain.program.name) ?? `the program ${brain.program.name}`));
@@ -65,7 +65,6 @@ const OWN = "own";
 const idOf = (one: Offer) => ("program" in one ? `program ${one.program.program}` : `key ${one.service.reagent}`);
 const serviceOf = (reagent: string) => SERVICES.find((service) => service.reagent === reagent);
 const idOfBrain = (brain: Brain | undefined) => (!brain ? "" : "program" in brain ? `program ${brain.program.name}` : serviceOf(brain.model.reagent) ? `key ${brain.model.reagent}` : OWN);
-const sameAs = (one: Brain | undefined, other: Brain | undefined) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
 
 export interface Chooser extends Control {
   /** What is chosen, or nothing for what CYFR comes with. It is what `wants` says nothing of. */
@@ -74,27 +73,22 @@ export interface Chooser extends Control {
   wants(): string | undefined;
   /** What is chosen is called, in a sentence. */
   title(): string;
-  /** Has what is in use be `brain`, or what the `release` has where that is nothing, and says whether it `leads` still. What its person chose meanwhile stays while that is the same as before. */
-  of(brain: Brain | undefined, release: Brain | undefined, leads?: boolean): void;
   /** The first thing of it that takes the keyboard. */
   first: HTMLElement;
   end(): void;
 }
 
 /**
- * The choice of what one of the crew uses, which is `brain` now, and what their `release` has where that is nothing. It
- * `leads` where nothing answers for them yet: then the first thing that is connected is chosen. `label` is what its first
- * choice is called.
+ * The choice of what one of the crew uses, which is `brain` now. For somebody new, who uses nothing yet, the first thing
+ * that is connected is chosen until their person chooses.
  */
-export function chooser(ground: Ground, offers: Offers, is: { brain?: Brain | undefined; release?: Brain | undefined; leads?: boolean; label?: string }): Chooser {
-  let { brain: base, release } = is;
-  let leads = is.leads ?? false;
+export function chooser(ground: Ground, offers: Offers, { brain: base }: { brain?: Brain | undefined }): Chooser {
   const which = el("select", {});
   const model = el("select", {});
   const named = el("input", { type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
   const reagentOf = el("div", { class: "choice-reagent", hidden: "" });
   const models = el("label", {}, el("span", {}, "Model"), model, named);
-  const element = el("div", { class: "choice" }, el("label", {}, el("span", {}, is.label ?? "Model or program"), which), reagentOf, models);
+  const element = el("div", { class: "choice" }, el("label", {}, el("span", {}, "Uses"), which), reagentOf, models);
   /** The reagent of their person's own, once that is chosen. */
   let reagent: Control | undefined;
   /** Whether their person chose anything since what is in use was shown. */
@@ -135,7 +129,7 @@ export function chooser(ground: Ground, offers: Offers, is: { brain?: Brain | un
     const asked = id === OWN && base && "model" in base ? base.model : same && "model" in same ? same.model : undefined;
     if (id === OWN && !reagent) {
       reagent = reagentAt(ground, asked?.reagent)();
-      reagentOf.replaceChildren(reagent.element);
+      reagentOf.replaceChildren(reagent.element, el("small", {}, ELSEWHERE));
     }
     if (!isProgram) return void (named.value = asked?.model ?? serviceOf(id.slice("key ".length))?.model ?? "");
     const itsOwn = (says = "Its default model") => el("option", { value: "" }, says);
@@ -162,7 +156,7 @@ export function chooser(ground: Ground, offers: Offers, is: { brain?: Brain | un
     const chosen = which.value;
     which.replaceChildren(...all.map(([id, title]) => el("option", { value: id }, title)));
     // Where nothing answers yet, the first thing that is connected is what its person came for.
-    const first = (leads || !base) && !isTouched ? offers.connected()[0] : undefined;
+    const first = !base && !isTouched ? offers.connected()[0] : undefined;
     const wanted = first ? idOf(first) : chosen || idOfBrain(base);
     // Somebody new uses the first thing there is, until their person chooses.
     which.value = all.some(([id]) => id === wanted) ? wanted : (all[0]?.[0] ?? "");
@@ -207,14 +201,6 @@ export function chooser(ground: Ground, offers: Offers, is: { brain?: Brain | un
       // A reagent of their own is called by what it asks, and what CYFR comes with by that alone.
       if (which.value === OWN && "brain" in is && is.brain) return thinksWith(is.brain);
       return choices().find(([id]) => id === which.value)?.[1] ?? "";
-    },
-    of(brain, from, still = false) {
-      const isSame = sameAs(brain, base) && sameAs(from, release) && still === leads;
-      [base, release, leads] = [brain, from, still];
-      if (isSame) return draws();
-      [isTouched, offered, reagent] = [false, "", undefined];
-      which.value = "";
-      draws();
     },
     clear() {
       [isTouched, offered, reagent] = [false, "", undefined];
