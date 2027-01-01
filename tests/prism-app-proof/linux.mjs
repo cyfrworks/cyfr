@@ -16,7 +16,7 @@
 import { spawn } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
@@ -31,18 +31,38 @@ const text = async (done) => (await done).stdout.toString().trim();
 /** Lays what is at `from` on this machine into a container, to be read there at `to`. */
 const laid = (from, to) => ["--mount", `type=bind,src=${from},dst=${to},readonly`];
 
-/** Builds the desktop's image, which goes by what it is made of. */
-async function built() {
-  const [machine] = (await text(run("docker", ["build", "--quiet", "--target", "app", join(ROOT, "apps/prism/platform/proof/linux")]))).split("\n");
-  // Docker takes an image to build from by a name alone.
-  const name = `cyfr-prism-platform:${machine.slice("sha256:".length, 23)}`;
-  await run("docker", ["tag", machine, name]);
-  return text(run("docker", ["build", "--quiet", "--build-arg", `MACHINE=${name}`, HERE]));
-}
+const PLATFORM = join(ROOT, "apps/prism/platform/proof/linux");
+/** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, the locker of its own, and how it is told of an authority, of a package and of the version it has. */
+const SYSTEMS = {
+  ".deb": {
+    async built() {
+      const [machine] = (await text(run("docker", ["build", "--quiet", "--target", "app", PLATFORM]))).split("\n");
+      // Docker takes an image to build from by a name alone.
+      const name = `cyfr-prism-platform:${machine.slice("sha256:".length, 23)}`;
+      await run("docker", ["tag", machine, name]);
+      return text(run("docker", ["build", "--quiet", "--build-arg", `MACHINE=${name}`, HERE]));
+    },
+    locker: "xss-lock",
+    believes: "cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates",
+    installs: "dpkg --install",
+    version: "dpkg-query --show --showformat '${Version}' cyfr",
+  },
+  ".rpm": {
+    built: () => text(run("docker", ["build", "--quiet", "--build-context", `platform=${PLATFORM}`, "--file", join(HERE, "fedora.Dockerfile"), HERE])),
+    locker: "xfce4-screensaver",
+    believes: "cp /tls/root.crt /etc/pki/ca-trust/source/anchors/proof.crt && update-ca-trust",
+    // Each way, over a newer one and over itself. rpm asks for a signature that
+    // no package for Linux has; dnf does not, by which a person installs it
+    // (`apps/prism/package/linux/check.sh`) and updates it here.
+    installs: "rpm --upgrade --force --nosignature",
+    version: "rpm --query --queryformat '%{VERSION}' cyfr",
+  },
+};
 
 /** Begins it all: two homes of one person's, neither of which knows of the other, the account pages at the name `accounts`, and the desktop. */
 export async function begin({ accounts, packages, pictures, keeps, screen }) {
-  const image = await built();
+  const system = SYSTEMS[extname(packages[0])];
+  const image = await system.built();
   const homes = [];
   /** What GitHub has, for `releases.mjs`, and what it was asked for. */
   const releases = {};
@@ -73,7 +93,7 @@ export async function begin({ accounts, packages, pictures, keeps, screen }) {
     releases.asked = () => text(run("docker", ["logs", github]));
     await run("docker", ["run", "--detach", "--name", github, ...home.beside, ...GITHUB.flatMap((name) => ["--network-alias", name]), ...laid(join(HERE, "releases.mjs"), "/releases.mjs"), ...laid(releases.folder, "/releases"),
       IMAGE, "node", "/releases.mjs", "/tls", "/releases"]);
-    desk = await desktop({ home, work, image, packages, pictures, screen, releases });
+    desk = await desktop({ home, work, system, image, packages, pictures, screen, releases });
     return { home, work, desk, ends };
   } catch (why) {
     await ends(true);
@@ -82,12 +102,12 @@ export async function begin({ accounts, packages, pictures, keeps, screen }) {
 }
 
 /**
- * Starts a desktop of `image` beside both homes, and seats its person.
+ * Starts a desktop of `image`, which is `system`'s, beside both homes, and seats its person.
  * `packages` are laid where they can be installed from, each under its own
  * name, and a picture of the screen goes to the folder `pictures` whenever one
  * is taken. `screen` says which kind it has.
  */
-async function desktop({ home, work, image, packages, pictures, screen: kind, releases }) {
+async function desktop({ home, work, system, image, packages, pictures, screen: kind, releases }) {
   const name = `${home.name}-desk`;
   const inside = (file) => `/packages/${basename(file)}`;
   // Its systemd keeps the container's own cgroups, for which it may mount. The
@@ -129,7 +149,7 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
   // its pages in only where it takes itself to be in no container.
   await root(`
     rm -f /.dockerenv
-    cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates >/dev/null 2>&1
+    { ${system.believes}; } >/dev/null 2>&1
     mkdir -p /etc/opt/chrome/policies/managed
     printf '{"CACertificates":["%s"]}' "$(grep -v CERTIFICATE /tls/root.crt | tr -d '\\n')" >/etc/opt/chrome/policies/managed/proof.json
     until systemctl is-system-running --wait >/dev/null 2>&1; do sleep 0.1; done
@@ -137,26 +157,28 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
   await ada("--unit=devtools", "socat", "TCP-LISTEN:9223,fork,reuseaddr", "TCP:127.0.0.1:9222");
   hands = spawn("docker", ["exec", "--interactive", name, "systemd-run", "--quiet", "--user", "--machine=ada@.host", "--collect", "--pipe", "--wait", "python3", "/hand.py"], { stdio: ["pipe", "pipe", "inherit"] });
   hands.answers = createInterface({ input: hands.stdout })[Symbol.asyncIterator]();
+  // Whoever reads the screen is there before any program that is read.
+  await hand("shows", "prism");
   // Where a browser saves files, as a desktop has it.
   await ada("--pipe", "--wait", "sh", "-c", `mkdir -p ~/Downloads ~/.config && echo 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >~/.config/user-dirs.dirs`);
   let desk;
-  const screen = await screens[kind]({ name, root, ada, text, hand, desk: () => desk });
+  const screen = await screens[kind]({ name, root, ada, text, hand, locker: system.locker });
   desk = {
     releases,
     /** Which version the system says is installed. What follows a hyphen in a release's stands behind a tilde there. */
-    version: async () => (await text(root("dpkg-query --show --showformat '${Version}' cyfr"))).replace("~", "-"),
-    /** The app tells them by which command the system installs what it fetched. They run that very one, and open the app again. */
+    version: async () => (await text(root(system.version))).replace("~", "-"),
+    /** The app tells them by which command the system installs what it fetched. They run that very one, say yes to what it asks, and open the app again. */
     async updates() {
       await desk.sees(SAYS.install);
-      const [, command] = /^paragraph: (sudo apt install \S+)$/m.exec(await desk.shows());
+      const [, command] = /^paragraph: (sudo (?:apt|dnf) install \S+)$/m.exec(await desk.shows());
       await desk.picture("the-command");
       await pages(desk).closes();
       await desk.closes();
-      await ada("--pipe", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "sh", "-ec", command);
+      await ada("--pipe", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "sh", "-ec", `yes | ${command}`);
       await desk.opens();
     },
     /** Installs a package as the system does, over the one that is there. */
-    installs: (file) => root(`dpkg --install ${inside(file)} >/tmp/installed 2>&1 || { cat /tmp/installed >&2; exit 1; }`),
+    installs: (file) => root(`${system.installs} ${inside(file)} >/tmp/installed 2>&1 || { cat /tmp/installed >&2; exit 1; }`),
     sees: (what, of = "prism") => hand("sees", of, what),
     presses: (role, called, of = "prism") => hand("presses", of, role, called),
     types: (role, called, words) => hand("types", "prism", role, called, words),
