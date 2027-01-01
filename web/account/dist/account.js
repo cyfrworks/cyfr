@@ -1762,12 +1762,13 @@
 
   // pages/let_in.js
   var BY_LINK = /^http:\/\/h-[a-z0-9]+\.localhost(?::\d+)?$/;
+  var letInLink = (signed3) => `run.cyfr.app:/account/let-in?answer=${fragment(signed3)}`;
   var calledHome = (audience) => BY_LINK.test(audience) ? "A CYFR that you reach by its private link" : audience;
   async function letsIn(doc, env2, request) {
-    const asked2 = { attempt: request.challenge };
+    const none = noneLink({ attempt: request.challenge });
     const isOver2 = () => env2.now() >= request.expires_at;
     const ends = (section, link2) => endsAt(doc, env2, "sign", section, link2);
-    if (isOver2()) return ends("over", noneLink(asked2));
+    if (isOver2()) return ends("over", none);
     $(doc, "what").textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?";
     $(doc, "what-facts").replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)));
     $(doc, "what-by").textContent = "It can then read and do everything as you there, until you remove it.";
@@ -1779,10 +1780,10 @@
     button.addEventListener("click", async () => {
       let end = null;
       await attempt(doc, button, "ask-error", async () => {
-        if (isOver2()) return void (end = ["over", noneLink(asked2)]);
+        if (isOver2()) return void (end = ["over", none]);
         const made = await answeredBy(env2, await digest(request));
         if (!made.identifier) refuse("no_account");
-        end = isOver2() ? ["over", noneLink(asked2)] : ["signed", doneLink(asked2, { proof: answer(request, made) })];
+        end = isOver2() ? ["over", none] : ["signed", letInLink(answer(request, made))];
       });
       if (end === null) return;
       ends(...end);

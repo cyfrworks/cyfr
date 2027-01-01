@@ -375,7 +375,7 @@ describe("/account/sign", () => {
       assert.deepEqual(["care", "new-way", "recover-way", "start-again", "return"].map((id) => doc.getElementById(id).hidden), [false, true, true, true, true])
       assert.deepEqual([went, passkey.asked.length], [[], 0])
       await press("use-passkey")
-      const link = `run.cyfr.app:/account/done?attempt=${request.challenge}&signed=${fragment({proof: canned.answer})}`
+      const link = `run.cyfr.app:/account/let-in?answer=${fragment(canned.answer)}`
       assert.deepEqual([shown(), went, addresses], [["signed"], [link], ["sign"]], name)
       // Where the browser did nothing with it, a button does it again.
       await press("return")

@@ -17,23 +17,26 @@
 // the page says who alone is to go on.
 
 import {refuse} from "../encoding.js"
-import {doneLink, noneLink} from "../native_sign_in.js"
-import {answer, digest} from "../sign_in.js"
+import {noneLink} from "../native_sign_in.js"
+import {answer, digest, fragment} from "../sign_in.js"
 import {answeredBy, endsAt, shortCode} from "./common.js"
 import {$, attempt, factRow, only, showWays} from "../view.js"
 
 /** The address a CYFR has by its private link (`is_private_host`, crates/prima/src/link.rs), which says nothing to anybody. */
 const BY_LINK = /^http:\/\/h-[a-z0-9]+\.localhost(?::\d+)?$/
 
+/** The link back to the app with the passkey's answer, by whose challenge it knows which CYFR asked. */
+const letInLink = (signed) => `run.cyfr.app:/account/let-in?answer=${fragment(signed)}`
+
 /** What a person is told the CYFR at `audience` is. */
 const calledHome = (audience) => (BY_LINK.test(audience) ? "A CYFR that you reach by its private link" : audience)
 
 /** The page for `request`, until the app has its answer. */
 export async function letsIn(doc, env, request) {
-  const asked = {attempt: request.challenge}
+  const none = noneLink({attempt: request.challenge})
   const isOver = () => env.now() >= request.expires_at
   const ends = (section, link) => endsAt(doc, env, "sign", section, link)
-  if (isOver()) return ends("over", noneLink(asked))
+  if (isOver()) return ends("over", none)
   $(doc, "what").textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?"
   $(doc, "what-facts").replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)))
   $(doc, "what-by").textContent = "It can then read and do everything as you there, until you remove it."
@@ -45,10 +48,10 @@ export async function letsIn(doc, env, request) {
   button.addEventListener("click", async () => {
     let end = null
     await attempt(doc, button, "ask-error", async () => {
-      if (isOver()) return void (end = ["over", noneLink(asked)])
+      if (isOver()) return void (end = ["over", none])
       const made = await answeredBy(env, await digest(request))
       if (!made.identifier) refuse("no_account")
-      end = isOver() ? ["over", noneLink(asked)] : ["signed", doneLink(asked, {proof: answer(request, made)})]
+      end = isOver() ? ["over", none] : ["signed", letInLink(answer(request, made))]
     })
     if (end === null) return
     ends(...end)
