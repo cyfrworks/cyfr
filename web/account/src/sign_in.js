@@ -55,13 +55,15 @@ export function isText(value) {
  * program"), with nothing behind it that somebody named; and `facts`, each
  * `[label, lines]`.
  * Every value is the record's, which the request beside it can neither
- * change, add to nor hide. Resolves to null for a request that carries no
- * record, as a CYFR older than its carriage sends it; throws
- * `invalid_field` (record) for a record whose digest is not the request's
- * subject or whose resource or facts do not read, which nothing may sign.
+ * change, add to nor hide. Resolves to null for a sign-in, which changes
+ * nothing. Throws for a change that nothing may sign: `missing_field` (record)
+ * where the request does not say which it is, and `invalid_field` (record)
+ * where the record's digest is not the request's subject or its resource or
+ * facts do not read.
  */
 export async function named(request) {
-  if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null
+  if (request.purpose !== "confirm") return null
+  if (!Object.hasOwn(request, "record")) refuse("missing_field", {field: "record"})
   if ((await digestOf(utf8(jcs(request.record)))) !== request.subject) refuse("invalid_field", {field: "record"})
   const {preview} = request.record
   const facts = isObject(preview) ? factsOf(preview) : null
@@ -71,15 +73,6 @@ export async function named(request) {
   const unsaid = named.filter((on) => !facts.some(([, lines]) => lines.length === 1 && lines[0] === on))
   return {what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])]}
 }
-
-// The address a CYFR has by its private link (Prima's link names it), which no
-// person ever typed. It ends as a name of one's own computer does, and says
-// nothing of where that CYFR is, or whose: whoever has a link comes by it from
-// anywhere.
-const LINKED = /^http:\/\/(h-[a-z2-7]{16}\.localhost)(?::[0-9]+)?$/
-
-/** What a person is told of the CYFR at `audience`: its address, or no more than its name where it has that by its link. */
-export const cyfrAt = (audience) => audience.replace(LINKED, "a CYFR at $1")
 
 // A preview's facts (crates/prima/src/confirm.rs): the CYFR
 // where the change was asked, then each detail by the labels the preview carries and in their order, or
@@ -91,7 +84,7 @@ function factsOf({athanor, home, details = {}, labels}) {
   const pairs = labels === undefined ? names.map((name) => [name, name]) : labels
   if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null
   if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names)) return null
-  const facts = [["CYFR", cyfrAt(home)], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
+  const facts = [["CYFR", home], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
   return facts.every(([, lines]) => lines.every(isText)) ? facts : null
 }
 

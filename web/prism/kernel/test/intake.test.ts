@@ -779,9 +779,9 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   clipboard.holds = undefined;
   forms.end();
 
-  // Made at an address that only this computer answers at, the link opens for nobody else: the dialog says so. The name a CYFR has by its private link is none, however it ends.
-  const local = "This address opens on this computer alone, and so does the link. Whoever runs this CYFR chooses with “cyfr access” how others reach it. Make the invitation at the address it has then.";
-  for (const [origin, warned] of [["http://localhost:4000", true], ["http://home.localhost:4000", true], ["http://a.b.localhost", true], ["http://h-abcdefghijklmn23.localhost:4000", false], ["http://h-abc.localhost:4000", true], ["http://h-abcdefghijklmn23.a.localhost", true], ["http://127.0.0.1:4000", true], ["http://127.8.9.1", true], ["http://[::1]:4000", true], ["https://localhost.example", false], ["https://notlocalhost", false], ["http://128.0.0.1", false]] as const) {
+  // Made at an address that leads whoever opens it to their own computer, as the one by a private link does too, the link opens for nobody else: the dialog says so.
+  const local = "The link opens for nobody you send it to. “cyfr access” gives this CYFR an address that others reach.";
+  for (const [origin, warned] of [["http://localhost:4000", true], ["http://home.localhost:4000", true], ["http://a.b.localhost", true], ["http://h-abcdefghijklmn23.localhost:4000", true], ["http://h-abc.localhost:4000", true], ["http://h-abcdefghijklmn23.a.localhost", true], ["http://127.0.0.1:4000", true], ["http://127.8.9.1", true], ["http://[::1]:4000", true], ["https://localhost.example", false], ["https://notlocalhost", false], ["http://128.0.0.1", false]] as const) {
     (globalThis as Json).location = { origin };
     forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);
     assert.equal(says().at(-1) === local, warned, origin);

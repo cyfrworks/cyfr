@@ -165,14 +165,12 @@ interface Shareable {
   thread: readonly Choice[];
 }
 
-/** What is said of an invitation at an address of this computer's own, before its link is made and with it. */
-const LOCAL = "This address opens on this computer alone, and so does the link. Whoever runs this CYFR chooses with “cyfr access” how others reach it. Make the invitation at the address it has then.";
+/** What is said of an invitation at an address that leads whoever opens it to their own computer, before its link is made and with it. */
+const LOCAL = "The link opens for nobody you send it to. “cyfr access” gives this CYFR an address that others reach.";
 /** Whom an invitation's link lets in, said wherever one is made or shown. */
 const ONE = "It lets in one person: whoever signs in with it first. Anyone who has the link can use it, so send it to them privately.";
-/** The name a CYFR has by its private link, which ends as a name of this computer does and leads there from anywhere. */
-const LINKED = /^h-[a-z2-7]{16}\.localhost$/;
-/** Whether `host` is an address that only this computer answers at: `localhost` and every name under it but such a one, and the loopback addresses. */
-const isOwn = (host: string): boolean => host === "localhost" || (host.endsWith(".localhost") && !LINKED.test(host)) || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
+/** Whether `host` leads whoever opens it to their own computer: `localhost` and every name under it, that of a private link too, and the loopback addresses. */
+const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
 /** That, wherever an invitation is made or shown at such an address. */
 const warned = ({ origin }: Home): HTMLElement[] => (isOwn(new URL(origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : []);
 /** What the forms have of the page they are in. */
