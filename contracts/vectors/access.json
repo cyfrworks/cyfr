@@ -386,9 +386,9 @@
         "payload": {
           "input": "2",
           "kind": "proxy_hops",
-          "rule": "1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other"
+          "rule": "1, your own proxy: CYFR trusts only that one to say who is calling"
         },
-        "sentence": "`2` is not a valid number of proxies: 1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other. Nothing was changed. Correct it and run the command again."
+        "sentence": "`2` is not a valid number of proxies: 1, your own proxy: CYFR trusts only that one to say who is calling. Nothing was changed. Correct it and run the command again."
       }
     },
     {
@@ -493,9 +493,9 @@
         "payload": {
           "input": "cyfr.example.com:08443",
           "kind": "domain",
-          "rule": "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it"
+          "rule": "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it if your proxy serves another port than 443, as the browser shows it"
         },
-        "sentence": "`cyfr.example.com:08443` is not a valid domain: a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it. Nothing was changed. Correct it and run the command again."
+        "sentence": "`cyfr.example.com:08443` is not a valid domain: a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it if your proxy serves another port than 443, as the browser shows it. Nothing was changed. Correct it and run the command again."
       }
     },
     {
@@ -514,9 +514,9 @@
         "payload": {
           "input": "cyfr.example.com:8443:443",
           "kind": "domain",
-          "rule": "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it"
+          "rule": "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it if your proxy serves another port than 443, as the browser shows it"
         },
-        "sentence": "`cyfr.example.com:8443:443` is not a valid domain: a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it. Nothing was changed. Correct it and run the command again."
+        "sentence": "`cyfr.example.com:8443:443` is not a valid domain: a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it if your proxy serves another port than 443, as the browser shows it. Nothing was changed. Correct it and run the command again."
       }
     },
     {
@@ -640,7 +640,7 @@
         "payload": {
           "value": "n/bad"
         },
-        "sentence": "Tailscale reported a machine identity CYFR cannot store (`n/bad`). How CYFR is reached was not changed. Report this with your Tailscale version."
+        "sentence": "Tailscale gave a machine identity that CYFR cannot use (`n/bad`). How CYFR is reached was not changed. Report this with your Tailscale version."
       }
     },
     {
@@ -839,7 +839,7 @@
         "payload": {
           "value": "lan"
         },
-        "sentence": "CYFR_BROWSER is `lan`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
+        "sentence": "CYFR_BROWSER is `lan`. It must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>`, which sets it and the address with it."
       }
     },
     {
@@ -857,7 +857,7 @@
           "key": "CYFR_PORT",
           "value": "70000"
         },
-        "sentence": "`CYFR_PORT` is `70000`, which is not a port from 1 to 65535. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PORT` is `70000`, which is not a port from 1 to 65535. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -873,7 +873,7 @@
         "code": "access_proxy_trust_missing",
         "class": "setup_required",
         "payload": {},
-        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: CYFR_TRUSTED_PROXY_HOPS is not set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`: CYFR believes your own proxy about who is calling, and no other."
+        "sentence": "CYFR trusts your own proxy to say who is calling only if .env says so, and CYFR_TRUSTED_PROXY_HOPS is not set there. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, which sets it."
       }
     },
     {
@@ -953,7 +953,7 @@
           "key": "CYFR_PROXY_PUBLISH",
           "value": "192.0.2.1:4002"
         },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `192.0.2.1:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PROXY_PUBLISH` is `192.0.2.1:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -975,7 +975,7 @@
           "value": "127.0.0.1:4000",
           "port": "4000"
         },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1:4000`, where the loopback listener is published already (127.0.0.1 on CYFR_PORT `4000`). Nothing started. Publish the proxy listener at another port."
+        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1:4000`, which CYFR itself already uses (127.0.0.1 on CYFR_PORT `4000`). Nothing was started. Choose another port for your proxy."
       }
     },
     {
@@ -1063,7 +1063,7 @@
           "key": "CYFR_LINK",
           "value": "yes"
         },
-        "sentence": "`CYFR_LINK` is `yes`, which is not on or off. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_LINK` is `yes`, which is not on or off. Nothing was started. Correct it, or remove it to use the default."
       }
     }
   ],
@@ -1498,10 +1498,10 @@
         ]
       },
       "private": "http://cyfr.localhost:4000",
-      "who": "your devices on Tailscale, and people you share this machine with",
+      "who": "your devices on Tailscale, and people you share this machine with there",
       "sentences": [
         "The CYFR app, by a private link: off.",
-        "A browser, at https://cyfr.tail1a2b3c.ts.net: on. Your devices on Tailscale, and people you share this machine with there, can open the page. Only people who are let in can sign in.",
+        "A browser, at https://cyfr.tail1a2b3c.ts.net: on. Your devices on Tailscale, and people you share this machine with there, can open the page. Only members can sign in.",
         "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: none"
       ]
@@ -1521,7 +1521,7 @@
       "who": "anyone on the internet, who still has to sign in",
       "sentences": [
         "The CYFR app, by a private link: off.",
-        "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only people who are let in can sign in.",
+        "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only members can sign in.",
         "Address on this computer: http://cyfr.localhost:4000",
         "Certificate email: ops@example.com",
         "Ports opened on this machine: 80 and 443"
@@ -1541,7 +1541,7 @@
       "who": "anyone on the internet, who still has to sign in",
       "sentences": [
         "The CYFR app, by a private link: off.",
-        "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only people who are let in can sign in.",
+        "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only members can sign in.",
         "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: 80 and 443"
       ]
@@ -1556,10 +1556,10 @@
         "profiles": []
       },
       "private": "http://cyfr.localhost:4000",
-      "who": "whoever your own proxy lets through, who still has to sign in",
+      "who": "anyone your own proxy lets through, who still has to sign in",
       "sentences": [
         "The CYFR app, by a private link: off.",
-        "A browser, at https://cyfr.example.com: on. Whoever your own proxy lets through can open the page. Only people who are let in can sign in.",
+        "A browser, at https://cyfr.example.com: on. Anyone your own proxy lets through can open the page. Only members can sign in.",
         "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: none",
         "Your proxy sends CYFR's requests to: http://127.0.0.1:4001"
@@ -1575,9 +1575,9 @@
         ]
       },
       "private": "http://cyfr.localhost:4000",
-      "who": "this computer, and the CYFR app of people who are let in",
+      "who": "this computer, and the CYFR app of members and people who were invited",
       "sentences": [
-        "The CYFR app, by a private link: on. Only people who are let in get through.",
+        "The CYFR app, by a private link: on. Only members and people who were invited get through.",
         "A browser on other devices: off.",
         "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: none"
@@ -1597,8 +1597,8 @@
       "private": "http://cyfr.localhost:4000",
       "who": "anyone on the internet, who still has to sign in",
       "sentences": [
-        "The CYFR app, by a private link: on. Only people who are let in get through.",
-        "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only people who are let in can sign in.",
+        "The CYFR app, by a private link: on. Only members and people who were invited get through.",
+        "A browser, at https://cyfr.example.com: on. Anyone can open the page. Only members can sign in.",
         "Address on this computer: http://cyfr.localhost:4000",
         "Ports opened on this machine: 80 and 443"
       ]
@@ -1638,7 +1638,7 @@
         "class": "setup_required",
         "code": "access_missing",
         "payload": {},
-        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
+        "sentence": "CYFR_BROWSER is not set in .env, so CYFR is not set up completely. Nothing was started. Run `cyfr up` to finish it."
       }
     },
     {
@@ -1650,7 +1650,7 @@
         "class": "setup_required",
         "code": "access_missing",
         "payload": {},
-        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
+        "sentence": "CYFR_BROWSER is not set in .env, so CYFR is not set up completely. Nothing was started. Run `cyfr up` to finish it."
       }
     },
     {
@@ -1664,7 +1664,7 @@
         "payload": {
           "value": "lan"
         },
-        "sentence": "CYFR_BROWSER is `lan`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
+        "sentence": "CYFR_BROWSER is `lan`. It must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>`, which sets it and the address with it."
       }
     },
     {
@@ -1678,7 +1678,7 @@
         "payload": {
           "value": "Local"
         },
-        "sentence": "CYFR_BROWSER is `Local`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
+        "sentence": "CYFR_BROWSER is `Local`. It must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>`, which sets it and the address with it."
       }
     },
     {
@@ -1694,7 +1694,7 @@
           "key": "CYFR_HOST",
           "value": "cyfr.example.com"
         },
-        "sentence": "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but CYFR_HOST is `cyfr.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
+        "sentence": "CYFR_BROWSER is `none`, which is for this computer only, but CYFR_HOST is `cyfr.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
       }
     },
     {
@@ -1710,7 +1710,7 @@
           "key": "CYFR_PUBLIC_URL",
           "value": "https://cyfr.example.com"
         },
-        "sentence": "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but CYFR_PUBLIC_URL is `https://cyfr.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
+        "sentence": "CYFR_BROWSER is `none`, which is for this computer only, but CYFR_PUBLIC_URL is `https://cyfr.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
       }
     },
     {
@@ -2057,7 +2057,7 @@
           "key": "CYFR_PORT",
           "value": "+4000"
         },
-        "sentence": "`CYFR_PORT` is `+4000`, which is not a port from 1 to 65535. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PORT` is `+4000`, which is not a port from 1 to 65535. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2073,7 +2073,7 @@
           "key": "CYFR_PORT",
           "value": "0"
         },
-        "sentence": "`CYFR_PORT` is `0`, which is not a port from 1 to 65535. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PORT` is `0`, which is not a port from 1 to 65535. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2092,7 +2092,7 @@
           "key": "CYFR_TRUSTED_PROXY_CIDRS",
           "value": "172.16.234.3/33"
         },
-        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.234.3/33`, which is not a trust CYFR holds to: it takes no addresses, and CYFR_TRUSTED_PROXY_HOPS=1 states the one it does, your own proxy alone. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.234.3/33`, which is not a setting that CYFR accepts: it takes no addresses, only CYFR_TRUSTED_PROXY_HOPS=1, for your own proxy. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2111,7 +2111,7 @@
           "key": "CYFR_TRUSTED_PROXY_HOPS",
           "value": "2"
         },
-        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `2`, which is not 1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `2`, which is not 1, your own proxy: CYFR trusts only that one to say who is calling. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2179,7 +2179,7 @@
           "key": "CYFR_HOST",
           "value": "x.example.com"
         },
-        "sentence": "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but CYFR_HOST is `x.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
+        "sentence": "CYFR_BROWSER is `none`, which is for this computer only, but CYFR_HOST is `x.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
       }
     },
     {
@@ -2255,7 +2255,7 @@
           "host": "cyfr.example.com:443",
           "port": "443"
         },
-        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `cyfr.example.com:443` writes out port 443, which a browser leaves out of the address, so no page's origin would match it. Run `cyfr access browser proxy --domain cyfr.example.com`, which writes CYFR_HOST without the port."
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `cyfr.example.com:443` names port 443, which a browser leaves out of the address, so the two would not match. Run `cyfr access browser proxy --domain cyfr.example.com`, which writes CYFR_HOST without the port."
       }
     },
     {
@@ -2291,7 +2291,7 @@
           "key": "CYFR_TRUSTED_PROXY_CIDRS",
           "value": "172.16.230.1"
         },
-        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.230.1`, which is not a trust CYFR holds to: it takes no addresses, and CYFR_TRUSTED_PROXY_HOPS=1 states the one it does, your own proxy alone. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.230.1`, which is not a setting that CYFR accepts: it takes no addresses, only CYFR_TRUSTED_PROXY_HOPS=1, for your own proxy. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2310,7 +2310,7 @@
           "key": "CYFR_PROXY_PUBLISH",
           "value": "[::1]:4002"
         },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `[::1]:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PROXY_PUBLISH` is `[::1]:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2360,7 +2360,7 @@
         "class": "setup_required",
         "code": "access_proxy_trust_missing",
         "payload": {},
-        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: CYFR_TRUSTED_PROXY_HOPS is not set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`: CYFR believes your own proxy about who is calling, and no other."
+        "sentence": "CYFR trusts your own proxy to say who is calling only if .env says so, and CYFR_TRUSTED_PROXY_HOPS is not set there. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, which sets it."
       }
     },
     {
@@ -2379,7 +2379,7 @@
           "key": "CYFR_PROXY_PUBLISH",
           "value": "0.0.0.0:4002"
         },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `0.0.0.0:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PROXY_PUBLISH` is `0.0.0.0:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2398,7 +2398,7 @@
           "key": "CYFR_PROXY_PUBLISH",
           "value": "127.0.0.1"
         },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2417,7 +2417,7 @@
           "key": "CYFR_PROXY_PUBLISH",
           "value": "localhost:4002"
         },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `localhost:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PROXY_PUBLISH` is `localhost:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2436,7 +2436,7 @@
           "key": "CYFR_PROXY_PUBLISH",
           "value": "[127.0.0.1]:4002"
         },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `[127.0.0.1]:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PROXY_PUBLISH` is `[127.0.0.1]:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2456,7 +2456,7 @@
           "port": "4000",
           "value": "127.0.0.1:4000"
         },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1:4000`, where the loopback listener is published already (127.0.0.1 on CYFR_PORT `4000`). Nothing started. Publish the proxy listener at another port."
+        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1:4000`, which CYFR itself already uses (127.0.0.1 on CYFR_PORT `4000`). Nothing was started. Choose another port for your proxy."
       }
     },
     {
@@ -2606,7 +2606,7 @@
           "key": "CYFR_TRUSTED_PROXY_HOPS",
           "value": "17"
         },
-        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `17`, which is not 1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `17`, which is not 1, your own proxy: CYFR trusts only that one to say who is calling. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2624,7 +2624,7 @@
           "key": "CYFR_PROXY_PUBLISH",
           "value": "0.0.0.0:4002"
         },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `0.0.0.0:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_PROXY_PUBLISH` is `0.0.0.0:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2717,7 +2717,7 @@
           "key": "CYFR_LINK",
           "value": "yes"
         },
-        "sentence": "`CYFR_LINK` is `yes`, which is not on or off. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_LINK` is `yes`, which is not on or off. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -2788,14 +2788,14 @@
             "pid",
             "until"
           ],
-          "template": "Another cyfr command holds CYFR's lock (`{holder}`), or a docker command it started is still running (watchdog pid `{pid}`, which ends by `{until}` at the latest). Nothing was changed. Wait until it has finished, then run this command again; if the holder was interrupted, run `cyfr access --resume` after that time.",
+          "template": "Another cyfr command is running (`{holder}`), or a docker command that it started (process `{pid}`, which ends by `{until}` at the latest). Nothing was changed. Wait until it has finished, then run this command again. If the other command was interrupted, run `cyfr access --resume` after that time.",
           "example": {
             "payload": {
               "holder": "x-holder",
               "pid": "x-pid",
               "until": "x-until"
             },
-            "sentence": "Another cyfr command holds CYFR's lock (`x-holder`), or a docker command it started is still running (watchdog pid `x-pid`, which ends by `x-until` at the latest). Nothing was changed. Wait until it has finished, then run this command again; if the holder was interrupted, run `cyfr access --resume` after that time."
+            "sentence": "Another cyfr command is running (`x-holder`), or a docker command that it started (process `x-pid`, which ends by `x-until` at the latest). Nothing was changed. Wait until it has finished, then run this command again. If the other command was interrupted, run `cyfr access --resume` after that time."
           }
         },
         {
@@ -2804,13 +2804,13 @@
             "holder",
             "pid"
           ],
-          "template": "Another cyfr command holds CYFR's lock (`{holder}`, pid `{pid}`). Nothing was changed. Wait until it has finished, then run this command again.",
+          "template": "Another cyfr command is running (`{holder}`, process `{pid}`). Nothing was changed. Wait until it has finished, then run this command again.",
           "example": {
             "payload": {
               "holder": "x-holder",
               "pid": "x-pid"
             },
-            "sentence": "Another cyfr command holds CYFR's lock (`x-holder`, pid `x-pid`). Nothing was changed. Wait until it has finished, then run this command again."
+            "sentence": "Another cyfr command is running (`x-holder`, process `x-pid`). Nothing was changed. Wait until it has finished, then run this command again."
           }
         },
         {
@@ -2818,12 +2818,12 @@
           "slots": [
             "holder"
           ],
-          "template": "Another cyfr command holds CYFR's lock (`{holder}`). Nothing was changed. Wait until it has finished, then run this command again.",
+          "template": "Another cyfr command is running (`{holder}`). Nothing was changed. Wait until it has finished, then run this command again.",
           "example": {
             "payload": {
               "holder": "x-holder"
             },
-            "sentence": "Another cyfr command holds CYFR's lock (`x-holder`). Nothing was changed. Wait until it has finished, then run this command again."
+            "sentence": "Another cyfr command is running (`x-holder`). Nothing was changed. Wait until it has finished, then run this command again."
           }
         },
         {
@@ -2832,13 +2832,13 @@
             "join_id",
             "until"
           ],
-          "template": "A tailnet join (`{join_id}`) is still waiting for this machine's approval, until `{until}` at the latest. Nothing was changed. Approve the machine with the link that join printed, or wait until then, and run this command again.",
+          "template": "A tailnet join (`{join_id}`) is still waiting for this machine's approval, until `{until}` at the latest. Nothing was changed. Approve the machine with the link that the join printed, or wait until then, and run this command again.",
           "example": {
             "payload": {
               "join_id": "x-join_id",
               "until": "x-until"
             },
-            "sentence": "A tailnet join (`x-join_id`) is still waiting for this machine's approval, until `x-until` at the latest. Nothing was changed. Approve the machine with the link that join printed, or wait until then, and run this command again."
+            "sentence": "A tailnet join (`x-join_id`) is still waiting for this machine's approval, until `x-until` at the latest. Nothing was changed. Approve the machine with the link that the join printed, or wait until then, and run this command again."
           }
         }
       ]
@@ -3142,6 +3142,19 @@
             "payload": {},
             "sentence": "This machine has not joined your tailnet. Nothing was changed. Run `cyfr access browser tailnet` and approve the machine with the link it prints."
           }
+        },
+        {
+          "fixed": {
+            "started": "local"
+          },
+          "slots": [],
+          "template": "This machine has not joined your tailnet, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet` and approve the machine with the link it prints.",
+          "example": {
+            "payload": {
+              "started": "local"
+            },
+            "sentence": "This machine has not joined your tailnet, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet` and approve the machine with the link it prints."
+          }
         }
       ]
     },
@@ -3160,6 +3173,22 @@
               "name": "x-name"
             },
             "sentence": "This machine joined your tailnet as `x-name`, but your tailnet has HTTPS certificates turned off, and CYFR needs them. How CYFR is reached was not changed. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet` again, which uses this machine as it is. If you do not want it in your tailnet, remove `x-name` on the Machines page of the admin console."
+          }
+        },
+        {
+          "fixed": {
+            "started": "local"
+          },
+          "slots": [
+            "name"
+          ],
+          "template": "Your tailnet has HTTPS certificates turned off, so Tailscale does not serve CYFR, which is on it as `{name}`. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`, which serves CYFR there.",
+          "example": {
+            "payload": {
+              "name": "x-name",
+              "started": "local"
+            },
+            "sentence": "Your tailnet has HTTPS certificates turned off, so Tailscale does not serve CYFR, which is on it as `x-name`. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`, which serves CYFR there."
           }
         }
       ]
@@ -3214,13 +3243,13 @@
             "node",
             "env"
           ],
-          "template": "This machine's tailnet identity is `{node}`, but .env says CYFR is `{env}`, so it is not being served on your tailnet: it answers on this machine only, and nothing else was changed. Run `cyfr access browser tailnet`, which offers to move CYFR to https://{node} after you confirm.",
+          "template": "This machine's tailnet identity is `{node}`, but .env says CYFR is `{env}`, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet`, which offers to move CYFR to https://{node} after you confirm.",
           "example": {
             "payload": {
               "env": "x-env",
               "node": "x-node"
             },
-            "sentence": "This machine's tailnet identity is `x-node`, but .env says CYFR is `x-env`, so it is not being served on your tailnet: it answers on this machine only, and nothing else was changed. Run `cyfr access browser tailnet`, which offers to move CYFR to https://x-node after you confirm."
+            "sentence": "This machine's tailnet identity is `x-node`, but .env says CYFR is `x-env`, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet`, which offers to move CYFR to https://x-node after you confirm."
           }
         }
       ]
@@ -3234,12 +3263,12 @@
           "slots": [
             "value"
           ],
-          "template": "Tailscale reported a machine identity CYFR cannot store (`{value}`). How CYFR is reached was not changed. Report this with your Tailscale version.",
+          "template": "Tailscale gave a machine identity that CYFR cannot use (`{value}`). How CYFR is reached was not changed. Report this with your Tailscale version.",
           "example": {
             "payload": {
               "value": "x-value"
             },
-            "sentence": "Tailscale reported a machine identity CYFR cannot store (`x-value`). How CYFR is reached was not changed. Report this with your Tailscale version."
+            "sentence": "Tailscale gave a machine identity that CYFR cannot use (`x-value`). How CYFR is reached was not changed. Report this with your Tailscale version."
           }
         }
       ]
@@ -3281,10 +3310,10 @@
         {
           "fixed": {},
           "slots": [],
-          "template": "Tailscale did not accept the auth key this machine's join was given: it may be wrong, already used or expired. How CYFR is reached was not changed. Check the key, then run `cyfr access browser tailnet` again.",
+          "template": "Tailscale did not accept the auth key: it may be wrong, already used or expired. How CYFR is reached was not changed. Check the key, then run `cyfr access browser tailnet` again.",
           "example": {
             "payload": {},
-            "sentence": "Tailscale did not accept the auth key this machine's join was given: it may be wrong, already used or expired. How CYFR is reached was not changed. Check the key, then run `cyfr access browser tailnet` again."
+            "sentence": "Tailscale did not accept the auth key: it may be wrong, already used or expired. How CYFR is reached was not changed. Check the key, then run `cyfr access browser tailnet` again."
           }
         }
       ]
@@ -3296,10 +3325,10 @@
         {
           "fixed": {},
           "slots": [],
-          "template": "The join ended before this machine was approved on your tailnet; no auth key was given, so only its approval link could have joined it. How CYFR is reached was not changed. Run `cyfr access browser tailnet` again and approve the machine with the link it prints.",
+          "template": "The join ended before this machine was approved on your tailnet. How CYFR is reached was not changed. Run `cyfr access browser tailnet` again and approve the machine with the link it prints.",
           "example": {
             "payload": {},
-            "sentence": "The join ended before this machine was approved on your tailnet; no auth key was given, so only its approval link could have joined it. How CYFR is reached was not changed. Run `cyfr access browser tailnet` again and approve the machine with the link it prints."
+            "sentence": "The join ended before this machine was approved on your tailnet. How CYFR is reached was not changed. Run `cyfr access browser tailnet` again and approve the machine with the link it prints."
           }
         }
       ]
@@ -3349,14 +3378,14 @@
             "old",
             "reason"
           ],
-          "template": "CYFR could not start as {new} ({reason}). What it started was stopped and checked stopped, and CYFR was put back: it is reached as before, {old}, and running. Fix what the reason names, then run the command again.",
+          "template": "CYFR could not start as {new} ({reason}). It was put back as it was: it runs and is reached as before, {old}. Fix the reason, then run the command again.",
           "example": {
             "payload": {
               "new": "x-new",
               "old": "x-old",
               "reason": "x-reason"
             },
-            "sentence": "CYFR could not start as x-new (x-reason). What it started was stopped and checked stopped, and CYFR was put back: it is reached as before, x-old, and running. Fix what the reason names, then run the command again."
+            "sentence": "CYFR could not start as x-new (x-reason). It was put back as it was: it runs and is reached as before, x-old. Fix the reason, then run the command again."
           }
         },
         {
@@ -3368,7 +3397,7 @@
             "old",
             "reason"
           ],
-          "template": "CYFR could not start as {new} ({reason}). What it started was stopped and checked stopped, and CYFR was put back as before, {old}, but it answers on this machine only, because this machine's tailnet identity is not the one .env names. Fix what the reason names, then run the command again; run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name.",
+          "template": "CYFR could not start as {new} ({reason}). It was put back as it was, {old}, but Tailscale does not serve it, because this machine's tailnet identity is not the one .env names. Fix the reason, then run the command again. Also run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name.",
           "example": {
             "payload": {
               "local": "tailnet_node_mismatch",
@@ -3376,7 +3405,7 @@
               "old": "x-old",
               "reason": "x-reason"
             },
-            "sentence": "CYFR could not start as x-new (x-reason). What it started was stopped and checked stopped, and CYFR was put back as before, x-old, but it answers on this machine only, because this machine's tailnet identity is not the one .env names. Fix what the reason names, then run the command again; run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."
+            "sentence": "CYFR could not start as x-new (x-reason). It was put back as it was, x-old, but Tailscale does not serve it, because this machine's tailnet identity is not the one .env names. Fix the reason, then run the command again. Also run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."
           }
         },
         {
@@ -3388,7 +3417,7 @@
             "old",
             "reason"
           ],
-          "template": "CYFR could not start as {new} ({reason}). What it started was stopped and checked stopped, and CYFR was put back as before, {old}, but it answers on this machine only, because this machine has not joined your tailnet. Fix what the reason names, then run the command again; run `cyfr access browser tailnet` and approve the machine with the link it prints.",
+          "template": "CYFR could not start as {new} ({reason}). It was put back as it was, {old}, but Tailscale does not serve it, because this machine has not joined your tailnet. Fix the reason, then run the command again. Also run `cyfr access browser tailnet` and approve the machine with the link it prints.",
           "example": {
             "payload": {
               "local": "tailnet_not_joined",
@@ -3396,7 +3425,7 @@
               "old": "x-old",
               "reason": "x-reason"
             },
-            "sentence": "CYFR could not start as x-new (x-reason). What it started was stopped and checked stopped, and CYFR was put back as before, x-old, but it answers on this machine only, because this machine has not joined your tailnet. Fix what the reason names, then run the command again; run `cyfr access browser tailnet` and approve the machine with the link it prints."
+            "sentence": "CYFR could not start as x-new (x-reason). It was put back as it was, x-old, but Tailscale does not serve it, because this machine has not joined your tailnet. Fix the reason, then run the command again. Also run `cyfr access browser tailnet` and approve the machine with the link it prints."
           }
         },
         {
@@ -3408,7 +3437,7 @@
             "old",
             "reason"
           ],
-          "template": "CYFR could not start as {new} ({reason}). What it started was stopped and checked stopped, and CYFR was put back as before, {old}, but it answers on this machine only, because your tailnet has HTTPS certificates turned off. Fix what the reason names, then run the command again; turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`.",
+          "template": "CYFR could not start as {new} ({reason}). It was put back as it was, {old}, but Tailscale does not serve it, because your tailnet has HTTPS certificates turned off. Fix the reason, then run the command again. Also turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`.",
           "example": {
             "payload": {
               "local": "tailnet_https_off",
@@ -3416,7 +3445,7 @@
               "old": "x-old",
               "reason": "x-reason"
             },
-            "sentence": "CYFR could not start as x-new (x-reason). What it started was stopped and checked stopped, and CYFR was put back as before, x-old, but it answers on this machine only, because your tailnet has HTTPS certificates turned off. Fix what the reason names, then run the command again; turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`."
+            "sentence": "CYFR could not start as x-new (x-reason). It was put back as it was, x-old, but Tailscale does not serve it, because your tailnet has HTTPS certificates turned off. Fix the reason, then run the command again. Also turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`."
           }
         }
       ]
@@ -3431,13 +3460,13 @@
             "new",
             "env"
           ],
-          "template": "CYFR could not start as {new}, nor as before; cyfr and the proxy services a browser address starts were stopped and checked stopped, and the rest of the stack was left as it was. .env says: {env}. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again.",
+          "template": "CYFR could not start as {new}, nor as before. CYFR and its proxy were stopped, and its other containers were left as they were. .env says: {env}. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again.",
           "example": {
             "payload": {
               "env": "x-env",
               "new": "x-new"
             },
-            "sentence": "CYFR could not start as x-new, nor as before; cyfr and the proxy services a browser address starts were stopped and checked stopped, and the rest of the stack was left as it was. .env says: x-env. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."
+            "sentence": "CYFR could not start as x-new, nor as before. CYFR and its proxy were stopped, and its other containers were left as they were. .env says: x-env. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."
           }
         }
       ]
@@ -3453,13 +3482,13 @@
           "slots": [
             "env"
           ],
-          "template": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, left .env as edited, and started CYFR as it says: {env}. If that is not how CYFR should be reached, run `cyfr access browser <kind>`.",
+          "template": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, .env stays as edited, and CYFR was started as it says: {env}. If that is not how CYFR should be reached, run `cyfr access browser <kind>`.",
           "example": {
             "payload": {
               "env": "x-env",
               "then": "started"
             },
-            "sentence": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, left .env as edited, and started CYFR as it says: x-env. If that is not how CYFR should be reached, run `cyfr access browser <kind>`."
+            "sentence": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, .env stays as edited, and CYFR was started as it says: x-env. If that is not how CYFR should be reached, run `cyfr access browser <kind>`."
           }
         },
         {
@@ -3469,13 +3498,13 @@
           "slots": [
             "env"
           ],
-          "template": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, and left .env as edited, which says: {env}. The stack was not running, so nothing was started. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again.",
+          "template": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, and .env stays as edited. It says: {env}. CYFR was not running before, so it was not started. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again.",
           "example": {
             "payload": {
               "env": "x-env",
               "then": "not_running"
             },
-            "sentence": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, and left .env as edited, which says: x-env. The stack was not running, so nothing was started. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."
+            "sentence": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, and .env stays as edited. It says: x-env. CYFR was not running before, so it was not started. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."
           }
         },
         {
@@ -3485,13 +3514,13 @@
           "slots": [
             "env"
           ],
-          "template": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, and left .env as edited, but CYFR did not start as it says ({env}), and everything is stopped. Fix .env, then run `cyfr up`, or run `cyfr access browser <kind>` to choose again.",
+          "template": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, and .env stays as edited, but CYFR did not start as it says ({env}). Everything is stopped. Fix .env, then run `cyfr up`, or run `cyfr access browser <kind>` to choose again.",
           "example": {
             "payload": {
               "env": "x-env",
               "then": "failed"
             },
-            "sentence": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, and left .env as edited, but CYFR did not start as it says (x-env), and everything is stopped. Fix .env, then run `cyfr up`, or run `cyfr access browser <kind>` to choose again."
+            "sentence": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, and .env stays as edited, but CYFR did not start as it says (x-env). Everything is stopped. Fix .env, then run `cyfr up`, or run `cyfr access browser <kind>` to choose again."
           }
         },
         {
@@ -3499,12 +3528,12 @@
             "then": "incoherent"
           },
           "slots": [],
-          "template": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, and left .env as edited; nothing was started, because .env no longer says one coherent way CYFR is reached. Run `cyfr up` to see what is wrong with it, or `cyfr access browser <kind>` to choose again.",
+          "template": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, and .env stays as edited. CYFR was not started, because .env does not say clearly how CYFR is reached. Run `cyfr up` to see what is wrong with it, or `cyfr access browser <kind>` to choose again.",
           "example": {
             "payload": {
               "then": "incoherent"
             },
-            "sentence": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, and left .env as edited; nothing was started, because .env no longer says one coherent way CYFR is reached. Run `cyfr up` to see what is wrong with it, or `cyfr access browser <kind>` to choose again."
+            "sentence": "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, and .env stays as edited. CYFR was not started, because .env does not say clearly how CYFR is reached. Run `cyfr up` to see what is wrong with it, or `cyfr access browser <kind>` to choose again."
           }
         }
       ]
@@ -3518,12 +3547,12 @@
           "slots": [
             "observed"
           ],
-          "template": "CYFR could not be brought to a known state: {observed} were still running after the stop. It may be partly reachable. Nothing more was done. On the machine, run `cyfr access --resume`, which stops what is running, checks, and starts CYFR as .env says; if it reports the same, run `cyfr down`, check `docker ps`, then `cyfr up`.",
+          "template": "CYFR could not be stopped completely: {observed} were still running. It may be partly reachable. Nothing more was done. Run `cyfr access --resume` on the machine, which stops CYFR and starts it as .env says. If it says the same again, run `cyfr down`, check `docker ps`, then run `cyfr up`.",
           "example": {
             "payload": {
               "observed": "x-observed"
             },
-            "sentence": "CYFR could not be brought to a known state: x-observed were still running after the stop. It may be partly reachable. Nothing more was done. On the machine, run `cyfr access --resume`, which stops what is running, checks, and starts CYFR as .env says; if it reports the same, run `cyfr down`, check `docker ps`, then `cyfr up`."
+            "sentence": "CYFR could not be stopped completely: x-observed were still running. It may be partly reachable. Nothing more was done. Run `cyfr access --resume` on the machine, which stops CYFR and starts it as .env says. If it says the same again, run `cyfr down`, check `docker ps`, then run `cyfr up`."
           }
         }
       ]
@@ -3537,12 +3566,12 @@
           "slots": [
             "reason"
           ],
-          "template": "This command lost track of the change before it finished ({reason}), so it may have been applied. Do not ask for it again: run `cyfr access --resume`, which finishes it under the lock and reports what happened.",
+          "template": "This command lost track of the change before it finished ({reason}), so it may have been made. Do not run it again. Run `cyfr access --resume`, which finishes the change and says what happened.",
           "example": {
             "payload": {
               "reason": "x-reason"
             },
-            "sentence": "This command lost track of the change before it finished (x-reason), so it may have been applied. Do not ask for it again: run `cyfr access --resume`, which finishes it under the lock and reports what happened."
+            "sentence": "This command lost track of the change before it finished (x-reason), so it may have been made. Do not run it again. Run `cyfr access --resume`, which finishes the change and says what happened."
           }
         }
       ]
@@ -3556,12 +3585,12 @@
           "slots": [
             "key"
           ],
-          "template": "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER.",
+          "template": "`.env` sets `{key}`, with which Docker Compose would choose other files or services than cyfr does. Nothing was started. Remove it: cyfr chooses them by CYFR_BROWSER.",
           "example": {
             "payload": {
               "key": "COMPOSE_PROFILES"
             },
-            "sentence": "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."
+            "sentence": "`.env` sets `COMPOSE_PROFILES`, with which Docker Compose would choose other files or services than cyfr does. Nothing was started. Remove it: cyfr chooses them by CYFR_BROWSER."
           }
         },
         {
@@ -3570,13 +3599,13 @@
             "why": "invalid"
           },
           "slots": [],
-          "template": "`COMPOSE_PROJECT_NAME` in `.env` is no name Docker Compose takes: it has lowercase letters, digits, `-` and `_`, begins with a letter or a digit, and is written as it is, without `$`. It says which stack in Docker is this folder's, so nothing was started or changed. Put the stack's own name back, which `docker volume ls` shows before `_cyfr-folder`, or take the line out of a folder that has no stack yet.",
+          "template": "`COMPOSE_PROJECT_NAME` in `.env` is not a name that Docker Compose accepts: it may have lowercase letters, digits, `-` and `_`, begins with a letter or a digit, and has no `$`. It says which containers in Docker are this folder's, so nothing was started or changed. Put the right name back, which `docker volume ls` shows before `_cyfr-folder`, or remove the line if CYFR never ran from this folder.",
           "example": {
             "payload": {
               "key": "COMPOSE_PROJECT_NAME",
               "why": "invalid"
             },
-            "sentence": "`COMPOSE_PROJECT_NAME` in `.env` is no name Docker Compose takes: it has lowercase letters, digits, `-` and `_`, begins with a letter or a digit, and is written as it is, without `$`. It says which stack in Docker is this folder's, so nothing was started or changed. Put the stack's own name back, which `docker volume ls` shows before `_cyfr-folder`, or take the line out of a folder that has no stack yet."
+            "sentence": "`COMPOSE_PROJECT_NAME` in `.env` is not a name that Docker Compose accepts: it may have lowercase letters, digits, `-` and `_`, begins with a letter or a digit, and has no `$`. It says which containers in Docker are this folder's, so nothing was started or changed. Put the right name back, which `docker volume ls` shows before `_cyfr-folder`, or remove the line if CYFR never ran from this folder."
           }
         },
         {
@@ -3584,12 +3613,12 @@
           "slots": [
             "line"
           ],
-          "template": "Line {line} of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Nothing was changed. Correct that line, then run the command again.",
+          "template": "Line {line} of `.env` is not written as Docker Compose needs it, so cyfr cannot read or change .env. Nothing was changed. Correct that line, then run the command again.",
           "example": {
             "payload": {
               "line": "7"
             },
-            "sentence": "Line 7 of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Nothing was changed. Correct that line, then run the command again."
+            "sentence": "Line 7 of `.env` is not written as Docker Compose needs it, so cyfr cannot read or change .env. Nothing was changed. Correct that line, then run the command again."
           }
         }
       ]
@@ -3603,12 +3632,12 @@
             "key": "CYFR_TRUSTED_PROXY_CIDRS"
           },
           "slots": [],
-          "template": "`CYFR_TRUSTED_PROXY_CIDRS` in .env takes its value from another variable, and the proxy listener trusts only what .env itself says. Nothing was started or changed. Write the value itself in .env, with no `$` and not as a bare name.",
+          "template": "`CYFR_TRUSTED_PROXY_CIDRS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`.",
           "example": {
             "payload": {
               "key": "CYFR_TRUSTED_PROXY_CIDRS"
             },
-            "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` in .env takes its value from another variable, and the proxy listener trusts only what .env itself says. Nothing was started or changed. Write the value itself in .env, with no `$` and not as a bare name."
+            "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`."
           }
         },
         {
@@ -3616,12 +3645,12 @@
             "key": "CYFR_TRUSTED_PROXY_HOPS"
           },
           "slots": [],
-          "template": "`CYFR_TRUSTED_PROXY_HOPS` in .env takes its value from another variable, and the proxy listener trusts only what .env itself says. Nothing was started or changed. Write the value itself in .env, with no `$` and not as a bare name.",
+          "template": "`CYFR_TRUSTED_PROXY_HOPS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`.",
           "example": {
             "payload": {
               "key": "CYFR_TRUSTED_PROXY_HOPS"
             },
-            "sentence": "`CYFR_TRUSTED_PROXY_HOPS` in .env takes its value from another variable, and the proxy listener trusts only what .env itself says. Nothing was started or changed. Write the value itself in .env, with no `$` and not as a bare name."
+            "sentence": "`CYFR_TRUSTED_PROXY_HOPS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`."
           }
         }
       ]
@@ -3637,14 +3666,14 @@
             "service",
             "key"
           ],
-          "template": "`{file}` sets `{key}` in the `{service}` service's environment, where it would override how .env says CYFR is reached. Nothing started. Remove `{key}` from `{file}`; .env alone holds it, and `cyfr access` writes it.",
+          "template": "`{file}` sets `{key}` in the `{service}` service's environment, where it would override how .env says CYFR is reached. Nothing was started. Remove `{key}` from `{file}`. It belongs only in .env, where `cyfr access` writes it.",
           "example": {
             "payload": {
               "file": "x-file",
               "key": "COMPOSE_PROFILES",
               "service": "x-service"
             },
-            "sentence": "`x-file` sets `COMPOSE_PROFILES` in the `x-service` service's environment, where it would override how .env says CYFR is reached. Nothing started. Remove `COMPOSE_PROFILES` from `x-file`; .env alone holds it, and `cyfr access` writes it."
+            "sentence": "`x-file` sets `COMPOSE_PROFILES` in the `x-service` service's environment, where it would override how .env says CYFR is reached. Nothing was started. Remove `COMPOSE_PROFILES` from `x-file`. It belongs only in .env, where `cyfr access` writes it."
           }
         },
         {
@@ -3656,7 +3685,7 @@
             "service",
             "key"
           ],
-          "template": "`{file}` names `{key}` in the `{service}` service's environment, a name with `$` in it, which cyfr cannot check before Docker Compose reads it. Nothing started. Write the name in `{file}` without `$`.",
+          "template": "`{file}` names `{key}` in the `{service}` service's environment, a name with `$` in it, which cyfr cannot check. Nothing was started. Write the name in `{file}` without `$`.",
           "example": {
             "payload": {
               "file": "x-file",
@@ -3664,7 +3693,7 @@
               "service": "x-service",
               "why": "interpolated"
             },
-            "sentence": "`x-file` names `COMPOSE_PROFILES` in the `x-service` service's environment, a name with `$` in it, which cyfr cannot check before Docker Compose reads it. Nothing started. Write the name in `x-file` without `$`."
+            "sentence": "`x-file` names `COMPOSE_PROFILES` in the `x-service` service's environment, a name with `$` in it, which cyfr cannot check. Nothing was started. Write the name in `x-file` without `$`."
           }
         }
       ]

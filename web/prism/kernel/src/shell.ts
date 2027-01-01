@@ -10,7 +10,7 @@ import { Asking } from "./asking.ts";
 import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { LONGEST, howEnded, lasts } from "./card.ts";
+import { LONGEST, lasts } from "./card.ts";
 import { SystemLayer } from "./cards.ts";
 import type { Guard } from "./guard.ts";
 import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
@@ -22,6 +22,7 @@ import { AT_WORK, type Outcome, copied } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { account } from "../../shared/src/names.ts";
+import { RUNS } from "../../shared/src/runs.ts";
 import { type Fault, type FromHost, type Place, type Refused, isObject, isPlace } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
@@ -76,11 +77,11 @@ const isRefused = (outcome: Outcome): boolean =>
 /** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
 const CHECKED = "Whether it is still good is checked once you are signed in.";
 /** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it. */
-const OPENS = {
+const OPENS: Record<keyof typeof DOORS, readonly [title: string, ...says: string[]]> = {
   setup: ["Set up this CYFR", `Whoever signs in with this link becomes an administrator of this CYFR. ${CHECKED}`],
-  invite: ["Join this CYFR", `This link lets one person into this CYFR: whoever signs in with it first. ${CHECKED}`],
+  invite: ["Join this CYFR", `This link lets one person into this CYFR: whoever signs in with it first. ${CHECKED}`, RUNS],
   sign_in: ["Sign in to this CYFR", "Its administrators let people in. If you have no place here, ask one of them to let you in."],
-} as const;
+};
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
 /** How much room a field that has the focus keeps below the kernel's line, for the ring around it. */
@@ -281,11 +282,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
-    answered: ({ card }) => confirmations.answers(card),
-    over(card) {
-      const [title, sentence] = howEnded(card);
-      status.textContent = `${card.title}: ${title}.${sentence && ` ${sentence}`}`;
-    },
+    signed: ({ card }) => confirmations.settles(card),
+    over: (line) => void (status.textContent = line),
     shown: () => void (fits(), signedIn.hidden || who()),
     later(count, until) {
       // What was set aside is counted in the bar, with when the first of it runs out, where one does: setting a card aside stops no deadline.
@@ -326,7 +324,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
     const opens = signIn.hidden ? undefined : OPENS[door.kind];
-    outside.replaceChildren(...(opens ? [el("h2", {}, opens[0]), el("p", {}, opens[1]), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []), ...(mends ? [el("a", { href: `${new URL(browser.pages).origin}/account/recover` }, "Use your recovery code")] : []));
+    const [title = "", ...says] = opens ?? [];
+    outside.replaceChildren(...(opens ? [el("h2", {}, title), ...says.map((one) => el("p", {}, one)), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []), ...(mends ? [el("a", { href: `${new URL(browser.pages).origin}/account/recover` }, "Use your recovery code")] : []));
     on.textContent = signIn.textContent;
     return layer;
   }

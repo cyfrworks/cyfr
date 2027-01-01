@@ -76,7 +76,7 @@ func TestRefusedRegionFile(t *testing.T) {
 		if err := os.WriteFile(path, []byte(row.content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, row.name, good, path, "does not hold a region's number")
+		refused(t, row.name, good, path, "is not a region's number")
 		if b, _ := os.ReadFile(path); string(b) != row.content {
 			t.Errorf("%s: the file now holds %q", row.name, b)
 		}
@@ -103,7 +103,7 @@ func refused(t *testing.T, name string, env map[string]string, path, why string)
 		t.Errorf("%s: exit %d, want 2: %s", name, code, stderr.String())
 	}
 	if said := stderr.String(); !strings.Contains(said, path+", where the link keeps its relay region, "+why) ||
-		!strings.Contains(said, "removing it chooses a region anew") {
+		!strings.Contains(said, "If you delete it, a region is chosen again") {
 		t.Errorf("%s: said %q", name, said)
 	}
 }

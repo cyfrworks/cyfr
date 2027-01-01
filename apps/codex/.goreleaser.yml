@@ -47,6 +47,8 @@ checksum:
   # anything is uploaded.
   extra_files:
     - glob: cyfr-scaffold.tar.gz
+    # The installer of this release, for whoever takes it from the release.
+    - glob: ../../scripts/install.sh
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
     # The update proof takes the archive of the release's schema by this line.
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"
@@ -82,17 +84,18 @@ release:
   github:
     owner: cyfrworks
     name: cyfr
-  # GoReleaser starts every release as a draft, which nobody else sees, and
-  # publishes it once each file is up: nothing here says otherwise, so a
-  # release that can be seen has all of its files.
-  #
+  # A draft, which nobody sees who may not write here, and it stays one: its
+  # attestation and its provenance are not among its files yet, and its images
+  # have no name. scripts/release/publish.py shows it, as the last there is, and
+  # has removed what an earlier run left of it before this one.
+  draft: true
   # A tag with a pre-release (0.6.0-alpha.1) publishes a GitHub pre-release,
   # which install.sh's latest and `cyfr update` skip.
   prerelease: auto
   make_latest: false
   extra_files:
     - glob: cyfr-scaffold.tar.gz
-    # Publish the installer as a release asset, pinned to its tag. `cyfr
+    # The installer as it is at this tag. `cyfr
     # update` runs no installer: it verifies the archive itself against the
     # signed checksums.txt (internal/release.FetchBinary).
     - glob: ../../scripts/install.sh

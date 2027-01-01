@@ -112,7 +112,7 @@ func TestTheTellersFilesAreReadAsTheTellerReadsThem(t *testing.T) {
 			t.Errorf("a floor %s is taken", name)
 		}
 	}
-	if err := checkFloor([]byte(scenarioFloor), otherHome); err == nil || !strings.Contains(err.Error(), `is of another CYFR, "scenarioscenario"`) {
+	if err := checkFloor([]byte(scenarioFloor), otherHome); err == nil || !strings.Contains(err.Error(), `belongs to another CYFR, "scenarioscenario"`) {
 		t.Errorf("the floor of another home answers %v", err)
 	}
 }
@@ -120,11 +120,11 @@ func TestTheTellersFilesAreReadAsTheTellerReadsThem(t *testing.T) {
 // spoiledTellers are what may be wrong with a teller's folder, as the files it
 // is given, and what the refusal of each says.
 var spoiledTellers = map[string]struct{ file, content, says string }{
-	"a keyring that is none":      {keyringFile, brokenKeyrings["text"], "its teller/keyring.json is no keyring the teller reads"},
-	"a keyring cut short":         {keyringFile, brokenKeyrings["cut short"], "its teller/keyring.json is no keyring the teller reads"},
-	"a keyring without its key":   {keyringFile, brokenKeyrings["of another primary"], "its teller/keyring.json is no keyring the teller reads"},
-	"a keyring that is not UTF-8": {keyringFile, brokenKeyrings["of a label that is not UTF-8"], "its teller/keyring.json is no keyring the teller reads"},
-	"a floor that is none":        {floorFile, brokenFloors["a number"], "its teller/floor is no floor the teller reads"},
-	"a floor cut short":           {floorFile, brokenFloors["cut short"], "its teller/floor is no floor the teller reads"},
-	"another home's floor":        {floorFile, strings.Replace(scenarioFloor, "scenarioscenario", otherHome, 1), `its teller/floor is of another CYFR, "` + otherHome + `"`},
+	"a keyring that is none":      {keyringFile, brokenKeyrings["text"], "its teller/keyring.json is not valid"},
+	"a keyring cut short":         {keyringFile, brokenKeyrings["cut short"], "its teller/keyring.json is not valid"},
+	"a keyring without its key":   {keyringFile, brokenKeyrings["of another primary"], "its teller/keyring.json is not valid"},
+	"a keyring that is not UTF-8": {keyringFile, brokenKeyrings["of a label that is not UTF-8"], "its teller/keyring.json is not valid"},
+	"a floor that is none":        {floorFile, brokenFloors["a number"], "its teller/floor is not valid"},
+	"a floor cut short":           {floorFile, brokenFloors["cut short"], "its teller/floor is not valid"},
+	"another home's floor":        {floorFile, strings.Replace(scenarioFloor, "scenarioscenario", otherHome, 1), `its teller/floor belongs to another CYFR, "` + otherHome + `"`},
 }

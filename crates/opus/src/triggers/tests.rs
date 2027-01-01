@@ -1062,8 +1062,9 @@ async fn a_single_time_is_not_lost_as_it_is_heard_of_late() {
     assert_eq!(home.next(late).await, None);
 }
 
-/// A single time that passed while its schedule was paused is not fired once
-/// that is given back, whoever gives it back, whether or not it was still due
+/// A single time that passed while its schedule was paused is not fired, whether
+/// its person resumes it, who is told to give it another time first, or its
+/// standing is given back by another way, whether or not it was still due
 /// from before, and however late and between which looks for what is due Opus
 /// hears of each.
 #[tokio::test]
@@ -1089,9 +1090,17 @@ async fn a_single_time_that_passed_in_a_pause_is_never_fired() {
             home.clock.advance_ms(MINUTE);
             turns(Suspended).await;
             home.clock.advance_ms(20 * MINUTE);
-            turns(Reenabled).await;
             let case = (is_resumed, given_back_before);
-            assert!(home.acts(id).await, "{case:?}");
+            if is_resumed {
+                let (_, seen) = home.looks_at(id).await;
+                let args = json!({ "schedule": id, "seen": seen });
+                let call = home.admits::<ScheduleResume>(args).await;
+                let refused = home.opus.schedules().resume(call).await;
+                assert_eq!(refused.unwrap_err().reason.as_str(), "schedule_over");
+            } else {
+                turns(Reenabled).await;
+            }
+            assert_eq!(home.acts(id).await, !is_resumed, "{case:?}");
             assert_eq!(home.hears_as_it_claims().await, [], "{case:?}");
             assert_eq!(home.next(id).await, None, "{case:?}");
         }
