@@ -10,6 +10,7 @@ use std::ffi::c_void;
 unsafe extern "C" {
     safe fn prism_windows_hold(asking: usize);
     safe fn prism_window_stands_alone(asking: usize);
+    safe fn prism_window_shows_over(asking: usize);
 }
 
 /// Has every window of the program's but `asking` take no pointer and no key, or
@@ -22,4 +23,10 @@ pub fn hold(asking: Option<*mut c_void>) {
 /// on the main thread.
 pub fn stands_alone(asking: *mut c_void) {
     prism_window_stands_alone(asking.addr());
+}
+
+/// Shows the window `asking` over the one that it belongs to, and gives it the
+/// keyboard. It is called on the main thread.
+pub fn shows_over(asking: *mut c_void) {
+    prism_window_shows_over(asking.addr());
 }

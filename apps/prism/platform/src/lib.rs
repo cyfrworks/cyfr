@@ -48,7 +48,7 @@ pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
 pub use system::{Still, active_in_vain, drawn, page_ends, shows_put_away, still};
 #[cfg(target_os = "macos")]
-pub use system::{hides, hides_no_more, quits};
+pub use system::{hides, hides_no_more, quits, shows_over};
 #[cfg(any(target_os = "macos", windows))]
 pub use system::{hold, stands_alone};
 

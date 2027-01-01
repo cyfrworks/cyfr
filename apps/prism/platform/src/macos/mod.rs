@@ -33,7 +33,7 @@ mod session;
 mod sight;
 
 pub use clipboard::copy;
-pub use hold::{hold, stands_alone};
+pub use hold::{hold, shows_over, stands_alone};
 pub(crate) use later::calls_back;
 pub use passkey::passkeys;
 pub use presses::presses;

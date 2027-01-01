@@ -428,7 +428,7 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
             let is_given_back = is_from_it && WAS_HANDED_ON.load(Ordering::Acquire);
             if !is_given_back {
                 WAS_HANDED_ON.store(true, Ordering::Release);
-                let _ = asking.set_focus();
+                to_the_front(&asking);
             }
         }
         #[cfg(target_os = "linux")]
@@ -530,8 +530,17 @@ fn shows(app: &AppHandle, asking: &tauri::WebviewWindow) {
         window.set_accept_focus(true);
         window.show_all();
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = asking.show();
+    #[cfg(target_os = "macos")]
+    if let Ok(window) = asking.ns_window() {
+        prism_platform::shows_over(window);
+    }
+    #[cfg(windows)]
+    {
+        let _ = asking.show();
+        if let Some(main) = staying(app) {
+            let _ = main.set_enabled(false);
+        }
+    }
     names(app);
 }
 
@@ -1084,6 +1093,9 @@ pub fn front(app: &AppHandle, press: Option<String>) {
         if is_pressed {
             [&main, &asking].into_iter().flatten().for_each(comes_back);
         }
+        // A Mac takes a while to bring the application back, and gives it the keyboard
+        // once it is there. What waited comes then (`focused`).
+        #[cfg(not(target_os = "macos"))]
         if let Some(asking) = &asking {
             shows(&app, asking);
         }
@@ -1228,8 +1240,10 @@ pub fn arrange(app: &AppHandle) {
         crate::menu::at::goes();
         return;
     };
+    // The taskbar passes over a window that takes nothing, and leaves the keyboard
+    // with no window of CYFR's. One that is put away takes none of anybody's.
     #[cfg(windows)]
-    let _ = main.set_enabled(system.is_none());
+    let _ = main.set_enabled(system.is_none() || waits(app) && is_put_away(&main));
     if is_closed() {
         return;
     }
