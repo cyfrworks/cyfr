@@ -20,9 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use prima::device::Id;
-use prima::identity::Identifier;
 use prima::identity::grammar::Home;
+use prima::identity::{self, Identifier};
 use prima::json::{Value, object};
+use prima::net::is_this_computer;
 use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
 use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
@@ -33,28 +34,30 @@ use self::account::Trial;
 use self::adding::Adding;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
-    Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
+    Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, Payload, Refused, Reply, Saved,
+    Whereabouts,
 };
+use crate::by_link::ByLink;
 use crate::catalog::{Catalog, Operation};
-use crate::channel::Channel;
+use crate::channel::{Channel, device_name};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::kept::Kept;
 use crate::keys::{Attended, CardFace, PresenceError};
-use crate::links::{GrantState, Page as Address, is_this_computer};
+use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
 use crate::refusals::{Fault, refused};
 use crate::saving::Saving;
-use crate::signin::{SignIn, Step, device_name};
+use crate::signin::{SignIn, Step};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
-use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
-use crate::system::menu::Entry;
+use crate::system::form::{self, AUTHORIZE, Came, Done, Form, is_unsaid};
+use crate::system::menu::{Entry, Offer};
 use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
-use crate::system::{self, Asked, Busy, Place, Settle, Surface, Waits};
+use crate::system::{self, Asked, Busy, Next, Place, Settle, Surface, Waits};
 use crate::transport::{Errand, Line, Net, Post};
 use crate::wire::{Raw, Text};
 use update::Newer;
@@ -74,6 +77,12 @@ pub enum Act {
     Net {
         home: Home,
         net: Net,
+    },
+    /// Has `cyfr-dial` say where a link leads. `Homes::led` is told, by this
+    /// number.
+    Lead {
+        number: u64,
+        by: ByLink,
     },
     /// Makes the `main` WebView of this generation, for this home. Where it
     /// cannot be made, `Homes::main_failed` is told.
@@ -105,6 +114,9 @@ pub enum Act {
         instance: u64,
         told: ToSystem,
     },
+    /// Has the menu come up at the name of the home, with these lines. What
+    /// its person chooses, or that it is gone, is `Homes::chose`'s.
+    Menu(Vec<Offer>),
     /// This WebView could not be made or ended by itself, again and again. It
     /// is tried no more before `Homes::wake`, or before its person asks for
     /// something.
@@ -123,6 +135,9 @@ pub enum Act {
     Guide,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
+    /// Sends the entry to the account's directory, whatever that answers, and
+    /// then reads its log. `Homes::account_read` is told what came of that.
+    Append(Identifier, Box<identity::Entry>),
     /// Opens a provider's page, and says so by `Homes::replied`. Its return is
     /// `Homes::returned`'s.
     Provider {
@@ -188,6 +203,21 @@ pub enum Act {
     /// Something is there that the person has not seen, or nothing is: the
     /// window says so in its title, and never what.
     Unread(bool),
+    /// Something came that they are to be told of where they are at another
+    /// program, or what they were told of last is so no more.
+    Calls(Option<Calls>),
+}
+
+/// What a person is called for. It says no more: it is told on a screen that
+/// others may see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Calls {
+    /// A card asks of them.
+    Card,
+    /// A page of the host's own has something to say to them.
+    Word,
+    /// They are signed in no more.
+    SignedOut,
 }
 
 /// Who asked the host for something: a request of one page of one generation's,
@@ -273,6 +303,9 @@ struct Of {
     by: By,
     /// The page that says how it stands, once there was one.
     page: Option<u64>,
+    /// When a page is to say that it is at work, where none says so yet and it
+    /// is not answered by then.
+    works: Option<Steady>,
     /// What the card was called that its person signed for it here.
     title: Option<String>,
     /// What the home said to it last, which was no answer.
@@ -318,6 +351,7 @@ impl From<By> for Of {
         Self {
             by,
             page: None,
+            works: None,
             title: None,
             said: None,
             may_be_done: false,
@@ -346,6 +380,8 @@ enum Turn {
 
 struct Enrolled {
     home: Home,
+    /// By what it is reached, where no address leads to it.
+    by: Option<ByLink>,
     /// As the person named it.
     name: String,
     /// What there is to say of it beside how it is connected.
@@ -361,8 +397,8 @@ struct Enrolled {
     /// Counts the home's sessions here.
     epoch: u64,
     draft: Option<String>,
-    /// The page of the application its person is on, as it last said.
-    page: Option<PageName>,
+    /// Where in the application its person is, as it last said.
+    place: Option<Whereabouts>,
     errands: BTreeMap<u64, (Errands, Call)>,
     owed: Vec<Owed>,
     /// The cards that were over before the call that waits for them was heard
@@ -371,6 +407,9 @@ struct Enrolled {
     /// How long what is owed waits before it is made again, and until when.
     wait: Retry,
     due: Option<Steady>,
+    /// Since when it has not answered and until when nothing is said of that,
+    /// and what is said then.
+    unanswered: Option<(Steady, Note)>,
 }
 
 impl Enrolled {
@@ -472,8 +511,8 @@ enum Main {
 
 /// What a page or a question was opened for.
 enum Opened {
-    /// A page of the host's own, for the application's request or for none.
-    Own(Option<Asker>),
+    /// A page of the host's own.
+    Own,
     Form(Open),
     Question {
         asker: Asker,
@@ -487,10 +526,9 @@ impl Opened {
     /// The request of the application's that it was opened for.
     fn asker(&self) -> Option<Asker> {
         match self {
-            Self::Own(asker) => *asker,
+            Self::Own | Self::Update => None,
             Self::Form(open) => open.asker,
             Self::Question { asker, .. } => Some(*asker),
-            Self::Update => None,
         }
     }
 }
@@ -521,6 +559,15 @@ impl Open {
         }
     }
 
+    /// What whoever opened it is told once its person is done with it.
+    const fn ends(&self) -> FormEnd {
+        if self.changed {
+            FormEnd::Done
+        } else {
+            FormEnd::Closed
+        }
+    }
+
     /// Whether it sends its person to the provider's page of this grant.
     fn is_for(&self, grant: &GrantState) -> bool {
         let state = self.visits.as_ref().and_then(oauth::state_of);
@@ -537,8 +584,8 @@ pub struct Homes {
     homes: Vec<Enrolled>,
     surface: Surface,
     keys: Keys,
-    /// Whether the device was unlocked when that was last acted on.
-    unlocked: bool,
+    /// How the device stood when that was last acted on.
+    stands: DeviceState,
     sign_in: SignIn,
     /// What the next start finds.
     kept: Kept,
@@ -546,6 +593,10 @@ pub struct Homes {
     unkept: Option<Steady>,
     /// The home that is gone to for the page that asks to add one.
     adding: Option<Adding>,
+    /// Whether its person asked for the page that adds one, and not the list.
+    adds: bool,
+    /// Whoever asked for the menu at the name of the home, while that is open.
+    offering: Option<Asker>,
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
     step: Step,
@@ -553,7 +604,14 @@ pub struct Homes {
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
     dismissed: bool,
-    /// What this device calls itself, to the account pages and to its homes.
+    /// Whether the homes that were kept wait for their person to open one.
+    unopened: bool,
+    /// How many cards asked of the person, and how many pages, when that was
+    /// last looked at.
+    waited: (usize, usize),
+    /// What they were called for last, while that is so.
+    called: Option<Calls>,
+    /// What this device calls itself, to its homes.
     device: String,
     grants: Grants,
     main: Main,
@@ -563,6 +621,8 @@ pub struct Homes {
     /// assets.
     pieces: u64,
     opened: BTreeMap<u64, Opened>,
+    /// That its person leaves, which was held back.
+    leaving: Option<leaving::Held>,
     /// The newer release there is, and how far its person and the app are
     /// with it.
     newer: Option<Newer>,
@@ -599,12 +659,6 @@ fn is_said_once(operation: &Operation) -> bool {
     !operation.signed && operation.replay == Replay::Never
 }
 
-/// Whether there is nothing to say of it once it is done but how all stands
-/// now, which its form says. No form is opened for that.
-fn is_unsaid(operation: &Operation) -> bool {
-    !operation.signed && operation.replay != Replay::Never
-}
-
 const fn busy(busy: Busy) -> Fault {
     match busy {
         Busy::Card => Fault::CardOpen,
@@ -631,16 +685,22 @@ impl Homes {
             draw,
             room,
             homes: Vec::new(),
-            unlocked: keys.is_unlocked(),
+            stands: keys.state(),
             keys,
             sign_in,
             sign_in_page: None,
             kept: Kept::default(),
             unkept: None,
             adding: None,
+            adds: false,
+            offering: None,
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
+            unopened: false,
+            leaving: None,
+            waited: (0, 0),
+            called: None,
             device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
@@ -728,13 +788,21 @@ impl Homes {
 
     // ----- The homes.
 
-    /// Adds a home, which calls this device `client` where it let it in
-    /// before. Nothing is dialed before `connect`.
-    pub fn enroll(&mut self, home: Home, name: &str, client: Option<Id>) -> Result<(), Unenrolled> {
+    /// Adds a home, which is reached `by` its link where no address leads to
+    /// it, and calls this device `client` where it let it in before. Nothing is
+    /// dialed before `connect`.
+    pub fn enroll(
+        &mut self,
+        home: Home,
+        by: Option<ByLink>,
+        name: &str,
+        client: Option<Id>,
+    ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
-        if !home.as_str().starts_with("https://") && !is_this_computer(home.host()) {
+        let is_sealed = home.as_str().starts_with("https://") || by.is_some();
+        if !is_sealed && !is_this_computer(home.host()) {
             return Err(Unenrolled::InTheClear);
         }
         if self.homes.len() >= MAX_LISTED {
@@ -747,6 +815,7 @@ impl Homes {
         sync.sub(CARDS_OWNER, Lane::System, cards());
         self.homes.push(Enrolled {
             home,
+            by,
             name: name.to_owned(),
             note: None,
             channel: Channel::new(client, self.draw.clone()),
@@ -757,12 +826,13 @@ impl Homes {
             session: None,
             epoch: 0,
             draft: None,
-            page: None,
+            place: None,
             errands: BTreeMap::new(),
             owed: Vec::new(),
             over: BTreeMap::new(),
             wait: Retry::default(),
             due: None,
+            unanswered: None,
         });
         Ok(())
     }
@@ -961,8 +1031,14 @@ impl Homes {
             self.homes[at].session_over();
         }
         self.grants.over(home);
+        let is_unfinished = again && self.forms_of(home).any(|open| open.visits.is_some());
         let closed = self.surface.over(home, again, now.steady);
         self.surfaced(closed, now, acts);
+        self.asked_no_more(home, acts);
+        // The provider's page that one led to comes back to no grant.
+        if is_unfinished {
+            self.notes(home, Notice::NotFinished, now, acts);
+        }
         if let Some(realm) = self.realm_of(home) {
             realm.bridge.shut(Fault::EpochOver);
             realm.calls.clear();
@@ -970,6 +1046,29 @@ impl Homes {
             realm.saving = None;
             // Its application says so again in the next session.
             realm.marks(false, acts);
+        }
+    }
+
+    fn forms_of(&mut self, home: &Home) -> impl Iterator<Item = &mut Open> {
+        self.opened
+            .values_mut()
+            .filter_map(move |opened| match opened {
+                Opened::Form(open) if open.home == *home => Some(open),
+                Opened::Form(_) | Opened::Own | Opened::Question { .. } | Opened::Update => None,
+            })
+    }
+
+    /// The forms of `home` that stand yet, with its session over, say how
+    /// something ended. Whoever had asked for one hears that it is over, and none
+    /// follows anything.
+    fn asked_no_more(&mut self, home: &Home, acts: &mut Vec<Act>) {
+        let mut asked = Vec::new();
+        for open in self.forms_of(home) {
+            open.follows = None;
+            asked.extend(open.asker.take().map(|asker| (asker, open.ends())));
+        }
+        for (asker, end) in asked {
+            self.reply(asker, &Reply::Form(end), acts);
         }
     }
 
@@ -1034,7 +1133,7 @@ impl Homes {
                 let anew = matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED);
                 let followed = match self.opened.get(&page) {
                     Some(Opened::Form(open)) => open.follows,
-                    Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => None,
+                    Some(Opened::Own | Opened::Question { .. } | Opened::Update) | None => None,
                 };
                 if let Some(stream) = followed.filter(|_| anew) {
                     self.follow(home, page, stream, now, acts);
@@ -1173,7 +1272,9 @@ impl Homes {
     /// the one whose page this is from now on. Answers whether there is one.
     /// What only reads is nobody's.
     fn outlasts_page(&mut self, page: u64) -> bool {
-        let mut its = Some(page);
+        // One that says how something ended stands as it is.
+        let is_free = !self.surface.says_an_end(page);
+        let mut its = is_free.then_some(page);
         let errands = self.homes.iter_mut().flat_map(|it| it.errands.values_mut());
         for (errand, call) in errands {
             if let Errands::Form { asked, form } = *errand
@@ -1186,7 +1287,7 @@ impl Homes {
                 });
             }
         }
-        its.is_none()
+        is_free && its.is_none()
     }
 
     /// Makes again what is owed at `home` and waits for no card, as a session
@@ -1209,26 +1310,62 @@ impl Homes {
     }
 
     /// Has something said that is over at `home`, under its line.
-    fn notes(&mut self, home: &Home, notice: Notice, now: Now, acts: &mut Vec<Act>) {
+    fn notes(&mut self, home: &Home, notice: Notice, now: Now, acts: &mut Vec<Act>) -> u64 {
         let place = self.at(home).and_then(|at| self.place(at));
         let page = Page::Notice(notice);
-        let (_, shown) = self.surface.queue_page(place, page, now.steady);
+        let (number, shown) = self.surface.queue_page(place, page, now.steady);
         self.surfaced(shown, now, acts);
+        number
+    }
+
+    /// What the card `card` of `home` is for came to `next`, which waits to be
+    /// shown: it takes the place of what stands for it, where something does.
+    fn comes_of(
+        &mut self,
+        home: &Home,
+        card: Option<CardId>,
+        next: Next,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        if let Some(card) = card {
+            let shown = self.surface.comes_of(home, card, next, now.steady);
+            self.surfaced(shown, now, acts);
+        }
     }
 
     /// Makes a call again as it was. That it is at work is said where its
-    /// person signed for it and nobody else is there to say so.
+    /// person signed for it and nobody else is there to say so, once it has
+    /// been at it for a moment: most are answered before.
     fn make_again(&mut self, home: &Home, mut of: Of, call: Call, now: Now, acts: &mut Vec<Act>) {
         let state = self.at(home).map(|at| self.homes[at].sync.state());
-        if let By::Form(form) = of.by
-            && of.page.is_none()
-            && of.title.is_some()
-            && state == Some(State::Live)
-        {
-            let works = Page::Works { later: false };
-            of.page = Some(self.follow_up(home, form, works, now, acts));
-        }
+        let is_signed = matches!(of.by, By::Form(_)) && of.title.is_some();
+        let says = is_signed && of.page.is_none() && state == Some(State::Live);
+        of.works = says.then_some(now.steady + system::CARRIED_MS);
         self.run(home, Errands::Again(of), call, now, acts);
+    }
+
+    /// Says of each call that has been at work for its moment that it is.
+    fn says_at_work(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let mut due = Vec::new();
+        for enrolled in &mut self.homes {
+            for (number, (errand, call)) in &mut enrolled.errands {
+                if let Errands::Again(of) = errand
+                    && let By::Form(form) = of.by
+                    && of.works.take_if(|at| now.steady >= *at).is_some()
+                {
+                    due.push((enrolled.home.clone(), *number, form, call.confirmation));
+                }
+            }
+        }
+        for (home, number, form, card) in due {
+            let works = Page::Works { later: false };
+            let page = self.follow_up(&home, form, works, card, now, acts);
+            let errands = self.at(&home).map(|at| &mut self.homes[at].errands);
+            if let Some((Errands::Again(of), _)) = errands.and_then(|it| it.get_mut(&number)) {
+                of.page = Some(page);
+            }
+        }
     }
 
     /// What a call that was made again came to.
@@ -1249,10 +1386,15 @@ impl Homes {
                 return self.asks_later(home, of, call, refusal, now, acts);
             }
             Err(refusal) if refusal.card().is_some() => {
-                let page = of.page;
+                let (page, was, card) = (of.page, call.confirmation, refusal.card());
                 self.hold(home, of, call, refusal, now, acts);
-                if let Some(page) = page {
-                    self.close_page(page, FormEnd::Signing, now, acts);
+                // It takes the place of the card that was signed for the
+                // same, and of the page that said how that stood.
+                if let Some(card) = card {
+                    self.comes_of(home, was, Next::Card(card), now, acts);
+                    if let Some(page) = page {
+                        self.gives_place(home, card, page, now, acts);
+                    }
                 }
                 return;
             }
@@ -1284,7 +1426,8 @@ impl Homes {
             (By::App(id), answer, _) => self.told_app(home, id, &call, &answer, acts),
             // Nobody signed for one that has no title.
             (_, Err(refusal), Some(title)) => {
-                self.notes(home, Notice::Undone { title, refusal }, now, acts);
+                let page = self.notes(home, Notice::Undone { title, refusal }, now, acts);
+                self.comes_of(home, call.confirmation, Next::Page(page), now, acts);
             }
             (_, Ok(_) | Err(_), _) => {}
         }
@@ -1326,12 +1469,15 @@ impl Homes {
                 Some(page)
             }
             (None, _) if of.title.is_none() => None,
-            (None, By::Form(form)) => Some(self.follow_up(home, form, works, now, acts)),
+            (None, By::Form(form)) => {
+                Some(self.follow_up(home, form, works, call.confirmation, now, acts))
+            }
             // The application's own page says that it is at work.
             (None, By::App(_)) if !later => None,
             (None, By::App(_) | By::Past) => {
                 let (page, shown) = self.surface.queue_page(self.place(at), works, now.steady);
                 self.surfaced(shown, now, acts);
+                self.comes_of(home, call.confirmation, Next::Page(page), now, acts);
                 Some(page)
             }
         };
@@ -1556,8 +1702,12 @@ impl Homes {
                 let answer = match answer {
                     // The form has ended: its card is asked next.
                     Err(refusal) if refusal.card().is_some() => {
+                        let card = refusal.card();
                         self.hold(home, By::Form(form).into(), call, refusal, now, acts);
-                        return self.close_page(asked.page, FormEnd::Signing, now, acts);
+                        return match card {
+                            Some(card) => self.gives_place(home, card, asked.page, now, acts),
+                            None => self.close_page(asked.page, FormEnd::Signing, now, acts),
+                        };
                     }
                     answer => answer,
                 };
@@ -1582,7 +1732,17 @@ impl Homes {
             }
             Errands::Piece(asker) => self.took_piece(home, asker, answer, now, acts),
             Errands::Again(of) => {
+                // One that asks for another card has that take the place of
+                // the one that stands for it.
+                let asks = matches!(&answer, Err(refusal) if refusal.card().is_some());
+                let card = call.confirmation.filter(|_| !asks);
                 self.came_to(home, of, call, answer, now, acts);
+                // Whatever says what it came to waits to be shown by now, and
+                // takes the place of the card that stood for it.
+                if let Some(card) = card {
+                    let shown = self.surface.stands_no_more(home, card, now.steady);
+                    self.surfaced(shown, now, acts);
+                }
             }
         }
     }
@@ -1599,12 +1759,14 @@ impl Homes {
     }
 
     /// Has a page presented that says how a form's call stands which was
-    /// signed for, and answers its number.
+    /// signed for by the card `card`, and answers its number. It takes the
+    /// place of that card where it stands for this.
     fn follow_up(
         &mut self,
         home: &Home,
         form: Form,
         page: Page,
+        card: Option<CardId>,
         now: Now,
         acts: &mut Vec<Act>,
     ) -> u64 {
@@ -1613,6 +1775,7 @@ impl Homes {
         let open = Opened::Form(Open::of(home, None, form));
         self.opened.insert(number, open);
         self.surfaced(shown, now, acts);
+        self.comes_of(home, card, Next::Page(number), now, acts);
         number
     }
 
@@ -1635,11 +1798,13 @@ impl Homes {
             other => (None, other),
         };
         let changed = answer.is_ok();
+        // No form is opened for what has no words.
         let stands = page.filter(|page| self.opened.contains_key(page));
         let operation = self.catalog.operation(&call.op);
         if stands.is_none() && changed && operation.is_some_and(is_unsaid) {
             return;
         }
+        let card = call.confirmation;
         let done = Done {
             op: call.op,
             args: call.args,
@@ -1653,7 +1818,7 @@ impl Homes {
                 self.surfaced(shown, now, acts);
                 page
             }
-            None => self.follow_up(home, form, came, now, acts),
+            None => self.follow_up(home, form, came, card, now, acts),
         };
         if let Some(Opened::Form(open)) = self.opened.get_mut(&number) {
             open.visits = visits;
@@ -1695,7 +1860,10 @@ impl Homes {
             return;
         };
         let at_work = |(errand, _): &mut (Errands, Call)| match errand {
-            Errands::Again(of) => of.page.take(),
+            Errands::Again(of) => {
+                of.works = None;
+                of.page.take()
+            }
             Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
         };
         let errands = self.homes[at].errands.values_mut();
@@ -1728,6 +1896,7 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
+        self.stays_by(number);
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
@@ -1741,12 +1910,27 @@ impl Homes {
 
     /// The page closes, and whoever asked for it is told how it ended.
     fn close_page(&mut self, page: u64, end: FormEnd, now: Now, acts: &mut Vec<Act>) {
+        self.ends_page(page, end, now, acts);
+        let closed = self.surface.close(page, now.steady);
+        self.surfaced(closed, now, acts);
+    }
+
+    /// The page has ended for the card `card` of `home`, which is asked in
+    /// its place: whoever asked for the page is told so, and it stands until
+    /// that card is here.
+    fn gives_place(&mut self, home: &Home, card: CardId, page: u64, now: Now, acts: &mut Vec<Act>) {
+        self.ends_page(page, FormEnd::Signing, now, acts);
+        let closed = self.surface.yields(page, home, card, now.steady);
+        self.surfaced(closed, now, acts);
+    }
+
+    /// The page is open no more, and whoever asked for it is told how it
+    /// ended.
+    fn ends_page(&mut self, page: u64, end: FormEnd, now: Now, acts: &mut Vec<Act>) {
         let opened = self.unopen(page, now, acts);
         if let Some(asker) = opened.and_then(|it| it.asker()) {
             self.reply(asker, &Reply::Form(end), acts);
         }
-        let closed = self.surface.close(page, now.steady);
-        self.surfaced(closed, now, acts);
     }
 
     // ----- The system surface.
@@ -1761,7 +1945,31 @@ impl Homes {
         );
     }
 
+    /// Each card that comes to ask calls its person once, also behind another,
+    /// and so does a page while no card asks. Before the window it is shown in
+    /// is made: where that waits for them, it is by this that they hear of it.
+    fn calls(&mut self, acts: &mut Vec<Act>) {
+        let (cards, pages) = (self.surface.cards(), self.surface.pages());
+        let (had_cards, had_pages) = std::mem::replace(&mut self.waited, (cards, pages));
+        let was = self.called;
+        self.called = match was {
+            _ if cards > 0 => Some(Calls::Card),
+            _ if pages == 0 => None,
+            Some(Calls::SignedOut) => was,
+            Some(Calls::Card | Calls::Word) | None => Some(Calls::Word),
+        };
+        let is_another = match self.called {
+            Some(Calls::Card) => cards > had_cards,
+            Some(Calls::Word) => pages > had_pages,
+            Some(Calls::SignedOut) | None => false,
+        };
+        if is_another || self.called != was {
+            acts.push(Act::Calls(self.called));
+        }
+    }
+
     fn surfaced(&mut self, done: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
+        self.calls(acts);
         for act in done {
             match act {
                 system::Act::Create(instance) => acts.push(Act::CreateSystem { instance }),
@@ -1786,9 +1994,7 @@ impl Homes {
                 system::Act::Visit { asked } => {
                     let page = match self.opened.get(&asked.page) {
                         Some(Opened::Form(open)) => open.visits.clone(),
-                        Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => {
-                            None
-                        }
+                        Some(Opened::Own | Opened::Question { .. } | Opened::Update) | None => None,
                     };
                     let asker = Asker::Form(asked);
                     match page {
@@ -1826,7 +2032,7 @@ impl Homes {
                         continue;
                     };
                     let reply = match &opened {
-                        Opened::Own(None) => {
+                        Opened::Own => {
                             self.dismissed = true;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
                             continue;
@@ -1835,8 +2041,7 @@ impl Homes {
                             self.update_closed(acts);
                             continue;
                         }
-                        Opened::Form(open) if open.changed => Reply::Form(FormEnd::Done),
-                        Opened::Own(Some(_)) | Opened::Form(_) => Reply::Form(FormEnd::Closed),
+                        Opened::Form(open) => Reply::Form(open.ends()),
                         Opened::Question { .. } => Reply::Cancelled,
                     };
                     if let Some(asker) = opened.asker() {
@@ -1847,13 +2052,16 @@ impl Homes {
         }
     }
 
-    /// A form calls its home, in the session it was opened in.
+    /// A form calls its home, in the session it was opened in. From a page that
+    /// says how something ended it is in the same person's next one there: it
+    /// goes with them (`Surface::left`).
     fn called(&mut self, asked: Asked, (op, args): (&str, Raw), now: Now, acts: &mut Vec<Act>) {
         let Some(Opened::Form(open)) = self.opened.get(&asked.page) else {
             return;
         };
         let (home, form) = (open.home.clone(), open.form);
         if form::is_carried(op, &args.value()) {
+            self.surface.goes_on(asked.page);
             let call = self.fresh(op, args);
             self.run(&home, Errands::Form { asked, form }, call, now, acts);
         } else {
@@ -1883,14 +2091,22 @@ impl Homes {
                 self.keys.asks_to_open();
                 self.show_rows(now, acts);
             }
+            Submit::Homes(HomesAct::Stop) => self.stops_adding(number, now, acts),
             Submit::Homes(HomesAct::Guide) => {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
-            Submit::Homes(HomesAct::SignOut) => acts.extend(self.sign_out(now)),
+            Submit::Homes(HomesAct::SignOut) => {
+                // The list is there again where they stay.
+                if self.is_unsent() {
+                    self.show_rows(now, acts);
+                }
+                acts.extend(self.asks_to_sign_out(now));
+            }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
+            Submit::Leave { leaving } => self.leaves(leaving, now, acts),
         }
     }
 
@@ -1903,7 +2119,7 @@ impl Homes {
     }
 
     fn presented(&mut self, page: u64, shown: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
-        self.opened.insert(page, Opened::Own(None));
+        self.opened.insert(page, Opened::Own);
         self.dismissed = false;
         self.surfaced(shown, now, acts);
     }
@@ -1941,9 +2157,7 @@ impl Homes {
 
     /// The system document of `instance` hands over its channel.
     pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        let mut acts = self.on_surface(now, |surface| surface.listen(instance, now.steady));
-        self.says_of_adding(now, &mut acts);
-        acts
+        self.on_surface(now, |surface| surface.listen(instance, now.steady))
     }
 
     /// A response of that document's, by the command it came by.
@@ -1954,9 +2168,9 @@ impl Homes {
         text: Zeroizing<String>,
         now: Now,
     ) -> Vec<Act> {
-        self.on_surface(now, |surface| {
-            surface.respond(instance, command, text, now.steady)
-        })
+        let done = self.surface.respond(instance, command, text, now.steady);
+        self.goes_on_beside(&done);
+        self.on_surface(now, |_| done)
     }
 
     /// The surface of `instance` could not be made.
@@ -1969,12 +2183,18 @@ impl Homes {
     /// The person closes the window of the surface of `instance` itself.
     /// `system_gone` is told next.
     pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.dismissed(instance, now.steady))
+        let done = self.surface.dismissed(instance, now.steady);
+        self.closes_by_window(&done, now);
+        self.on_surface(now, |_| done)
     }
 
     /// The person is about to close it, and it stays: what they typed in it
-    /// goes with it, which its document says first. None where it goes.
+    /// goes with it, which its document says first, or they press yet what had
+    /// it come. None where it goes.
     pub fn system_leaves(&mut self, instance: u64, now: Now) -> Option<Vec<Act>> {
+        if !self.may_close(now) {
+            return Some(Vec::new());
+        }
         let told = self.surface.leaves(instance, now.steady)?;
         Some(self.on_surface(now, |_| told))
     }
@@ -2035,20 +2255,29 @@ impl Homes {
 
     /// The device was locked, unlocked, suspended or resumed.
     pub fn device(&mut self, state: DeviceState, now: Now) -> Vec<Act> {
-        let mut acts = Vec::new();
-        self.unlocked = state == DeviceState::Unlocked && self.keys.is_unlocked();
-        if self.unlocked {
+        // It is unlocked only where it still says so.
+        self.stands = match state {
+            DeviceState::Unlocked => self.keys.state(),
+            state => state,
+        };
+        let mut acts = self.follow_lock(now);
+        if self.stands == DeviceState::Unlocked {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
         } else {
             // A prompt goes for that, and not for a home that is left for it.
-            // A keyring that is locked leaves the screen as it is.
-            let hides = state != DeviceState::KeyLocked;
-            acts.extend(self.on_surface(now, |surface| surface.locked(hides, now.steady)));
+            acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));
             self.rest(now, &mut acts);
+            self.waits_for_none();
         }
         self.follow_rows(now, &mut acts);
         acts
+    }
+
+    /// Tells the surface whether its person can be before the device.
+    fn follow_lock(&mut self, now: Now) -> Vec<Act> {
+        let is_locked = !self.stands.is_open();
+        self.on_surface(now, |surface| surface.locked(is_locked, now.steady))
     }
 
     // ----- The application.
@@ -2064,6 +2293,11 @@ impl Homes {
     fn switch(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if self.at(home).is_none() || self.shown() == Some(home) {
             return;
+        }
+        if std::mem::take(&mut self.unopened) {
+            for home in self.origins() {
+                acts.extend(self.connect(&home, None, now).unwrap_or_default());
+            }
         }
         if self.kept.shown.as_ref() != Some(home) {
             self.keeps(|kept| kept.shown = Some(home.clone()), acts);
@@ -2138,12 +2372,10 @@ impl Homes {
             .filter(|(_, opened)| is_its(opened))
             .map(|(number, _)| *number)
             .collect();
-        let says_how = |page: &Page| matches!(page, Page::Form(form) if form.done.is_some());
-        let done = self.surface.page(says_how);
         for number in pages {
             // What says how something ended is its person's to close.
-            if let Some(Opened::Form(open)) = self.opened.get_mut(&number)
-                && done == Some(number)
+            if self.surface.says_an_end(number)
+                && let Some(Opened::Form(open)) = self.opened.get_mut(&number)
             {
                 open.asker = None;
                 continue;
@@ -2303,7 +2535,7 @@ impl Homes {
         realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
         let first = Beside {
             draft: enrolled.draft.as_deref(),
-            page: enrolled.page,
+            place: enrolled.place.as_ref(),
             signed: false,
         };
         let first = realm.bridge.home(&says, first);
@@ -2384,8 +2616,8 @@ impl Homes {
                 self.homes[at].draft = Some(draft.0);
                 Vec::new()
             }
-            FromApp::Page(page) => {
-                self.homes[at].page = Some(page);
+            FromApp::Page(place) => {
+                self.homes[at].place = Some(place);
                 Vec::new()
             }
             FromApp::Unread(unread) => {
@@ -2428,14 +2660,7 @@ impl Homes {
             return;
         }
         match act {
-            // The list is the host's own and stands under no home, as from the
-            // app's menu: it opens and stays whatever becomes of a session.
-            HostAct::Homes => {
-                let page = self.switcher();
-                let (number, shown) = self.surface.queue_page(None, page, now.steady);
-                self.opened.insert(number, Opened::Own(Some(asker)));
-                self.surfaced(shown, now, acts);
-            }
+            HostAct::Homes => self.offers(asker, acts),
             // What waits for its person is asked already, or `busy` said so.
             HostAct::Cards => {
                 let shown = self.surface.resume(now.steady);
@@ -2471,18 +2696,14 @@ impl Homes {
         }
     }
 
-    /// How many cards wait that their person set aside, of every home.
-    pub fn aside(&self) -> usize {
-        self.surface.aside()
-    }
-
     /// An entry of the program's menu was pressed. Nothing of it opens over
     /// what is presented, and a page of a home is of the one that is shown.
     pub fn pressed(&mut self, entry: Entry, now: Now) -> Vec<Act> {
         match entry {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
-            Entry::SignOut => self.sign_out(now),
+            Entry::Update => self.asks_update(now),
+            Entry::SignOut => self.asks_to_sign_out(now),
             Entry::Security => {
                 let mut acts = Vec::new();
                 if let Some(home) = self.shown().cloned() {
@@ -2502,9 +2723,15 @@ impl Homes {
 
     /// Opens the switcher from the app's own menu.
     pub fn open_switcher(&mut self, now: Now) -> Vec<Act> {
+        self.opens_homes(false, now)
+    }
+
+    /// Opens the page of the homes: the list, or what `adds` one.
+    fn opens_homes(&mut self, adds: bool, now: Now) -> Vec<Act> {
         if self.surface.busy().is_some() {
             return Vec::new();
         }
+        self.adds = adds;
         let page = self.switcher();
         let mut acts = Vec::new();
         self.present(page, now, &mut acts);
@@ -2522,7 +2749,7 @@ impl Homes {
             Ok((number, shown)) => {
                 let follows = match &opened {
                     Opened::Form(open) => open.follows,
-                    Opened::Own(_) | Opened::Question { .. } | Opened::Update => None,
+                    Opened::Own | Opened::Question { .. } | Opened::Update => None,
                 };
                 self.opened.insert(number, opened);
                 self.surfaced(shown, now, acts);
@@ -2750,15 +2977,24 @@ impl Homes {
         };
         // An attempt ends at a time by the wall.
         let sign_in = self.sign_in.due().map(|at| now.steady_at(at));
+        let errands = self.homes.iter().flat_map(|it| it.errands.values());
+        let works = errands.filter_map(|(errand, _)| match errand {
+            Errands::Again(of) => of.works,
+            Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
+        });
+        let leaves = self.leaves_at().map(|at| now.steady_at(at));
         homes
             .flatten()
+            .chain(works)
             .chain(self.surface.due())
             .chain(broker)
             .chain(main)
             .chain(sign_in)
+            .chain(leaves)
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
+            .chain(self.unanswered_is_due())
             .min()
     }
 
@@ -2767,13 +3003,14 @@ impl Homes {
         // The device came to be locked or unlocked and its platform did not
         // say so, whichever of them it is.
         let state = self.keys.state();
-        if self.unlocked != (state == DeviceState::Unlocked) {
+        if self.stands != state {
             acts.extend(self.device(state, now));
         }
         if self.trial.again.is_some_and(|at| now.steady >= at) {
             self.tries_key(now, &mut acts);
         }
         self.keeps_again(now, &mut acts);
+        self.leaves_unanswered(now, &mut acts);
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
                 channel.tick(device, now.steady)
@@ -2784,6 +3021,9 @@ impl Homes {
                 self.goes_on(&home, now, &mut acts);
             }
         }
+        // It is queued before the card closes that stood for it, so that the
+        // window stays.
+        self.says_at_work(now, &mut acts);
         acts.extend(self.on_surface(now, |surface| surface.tick(now.steady)));
         acts.extend(self.newer_again(now));
         if let Some(realm) = self.realm_mut() {
@@ -2801,6 +3041,7 @@ impl Homes {
         }
         let done = self.sign_in.tick(now.wall);
         self.signed(done, now, &mut acts);
+        self.follow_rows(now, &mut acts);
         acts
     }
 }
@@ -2915,7 +3156,9 @@ impl Realm {
 
 mod account;
 mod adding;
+mod choosing;
 mod door;
+mod leaving;
 #[cfg(test)]
 mod tests;
 mod update;

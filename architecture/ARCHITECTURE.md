@@ -27,7 +27,7 @@ Alongside the Rust control plane (`cyfrd` and `cyfr-teller`), the one client (`P
 
 - **Execution island (`apps/locus/`):** `cyfr-locus` (keeper, build and backend roles, VM manager, brain drivers), `locus-guard` (sole holder of `NET_ADMIN`), and `cyfr-runner` (Wasmtime reagent host with no network access).
 - **Client (`apps/prism/`, `web/prism/`):** Prism is one TypeScript application and canvas renderer (`web/prism/app/`) run by one of two trusted hosts through the `HostBridge` seam: the Tauri 2 native host (`apps/prism/`, a Cargo workspace of its own; mobile targets are *(Not built yet)*), and the thin static browser host a home serves at its own origin (`web/prism/kernel/`). Both hosts run the same application bundle, and one application realm serves one home ([prism.md](modules/prism.md)).
-- **Server-operations CLI and tunnel (`apps/codex/`):** the headless `cyfr` CLI (`up`, `down`, `update`, `backup`, `restore`, `access`, `link`) and the `cyfr-link` tunnel service. It has no window and holds no device key.
+- **Server-operations CLI and tunnel (`apps/codex/`):** the headless `cyfr` CLI (`up`, `down`, `update`, `backup`, `restore`, `access`, `link`), the `cyfr-link` tunnel service, and `cyfr-dial`, the app's end of that tunnel. It has no window and holds no device key.
 - **Shared contracts and assets:** the immutable reagent WIT world (`wit/host.wit`, `cyfr:host@1.0.0`), the language-neutral operation catalog and wire vectors (`contracts/`), the shipped seed entries and what Aqua is told (`seed/`), and the standalone account pages (`web/account/`).
 - **Compact, clear operation surface:** Each crate owns an explicit set of catalog families, kept compact and unambiguous around what users and programs actually do rather than capped by an artificial numeric operation limit ([contracts.md](modules/contracts.md) §4.6).
 
@@ -66,6 +66,7 @@ Each open home runs as an isolated `cyfrd` + `cyfr-teller` pair under dedicated 
 | `cyfr-locus`, `locus-guard` | Go | Contains untrusted code | Kept program folders only; no other user data |
 | `cyfr-runner` | Rust | Untrusted once a guest loads | A single reagent run |
 | `cyfr-link` | Go | Network carrier; off until the operator chooses it, which the first `cyfr up` offers | Tunnel key only |
+| `cyfr-dial` *(in no package of the app: Not built yet)* | Go | Network carrier beside the app, one for each CYFR reached by its link | That link and this installation's tunnel key, in memory |
 | `cyfr` CLI (`apps/codex/`) | Go | Operator's headless tool | Host access |
 | Prism native host (`prism`, `apps/prism/`) *(mobile targets: Not built yet)* | Rust, thin Swift *(Kotlin: Not built yet)* | Trusted client host | `prism-host` implements state machines for each enrolled home's session, `/sync`, `system.cards`, and the system surface; `prism-net` carries their traffic; `prism-platform` brings each desktop's key store, lock watch, and prompt (§9) |
 | Prism browser host (the kernel document, `web/prism/kernel/`) | TypeScript, no runtime dependency | Trusted client host | Its home's session cookie origin, `/sync`, secret sealing, the system surface |
@@ -180,6 +181,7 @@ All inter-module and inter-process communication uses one of these defined chann
 | `cyfrd` ↔ Locus | One TLS 1.3 stream the home dials, pinned to its Locus's key and opened under the home's own credential, which carries both ends' calls; the home listens for nothing from Locus. Builds and program sessions are asked over TLS, each role by a certificate the Locus made for it, each request signed for the home that asks, under a key each role has of that home ([opus.md](modules/opus.md) §4.11) |
 | `cyfrd` ↔ `cyfr-hostd` | HTTP over the home's Unix socket plus the compact home-control protocol ([cyfr-host.md](modules/cyfr-host.md) §3.2–§3.4) |
 | `cyfrd` ↔ `cyfr-link` | `cyfr-link-control/v1` over the tunnel Unix socket |
+| Prism native host ↔ `cyfr-dial` | One line each way, then HTTP/2, over its standard input and output alone (`apps/codex/internal/dial/carry.go`) |
 | Prism trusted host ↔ application | `HostBridge`: one `MessagePort` in the browser host, one command and one channel in the native host, the same messages on both, pinned by `host_bridge.json` ([prism.md](modules/prism.md) §3.1) |
 | Prism native host ↔ its system document | The system port, pinned by `system_port.json` ([prism.md](modules/prism.md) §3.2) |
 
@@ -475,7 +477,7 @@ A paired or external chat channel is a user's private 1:1 chat with their own Aq
 
 - **Homes and hubs.** A home governs its local athanors and shared threads via one open `cyfrd` instance. A hub is simply an always-on home admitting external accounts—not a separate entity type—where every user still has a personal athanor.
 - **Single account identity.** Each person holds one account identifier backed by an append-only public-key log ordered by the account directory. Homes admit accounts and manage local membership without storing users' private keys ([sanctum.md](modules/sanctum.md) §4.7).
-- **One app, one account**. A native client holds one account for every home it enrolls. It signs in through the account pages in the operating system's own browser, and connects to a home once its key is listed in the account's verified log and its person has confirmed the account ([prism.md](modules/prism.md) §4.2).
+- **One app, one account**. A native client holds one account for every home it enrolls. It signs in through the account pages in the operating system's own browser, and connects to a home once a passkey of the account signed for this app's key and the account's verified log lists it ([prism.md](modules/prism.md) §4.2).
 - **Device keys** *(on iOS and Android: Not built yet)*. A native client holds one Ed25519 device key for its account. Signing is software: the host opens the seed into its own memory for one signature. At rest the seed is sealed by a Secure Enclave key on iOS and macOS, by a hardware-backed Keystore key on Android 12 (API 31) or later, where a software-level key is refused, and by a TPM on Windows, always under the user's own data-protection key (DPAPI). A Windows machine without a TPM has that key alone, and Linux keeps it in the desktop's keyring, and both tell the home `holder_kind: software`. No key store is trusted to refuse while the screen is locked: the host watches the device's lock state itself and opens the seed and signs only while it is unlocked. Account pages (passkeys) and Prism's native host (the device key, after the host's own user-presence check) sign fresh confirmations; a browser session cookie alone cannot. Malware running as the person on an unlocked device can use the key or copy it. Removing the key at the account erases no copy; it makes the key and every copy useless at a home once that home reads the removal ([SECURITY.md](SECURITY.md) §1.3).
 - **Hosting isolation.** `cyfr-hostd` maps hostnames to homes and manages wake/eviction with zero content access and no keyrings. Because `cyfr-hostd` terminates TLS for hosted homes, credentials are sealed by the trusted host before transmission (§5.6).
 
@@ -484,7 +486,7 @@ A paired or external chat channel is a user's private 1:1 chat with their own Aq
 | Language | Owns | Rationale |
 |---|---|---|
 | **Rust** | `cyfrd`, `cyfr-teller`, `cyfr-runner`, Prism's native host | Compiler-enforced authority, fencing, and tenancy; deterministic memory handling without GC copies of secrets; native Wasmtime component model; one implementation of the device codecs for the home and the client |
-| **Go** | Locus, the `cyfr` CLI, `cyfr-link`, `cyfr-hostd` | Battle-tested Tailscale, Sigstore, Linux namespaces, and replication ecosystem |
+| **Go** | Locus, the `cyfr` CLI, `cyfr-link`, `cyfr-dial`, `cyfr-hostd` | Battle-tested Tailscale, Sigstore, Linux namespaces, and replication ecosystem |
 | **TypeScript** | Prism's browser host, system document, and application | The runtime of every engine that hosts them |
 | **Swift, Kotlin** *(Kotlin, and Swift for iOS: Not built yet)* | The native client's thin platform code: key stores, user presence, and the handheld system surface | The operating systems' own frameworks |
 

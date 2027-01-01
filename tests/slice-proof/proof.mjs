@@ -441,7 +441,7 @@ try {
   await clickAppButton(".rail button", "Settings");
   await clickAppButton(".sections button", "Your Aqua");
   await page.waitFor(APP, "the note among the person's own", (note) => [...document.querySelectorAll(".row")].some((row) => row.textContent.includes(note) && row.textContent.includes("your Aqua")), NOTE);
-  await clickAppButton(".rail button", "Threads");
+  await clickAppButton(".thread-link", "Today");
   assert.deepEqual(outcome(await ended(await ask(SAID))), answered(`You said: ${SAID}`));
   step("the model is told what each tool takes, by a schema it calls it by; it keeps a note, which is among its person's own");
 

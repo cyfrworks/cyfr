@@ -116,8 +116,8 @@ export async function readShownCode(page, secrets) {
   return decodeCode((await page.locator("#code").textContent()).trim(), secrets);
 }
 
-// A key's short code, as a device and the pages show it.
-export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length + 16);
+// A key's short code, as the pages list it.
+const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length + 16);
 
 // ---------------------------------------------------------------------------
 // The account pages
@@ -170,7 +170,7 @@ export async function finishAccount(page, keys, begun, { timeoutMs = STEP_MS } =
   return { ...ended, code: begun.code };
 }
 
-// "Open your CYFR" on the new page's last section: the passkey asked
+// "Open <the CYFR's address>" on the new page's last section: the passkey asked
 // once more, and the browser sent to the request's return.
 export async function continueToCyfr(page, keys, home, { timeoutMs = STEP_MS } = {}) {
   await keys.attach(page);
@@ -233,28 +233,36 @@ export async function refusedPasskey(page, keys, home, { timeoutMs = STEP_MS } =
 }
 
 // The CYFR app on `device` signed in to the account of the passkey the person
-// picks, at `directory`'s `/account/device`, opened as the app opens it
-// (`cyfr-native-sign-in/v1`): the name and the code the page shows, the section
-// it ends on (`added`) or the error it says, and the link it leads back with.
-// `account` and `known` are the account of an app that has one, and the kid of
-// the key it already holds.
+// uses, at `directory`'s `/account/device`, opened as the app opens it
+// (`cyfr-native-sign-in/v2`): the section it ends on (`signed`) or the error it
+// says, what the passkey signed, as the link back to the app brings it, and,
+// where that is an entry, the status that the directory answered it with, sent
+// as the app sends it. `account` and `known` are the account of an app that has
+// one, and the kid of the key it already holds.
 export async function addDevice(page, keys, { directory, device, account, known, attempt = randomBytes(32).toString("base64url"), timeoutMs = STEP_MS }) {
-  const { fragment } = await import("../../web/account/src/sign_in.js");
-  const request = { v: 1, attempt, key: device.pub, kid: device.kid, code: shortCode(device.kid), name: device.name, holder_kind: "software", expires_at: Date.now() + 600_000, ...(account && { account }), ...(known && { known }) };
+  const { fragment, parseFragment } = await import("../../web/account/src/sign_in.js");
+  const request = { v: 2, attempt, key: device.pub, expires_at: Date.now() + 600_000, ...(account && { account }), ...(known && { known }) };
   await keys.attach(page);
   await openAfresh(page, `${directory.origin}/account/device#${fragment(request)}`);
   const asked = await settle(page, ["ask"], { timeoutMs });
-  if (asked.section !== "ask") return { ...asked, shown: null, link: null };
-  const read = async (id) => (await page.locator(id).textContent()).trim();
-  const shownThere = { name: await read("#device-name"), code: await read("#device-code") };
-  await page.locator("#match").click();
-  const ended = await settle(page, ["added"], { timeoutMs });
+  if (asked.section !== "ask") return { ...asked, signed: null, written: null };
+  // The page shows the link nowhere: it is seen as the browser goes to it.
+  const back = `run.cyfr.app:/account/done?attempt=${attempt}&signed=`;
+  let link = null;
+  const goes = (request) => { if (request.url().startsWith(back)) link = request.url(); };
+  page.on("request", goes);
+  await page.locator("#use-passkey").click();
+  const ended = await settle(page, ["signed"], { timeoutMs });
   await keys.sync();
-  const link = await page.locator("#return").getAttribute("href");
+  if (ended.section === "signed") await waitFor(async () => link, { timeoutMs, stepMs: 100, what: "the page to lead back to the app" });
+  page.off("request", goes);
+  const signed = link && parseFragment(link.slice(back.length));
+  // A directory takes an entry from whoever brings it: here from its own page, in the app's place.
+  const written = signed?.entry ? (await posts(page, `/directory/v1/${signed.account}/append`, signed.entry)).status : null;
   // Chromium asks its person whether to open the app, and until they answer or
   // the tab goes elsewhere it asks for no passkey there.
   await page.goto("about:blank");
-  return { ...ended, shown: shownThere, link };
+  return { ...ended, signed, written };
 }
 
 // The rows a key list (`#keys`) shows, as their text.

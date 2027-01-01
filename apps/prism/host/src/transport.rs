@@ -9,6 +9,7 @@ use prima::CardId;
 use prima::identity::grammar::Home;
 use prima::op::IdempotencyKey;
 
+use crate::by_link::ByLink;
 use crate::outside::Now;
 use crate::realm::{Act, Homes};
 use crate::wire::{Raw, Text};
@@ -63,6 +64,17 @@ pub struct Post {
     pub confirmation: Option<CardId>,
 }
 
+/// Why nobody is met at a home, where that is more than that nobody answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unmet {
+    /// Whoever answers is vouched for by nobody the system trusts, and was told
+    /// nothing.
+    Untrusted,
+    /// This computer does not reach the relay that the home's link goes
+    /// through.
+    Unrelayed,
+}
+
 /// It notices a line that died without a close. Where nothing came over the
 /// device's channel for `sync::SILENCE_MS`, it asks the home whether it is
 /// there, and closes the channel where nothing comes for `channel::STEP_MS`
@@ -70,9 +82,16 @@ pub struct Post {
 /// it. On `/sync` the home asks, and the host listens.
 ///
 /// Whoever answers at a home and is not vouched for by anybody the system
-/// trusts is told nothing. `Homes::untrusted` is told of that, in the place of
-/// the page or of the socket that there is not.
+/// trusts is told nothing. `Homes::unmet` is told of that, and of each `Unmet`,
+/// in the place of the page or of the socket that there is not.
 pub trait Transport: Send + Sync {
+    /// Has `cyfr-dial` say where a link leads, and goes nowhere. `Homes::led`
+    /// is told, by `number`.
+    fn leads(&self, number: u64, by: &ByLink);
+    /// Says by what a home is reached that no address leads to, before anything
+    /// is asked there. It holds until all of the home is dropped, and `cyfr-dial`
+    /// runs for that home no longer.
+    fn through(&self, home: &Home, by: &ByLink);
     /// Reads the page on which the home names its people's directory
     /// (`prima::device::login`). `Homes::looked` is told.
     fn look(&self, home: &Home);
@@ -106,6 +125,7 @@ pub trait Program: Send + Sync {
 /// What is to be done over the network, for one home.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Net {
+    Through(ByLink),
     Look,
     Dial(Socket),
     Send(Socket, Text),
@@ -119,6 +139,7 @@ pub enum Net {
 impl Net {
     pub fn carry(&self, home: &Home, by: &dyn Transport) {
         match self {
+            Self::Through(link) => by.through(home, link),
             Self::Look => by.look(home),
             Self::Dial(socket) => by.dial(home, *socket),
             Self::Send(socket, Text(text)) => by.send(home, *socket, text),

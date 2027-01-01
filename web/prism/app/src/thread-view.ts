@@ -14,7 +14,8 @@ import { canvasPort } from "./canvas/port.ts";
 import { Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
-import { aquaFace, brew, symbol } from "./icons.ts";
+import { aquaFace, peek } from "../../shared/src/aqua.ts";
+import { bubbles, symbol } from "./icons.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Going, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
@@ -24,11 +25,14 @@ import { type PickedFile, Refused } from "./kernel.ts";
 import { keyed } from "./keyed.ts";
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
+import { nothingYet } from "./nothing.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { TODAY, first } from "./first.ts";
+import { face } from "./faces.ts";
 import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
+import { SOUL } from "./settings/aqua.ts";
 import { UNSEATED } from "./stopped.ts";
 import { type Way, lent, unanswered } from "./unanswered.ts";
 
@@ -83,6 +87,8 @@ interface Dated {
   begins(isFirst: boolean): void;
 }
 
+/** The longest that what came waits to be drawn where no screen is. */
+const UNSEEN_MS = 250;
 const zoneNow = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
@@ -100,9 +106,8 @@ export const spokenText = ({ body, attachments }: Pick<Said, "body" | "attachmen
 export function threadView(ground: Ground, kept: Kept, named?: string, live = true, desk: Desk = new Drafts(ground.kernel).at("")): ThreadView {
   const { kernel, people } = ground;
   const said = el("ol", { class: "said", "aria-label": "Messages", "aria-live": "polite" });
-  const blank = el("div", { class: "message-empty", hidden: "" }, symbol("threads"), el("strong", {}, "No messages yet"),
-    el("p", {}, isShared(named) ? "Send the first message to everyone in this thread." : ""),
-  );
+  const sends = el("span", {}, isShared(named) ? "Send the first message to everyone in this thread." : "");
+  const blank = el("div", { class: "message-empty", hidden: "" }, nothingYet("No messages yet", sends));
   /** In its place, for whoever has said nothing here at all. */
   let begins: ReturnType<typeof first> | undefined;
   const history = el("p", { class: "message-empty quiet", role: "status", hidden: "" });
@@ -118,6 +123,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const mayBeCrews = () => named !== undefined && !isShared(named) && (is.listed ? is.listed.member !== undefined : is.day === undefined);
   /** Who said or placed `item`, of those that are not this page's person. Where one of the crew may have, that is nobody's before it is known whose. */
   const signs = ({ member, unsigned }: Item, author: Author | undefined) => (unsigned && mayBeCrews() && author && "aqua" in author ? "" : people.by(author, member));
+  /** Whose face stands beside that: nobody's, where it is not known whose it is. */
+  const faced = (item: Item, author: Author | undefined) => (signs(item, author) === "" ? undefined : people.faced(author, item.member));
   /** Who answers what was said here last. */
   const answered = () => thread.state.turn?.member ?? "Your Aqua";
   /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
@@ -157,13 +164,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     desk.asked = undefined;
     if (asked) ground.go({ page: "thread", thread: asked.thread });
   });
-  const flask = brew();
+  /** Who answers has their face there, with the bubbles, for as long as they are at it. */
+  const at = el("span", { class: "answering", hidden: "" });
+  const rises = bubbles();
+  let turnOf: string | undefined;
   const turnWords = el("span");
   /** The turn for which its row was read again. */
   let relisted: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("span");
-  const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
+  const turn = el("p", { class: "turn", role: "status", hidden: "" }, at, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
   /** Where what is too large for a message goes instead. */
   const larger = el("div", { class: "acts", hidden: "" });
@@ -295,9 +305,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     said.scrollTop = said.scrollHeight;
     [follows, top] = [true, said.scrollTop];
   }
-  /** They leave the end by going up alone. A line may grow between a scroll and the word of it, and is then what moved the end. */
+  /** Looks where they are. Away from the end they follow it only where the thread itself put them, and a line has grown since: from any other place somebody went there. Where the messages are not shown they are where they were. */
+  function looksWhere(): void {
+    if (said.clientHeight > 0) [follows, top] = [isAtEnd() || (follows && Math.abs(said.scrollTop - top) <= 1), said.scrollTop];
+  }
   function scrolled(): void {
-    [follows, top] = [isAtEnd() || (follows && said.scrollTop >= top), said.scrollTop];
+    looksWhere();
     sees();
     tellBelow();
   }
@@ -353,7 +366,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     canvas?.resize();
   }
 
-  const thread = new Thread(kernel, draw, named, people.me?.person, live);
+  const thread = new Thread(kernel, drawsSoon, named, people.me?.person, live);
   /** Changes what is being written, and nothing of any other draft. */
   const write = (change: Partial<Draft>) => {
     desk.write({ ...desk.draft, ...change });
@@ -458,7 +471,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const hasItems = state.items.length > 0;
     if (hasItems || state.turn !== undefined) empty = false;
     blank.hidden = !live || !empty;
-    if (!isShared(named) && !begins) (blank.children[2] as HTMLElement).textContent = ["Send a message to start working", answering()].filter(Boolean).join(" with ") + ".";
+    if (!isShared(named) && !begins) sends.textContent = ["Send a message to start working", answering()].filter(Boolean).join(" with ") + ".";
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
       ? "Messages appear here as they come."
@@ -533,7 +546,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (isOver) kept.changed({ over: true });
   }
 
+  /** What came was not drawn yet. */
+  let isDue = false;
+  /** Draws all that comes until the screen is drawn next at once: a thread that opens is told of each thing in it by itself. Where no screen is drawn, as in a window behind another, it waits no longer than `UNSEEN_MS`. */
+  function drawsSoon(): void {
+    if (isDue) return;
+    isDue = true;
+    const draws = () => void (isDue && !over && draw(thread.state));
+    requestAnimationFrame(draws);
+    (setTimeout(draws, UNSEEN_MS) as { unref?(): void }).unref?.();
+  }
+
   function draw(state: State): void {
+    isDue = false;
     // What the home sends of it says that its person sits there again.
     if ((isOut || kept.over) && thread.last > 0 && !state.isOver && !state.isUnopened) return kept.changed({ over: false });
     const isTold = toldUnopened;
@@ -544,6 +569,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       kept.known((known = state.thread));
       draws(known);
     }
+    // They may have gone somewhere since the page was last told.
+    looksWhere();
     const now = new Map(state.items.map((item) => [item.place, shown.get(item.place)?.item === item ? (shown.get(item.place) as Shown) : drawItem(item)]));
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     // What its person sent from here is shown to them as it comes, wherever they had scrolled to: what others say meanwhile leaves the view where it is.
@@ -552,6 +579,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (isSent) sending = Math.max(0, sending - own);
     for (const [place, held] of shown) {
       if (now.get(place) === held) continue;
+      held.element.remove();
       sizes.unobserve(held.element);
       held.end?.();
     }
@@ -567,7 +595,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       before = said.day;
     }
     if (isNew) {
-      said.replaceChildren(...[...now.values()].map(({ element }) => element));
+      // Each new one is put where it belongs, and those that are there are left alone: put in anew, all of them would be laid out again and read out again.
+      let next = said.firstElementChild;
+      for (const { element } of now.values()) {
+        if (element === next) next = next.nextElementSibling;
+        else said.insertBefore(element, next);
+      }
       canvas?.spoke();
     }
     showHistory(state);
@@ -595,7 +628,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
     turn.hidden = notice === "";
     turn.setAttribute("data-standing", waiting ? "waiting" : "");
-    flask.toggleAttribute("hidden", !thread.working || waiting);
+    at.hidden = !thread.working;
+    rises.toggleAttribute("hidden", waiting);
+    const of = state.turn?.member ?? SOUL;
+    if (thread.working && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
     composes();
     stop.hidden = !thread.working;
     tellNews();
@@ -608,7 +644,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Follows the thread where `asked` is answered, and that of what was asked before no more. */
   function attends(asked: Asked | undefined): void {
     elsewhere?.thread.end();
-    elsewhere = asked && { of: asked, thread: new Thread(kernel, () => draw(thread.state), asked.thread, people.me?.person, live) };
+    elsewhere = asked && { of: asked, thread: new Thread(kernel, drawsSoon, asked.thread, people.me?.person, live) };
   }
 
   /** How it goes with what was asked of the person's Aqua alone. A turn that was begun before it is of something else. */
@@ -647,8 +683,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
     const line = el("li", { class: cls }, by, ...what, ...files.map(({ element }) => element), hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
     let whole = when(at);
+    /** Whose face stands there. */
+    let wears: { of: string; face: Element } | undefined;
     const named = () => {
       const who = mine ? "You" : signs(item, author);
+      const of = mine ? undefined : faced(item, author);
+      if (of !== wears?.of) {
+        wears?.face.remove();
+        wears = of === undefined ? undefined : { of, face: face(of) };
+        if (wears) line.prepend(wears.face);
+      }
       if (by) by.textContent = who;
       else line.setAttribute("data-by", who);
       line.setAttribute("title", [who, whole].filter(Boolean).join(", "));
@@ -734,12 +778,30 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function drawTile(tile: PlacedTile, item: Item): Omit<Shown, "item"> {
     const element = el("li", { class: "tile" });
     const called = (name: string) => element.setAttribute("aria-label", name);
-    const view = tileView(tiles as Tiles, tile.id, { aqua: (person) => signs(item, { aqua: person }), called, placed: { title: tile.title, tile_kind: tile.tile_kind, by: () => signs(item, tile.author) } });
+    /** An Aqua looks over the edge of what it asks, for as long as that waits. None of the crew does. */
+    const above = peek();
+    // It comes up once. What is put into the thread anew, as each line is, would begin to move again.
+    above.classList.add("comes");
+    above.addEventListener("animationend", () => above.classList.remove("comes"));
+    let asks = false;
+    const looks = () => {
+      if (asks && faced(item, tile.author) === "aqua") element.prepend(above);
+      else above.remove();
+    };
+    const waits = (is: boolean) => {
+      asks = is;
+      looks();
+    };
+    const view = tileView(tiles as Tiles, tile.id, { aqua: (person) => signs(item, { aqua: person }), called, waits, placed: { title: tile.title, tile_kind: tile.tile_kind, by: () => signs(item, tile.author) } });
     element.append(view.element);
     const dated = () => element.setAttribute("title", when(tile.at));
     dated();
-    people.says(element, view.named);
-    return { element, named: view.named, dated, end: () => view.end?.() };
+    const named = () => {
+      view.named();
+      looks();
+    };
+    people.says(element, named);
+    return { element, named, dated, end: () => view.end?.() };
   }
 
   /** How many its person sent from here that are not shown yet: more than one may wait for the home to be in reach. */
@@ -805,7 +867,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const heading = el("h1", {});
   // A shared one says under its title which it is, whatever it is titled: with whom it is, two people's or a group. Each has its line, and what is cut of either is in its hint.
   const kind = el("p", {});
-  const crew = el("p", { class: "quiet" });
+  const crew = el("p", { class: "quiet crew" });
   const helps = el("div", { class: "page-help" });
   let helped = "";
   function head(): void {
@@ -820,8 +882,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (of !== undefined) heading.removeAttribute("title");
     else heading.setAttribute("title", called);
     // With whom of the crew it is, whether or not that one is there still.
-    crew.textContent = is.listed?.member ?? "";
-    crew.hidden = crew.textContent === "";
+    const member = is.listed?.member;
+    crew.hidden = member === undefined;
+    if (member !== undefined) crew.replaceChildren(face(member, { retired: is.listed?.retired === true }), member);
     kind.hidden = isOut || (is.kind === undefined && is.with === undefined);
     if (kind.hidden) return;
     kind.setAttribute("class", isOfTwo(is) ? "quiet with pair" : "quiet with");
@@ -869,7 +932,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     ),
   );
   if (shared) body.setAttribute("aria-describedby", readers.id);
-  flask.setAttribute("hidden", "");
   panel.append(pin);
   keepBeside();
   keepMessages(true);

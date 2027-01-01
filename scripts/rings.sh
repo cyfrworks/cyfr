@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Hold Prism's rings apart in Chromium, Firefox and WebKit, side by side:
+# Hold Prism's rings apart in Chromium, Firefox and WebKit, side by side, and a
+# long thread to what it costs and keeps in each:
 #   scripts/rings.sh
 #
 # web/prism/test/isolation.mjs plants every way out a lower ring must not
-# have and says what each engine is held to. The three are those of
+# have and says what each engine is held to. web/prism/test/long.mjs reads a
+# thread of hundreds of lines. The three are those of
 # Playwright's own image, which tests/browser/harness.sh names, driven by the
 # library tests/browser/package-lock.json pins, so nothing is installed here.
 # Prism is built first. Everything it makes but the build is removed, and so
@@ -46,7 +48,8 @@ ln -s playwright-core "$made/node_modules/playwright"
 prism=$root/web/prism
 [ "$prism/node_modules/.package-lock.json" -nt "$prism/package-lock.json" ] ||
   in_playwright --volume "$prism:/prism" --workdir /prism "$image" npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null
-in_playwright --volume "$prism:/checkout/web/prism" --volume "$root/Cargo.toml:/checkout/Cargo.toml:ro" \
+scroll=seed/entries/local/s/cyfr
+in_playwright --volume "$prism:/checkout/web/prism" --volume "$root/Cargo.toml:/checkout/Cargo.toml:ro" --volume "$root/$scroll:/checkout/$scroll:ro" \
   --workdir /checkout/web/prism "$image" node build.mjs >/dev/null
 # Chrome's own sandbox needs a namespace no container gives it. What is
 # proved is what an engine lets a page ask for, and not what its process may.
@@ -57,7 +60,7 @@ running=()
 for engine in "${engines[@]}"; do
   in_playwright --name "$name-$engine" --shm-size 1g --env "ENGINE=$engine" --env CHROME=/made/chrome \
     --volume "$root:/checkout:ro" --volume "$made:/made:ro" --volume "$made/node_modules:/node_modules:ro" \
-    --workdir /checkout/web/prism "$image" node test/isolation.mjs >"$made/$engine" 2>&1 &
+    --workdir /checkout/web/prism "$image" sh -c 'node test/isolation.mjs && node test/long.mjs' >"$made/$engine" 2>&1 &
   running+=("$!")
 done
 status=0

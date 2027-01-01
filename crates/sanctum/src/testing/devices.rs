@@ -61,6 +61,7 @@ pub async fn has_device(
             suspended: false,
             unread: false,
             at: now,
+            ended_by: None,
         })?;
         if let Some(connection) = connection.filter(|_| state == DeviceState::Admitted) {
             core.connections.begin(tx, connection);

@@ -4,7 +4,8 @@
 // /account/sign#<request>: a CYFR's request signed with the
 // passkey the person picks, and the answer sent to the request's
 // `return`. The page names no account (the browser's passkey picker does)
-// and sends nothing to its own server. It signs in and confirms a change, and
+// and sends nothing to its own server. It signs in, confirms a change and lets
+// a computer in, whose answer goes to the app there (`let_in.js`), and
 // signs nothing for a registry: whoever gets such a signature can use it, so
 // the account's own pages alone ask for one (`publishing.js`). The recovery
 // code is offered for as long as the request lasts, its page carrying it
@@ -15,22 +16,22 @@
 
 import {refuse} from "../encoding.js"
 import {answeredBy} from "./common.js"
-import {answer, cyfrAt, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
+import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, factRow, only, saidOnWays, showWays, tell} from "../view.js"
-
-/** What the person is asked to sign, in words. */
-export const describe = ({purpose, audience}) => (purpose === "sign_in" ? `Sign in to ${cyfrAt(audience)}` : "Confirm a change to your CYFR")
+import {letsIn} from "./let_in.js"
 
 /**
  * Draw `request` where a person decides on it: what it asks in the element
- * `id`, the facts of the change it signs (`change`, `named`'s answer) in
- * `<id>-facts`, and under them, in `<id>-by`, the CYFR that asks and gets
- * the answer.
+ * `id`, a sign-in or the change it signs (`change`, `named`'s answer), whose
+ * facts are in `<id>-facts`, and under them, in `<id>-by`, the CYFR that asks
+ * and gets the answer. A CYFR is called by its address here and everywhere on
+ * these pages: whoever wrote the request wrote that, and whose it is, or where,
+ * no page can know.
  */
 export function showAsked(doc, id, request, change) {
-  $(doc, id).textContent = change ? change.what : describe(request)
+  $(doc, id).textContent = change ? change.what : `Sign in to ${request.audience}`
   $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)))
-  $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
+  $(doc, `${id}-by`).textContent = `Asked by ${request.audience}, where your answer goes. Close this page if you did not expect that.`
 }
 
 /** Whether the time of `request` has passed at `now`. */
@@ -42,9 +43,11 @@ function current(request, now) {
   return request
 }
 
-/** The request a fragment carries, refused when malformed (`bad_link`) or past its expiry at `now`. */
+/** The request a fragment carries whose answer goes back to the CYFR that asks, refused when malformed (`bad_link`), where it lets a computer in, which only this page asks, or past its expiry at `now`. */
 export function readSigned(text, now) {
-  return current(readRequest(parseFragment(text)), now)
+  const request = readRequest(parseFragment(text))
+  if (request.purpose === "let_in") refuse("bad_link")
+  return current(request, now)
 }
 
 /**
@@ -66,7 +69,7 @@ export async function goBack(request, env, answered) {
  * its account.
  */
 export async function sign(request, env, made = null) {
-  // A record that is not the one the request signs is never signed.
+  // A change that is not said, or is not the one the request signs, is never signed.
   await named(request)
   const challenge = await digest(request)
   const assertion = await answeredBy(env, challenge, made)
@@ -77,12 +80,14 @@ export async function sign(request, env, made = null) {
 export async function run(doc, env) {
   let request
   try {
-    request = readSigned(env.location.hash.slice(1), env.now())
+    request = readRequest(parseFragment(env.location.hash.slice(1)))
+    if (request.purpose === "let_in") return await letsIn(doc, env, request)
+    current(request, env.now())
     // Nothing to press is shown before the change is: a record is drawn, or
     // refuses the request, once it is found to be the one it signs or not.
     showAsked(doc, "what", request, await named(request))
   } catch (error) {
-    tell(doc, "refused-text", error)
+    tell(doc, "refused-text", error, request)
     only(doc, "refused")
     return
   }

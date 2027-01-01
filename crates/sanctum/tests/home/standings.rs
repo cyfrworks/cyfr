@@ -1679,6 +1679,8 @@ async fn a_call_that_only_takes_away_is_told_by_what_it_says() {
     let session = SessionId::mint(1, [1; 10]);
     for (name, args, wanted) in [
         ("session.end", json!({ "session": session }), true),
+        ("session.revoke", json!({ "session": session }), true),
+        ("session.revoke_others", json!({}), true),
         ("channel.revoke", json!({ "channel": unknown }), true),
         ("channel.list", json!({}), false),
         ("channel.create", json!({ "label": "a" }), false),
