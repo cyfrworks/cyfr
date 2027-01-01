@@ -919,6 +919,7 @@ impl Homes {
                 is_given_up.then_some(Note::Stopped {})
             }),
             waiting: self.surface.waiting(&it.home),
+            is_new: self.is_new_beside(it),
             shown: self.shown() == Some(&it.home),
         };
         let account = self.sign_in.account().filter(|_| self.is_signed_in());

@@ -1223,6 +1223,14 @@ test("a list with a CYFR in it says none of that, and has no such key", () => {
   assert.ok(!labels().includes("Set up your own"), String(labels()));
 });
 
+test("the list of homes marks one that has something new, beside what waits there", () => {
+  const { shows, form } = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.homes?.some((home: Json) => home.new)) as { page: HostPage };
+  shows({ t: "page", page }, null);
+  const rows = form().querySelectorAll("button").filter((made) => made.getAttribute("class") === "opens");
+  assert.deepEqual(rows.map((made) => made.textContent), ["AAlicealice.exampleOpen nowConnected", "BBobbob.exampleOpenConnected1 waiting for youNew"]);
+});
+
 test("the list of homes opens one, adds one, and says what became of it without losing what was typed", async () => {
   const { shows, says, button, form, answered, wait, document } = surfaced();
   const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: HostPage };

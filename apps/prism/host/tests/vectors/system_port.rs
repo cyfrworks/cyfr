@@ -158,6 +158,7 @@ fn page_of(json: &Json) -> Page {
                 state: it.get("state").map(state),
                 note: it.get("note").map(note),
                 waiting: spelled(&it["waiting"]),
+                is_new: it.get("new").is_some(),
                 shown: it["shown"].as_bool().unwrap(),
             }),
             account: json.get("account").map(account),
