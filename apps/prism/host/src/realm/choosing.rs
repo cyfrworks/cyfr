@@ -20,7 +20,8 @@ const PRIVATE: &str = ".localhost";
 
 impl Homes {
     /// The lines of it as all stands now: each home by its name, how many of
-    /// its cards wait, and an ellipsis where it needs something of its person
+    /// its cards wait, whether another than the one that is shown has something
+    /// new, and an ellipsis where it needs something of its person
     /// before it can be shown, which the list of them says.
     fn lines(&self) -> Vec<Offer> {
         let mut lines: Vec<Offer> = self
@@ -30,6 +31,9 @@ impl Homes {
                 match self.surface.waiting(&it.home) {
                     0 => {}
                     waiting => label += &format!(" · {waiting} waiting"),
+                }
+                if self.is_new_beside(it) {
+                    label += " · New";
                 }
                 if !self.is_open_to(&it.home) {
                     label += "…";
@@ -78,6 +82,8 @@ impl Homes {
         Waits {
             aside: self.surface.aside(),
             elsewhere: self.shown().map_or(0, beside),
+            is_new_elsewhere: self.shown().is_some()
+                && self.homes.iter().any(|it| self.is_new_beside(it)),
             newer: self.update_waits().cloned(),
             is_told: self.gives_notices(),
         }
@@ -85,7 +91,8 @@ impl Homes {
 
     /// What the application's window is called: by the home that is shown. It
     /// stands where others see it: of the cards that wait elsewhere it says how
-    /// many, and neither what they ask nor at which home.
+    /// many, and neither what they ask nor at which home, and of what is new
+    /// there that there is something.
     pub fn title(&self) -> String {
         let head = self.what_waits().head();
         match self.shown().and_then(|home| self.at(home)) {

@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::Request;
 use prima::identity::{self, Identifier};
@@ -34,6 +35,7 @@ use zeroize::Zeroizing;
 use self::account::Trial;
 use self::adding::Adding;
 use self::confirming::Confirming;
+use self::held_back::{HeldBack, Silence};
 use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -50,6 +52,7 @@ use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries, Wall};
+use crate::passkeys::Ask;
 use crate::refusals::{Fault, refused};
 use crate::routes::{Places, Route, Routes};
 use crate::saving::Saving;
@@ -135,6 +138,11 @@ pub enum Act {
     /// Opens the account pages, in the window the system has for a sign-in or
     /// else in its browser.
     Open(Text),
+    /// Has the system ask for a passkey, in the place of whatever a sign-in has
+    /// open. `Homes::given` is told what came.
+    Ask(Ask),
+    /// Takes that away, where it is there still.
+    Unask,
     /// Opens the home itself in the system's browser.
     Visit(Home),
     /// Opens `links::GUIDE` there, and nothing a page said.
@@ -441,6 +449,8 @@ struct Enrolled {
     /// Where in the application its person is, as it last said, or where the
     /// host leads them.
     place: Option<Whereabouts>,
+    /// Whether they come to that by a notice, and its application was not told.
+    is_led: bool,
     /// What is new there, and how far its person was told of that.
     news: News,
     errands: BTreeMap<u64, (Errands, Call)>,
@@ -451,9 +461,10 @@ struct Enrolled {
     /// How long what is owed waits before it is made again, and until when.
     wait: Retry,
     due: Option<Steady>,
-    /// Since when it has not answered and until when nothing is said of that,
-    /// and what is said then.
-    unanswered: Option<(Steady, Note)>,
+    /// It has not answered, where it is there to.
+    silence: Option<Silence>,
+    /// What came of it since the account began to be read for that.
+    held_back: Vec<HeldBack>,
 }
 
 impl Enrolled {
@@ -483,6 +494,7 @@ impl Enrolled {
         self.session = None;
         self.over.clear();
         self.due = None;
+        self.news.session_over();
         for Owed { of, turn, .. } in &mut self.owed {
             (of.by, of.page) = (of.by.after(), None);
             if !matches!(turn, Turn::Lost) {
@@ -668,6 +680,11 @@ pub struct Homes {
     keys: Keys,
     /// How the device stood when that was last acted on.
     stands: DeviceState,
+    /// What the system is asked for a passkey once that can be read
+    /// (`has_asked`).
+    unasked: Option<Ask>,
+    /// What it asks now.
+    asks: Option<Digest>,
     sign_in: SignIn,
     /// What the next start finds.
     kept: Kept,
@@ -784,6 +801,8 @@ impl Homes {
             room,
             homes: Vec::new(),
             stands: keys.state(),
+            unasked: None,
+            asks: None,
             keys,
             sign_in,
             sign_in_page: None,
@@ -951,13 +970,15 @@ impl Homes {
             epoch: 0,
             draft: None,
             place: None,
+            is_led: false,
             news: News::default(),
             errands: BTreeMap::new(),
             owed: Vec::new(),
             over: BTreeMap::new(),
             wait: Retry::default(),
             due: None,
-            unanswered: None,
+            silence: None,
+            held_back: Vec::new(),
         });
         Ok(())
     }
@@ -2143,6 +2164,7 @@ impl Homes {
                 system::Act::Submitted { number, submit } => {
                     self.submitted(number, submit, now, acts);
                 }
+                system::Act::Begins => self.lets_go_of_press(now, acts),
                 system::Act::Call { asked, op, args } => {
                     self.called(asked, (&op, args), now, acts);
                 }
@@ -2229,6 +2251,8 @@ impl Homes {
                 }
             }
         }
+        self.presses_while_they_look(now, acts);
+        self.asks_while_it_is_said(now, acts);
     }
 
     /// A form calls its home, in the session it was opened in. From a page that
@@ -2249,6 +2273,10 @@ impl Homes {
     }
 
     fn submitted(&mut self, number: u64, submit: Submit, now: Now, acts: &mut Vec<Act>) {
+        // Whatever else they do at that page, they go on to.
+        if matches!(&submit, Submit::Homes(act) if !matches!(act, HomesAct::Confirm { .. })) {
+            self.lets_go_of_press(now, acts);
+        }
         match submit {
             Submit::Homes(HomesAct::Show { home }) => {
                 self.close_page(number, FormEnd::Done, now, acts);
@@ -2264,11 +2292,8 @@ impl Homes {
                 acts.extend(browsed.cloned().map(Act::Visit));
                 self.show_rows(now, acts);
             }
-            Submit::Homes(HomesAct::Confirm { home }) => {
-                acts.extend(self.at_the_door(&home, now, |channel, device| {
-                    channel.asks_to_confirm(device, now.steady)
-                }));
-                self.show_rows(now, acts);
+            Submit::Homes(HomesAct::Confirm { home, in_browser }) => {
+                self.presses_confirm(&home, in_browser, now, acts);
             }
             // The system's own window for it comes, or it is open by now:
             // either is told by the device's state, and the list follows it.
@@ -2277,7 +2302,11 @@ impl Homes {
                 self.keys.asks_to_open();
                 self.show_rows(now, acts);
             }
-            Submit::Homes(HomesAct::Stop) => self.stops_adding(number, now, acts),
+            Submit::Homes(HomesAct::Stop) => {
+                if !self.stops_asking(now, acts) {
+                    self.stops_adding(number, now, acts);
+                }
+            }
             Submit::Homes(HomesAct::Guide) => {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
@@ -2459,11 +2488,15 @@ impl Homes {
         };
         let mut acts = self.follow_lock(now);
         if self.stands == DeviceState::Unlocked {
+            self.sign_in.clears_keys();
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
         } else {
             // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));
+            // Nobody presses at a device that is locked or asleep, for which the
+            // clock stands still.
+            self.lets_go_of_press(now, &mut acts);
             self.rest(now, &mut acts);
             self.waits_for_none();
         }
@@ -2504,8 +2537,12 @@ impl Homes {
     }
 
     /// Ends the realm there is, and has its WebView destroyed. The next is
-    /// made only when that is done.
+    /// made only when that is done. Whoever goes elsewhere did not come to answer
+    /// at a home that a notice led them to, however long its page took.
     fn leave(&mut self, next: Option<Home>, now: Now, acts: &mut Vec<Act>) {
+        for it in &mut self.homes {
+            it.is_led &= next.as_ref() == Some(&it.home);
+        }
         match std::mem::replace(&mut self.main, Main::None) {
             Main::None => {
                 if let Some(home) = next {
@@ -2729,12 +2766,14 @@ impl Homes {
             return Err(Fault::EpochOver);
         }
         realm.listens = true;
+        let led = std::mem::take(&mut self.homes[at].is_led);
         let enrolled = &self.homes[at];
         let says = says(enrolled, state);
         realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
         let first = Beside {
             draft: enrolled.draft.as_deref(),
             place: enrolled.place.as_ref(),
+            led,
             signed: false,
         };
         let first = realm.bridge.home(&says, first);
@@ -2823,6 +2862,7 @@ impl Homes {
             }
             FromApp::Page(place) => {
                 self.homes[at].place = Some(place);
+                self.homes[at].is_led = false;
                 Vec::new()
             }
             FromApp::Unread(unread) => {
@@ -3220,7 +3260,7 @@ impl Homes {
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
-            .chain(self.unanswered_is_due())
+            .chain(self.silence_is_due())
             .chain(self.confirming_is_due())
             .min()
     }
@@ -3386,9 +3426,11 @@ impl Realm {
 
 mod account;
 mod adding;
+mod asking;
 mod choosing;
 mod confirming;
 mod door;
+mod held_back;
 mod leaving;
 mod news;
 #[cfg(test)]

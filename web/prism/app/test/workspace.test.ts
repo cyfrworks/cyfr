@@ -54,7 +54,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   };
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, led: more.led, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -221,11 +221,15 @@ test("what somebody pressed on a page is answered there, though the page is told
   assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
 });
 
+/** What on the page has the keyboard. */
+const focusedIn = () => document.activeElement?.tagName.toLowerCase();
+
 test("a press on a notice of the host's leads to its thread: as the workspace opens, at once where it is open, and as its person is let in again", async () => {
   const other = THREAD.replace("8798", "8799");
   const open = (on: Awaited<ReturnType<typeof opened>>) => on.reading().findLast(({ stream }) => stream === "thread.events")?.args.thread;
   const first = await opened(1200, {}, undefined, undefined, { page: "thread", thread: other });
   assert.deepEqual([first.heading(), open(first)], ["Move the blog", other]);
+  assert.notEqual(focusedIn(), "textarea", "they only came back");
   // The host holds which page that is, as of any that its person goes to.
   assert.equal(first.posted.findLast(({ t }) => t === "page")?.page, "thread");
 
@@ -235,9 +239,14 @@ test("a press on a notice of the host's leads to its thread: as the workspace op
   assert.deepEqual([on.heading(), open(on)], ["Move the blog", other]);
   // There already, it stays as it is, with what is written in it.
   const [shown, reads] = [on.body.classed("page")[0]?.children[0], on.reading().length];
+  assert.notEqual(focusedIn(), "textarea");
   on.home("live", { page: "thread", thread: other });
   await on.turns();
   assert.deepEqual([on.body.classed("page")[0]?.children[0] === shown, on.reading().length], [true, reads]);
+  // Whoever comes by a notice comes to answer: at once, also where they are already, and as the workspace opens.
+  on.home("live", { page: "thread", thread: other, led: true });
+  await on.turns();
+  assert.equal(focusedIn(), "textarea");
   // What is no text leads nowhere.
   on.home("live", { page: "thread", thread: 7 });
   // Nor does a later word of a page alone, or a thread of none.
@@ -246,12 +255,15 @@ test("a press on a notice of the host's leads to its thread: as the workspace op
   await on.turns();
   assert.equal(on.heading(), "Move the blog");
 
+  const led = await opened(1200, {}, undefined, undefined, { page: "thread", thread: other, led: true });
+  assert.deepEqual([led.heading(), focusedIn()], ["Move the blog", "textarea"]);
+
   const out = await opened(1200);
   out.home("signed_out");
-  out.home("signed_out", { page: "thread", thread: other });
+  out.home("signed_out", { page: "thread", thread: other, led: true });
   out.home("live", { epoch: 2 });
   await out.turns();
-  assert.deepEqual([out.heading(), open(out)], ["Move the blog", other]);
+  assert.deepEqual([out.heading(), open(out), focusedIn()], ["Move the blog", other, "textarea"]);
 });
 
 /** What `on` asked the home for, from its `from`-th message on, each once. */
@@ -613,11 +625,13 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
       await settle();
       const turn = at.body.classed("turn")[0] as Page;
       const way = lent ? "Open Your Aqua" : "Add a credential";
-      assert.equal(turn.textContent.replace(way, ""), `Your Aqua could not answer. ${lent
-        ? `${LENT} Then ask again.`
+      // Nothing failed where no key is there yet: what they wrote is kept, and who gives their Aqua a key is said, and where.
+      const kept = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model.";
+      assert.equal(turn.textContent.replace(way, ""), lent
+        ? `Your Aqua could not answer. ${LENT} Then ask again.`
         : runs
-          ? "There is no key here for its model. Add one from the model’s provider, then ask again."
-          : "It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again."}`);
+          ? `${kept} Add one from the model’s provider, then ask again.`
+          : `${kept} Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`);
       assert.ok(turn.button(way));
     }
   }
@@ -3526,4 +3540,221 @@ test("a browser is offered for every home but one that only its private link lea
   for (const { address } of names) assert.equal(isBrowsed(address), false, address);
   for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-hm66mhqsq43xng7g77b4uinxcp.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
   assert.equal(isBrowsed(""), false, "before the host has said it");
+});
+
+test("a thread that is begun with somebody from This CYFR is written in at once, before the list of threads has it", async (t) => {
+  const answers: Record<string, unknown> = {
+    "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }], more: false } },
+    "shared_thread.pair": () => {
+      answers["shared_thread.list"] = { threads: { threads: [{ ...garden, kind: "pair", title: "Plans", others: [OTHER_PERSON] }], more: false } };
+      return { paired: { thread: SHARED } };
+    },
+  };
+  const on = await ticking(t, answers);
+  await on.press("Settings");
+  await on.press("This CYFR");
+  await on.press("Begin a thread", on.body.classed("page")[0]);
+  assert.deepEqual(on.asked("shared_thread.pair"), [{ person: OTHER_PERSON }]);
+  assert.equal(on.reading().findLast(({ stream }) => stream === "thread.events")?.args.thread, SHARED);
+  await on.moves();
+  assert.equal(on.heading(), "Plans");
+  assert.equal(composer(on).words().disabled, false);
+});
+
+test("what was typed to begin a thread is gone from a computer that is let in no more, and stays while the home is only out of reach", async () => {
+  const on = await opened();
+  const fold = on.body.classed("new-thread")[0] as Page;
+  const title = fold.tagged("input")[0] as Page;
+  fold.open = true;
+  title.value = "Between the two of us";
+  title.dispatch("input");
+  on.home("lost");
+  on.home("live");
+  await on.turns();
+  assert.equal(title.value, "Between the two of us");
+  on.home("signed_out");
+  await on.turns();
+  on.home("live", { epoch: 2 });
+  await on.turns();
+  assert.deepEqual([title.value, fold.open], ["", false]);
+});
+
+/** The form that begins a thread, sent with the title "First" for one to share, whose answer is still to come. */
+async function beginning() {
+  const pending = later<unknown>();
+  const answers: Record<string, unknown> = { "shared_thread.create": pending.promise };
+  const on = await opened(1200, answers);
+  const fold = on.body.classed("new-thread")[0] as Page;
+  fold.open = true;
+  const kind = fold.tagged("select")[0] as Page;
+  kind.value = "shared";
+  kind.dispatch("change");
+  const title = fold.tagged("input")[0] as Page;
+  title.value = "First";
+  title.dispatch("input");
+  await on.press("New thread", fold);
+  assert.equal(on.asked("shared_thread.create").length, 1);
+  const answered = async () => {
+    answers["shared_thread.list"] = { threads: { threads: [{ ...garden, title: "First" }], more: false } };
+    pending.resolve({ created: { thread: SHARED } });
+    await on.turns();
+  };
+  const refused = async () => {
+    pending.resolve(undefined);
+    await on.turns();
+  };
+  return { on, fold, title, answered, refused };
+}
+
+test("a title that is typed while the home begins another thread stays, and its person stays at it", async () => {
+  const { on, fold, title, answered } = await beginning();
+  title.value = "My second thread";
+  title.dispatch("input");
+  await answered();
+  assert.deepEqual([title.value, fold.open, on.heading()], ["My second thread", true, "Today"]);
+  assert.ok(titles(on.body.classed("threads")[0] as Page).includes("First"), "the first is in the list");
+});
+
+test("a thread that the home begins late takes nobody from the one they opened meanwhile", async () => {
+  const { on, fold, title, answered } = await beginning();
+  on.home("live", { page: "thread", thread: THREAD.replace("8798", "8799") });
+  await on.turns();
+  assert.equal(on.heading(), "Move the blog");
+  await answered();
+  assert.deepEqual([on.heading(), title.value, fold.open], ["Move the blog", "", false]);
+});
+
+test("a notice that leads to a thread its person sits in no more brings them to today's, and one that is newer than the list to its thread", async (t) => {
+  const answers = inGarden();
+  const on = await ticking(t, answers);
+  const list = on.body.classed("threads")[0] as Page;
+  const inList = answers["shared_thread.list"];
+  const leads = async () => {
+    on.home("live", { page: "thread", thread: SHARED, led: true });
+    await on.turns();
+  };
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  await on.moves();
+  assert.ok(!titles(list).includes("Garden"));
+  await leads();
+  assert.equal(on.heading(), "Today");
+  assert.equal((document.activeElement as unknown) === on.body.classed("page")[0], true, "the keyboard came along");
+  // They were seated again, and the notice of it is there before the list is.
+  answers["shared_thread.list"] = inList;
+  await leads();
+  assert.deepEqual([on.heading(), composer(on).words().disabled], ["Garden", false]);
+  assert.equal((document.activeElement as unknown) === composer(on).words(), true, "they came to answer");
+});
+
+test("a notice of the thread that is open uncovers it where the list lies over it, and leaves it as it is", async () => {
+  const on = await opened(400);
+  const main = on.body.classed("page")[0] as Page;
+  const [shown] = main.children;
+  const leads = async () => {
+    on.home("live", { page: "thread", thread: THREAD });
+    await on.turns();
+  };
+  await on.press("All threads");
+  assert.equal(main.inert, true);
+  await leads();
+  assert.deepEqual([main.children[0] === shown, main.inert, (document.activeElement as unknown) === main], [true, false, true]);
+  // With nothing over it the keyboard stays where it is.
+  composer(on).words().focus();
+  await leads();
+  assert.equal((document.activeElement as unknown) === composer(on).words(), true);
+});
+
+test("what is said of a change that waits on another page goes with the session it was made in", async () => {
+  const on = await opened();
+  composer(on).type("half a thought");
+  const says = () => on.body.classed("trouble").filter(({ textContent }) => textContent.includes("It is kept at the top of Settings, Tool servers.")).length;
+  on.home("live", { refused: { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "Your CYFR is busy." } });
+  await on.turns();
+  assert.equal(says(), 1);
+  on.home("lost");
+  on.home("live");
+  await on.turns();
+  assert.equal(says(), 1, "it is the same session");
+  on.home("live", { epoch: 2 });
+  await on.turns();
+  assert.equal(says(), 0);
+});
+
+test("the keyboard stays in the list of threads as that is drawn anew: at Older, and at the open one where its row is gone", async (t) => {
+  const answers: Record<string, unknown> = { ...inGarden(), "thread.list": listing(1, () => [work(3), work(2), work(1)]) };
+  const on = await ticking(t, answers);
+  const list = on.body.classed("threads")[0] as Page;
+  const isAt = (made: Page | undefined) => made !== undefined && (document.activeElement as unknown) === made;
+  const rows = () => list.classed("thread-link");
+  const row = (title: string) => rows().find((link) => link.classed("thread-title")[0]?.textContent === title);
+  const older = list.button("Older");
+  older.focus();
+  await on.moves();
+  assert.equal(list.button("Older") === older, false, "it was drawn anew");
+  assert.equal(isAt(list.button("Older")), true);
+  row("Garden")?.focus();
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  await on.moves();
+  assert.equal(row("Garden") === undefined, true);
+  assert.equal(isAt(rows().find((link) => link.getAttribute("aria-current") === "page")), true);
+});
+
+test("whoever puts the open thread away by the keyboard has it on the page that comes, and keeps it where they went meanwhile", async () => {
+  for (const isElsewhere of [false, true]) {
+    const on = await opened(1200, { ...inGarden(), "shared_thread.update": { updated: { thread: SHARED } } });
+    const main = on.body.classed("page")[0] as Page;
+    await composer(on).open("Garden");
+    const menu = on.body.classed("manage")[0] as Page;
+    menu.open = true;
+    const away = menu.button("Put away");
+    const title = on.body.classed("new-thread")[0]?.tagged("input")[0] as Page;
+    away.focus();
+    away.click();
+    if (isElsewhere) title.focus();
+    await on.turns();
+    assert.equal(on.heading(), "Today");
+    assert.equal((document.activeElement as unknown) === (isElsewhere ? title : main), true, `${isElsewhere}`);
+  }
+});
+
+test("a thread that is begun late with somebody takes nobody from where they went meanwhile, whichever page began it", async () => {
+  const guest = { athanor: { ...reads("athanor.get", {})?.athanor, administrator: false, invited_by: OTHER_PERSON } };
+  for (const way of ["Begin a thread", "Message", "Ask @bob for one"]) {
+    const pending = later<unknown>();
+    const answers: Record<string, unknown> = {
+      "athanor.get": guest,
+      "thread.list": { threads: { threads: [] } },
+      "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }], more: false } },
+      "shared_thread.pair": pending.promise,
+    };
+    const on = await opened(1200, answers);
+    if (way === "Begin a thread") {
+      await on.press("Settings");
+      await on.press("This CYFR");
+    }
+    await on.press(way, on.body.classed("page")[0]);
+    assert.equal(on.asked("shared_thread.pair").length, 1, way);
+    await on.press("Automation");
+    answers["shared_thread.list"] = { threads: { threads: [{ ...garden, kind: "pair", title: "Plans" }], more: false } };
+    pending.resolve({ paired: { thread: SHARED } });
+    await on.turns();
+    assert.equal(on.heading(), "Automation", way);
+    assert.ok(titles(on.body.classed("threads")[0] as Page).includes("Plans"), way);
+  }
+});
+
+test("the form that begins a thread says why there was none beside the next title, and nothing once it was emptied for good", async () => {
+  const says = (fold: Page) => fold.classed("trouble")[0]?.textContent;
+  const typed = await beginning();
+  typed.title.value = "My second thread";
+  typed.title.dispatch("input");
+  await typed.refused();
+  assert.deepEqual([typed.title.value, says(typed.fold)], ["My second thread", "No shared_thread.create."]);
+  const { on, fold, title, refused } = await beginning();
+  on.home("signed_out");
+  await on.turns();
+  await refused();
+  on.home("live", { epoch: 2 });
+  await on.turns();
+  assert.deepEqual([title.value, fold.open, says(fold)], ["", false, ""]);
 });

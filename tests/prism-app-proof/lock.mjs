@@ -21,11 +21,14 @@ export async function lock(desk, hosts, said) {
   const [host] = hosts;
   const app = pages(desk);
   const sockets = async () => (await Promise.all(hosts.map(desk.sockets))).reduce((all, its) => all + its);
-  /** The app has left every home, and stays away. */
+  /** What the desktop was told to show since this was last asked, where it shows any. */
+  const news = async () => (await desk.notices?.news()) ?? [];
+  /** The app has left every home, and stays away. Nobody is told anything there. */
   async function isAway() {
     await until("no connection to a home", async () => (await sockets()) === 0);
     await wait(STILL);
     assert.equal(await sockets(), 0, "a locked computer has gone to a home");
+    assert.deepEqual(await news(), [], "a locked computer was given a notice");
   }
   async function isBack() {
     const began = performance.now();
@@ -41,6 +44,7 @@ export async function lock(desk, hosts, said) {
     await app.asksToStore(KEPT, "sk-proj-kept-over-the-lock-0123456789012345678901234");
     await app.signs();
     await until("the system's question", desk.isAsked);
+    await news();
     await desk.locks();
     await until("the end of the system's question", async () => !(await desk.isAsked()));
     if (desk.isReadLocked) await desk.sees(SAYS.locked(host));
@@ -66,6 +70,7 @@ export async function lock(desk, hosts, said) {
 
   if (desk.isThere) await waits();
   else {
+    await news();
     await desk.locks();
     if (desk.isReadLocked) await desk.sees(SAYS.locked(host));
     await isAway();
@@ -75,6 +80,7 @@ export async function lock(desk, hosts, said) {
   }
 
   if (desk.sleeps) {
+    await news();
     await desk.sleeps();
     await isAway();
     await desk.unlocks();
@@ -83,6 +89,7 @@ export async function lock(desk, hosts, said) {
 
   // Opened by something else than its person, who has locked the screen.
   await desk.closes();
+  await news();
   await desk.locks();
   await desk.starts();
   await until("the app's page", async () => (await desk.walls()).length > 0);

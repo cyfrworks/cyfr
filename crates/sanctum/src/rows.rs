@@ -286,8 +286,9 @@ pub(crate) struct DeviceRow {
     /// came by, and its person has not sent it away since (`devices::end_places`).
     pub(crate) stood: bool,
     pub(crate) at: u64,
-    /// When it last connected, or was last connected. A device that is connected
-    /// is here now, whatever this says.
+    /// When it was last here, as far as the home wrote that down: as it was let
+    /// in, connected, got another certificate, opened a window or was last
+    /// connected. A device that is connected is here now, whatever this says.
     pub(crate) here_at: u64,
     /// What it ended by, where that is known and it is let in no more.
     pub(crate) ended_by: Option<EndedBy>,
