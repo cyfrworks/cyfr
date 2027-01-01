@@ -780,6 +780,8 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   // What came of it is said in its place, and the key asks for it again.
   for (const [why, says] of [
     ["one whose person is at their account's page for that", /55d8Confirm in your browser\. It opens here by itself\.Open the page againCancel/],
+    // Whoever signed is asked for nothing more: there is only the way out.
+    ["one whose person signed it, and which has not answered yet", /55d8Confirmed with your passkey\. Waiting for its answer\.CancelClose/],
     ["one that no browser was opened for", /55d8No browser opened\. Set a default browser, then try again\.Confirm with your passkeyCancel/],
     ["one whose person took too long", /55d8That took too long\. Try again\.Confirm with your passkeyCancel/],
     ["one whose person used a passkey of another account", /55d8That passkey is for another account\. Use one of the account you’re signed in to here\.Confirm with your passkeyCancel/],

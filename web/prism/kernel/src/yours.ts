@@ -86,12 +86,16 @@ function noted(note: Note): [is: string, says: string | undefined, code: string 
 function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
   const { says: why, passkey } = "waits" in note ? note.waits : { says: undefined, passkey: undefined };
   if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here by itself." : "Confirm in your browser. It opens here by itself." };
+  if (passkey && "signed" in passkey) return { says: "Confirmed with your passkey. Waiting for its answer." };
   if (passkey && "no_browser" in passkey) return { says: NO_BROWSER };
   if (passkey && "over" in passkey) return { says: "That took too long. Try again." };
   if (passkey && "other_account" in passkey) return { says: "That passkey is for another account. Use one of the account you’re signed in to here." };
   if (passkey && "refused" in passkey) return { says: "It wasn’t confirmed. Try again.", more: own(passkey.refused.says) };
   return { says: waiting, more: own(why) };
 }
+
+/** What came of their passkey at a CYFR that waits, by its name, where anything did. */
+const cameOf = (note: Note): string | undefined => ("waits" in note && note.waits.passkey ? Object.keys(note.waits.passkey)[0] : undefined);
 
 /** What is `said`, with the `code` its person finds this computer by, where there is one. */
 const found = (said: Said | undefined, code: string | undefined): Said | undefined => said && (code ? { ...said, code } : said);
@@ -100,7 +104,8 @@ const found = (said: Said | undefined, code: string | undefined): Said | undefin
 function ofRow(note: Note, byLink?: true): Said | undefined {
   const [is, says, code] = noted(note);
   const rows: Record<string, Said> = {
-    waits: { ...passkeyOf(note, "Waiting for you to let this computer in."), does: ["confirm"] },
+    // Whoever signed has done their part, and is asked for nothing more.
+    waits: { ...passkeyOf(note, "Waiting for you to let this computer in."), does: cameOf(note) === "signed" ? [] : ["confirm"] },
     later: { says: "Can’t let you in right now.", tries: true, more: own(says) },
     unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING, away: true },
     unrelayed: { says: "Couldn’t connect.", tries: true, more: NO_RELAY, away: true },
@@ -279,10 +284,10 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const { home = "", name = "", by_link: byLink } = going;
     // The code is of this computer's own key, and what the account's page names it by: its person compares the two before they use their passkey.
     const [, , code] = noted(going.note as Note);
-    // While the account's page is open nothing more is to be pressed here, unless it was put away.
-    const opened = "waits" in (going.note as Note) && "opened" in ((going.note as { waits: { passkey?: object } }).waits.passkey ?? {});
+    // While the account's page is open nothing more is to be pressed here, unless it was put away, and nothing at all once it is signed.
+    const came = cameOf(going.note as Note);
     const browser: Act = { confirm: { home, ...(page.passkey ? { in_browser: true } : {}) } };
-    const confirm = opened ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [key("Use your browser instead", browser, "quiet wide")] : [])];
+    const confirm = came === "signed" ? [] : came === "opened" ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [key("Use your browser instead", browser, "quiet wide")] : [])];
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, home, byLink), spin("Waiting"));
     void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), ...confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });

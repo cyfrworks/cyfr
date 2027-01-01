@@ -568,7 +568,7 @@ impl Homes {
         let (note, lasts) = match door {
             Door::Admitted(client) => {
                 (self.homes[at].note, self.homes[at].unanswered) = (None, None);
-                self.lets_in_already(at);
+                self.is_answered(at);
                 let client = self.key().map(|key| Client { id: client, key });
                 let adding = self.adding.take_if(|it| it.is_of(home));
                 let twin = self.twin_of(home);
@@ -612,6 +612,7 @@ impl Homes {
             }
             Door::NotConfirmed(message) => {
                 let says = said(&message);
+                self.is_answered(at);
                 return self.passkey_came_to(home, Some(Passkey::Refused { says }), now, acts);
             }
             Door::Unreached => (Note::Unreached {}, false),

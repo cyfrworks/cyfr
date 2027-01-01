@@ -51,6 +51,8 @@ pub enum Passkey {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         instead: bool,
     },
+    /// They signed it, by either way, and the home has not answered yet.
+    Signed {},
     /// The system opened no browser.
     NoBrowser {},
     /// They did not in time.
@@ -496,6 +498,18 @@ impl std::fmt::Debug for Submit {
 
 fn home(value: &Value) -> Option<Home> {
     Home::parse(value.as_text()?)
+}
+
+impl Page {
+    /// Whether the system asks for a passkey over it, in a window that says
+    /// nothing of what for: this page does.
+    pub fn is_asked_over(&self) -> bool {
+        match self {
+            Self::Homes { confirms, .. } => confirms.is_some(),
+            Self::SignIn(step) => matches!(step, SignInPage::Passkey { .. }),
+            _ => false,
+        }
+    }
 }
 
 impl Submit {

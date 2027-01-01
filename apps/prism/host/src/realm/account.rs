@@ -8,7 +8,6 @@
 //! caller can have something signed, or a home dialed, for a person who is
 //! signed out (rule 7).
 
-use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::{Class, GateRejection};
@@ -20,7 +19,6 @@ use crate::keys::HolderError;
 use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
-use crate::passkeys::{Ask, Given, Ungiven};
 use crate::refusals::refused;
 use crate::signin::{self, Directory, Failure, Holdup, SignIn, Step, Touch};
 use crate::system::page::{Notice, Page, Passkey, SignInAct, SignInPage};
@@ -258,22 +256,6 @@ impl Homes {
         }
     }
 
-    /// Has the system ask for a passkey, and not before the device is open: behind
-    /// a lock there is nobody to read what it is for.
-    pub(super) fn has_asked(&mut self, ask: Ask, acts: &mut Vec<Act>) {
-        if self.stands.is_open() {
-            acts.push(Act::Ask(ask));
-        } else {
-            self.unasked = Some(ask);
-        }
-    }
-
-    /// Takes that question away.
-    pub(super) fn has_unasked(&mut self, acts: &mut Vec<Act>) {
-        self.unasked = None;
-        acts.push(Act::Unask);
-    }
-
     fn present_step(&mut self, now: Now, acts: &mut Vec<Act>) {
         let Some(number) = self.sign_in_page else {
             return self.ask_to_sign_in(now, acts);
@@ -436,22 +418,6 @@ impl Homes {
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
         self.confirms_no_more(Some(Passkey::NoBrowser {}), now, &mut acts);
-        acts
-    }
-
-    /// What came of the system's asking for a passkey over `challenge`.
-    pub fn given(
-        &mut self,
-        challenge: &Digest,
-        came: Result<Given, Ungiven>,
-        now: Now,
-    ) -> Vec<Act> {
-        if let Some(acts) = self.given_for_a_home(challenge, &came, now) {
-            return acts;
-        }
-        let done = self.sign_in.given(challenge, came, now.wall);
-        let mut acts = Vec::new();
-        self.signed(done, now, &mut acts);
         acts
     }
 

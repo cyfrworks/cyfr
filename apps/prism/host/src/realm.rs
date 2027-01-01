@@ -34,7 +34,7 @@ use zeroize::Zeroizing;
 
 use self::account::Trial;
 use self::adding::Adding;
-use self::confirming::Confirming;
+use self::confirming::{Confirming, Pressed};
 use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -429,8 +429,6 @@ struct Enrolled {
     /// What its person is to sign to let this device in, until it came back or is
     /// over.
     confirms: Option<Confirming>,
-    /// Whether they asked to do that in the browser, as they pressed last.
-    in_browser: bool,
     channel: Channel,
     sync: Sync,
     /// Which of all enrollments of the process it is.
@@ -644,8 +642,11 @@ pub struct Homes {
     keys: Keys,
     /// How the device stood when that was last acted on.
     stands: DeviceState,
-    /// What the system is asked for a passkey once the device is open again.
+    /// What the system is asked for a passkey once that can be read
+    /// (`has_asked`).
     unasked: Option<Ask>,
+    /// What it asks now.
+    asks: Option<Digest>,
     sign_in: SignIn,
     /// What the next start finds.
     kept: Kept,
@@ -659,8 +660,9 @@ pub struct Homes {
     /// What homes had signed to let this device in, and is waited for no more: a
     /// page that is still open may hand it over once more.
     confirmed: VecDeque<Request>,
-    /// What the system asks a passkey for now, for a home.
-    asks: Option<Digest>,
+    /// The press by which its person lets this device in at a home, until that
+    /// one said what they sign.
+    pressed: Option<Pressed>,
     /// Whether its person asked for the page that adds one, and not the list.
     adds: bool,
     /// Whoever asked for the menu at the name of the home, while that is open.
@@ -764,6 +766,7 @@ impl Homes {
             homes: Vec::new(),
             stands: keys.state(),
             unasked: None,
+            asks: None,
             keys,
             sign_in,
             sign_in_page: None,
@@ -772,7 +775,7 @@ impl Homes {
             adding: None,
             offered: None,
             confirmed: VecDeque::new(),
-            asks: None,
+            pressed: None,
             adds: false,
             offering: None,
             step: Step::Start,
@@ -912,7 +915,6 @@ impl Homes {
             name: name.to_owned(),
             note: None,
             confirms: None,
-            in_browser: false,
             channel: Channel::new(known, self.draw.clone()),
             sync,
             nth: self.last,
@@ -2169,7 +2171,8 @@ impl Homes {
                 }
             }
         }
-        self.asks_while_it_is_said(acts);
+        self.waits_while_they_do();
+        self.asks_while_it_is_said(now, acts);
     }
 
     /// A form calls its home, in the session it was opened in. From a page that
@@ -2216,6 +2219,7 @@ impl Homes {
                 self.show_rows(now, acts);
             }
             Submit::Homes(HomesAct::Stop) => {
+                self.waits_for_no_request();
                 if !self.stops_asking(now, acts) {
                     self.stops_adding(number, now, acts);
                 }
@@ -2392,7 +2396,6 @@ impl Homes {
         if self.stands == DeviceState::Unlocked {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
-            acts.extend(self.unasked.take().map(Act::Ask));
         } else {
             // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));
@@ -3304,6 +3307,7 @@ impl Realm {
 
 mod account;
 mod adding;
+mod asking;
 mod choosing;
 mod confirming;
 mod door;

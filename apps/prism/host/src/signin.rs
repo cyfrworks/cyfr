@@ -46,6 +46,15 @@ use crate::wire::{Fields, Text, Unfit};
 /// How long an attempt can be returned to.
 pub const ATTEMPT_MS: Millis = 600_000;
 
+/// How far apart this device's clock and that of whoever asks may be.
+pub const CLOCK_MS: Millis = 300_000;
+
+/// Whether a request that ends at `expires_at` may be signed at `now`: it is not
+/// over, and is good for no longer than the account's pages take.
+pub fn is_in_time(expires_at: Wall, now: Wall) -> bool {
+    now < expires_at && expires_at - now <= ATTEMPT_MS + CLOCK_MS
+}
+
 /// How long after its attempt a key is kept for a directory that does not
 /// answer.
 pub const KEPT_MS: Millis = 24 * 3_600_000;

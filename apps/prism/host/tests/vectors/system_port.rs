@@ -90,6 +90,7 @@ fn passkey(json: &Json) -> Passkey {
         "opened" => Passkey::Opened {
             instead: of.get("instead").is_some(),
         },
+        "signed" => Passkey::Signed {},
         "no_browser" => Passkey::NoBrowser {},
         "over" => Passkey::Over {},
         "other_account" => Passkey::OtherAccount {},
