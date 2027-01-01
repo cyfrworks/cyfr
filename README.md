@@ -2,7 +2,11 @@
   <img src=".github/logo.png" alt="CYFR" width="200" />
 </p>
 
+<p align="center"><strong>A secure alchemy lab for your circle — human and agent</strong></p>
+
 <p align="center">CYFR is said <em>cipher</em>.</p>
+
+CYFR is a workspace for working with AI, on a machine of your own. You talk there with the people you let in, and with your assistant, called Aqua. Each person has their own Aqua, and a private place for their threads, files, schedules, credentials and small programs.
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-alpha-orange" alt="Status: alpha" />
@@ -13,10 +17,6 @@ Status: alpha. CYFR works end to end and is tested hard. Between releases a chan
 # Prompts aren't permissions
 
 A prompt can tell a model what not to do, but you can only hope it obeys. CYFR controls what a model can reach through it: the tools it is offered, the hosts it may call, and the keys it may use. A key stays with CYFR, which attaches it to the request that uses it and never gives it to the model.
-
-# What is CYFR
-
-CYFR is a workspace for working with AI, on a machine of your own. It gives each person an assistant, called Aqua, and a private place for their threads, files, schedules, credentials and small programs.
 
 **Models propose; CYFR decides.** Aqua can ask for an action. CYFR checks it against what you allowed, asks you on a card where you have not said, and only then does it. The brain is rented; the keys stay with you.
 
