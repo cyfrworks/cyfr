@@ -1,21 +1,30 @@
-name: What Windows offers of Hello, tried
+name: A menu over a page, tried
 on: { push: { branches: ["try/na-proof-win*"] } }
 permissions: { contents: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 jobs:
-  hello:
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm], n: [1, 2, 3, 4] } }
+  deaf:
+    strategy: { fail-fast: false, matrix: { on: [windows-11-arm, windows-2025] } }
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
+      - if: matrix.on == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $wsl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item -Path $wsl -Force | Out-Null
+          Set-ItemProperty -Path $wsl -Name Debugger -Value 'none.exe'
+          Stop-Process -Name WWAHost, StartMenuExperienceHost, wsl, OneDrive, SystemPropertiesPerformance -Force -ErrorAction SilentlyContinue
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-      - run: cargo build --release --manifest-path tests/prism-app-proof/menus/Cargo.toml --target-dir menus-target && cp menus-target/release/menus.exe .
-      - run: node tests/prism-app-proof/hello-6.mjs
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "pictures-${{ matrix.on }}-${{ matrix.n }}", path: pictures }
+      - run: cargo build --release --manifest-path deaf-menu/Cargo.toml --target-dir deaf-target
+      - shell: pwsh
+        run: |
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+          [Environment]::OSVersion.Version.ToString(); (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+          foreach ($how in @(@('twitch'), @('rest'), @('twitch','disabled'), @('rest','disabled'), @('twitch'), @('twitch','disabled'))) {
+            $p = Start-Process deaf-target/release/deaf-menu.exe -ArgumentList $how -PassThru -RedirectStandardOutput out.txt -NoNewWindow
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); "== $how : was not through" }
+            "== $how : " + (Get-Content out.txt | Select-Object -First 1) + " | " + (Get-Content out.txt | Select-Object -Last 1)
+          }
