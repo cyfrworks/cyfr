@@ -208,6 +208,24 @@ test("nor does it close what is shown after the system's window, or fill in anyt
   assert.equal(hand.types(address as FakeElement, "h").defaultPrevented, false);
 });
 
+test("whoever answered the system's window types for it no more: what takes the place of the card they signed has its key under the keyboard at once", async () => {
+  const { shows, says, button, answered, document, hand, guard } = surfaced();
+  const token = shows({ t: "card", card: fresh, own: true });
+  says({ t: "wait", token });
+  assert.equal(guard.lent, true);
+  // The host has the signature: they answered, and nothing more is typed for that window.
+  says({ t: "signed", token });
+  assert.equal(guard.lent, false);
+  // What says how it ended comes in the same document, in the card's place.
+  says({ t: "close", token, why: "replaced" });
+  const ended = shows({ t: "page", page: { page: "notice", notice: "lost", title: "Store this credential", again: false } });
+  assert.equal(document.activeElement, button("Close"));
+  hand.enter(button("Close"));
+  hand.release(button("Close"), "Enter");
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "closed", token: ended });
+});
+
 test("a card that goes with what was filled in to a form is cancelled by a second press, and any other by one", () => {
   const { shows, says, wait, card, button, answered } = surfaced();
   shows({ t: "card", card: fresh, own: true, filled: true });

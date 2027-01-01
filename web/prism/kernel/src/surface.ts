@@ -423,6 +423,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
           moves(true);
           return asked.waits(PRESENCE);
         case "signed":
+          guard.answered();
           moves(true);
           return asked.waits(SIGNED);
         case "leaves":
