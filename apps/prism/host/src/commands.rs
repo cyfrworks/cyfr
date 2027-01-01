@@ -157,8 +157,17 @@ pub fn admitted(
 /// only the host may. Each dialog of a page's own answers at once as one that
 /// was dismissed, and the editor's command that prints does nothing. What picks
 /// files, a day, a colour, a screen, a device, a passkey, or a program to share
-/// with is not there; nor is the page as the whole screen, a picture that
-/// floats over every window, or a pointer that is kept from its person.
+/// with is not there; nor is what its person copied, the page as the whole
+/// screen, a picture that floats over every window, or a pointer that is kept
+/// from its person.
+///
+/// The engine's own menu comes only where one types and on what is selected, to
+/// cut, copy and paste. Elsewhere it would offer to go back or to load the page
+/// anew, which are no steps of the app's.
+///
+/// WebKit does not run it in the empty document that stands in a frame until
+/// the frame's own has come, or for good where the policy keeps that out. So
+/// there each of these is the engine's to refuse too (prism.md §5.3).
 pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [globalThis, "RTCPeerConnection", undefined],
   [globalThis, "webkitRTCPeerConnection", undefined],
@@ -174,6 +183,7 @@ pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [globalThis, "showOpenFilePicker", undefined],
   [globalThis, "showSaveFilePicker", undefined],
   [HTMLInputElement.prototype, "showPicker", undefined],
+  [HTMLSelectElement.prototype, "showPicker", undefined],
   [Element.prototype, "requestFullscreen", undefined],
   [Element.prototype, "requestPointerLock", undefined],
   [Element.prototype, "webkitRequestFullScreen", undefined],
@@ -185,6 +195,7 @@ pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [HTMLVideoElement.prototype, "webkitEnterFullscreen", undefined],
   [HTMLVideoElement.prototype, "webkitSetPresentationMode", undefined],
   [Navigator.prototype, "bluetooth", undefined],
+  [Navigator.prototype, "clipboard", undefined],
   [Navigator.prototype, "credentials", undefined],
   [Navigator.prototype, "hid", undefined],
   [Navigator.prototype, "mediaDevices", undefined],
@@ -193,7 +204,14 @@ pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [Navigator.prototype, "usb", undefined],
 ]) {
   Object.defineProperty(of, name, { value, writable: false, configurable: false });
-}"#;
+}
+addEventListener("contextmenu", (event) => {
+  const [at] = event.composedPath();
+  const types = "textarea, input:not([type=button], [type=checkbox], [type=color], [type=file], [type=radio], [type=range], [type=submit])";
+  const selected = getSelection()?.rangeCount ? [...getSelection().getRangeAt(0).getClientRects()] : [];
+  const isOn = ({ left, right, top, bottom }) => left <= event.clientX && event.clientX <= right && top <= event.clientY && event.clientY <= bottom;
+  if (!at.isContentEditable && !at.matches?.(types) && !selected.some(isOn)) event.preventDefault();
+}, true);"#;
 
 #[cfg(test)]
 mod tests {
