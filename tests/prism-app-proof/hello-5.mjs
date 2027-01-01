@@ -9,12 +9,12 @@ await hand("presses", S, "text", "PIN (Windows Hello)"); await hand("presses", S
 await hand("types", A, "password text", "New PIN", PIN); await hand("types", A, "password text", "Confirm PIN", PIN); await hand("presses", A, "button", "OK"); await hand("sees", S, "Change PIN"); await hand("presses", S, "button", "Close Settings");
 console.log(`== a PIN: ${await available()}`);
 await run("cmd", ["/c", "start", "", "msedge", "--no-first-run", "about:blank"], { stdio: "ignore" }); await wait(6000); await picture("edge");
-for (const [kind, by] of [["alone", "pin"], ["owned", "pin"], ["owned", "cancel"], ["owned-front", "pin"], ["owned-on", "pin"], ["owned", "pin"]]) {
+for (const [kind, by] of [["owned-again", "pin"], ["owned-again", "cancel"], ["owned-again", "aside"], ["owned-main", "pin"], ["owned-main-front", "pin"], ["owned-on-front", "pin"], ["alone-again", "pin"]]) {
   const child = spawn(over, [kind], { stdio: ["ignore", "pipe", "inherit"] }); let said = ""; child.stdout.on("data", (it) => (said += it)); const ended = new Promise((r) => child.once("exit", r));
   await wait(1500);
   await tried(`${kind} by ${by}`, async () => {
     await hand("presses", "over", "button", "Sign here"); let i = 0; for (; i < 50 && !(await hand("shows", A)); i++) await wait(200); if (i === 50) { await picture(`${kind}-never-asks`); return { never: await hand("before"), shows: await hand("shows", "over") }; } await wait(2500); await picture(`${kind}-asks`);
-    if (by === "pin") await hand("writes", PIN); else await hand("presses", A, "button", "Cancel");
+    if (by === "aside") { await hand("presses", "over", "button", "Sign here"); await wait(1500); await picture(`${kind}-pressed-aside`); console.log(`== after a press beside it: ${JSON.stringify(await hand("before"))}`); await hand("presses", A, "password text", "PIN"); await wait(500); console.log(`== and one on it: ${JSON.stringify(await hand("before"))}`); await hand("writes", PIN); } else if (by === "pin") await hand("writes", PIN); else await hand("presses", A, "button", "Cancel");
     await wait(3000); await picture(`${kind}-after-${by}`); return hand("before");
   });
   child.kill(); await ended; console.log(said);

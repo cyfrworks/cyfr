@@ -22,7 +22,8 @@ fn called(w: HWND) -> String {
         let mut t = [0u16; 100]; let n = GetWindowTextW(w, &mut t) as usize; let mut c = [0u16; 100]; let k = GetClassNameW(w, &mut c) as usize;
         let mut path = [0u16; 400]; let mut size = 400;
         let whose = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).and_then(|p| { let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut size); let _ = CloseHandle(p); r }).map(|()| String::from_utf16_lossy(&path[..size as usize])).unwrap_or_default();
-        format!("{}:{}({})", whose.rsplit('\\').next().unwrap(), String::from_utf16_lossy(&t[..n]), String::from_utf16_lossy(&c[..k]))
+        let top = if GetWindowLongPtrW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 { "topmost " } else { "" };
+        format!("{top}{}:{}({})", whose.rsplit('\\').next().unwrap(), String::from_utf16_lossy(&t[..n]), String::from_utf16_lossy(&c[..k]))
     }
 }
 fn now() -> String {
@@ -31,16 +32,19 @@ fn now() -> String {
         format!("front {} owned by {} | MAIN {} ASKS {}", called(f), called(owner), if IsWindowEnabled(at(&M)).as_bool() { "on" } else { "off" }, if IsWindowEnabled(at(&S)).as_bool() { "on" } else { "off" })
     }
 }
+static ASKED: AtomicIsize = AtomicIsize::new(0);
 fn asks() {
-    let it = at(&S).0 as isize;
+    if ASKED.swap(1, SeqCst) == 1 { println!("pressed while it is asked"); return; }
+    let it = at(if kind("main") { &M } else { &S }).0 as isize;
     std::thread::spawn(move || {
         let verifier = factory::<UserConsentVerifier, IUserConsentVerifierInterop>().unwrap();
         let _ = UserConsentVerifier::CheckAvailabilityAsync().and_then(|it| it.join());
         let prompt: windows_future::IAsyncOperation<UserConsentVerificationResult> = unsafe { verifier.RequestVerificationForWindowAsync(HWND(it as *mut _), &HSTRING::from("Sign “Store this credential” in CYFR")) }.unwrap();
+        if kind("again") { println!("asked: {}", now()); let was = unsafe { EnableWindow(at(&S), true) }; println!("enabled again, and was {}: {}", if was.as_bool() { "off" } else { "on" }, now()); }
         if kind("on") { std::thread::sleep(Duration::from_millis(1500)); unsafe { let _ = EnableWindow(at(&M), true); } println!("MAIN is enabled"); }
         let came = prompt.join();
         println!("{:?} at that moment: {}", came, now());
-        if kind("front") { let did = unsafe { SetForegroundWindow(HWND(it as *mut _)) }; println!("SetForegroundWindow: {} then {}", did.as_bool(), now()); }
+        if kind("front") { let did = unsafe { SetForegroundWindow(at(&S)) }; println!("SetForegroundWindow: {} then {}", did.as_bool(), now()); }
     });
 }
 extern "system" fn hears(w: HWND, m: u32, a: WPARAM, l: LPARAM) -> LRESULT {
