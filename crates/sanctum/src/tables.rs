@@ -78,14 +78,14 @@ arca::domain! {
 }
 
 arca::statements! { SanctumTables;
-    PERSON = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after FROM sanctum_people WHERE person_id = :person_id";
-    PERSON_OF = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after FROM sanctum_people WHERE account = :account";
+    PERSON = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people WHERE person_id = :person_id";
+    PERSON_OF = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people WHERE account = :account";
     PEOPLE = query "SELECT count(*) AS count FROM sanctum_people";
     ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted' AND NOT (paused = 2 AND read_at = 0)";
-    PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
-    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh JOIN sanctum_athanors a ON a.athanor_id = sh.athanor_id WHERE a.person_id = p.person_id AND sh.state = 'live') OR person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR administrator = 1 AND person_id IN (SELECT a.person_id FROM sanctum_vault_entries c JOIN sanctum_athanors a ON a.athanor_id = c.athanor_id WHERE c.kind = 'oauth_client' AND c.state = 'live')) ORDER BY person_id";
-    ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after);
-    SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at, paused = :paused, closed_after = :closed_after" where "person_id = :person_id";
+    PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
+    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh JOIN sanctum_athanors a ON a.athanor_id = sh.athanor_id WHERE a.person_id = p.person_id AND sh.state = 'live') OR person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR administrator = 1 AND person_id IN (SELECT a.person_id FROM sanctum_vault_entries c JOIN sanctum_athanors a ON a.athanor_id = c.athanor_id WHERE c.kind = 'oauth_client' AND c.state = 'live')) ORDER BY person_id";
+    ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread);
+    SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at, paused = :paused, closed_after = :closed_after, unread = :unread" where "person_id = :person_id";
 
     ATHANOR = query "SELECT athanor_id, person_id, name, state, security_rev, archived_at FROM sanctum_athanors WHERE athanor_id = :athanor_id";
     ATHANOR_OF = query "SELECT athanor_id, person_id, name, state, security_rev, archived_at FROM sanctum_athanors WHERE person_id = :person_id";
@@ -158,10 +158,10 @@ arca::statements! { SanctumTables;
     ADD_SESSION = insert sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended);
     SET_SESSION = update sanctum_sessions set "expires_at = :expires_at, ended = :ended" where "session_id = :session_id";
 
-    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at, ended_by FROM sanctum_devices WHERE device_kid = :device_kid";
-    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at, ended_by FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
-    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at, ended_by);
-    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, put_out = :put_out, suspended = :suspended, unread = :unread, at = :at, ended_by = :ended_by" where "device_kid = :device_kid";
+    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, suspended, at, ended_by FROM sanctum_devices WHERE device_kid = :device_kid";
+    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, suspended, at, ended_by FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
+    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, suspended, at, ended_by);
+    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, suspended = :suspended, at = :at, ended_by = :ended_by" where "device_kid = :device_kid";
 
     STANDING = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE standing_id = :standing_id";
     STANDINGS_OF = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE athanor_id = :athanor_id ORDER BY standing_id";
@@ -247,7 +247,8 @@ arca::statements! { SanctumTables;
 
 
     // What a declared restore takes away, of a whole table at once.
-    RAISE_PEOPLE = update sanctum_people set "security_rev = security_rev + 1" where "1";
+    // What the snapshot knew of an account lets no device of its person's in.
+    RAISE_PEOPLE = update sanctum_people set "security_rev = security_rev + 1, unread = 1" where "1";
     RAISE_ATHANORS = update sanctum_athanors set "security_rev = security_rev + 1" where "1";
     RAISE_THREADS = update sanctum_shared_threads set "security_rev = security_rev + 1" where "1";
     RAISE_STANDINGS = update sanctum_standings set "security_rev = security_rev + 1" where "1";
@@ -259,11 +260,7 @@ arca::statements! { SanctumTables;
     DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
     // The key that let one in stays with it: what takes that away takes its way
     // back, too. One that only waited to be let in waits on.
-    SUSPEND_DEVICES = update sanctum_devices set "suspended = 1, state = 'removed', certificate = NULL, put_out = 1, at = :at" where "state = 'admitted'";
-    // One that an earlier restore put out is of this one's snapshot, too. So is
-    // one that waits: its key may have been taken away since.
-    UNREAD_DEVICES = update sanctum_devices set "unread = 1" where "put_out = 1 OR state = 'waiting'";
-    READ_DEVICES = update sanctum_devices set "unread = 0" where "person_id = :person_id AND unread = 1";
+    SUSPEND_DEVICES = update sanctum_devices set "suspended = 1, state = 'removed', certificate = NULL, at = :at" where "state = 'admitted'";
     // One whose device its person removed before is out with that, and stays so.
     SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "device_kid IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted')";
     // An installation that no device came through, and one of somebody the home
@@ -635,6 +632,7 @@ impl Record for PersonRow {
             read_at: read.number("read_at")?,
             paused: Paused::of(read.number("paused")?).ok_or(corrupt(read.table))?,
             closed_after: read.maybe_number("closed_after")?.map(Seq),
+            unread: read.flag("unread")?,
         })
     }
 }
@@ -654,6 +652,7 @@ fn person(row: &PersonRow) -> Binds {
             "closed_after",
             maybe(row.closed_after, |Seq(at)| number(at)),
         ),
+        ("unread", flag(row.unread)),
     ])
 }
 
@@ -1298,9 +1297,7 @@ impl Record for DeviceRow {
             certificate: read.maybe_text("certificate")?.map(str::to_owned),
             signer: read.maybe_parsed("signing_kid", Digest::parse)?,
             state: read.parsed("state", device_state_of)?,
-            put_out: read.flag("put_out")?,
             suspended: read.flag("suspended")?,
-            unread: read.flag("unread")?,
             at: read.number("at")?,
             ended_by: read.maybe_parsed("ended_by", |it| serde_json::from_str(it))?,
         })
@@ -1316,9 +1313,7 @@ fn device(row: &DeviceRow) -> Binds {
         ("certificate", maybe(row.certificate.as_ref(), text)),
         ("signing_kid", maybe(row.signer, text)),
         ("state", text(device_state_word(row.state))),
-        ("put_out", flag(row.put_out)),
         ("suspended", flag(row.suspended)),
-        ("unread", flag(row.unread)),
         ("at", number(row.at)),
         ("ended_by", maybe(row.ended_by.as_ref().map(kept_as), text)),
     ])
@@ -2248,6 +2243,7 @@ impl RowsMut<'_, '_> {
             "read_at",
             "paused",
             "closed_after",
+            "unread",
         ];
         self.run(SET_PERSON, person(row).only(&names))
     }
@@ -2365,12 +2361,6 @@ impl RowsMut<'_, '_> {
         self.takes(DROP_LINK_PEERS_OF, Binds(vec![("person_id", text(person))]))
     }
 
-    /// The account of `person` was read: whichever device of theirs a restore
-    /// suspended waits for them from here on.
-    pub(crate) fn read_since(&self, person: PersonId) -> Kept<()> {
-        self.run(READ_DEVICES, Binds(vec![("person_id", text(person))]))
-    }
-
     /// Lists no installation by the device `kid` any more, but for `but`.
     pub(crate) fn drop_link_peers_by(&self, kid: &Digest, but: Option<&PeerKey>) -> Kept<()> {
         let binds = Binds(vec![
@@ -2405,9 +2395,7 @@ impl RowsMut<'_, '_> {
             "certificate",
             "signing_kid",
             "state",
-            "put_out",
             "suspended",
-            "unread",
             "at",
             "ended_by",
         ];
@@ -2838,8 +2826,7 @@ impl RowsMut<'_, '_> {
         ] {
             self.run(change, Binds(Vec::new()))?;
         }
-        self.run(SUSPEND_DEVICES, Binds(vec![("at", number(now))]))?;
-        self.run(UNREAD_DEVICES, Binds(Vec::new()))
+        self.run(SUSPEND_DEVICES, Binds(vec![("at", number(now))]))
     }
 
     /// Spends the home's setup token at `now`, if nobody has: one a

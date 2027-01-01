@@ -45,15 +45,29 @@ fn admitted(command: Command, webview: &Webview, shell: &Shell) -> Result<u64, G
         .ok_or_else(|| Fault::EpochOver.rejection())
 }
 
+/// The same of one that is to be given a channel. On Linux it takes until every
+/// page's process is shut in, and who called may be gone by then.
+fn admitted_to_hear(
+    command: Command,
+    webview: &Webview,
+    shell: &Shell,
+) -> Result<u64, GateRejection> {
+    #[cfg(target_os = "linux")]
+    {
+        let is_there = || admitted(command, webview, shell).is_ok();
+        admitted(command, webview, shell)?;
+        crate::sandbox::admit(webview, is_there).map_err(Fault::rejection)?;
+    }
+    admitted(command, webview, shell)
+}
+
 #[tauri::command(async)]
 pub fn bridge_listen(
     webview: Webview,
     shell: State<'_, Shell>,
     channel: Channel,
 ) -> Result<(), GateRejection> {
-    let generation = admitted(Command::BridgeListen, &webview, &shell)?;
-    #[cfg(target_os = "linux")]
-    crate::sandbox::admit(&webview).map_err(Fault::rejection)?;
+    let generation = admitted_to_hear(Command::BridgeListen, &webview, &shell)?;
     shell
         .bridge_listen(generation, channel)
         .map_err(Fault::rejection)
@@ -77,9 +91,7 @@ pub fn system_listen(
     shell: State<'_, Shell>,
     channel: Channel,
 ) -> Result<(), GateRejection> {
-    let instance = admitted(Command::SystemListen, &webview, &shell)?;
-    #[cfg(target_os = "linux")]
-    crate::sandbox::admit(&webview).map_err(Fault::rejection)?;
+    let instance = admitted_to_hear(Command::SystemListen, &webview, &shell)?;
     shell.system_listen(instance, channel);
     Ok(())
 }
