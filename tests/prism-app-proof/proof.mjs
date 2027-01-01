@@ -206,17 +206,15 @@ async function slice() {
   const written = await signs.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
   assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
   await hand("Google Chrome", "presses", "button", "Open CYFR");
-  await sees("Your CYFRs");
+  await sees("Add a CYFR");
   // Chrome hands on no press where the desktop is X11's, so the app is not in
   // front: its person goes there, as by a desktop's list of windows.
   await ada("--pipe", "--wait", "xdotool", "search", "--onlyvisible", "--name", "^CYFR$", "windowactivate", "--sync");
   assert.match(await shows(), new RegExp(`Signed in as @${NAME} \\(…[0-9a-f]{8}\\)`));
-  await picture("your-cyfrs");
-  said("one touch later the browser hands what was signed to the app, which writes it and shows whose account it is over the list of its homes");
+  await picture("add-a-cyfr");
+  said("one touch later the browser hands what was signed to the app, which writes it and shows whose account it is, over the page that adds a home");
 
   // ── a home ──────────────────────────────────────────────────
-  await sees("Paste the link you were given.");
-  await picture("add-a-cyfr");
   await types("entry", "Link", home.setup);
   await presses("button", "Add");
   await sees("Live · home.test");
