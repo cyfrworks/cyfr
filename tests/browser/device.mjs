@@ -175,9 +175,9 @@ function frame(opcode, payload) {
 // none) the connection opens
 // with the device's hello instead, answers the sign-in request, keeps the
 // client and certificate `admitted` names, and connects under them. One that
-// waits for its person says what it is told (`waits`), asks what they sign to let
-// it in (`asks`), held to this device and the home, and says what they signed
-// (`brings`).
+// waits for its person says what it is told first (`waits`) and all it was told
+// (`told`), asks what they sign to let it in (`asks`), held to this device and the
+// home, and says what they signed (`brings`).
 // `intent` sends one and answers `{ok, result, error, ms}`, the error of the
 // class `closed` for one the channel ended before; `asleep` stops
 // reading frames, so nothing is answered, until `wake`. `peer` is the tunnel key
@@ -202,7 +202,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
   // `renew` once the device asks to renew on it.
   let expecting = purpose;
   let renewed = null;
-  const [told, requested] = [Promise.withResolvers(), Promise.withResolvers()];
+  const [waits, requested, told] = [Promise.withResolvers(), Promise.withResolvers(), []];
   let settle;
   const opened = new Promise((resolve) => { settle = resolve; });
   let closedWith;
@@ -248,7 +248,8 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
         }
         break;
       case "waits":
-        told.resolve(m.message);
+        told.push(m.message);
+        waits.resolve(m.message);
         break;
       case "let_in_request":
         requested.resolve(m.request);
@@ -343,7 +344,8 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
     get standing() { return standing; },
     get refused() { return refused; },
     get ways() { return ways; },
-    waits: told.promise,
+    waits: waits.promise,
+    told,
     async asks() {
       send({ type: "let_in" });
       const request = await requested.promise;
