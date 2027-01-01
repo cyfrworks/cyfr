@@ -18,9 +18,6 @@ private enum Answer: Int32 {
 /// after so long.
 private let lookups = 4
 private let between = 1.0
-/// Nobody closes a window within this. The Mac has one number for that and for
-/// having no passkey to give, and opens no window then.
-private let atOnce = 1.0
 
 private func text(_ start: UnsafeRawPointer, _ length: Int) -> String {
   String(decoding: UnsafeRawBufferPointer(start: start, count: length), as: UTF8.self)
@@ -49,23 +46,32 @@ private final class Question: NSObject, ASAuthorizationControllerDelegate,
   let number: UInt64
   let request: ASAuthorizationPlatformPublicKeyCredentialAssertionRequest
   let answered: Answered
+  let window = frontWindow()
   var controller: ASAuthorizationController?
-  var began = ContinuousClock.now
   var tries = 0
+  /// Whether the Mac's window was there. It is a sheet of this program's own, and
+  /// where the Mac has no passkey to give it opens none. Its error is the same as
+  /// where its person closed it.
+  var wasShown = false
 
   init(
     _ number: UInt64, _ request: ASAuthorizationPlatformPublicKeyCredentialAssertionRequest,
     _ answered: @escaping Answered
   ) {
     (self.number, self.request, self.answered) = (number, request, answered)
+    super.init()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(shows), name: NSWindow.willBeginSheetNotification, object: window)
   }
+
+  @objc func shows() { wasShown = true }
 
   func asks() {
     guard isUp(number) else { return }
     let controller = ASAuthorizationController(authorizationRequests: [request])
     controller.delegate = self
     controller.presentationContextProvider = self
-    (self.controller, began, tries) = (controller, .now, tries + 1)
+    (self.controller, tries) = (controller, tries + 1)
     // What the Mac has not at hand it says at once, and asks for no telephone:
     // the browser does that.
     controller.performRequests(options: .preferImmediatelyAvailableCredentials)
@@ -78,7 +84,7 @@ private final class Question: NSObject, ASAuthorizationControllerDelegate,
   }
 
   func presentationAnchor(for _: ASAuthorizationController) -> ASPresentationAnchor {
-    frontWindow()
+    window
   }
 
   func authorizationController(
@@ -107,16 +113,15 @@ private final class Question: NSObject, ASAuthorizationControllerDelegate,
   ) {
     guard controller === self.controller else { return }
     let why = (error as? ASAuthorizationError)?.code
-    if why == .failed, tries < lookups {
+    if why == .failed, !wasShown, tries < lookups {
       DispatchQueue.main.asyncAfter(deadline: .now() + between) { self.asks() }
       return
     }
-    let isClosed = why == .canceled && began.duration(to: .now) > .seconds(atOnce)
-    if !isClosed {
+    if !wasShown {
       let why = error as NSError
       log.info("The Mac gave no passkey: \(why.domain, privacy: .public) \(why.code)")
     }
-    ends(isClosed ? .closed : .nothing)
+    ends(wasShown ? .closed : .nothing)
   }
 }
 
