@@ -224,6 +224,8 @@ A maintainer then checks out the commit of `main` that is to be released, and ta
 scripts/release.sh <version> --notes <file> --push
 ```
 
+When the run that the tag starts is green, the release is out.
+
 - It checks and tags, and changes nothing else. The commit has to be on `main` and declare that version, and everything GitHub ran for it has to be green, `full.yml` first of all. `main` may have moved on since.
 - The note says what the release changes for a CYFR that runs, and what a person does before they update. It goes into the tag's message and is published as the release's notes. It may have 64 KiB.
 - `--push` pushes the tag, which only an administrator of the repository may. The tag starts `release.yml`, which refuses a commit that is not on `main`, or whose push there started a run of `full.yml` that is not green. It builds each image once for each architecture, runs every suite on those very images, and publishes nothing when anything is red.
@@ -238,9 +240,10 @@ When a run stops, its log says why. Then:
 
 | It stopped because | What to do |
 |---|---|
-| A service was away, or a machine failed | `gh run rerun <run> --failed`, for up to 30 days |
+| A service was away, a machine failed, or the run was cancelled | `gh run rerun <run> --failed`, for up to 30 days |
+| A test is red | Read its log, and run it again once with `gh run rerun <run> --failed`. If it is red a second time, the commit has a fault |
 | A key or a setting at GitHub was missing, or a package there is not public | Set it, then `gh run rerun <run> --failed` |
-| The commit has a fault, and the tag is there | Fix it on `main`. Take the tag away with `git push origin :refs/tags/<version>` and `git tag -d <version>`, and tag the new commit. The old run changes nothing any more, even if it is run again |
+| The commit has a fault, and the tag is there | If its run is still going, end it with `gh run cancel <run>`: the new one would wait for it. Fix the fault on `main`. Take the tag away with `git push origin :refs/tags/<version>` and `git tag -d <version>`, and tag the new commit. The old run changes nothing any more, even if it is run again |
 | Another release came between, the draft was deleted by hand, or the provenance is gone, which the run keeps for five days | `gh run rerun <run>`, all of its jobs |
 | The release is out, and a name of its images is missing or `:latest` is behind | `gh workflow run names.yml -f version=<version>`, at any time |
 | The release is out, and bad, or is not what was checked | Make the next version. Nothing of one that is out is changed or taken away |
