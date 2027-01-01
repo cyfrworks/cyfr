@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
 )
 
@@ -74,6 +76,132 @@ func TestRestorePutsTheLinksRegionBack(t *testing.T) {
 			}
 			if !strings.Contains(out, "Putting the link's relay region back...\n") {
 				t.Errorf("the restore did not say it puts the region back:\n%s", out)
+			}
+		})
+	}
+}
+
+// Where the link of a CYFR stays over a restore of its own snapshot, it leads where
+// it did: the region this machine keeps stays too, since a link names it. One that
+// keeps none that reads, as where its volume is gone, has the snapshot's, and
+// whether the computers have that link still is not known, which is said.
+func TestALinkThatStaysKeepsItsRegion(t *testing.T) {
+	key := func(own, psk string) string {
+		return "privkey:" + strings.Repeat(own, 64) + ",psk:" + strings.Repeat(psk, 64)
+	}
+	for name, c := range map[string]struct {
+		here, want, says string
+	}{
+		"one that reads":  {"3\n", "3\n", restoredLinkStays},
+		"one that is not": {"eu\n", "7\n", linkAgain},
+		"none":            {"", "7\n", linkAgain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				s.linkRegion("7\n")
+				s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_KEY="+key("1", "2")+"\nCYFR_LINK_SECRET="+linkSecret+"\n")
+			})
+			r.edit(".env", strings.Replace(string(r.live), key("1", "2"), key("3", "4"), 1))
+			if c.here != "" {
+				r.linkRegion(c.here)
+			} else if err := os.RemoveAll(r.linkVolume()); err != nil {
+				t.Fatal(err)
+			}
+			out, err := r.restore(false)
+			if err != nil {
+				t.Fatalf("restore answered %v\n%s", err, out)
+			}
+			if got := envAssignments(".env")[link.KeyVar]; got != key("3", "4") {
+				t.Error("the restore gave the CYFR the tunnel key of before")
+			}
+			if got := read(t, r.machineRegion()); got != c.want || slices.ContainsFunc(r.log(), writesRegion) != (c.want != c.here) {
+				t.Errorf("the region is %q, want %q", got, c.want)
+			}
+			for _, says := range []string{restoredLinkStays, linkAgain} {
+				if strings.Contains(out, says+"\n") != (says == c.says) {
+					t.Errorf("of the link it said\n%s\nwant %q", out, c.says)
+				}
+			}
+		})
+	}
+}
+
+// A restore gives the link the snapshot's setting, on or off, and says so where that
+// is another than before: one that it turns off is no link that stays.
+func TestARestoreSaysWhetherTheLinkIsOn(t *testing.T) {
+	const isOff = "CYFR's private link is off, as in the snapshot, so nothing reaches CYFR through it. `cyfr access link on` turns it on.\n"
+	const isOn = "CYFR's private link is on, as in the snapshot. `cyfr access link off` turns it off.\n"
+	env := func(isOn bool, relay string) string {
+		text := scenarioEnv + "CYFR_LINK_SECRET=" + linkSecret + "\nCYFR_LINK_KEY=" + testLinkKey + "\nCYFR_LINK_RELAY=" + relay + "\n"
+		if isOn {
+			text += "CYFR_LINK=on\n"
+		}
+		return text
+	}
+	for name, c := range map[string]struct {
+		before, here bool
+		says         string
+	}{
+		"turned on since":  {false, true, isOff},
+		"turned off since": {true, false, isOn},
+		"off as before":    {false, false, ""},
+		"on as before":     {true, true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.edit(".env", env(c.before, "first.example.com")) })
+			r.edit(".env", env(c.here, "second.example.com"))
+			out, err := r.restore(false)
+			if err != nil {
+				t.Fatalf("restore answered %v\n%s", err, out)
+			}
+			for _, says := range []string{isOff, isOn} {
+				if strings.Contains(out, says) != (says == c.says) {
+					t.Errorf("it said\n%s\nwant %q", out, c.says)
+				}
+			}
+			if strings.Contains(out, restoredLinkStays) != c.before {
+				t.Errorf("of a link that is on after it, %v, it said\n%s", c.before, out)
+			}
+		})
+	}
+}
+
+// A restore that gives CYFR another browser address has nginx's site in CYFR's folder
+// be for that one, as the change to it would, and says what their proxy has to serve.
+func TestARestoreSettlesTheProxysSite(t *testing.T) {
+	proxied := func(t *testing.T, name string) {
+		t.Helper()
+		if err := runAccess(t.Context(), access.BrowserProxy, accessOptions{domain: name, proxyHops: "1"}, true, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	site := func(name string) string {
+		return nginxSiteNote + nginxSite(access.Head{Host: name, Publish: access.DefaultPublish})
+	}
+	for name, c := range map[string]struct {
+		before string
+		edit   string
+		want   string
+		says   string
+	}{
+		"of a proxy":     {"first.example.com", "", site("first.example.com"), "Your proxy has to serve https://first.example.com and forward to 127.0.0.1:4001.\n"},
+		"of none":        {"", "", "<absent>", "Removed " + nginxSiteFile},
+		"over an edited": {"first.example.com", "# mine\n", site("second.example.com") + "# mine\n", nginxSiteFile + " is left as it is, since you changed it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(*updateScenario) {
+				if c.before != "" {
+					proxied(t, c.before)
+				}
+			})
+			proxied(t, "second.example.com")
+			r.edit(nginxSiteFile, read(t, nginxSiteFile)+c.edit)
+			out, err := r.restore(false)
+			if err != nil {
+				t.Fatalf("restore answered %v\n%s", err, out)
+			}
+			if got := read(t, nginxSiteFile); got != c.want || !strings.Contains(out, c.says) {
+				t.Errorf("it said\n%s\nand left\n%s", out, got)
 			}
 		})
 	}

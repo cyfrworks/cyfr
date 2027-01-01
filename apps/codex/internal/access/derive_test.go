@@ -63,34 +63,31 @@ func TestDeriveVectors(t *testing.T) {
 	}
 }
 
-// Kept derives every vector's head again, browser address and all, with
-// only its link changed: on selects the link's profile and writes
-// CYFR_LINK=on, off selects none and removes the line. It reads the head
-// as .env holds it after the vector's change, whose stated trust .env then
-// states.
-func TestKeptChangesTheLinkAlone(t *testing.T) {
+// A change of the link alone derives every vector's head again, browser address
+// and all, with only its link changed, and with no tailnet machine to ask: on
+// selects the link's profile and writes CYFR_LINK=on, off selects none and
+// removes the line.
+func TestAChangeOfTheLinkAloneKeepsTheHead(t *testing.T) {
 	kept := 0
 	for _, v := range readVectors(t).Derive {
 		if v.Head == nil {
 			continue
 		}
 		cur := v.Current
-		if v.Target["hops"] != "" {
-			cur.Trusted = true
-		}
+		cur.Head = *v.Head
 		for _, link := range []string{LinkOn, LinkOff} {
-			d, err := Derive(Kept(*v.Head, link), cur, v.Join)
+			d, err := Derive(LinkTarget(link), cur, nil)
 			if err != nil {
-				t.Errorf("%s: Kept(%s) does not derive: %v", v.Name, link, err)
+				t.Errorf("%s: the link %s does not derive: %v", v.Name, link, err)
 				continue
 			}
 			want := *v.Head
 			want.Profiles = Profiles(want.Browser, link == LinkOn)
 			if !reflect.DeepEqual(d.Head, want) || d.Head.Link() != (link == LinkOn) {
-				t.Errorf("%s: Kept(%s) derives\n %+v\nwant %+v", v.Name, link, d.Head, want)
+				t.Errorf("%s: the link %s derives\n %+v\nwant %+v", v.Name, link, d.Head, want)
 			}
 			if got := d.Assignments["CYFR_LINK"]; got != map[string]string{LinkOn: LinkOn, LinkOff: ""}[link] || (link == LinkOff) != slices.Contains(d.Removals, "CYFR_LINK") {
-				t.Errorf("%s: Kept(%s) assigns CYFR_LINK=%q and removes %v", v.Name, link, got, d.Removals)
+				t.Errorf("%s: the link %s assigns CYFR_LINK=%q and removes %v", v.Name, link, got, d.Removals)
 			}
 			kept++
 		}

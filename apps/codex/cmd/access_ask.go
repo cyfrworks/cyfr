@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -323,16 +322,17 @@ func readSite(held string) (serves string, isOwn bool) {
 // person changed is theirs and stays. The site is printed, unless the one there
 // is for h and nobody asked. Of nginx nothing is changed.
 func settleSite(out io.Writer, h access.Head, asked bool) {
-	held, err := os.ReadFile(nginxSiteFile)
-	serves, isOwn := readSite(string(held))
+	held, err := folderFile{name: nginxSiteFile}.read()
+	serves, isOwn := readSite(string(held.data))
+	isOwn = isOwn && err == nil
 	if h.Browser != access.BrowserProxy {
-		if err == nil {
-			dropNginxSite(out, isOwn)
+		if !held.gone {
+			dropNginxSite(out, held, isOwn)
 		}
 		return
 	}
 	site := nginxSite(h)
-	if err == nil && serves == site && !asked {
+	if err == nil && !held.gone && serves == site && !asked {
 		return
 	}
 	fmt.Fprintf(out, "\nYour proxy has to serve %s and forward to %s.\n", h.PublicURL, h.Publish)
@@ -342,11 +342,20 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 	if dir, err := os.Getwd(); err == nil {
 		path = filepath.Join(dir, nginxSiteFile)
 	}
-	if !isOwn && !errors.Is(err, fs.ErrNotExist) {
+	next := held
+	next.data = []byte(nginxSiteNote + site)
+	switch {
+	case err != nil:
+	case held.gone:
+		next.gone, next.mode, next.list = false, 0o644, access.ListFor(0o644)
+	case !isOwn:
 		fmt.Fprintf(out, "%s is left as it is, since you changed it: take from above what it lacks. cyfr changes nothing of nginx: copy the site into nginx's own folder, then reload nginx.\n", path)
 		return
 	}
-	if err := writeFileAtomic(nginxSiteFile, []byte(nginxSiteNote+site), 0o644); err != nil {
+	if err == nil {
+		_, err = next.replace(held)
+	}
+	if err != nil {
 		fmt.Fprintf(out, "It could not be written to %s (%v), so copy it from above. cyfr changes nothing of nginx.\n", path, err)
 		return
 	}
@@ -354,14 +363,16 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 }
 
 // dropNginxSite is what becomes of the site in CYFR's folder once no proxy
-// serves CYFR any more: removed where it is as cyfr wrote it (isOwn), and
-// otherwise left and named, being the person's. nginx's own copy is theirs
-// either way.
-func dropNginxSite(out io.Writer, isOwn bool) {
+// serves CYFR any more, held as it was read: removed where it is as cyfr wrote
+// it (isOwn), and otherwise left and named, being the person's. nginx's own copy
+// is theirs either way.
+func dropNginxSite(out io.Writer, held folderFile, isOwn bool) {
 	const own = "The copy nginx reads, in its own folder, is yours to remove."
-	if isOwn && os.Remove(nginxSiteFile) == nil {
-		fmt.Fprintln(out, "Removed "+nginxSiteFile+", nginx's site for the address CYFR had. "+own)
-		return
+	if isOwn {
+		if change, _ := (folderFile{name: held.name, gone: true}).replace(held); change != nil {
+			fmt.Fprintln(out, "Removed "+nginxSiteFile+", nginx's site for the address CYFR had. "+own)
+			return
+		}
 	}
 	fmt.Fprintln(out, nginxSiteFile+", nginx's site for the address CYFR had, is still in CYFR's folder: remove it once you need nothing of it. "+own)
 }

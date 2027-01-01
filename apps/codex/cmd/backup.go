@@ -155,7 +155,7 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 			return fmt.Errorf("The snapshot is whole and the stack runs again, but %v", err)
 		}
 		if local := (startedLocally{}); errors.As(err, &local) {
-			fmt.Fprintf(out, "The stack runs again, on this machine alone: %v\n", err)
+			fmt.Fprintf(out, "The stack runs again, but Tailscale does not serve it: %v\n", err)
 			return nil
 		}
 		if errors.Is(err, access.ErrWaitStopped) {
@@ -180,7 +180,7 @@ func (u *updater) startAgain(reason error) error {
 		return fmt.Errorf("%s.\nThe stack was started again, but %v", text, err)
 	}
 	if local := (startedLocally{}); errors.As(err, &local) {
-		return fmt.Errorf("%s.\nThe stack was started again, on this machine alone. %v", text, err)
+		return fmt.Errorf("%s.\nThe stack was started again, but Tailscale does not serve it. %v", text, err)
 	}
 	if errors.Is(err, access.ErrWaitStopped) {
 		return u.backupLeft(text + ".")

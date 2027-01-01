@@ -178,7 +178,7 @@ func linkTurned(ctx context.Context, e stackEngine, head access.Head, out io.Wri
 	}
 	switch runs, err := stackRuns(ctx, e, endpointService); {
 	case err != nil:
-		fmt.Fprintf(out, "%v. `cyfr access link show` prints the link once it does.\n", err)
+		fmt.Fprintf(out, "%v. `cyfr access link show` prints the link once it is up.\n", err)
 	case !runs:
 		fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link.")
 	default:
@@ -382,7 +382,7 @@ type linkEdit struct {
 	// lock: it refuses one that changes nothing, and answers the command that
 	// gives the link that was before again, "" where none does. nil is a change
 	// that asks for nothing of them.
-	from func(had map[string]string) (back string, err error)
+	from func(values map[string]string) (back string, err error)
 }
 
 // runLinkRotate is `cyfr access link rotate`: a new tunnel key, minted as
@@ -590,23 +590,25 @@ func tellEdit(ctx context.Context, e stackEngine, head access.Head, edit linkEdi
 }
 
 // editLink makes the change edit: shown, and once confirmed written to .env
-// under the lock through the engine's editor, in one write. A stack that runs
+// under the lock through the engine's editor, in one write, where nobody saved it
+// since it was read for what is shown. A stack that runs
 // what reads it is held before the write (Hold), tells its devices the new link
 // after it and is started again, which recreates that; a change interrupted
 // between the two leaves that start to the next command's recovery. It ends on
 // the new link once the link is on and CYFR runs.
 func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io.Writer) error {
+	var env folderFile
 	back := ""
 	change := func(e stackEngine) (access.Head, error) {
 		head, err := e.Head()
 		if err != nil {
 			return head, engineFailure(err)
 		}
+		var values map[string]string
+		if env, values, err = readEnv(); err != nil {
+			return head, err
+		}
 		if edit.from != nil {
-			values, err := access.ReadEnvValues(".env")
-			if err != nil {
-				return head, engineFailure(err)
-			}
 			if back, err = edit.from(values); err != nil {
 				return head, err
 			}
@@ -651,8 +653,15 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 			return err
 		}
 	}
+	if saved := savedSince(env); len(saved) > 0 {
+		return errors.New(".env was saved while the change was asked about. Nothing was changed. Run the command again")
+	}
 	if err := e.Take(ctx); err != nil {
 		return engineFailure(err)
+	}
+	// Taking the project writes its name where .env has none.
+	if env, _, err = readEnv(); err != nil {
+		return err
 	}
 	// With the link off nothing that runs reads a change that the link service
 	// alone does. Whether CYFR runs is what tells whether the former link is led
@@ -668,7 +677,7 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 			return fmt.Errorf("cyfr %s could not record that it starts CYFR again (%v). Nothing was changed.", edit.cause, engineFailure(err))
 		}
 	}
-	written := access.EditEnvFile(".env", edit.set, edit.removed)
+	written := env.edit(edit.set, edit.removed)
 	if !running {
 		if written != nil {
 			return fmt.Errorf("The new %s could not be written to .env (%v). Nothing was changed.", edit.what, written)

@@ -92,11 +92,11 @@ func TestAFirstUpThatMakesNoSetupLinkStartsNothing(t *testing.T) {
 }
 
 // The first `cyfr up` says how the first person is set up: through the setup
-// link at its browser address, from a phone or laptop with Tailscale on for a
-// tailnet's, or as it opens on this computer where it has none. Over SSH it is
-// always the one here, with what brings that address to the person's own
-// computer, and the browser's beside it: a proxy that is set may serve nothing
-// yet. Any later start says the start and Prism's addresses alone.
+// link as it opens on this computer, over SSH with what brings that address to
+// the person's own computer, and beside it at its browser address where it has
+// one, from a phone or laptop with Tailscale on for a tailnet's: a proxy that is
+// set may serve nothing yet. Any later start says the start and Prism's
+// addresses alone.
 func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testHomeLine + scenarioKeys
 	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testHomeLine + scenarioKeys
@@ -110,11 +110,12 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 		// opens is whether the setup link is said as it opens on this computer.
 		opens bool
 	}{
-		{name: "public", env: scenarioEnv, display: true, after: "\nOpen https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink},
+		{name: "public", env: scenarioEnv, display: true, after: hereAnd("http://localhost:4000", "https://cyfr.example.com", madeToken, "")},
+		{name: "a proxy that serves nothing yet", env: proxy, after: hereAnd("http://localhost:4123", "https://cyfr.example.com", madeToken, "")},
 		{name: "public over SSH", env: scenarioEnv, remote: true, after: besides("http://localhost:4000", "https://cyfr.example.com", madeToken, "")},
 		{name: "a proxy that serves nothing yet, over SSH", env: proxy, remote: true, after: besides("http://localhost:4123", "https://cyfr.example.com", madeToken, "")},
 		{name: "tailnet over SSH", env: tailnet, remote: true, after: besides("http://localhost:4000", "https://cyfr.tail1234.ts.net", madeToken, " on your phone or laptop, with Tailscale on,")},
-		{name: "tailnet", env: tailnet, after: "\nOpen https://cyfr.tail1234.ts.net/setup#" + madeToken + " on your phone or laptop, with Tailscale on, to set up its first person.\n" + lostLink},
+		{name: "tailnet", env: tailnet, after: hereAnd("http://localhost:4000", "https://cyfr.tail1234.ts.net", madeToken, " on your phone or laptop, with Tailscale on,")},
 		{name: "local with a display", env: local, display: true, opens: true},
 		{name: "local with no display", env: local, opens: true},
 		{name: "local over SSH", env: local, remote: true, opens: true},
@@ -227,17 +228,28 @@ func TestSetupLinkIsSaidForTheAppToo(t *testing.T) {
 	}
 }
 
-// A CYFR that is stopped already is left so, its link made for once it runs.
+// A CYFR that is stopped already is left so, its link made for once it runs. The
+// CYFR app takes none then, since the private link is up with CYFR alone: where
+// that is on, what makes one for it is said.
 func TestSetupLinkLeavesAStoppedCYFRStopped(t *testing.T) {
-	s := setupLinkScenario(t, "exited")
-	var out bytes.Buffer
-	if err := runSetupLink(t.Context(), false, &out); err != nil {
-		t.Fatalf("cyfr setup-link answered %v\n%s", err, out.String())
+	for name, c := range map[string]struct{ link, more string }{
+		"the private link off": {},
+		"the private link on": {"CYFR_LINK=on\nCYFR_LINK_SECRET=" + linkSecret + "\n",
+			"For one that the CYFR app takes, from any computer, run `cyfr setup-link` again once CYFR runs: this one then opens nothing any more.\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := setupLinkScenario(t, "exited")
+			s.edit(".env", scenarioEnv+c.link)
+			var out bytes.Buffer
+			if err := runSetupLink(t.Context(), false, &out); err != nil {
+				t.Fatalf("cyfr setup-link answered %v\n%s", err, out.String())
+			}
+			if out.String() != madeLink+"It opens once CYFR runs: cyfr up.\n"+c.more {
+				t.Errorf("cyfr setup-link printed\n%s", out.String())
+			}
+			s.nothingStopped()
+		})
 	}
-	if out.String() != madeLink+"It opens once CYFR runs: cyfr up.\n" {
-		t.Errorf("cyfr setup-link printed\n%s", out.String())
-	}
-	s.nothingStopped()
 }
 
 // Unconfirmed, with nobody to ask, on a CYFR that never started or whose
@@ -405,10 +417,10 @@ func TestAFailedFirstUpSaysHowTheLinkIsMadeAgain(t *testing.T) {
 	}
 }
 
-// The first setup link is one line of what cyfr up prints, whole and with
-// nothing of a terminal's in it where there is none, so that a program that
-// runs cyfr up reads it there. It is on no other stream.
-func TestTheFirstSetupLinkIsOneLineOfTheOutput(t *testing.T) {
+// The first setup link is a line of what cyfr up prints for each address, whole
+// and with nothing of a terminal's in it where there is none, so that a program
+// that runs cyfr up reads it there. It is on no other stream.
+func TestTheFirstSetupLinkIsALineOfTheOutput(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.fresh()
 	stdout, stderr, status := runAsCyfr(t, "plain", s.project, "up", "--no-pull")
@@ -421,7 +433,7 @@ func TestTheFirstSetupLinkIsOneLineOfTheOutput(t *testing.T) {
 			links = append(links, line)
 		}
 	}
-	if want := "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person."; !slices.Equal(links, []string{want}) {
+	if want := strings.Split(hereAnd("http://localhost:4000", "https://cyfr.example.com", madeToken, ""), "\n")[1:3]; !slices.Equal(links, want) {
 		t.Errorf("cyfr up prints the link as %q, want %q", links, want)
 	}
 	if strings.Contains(stderr, madeToken) {

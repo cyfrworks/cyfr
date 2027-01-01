@@ -791,7 +791,7 @@ func TestAccessTailnetServesAClosedHomeAgain(t *testing.T) {
 		t.Fatalf("cyfr access browser tailnet answered %v\n%s", err, out.String())
 	}
 	for _, want := range []string{
-		"CYFR answers on this computer only right now. Once the tailnet machine checks out, CYFR will be reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n",
+		"Tailscale does not serve CYFR right now. Once the tailnet machine checks out, CYFR will be reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n",
 		"Make this change? (yes/no)",
 		"Done. CYFR is reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n",
 		"Tailscale now:\n  Serve: open\n",
@@ -855,13 +855,13 @@ func TestAccessCommandsAreTheContractsSurface(t *testing.T) {
 // The help says what each exit status means, and what 3 means for each
 // command that starts the home.
 func TestHelpNamesTheExitStatuses(t *testing.T) {
-	for _, want := range []string{"Exit status: 0 on success; 1 on a failure; 3 when", "not ready to serve it (not the one .env names, not\njoined, or HTTPS off", "130 when interrupted at a prompt"} {
+	for _, want := range []string{"Exit status: 0 on success; 1 on a failure; 3 when", "not ready (not the one .env names, not\njoined, or HTTPS off", "130 when interrupted at a prompt"} {
 		if !strings.Contains(rootCmd.Long, want) {
 			t.Errorf("cyfr's help lacks %q", want)
 		}
 	}
 	for _, c := range []*cobra.Command{upCmd, updateCmd, restoreCmd, accessBrowserCmd} {
-		if !strings.Contains(c.Long, "Exit status 3: ") || !strings.Contains(c.Long, "on this machine only, because the tailnet machine is not ready to serve it") {
+		if !strings.Contains(c.Long, "Exit status 3: ") || !strings.Contains(c.Long, "Tailscale does not serve") {
 			t.Errorf("cyfr %s's help does not say what exit status 3 means for it", c.Name())
 		}
 	}

@@ -87,12 +87,40 @@ func (r *restorer) sayNext() {
 	}
 }
 
+// sayReached says what a declared restore comes to for how CYFR is reached, as
+// every other change of that does: nginx's site (settleSite), and, of the CYFR
+// this folder held before, whether the private link is turned off or on, and
+// where it is on whether the computers have it still.
+func (r *restorer) sayReached() {
+	head, err := r.engine.Head()
+	if err != nil {
+		return
+	}
+	settleSite(r.out, head, false)
+	if r.moved {
+		return
+	}
+	switch is := head.Link(); {
+	case !is && r.link.wasOn:
+		fmt.Fprintln(r.out, "CYFR's private link is off, as in the snapshot, so nothing reaches CYFR through it. `cyfr access link on` turns it on.")
+	case is && !r.link.wasOn:
+		fmt.Fprintln(r.out, "CYFR's private link is on, as in the snapshot. `cyfr access link off` turns it off.")
+	}
+	switch {
+	case !head.Link():
+	case !r.link.stays || !r.link.leads:
+		fmt.Fprintln(r.out, linkAgain)
+	case r.link.isOther:
+		fmt.Fprintln(r.out, restoredLinkStays)
+	}
+}
+
 const (
 	// restoredElsewhere is what a folder is told that held another CYFR than the
 	// snapshot's, or none: two of one CYFR have one key and one link.
 	restoredElsewhere = "The CYFR this snapshot is of must not run anywhere else from now on. If it does, stop it there with 'cyfr down'."
-	// restoredLinkStays is said where the snapshot has a tunnel key or a relay of
-	// before.
+	// restoredLinkStays is said of a link that is on, where the snapshot has a
+	// tunnel key or a relay of before.
 	restoredLinkStays = "CYFR's private link stays the one it has now. The snapshot's was given up since."
 )
 
@@ -648,6 +676,20 @@ type restorer struct {
 	// moved is whether the folder held another CYFR than the snapshot's before
 	// this restore, or none.
 	moved bool
+	// link is how the private link of this folder's CYFR stood before this
+	// restore.
+	link linkBefore
+}
+
+// linkBefore is the private link of a folder that a restore gives a snapshot.
+type linkBefore struct {
+	wasOn bool
+	// stays is that its tunnel key and its relay are kept (keepsLink), and isOther
+	// that they are not the snapshot's.
+	stays, isOther bool
+	// leads is that it leads where it did: through a relay of the operator's own,
+	// or through the region this machine keeps.
+	leads bool
 }
 
 // releaseHold gives up the start that an interrupted command owes: from here on
@@ -771,6 +813,7 @@ func (r *restorer) stopAndPutBack() error {
 		fmt.Fprintf(r.errOut, "Warning: the record of this machine's last tailnet join could not be removed (%v); `cyfr access browser tailnet` may offer it again.\n", engineFailure(err))
 	}
 	r.saySetAside()
+	r.sayReached()
 	if !r.start {
 		r.sayNext()
 		fmt.Fprintln(r.out, "The stack is left stopped (--no-start); start it with 'cyfr up'.")
@@ -787,7 +830,7 @@ func (r *restorer) stopAndPutBack() error {
 	fmt.Fprintf(r.out, "Starting release %s...\n", m.Version)
 	err := r.updater.start("restore")
 	if local := (startedLocally{}); errors.As(err, &local) {
-		fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s. It runs on this machine alone.\n", m.Version, m.taken(), r.declaredWords())
+		fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s. It runs, but Tailscale does not serve it.\n", m.Version, m.taken(), r.declaredWords())
 		r.sayNext()
 		r.sayUnselected()
 		return err
@@ -1024,7 +1067,7 @@ func (r *restorer) restoredEnv() ([]byte, error) {
 		return nil, err
 	}
 	var removed []string
-	if _, _, err := link.ParseKey(here[link.KeyVar]); err == nil && isSameCYFR(here, there) {
+	if keepsLink(here, there) {
 		set[link.KeyVar] = here[link.KeyVar]
 		if relay := here[link.RelayVar]; relay != "" {
 			set[link.RelayVar] = relay
@@ -1034,6 +1077,14 @@ func (r *restorer) restoredEnv() ([]byte, error) {
 	}
 	out, err := access.EditEnv(env, set, removed)
 	return out, engineFailure(err)
+}
+
+// keepsLink is whether a restore into the folder whose .env is here leaves its
+// link the tunnel key and the relay it has: it has them, and is the CYFR of the
+// snapshot, whose .env is there.
+func keepsLink(here, there map[string]string) bool {
+	_, _, err := link.ParseKey(here[link.KeyVar])
+	return err == nil && isSameCYFR(here, there)
 }
 
 // bothEnvs are what this folder's .env names now, nothing where there is none,
@@ -1073,8 +1124,9 @@ func (r *restorer) putConfigFiles() error {
 		return err
 	}
 	r.moved = !isSameCYFR(here, there)
-	if !r.moved && (here[link.KeyVar] != there[link.KeyVar] || here[link.RelayVar] != there[link.RelayVar]) {
-		fmt.Fprintln(r.out, restoredLinkStays)
+	r.link = linkBefore{
+		wasOn: here["CYFR_LINK"] == access.LinkOn, stays: keepsLink(here, there), leads: here[link.RelayVar] != "",
+		isOther: here[link.KeyVar] != there[link.KeyVar] || here[link.RelayVar] != there[link.RelayVar],
 	}
 	barred, err := r.barred(r.snap.envFile(env))
 	if err != nil {

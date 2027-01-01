@@ -34,7 +34,18 @@ const hereAlone = "A browser opens it at this address alone. Once your tailnet s
 // at both of its addresses: private, and beside it the browser's, at, with
 // what it opens on.
 func besides(private, at, token, on string) string {
-	return strings.TrimSuffix(tunnelledTo(private, token), lostLink) +
+	return andAt(tunnelledTo(private, token), at, token, on)
+}
+
+// hereAnd is besides at this computer's own terminal.
+func hereAnd(private, at, token, on string) string {
+	return andAt(setHere(private, token), at, token, on)
+}
+
+// andAt is here, how a setup link of token is said at this computer's address, with
+// the browser's beside it.
+func andAt(here, at, token, on string) string {
+	return strings.TrimSuffix(here, lostLink) +
 		"Or open " + at + "/setup#" + token + on + " to do it there, once that address answers.\n" + lostLink
 }
 

@@ -26,7 +26,7 @@ What runs is cyfrd, which is CYFR; teller, which alone reads its keys; locus and
 
 It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. With CYFR's private link on ('cyfr access link'), it then looks for it a few seconds, and up to a minute at the first start, and prints it; one that takes longer connects by itself. A start on a damaged database ends as soon as CYFR has said so again and again, naming the snapshots there are to put back. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
 
-Exit status 3: CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do. Exit status 4: CYFR runs, but its Locus did not come up as a whole, so nothing, or not everything, can run in it; the message says which, and why.`
+Exit status 3: CYFR started, but Tailscale does not serve it, because the tailnet machine is not ready; the message says what to do. Exit status 4: CYFR runs, but its Locus did not come up as a whole, so nothing, or not everything, can run in it; the message says which, and why.`
 
 	backupLong = `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names. 'cyfr restore' puts one back, and cyfr update takes one before it changes anything.
 
@@ -46,7 +46,7 @@ A declared restore keeps the snapshot's people and what is theirs, and signs eve
 
 A refusal undoes what the restore had changed in CYFR's folder, and leaves a file that somebody saved meanwhile as it is. A failure leaves CYFR stopped and says what to do. One cut short between the bar and the declaration stays barred, and 'cyfr restore <snapshot>' run again puts every part back from the start; until it has, no other snapshot is put back.
 
-Exit status 3: the restore is declared and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do. Exit status 4: CYFR runs, but its Locus did not come up as a whole, so nothing, or not everything, can run in it; the message says which, and why.`
+Exit status 3: the restore is declared and CYFR started, but Tailscale does not serve it, because the tailnet machine is not ready; the message says what to do. Exit status 4: CYFR runs, but its Locus did not come up as a whole, so nothing, or not everything, can run in it; the message says which, and why.`
 
 	updateLong = `Update this program to the newest release, then CYFR, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, to the program's release, in one command.
 
@@ -56,7 +56,7 @@ CYFR. A release runs only on a database its own schema built. So cyfr asks the r
 
 Then it stops CYFR, reads that nobody holds the database any more (cyfrd admin holders), takes a snapshot as 'cyfr backup' does, writes the release's files and starts it. Settings the release no longer has are taken out of .env, and ones whose shipped value changed follow it where you had not set them. A failure before the new release is in place starts the old one again. One after that leaves CYFR stopped and prints how to put the snapshot back: an older release never opens what a newer one changed.
 
-It holds the stack's lock throughout. Exit status 3: the update is done, but CYFR started on this machine only, because the tailnet machine is not ready to serve it.`
+It holds the stack's lock throughout. Exit status 3: the update is done, but Tailscale does not serve CYFR, because the tailnet machine is not ready.`
 )
 
 // Parts of what `cyfr uninstall` and `cyfr access` say of themselves: the
@@ -102,7 +102,7 @@ const (
 const (
 	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
 `
-	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY), and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in, and those that are connected are told the new link before the old one ends; it says how many have it, and how many need it by hand. It is what helps where a snapshot or .env of this CYFR is in somebody else's hands: the link they have from it leads here no more. The addresses a browser opens CYFR at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY), and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in, and those that are connected are told the new link before the old one ends. One that is off or locked is not, and needs the link sent: it says how many have it, and how many need it by hand. It is what helps where a snapshot or .env of this CYFR is in somebody else's hands: the link they have from it leads here no more. The addresses a browser opens CYFR at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
 `
 	linkExpectHow = `  expect [name]  has a computer of somebody who is in this CYFR ask to be let in by the link, for ten minutes, and prints the link: for whoever has no computer yet that is let in, and so cannot open it themselves. Nobody is let in by this: only they can do that, on the new computer, with their passkey. Without a name it is of the one person there is
 `
@@ -111,7 +111,7 @@ const (
 )
 
 // toldOfNew is how the computers that are let in come by a new link.
-const toldOfNew = "Every computer that is let in stays let in. Those that are connected are told the new link first; one that is off needs another address of CYFR's, or the new link by hand."
+const toldOfNew = "Every computer that is let in stays let in. Those that are connected are told the new link first. One that is off or locked is not: it needs another address of CYFR's, or the new link sent to it."
 
 // rotateShown is what a new tunnel key changes and leaves, private among it,
 // the address on this computer.
@@ -145,10 +145,10 @@ func (t linkTold) says(at string) string {
 		if t.Later > 1 {
 			where = "; where one cannot, open the new link there."
 		}
-		lines = append(lines, computers(t.Later, "was off and gets it when it next comes by ", "were off and get it when they next come by ")+at+where)
+		lines = append(lines, computers(t.Later, "was off or locked and gets it when it next comes by ", "were off or locked and get it when they next come by ")+at+where)
 	}
 	if t.ByHand > 0 {
-		lines = append(lines, computers(t.ByHand, "was off and has no other way to CYFR: open the new link in the CYFR app there.", "were off and have no other way to CYFR: open the new link in the CYFR app on each."))
+		lines = append(lines, computers(t.ByHand, "was off or locked and has no other way to CYFR: open the new link in the CYFR app there.", "were off or locked and have no other way to CYFR: open the new link in the CYFR app on each."))
 	}
 	if len(lines) == 0 {
 		return "No computer is let in yet that would need it."

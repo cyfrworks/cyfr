@@ -31,8 +31,8 @@ reached. What a person does in their CYFR they do in the CYFR app or in a
 browser.
 
 Exit status: 0 on success; 1 on a failure; 3 when cyfr up, update,
-restore or access started CYFR on this machine only, because
-the tailnet machine is not ready to serve it (not the one .env names, not
+restore or access started CYFR and Tailscale does not serve it, because
+the tailnet machine is not ready (not the one .env names, not
 joined, or HTTPS off; the message says what to do); 4 when cyfr up or
 restore started CYFR and its Locus did not come up as a whole, so that
 nothing, or not everything, can run in it (the message says which, and why);
@@ -107,8 +107,8 @@ const (
 // ExitStatus is the exit status a command's failure ends the process with:
 // 130 for the person's own Ctrl-C at a prompt, the status the shell
 // reserves for it (128+SIGINT), which Execute prints nothing for; 3 for a
-// start that left the home running on this machine only (its tailnet
-// machine is not ready to serve it), which must read neither as a success
+// start that left the home running with no Tailscale to serve it (its tailnet
+// machine is not ready), which must read neither as a success
 // nor as a start that failed; 4 for one that left CYFR open with its Locus
 // not up as a whole (withoutLocus); the status of the updated cyfr a `cyfr
 // update` ran as a child to finish (handedOver), which printed its own

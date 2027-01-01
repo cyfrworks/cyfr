@@ -21,6 +21,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -69,11 +70,11 @@ func TestEachAnswerOfTheFirstStartIsWhatItStartsWith(t *testing.T) {
 			if env := s.engine.under[0].env; !strings.Contains(env, "\nCYFR_LINK=on\n") || !strings.Contains(env, "\nCYFR_BROWSER="+c.target.Browser+"\n") || !strings.Contains(env, "\nCYFR_HOST="+c.host+"\n") {
 				t.Errorf("it started under\n%s", env)
 			}
-			address := "https://" + c.host
-			if c.target.Browser == access.BrowserNone {
-				address = projectPrivate(t)
+			at := appSetup(l, setupTokenOf(t)) + "Open " + projectPrivate(t) + "/setup#" + setupTokenOf(t) + " to set up its first person.\n"
+			if c.target.Browser != access.BrowserNone {
+				at += "Or open https://" + c.host + "/setup#" + setupTokenOf(t)
 			}
-			if at := appSetup(l, setupTokenOf(t)) + "Open " + address + "/setup#" + setupTokenOf(t); !strings.Contains(out, at) {
+			if !strings.Contains(out, at) {
 				t.Errorf("the setup link is not said as\n%s\nbut:\n%s", at, out)
 			}
 			if n := strings.Count(out, "How do you want to reach this CYFR"); n != 1 {
@@ -399,6 +400,103 @@ func TestTheSiteOfAProxyThatIsNoMoreGoes(t *testing.T) {
 			}
 			if fileExists(nginxSiteFile) != c.stays {
 				t.Errorf("the site is there: %v, want %v", !c.stays, c.stays)
+			}
+		})
+	}
+}
+
+// The site in CYFR's folder is for the CYFR that a proxy serves now, whichever way
+// it came there: by the change, by a change that is finished later, and by the same
+// change again. What the person changed in it stays, and the site is printed beside.
+func TestTheSiteIsOfTheProxyThatIs(t *testing.T) {
+	change := func(t *testing.T, name string) string {
+		t.Helper()
+		var out bytes.Buffer
+		err := runAccess(t.Context(), access.BrowserProxy, accessOptions{domain: name, proxyHops: "1"}, true, &out)
+		if r := (*access.Refusal)(nil); err != nil && !(errors.As(err, &r) && r.Code == "access_unchanged") {
+			t.Fatalf("cyfr access browser proxy: %v\n%s", err, out.String())
+		}
+		return out.String()
+	}
+	site := func(name string) string {
+		return nginxSite(access.Head{Host: name, Publish: access.DefaultPublish})
+	}
+	resumed := func(t *testing.T, s *updateScenario) string {
+		t.Helper()
+		s.engine.resume = []access.Receipt{okReceipt("switch")}
+		defer func() { s.engine.resume = nil }()
+		var out bytes.Buffer
+		if err := runAccessResume(t.Context(), &out); err != nil {
+			t.Fatalf("cyfr access --resume: %v\n%s", err, out.String())
+		}
+		return out.String()
+	}
+	const serve = "Your proxy has to serve https://second.example.com and forward to 127.0.0.1:4001.\n"
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	change(t, "first.example.com")
+	change(t, "second.example.com")
+	own := nginxSiteNote + site("second.example.com")
+	if read(t, nginxSiteFile) != own {
+		t.Errorf("a second proxy left the site\n%s", read(t, nginxSiteFile))
+	}
+	for name, was := range map[string]string{"none": "", "of the address before": nginxSiteNote + site("first.example.com")} {
+		if was == "" {
+			s.lose(nginxSiteFile)
+		} else {
+			s.edit(nginxSiteFile, was)
+		}
+		if out := resumed(t, s); read(t, nginxSiteFile) != own || !strings.Contains(out, serve) || !strings.Contains(out, site("second.example.com")) {
+			t.Errorf("with %s there, a change that was finished later printed\n%s\nand left\n%s", name, out, read(t, nginxSiteFile))
+		}
+	}
+	if out := resumed(t, s); strings.Contains(out, "proxy_pass") {
+		t.Errorf("of a site that is there already it printed\n%s", out)
+	}
+	if out := change(t, "second.example.com"); !strings.Contains(out, serve) || !strings.Contains(out, site("second.example.com")) {
+		t.Errorf("the same change again printed\n%s", out)
+	}
+	// A person's own, for the same address or another.
+	for _, name := range []string{"first.example.com", "second.example.com"} {
+		edited := strings.Replace(own, "second.example.com.pem", "mine.pem", 1)
+		s.edit(nginxSiteFile, edited)
+		if out := change(t, name); read(t, nginxSiteFile) != edited || !strings.Contains(out, site(name)) || !strings.Contains(out, nginxSiteFile+" is left as it is, since you changed it: take from above what it lacks.") {
+			t.Errorf("a change to %s of a folder with an edited site printed\n%s\nand left\n%s", name, out, read(t, nginxSiteFile))
+		}
+	}
+	if out := resumed(t, s); strings.Contains(out, "proxy_pass") {
+		t.Errorf("of an edited site for the same address it printed\n%s", out)
+	}
+}
+
+// The question of a first start goes by nothing that is asked while it is open: a
+// CYFR that another terminal gave an address, or started, keeps what it has, and the
+// start goes on with that.
+func TestAFirstQuestionLeavesWhatWasChosenMeanwhile(t *testing.T) {
+	for name, meanwhile := range map[string]func(t *testing.T){
+		"another way": func(t *testing.T) {
+			if err := access.EditEnvFile(".env", map[string]string{"CYFR_BROWSER": "domain", "CYFR_HOST": "first.example.com", "CYFR_PUBLIC_URL": "https://first.example.com"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"started as it was": bootedHere,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newAccessProject(t)
+			if err := access.EditEnvFile(".env", map[string]string{"CYFR_LINK_SECRET": linkSecret}, nil); err != nil {
+				t.Fatal(err)
+			}
+			askWith(t, true, typed(t, "1"))
+			var kept string
+			out := &doneAt{at: "Choose"}
+			out.then = sync.OnceFunc(func() { meanwhile(t); kept = read(t, ".env") })
+			if err := askFirstWay(t.Context(), out, false); err != nil {
+				t.Fatal(err)
+			}
+			if kept == "" || read(t, ".env") != kept || len(s.switches) != 0 {
+				t.Errorf("the answer made %d changes and left .env\n%s", len(s.switches), read(t, ".env"))
+			}
+			if said := out.String(); !strings.Contains(said, "How CYFR is reached was chosen while this question was open, and stays as it was chosen. `cyfr access` changes it.\n") || strings.Count(said, "Choose") != 1 {
+				t.Errorf("it said\n%s", said)
 			}
 		})
 	}

@@ -452,7 +452,7 @@ func TestTheLinkTurnsOnAndOffOnAServedTailnet(t *testing.T) {
 		{LinkOn, append(slices.Clone(tailnetStack), "link")},
 		{LinkOff, tailnetStack},
 	} {
-		sw, err := h.e.Switch(bg, h.request(id(10+i), Kept(h.head(), c.link), ""))
+		sw, err := h.e.Switch(bg, h.request(id(10+i), LinkTarget(c.link), ""))
 		if err != nil || sw.Outcome != "ok" {
 			t.Fatalf("the link %s answered %+v, %v", c.link, sw, err)
 		}
@@ -466,6 +466,58 @@ func TestTheLinkTurnsOnAndOffOnAServedTailnet(t *testing.T) {
 		}
 		h.assertConverged(c.running...)
 	}
+}
+
+// A change of the link alone keeps the browser address that .env holds, whatever
+// Tailscale says of this machine by then: that it is called something else, or that
+// no join of it is recorded, as after a restore. A CYFR that runs takes the change,
+// and is no more served by its tailnet than before.
+func TestTheLinkAloneKeepsTheTailnetAddress(t *testing.T) {
+	stopped := func(t *testing.T) *testHome {
+		h := newHome(t)
+		h.fake.startStack(t, h.head())
+		h.toTailnet(1, testKey, false)
+		if _, err := h.e.Stop(bg, "down", false); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	turnsOn := func(t *testing.T, h *testHome, want string) {
+		t.Helper()
+		before := h.head()
+		sw, err := h.e.Switch(bg, h.request(id(10), LinkTarget(LinkOn), ""))
+		if sw.Outcome != want || want == "ok" && err != nil {
+			t.Fatalf("turning the link on answered %+v, %v, want the outcome %s", sw, err, want)
+		}
+		after := before
+		after.Profiles = Profiles(BrowserTailnet, true)
+		if got := h.head(); !reflect.DeepEqual(got, after) {
+			t.Errorf("turning the link on left the head\n %+v\nwant %+v", got, after)
+		}
+	}
+	t.Run("renamed", func(t *testing.T) {
+		h := stopped(t)
+		h.fake.st.Volumes[stateVolume].Name = "renamed.tail1234.ts.net"
+		if _, err := h.e.Start(bg, "up"); refusalCode(err) != "tailnet_node_mismatch" {
+			t.Fatalf("a start of a renamed machine answered %v", err)
+		}
+		turnsOn(t, h, "started_local")
+	})
+	t.Run("HTTPS off", func(t *testing.T) {
+		h := stopped(t)
+		h.fake.st.Volumes[stateVolume].HTTPS = false
+		if _, err := h.e.Start(bg, "up"); refusalCode(err) != "tailnet_https_off" {
+			t.Fatalf("a start with HTTPS off answered %v", err)
+		}
+		turnsOn(t, h, "started_local")
+	})
+	t.Run("no join recorded", func(t *testing.T) {
+		h := stopped(t)
+		if err := h.e.ForgetJoin(); err != nil {
+			t.Fatal(err)
+		}
+		turnsOn(t, h, "ok")
+	})
 }
 
 // An approval left waiting by a killed owner: its container keeps
