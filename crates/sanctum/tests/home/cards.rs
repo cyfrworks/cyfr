@@ -2123,6 +2123,46 @@ async fn one_that_is_used_first_is_asked_about_before_one_that_is_always_allowed
     assert_eq!(answers_kept(&home.sanctum, person).await, 2);
 }
 
+/// What a yes for good is said to be for is what both let it go with, its manifest
+/// and the credential's own person.
+#[tokio::test]
+async fn a_yes_for_good_says_no_more_than_the_credential_may() {
+    for (declared, goes, says) in [
+        (
+            ("*.example.com", vec![Method::Get, Method::Post]),
+            (json!(["api.example.com"]), json!(["/v1"])),
+            "Use “Key” at api.example.com, for POST requests under /v1",
+        ),
+        (
+            ("api.example.com", vec![Method::Post]),
+            (
+                json!(["*.example.com", "other.test"]),
+                json!(["/v1/chat", "/v2"]),
+            ),
+            "Use “Key” at api.example.com, for POST requests under /v1/chat and /v2",
+        ),
+        (
+            ("*.example.com", vec![Method::Post]),
+            (json!(["*.example.com"]), json!(["/"])),
+            "Use “Key” at *.example.com, for POST requests",
+        ),
+    ] {
+        let home = home();
+        let me = home.alice().await;
+        let mut key = a_key("Key", "api_key", KEY, 1);
+        (key["destination"]["hosts"], key["destination"]["paths"]) = goes;
+        home.stores(&me, key).await;
+        let mut kind = credential("openai");
+        if let LineKind::Credential { destination, .. } = &mut kind {
+            destination.hosts = vec![HostPattern::parse(declared.0).unwrap()];
+            destination.methods = declared.1;
+        }
+        home.asked_and(&me, asks(&me, 1, "code", kind), "allow_always")
+            .await;
+        assert_eq!(home.stands(&me).await[0]["about"], json!(says));
+    }
+}
+
 /// Somebody else's word for what they share is not its reader's: what they
 /// always allowed of their own goes on.
 #[tokio::test]

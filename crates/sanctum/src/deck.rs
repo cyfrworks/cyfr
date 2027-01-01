@@ -2013,6 +2013,19 @@ fn secret_line(entry: EntryId, field: &str, addresses: &[String]) -> String {
     format!("{line}:{}", Digest::of(addresses.join("\n").as_bytes()))
 }
 
+/// The requests that `to` covers, as a sentence names them.
+fn requests_to(to: &Destination) -> String {
+    let hosts: Vec<_> = to.hosts.iter().map(ToString::to_string).collect();
+    let methods: Vec<_> = to.methods.iter().map(Method::word).collect();
+    let requests = format!("{}, for {} requests", hosts.join(", "), joined(&methods));
+    if to.has_every_path() {
+        return requests;
+    }
+    let paths: Vec<_> = to.paths.iter().map(ToString::to_string).collect();
+    let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+    format!("{requests} under {}", joined(&paths))
+}
+
 /// Whether `entry` is one that is attached to what is asked for its person: a
 /// key or an account.
 pub(crate) const fn is_sent(entry: &EntryRow) -> bool {
@@ -2155,21 +2168,14 @@ fn named(
             destination.methods.dedup();
             let where_to = serde_json::to_string(&destination).map_err(|_| UNSHOWN)?;
             let where_to = Digest::of(where_to.as_bytes());
-            let hosts: Vec<_> = destination.hosts.iter().map(ToString::to_string).collect();
-            let hosts = hosts.join(", ");
-            // An answer for good is for every kind of request that both the
-            // manifest and the credential's person let it go with.
-            let kinds = |entry: &EntryRow| {
-                let both = |it: &&Method| entry.destination.methods.contains(it);
-                let both = destination.methods.iter().filter(both);
-                joined(&both.map(Method::word).collect::<Vec<_>>())
-            };
+            // An answer for good is for every request that both the manifest
+            // and the credential's person let it go with, and for no other.
             let way = |offer: Offer| Way {
                 line: credential_line(&offer.named(), &where_to),
                 about: vec![format!(
-                    "Use {} at {hosts}, for {} requests",
+                    "Use {} at {}",
                     quoted(&offer.entry.name),
-                    kinds(&offer.entry)
+                    requests_to(&destination.both(&offer.entry.destination))
                 )],
                 offer: Some(offer),
             };
