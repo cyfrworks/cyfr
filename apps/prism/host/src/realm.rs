@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use prima::identity::grammar::Home;
+use prima::identity::sign_in::Request;
 use prima::identity::{self, Identifier};
 use prima::json::{Value, object};
 use prima::link::PlainLink;
