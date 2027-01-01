@@ -7,7 +7,7 @@
 import { button, el } from "./dom.ts";
 import { aquaFace } from "../../shared/src/aqua.ts";
 import type { Program } from "./gen/program.ts";
-import { type Keyed, keyed, sharedFor } from "./keyed.ts";
+import { type Keyed, keyFor, keyed } from "./keyed.ts";
 import type { Service } from "./known.ts";
 import { calledOf } from "./known.ts";
 import { type Ground, turns } from "./parts.ts";
@@ -26,23 +26,26 @@ export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 interface Read {
   is: Keyed | undefined;
   all: readonly Program[];
-  /** The service that a key which is shared with them goes to, while nobody is their Aqua: they use it in one press. */
-  shared?: { service: Service; by: string } | undefined;
+  /** The service that a key of theirs goes to, or one that is shared with them, while nobody is their Aqua: they use it in one press. */
+  key?: { service: Service; by?: string } | undefined;
 }
 async function read({ kernel }: Ground): Promise<Read> {
   const is = await keyed({ kernel });
-  const shared = is && "nobody" in is ? await sharedFor({ kernel }).catch(() => undefined) : undefined;
-  return { is, all: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs : [], shared };
+  const key = is && "nobody" in is ? await keyFor({ kernel }).catch(() => undefined) : undefined;
+  return { is, all: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs : [], key };
 }
 const programOf = ({ is, all }: Read) => (is && "program" in is ? all.find(({ program }) => program === is.program) : undefined);
-/** What whoever was given a key that goes to a service is told, while nobody is their Aqua: who shares it, and that one press uses it. */
-export const sharedSays = ({ service, by }: { service: Service; by: string }, called: (person: string) => string | undefined): string => `${called(by) ?? "Somebody"} shares a key for ${service.title} with you. Use it, and your Aqua can reply.`;
+/** What whoever has a key that goes to a service is told, while nobody is their Aqua: whose it is, and that one press uses it. */
+export const keySays = ({ service, by }: { service: Service; by?: string }, called: (person: string) => string | undefined): string =>
+  `${by === undefined ? "You have a key" : `${called(by) ?? "Somebody"} shares a key`} for ${service.title}${by === undefined ? "" : " with you"}. Use it, and your Aqua can reply.`;
+/** What the one press for it is called. */
+const KEY_PRESS = { own: "Use your key", shared: "Use the key shared with you" };
 
 /** What is said of their Aqua by that, and whether anything is to be set up first. Of one that has nothing at all nothing is: what is needed then is said by who reads it. */
 function saysOf(found: Read, standings: Standings, called: (person: string) => string | undefined): { says: string; lacks: boolean } | undefined {
-  const { is, all, shared } = found;
-  // Whoever was given a key that goes to a service has one press to do, and nobody to ask.
-  if (shared) return { says: sharedSays(shared, called), lacks: true };
+  const { is, all, key } = found;
+  // Whoever has a key that goes to a service has one press to do, and nobody to ask.
+  if (key) return { says: keySays(key, called), lacks: true };
   const program = programOf(found);
   const stands = program && standings.of(program);
   const aqua = aquaStands(found, program, stands);
@@ -118,9 +121,9 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
   const stands = el("p", {});
   const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua" }), { class: "primary", hidden: "" });
   const trouble = el("p", { class: "trouble", role: "alert" });
-  /** Has their Aqua use the key that is shared with them, which adds the first of their crew. */
-  const takes = button("Use the key shared with you", async () => {
-    const shared = found && found !== "failed" ? found.shared : undefined;
+  /** Has their Aqua use the key that they have, or that is shared with them, which adds the first of their crew. */
+  const takes = button(KEY_PRESS.shared, async () => {
+    const shared = found && found !== "failed" ? found.key : undefined;
     if (!shared) return;
     trouble.textContent = "";
     // It is pressed once: what comes of it is read, which may take a moment in a place that is new.
@@ -145,8 +148,8 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     [sets.textContent, sets.hidden] = [lacks ? "Set up your Aqua" : "Open Your Aqua", false];
     // Whoever has one that goes elsewhere is told that, and whoever has none has somebody to ask, and that is the one thing to do first.
     asks.hidden = by === undefined || is !== undefined;
-    takes.hidden = found === "failed" || found.shared === undefined;
-    takes.disabled = false;
+    const key = found === "failed" ? undefined : found.key;
+    [takes.hidden, takes.disabled, takes.textContent] = [key === undefined, false, KEY_PRESS[key?.by === undefined ? "own" : "shared"]];
     sets.classList.toggle("primary", lacks && asks.hidden && takes.hidden);
   };
   const turn = turns();

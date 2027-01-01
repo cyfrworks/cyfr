@@ -18,7 +18,7 @@
 // invited and has no key is told at the first step what to do, is led to no
 // page of Settings, and ends on today's thread, at what the page has them
 // ask whoever invited them. Somebody with a key that is shared with them and
-// goes to a service is told what today's thread tells them (`sharedSays`).
+// goes to a service is told what today's thread tells them (`keySays`).
 //
 // While a step shows, what it points at is measured with each frame in which
 // the page scrolled, was another size or was drawn again, and a few times a
@@ -29,9 +29,9 @@
 
 import { aquaFace } from "../../shared/src/aqua.ts";
 import { button, el, focuses } from "./dom.ts";
-import { inviter, sharedSays } from "./first.ts";
+import { inviter, keySays } from "./first.ts";
 import { AROUND, showsAroundBy } from "./help.ts";
-import { keyed, sharedFor } from "./keyed.ts";
+import { keyFor, keyed } from "./keyed.ts";
 import type { Ground } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { aquaStands } from "./standing.ts";
@@ -51,7 +51,7 @@ export interface Told {
   /** Who invited them, by name, where that one is here still: whom they ask for a key. */
   invited?: string;
   stands: Stands;
-  /** What whoever was given a key that goes to a service is told, while nobody is their Aqua: as today's thread says it. */
+  /** What whoever has a key that goes to a service is told, while nobody is their Aqua: as today's thread says it. */
   shared?: string;
   /** Whether the host has a bar of its own: then this CYFR's name opens nothing. */
   bar: boolean;
@@ -321,8 +321,8 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
       .then(async (is) => ({
         is,
         program: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs.find(({ program }) => program === is.program) : undefined,
-        // While nobody is their Aqua, a key that is shared with them and goes to a service is what they use in one press.
-        shared: is && "nobody" in is ? await sharedFor(ground).catch(() => undefined) : undefined,
+        // While nobody is their Aqua, a key of theirs that goes to a service, or one that is shared with them, is what they use in one press.
+        shared: is && "nobody" in is ? await keyFor(ground).catch(() => undefined) : undefined,
       }))
       .catch(() => undefined);
     const by = inviter(ground).then((by) => by && people.name(by), () => undefined);
@@ -331,7 +331,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
       if (mine !== reading) return read;
       const aqua = aquaStands(uses, uses?.program, uses?.program && standingsOf(kernel).of(uses.program));
       const stands = aqua.is === "unset" ? "unset" : aqua.is === "ready" ? "set_up" : "unread";
-      const shared = uses?.shared && { shared: sharedSays(uses.shared, (person) => people.name(person)) };
+      const shared = uses?.shared && { shared: keySays(uses.shared, (person) => people.name(person)) };
       told = { ...is, canvas: told.canvas, stands, ...(invited && { invited }), ...shared };
       draws();
     });

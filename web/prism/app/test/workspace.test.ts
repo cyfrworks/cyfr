@@ -746,9 +746,9 @@ test("a guest is told who invited them, and asks them for a key with words they 
   const studio = { entries: { entries: [{ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false }], more: false } };
   const keyed = await first(bob, ["bob", "eve"], { "vault.list": studio, ...crewOf(OPENAI) });
   assert.deepEqual([keyed.welcome(), keyed.acts(), says(keyed)], [["This is Home. @bob invited you."], ["Open Your Aqua"], "Your Aqua is ready. Write below."]);
-  // A key alone answers nothing while nobody is their Aqua: what is needed is said as to anybody.
+  // A key of their own answers nothing while nobody is their Aqua: one press has it used, and nobody is asked for one.
   const unused = await first(bob, ["bob", "eve"], { "vault.list": studio });
-  assert.deepEqual([unused.acts(), says(unused)], [["Ask @bob for one", "Set up your Aqua"], "Your Aqua needs an API key or a program to reply. Ask @bob for a key, or connect your own."]);
+  assert.deepEqual([unused.acts(), says(unused)], [["Use your key", "Set up your Aqua"], "You have a key for OpenAI. Use it, and your Aqua can reply."]);
   // Where it cannot be read, that is said, and nobody is sent to ask for a key they may have.
   const not = await first(bob, ["bob", "eve"], { "vault.list": undefined, ...crewOf(OPENAI) });
   assert.deepEqual([not.acts(), says(not)], [["Open Your Aqua"], "How your Aqua is set up couldn’t be read."]);
