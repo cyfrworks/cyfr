@@ -65,7 +65,7 @@ jobs:
     strategy:
       matrix:
         kind:
-        - macos
+        - windows
     outputs:
       macos: ${{ steps.dial.outputs.macos }}
       windows: ${{ steps.dial.outputs.windows }}
@@ -149,16 +149,25 @@ jobs:
         if-no-files-found: error
         compression-level: 0
         retention-days: ${{ env.KEPT_DAYS }}
-  mac-compile:
-    name: The app for macOS, compiled
+  windows-compile:
+    name: The app for Windows, compiled (${{ matrix.architecture }})
     needs:
     - web
     - dial
-    if: needs.web.outputs.macos != '[]'
-    runs-on: macos-26
-    timeout-minutes: 45
+    if: needs.web.outputs.windows != '[]'
+    runs-on: ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture:
+        - arm64
+    defaults:
+      run:
+        shell: bash
     outputs:
-      sha256: ${{ steps.app.outputs.sha256 }}
+      x64: ${{ steps.program.outputs.x64 }}
+      arm64: ${{ steps.program.outputs.arm64 }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -176,38 +185,49 @@ jobs:
       uses: ./.github/actions/prism-web
       with:
         sha256: ${{ needs.web.outputs.sha256 }}
+    - name: Compile the app
+      run: apps/prism/package/tauri.sh build --no-bundle -- --locked
     - name: Set out what reaches a CYFR by its link
       uses: ./.github/actions/cyfr-dial
       with:
-        kind: macos
-        sha256: ${{ needs.dial.outputs.macos }}
+        kind: windows
+        sha256: ${{ needs.dial.outputs.windows }}
     - name: List what it has of others, with its licences
       run: 'rustup component add rust-src
 
         python3 -I apps/prism/package/licences.py licences.txt web/prism/licences.json dial
 
         '
-    - name: Compile the app
+    - name: Set the program and the list in one file, and its digest
+      id: program
+      env:
+        ARCHITECTURE: ${{ matrix.architecture }}
+      run: 'set -euo pipefail
+
+        tar -cf program.tar licences.txt -C apps/prism/target/release prism.exe
+
+        sha256=$(sha256sum <program.tar)
+
+        echo "$ARCHITECTURE=${sha256%% *}" >>"$GITHUB_OUTPUT"
+
+        '
+    - name: Set them aside with the run
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: unsigned-windows-${{ matrix.architecture }}
+        path: program.tar
+        if-no-files-found: error
+        retention-days: ${{ env.KEPT_DAYS }}
+    - name: Compile an installer that says it is of an older version
       env:
         DIAL: dial
         LICENCES: licences.txt
-      run: apps/prism/package/tauri.sh build --bundles app --no-sign --config ../package/mac/links.json -- --locked
-    - name: Set the app in one file, and its digest
-      id: app
-      run: 'set -euo pipefail
-
-        tar -cf CYFR.app.tar -C apps/prism/target/release/bundle/macos CYFR.app
-
-        sha256=$(shasum -a 256 CYFR.app.tar)
-
-        echo "sha256=${sha256%% *}" >>"$GITHUB_OUTPUT"
-
-        '
-    - name: Set the app aside with the run
+      run: apps/prism/package/tauri.sh bundle --bundles nsis --config '{"version":"0.0.1"}'
+    - name: Set that installer aside with the run
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: unsigned-macos-arm64
-        path: CYFR.app.tar
+        name: older-windows-${{ matrix.architecture }}
+        path: apps/prism/target/release/bundle/nsis/*.exe
         if-no-files-found: error
         retention-days: ${{ env.KEPT_DAYS }}
     - name: Compile one whose application was taken over, and one of an older version
@@ -218,17 +238,123 @@ jobs:
     - name: Set those two aside with the run
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: beside-macos-arm64-test
+        name: beside-windows-${{ matrix.architecture }}-test
         path: beside/*
         if-no-files-found: error
         retention-days: ${{ env.KEPT_DAYS }}
-  mac-proof:
-    name: The package, proved on a Mac
+  windows-sign:
+    name: Its installer, signed (${{ matrix.architecture }})
     needs:
-    - mac-compile
-    - homes
-    runs-on: macos-26
+    - web
+    - dial
+    - windows-compile
+    runs-on: ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture:
+        - arm64
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      signer: ${{ steps.signer.outputs.signer }}
+      x64: ${{ steps.signer.outputs.x64 }}
+      arm64: ${{ steps.signer.outputs.arm64 }}
+      package-x64: ${{ matrix.architecture == 'x64' && steps.handed.outputs.artifact-id || '' }}
+      package-arm64: ${{ matrix.architecture == 'arm64' && steps.handed.outputs.artifact-id || '' }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Set up the Rust release rust-toolchain.toml names
+      uses: ./.github/actions/rust
+    - name: Set up Node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 26
+        package-manager-cache: false
+    - name: Set up what the app is packed by
+      run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+    - name: Set out the program
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: unsigned-windows-${{ matrix.architecture }}
+    - name: Check that it is the one that was compiled
+      env:
+        SHA256: ${{ needs.windows-compile.outputs[matrix.architecture] }}
+      run: 'set -euo pipefail
+
+        sha256sum -c <<<"$SHA256  program.tar"
+
+        mkdir -p apps/prism/target/release
+
+        tar -xf program.tar licences.txt
+
+        tar -xf program.tar -C apps/prism/target/release prism.exe
+
+        '
+    - name: Set out what reaches a CYFR by its link
+      uses: ./.github/actions/cyfr-dial
+      with:
+        kind: windows
+        sha256: ${{ needs.dial.outputs.windows }}
+    - name: Set up who signs
+      id: signer
+      shell: pwsh
+      env:
+        ARCHITECTURE: ${{ matrix.architecture }}
+      run: 'if ($env:FOR_RELEASE -eq "true") { "signer=nobody", "signing=nobody" >> $env:GITHUB_OUTPUT; exit 0 }
+
+        $signer = "CN=A trial of the signing of CYFR"
+
+        $made = New-SelfSignedCertificate -Type CodeSigningCert -Subject $signer -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
+
+        $signing = @{ certificateThumbprint = $made.Thumbprint } | ConvertTo-Json -Compress
+
+        "signer=$signer", "signing=$signing", "$env:ARCHITECTURE=$($made.Thumbprint)" >> $env:GITHUB_OUTPUT
+
+        '
+    - name: Set up its installer
+      env:
+        SIGNING: ${{ steps.signer.outputs.signing }}
+        ARCHITECTURE: ${{ matrix.architecture }}
+      run: 'set -euo pipefail
+
+        name=$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")
+
+        installer=$(apps/prism/package/windows/package.sh dial licences.txt)
+
+        mkdir package
+
+        mv "$installer" "package/$name"
+
+        '
+    - name: Set the installer aside with the run
+      id: handed
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: cyfr-windows-${{ matrix.architecture }}${{ env.A_TEST }}
+        path: package/*
+        if-no-files-found: error
+        retention-days: ${{ env.KEPT_DAYS }}
+  windows-proof:
+    name: The installer, proved on Windows (${{ matrix.architecture }})
+    needs:
+    - web
+    - windows-sign
+    - homes
+    runs-on: ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture:
+        - arm64
+    defaults:
+      run:
+        shell: bash
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -238,34 +364,21 @@ jobs:
       with:
         node-version: 26
         package-manager-cache: false
-    - name: Set out the app that nobody signed
+    - name: Set out the package
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: unsigned-macos-arm64
-        path: unsigned
-    - name: Pack it as packages.sh does
-      run: 'set -euo pipefail
-
-        mkdir -p package app
-
-        tar -xf unsigned/CYFR.app.tar -C app
-
-        hdiutil create -quiet -volname CYFR -srcfolder app -format UDZO package/ours.dmg
-
-        tar --no-mac-metadata --no-xattrs -czf package/ours.app.tar.gz -C app CYFR.app
-
-        ls -la package beside 2>/dev/null || ls -la package
-
-        '
+        artifact-ids: ${{ needs.windows-sign.outputs[format('package-{0}', matrix.architecture)] }}
+        path: package
+        merge-multiple: true
     - name: Set out the two that were made for the proof
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: beside-macos-arm64-test
+        name: beside-windows-${{ matrix.architecture }}-test
         path: beside
     - name: Set out the homes
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: homes-arm64
+        name: homes-${{ matrix.architecture == 'arm64' && 'arm64' || 'amd64' }}
         path: homes
     - name: Set up what the proof is driven by
       run: 'set -euo pipefail
@@ -278,12 +391,12 @@ jobs:
     - name: Test it as its person uses it
       env:
         PROOF_MACHINE: homes/machine
-      run: node tests/prism-app-proof/proof.mjs package/*.dmg beside pictures
+      run: node tests/prism-app-proof/proof.mjs package/*.exe beside pictures
     - name: Set the pictures aside
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: pictures-macos-arm64
+        name: pictures-windows-${{ matrix.architecture }}
         path: pictures
         retention-days: ${{ env.KEPT_DAYS }}
 'on':

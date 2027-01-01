@@ -439,7 +439,9 @@ var ErrRelay = errors.New("the link names a relay the app does not go to")
 // name, and lead neither to this computer nor to one that only its own cable
 // leads to, where clouds keep their keys. To a private address it leads only
 // where it says that one itself, as a link does whose CYFR has a relay of its
-// own.
+// own. One that says any address that is not public names that one relay, and
+// nothing public beside it: by a second place, were that theirs, its writer would
+// learn what there is at the first.
 func relaysOf(l link.Link) ([]relay, error) {
 	ci, err := tailcat.ParseAddr(l.Tailcat)
 	if err != nil {
@@ -459,19 +461,27 @@ func relaysOf(l link.Link) ([]relay, error) {
 			return nil, ErrRelay
 		}
 		it := relay{name: node.HostName, port: uint16(cmp.Or(node.DERPPort, 443))}
-		for _, ip := range []string{node.IPv4, node.IPv6} {
-			if ip == "" || ip == "none" {
+		for _, said := range []struct {
+			ip  string
+			is4 bool
+		}{{node.IPv4, true}, {node.IPv6, false}} {
+			if said.ip == "" || said.ip == "none" {
 				continue
 			}
-			at, err := netip.ParseAddr(ip)
-			if err != nil || !mayLead(at) {
+			at, err := netip.ParseAddr(said.ip)
+			if err != nil || at.Is4() != said.is4 || at.Is4In6() || !link.MayLead(at) {
 				return nil, ErrRelay
 			}
-			it.at = append(it.at, at.Unmap())
+			it.at = append(it.at, at)
 		}
 		relays = append(relays, it)
 	}
-	if len(relays) == 0 {
+	var said []netip.Addr
+	for _, it := range relays {
+		said = append(said, it.at...)
+	}
+	isInside := slices.ContainsFunc(said, func(at netip.Addr) bool { return !link.IsPublic(at) })
+	if len(relays) == 0 || isInside && (len(relays) > 1 || slices.ContainsFunc(said, link.IsPublic)) {
 		return nil, ErrRelay
 	}
 	return relays, nil
@@ -481,7 +491,7 @@ func relaysOf(l link.Link) ([]relay, error) {
 var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
 // find is where r is. Of a name it is the public addresses the name has, or what
-// this computer's network has stand for them (mayName): a name that leads to this
+// this computer's network has stand for them (link.MayName): a name that leads to this
 // computer or into the person's own network leads nowhere.
 func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 	if len(r.at) > 0 {
@@ -493,7 +503,7 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 	}
 	var open []netip.Addr
 	for _, at := range all {
-		if at = at.Unmap(); mayName(at) {
+		if at = at.Unmap(); link.MayName(at) {
 			open = append(open, at)
 		}
 	}

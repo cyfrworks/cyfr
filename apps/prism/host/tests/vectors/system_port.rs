@@ -149,6 +149,7 @@ fn page_of(json: &Json) -> Page {
                 Box::new(Going {
                     home: it.get("home").map(string),
                     name: it.get("name").map(string),
+                    origin: it.get("origin").map(string),
                     by_link: it.get("by_link").is_some(),
                     invited: it.get("invited").is_some(),
                     note: it.get("note").map(note),
@@ -184,6 +185,7 @@ fn page_of(json: &Json) -> Page {
                 accounts: string(&json["accounts"]),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
+                offered: json.get("offered").is_some(),
             },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),

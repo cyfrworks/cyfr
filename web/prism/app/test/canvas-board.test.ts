@@ -250,10 +250,10 @@ test("whoever lets others follow is told so at the bar's menu, and a thread of o
   const [key] = follows.tagged("input") as [Page];
   key.checked = true;
   key.dispatch("change");
-  assert.deepEqual([summary.hasAttribute("data-followed"), summary.getAttribute("aria-description")], [true, "Others follow where you look"]);
+  assert.deepEqual([summary.hasAttribute("data-followed"), summary.described], [true, "Others follow where you look"]);
   key.checked = false;
   key.dispatch("change");
-  assert.deepEqual([summary.hasAttribute("data-followed"), summary.getAttribute("aria-description")], [false, null]);
+  assert.deepEqual([summary.hasAttribute("data-followed"), summary.described], [false, null]);
   // The menu is the last of the bar, after all that the bar holds.
   const bar = theirs.root.classed("cv-bar")[0] as Page;
   assert.equal(bar.children.at(-1), theirs.root.classed("cv-more")[0]);

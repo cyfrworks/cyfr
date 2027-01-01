@@ -22,7 +22,9 @@
 //
 // Anybody can write a link here, with a key of their own in it, and whoever
 // follows it lets that key into their account. So the page says who alone is to
-// go on: whoever pressed *Sign in* in the app just now.
+// go on: whoever is signing in to the app there, which brought them. It names no
+// button, since several of the app's lead here, and nothing that brings others: an
+// invitation by a letter leads to the app, and the app here.
 //
 // What was signed is as good as the account's key to whoever sent the link. It
 // goes to the app by the browser alone: it stands in no text, no address and no
@@ -30,7 +32,9 @@
 // browser shows where it leads. Where no app takes the link a browser does
 // nothing with it, but for one: Chrome on Linux asks to open `xdg-open` then,
 // which may hand the link to another browser, and that one shows it. With the
-// app there it asks to open CYFR. So the page says which of the two is meant.
+// app there it asks to open CYFR, and a Chromium that is a Snap or a Flatpak
+// `xdg-open` all the same. So the page says what its person is to go by
+// (`browser_asks.js`): whether they have the app.
 //
 // The app takes an answer until the request's time ends. From then on the page
 // asks for nothing and hands over nothing (`sign_in_over`). The time is by this

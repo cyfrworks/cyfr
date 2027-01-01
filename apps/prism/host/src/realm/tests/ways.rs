@@ -4,6 +4,7 @@
 //! What a person meets whose home is reached by several ways.
 
 use prima::device::wire::{FromHome, Ways};
+use prima::identity::sign_in::{Request, parse_fragment};
 use prima::link::PlainLink;
 
 use super::adding::{CAROL, account};
@@ -186,6 +187,97 @@ fn a_home_that_goes_by_another_address_at_one_way_is_found_by_the_next() {
     assert_eq!(app.heard_by("alice").last().unwrap(), "session.unlock");
 }
 
+/// By its word a home counts who has its new link: the app says it has what it
+/// took, once that is kept, and nothing of what it passes over.
+#[test]
+fn a_home_hears_that_its_ways_were_taken_and_nothing_where_they_were_not() {
+    let mut app = App::with_two_ways();
+    let (_, link) = app.doors[ALICE].also_by_link("tcA");
+    let (_, of_bob) = app.doors["https://bob.example"].also_by_link("tcB");
+    let now = app.now().wall;
+    let has = |app: &mut App, at_ms, link| {
+        app.heard_by("alice");
+        app.is_told(at_ms, &[ALICE], Some(link));
+        let heard = app.heard_by("alice");
+        heard.iter().any(|it| it == "has_ways")
+    };
+    assert!(has(&mut app, now, &link));
+    assert_eq!(app.told_ways_of(ALICE).unwrap().at, now);
+    // It is told the same as it comes again.
+    assert!(has(&mut app, now, &link));
+    let day = 24 * 60 * 60 * 1_000;
+    for (why, at_ms, link) in [
+        ("older", now - 1, &link),
+        ("another of the same time", now, &of_bob),
+        ("another home's link", now + 1, &of_bob),
+        ("from far ahead", now + 2 * day, &link),
+    ] {
+        assert!(!has(&mut app, at_ms, link), "{why}");
+    }
+    assert_eq!(app.told_ways_of(ALICE).unwrap().at, now);
+}
+
+/// What cannot be written is gone with the program, which starts by the old link
+/// then: the home hears nothing of it, and counts this device as one that is off. It
+/// hears so once there is room again.
+#[test]
+fn a_home_hears_nothing_of_ways_that_could_not_be_written() {
+    let mut app = App::with_two_ways();
+    let (_, link) = app.doors[ALICE].also_by_link("tcA");
+    let now = app.now().wall;
+    let has = ["has_ways".to_owned(), now.to_string()];
+    app.heard_by("alice");
+    app.is_full = true;
+    for _ in 0..2 {
+        app.is_told(now, &[ALICE], Some(&link));
+        assert!(!app.heard_by("alice").contains(&has[0]));
+        assert_ne!(app.told_ways_of(ALICE).map(|it| it.at), Some(now));
+    }
+    // It is tried again, in vain and then not.
+    for is_full in [true, false] {
+        app.is_full = is_full;
+        app.pass(30_000);
+        assert_eq!(app.heard_by("alice").starts_with(&has), !is_full);
+    }
+    assert_eq!(app.told_ways_of(ALICE).unwrap().at, now);
+}
+
+/// One that is on its way already was of the ways before.
+#[test]
+fn a_home_hears_of_its_ways_by_the_write_that_has_them_and_by_none_before() {
+    let mut app = App::with_two_ways();
+    let (_, link) = app.doors[ALICE].also_by_link("tcA");
+    let now = app.now();
+    let told = |app: &mut App, at_ms| {
+        let ways = Ways {
+            at: at_ms,
+            addresses: vec![at(ALICE)],
+            link: Some(link.clone()),
+        };
+        let said = prima::json::write(&FromHome::Ways(ways).to_json());
+        let alice = origin("alice");
+        let socket = app.homes.homes[app.homes.at(&alice).unwrap()].socket(Line::Device);
+        app.homes.text(&alice, socket, &said, now)
+    };
+    let writes = |acts: &[Act]| acts.iter().filter(|it| matches!(it, Act::Keep(_))).count();
+    let says = |app: &mut App, acts: Vec<Act>| {
+        app.heard_by("alice");
+        app.done(acts);
+        let heard = app.heard_by("alice").into_iter();
+        heard.skip_while(|it| it != "has_ways").nth(1)
+    };
+    let (first, second) = (now.wall - 1, now.wall);
+    for at_ms in [first, second] {
+        let acts = told(&mut app, at_ms);
+        assert_eq!(writes(&acts), 1);
+    }
+    let after_the_first = app.homes.was_kept(true, now);
+    assert_eq!(says(&mut app, after_the_first), None);
+    let after_the_second = app.homes.was_kept(true, now);
+    let said = says(&mut app, after_the_second);
+    assert_eq!(said, Some(second.to_string()));
+}
+
 /// Who came by an address says by which key they would come by the link: once a
 /// link is told, and each time they come.
 #[test]
@@ -195,7 +287,8 @@ fn a_home_hears_by_which_key_its_link_would_be_gone_by() {
     app.doors.insert(linked.home().as_str().to_owned(), linked);
     app.heard_by("alice");
     app.is_told(5, &[ALICE], Some(&link));
-    assert_eq!(app.heard_by("alice"), [""; 0], "nobody knows the key yet");
+    let heard = app.heard_by("alice");
+    assert_eq!(heard, ["has_ways", "5"], "nobody knows the key yet");
     let by = app.is_led(Ok(()));
     assert_eq!(app.heard_by("alice"), ["tunnel", &peer().hex()]);
     assert_eq!(app.kept_by(ALICE), Some(by.clone()));
@@ -205,7 +298,8 @@ fn a_home_hears_by_which_key_its_link_would_be_gone_by() {
     app.is_told(6, &[ALICE], Some(&other));
     assert!(app.leads.is_none());
     assert_eq!(app.kept_by(ALICE), Some(by.clone()));
-    assert_eq!(app.heard_by("alice"), ["tunnel", &peer().hex()]);
+    let own = peer().hex();
+    assert_eq!(app.heard_by("alice"), ["tunnel", &own, "has_ways", "6"]);
     assert!(app.went().is_empty());
     app.is_cut();
     for _ in 0..2 {
@@ -311,6 +405,43 @@ fn a_home_by_its_link_has_an_address_once_it_was_met_there() {
     assert!(row.get("by_link").is_none());
     app.submits(&json!({"page": "homes", "act": {"browse": {"home": home.as_str()}}}));
     assert!(app.did().contains(&"visit bob.example".to_owned()));
+}
+
+/// A home that is at an address and has this computer wait by its link is named
+/// by that link, in the list and on the page that waits: its person signs for it,
+/// and the account's page names it so too. Let in, it is where a browser finds it.
+#[test]
+fn a_home_that_waits_is_named_by_the_way_that_is_signed_for() {
+    let mut app = App::with_two_ways();
+    let (mut linked, link) = app.doors[ALICE].also_by_link("tcA");
+    linked.lets = Lets::Wait;
+    let by_link = linked.home().clone();
+    app.doors.insert(by_link.as_str().to_owned(), linked);
+    app.is_put_out_by("alice");
+    app.lists();
+    assert_eq!(app.row(ALICE)["home"], ALICE);
+    app.adds(link.as_str());
+    app.is_led(Ok(()));
+    let row = app.row(by_link.as_str());
+    assert_eq!(row["home"], ALICE, "{}", app.shown["page"]);
+    assert_eq!(row["by_link"], true);
+    assert!(row["note"].get("waits").is_some());
+    let going = app.shown["page"]["adding"].clone();
+    assert_eq!(
+        (&going["home"], &going["origin"], &going["by_link"]),
+        (&json!(ALICE), &json!(by_link.as_str()), &json!(true))
+    );
+    app.submits(&json!({"page": "homes", "act": {"confirm": {"home": ALICE}}}));
+    let address = app.pages.pop().expect("a page is opened");
+    let (_, carried) = address.split_once('#').unwrap();
+    let request = Request::read(&parse_fragment(carried).unwrap()).unwrap();
+    assert_eq!(request.audience, by_link);
+    app.doors.get_mut(by_link.as_str()).unwrap().lets = Lets::In;
+    app.hangs_up("alice", Close::TryAgain);
+    app.pass(10_000);
+    app.lists();
+    assert!(app.row(ALICE).get("by_link").is_none());
+    assert_eq!(app.row(ALICE)["home"], ALICE, "{}", app.shown["page"]);
 }
 
 /// A link that is pasted for a home that is here is tried once the way in use is

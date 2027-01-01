@@ -171,6 +171,11 @@ pub struct Going {
     pub home: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Where it has the device wait, where that is another address of its than
+    /// `home`: its person signs for that one, and is told of it on the account's
+    /// page too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     /// As in a home's row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_link: bool,
@@ -186,13 +191,16 @@ pub struct Going {
 pub enum SignInPage {
     /// `accounts` is the host of the account pages, which the browser opens
     /// at, `account` the one this app has, where it has one, and `others`
-    /// whether homes are kept of any other.
+    /// whether homes are kept of any other. `offered` says that a link to a
+    /// home was pressed, which is kept until its person is signed in.
     Start {
         accounts: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         others: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        offered: bool,
     },
     /// The page is open at `accounts`.
     Waiting { accounts: String },

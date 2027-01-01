@@ -122,7 +122,7 @@ fn a_device_is_told_by_the_code_of_its_key() {
 fn a_message_reads_and_writes_back_to_itself() {
     let vectors = vectors("device");
     let cases = vectors.cases("messages");
-    assert_eq!(cases.len(), 39);
+    assert_eq!(cases.len(), 40);
     let mut seen = BTreeSet::new();
     for case in cases {
         let message = value(&case["message"]);
@@ -140,7 +140,7 @@ fn a_message_reads_and_writes_back_to_itself() {
 fn what_is_no_message_of_its_sender_is_refused() {
     let vectors = vectors("device");
     let cases = vectors.cases("refusals");
-    assert_eq!(cases.len(), 97);
+    assert_eq!(cases.len(), 100);
     let mut filled = 0;
     for case in cases {
         let (sender, message) = match case.get("args_filler_length") {

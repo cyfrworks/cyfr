@@ -74,9 +74,9 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// A device that is let in, is suspended or was removed. One that waits is
-/// asked about elsewhere.
-fn listed(row: DeviceRow) -> Option<Device> {
+/// A device that is let in, is suspended or was removed, with when it was last
+/// here: `now`, if it `is_here`. One that waits is asked about elsewhere.
+fn listed(row: DeviceRow, is_here: bool, now: u64) -> Option<Device> {
     let state = match row.state {
         DeviceState::Waiting => return None,
         DeviceState::Admitted => State::Admitted,
@@ -87,6 +87,7 @@ fn listed(row: DeviceRow) -> Option<Device> {
         at: row.at,
         calls_itself: row.calls_itself,
         device: row.kid.to_string(),
+        here_at: if is_here { now } else { row.here_at },
         name: row.name,
         state,
     })
@@ -316,6 +317,10 @@ impl SessionHandlers for Sanctum {
                 session: row.id,
             });
             let devices = rows.devices_of(call.person())?.into_iter();
+            let listed = |row: DeviceRow| {
+                let is_here = core.connections.has(&row.kid);
+                listed(row, is_here, now)
+            };
             let mut devices: Vec<_> = devices.filter_map(listed).collect();
             // What may act, or may again, is before what is only history.
             devices.sort_by(|one, other| {

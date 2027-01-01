@@ -16,15 +16,17 @@ private let pressing: Set<UInt16> = [36, 49, 76]
 
 /// Has `tells` called each time that a person presses in the program's window at
 /// the address `window`, by the first button or by a key that presses what has
-/// the keyboard. What an open menu takes is no such press. It is called on the
-/// main thread, and so is `tells`.
+/// the keyboard. What an open menu takes is no such press, and a key that is held
+/// down is one. It is called on the main thread, and so is `tells`.
 @_cdecl("prism_window_presses")
 func windowPresses(_ window: UInt, _ tells: @escaping @Sendable @convention(c) () -> Void) {
   MainActor.assumeIsolated {
     if let before = seeing { NSEvent.removeMonitor(before) }
     seeing = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { event in
       let (number, at) = (event.windowNumber, event.timestamp)
-      if event.type == .leftMouseDown || pressing.contains(event.keyCode) {
+      let isPress =
+        event.type == .leftMouseDown || pressing.contains(event.keyCode) && !event.isARepeat
+      if isPress {
         MainActor.assumeIsolated {
           let its = NSApplication.shared.window(withWindowNumber: number)
           guard at > newest, let its, address(its) == window else { return }

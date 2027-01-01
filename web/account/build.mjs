@@ -3,8 +3,10 @@
 
 // Builds the account pages into dist/, which is tracked: one script, its
 // service worker, six pages and a stylesheet, which an account service serves
-// at /account/*. A home serves none of them. Every file has the build's mark in
-// it, by which a page tells the script of another (src/build_mark.js).
+// at /account/*. Beside them it builds the page a CYFR's private link is sent
+// as, which the same service serves at /open, and that page's own script. A
+// home serves none of them. Every file has the build's mark in it, by which a
+// page tells the script of another (src/build_mark.js).
 //
 //   node build.mjs           writes dist/
 //   node build.mjs --check   writes nothing, and fails where dist/ is not what
@@ -45,7 +47,8 @@ const built = async () => {
     entryPoints: [
       { in: "main.js", out: "account" },
       { in: "sw.js", out: "sw" },
-      ...["new", "sign", "device", "recover", "devices", "publishing"].map((page) => `${page}.html`),
+      { in: "open.js", out: "open" },
+      ...["new", "sign", "device", "recover", "devices", "publishing", "open"].map((page) => `${page}.html`),
       "account.css",
     ],
     bundle: true,

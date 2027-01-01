@@ -325,7 +325,7 @@ async function driven(address, isOurs, finds, ends) {
       await ends();
       const said = [...unsaid].map(([where, words]) => `  ${where}: ${words}`);
       unsaid.clear();
-      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these, each in a span that is laid out as a block (test/untold.mjs):\n${said.join("\n")}`);
+      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these (test/untold.mjs):\n${said.join("\n")}`);
     },
   };
 }

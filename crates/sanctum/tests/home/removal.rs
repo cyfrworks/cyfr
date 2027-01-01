@@ -44,7 +44,9 @@ impl Theft {
         let here = home.lets_in_as(&at_home, AT_HOME).await;
         let there_browser = home.alice().await;
         // Nothing but what is asked below is among their cards.
-        home.has_read(&browser).await;
+        for place in [&browser, &here, &there, &there_browser] {
+            home.has_read(place).await;
+        }
         Self {
             home,
             browser,
@@ -62,6 +64,13 @@ impl Theft {
 }
 
 impl Home {
+    /// The cards that wait for `caller`, but for what they are only told.
+    async fn asked_of(&self, caller: &Caller) -> Vec<Card> {
+        let mut waiting = self.waiting(caller).await;
+        waiting.retain(|card| card.kind != CardKind::News);
+        waiting
+    }
+
     pub(super) async fn lets_in_as(&self, account: &Account, name: &str) -> Caller {
         let greeted = self.says_hello_as(account, name).await.unwrap();
         let Greeted::Waits(mut waits) = greeted else {
@@ -135,7 +144,7 @@ async fn a_removal_is_asked_of_whoever_began_it_and_of_nobody_else() {
         let signed = it.stolen.passkey_signs(shown.signing.as_deref().unwrap());
         for (nth, other) in others.iter().enumerate() {
             let is_chat = nth + 1 == others.len();
-            assert_eq!(home.waiting(other).await, [], "{by}, {nth}");
+            assert_eq!(home.asked_of(other).await, [], "{by}, {nth}");
             for verdict in ["cancel", "sign"] {
                 let mut args = json!({ "revision": shown.revision, "verdict": verdict });
                 if verdict == "sign" {
@@ -245,7 +254,7 @@ async fn a_removal_that_was_begun_in_a_browser_goes_with_its_session() {
         "signed": it.stolen.passkey_signs(shown.signing.as_deref().unwrap()) });
     assert!(home.settle(&it.browser, raw(args.clone())).await.is_err());
     let next = home.alice().await;
-    assert_eq!(home.waiting(&next).await, []);
+    assert_eq!(home.asked_of(&next).await, []);
     let refused = refusal_of(home.settle(&next, raw(args)).await);
     assert_eq!(refused.reason.as_str(), "card_not_found");
     // Another is asked for there, and is its own.
@@ -288,7 +297,7 @@ async fn another_place_is_signed_out_under_a_signature() {
         assert_eq!(fact_of(home, &it.browser, card, "Where").await, Some(place));
         let signed_in = fact_of(home, &it.browser, card, "Signed in").await;
         assert_eq!(signed_in.as_ref(), Some(&since));
-        assert!(home.waiting(other).await.is_empty());
+        assert_eq!(home.asked_of(other).await, []);
         answer(home.signs(&it.browser, &it.stolen, card).await);
         let keyed = || RawCall {
             idem: Some(format!("out-{}", id(other))),
