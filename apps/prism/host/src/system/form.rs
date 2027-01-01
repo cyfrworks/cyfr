@@ -71,6 +71,8 @@ impl Form {
                 "schedule.list",
                 "session.end",
                 "session.list",
+                "session.revoke",
+                "session.revoke_others",
                 "system.answers",
                 "system.broaden",
                 "system.forget",

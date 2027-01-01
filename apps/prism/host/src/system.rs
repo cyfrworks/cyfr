@@ -92,7 +92,7 @@ use crate::sync::frame::Answer;
 use crate::wire::{Raw, Text};
 use card::{Card, CardState, Verdict};
 use form::{Form, MAX_FORM_CALLS};
-use page::{Fact, Notice, Page, Submit};
+use page::{Fact, Notice, Over, Page, Submit};
 use port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 
 /// How long a presentation stands unchanged before a press on it counts.
@@ -687,9 +687,18 @@ impl Surface {
         item.card().is_some() && held
     }
 
-    /// Where the first of what waits is that can be presented now.
+    /// Where what is presented next is: the first of what waits and can be, but
+    /// for a card that a call made in this app waits for. That goes before the
+    /// cards of whatever else is at work, however many it asks.
     fn next(&self) -> Option<usize> {
-        self.waiting.iter().position(|item| !self.is_held(item))
+        let first = |is_it: &dyn Fn(&Item) -> bool| {
+            let mut waiting = self.waiting.iter();
+            waiting.position(|item| !self.is_held(item) && is_it(item))
+        };
+        let next = first(&|_| true)?;
+        let own = || first(&|item| self.own.has(item));
+        let is_card = self.waiting[next].card().is_some();
+        is_card.then(own).flatten().or(Some(next))
     }
 
     /// What is presented, or is next to be. What is held is neither,
@@ -875,6 +884,7 @@ impl Surface {
             return match &self.shown {
                 Some(shown) if is_it(&shown.item) => {
                     let why = ended(&card, &shown.stage);
+                    self.tells_over(place, card, why);
                     self.end(why, now)
                 }
                 Some(_) | None => Vec::new(),
@@ -1443,21 +1453,24 @@ impl Surface {
             self.unanswered.take(&place.home, card.id);
         }
         acts.extend(shown.item.number().map(|number| Act::Closed { number }));
-        self.over_card(&shown.item, why);
         acts.extend(self.closed(&shown.token, why, now));
         acts
     }
 
-    /// Has it said next that the card `item` is over, where it is one, and
-    /// `why`: its person was looking at it as it went.
-    fn over_card(&mut self, item: &Item, why: Why) {
-        // A session that is over ends all of its home's at once, and whoever
-        // ends it says so.
-        let told = matches!(why, Why::SettledElsewhere | Why::Withdrawn | Why::Expired);
-        if let (true, Some(card)) = (told, item.card()) {
-            let title = card.title.clone();
-            self.notice(item.place.clone(), Notice::Card { title, why });
+    /// Has it said next that `card`, as its home ended it, is over, and `why`: its
+    /// person was looking at it as it went. What they answered here they know.
+    fn tells_over(&mut self, place: Place, card: Card, why: Why) {
+        if why == Why::Answered {
+            return;
         }
+        let over = Over {
+            title: card.title,
+            why,
+            verdict: card.verdict,
+            answered_on: card.answered_on,
+            undone: card.undone,
+        };
+        self.notice(Some(place), Notice::Card(Box::new(over)));
     }
 
     /// Has the page of one line `notice` presented next.
@@ -2006,7 +2019,7 @@ fn unattended(error: PresenceError) -> GateRejection {
         PresenceError::Unavailable => (
             "no_presence",
             "This computer has no way to ask whether it is you. Nothing was signed: \
-             open this CYFR in your browser and sign there.",
+             open this CYFR in your browser and ask for it there.",
         ),
     };
     refused(Class::Unavailable, reason, message)

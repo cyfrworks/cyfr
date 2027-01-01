@@ -91,6 +91,7 @@ test("the page says who acts for its person and how each stands, every page of i
       ["“Old laptop” removed", ["Let back in"]],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
       [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
+      ["Everywhere else you are signed in", ["Sign out everywhere else"]],
       ["r:local.http always allowed: drop_table", ["Forget", "Allow for any reagent"]],
       // An answer that is the asker's alone is never offered to any other.
       ["r:local.http always allowed: Reach wttr.in over https, for GET requests", ["Forget"]],
@@ -119,7 +120,7 @@ test("the page says who acts for its person and how each stands, every page of i
 test("each thing is done by the one operation it says, on that thing", async () => {
   const cases: [row: string, label: string, asked: [string, Json]][] = [
     [signedIn(OPENED), "Sign out", ["session.end", { session: "ses_01a09fee-045b-770b-b745-a62792bb8801" }]],
-    [signedIn(OPENED - 86_400_000), "Sign out", ["session.end", { session: "ses_01a09fee-045b-770b-b745-a62792bb8802" }]],
+    [signedIn(OPENED - 86_400_000), "Sign out", ["session.revoke", { session: "ses_01a09fee-045b-770b-b745-a62792bb8802" }]],
     ["<b>Phone", "Let in", ["pairing.settle", { device: "k1", verdict: "admit" }]],
     ["<b>Phone", "Refuse", ["pairing.settle", { device: "k1", verdict: "refuse" }]],
     ["Tablet", "Remove", ["pairing.remove", { device: "k4" }]],
@@ -151,8 +152,21 @@ test("beside where its person is signed in stands what signing out ends, what it
   const { page } = await shown();
   const texts = page.querySelectorAll("p").map((made) => made.textContent);
   assert.ok(texts.includes("Each is one browser at one address, or a paired device. Signing out a browser closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on. A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in."), texts.join("\n"));
+  assert.ok(texts.includes("Signing out another place, or removing a device, takes your passkey. Without one here, do it in the CYFR app, or use your recovery code at accounts.example."), texts.join("\n"));
   // Sign-ins that the home does not tell of are not shown as none.
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
+});
+
+test("whoever is signed in in another browser too signs out of every other place at once", async () => {
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  const more = { ...other, session: "ses_01a09fee-045b-770b-b745-a62792bb8803", opened_at: OPENED - 60_000 };
+  const all = (sessions: Json[]) => shown({ "session.list": { ok: { listed: { more: false, devices: [], sessions } } } });
+  // A paired device comes back by itself.
+  for (const few of [[mine], [mine, { ...more, device: "k3" }]]) assert.equal((await all(few)).button("Sign out everywhere else"), undefined);
+  const { rows, press } = await all([more, mine, other]);
+  const words = "Everywhere else you are signed in";
+  assert.deepEqual(rows().map(({ textContent }) => textContent).filter((said) => said.startsWith("Everywhere")), [`${words}Sign out everywhere else`]);
+  assert.deepEqual(await press("Everywhere else", "Sign out everywhere else"), [["session.revoke_others", {}]]);
 });
 
 test("where its person is signed in follows each sign-in and sign-out while the page is open, and is read no more once it is closed", async () => {
@@ -463,7 +477,7 @@ test("every button of the page is pressed while the line does not say who is sig
   };
   const before = await all(false);
   // What refuses, removes, pauses, stops or forgets is done whoever is signed in. Nothing that lets in, gives back, broadens, goes on or invites is.
-  assert.deepEqual(before.sent, ["Forget", "Forget", "Forget", "Pause", "Refuse", "Remove", "Remove", "Sign out", "Sign out", "Stop it allowing once", "Stop it allowing once"]);
+  assert.deepEqual(before.sent, ["Forget", "Forget", "Forget", "Pause", "Refuse", "Remove", "Remove", "Sign out", "Sign out", "Sign out everywhere else", "Stop it allowing once", "Stop it allowing once"]);
   assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
   // Once the line says who is signed in, the rest is done too.
   const after = await all(true);

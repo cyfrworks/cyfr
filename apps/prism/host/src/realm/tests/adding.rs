@@ -596,17 +596,19 @@ fn a_list_that_ends_by_itself_goes_on_adding() {
 #[test]
 fn a_home_that_lets_the_device_go_is_told_of_and_may_be_asked_again() {
     let mut app = App::live();
-    app.hangs_up("alice", Close::StandingEnded);
+    app.is_put_out_by("alice");
     assert_eq!(
         app.shown["page"]["page"], "homes",
         "it was before its person"
     );
     assert_eq!(
         app.row(origin("alice").as_str())["note"],
-        json!({"ended": {}})
+        json!({"refused": {"says": "This CYFR lets nobody in."}}),
+        "it is told why at once"
     );
     assert_eq!(app.row(origin("alice").as_str())["state"], "signed_out");
     assert_eq!(app.keeps(), [("alice".to_owned(), false)]);
+    app.doors.get_mut(origin("alice").as_str()).unwrap().lets = Lets::In;
     app.adds("alice.example");
     assert_eq!(
         app.keeps(),
@@ -615,7 +617,7 @@ fn a_home_that_lets_the_device_go_is_told_of_and_may_be_asked_again() {
     );
     // One that is not shown says so in the list alone.
     let mut app = App::live();
-    app.hangs_up("bob", Close::StandingEnded);
+    app.is_put_out_by("bob");
     assert!(!app.homes.surface.is_open());
 }
 
