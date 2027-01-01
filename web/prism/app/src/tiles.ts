@@ -372,7 +372,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       form,
       picks && el("div", { class: "tile-choices", role: tile.asks === "one" ? "radiogroup" : "group", "aria-label": tile.asks === "one" ? "Pick one" : "Pick any" }, ...choices.map(({ label }) => label)),
       words,
-      el("div", { class: "form-actions" }, send),
+      el("div", { class: "form-actions" }, dismiss, send),
     );
   }
 
@@ -389,14 +389,17 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       asked = asking?.question;
       form.hidden = asking === undefined;
       if (asking) question(asking);
-      else form.replaceChildren();
+      else {
+        form.replaceChildren();
+        if (!brief) acts.append(dismiss);
+      }
     }
     // The tile is another than the one a first press was of, and may ask another question than what is said under it is of.
     unpress();
     shown = tile;
     named();
     keep();
-    acts.hidden = brief === true || tile?.stands !== "open";
+    acts.hidden = brief === true || asking !== undefined || tile?.stands !== "open";
     const is = tile ?? placed;
     if (is) called?.(`${kindName(is.tile_kind)}: ${is.title}`);
     if (tile === undefined) {
@@ -406,7 +409,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       return shows(head, placed && by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This is in the thread no more." : "Reading it…"));
     }
     const { answer } = tile;
-    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill(tile.mark === "dropped" ? "Dropped" : "Dismissed") : waits ? pill(shared ? "Waits for an answer" : "Waits for you", "warn") : undefined;
+    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill(tile.mark === "dropped" ? "Dropped" : "Dismissed") : waits ? pill(shared ? "Waits for an answer" : "Waits for you", "wait") : undefined;
     shows(
       head,
       by,

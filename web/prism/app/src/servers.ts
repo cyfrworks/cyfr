@@ -247,7 +247,7 @@ export function servers(ground: Ground, page: Page): () => void {
     );
   /** The form that connects a server, as it stands now. */
   let connect = connects();
-  const connecting = el("div", {}, connect);
+  const connecting = el("div", { class: "opens" }, connect);
   /** What was sent of a server, as text to take over by hand: its credential by what it is called. */
   const sentOf = ({ at, tools }: { at: At; tools?: Patterns }, called: (entry: string) => string, server?: string) =>
     facts({
