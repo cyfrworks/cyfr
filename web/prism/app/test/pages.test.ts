@@ -65,7 +65,7 @@ async function ground(with_: Record<string, unknown> = {}, back?: { op: string; 
   await people.refresh();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), called: "Home", writes: async () => undefined, secures: () => undefined, handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
+  const made: Ground = { kernel: kernel.as, people, answers() {}, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), called: "Home", writes: async () => undefined, secures: () => undefined, handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
   return { ground: made, kernel, gone };
 }
 /** The kernel of `on`, whose answers a test may have be others. */
@@ -5082,6 +5082,34 @@ test("who answers next in the thread of one of the crew is said by how they stan
   assert.deepEqual(reads, [THREAD]);
 });
 
+test("a turn that waits for its person says so, and is stopped only while it goes on", async () => {
+  const { ground: on, kernel } = await ground({ "thread.stop": { stopped: { turn: "t" } } });
+  const pressed: unknown[] = [];
+  const made = await shown(threadView({ ...on, answers: (way) => void pressed.push(way) }, { known() {}, changed() {}, update }, THREAD));
+  const turn = made.classed("turn")[0] as Page;
+  const stands = () => [turn.textContent, made.button("Stop").hidden, made.classed("answering")[0]?.hidden];
+  const WAITS = "Your Aqua is waiting for your answer.Answer";
+  kernel.says(THREAD, { turn: { id: "t", state: "working" } }, 2);
+  assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+  kernel.says(THREAD, { turn: { id: "t", state: "waiting" } }, 3);
+  assert.deepEqual(stands(), [WAITS, false, false]);
+  // What was put off is asked again from here.
+  const way = turn.button("Answer");
+  way.click();
+  assert.deepEqual([pressed.length, pressed[0] === way], [1, true]);
+  made.button("Stop").click();
+  await settle();
+  assert.deepEqual(kernel.asked("thread.stop"), [{ thread: THREAD }]);
+  // Nothing of one that ended there runs, so there is nothing to stop.
+  kernel.says(THREAD, { turn: { id: "u", state: "paused" } }, 5);
+  assert.deepEqual(stands(), [WAITS, true, false]);
+  made.button("Hide messages").click();
+  assert.equal(made.classed("pane-toggle")[0]?.getAttribute("title"), "Your Aqua is waiting for your answer");
+  // The answer takes it up.
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 6);
+  assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+});
+
 test("each answer has the face of whoever gave it, and so has who is at work, with bubbles until they wait for their person", async () => {
   const { ground: on, kernel } = await ground();
   const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
@@ -5313,7 +5341,7 @@ test("what came of a turn is signed by whoever answered that, as it is said and 
     // Scout answers, is retired, their person's Aqua answers, and scout is back and still at work.
     ["one after another", [turn(1, "working", 1, "scout"), tile(2), says("m1", 3), turn(1, "answered", 4, "scout"), turn(5, "working", 5), tile(6), says("m2", 7), turn(5, "answered", 8), turn(9, "working", 9, "scout"), tile(10), says("m3", 11)], ["scout", "scout", "Your Aqua", "Your Aqua", "scout", "scout"]],
     // Scout waits for its person while their Aqua answers, and goes on after it. What scout placed is scout's: the other turn was not begun by then.
-    ["one waits while another is answered", [turn(1, "working", 1, "scout"), tile(2), turn(1, "waiting", 3, "scout"), turn(4, "working", 4), tile(5), says("m1", 6), says("m2", 7), turn(4, "answered", 8), turn(1, "working", 9, "scout"), tile(10), says("m3", 11), turn(1, "answered", 12, "scout")], ["scout", "", "Your Aqua", "Your Aqua", "scout", "scout"]],
+    ["one waits while another is answered", [turn(1, "working", 1, "scout"), tile(2), turn(1, "paused", 3, "scout"), turn(4, "working", 4), tile(5), says("m1", 6), says("m2", 7), turn(4, "answered", 8), turn(1, "working", 9, "scout"), tile(10), says("m3", 11), turn(1, "answered", 12, "scout")], ["scout", "", "Your Aqua", "Your Aqua", "scout", "scout"]],
     // Both wait, and the older goes on first: what it placed then may be the other's.
     ["two wait", [turn(1, "working", 1, "scout"), turn(1, "waiting", 2, "scout"), turn(3, "working", 3), turn(3, "waiting", 4), turn(1, "working", 5, "scout"), tile(6), says("m1", 7), turn(1, "answered", 8, "scout"), turn(3, "working", 9), says("m2", 10), turn(3, "answered", 11)], ["", "scout", "Your Aqua"]],
     // Where all that may have made it are scout's, it is scout's.

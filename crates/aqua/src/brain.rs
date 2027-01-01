@@ -19,7 +19,7 @@ use prima::model::{CHAT, ChatArgs, DESCRIBE, DescribeArgs, Tool, read_descriptio
 use prima::{Catalog, Class, EntryRef, OpName, Plane, Reason, Refusal};
 
 use crate::crew::Crewed;
-use crate::ops::crew::Model;
+use crate::ops::crew::{Brain, Model};
 
 /// What one turn may spend.
 pub(crate) const BUDGET: TurnBudget = TurnBudget {
@@ -96,33 +96,115 @@ fn model_input(
     serde_json::to_string(&input).map_err(|_| UNWRITABLE)
 }
 
-/// How many pending messages fit together without completed history.
-/// An individually oversized message still gets its own turn and refusal.
-pub(crate) fn pending_count(
-    messages: &[Message],
-    context: &[Message],
-    offered: &ToolList,
-    model: &Model,
-    who: &Crewed,
-    tools: &[Tool],
-) -> Result<usize, Refusal> {
-    let (mut first, mut last) = (1, messages.len());
-    while first < last {
-        let count = (first + last).div_ceil(2);
-        let mut transcript = messages[..count].to_vec();
-        transcript.splice(count - 1..count - 1, context.iter().cloned());
-        let request = BrainRequest {
-            transcript: Transcript(transcript),
-            tools: offered.clone(),
-            history: 0,
+/// What a turn takes along besides what it answers has half of what its brain
+/// is told at most, so that the other half is for what was asked with it.
+const MOST_TAKEN_ALONG: usize = MAX_INPUT_BYTES / 2;
+/// The home's own words around that, and around each message.
+const AROUND: usize = 4_096;
+
+/// The newest of `lines`, which come the newest first, that fit whole in what
+/// is left of `room`, the oldest first, and whether any was left out. A line
+/// counts as a model's input has it, as JSON in JSON.
+pub(crate) fn newest<T>(lines: Vec<(String, T)>, room: &mut usize) -> (Vec<(String, T)>, bool) {
+    let all = lines.len();
+    let mut kept = Vec::new();
+    for line in lines {
+        let Some(left) = room.checked_sub(as_written(&line.0)) else {
+            break;
         };
-        if model_input(&request, model, who, tools, Err(Sight::Older))?.len() <= MAX_INPUT_BYTES {
-            first = count;
-        } else {
-            last = count - 1;
+        *room = left;
+        kept.push(line);
+    }
+    kept.reverse();
+    let left_out = kept.len() < all;
+    (kept, left_out)
+}
+
+/// How many bytes `line` and the break before it are in a model's input.
+fn as_written(line: &str) -> usize {
+    json::write(&Value::from(line)).len()
+}
+
+/// What the brain of a turn can be told at once.
+pub(crate) enum Takes<'a> {
+    Model {
+        model: &'a Model,
+        who: &'a Crewed,
+        tools: &'a [Tool],
+    },
+    /// What it is asked itself is told a program besides.
+    Program,
+}
+
+impl<'a> Takes<'a> {
+    pub(crate) fn of(who: &'a Crewed, tools: &'a [Tool]) -> Self {
+        match &who.brain {
+            Brain::Model(model) => Self::Model { model, who, tools },
+            Brain::Program(_) => Self::Program,
         }
     }
-    Ok(first)
+
+    /// How much there is room for besides `first`, the one message a turn
+    /// answers whatever else it does.
+    pub(crate) fn room(&self, first: &Message) -> Result<usize, Refusal> {
+        let taken = match self {
+            Self::Model { .. } => self.asks(std::slice::from_ref(first), &[])?,
+            Self::Program => 0,
+        };
+        let left = self.most().saturating_sub(taken + AROUND);
+        Ok(left.min(MOST_TAKEN_ALONG))
+    }
+
+    /// How many of `messages`, the oldest first, it can be told whole with
+    /// `context` and nothing that was said before. One that is too long by
+    /// itself still gets its own turn and refusal.
+    pub(crate) fn count(
+        &self,
+        messages: &[Message],
+        context: &[Message],
+    ) -> Result<usize, Refusal> {
+        let (mut first, mut last) = (1, messages.len());
+        while first < last {
+            let count = (first + last).div_ceil(2);
+            if self.asks(&messages[..count], context)? <= self.most() {
+                first = count;
+            } else {
+                last = count - 1;
+            }
+        }
+        Ok(first)
+    }
+
+    fn most(&self) -> usize {
+        match self {
+            Self::Model { .. } => MAX_INPUT_BYTES,
+            Self::Program => MAX_TOLD_BYTES,
+        }
+    }
+
+    /// How many bytes it is told where `messages` are asked, the last of them
+    /// beside `context`.
+    fn asks(&self, messages: &[Message], context: &[Message]) -> Result<usize, Refusal> {
+        let mut transcript = messages.to_vec();
+        let question = transcript.len().saturating_sub(1);
+        transcript.splice(question..question, context.iter().cloned());
+        let transcript = Transcript(transcript);
+        match self {
+            Self::Model { model, who, tools } => {
+                let request = BrainRequest {
+                    transcript,
+                    tools: ToolList(tools.iter().map(|tool| tool.name.clone()).collect()),
+                    history: 0,
+                };
+                Ok(model_input(&request, model, who, tools, Err(Sight::Older))?.len())
+            }
+            Self::Program => {
+                let before = 0..transcript.0.len().saturating_sub(1);
+                let told = before.map(|at| read(&transcript, at, Sight::Older).len());
+                Ok(told.sum::<usize>() + LEFT_OUT.len())
+            }
+        }
+    }
 }
 
 /// The run that answers `request`, and whether its input omits a person's
@@ -207,9 +289,11 @@ pub(crate) fn for_program(tools: &[Tool]) -> Result<Vec<BrainTool>, Refusal> {
 }
 
 /// The most bytes a program is told at once of what was said before, and of
-/// what its calls came to: what is longest ago, and the end of what is too
-/// long, is left out.
+/// what its calls came to: what is longest ago is left out, which is said, and
+/// so is the end of what is too long.
 const MAX_TOLD_BYTES: usize = 262_144;
+const LEFT_OUT: &str = "The home said:\nWhat was said before this is left out here, as it is too \
+    long to be told at once. If your person asks about that, say that you were not given it.";
 
 /// What a program is told next, and all that was said before it.
 pub(crate) struct Telling<'a> {
@@ -371,14 +455,16 @@ impl<'a> Telling<'a> {
     /// What goes before what it is told next, of what `past` tells it, for a
     /// program that did not hear it. `beside` is how many bytes it is shown
     /// besides, which count as if they were told, and `sight` how it sees the
-    /// newest picture.
+    /// newest picture. What is longest ago is left out where that is too much,
+    /// and it is told so.
     pub(crate) fn context(&self, past: Past, beside: usize, sight: Sight) -> Vec<BrainBlock> {
         let unheard = (self.since(past)..self.before).map(|at| {
             let newest = self.newest.as_ref().filter(|(newest, _)| *newest == at);
             read(self.said, at, newest.map_or(Sight::Older, |_| sight))
         });
         let unheard: Vec<_> = unheard.collect();
-        let mut bytes = beside;
+        let all = unheard.len();
+        let mut bytes = beside + LEFT_OUT.len();
         let mut told: Vec<_> = unheard
             .into_iter()
             .rev()
@@ -388,6 +474,9 @@ impl<'a> Telling<'a> {
             })
             .map(BrainBlock::Text)
             .collect();
+        if told.len() < all {
+            told.push(BrainBlock::Text(LEFT_OUT.to_owned()));
+        }
         told.reverse();
         told
     }
@@ -694,7 +783,6 @@ mod tests {
 
     use super::*;
     use crate::crew::Crew;
-    use crate::ops::crew::Brain;
 
     fn catalog() -> Catalog {
         opus::ops::declare(crate::ops::declare(Catalog::default()))
@@ -1043,9 +1131,10 @@ mod tests {
         };
         assert_eq!(came, "Your call note-list (c1) came to:\n\"nothing\"");
         assert!(called.contains("You called file-look (c1)"), "{called}");
-        let room = MAX_TOLD_BYTES - came.len() - called.len();
-        assert_eq!(kept(room), whole[2..]);
-        assert_eq!(kept(room + 1), whole[3..]);
+        let room = MAX_TOLD_BYTES - LEFT_OUT.len() - came.len() - called.len();
+        let after = |from: usize| [&[LEFT_OUT.to_owned()][..], &whole[from..]].concat();
+        assert_eq!(kept(room), after(2));
+        assert_eq!(kept(room + 1), after(3));
     }
 
     /// What goes before what a program is told next, as it reads that.
@@ -1152,11 +1241,12 @@ mod tests {
         };
         let told = telling(&asked, Some(0));
         let whole = before(&told, Past::Whole);
-        assert_eq!(whole.len(), 2);
-        assert!(whole[0].ends_with('b'));
+        assert_eq!(whole.len(), 3);
+        assert_eq!(whole[0], LEFT_OUT);
+        assert!(whole[1].ends_with('b'));
         // What it is shown beside that counts as if it were told.
         let shown = told.context(Past::Whole, 100_000, Sight::Older);
-        assert_eq!(shown.len(), 1);
+        assert_eq!(texts(shown), [LEFT_OUT, &whole[2]]);
     }
 
     /// What was said and held back is told to the program that goes on

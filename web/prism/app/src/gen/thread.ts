@@ -121,7 +121,7 @@ export type Title = string;
 export interface TurnChange {
   id: TurnId;
   member?: Name;
-  state: "working" | "waiting" | "answered" | "stopped" | "failed";
+  state: "working" | "waiting" | "paused" | "answered" | "stopped" | "failed";
   why?: Unanswered;
 }
 

@@ -874,3 +874,30 @@ async fn a_turn_that_went_on_as_its_home_was_updated_is_over_and_its_thread_free
         }
     }
 }
+
+/// What was last said where she asks beside is more than a model takes at once:
+/// it is told the newest of it whole, and that there was more. It counts as read
+/// from there all the same.
+#[tokio::test]
+async fn what_is_asked_beside_long_messages_is_answered_from_the_newest_of_them() {
+    let seated = seated(Scripted::default().then(ended(&says("Seen.")))).await;
+    for part in 0..10 {
+        let long = "Notes from the meeting. ".repeat(1_200);
+        let said = json!({ "body": format!("Part {part}. {long}"), "thread": seated.thread });
+        let sent = seated
+            .home
+            .send(&seated.bob, &format!("part-{part}"), said)
+            .await;
+        sent.unwrap();
+    }
+    let thread = seated.asks("Summarize the last part").await;
+    let read = seated.own(thread).await;
+    assert_eq!(read[read.len() - 2..], ["aqua: Seen.", "Answered"]);
+    let told = seated.told();
+    let parts: Vec<_> = (0..10)
+        .filter(|part| told.contains(&format!("Part {part}. ")))
+        .collect();
+    assert_eq!(parts, [6, 7, 8, 9]);
+    assert!(told.contains("Not all that was said there last is told here"));
+    assert!(told.contains("Summarize the last part"));
+}
