@@ -9,7 +9,7 @@ import type { Guard } from "./guard.ts";
 import { el } from "./dom.ts";
 
 export class Bar {
-  readonly element = el("aside", { "aria-label": "Your CYFR asks", "aria-live": "polite", hidden: "" });
+  readonly element = el("aside", { "aria-label": "This CYFR asks", "aria-live": "polite", hidden: "" });
   readonly #guard: Guard;
   readonly #busy: () => boolean;
   readonly #back: () => void;
@@ -65,7 +65,7 @@ export class Bar {
 
   /** Whether the kernel knows who is signed in, as its guard is told it: what says yes here waits for that. */
   sure(is: boolean): void {
-    this.#unsure.textContent = is ? "" : " This waits until your CYFR says who is signed in.";
+    this.#unsure.textContent = is ? "" : " This waits until this CYFR says who is signed in.";
   }
 
   /** Asks whether to open `url` in a tab of its own, naming the host it goes to. */

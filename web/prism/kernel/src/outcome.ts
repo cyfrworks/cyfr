@@ -45,9 +45,9 @@ export const PUBLISHED: Readonly<Record<string, string>> = {
 };
 /** The same of any call, with what there is to say of it in the place of the home's words. */
 const ANSWERED: Readonly<Record<string, [title: string, why: string]>> = {
-  [DONE_BEFORE]: ["That was done", "Your CYFR’s answer was lost on its way here."],
+  [DONE_BEFORE]: ["That was done", "This CYFR’s answer was lost on its way here."],
   // Whoever does it again would have it twice.
-  [AT_WORK]: ["Your CYFR is still doing this", "Open the page again in a moment, and check whether it is there before you do it again."],
+  [AT_WORK]: ["This CYFR is still doing this", "Open the page again in a moment, and check whether it is there before you do it again."],
 };
 /** What is said of a call that was signed for and refused: what became of it, and why. One whose answer was lost may be done. */
 export const undone = ({ class: kind, reason, message }: Rejection): [title: string, why: string] =>

@@ -86,7 +86,7 @@ const OPENS: Record<keyof typeof DOORS, readonly [title: string, ...says: string
 const READING = "Reading who is signed in…";
 /** How much room a field that has the focus keeps below the kernel's line, for the ring around it. */
 const FOCUS_PX = 6;
-const UNSAID = "Your CYFR didn’t say who is signed in.";
+const UNSAID = "This CYFR didn’t say who is signed in.";
 /** What is said beside an account whose name the home has not read at its registry yet. */
 const UNNAMED = ", name not known yet";
 /** How soon who is signed in is asked again while the home has not said it whole, and how often after the last of these. */
@@ -109,15 +109,15 @@ const UNREAD = "too_many_at_once";
 /** What a home that is closing refuses everything new with. */
 const CLOSING = "home_closing";
 /** Said while the home takes no more from where this page is, which it is asked again. */
-const BUSY = "Your CYFR is busy. Trying again…";
-const STILL_BUSY = "Your CYFR is busy. Try again in a moment.";
+const BUSY = "This CYFR is busy. Trying again…";
+const STILL_BUSY = "This CYFR is busy. Try again in a moment.";
 /** How long this page waits before it asks a busy home again, each time, and how often. */
 const BUSY_WAIT_MS = 3_000;
 const BUSY_TRIES = 10;
 /** How long an application that has loaded may say nothing before it is taken for none, and the most that becomes. */
 const SILENT_MS = 3_000;
 const MOST_SILENT_MS = 60_000;
-const UNREACHED = "Your CYFR couldn’t be reached.";
+const UNREACHED = "This CYFR couldn’t be reached.";
 const isLink = (left: Handoff | undefined): left is Link => left?.kind === "setup" || left?.kind === "invite";
 /** By which scheme the app is come back to: its own name, as its package has it (`apps/prism/shell/tauri.conf.json`), which a home's image is not built with. */
 const APP = "works.cyfr.prism";
@@ -138,8 +138,8 @@ const ordered = (version: unknown) =>
 /** Which is the older of this page and a home of another catalog, which has `release`, and what helps. Neither, where that cannot be told. */
 function older(release: unknown): string {
   const [home, page] = [ordered(release), ordered(CYFR_RELEASE)];
-  if (!home || !page || home === page) return "This page doesn’t match your CYFR. Reload it.";
-  return home < page ? "Your CYFR is older than this page. Update it." : "This page is older than your CYFR. Reload it.";
+  if (!home || !page || home === page) return "This page doesn’t match this CYFR. Reload it.";
+  return home < page ? "This CYFR is older than this page. Update it." : "This page is older than this CYFR. Reload it.";
 }
 /** Whether `text` spells 32 bytes, as an invitation's code does. */
 const isKey = (text: string) => text.length === 43 && fromBase64Url(text)?.length === 32;
@@ -324,7 +324,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Sign-in stands alone, where there is an account to sign in with, beside `said` or what there is to do. */
   function stand(said?: string): SystemLayer {
-    status.textContent = said ?? (browser.pages ? "Sign in to open your CYFR." : "This CYFR has no account service to sign in with.");
+    status.textContent = said ?? (browser.pages ? "Sign in to open this CYFR." : "This CYFR has no account service to sign in with.");
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
     const opens = signIn.hidden ? undefined : OPENS[door.kind];
@@ -669,7 +669,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // Asked at a door, and not over the socket: the answer takes the session's cookie away, and the socket is told the session is over.
   // It names the session this page is of, and is asked once for each press: the browser may have another's cookie by then.
   signOut.addEventListener("click", async () => {
-    if (!(await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) status.textContent = "You are still signed in. Your CYFR couldn’t be reached.";
+    if (!(await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) status.textContent = "You are still signed in. This CYFR couldn’t be reached.";
   });
 
   // What waited for a form to close is loaded once it has.

@@ -83,7 +83,7 @@ const WORD_MS = 300;
 /** After how long one that the home said nothing of is asked again at first, and at the most: each wait is twice the one before. */
 const [AGAIN_MS, MOST_AGAIN_MS] = [1_000, 30_000];
 /** What is said of one whose answer was lost while the home stayed in reach: the home itself does not know. */
-export const UNKNOWN = "Your CYFR's answer was lost. Check whether it is in the thread before you send it again.";
+export const UNKNOWN = "This CYFR's answer was lost. Check whether it is in the thread before you send it again.";
 
 /** One of which nobody knows whether it was sent. */
 const unknown = (draft: Draft): Unsent => ({ draft, why: UNKNOWN, lost: true });

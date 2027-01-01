@@ -46,7 +46,7 @@ export function published(page: Page, then: () => unknown): HTMLElement {
     });
     look("");
     shown.replaceChildren(
-      el("p", { class: "quiet" }, "This registry sees what you search for, and the credential chosen for it. What you get runs only once you choose its version."),
+      el("p", { class: "quiet" }, "Opening this page or choosing a registry asks that registry. It gets what you search for, and its credential where that may be sent. What you get runs only once you choose its version."),
       el("div", { class: "acts filter-bar", role: "group", "aria-label": "Search entries you can get" }, where, text, button("Search", search)),
       found,
     );

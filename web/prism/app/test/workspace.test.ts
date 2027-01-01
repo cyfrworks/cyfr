@@ -129,11 +129,11 @@ test("where the host has no bar of its own the name of the CYFR brings up its pe
   const asked = ({ posted }: { posted: Json[] }) => posted.filter(({ t }) => t === "host").map(({ id: _id, ...more }) => more);
   const browser = await opened();
   browser.tells({ t: "sys_state", open: false, waiting: 2 });
-  assert.deepEqual([ways(browser), head(browser)], [[], ["HHome", "Live"]]);
+  assert.deepEqual([ways(browser), head(browser)], [[], ["HHome", "Connected"]]);
 
   const app = await opened(1200, {}, undefined, undefined, { bar: null });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
-  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live"], "Home, your CYFRs"]);
+  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Connected"], "Home, your CYFRs"]);
   await app.press("HHome");
   assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });
@@ -449,9 +449,9 @@ test("a call that was handed back and that nobody took up goes with its session:
 });
 
 test("a call that is handed back while its page is open is said there in place: what its person typed in another form of the page stays, and so does whoever typed on another page", async () => {
-  const back = { op: "webhook.create", args: { title: "Pushes", signed_with: "ent_1", sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, why: "Your CYFR is busy." };
+  const back = { op: "webhook.create", args: { title: "Pushes", signed_with: "ent_1", sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, why: "This CYFR is busy." };
   const line = (body: Page) => body.classed("page")[0]?.classed("handed").find((made) => !made.hidden)?.textContent;
-  const SAID = "Your change to Pushes wasn’t made: Your CYFR is busy.Open it againDiscard";
+  const SAID = "Your change to Pushes wasn’t made: This CYFR is busy.Open it againDiscard";
   const types = (body: Page): Page => {
     const typed = body.classed("page")[0]?.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === "Add this program")?.tagged("input")[0] as Page;
     typed.value = "my-draft";
@@ -470,20 +470,20 @@ test("a call that is handed back while its page is open is said there in place: 
   assert.deepEqual([line(on.body), typed.isConnected], [SAID.replace("Pushes", "shell"), true]);
 
   // On another page: whoever typed there stays there, and is told where it is kept.
-  const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "Your CYFR is busy." };
+  const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "This CYFR is busy." };
   on.home("live", { refused: server });
   await on.turns();
   assert.deepEqual([on.heading(), typed.isConnected, line(on.body)], ["Automation", true, undefined]);
-  assert.ok(on.body.textContent.includes("Your change wasn’t made. It is kept at the top of Settings, Tool servers."));
+  assert.ok(on.body.textContent.includes("Your change wasn’t made. It is kept at the top of Settings → Tool servers."));
   await on.press("Settings");
   await on.press("Tool servers");
   assert.deepEqual([line(on.body), on.body.textContent.includes("It is kept at the top of")], [SAID.replace("Pushes", "search"), false]);
 });
 
 test("a call that was handed back stays over a lost connection and a home that began again in the same session, on its page and off it, and goes with the session wherever it is said", async () => {
-  const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "Your CYFR is busy." };
+  const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "This CYFR is busy." };
   const line = (body: Page) => body.classed("page")[0]?.classed("handed").find((made) => !made.hidden)?.textContent;
-  const SAID = "Your change to search wasn’t made: Your CYFR is busy.Open it againDiscard";
+  const SAID = "Your change to search wasn’t made: This CYFR is busy.Open it againDiscard";
   const on = await opened(1200, {}, undefined, server);
   const again = async (activation: string, epoch = 1) => {
     on.home("lost");
@@ -761,9 +761,9 @@ test("that a card is open is said, with how many wait, and nothing of what it sa
   tells({ t: "sys_state", open: true, waiting: 0 });
   assert.deepEqual([asking.hidden, asking.textContent], [false, "CYFR has something open. Close it to continue here."]);
   tells({ t: "sys_state", open: true, waiting: 1, title: "Send your key?" });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "A card from your CYFR is open."]);
+  assert.deepEqual([asking.hidden, asking.textContent], [false, "A card from this CYFR is open."]);
   tells({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "A card from your CYFR is open. 2 cards waiting."]);
+  assert.deepEqual([asking.hidden, asking.textContent], [false, "A card from this CYFR is open. 2 cards waiting."]);
   tells({ t: "sys_state", open: false, waiting: 0 });
   assert.equal(asking.hidden, true);
 });
@@ -775,12 +775,12 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   assert.equal(body.classed("home-name")[0]?.textContent, "Home");
   const banner = () => canvas.classed("cv-standing")[0]?.textContent;
   const readonly = () => canvas.classList.contains("cv-readonly");
-  assert.deepEqual([status.textContent, readonly(), banner()], ["Live", false, ""]);
-  assert.equal(status.getAttribute("title"), "Live · Home");
+  assert.deepEqual([status.textContent, readonly(), banner()], ["Connected", false, ""]);
+  assert.equal(status.getAttribute("title"), "Connected · Home");
   home("lost");
   // It may be of the very same version: what does not fit is said, and no version.
   home("mismatch");
-  assert.equal(status.textContent, "Not compatible");
+  assert.equal(status.textContent, "Another version");
   home("lost");
   assert.deepEqual([status.textContent, readonly(), banner()], ["Out of reach", true, "Out of reach. You see what was here last."]);
   home("live");
@@ -1464,12 +1464,12 @@ function reach(at: Awaited<ReturnType<typeof opened>>) {
     said: () => sends().map(({ args, idem }) => [args.body, idem]),
     away: () => at.body.classed("held-up").map(({ textContent }) => textContent).filter(Boolean),
     /** The home's host answers the `nth` of them that its answer was lost, as it does of all that waited in a session that is over. */
-    lost: (nth: number, under: number) => at.tells({ epoch: under, msg: { t: "ret", id: sends()[nth]?.id, refusal: { class: "uncertain", reason: "uncertain", message: "Your CYFR's answer was lost: this may or may not have been done.", stage: "surface" } } }),
+    lost: (nth: number, under: number) => at.tells({ epoch: under, msg: { t: "ret", id: sends()[nth]?.id, refusal: { class: "uncertain", reason: "uncertain", message: "This CYFR's answer was lost: this may or may not have been done.", stage: "surface" } } }),
   };
 }
 const sent = (nth: number) => ({ sent: { message: idAt("msg", Date.now() + nth), seq: nth, thread: THREAD } });
-const ONE_WAITS = "Waiting to be sent. It sends automatically once your CYFR is back in reach.";
-const ALL_WAIT = "Waiting to be sent. They send automatically, in this order, once your CYFR is back in reach.";
+const ONE_WAITS = "Waiting to be sent. It sends automatically once this CYFR is back in reach.";
+const ALL_WAIT = "Waiting to be sent. They send automatically, in this order, once this CYFR is back in reach.";
 
 test("the connection is cut before the press: what is sent stands over the box at once, the next is sent as well, both wait on any page of the thread, and they go by themselves, once and in order, when the home is back", async () => {
   let nth = 0;
@@ -1477,7 +1477,7 @@ test("the connection is cut before the press: what is sent stands over the box a
   const { type, stands, unsent, open, said, away } = reach(at);
   assert.deepEqual(away(), []);
   at.home("lost");
-  assert.deepEqual(away(), ["Your CYFR is out of reach. You see what was here last, and what you send waits until it is back."]);
+  assert.deepEqual(away(), ["This CYFR is out of reach. You see what was here last, and what you send waits until it is back."]);
   type("Line one");
   await at.press("Send");
   assert.deepEqual([stands()[0], unsent(), said()], ["", [`${ONE_WAITS}Line oneTake back`], []]);
@@ -1581,13 +1581,13 @@ test("an answer that is lost while the home stayed in reach is said as it is: no
   // The home's next word is waited for, for a moment: its host may say right after that it is away.
   t.mock.timers.tick(300);
   await at.turns();
-  const UNKNOWN = "It isn’t known whether this was sent. Your CYFR's answer was lost. Check whether it is in the thread before you send it again.";
+  const UNKNOWN = "It isn’t known whether this was sent. This CYFR's answer was lost. Check whether it is in the thread before you send it again.";
   assert.deepEqual([stands()[0], unsent(), said().length], ["another", [`${UNKNOWN}For everyone in this thread: Line oneSend againDiscard`], 1]);
   assert.equal((at.body.classed("unsent")[0] as Page).children.map((one) => (one as Page).getAttribute("aria-label"))[0], "Not known whether it was sent");
 });
 
 const REFUSALS: Record<string, Json> = {
-  closing: { class: "unavailable", reason: "closing", message: "Your CYFR is closing.", stage: "room" },
+  closing: { class: "unavailable", reason: "closing", message: "This CYFR is closing.", stage: "room" },
   at_work: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" },
 };
 
@@ -1679,7 +1679,7 @@ test("a thread that was read is shown as it was by a page that opens it out of r
   message(THREAD, "what was said today");
   at.home("lost");
   await open("Move the blog");
-  assert.deepEqual([talk(), history(), away().length], [[], ["Your CYFR is out of reach. This thread’s messages show once it is back."], 1]);
+  assert.deepEqual([talk(), history(), away().length], [[], ["This CYFR is out of reach. This thread’s messages show once it is back."], 1]);
   await open("Today");
   assert.deepEqual([shows("what was said today"), history()], [[1], []]);
   const before = at.reading().length;
@@ -3852,8 +3852,8 @@ test("a notice of the thread that is open uncovers it where the list lies over i
 test("what is said of a change that waits on another page goes with the session it was made in", async () => {
   const on = await opened();
   composer(on).type("half a thought");
-  const says = () => on.body.classed("trouble").filter(({ textContent }) => textContent.includes("It is kept at the top of Settings, Tool servers.")).length;
-  on.home("live", { refused: { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "Your CYFR is busy." } });
+  const says = () => on.body.classed("trouble").filter(({ textContent }) => textContent.includes("It is kept at the top of Settings → Tool servers.")).length;
+  on.home("live", { refused: { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "This CYFR is busy." } });
   await on.turns();
   assert.equal(says(), 1);
   on.home("lost");

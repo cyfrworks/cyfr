@@ -23,11 +23,13 @@ const RULES = "rules";
 const AS_IT_COMES = "CYFR’s default";
 
 const thinksWith = (brain: Brain) => ("model" in brain ? `${brain.model.model}, through ${brain.model.reagent}` : `the program ${brain.program.name}`);
+/** A program's own word for an effort or an access, as one would say it: the programs name theirs, and CYFR keeps no list of them. */
+const plain = (word: string) => (word === "xhigh" ? "extra high" : word.replaceAll(/[-_]/g, " "));
 /** The same, with all that was chosen of a program. */
 const thinksWhole = (brain: Brain) => {
   if ("model" in brain) return thinksWith(brain);
   const { model, effort, access } = brain.program;
-  return [thinksWith(brain), model && `model ${model}`, effort && `effort ${effort}`, access && `access ${access}`].filter(Boolean).join(", ");
+  return [thinksWith(brain), model && `model ${model}`, effort && `effort ${plain(effort)}`, access && `access ${plain(access)}`].filter(Boolean).join(", ");
 };
 /** What stands under a name, by the words of the form that changes it. */
 const told = ({ name, text, tools, brain, retired }: Whole): [label: string, value: string][] => {
@@ -41,9 +43,9 @@ const ELSEWHERE = "To use another service that works like OpenAI, set its addres
 
 /** What comes of a change, as it is said before it is made. */
 const COMES = {
-  aqua: "This applies from your next message. What you leave as CYFR’s default follows each new release.",
+  aqua: "This applies from your next message. What you leave as CYFR’s default follows each new release. Another program starts with its own model, effort and access.",
   rules: "Your whole crew goes by this from your next message. Left as CYFR’s default, it follows each new release.",
-  member: "This applies from your next message. Someone who is retired finishes what they are doing and starts nothing new: your Aqua answers in their threads from then on.",
+  member: "This applies from your next message. Someone who is retired finishes what they are doing and starts nothing new: your Aqua answers in their threads from then on. Another program starts with its own model, effort and access.",
 };
 
 /**
@@ -113,7 +115,7 @@ export function aqua(ground: Ground, page: Page): void {
       is: now,
       now: {
         says: was ? `${name} was changed elsewhere since you opened this. Nothing was saved, and what you filled in is still here.` : `There is already someone called ${name} in your crew. Nothing was saved, and what you filled in is still here.`,
-        shown: [el("p", { class: "quiet" }, others.length > 0 ? `${name} as it is now${was ? ", where it differs" : ""}:` : `${name} is as it was when you opened this.`), facts(Object.fromEntries(others))],
+        shown: [el("p", { class: "quiet" }, others.length > 0 ? `${name} as it is now${was ? ", what differs" : ""}:` : `${name} is as it was when you opened this.`), facts(Object.fromEntries(others))],
         send: "Save mine over it",
       },
     };
@@ -142,7 +144,7 @@ export function aqua(ground: Ground, page: Page): void {
     const form = page.form(
       "crew.set",
       [
-        release.text === undefined ? { name: "text", kind: "long", value: text } : whose("text", "What it is told", "My own words", { label: labels.text ?? "", long: true, value: text, isOwn: one.text !== undefined }),
+        release.text === undefined ? { name: "text", kind: "long", value: text } : whose("text", labels.text ?? "", "My own words", { label: labels.text ?? "", long: true, value: text, isOwn: one.text !== undefined }),
         ...(isMember ? [...thinking(ground, `${AS_IT_COMES}: ${release.brain ? thinksWith(release.brain) : ""}`, brain, () => void (isModelWritten = true)), whose("tools", "What it may use", "Only these", { label: labels.tools ?? "", value: tools, isOwn: one.tools !== undefined })] : []),
         // The person's Aqua itself stays.
         ...(isMember && name !== SOUL ? [{ name: "retired", kind: "check" as const, value: one.retired }] : []),
@@ -206,7 +208,7 @@ export function aqua(ground: Ground, page: Page): void {
         el("section", { class: "ships" },
           ...(text === undefined ? [] : [el("h3", {}, offered ? "A new release has new words" : "CYFR’s default words"), el("pre", {}, release.text)]),
           el("div", { class: "acts" },
-            text !== undefined && sure("Take these words", () => take({ ...(tools ? { tools } : {}), ...(brain ? { brain } : {}) }), { comes: "You lose what you wrote." }),
+            text !== undefined && sure("Use CYFR’s default instructions", () => take({ ...(tools ? { tools } : {}), ...(brain ? { brain } : {}) }), { comes: "You lose what you wrote." }),
             (tools !== undefined || brain !== undefined) && sure("Reset all to CYFR’s default", () => take({}), { comes: `You lose ${theirs}.` }),
           ),
         ),
@@ -245,7 +247,7 @@ export function aqua(ground: Ground, page: Page): void {
       const of = await newer(brain);
       at.hidden = of === undefined;
       if (!of) return void at.replaceChildren();
-      const use: HTMLButtonElement | undefined = of.goes && button("Follow the version in use", () => use && shows(use));
+      const use: HTMLButtonElement | undefined = of.goes && button("Use the version in use", () => use && shows(use));
       at.replaceChildren(
         el("p", { class: "quiet" }, `${name} is set to version ${of.version} of ${of.reagent}. Version ${of.latest} is here.${use ? "" : " Choose it under Entries first."}`),
         ...(use ? [el("div", { class: "acts" }, use)] : []),
@@ -304,7 +306,7 @@ export function aqua(ground: Ground, page: Page): void {
         el("div", { role: "group", "aria-label": `What changes for ${name}. Now: ${now}. Then: ${then}.` },
           facts({ "Now": now, "Then": then }),
           el("p", { class: "quiet" }, "Everything else stays as it is."),
-          el("div", { class: "acts" }, button("Follow it", does), leave),
+          el("div", { class: "acts" }, button("Use it", does), leave),
         ),
       );
       if (isThere) focuses(leave);

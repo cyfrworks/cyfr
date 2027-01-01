@@ -160,7 +160,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the socket back", () => document.querySelector("header p").textContent === "");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Cancel");
-  await page.waitFor(KERNEL, "that what was filled in goes with it", () => document.querySelector("dialog.system .status").textContent === "Press Cancel again to throw away what you filled in.");
+  await page.waitFor(KERNEL, "that what was filled in goes with it", () => document.querySelector("dialog.system .status").textContent === "Press Cancel again to discard what you filled in.");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Cancel");
   await page.waitFor(KERNEL, "the card cancelled", () => !document.querySelector("dialog.system").open);
@@ -511,13 +511,13 @@ async function slice() {
   // ── the other kinds of card ────────────────────────────────
   const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
   const ask = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
-  const restored = home.raise({ kind: "news", title: "Your CYFR was restored", sentence: "These were suspended.", facts: [{ label: "Credential", value: "OpenAI", untrusted: false }], verdicts: ["dismiss"] });
+  const restored = home.raise({ kind: "news", title: "This CYFR was restored", sentence: "These were suspended.", facts: [{ label: "Credential", value: "OpenAI", untrusted: false }], verdicts: ["dismiss"] });
   const drawn = () => [document.querySelector("dialog.system").className, ...[...document.querySelectorAll("dialog.system > :is(p.from, code, pre), dialog.system button")].map((made) => made.textContent)];
   await page.waitFor(KERNEL, "the ask", says, CARD, "Send an email");
   assert.deepEqual(await page.call(KERNEL, drawn), ["system ask", payload, "Deny", "Allow once", "Always allow", "Later"]);
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.system img")), null);
   await answer("Send an email", "Allow once");
-  await page.waitFor(KERNEL, "the checklist", says, CARD, "Your CYFR was restored");
+  await page.waitFor(KERNEL, "the checklist", says, CARD, "This CYFR was restored");
   assert.deepEqual(await page.call(KERNEL, drawn), ["system news", "Dismiss", "Later"]);
   assert.equal(await page.call(KERNEL, () => document.activeElement?.textContent), "Dismiss");
   await sleep(GUARD_MS);
@@ -570,9 +570,9 @@ async function slice() {
   home.signOut();
   await page.waitFor(KERNEL, "sign-in", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   const left = () => [document.querySelectorAll("iframe").length, document.querySelectorAll("dialog[open]").length, document.querySelectorAll("dialog.form input").length, document.querySelector("header p").textContent];
-  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
+  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open this CYFR."]);
   await sleep(600);
-  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
+  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open this CYFR."]);
   // The page says in its middle who this CYFR opens for, and what somebody does who has no place in it.
   assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("main .outside > :is(h2, p)")].map((made) => made.textContent).slice(0, 2)), ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you."]);
   step("a revoke ends the session at once: no frame, no card, no form nor what was typed in it, and nothing is opened again");

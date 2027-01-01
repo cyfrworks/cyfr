@@ -9,6 +9,7 @@ import { type View, button, el } from "./dom.ts";
 import type { CameTo, Feed, Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
 import type { WebhookCreateArgs } from "./gen/webhook.ts";
+import { words } from "./catalog.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, security, statePill, suspended, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
@@ -19,11 +20,11 @@ import { TODAY, ownChoices } from "./threads.ts";
 import { quoted } from "../../shared/src/names.ts";
 
 /** What a feed's result has to be, for whoever writes that down. */
-const SHAPES = 'The shape a result must have to be kept. {"type": "json", "nullable": true} accepts anything. {"type": "object", "fields": {"n": {"type": "integer"}}} accepts only {"n": 1}. Types: string, number, integer, boolean, time, enum, list, object, json.';
+const SHAPES = 'The shape a result must have to be kept. {"type": "json", "nullable": true} accepts anything. {"type": "object", "fields": {"n": {"type": "integer"}}} accepts {"n": 1} and no other field. Types: string, number, integer, boolean, time, enum, list, object, json.';
 
 /** Why the last run of a feed brought nothing new, by what it came to. */
 const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
-  unfit: "its result didn’t fit “Expected result”",
+  unfit: `its result didn’t fit ${quoted(words("feed.set").labels.shape ?? "")}`,
   failed: "its last run failed",
   stopped: "its last run was stopped",
   lapsed: "its last run asked you something, and Always allow lets the next one through",
@@ -35,7 +36,7 @@ const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
 function brings({ state, last, kept_at }: Feed): [stands: HTMLElement, why?: string] {
   if (state !== "active" || !last || last.came_to === "running" || last.came_to === "kept") return [statePill(state)];
   const why = BROUGHT_NOTHING[last.came_to];
-  return [last.came_to === "lapsed" ? pill("Waiting for you", "wait") : pill("Not working", "bad"), kept_at === undefined ? `Nothing from it yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
+  return [last.came_to === "lapsed" ? statePill("lapsed") : pill("Not working", "bad"), kept_at === undefined ? `Nothing from it yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
 }
 
 /** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
@@ -212,7 +213,7 @@ export function automation(ground: Ground): View {
     "No webhooks yet.",
     ({ webhook, title }) => [webhook, title],
   );
-  const signed: Field[] = [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }];
+  const signed: Field[] = [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Signature header", value: "x-hub-signature-256" }, { name: "prefix", label: "Text before the signature", optional: true, value: "sha256=" }, { name: "delivery", label: "Delivery ID header", value: "x-github-delivery" }];
   /** The form of a new webhook, begun empty or filled in with what was `sent` before and handed back, for a note in one of the threads there `are`. */
   const receiving = (sent?: WebhookCreateArgs, are = threads) => {
     /** The reagent the form shows, by the digest of what was read of it for that. */

@@ -8,7 +8,7 @@ import { APPEARANCE_PATH } from "./appearance.ts";
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { words } from "./catalog.ts";
 import { type View, button, el, focuses, sure } from "./dom.ts";
-import type { FileAcceptAnswer, FileOffersAnswer } from "./gen/file.ts";
+import type { FileAcceptAnswer, FileOffersAnswer, Offer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
 import { Choices, type Ground, type Listing, Page, Rows, SAVED, bytes, part, picker, pickers, pill, row, when } from "./parts.ts";
@@ -95,7 +95,7 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
       const isLook = path === APPEARANCE_PATH;
       return row(
         called,
-        el("div", { class: "metadata numeric" }, el("div", {}, bytes(size)), el("div", {}, when(written_at)), isLook && el("div", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
+        el("div", { class: "metadata numeric" }, el("div", {}, bytes(size)), el("div", {}, when(written_at)), isLook && el("div", { class: "metadata-detail" }, "Your theme and canvas, as you chose them in Settings")),
         button("Show", () => go({ page: "files", path })),
         button("Download", () => saves(page, ground, path)),
         // Without it a person's Prism would look another way everywhere: that is chosen where they chose it.
@@ -329,10 +329,10 @@ function file(ground: Ground, path: string): View {
     shown.replaceChildren(...preview(joined(parts), path, pictures, ground.asks));
   };
   page.actions(
-    button("Its folder", () => go({ page: "files", path: parentOf(path) }), { class: "back-link" }),
+    button("Parent folder", () => go({ page: "files", path: parentOf(path) }), { class: "back-link" }),
     button("Download", () => saves(page, ground, path), { class: "primary" }),
   );
-  if (path === APPEARANCE_PATH) page.add(el("p", { class: "quiet" }, "This keeps your theme and thread view from Settings. If you remove or rename it, CYFR goes back to CYFR Classic and the Studio view."));
+  if (path === APPEARANCE_PATH) page.add(el("p", { class: "quiet" }, "This keeps your theme and canvas from Settings. If you remove or rename it, CYFR goes back to CYFR Classic and Studio."));
   page.add(shown);
   void read();
   return {
@@ -347,6 +347,8 @@ function file(ground: Ground, path: string): View {
 type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"];
 
 /** What the list of offers does not show, and where that is. */
+/** How a copy that was offered stands, in words. */
+const OFFERED: Record<Offer["state"], readonly [says: string, tone?: "good" | "wait"]> = { offered: ["Offered", "wait"], accepted: ["Accepted", "good"], declined: ["Declined"], withdrawn: ["Withdrawn"], ended: ["Ended"] };
 const SENT = "Files sent with a message aren’t listed here. They’re in the thread.";
 
 /** Copies offered in a shared thread: to someone, and to this person, who has them put in the folder `at`, whose list is `here`. The thread is chosen already where it is `named`. */
@@ -408,11 +410,11 @@ function offers(ground: Ground, page: Page, at: string, here: Listing, named?: s
       before = answer.offers.next;
     }
     // Offered and sent are two things: whoever looks here for what was sent with a message is told where that is.
-    if (found.length === 0) return shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "No files were offered in this thread. ", SENT), button("Open the thread", () => go({ page: "thread", thread: chosen })));
+    if (found.length === 0) return shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "No copy of a file was offered to you or by you in this thread. ", SENT), button("Open the thread", () => go({ page: "thread", thread: chosen })));
     const rows = new Rows<Offers[number]>(shown, ({ offer, from, to, state, expires_at }, what) => {
       const open = state === "offered";
       const mine = from === people.me?.person;
-      const context = el("div", { class: "metadata" }, pill(state), el("div", {}, people.shows(from), " to ", people.shows(to)), open && el("div", { class: "numeric" }, `Until ${when(expires_at)}`));
+      const context = el("div", { class: "metadata" }, pill(...OFFERED[state]), el("div", {}, people.shows(from), " to ", people.shows(to)), open && el("div", { class: "numeric" }, `Until ${when(expires_at)}`));
       return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, taken), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
     }, ({ offer, files }) => [offer, files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ")]);
     rows.set(found);
@@ -441,7 +443,7 @@ function offers(ground: Ground, page: Page, at: string, here: Listing, named?: s
     offer.open = true;
   }
   return {
-    element: part("Offered files", el("p", { class: "quiet" }, `Choose a shared thread to see the files offered in it, or to offer some. ${SENT}`), thread.element, whole, shown, offer),
+    element: part("Offered files", el("p", { class: "quiet" }, `Choose a shared thread to see the copies of files offered to you or by you in it, or to offer some. ${SENT}`), thread.element, whole, shown, offer),
     again: async () => void (offer.open && (await again())),
     chooses(path) {
       put.add(path);

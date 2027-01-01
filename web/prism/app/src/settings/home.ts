@@ -85,7 +85,7 @@ function reached({ kernel }: Ground, page: Page): HTMLElement {
     const { app, browser, network } = answer.ways;
     const at = browser ?? network;
     ways.replaceChildren(el("div", { class: "rows" },
-      way("The CYFR app, by a private link", app, "Only members and the people they invite get through."),
+      way("The CYFR app, by a private link", app, "Only members and people who were invited get through."),
       way(at === undefined ? "A browser" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Anyone can open the page. Only members can sign in." : "Only people in this CYFR’s Tailscale network can open the page."),
     ));
   });
@@ -122,7 +122,7 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
       }
     },
     decision,
-    "No decisions yet.",
+    "No activity yet.",
   );
-  page.add(stands.element, part("Who else is here", others.element), part("Decisions", el("p", { class: "quiet" }, "Which file, person or page it was about isn’t kept here."), decisions.element));
+  page.add(stands.element, part("Who else is here", others.element), part("Activity", el("p", { class: "quiet" }, "Which file, person or page it was about isn’t kept here."), decisions.element));
 }

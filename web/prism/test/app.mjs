@@ -596,7 +596,7 @@ await proof(async (keep) => {
     await appearance();
     assert.equal(await page.call(APP, picks, name), "true");
     assert.equal(await page.call(APP, chosen), id);
-    await page.waitFor(APP, "that it was saved", () => document.querySelector(".look-kept").textContent === "Saved to your CYFR");
+    await page.waitFor(APP, "that it was saved", () => document.querySelector(".look-kept").textContent === "Saved to this CYFR");
     assert.deepEqual(written().at(-1), { version: 1, theme: id, lens: "studio" });
     assert.deepEqual([await page.call(APP, wide), await page.call(APP, unnamed)], [[], []], name);
     await today_();

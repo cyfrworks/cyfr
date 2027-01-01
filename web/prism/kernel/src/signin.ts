@@ -72,7 +72,7 @@ const TAKEN: Record<Taken["how"], string> = {
 };
 /** What to do where that was somebody else. Whoever replaced everything has all of the account, and nobody but who runs a CYFR can end that there. Whoever took one computer off has a key of it, which its recovery code ends. */
 const NOT_YOU: Record<Taken["how"], (accounts: string) => string> = {
-  replaced: () => "Wasn’t that you? Then someone else has your account. Tell an administrator of your CYFR to remove you there.",
+  replaced: () => "Wasn’t that you? Then someone else has your account. Tell an administrator of the CYFR you use to remove you there.",
   removed: (accounts) => `Wasn’t that you? Then someone else can open your account. Use your recovery code at ${accounts} and press Replace everything.`,
 };
 /** When something was, as a sentence goes on with it: the year where it was another. */
@@ -92,17 +92,17 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   const again = () => signIn(by, mine, form, page);
   /** The account this app has, what begins with another, and what has any of them forgotten here. */
   const held = ({ account: its, others }: { account?: AccountFace; others?: true }) => {
-    const forget = its && `Forget ${account(its.id, its.name)} on this computer?`;
+    const forget = its && `Remove ${account(its.id, its.name)} from this computer?`;
     return [
       ...(forget ? [
         el("p", { class: "account" }, account(its.id, its.name)),
         el("div", { class: "beside" },
           goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } }),
-          guard.button("Forget this account", () => aside(mine, form, again, forget, "This app forgets its CYFRs and the key it signed in with. Nothing in them changes. Your CYFRs list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Forget", "Keep"))),
+          guard.button("Remove this account", () => aside(mine, form, again, forget, "This app removes its CYFRs and the key it signed in with. Nothing in them changes. Your CYFRs list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Remove", "Keep"))),
       ] : []),
       ...(others ? [
         el("p", {}, "This computer also keeps the CYFRs of another account."),
-        guard.button("Forget them", () => aside(mine, form, again, "Forget the other accounts on this computer?", "This app forgets their CYFRs. Nothing in them changes.", [], () => ({ page: "sign_in", act: { forget_others: {} } }), "Forget", "Keep")),
+        guard.button("Remove them", () => aside(mine, form, again, "Remove the other accounts from this computer?", "This app removes their CYFRs. Nothing in them changes.", [], () => ({ page: "sign_in", act: { forget_others: {} } }), "Remove", "Keep")),
       ] : []),
     ];
   };

@@ -8,15 +8,15 @@
 
 /** What a person is told of each, of `what` they were reading. */
 export const STOPPED = {
-  ended: (what) => `Your CYFR stopped sending ${what}. Read it again.`,
-  refused: (what) => `Your CYFR has nothing to show for ${what}. It may be gone, or you may not have access to it.`,
+  ended: (what) => `This CYFR stopped sending ${what}. Read it again.`,
+  refused: (what) => `This CYFR has nothing to show for ${what}. It may be gone, or you may not have access to it.`,
   revoked: (what) => `You can no longer read ${what}. Ask someone who can to give you access again.`,
   too_many: (what) => `Too much is open at once to read ${what}. Close a tab or a page, then read it again.`,
   busy: (what) => `Too much is open at once to read ${what}. Close a tab or a page, then read it again.`,
   expired: (what) => `Your session ended. Sign in, then open ${what} again.`,
   no_session: (what) => `Your session ended. Sign in, then open ${what} again.`,
-  activation_changed: (what) => `Your CYFR restarted. Read ${what} again.`,
-  mismatch: () => "This page is from a different release than your CYFR. Reload it.",
+  activation_changed: (what) => `This CYFR restarted. Read ${what} again.`,
+  mismatch: () => "This page is from a different release than this CYFR. Reload it.",
 } satisfies Record<string, (what: string) => string>;
 
 /** Whether what stopped for `reason` went with the session it was read in, or was asked for when that was over: it is read again in the next one, and how the home stands says all there is to say until then. */

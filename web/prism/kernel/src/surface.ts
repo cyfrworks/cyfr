@@ -25,7 +25,7 @@ import { goesOn, medal, menuOpen, more, moving, nothingPasted, tiled, trouble, y
 /** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
 const PRESENCE = "Your computer is asking if it’s you. Don’t see its window? Close this one and sign again.";
 /** What is said once they were there: the computer asks no more, and the card is signed. */
-const SIGNED = "Signed. Waiting for your CYFR.";
+const SIGNED = "Signed. Waiting for this CYFR.";
 /** What is said of an answer the host did not take: something moved or came between as it was given. */
 const NOT_TAKEN = "The window moved as you pressed. Press again.";
 /** What a page comes to that the host shows again as it was, and says nothing of. */
@@ -34,7 +34,7 @@ const AS_IT_WAS = () => refused("conflict", "shown_again", "");
 const GONE = () => refused("cancelled", "form_closed", "");
 
 /** What is said where a card went because its CYFR did, while the system asked for it, and whether it is asked again. */
-const lost = (again: boolean): [title: string, sentence: string] => ["Your CYFR is out of reach", `It went out of reach while your computer asked if it’s you. Nothing was signed.${again ? " You’ll be asked again once it is back, if there is still time." : ""}`];
+const lost = (again: boolean): [title: string, sentence: string] => ["This CYFR is out of reach", `It went out of reach while your computer asked if it’s you. Nothing was signed.${again ? " You’ll be asked again once it is back, if there is still time." : ""}`];
 /** What stands over the home's own words for an answer that came to a card that was over. */
 const LATE = "Your answer came too late";
 /** What is said of a provider's page that led back to nothing that is open here. */
@@ -260,7 +260,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
   function works(mine: Presented, form: FormDialog, later: boolean): void {
-    if (later) return void form.ask("Your CYFR can’t do this right now", "", [goesOn(), goes(mine, form, "Stop asking", { page: "works", act: { let_go: {} } })]);
+    if (later) return void form.ask("This CYFR can’t do this right now", "", [goesOn(), goes(mine, form, "Stop asking", { page: "works", act: { let_go: {} } })]);
     void form.ask(AT_WORK, "You can close this. You’ll see how it ended.", [moving()]);
   }
 
@@ -311,7 +311,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       case "fetching":
         return void form.ask(`Downloading CYFR ${page.newer}…`, "", [moving()], undefined, { closes: "Cancel", face: "update", above });
       case "installing":
-        return form.standsAs({ face: "update", above: () => above, below: () => [moving()] }, `Installing CYFR ${page.newer}…`, "CYFR restarts by itself.");
+        return form.standsAs({ face: "update", above: () => above, below: () => [moving()] }, `Installing CYFR ${page.newer}…`, "CYFR restarts automatically.");
       case "fetched":
         void form.ask(`Install CYFR ${page.newer}`, "Run this in a terminal. Then quit CYFR and open it again.", [el("p", { class: "link" }, page.command), more("The download was checked: it is what CYFR signed. The command asks for your password, since it installs CYFR for this whole computer.")], begins, { sends: "Copy", closes: "Close", onward: true, face: "update", above });
         // The page stands after it, since it says what to do with the command.
@@ -380,7 +380,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const opened = { secret: () => forms.secret(undefined, entry), pair: () => forms.pair(), share: () => forms.share(), security: () => showOwn(forms, () => forms.open === reading) }[form]();
     void opened.then(() => {
       // It opened nothing, since not all of what it asks from was there to be read.
-      if (mine === now && reading !== undefined && forms.open === reading) void forms.ask(READING[form], "Couldn’t read your CYFR. Close this and try again.", []);
+      if (mine === now && reading !== undefined && forms.open === reading) void forms.ask(READING[form], "Couldn’t read this CYFR. Close this and try again.", []);
     });
   }
 
