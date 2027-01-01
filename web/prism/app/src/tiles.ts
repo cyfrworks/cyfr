@@ -64,7 +64,7 @@ export class Tiles {
    */
   #follow(): void {
     if (!this.#live || this.#follows || this.#ended) return;
-    this.#stream = reading(this.#kernel, "what Aqua put in this thread", "tiles.changes", { thread: this.thread }, {
+    this.#stream = reading(this.#kernel, "the tiles in this thread", "tiles.changes", { thread: this.thread }, {
       item: (item) => {
         if ("resync" in item) return this.#again();
         if ("snapshot" in item) return this.#compare();
@@ -127,7 +127,7 @@ export class Tiles {
   read(tile: string): void {
     if (this.#ended || !this.#drawn.has(tile)) return;
     const held = this.#held.get(tile);
-    if (held?.state !== "read") this.#set(tile, this.#live ? { state: "reading" } : { state: "failed", why: "This is out of reach." });
+    if (held?.state !== "read") this.#set(tile, this.#live ? { state: "reading" } : { state: "failed", why: "This CYFR is out of reach." });
     if (!this.#live) return;
     if (this.#reading.has(tile)) this.#reading.set(tile, true);
     else if (!this.#waiting.includes(tile)) this.#waiting.push(tile);
@@ -151,7 +151,7 @@ export class Tiles {
   /** Answers what a tile asks. Resolves to why that was not done, or to nothing where it was. */
   answer(of: Tile, picked: number[], words: string): Promise<string | undefined> {
     const { tile, question } = of;
-    if (question === undefined) return Promise.resolve("This asks nothing.");
+    if (question === undefined) return Promise.resolve("This tile has no question.");
     return this.#act(of, { answer: { tile, question, ...(picked.length > 0 ? { picked } : {}), ...(words === "" ? {} : { words }) } }, {});
   }
 
@@ -170,7 +170,7 @@ export class Tiles {
         if (after === undefined) return { tiles: within };
       }
     } catch (error) {
-      return { trouble: why(error, "What is inside it could not be read.") };
+      return { trouble: why(error, "What is inside it couldn’t be read.") };
     }
   }
 
@@ -207,7 +207,7 @@ export class Tiles {
         if (!(held?.state === "read" && held.tile.revision >= revision)) this.#set(tile, { state: "read", tile: { ...of, ...settled, waits: false, revision } });
       }
     } catch (error) {
-      trouble = why(error, "That could not be done.");
+      trouble = why(error, "That couldn’t be done.");
     }
     // Done or not, the tile is shown as the home has it now.
     this.read(tile);
@@ -237,7 +237,7 @@ export class Tiles {
       return read?.tile === tile ? { state: "read", tile: read } : { state: "gone" };
     } catch (error) {
       if (error instanceof Refused && error.refusal.reason === "tile_not_found") return { state: "gone" };
-      const trouble = why(error, "This could not be read.");
+      const trouble = why(error, "This couldn’t be read.");
       const held = this.#held.get(tile);
       return held?.state === "read" ? { ...held, unread: trouble } : { state: "failed", why: trouble };
     }
@@ -324,7 +324,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       return { label: "Dismiss", seen: of, comes: within.tiles.length > 0 && el("div", { class: "tile-goes" }, "Dismissed with it:", el("ul", {}, ...within.tiles.map(({ key, title }) => el("li", {}, `${key} · ${title}`)))) };
     },
   });
-  dismiss.setAttribute("title", "Drops this, and what is inside it");
+  dismiss.setAttribute("title", "Dismisses this tile and the tiles inside it");
   /** Takes a first press back: whatever became another since is not what was pressed for. The button asks anew, as when its person turns away from it. */
   const unpress = () => void dismiss.dispatchEvent(new Event("blur"));
   if (!brief) acts.append(dismiss);
@@ -373,7 +373,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       const picked = choices.flatMap(({ input }, at) => (input.checked ? [at] : []));
       const written = words.value.trim();
       if (picked.length === 0 && written === "") return tell(trouble, picks ? "Pick an answer, or write one." : "Write an answer first.", tile.question);
-      return does(() => tiles.answer(tile, picked, written), shared ? "Answered here for everyone. Nobody’s Aqua was started." : "Told your Aqua.", send, tile.question);
+      return does(() => tiles.answer(tile, picked, written), shared ? "Answered for everyone. No Aqua was told." : "Told your Aqua.", send, tile.question);
     }, { class: "send" });
     shows(
       form,
@@ -414,10 +414,10 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       const title = placed && el("h3", {}, placed.title);
       const kind = placed && el("p", { class: "tile-kind quiet" }, kindName(placed.tile_kind));
       if (held.state === "failed") return shows(head, placed && by, kind, title, el("p", { class: "trouble", role: "alert" }, held.why), button("Try again", () => tiles.read(id)));
-      return shows(head, placed && by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This is in the thread no more." : "Reading it…"));
+      return shows(head, placed && by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This tile is no longer in the thread." : "Reading it…"));
     }
     const { answer } = tile;
-    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill(tile.mark === "dropped" ? "Dropped" : "Dismissed") : waits ? pill(shared ? "Waits for an answer" : "Waits for you", "wait") : undefined;
+    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill("Dismissed") : waits ? pill(shared ? "Waiting for an answer" : "Waiting for you", "wait") : undefined;
     shows(
       head,
       by,
@@ -425,7 +425,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       el("h3", {}, tile.title),
       tile.text !== "" && el("div", { class: "tile-text" }, ...drawn(tile.text)),
       answer && el("p", { class: "tile-answer" }, el("strong", {}, "Answered"), ` ${[...answer.picked, ...(answer.words === "" ? [] : [answer.words])].join(" · ")}`, el("span", { class: "quiet" }, ` · ${when(answer.at)}`)),
-      ...(held.state === "read" && held.unread !== undefined ? [el("p", { class: "trouble", role: "alert" }, `${held.unread} It may be another by now.`), button("Read again", () => tiles.read(id))] : []),
+      ...(held.state === "read" && held.unread !== undefined ? [el("p", { class: "trouble", role: "alert" }, `${held.unread} It may have changed by now.`), button("Read again", () => tiles.read(id))] : []),
     );
   }
 

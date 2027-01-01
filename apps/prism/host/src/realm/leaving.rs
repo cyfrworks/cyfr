@@ -256,18 +256,18 @@ impl Homes {
 fn unsent(leaving: Leaving, is_typing: bool) -> GateRejection {
     let message = match leaving {
         Leaving::Newer if is_typing => {
-            "What you typed here is not sent yet. Start CYFR once more, and it is gone."
+            "What you typed here isn’t sent yet. Start CYFR once more, and it is lost."
         }
         Leaving::Quit => {
-            "You wrote something in a thread that is not sent yet. Quit once more, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. Quit once more, and it is lost."
         }
         Leaving::SignOut => {
-            "You wrote something in a thread that is not sent yet. \
-             Sign out once more, or leave this open for a minute, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. \
+             Sign out once more, or leave this open for a minute, and it is lost."
         }
         Leaving::Newer => {
-            "You wrote something in a thread that is not sent yet. \
-             Start CYFR once more, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. \
+             Start CYFR once more, and it is lost."
         }
     };
     refused(Class::Conflict, "unsent", message)

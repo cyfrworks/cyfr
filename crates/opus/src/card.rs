@@ -24,6 +24,12 @@ pub(crate) fn text(name: &'static str, label: &'static str, value: &str) -> Also
     Also { name, label, value }
 }
 
+/// The same of several, each by itself.
+pub(crate) fn several(name: &'static str, label: &'static str, items: Vec<String>) -> Also {
+    let value = Detail::List(items);
+    Also { name, label, value }
+}
+
 /// How a part of a change stands to what was there before, in the order in
 /// which a card shows them: what is allowed anew comes first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -201,9 +207,9 @@ mod tests {
 
     #[test]
     fn what_was_written_reads_as_no_other_part() {
-        let command = r#"sh"; May reach: "every public host"#;
+        let command = r#"sh"; Can connect to: "every public host"#;
         let said = lines(&[was("Command", command)], 1);
-        let quoted = r#"Command: "sh\"; May reach: \"every public host""#;
+        let quoted = r#"Command: "sh\"; Can connect to: \"every public host""#;
         assert_eq!(said, [quoted]);
     }
 }

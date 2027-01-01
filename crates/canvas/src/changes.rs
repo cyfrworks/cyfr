@@ -38,7 +38,7 @@ const ASSETS: usize = 64;
 const GAP: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("replay_gap"),
-    "More has changed here since than is sent again.",
+    "Too much has changed here since. Read the canvas again.",
 );
 
 struct Changes {

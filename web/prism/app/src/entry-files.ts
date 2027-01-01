@@ -23,7 +23,7 @@ export async function whole(kernel: Kernel, page: Page, version: string, path: s
   for (let from: number | undefined = 0; from !== undefined; ) {
     const start: number = from;
     const of: string | undefined = digest;
-    const answer = await page.does(() => kernel.call("entry.inspect", { entry: version, file: path, ...(start > 0 ? { from: start } : {}), ...(of ? { digest: of } : {}) }).catch(replaced), "That file could not be read.", (sentence) => void (isWanted() && page.say(sentence)));
+    const answer = await page.does(() => kernel.call("entry.inspect", { entry: version, file: path, ...(start > 0 ? { from: start } : {}), ...(of ? { digest: of } : {}) }).catch(replaced), "That file couldn’t be read.", (sentence) => void (isWanted() && page.say(sentence)));
     if (!isWanted()) return undefined;
     if (!answer || answer === "changed") return answer;
     if (!("held" in answer)) return undefined;

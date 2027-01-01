@@ -122,7 +122,7 @@ impl ShellBundle {
     pub fn read(dist: &Path) -> Result<Self, InvalidBundle> {
         let file = |name: &str| -> Result<Vec<u8>, InvalidBundle> {
             let path = dist.join(name);
-            let unread = |_| InvalidBundle(format!("{} cannot be read", path.display()));
+            let unread = |_| InvalidBundle(format!("{} can't be read", path.display()));
             let about = std::fs::metadata(&path).map_err(unread)?;
             if !about.is_file() || about.len() > MAX_FILE_BYTES {
                 return Err(InvalidBundle(format!(
@@ -260,7 +260,7 @@ mod tests {
         let why = ShellBundle::read(nowhere).map(drop).unwrap_err();
         assert_eq!(
             why.to_string(),
-            "/nowhere/at/all/manifest.json cannot be read"
+            "/nowhere/at/all/manifest.json can't be read"
         );
         for (from, to) in [
             ("_k/404fabe7b6d099cf.js", "_k/../manifest.json"),

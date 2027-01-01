@@ -31,7 +31,7 @@ pub(super) const MAX_IMAGE_BYTES: usize = 256 * 1024;
 const INVALID: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("registry_image_invalid"),
-    "The registry has something under this name that is no entry.",
+    "What the registry has under this name isn't an entry.",
 );
 
 /// What of these the person of a pull can do something about.

@@ -79,7 +79,7 @@ const CLIENT: &str = "pcl_";
 pub(crate) const NOT_LET_IN: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("device_not_let_in"),
-    "This CYFR does not let this device in.",
+    "This device isn't let in to this CYFR.",
 );
 /// What a device that waits shows its person: why it is not in, and what lets it
 /// in. Its app shows the first `MAX_SAID_CHARS` of that, and what lets it in is
@@ -89,7 +89,7 @@ const NEW_HERE: &str = "This device is new here.";
 /// gave another key.
 const NEW_KEY: &str = "This computer has a new key.";
 /// The same where it brought an invitation, which lets in nobody who is here.
-const NOT_INVITED: &str = "You are in this CYFR already, so your invitation was not used.";
+const NOT_INVITED: &str = "You are already a member of this CYFR, so your invitation wasn't used.";
 /// The same of one that a restore put out.
 const RESTORED: &str = "This CYFR was restored.";
 const LETS_IN: &str = "Confirm with your passkey, on this device, to let it in.";
@@ -99,35 +99,36 @@ const LETS_BACK_IN: &str = "Confirm with your passkey, on this device, to let it
 const NOT_A_NAME: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("device_name_not_shown"),
-    "This device's name is empty, too long or holds characters that cannot be shown. Rename it and try again.",
+    "This device's name is empty, too long or has characters that can't be shown. Rename it and \
+     try again.",
 );
 /// Said to a device that proved its key and is let in: it asks for another
 /// certificate (`Devices::renew`), and nothing else of it is wrong.
 const RENEW: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("certificate_not_good"),
-    "This device's certificate is to be renewed.",
+    "This device has to renew its certificate.",
 );
 /// The same reasons as a person is told them of a device they name.
 pub(crate) const NO_DEVICE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("device_not_found"),
-    "There is no such device of yours.",
+    "You have no such device.",
 );
 const NOT_UNLOCKED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("ticket_refused"),
-    "That did not unlock CYFR here. Unlock it on your device again.",
+    "That didn't unlock CYFR here. Unlock it on your device again.",
 );
 const UNPROVEN: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("proof_refused"),
-    "Your device did not prove its key. Try again.",
+    "Your device couldn't prove who it is. Try again.",
 );
 const NO_DEVICE_CALLS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_a_device"),
-    "Only a device of yours can do this.",
+    "Only one of your devices can do this.",
 );
 /// Something of the home's own that no document can say.
 const UNWRITABLE: Refusal = Refusal::new(
@@ -750,14 +751,14 @@ fn place(on: &AnsweredOn) -> String {
 /// name may.
 fn let_out(ended: Option<&EndedBy>) -> String {
     let why = match ended {
-        None => "This device is let in here no more.".to_owned(),
+        None => "This device is no longer let in here.".to_owned(),
         Some(EndedBy::Person(on)) => {
             let name = abridged(&on.name, MAX_DISPLAY_NAME_BYTES);
             let on = place(&AnsweredOn { name, ..on.clone() });
             format!("This device was removed here, {on}.")
         }
         Some(EndedBy::Key) => {
-            "The key of this device, or the passkey that let it in, was taken off your account."
+            "This device's key, or the passkey that let it in, was removed from your account."
                 .to_owned()
         }
     };
@@ -832,7 +833,8 @@ fn browsers(rows: &Rows<'_, '_>, person: PersonId, at: At<'_>) -> Result<Option<
         many => (format!("{many} browsers"), "one of them"),
     };
     let said = format!(
-        "{many} where you signed in with a passkey. This CYFR cannot tell whether {one} is on this device. To be safe, press “Sign out everywhere else”, under Security."
+        "{many} where you signed in with a passkey. CYFR can't tell whether {one} is on this \
+         device. To be safe, press “Sign out everywhere else” under Security."
     );
     Ok(Some(Also::says("stays", "Stays signed in", said)))
 }
@@ -1753,8 +1755,8 @@ mod tests {
                 on(AnsweredOnKind::Browser, &address),
                 "a.ends.example:65535.",
             ),
-            (Some(EndedBy::Key), "taken off your account."),
-            (None, "no more"),
+            (Some(EndedBy::Key), "removed from your account."),
+            (None, "no longer"),
         ] {
             let told = let_out(ended.as_ref());
             assert!(told.contains(says), "{told}");

@@ -86,7 +86,7 @@ static IS_GOING: AtomicBool = AtomicBool::new(false);
 
 /// What it says meanwhile.
 #[cfg(target_os = "linux")]
-const LEFT: &str = "Press here to go on.";
+const LEFT: &str = "Press here to continue.";
 
 /// Whether its person closed the application's window and the app goes on: that
 /// window is out of their sight, and so is one that is made in its place.

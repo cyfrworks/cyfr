@@ -338,8 +338,11 @@ pub enum Notice {
         refusal: GateRejection,
     },
     /// What came back from a provider's page is of no connection that is
-    /// open here.
+    /// open here, or its home refused it.
     NotFinished,
+    /// What came back from a provider's page was handed to its home, and nobody
+    /// knows whether the account is connected.
+    NotConfirmed,
     /// What the next start is to find could not be written. It is tried again.
     NotKept,
     /// A sign-in came back that this app did not ask for, and was dropped. The

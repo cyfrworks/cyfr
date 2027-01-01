@@ -295,6 +295,7 @@ fn page_of(json: &Json) -> Page {
                 refusal: spelled(&json["refusal"]),
             },
             "not_finished" => Notice::NotFinished,
+            "not_confirmed" => Notice::NotConfirmed,
             "not_kept" => Notice::NotKept,
             "unasked" => Notice::Unasked {
                 accounts: string(&json["accounts"]),

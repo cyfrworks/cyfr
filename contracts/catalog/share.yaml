@@ -39,7 +39,7 @@ operations:
     comes_to: { shared: done }
     words:
       title: Share this
-      sentence: They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. It stays yours, and you can stop sharing at any time.
+      sentence: They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.
       labels: { subject: What, audience: Shared with, caps: Uses a day }
 
   share.audience:
@@ -71,7 +71,7 @@ operations:
     comes_to: { shared: done }
     words:
       title: Change who this is shared with
-      sentence: They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. It stays yours, and you can stop sharing at any time.
+      sentence: They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.
       labels: { share: What, audience: Shared with }
 
   share.revoke:
@@ -101,7 +101,7 @@ operations:
     comes_to: { revoked: done }
     words:
       title: Stop sharing
-      sentence: They use it no more, and what they always allowed with it is gone. A request that was sent already may still be answered.
+      sentence: They can no longer use it, and what they always allowed with it is cleared. A request that was already sent may still be answered.
       labels: { share: Share }
 
   # An owner sees how often each person used a share, and never what for.

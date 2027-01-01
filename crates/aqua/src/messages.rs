@@ -29,7 +29,7 @@ pub const POSTED: RecordKind = RecordKind::new(MESSAGE_POSTED);
 const CHAT_POINTS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("chat_points_at_nothing"),
-    "A chat has no canvas to point at. Say it in words.",
+    "A connected chat has no canvas to point at. Say it in words.",
 );
 
 /// What whoever asks for an attached file is told of one that is not there,

@@ -22,7 +22,7 @@ use opus::{BrainBegan, Opus};
 use prima::digest::Digest;
 use prima::json;
 use prima::op::Replay;
-use prima::words::{between_marks, quoted};
+use prima::words::{between_marks, in_words, quoted};
 use prima::{
     Actor, CardId, Class, Generation, OpName, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
     ScopeSet, Seq, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
@@ -53,9 +53,9 @@ use crate::threads::{self, Threads};
 use crate::unanswered::{self, Unexplained};
 
 /// What whoever asked is told where nothing can begin for it.
-const NOT_BEGUN: &str = "This is not answered yet: something it takes to begin could not be read \
-    here. What was asked is kept. Ask in another thread meanwhile, and if that does not help, tell \
-    whoever looks after this CYFR.";
+const NOT_BEGUN: &str = "This isn't answered yet: something it needs to start couldn't be read. \
+    Your message is kept. Ask in another thread for now, and if that doesn't help, tell an \
+    administrator of this CYFR.";
 
 /// What was said that a turn answers next: what it passes over, which has to
 /// wait, what it answers, and whether that may be.
@@ -149,19 +149,19 @@ const NOT_DECIDED: Refusal = Refusal::new(
 const LANDED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("step_landed"),
-    "This was done already.",
+    "This was already done.",
 );
 /// While the program was started on the session its turn had, it called
 /// another one the same.
 pub(crate) const SESSION_LOST: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_session_lost"),
-    "The program lost its place in this thread. Ask again, and it begins anew.",
+    "The program lost its place in this thread. Ask again, and it starts over.",
 );
 const NOT_CLEARED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_cleared_to_say"),
-    "This could not be cleared to be said there.",
+    "This isn't allowed to be said there.",
 );
 /// What would be said to people who could not read all it draws on is shown to
 /// its person whole, or they are not asked.
@@ -353,8 +353,8 @@ fn shows(tiles: &[TileEdit], edit: &TileEdit) -> String {
             let is_it =
                 |it: &TileEdit| matches!(&it.of, TileOf::New { name: Some(its) } if its == name);
             match tiles.iter().position(is_it) {
-                Some(at) => format!("tile {} here", at + 1),
-                None => format!("a tile that is not here, {}", quoted(name)),
+                Some(at) => format!("tile {} on this card", at + 1),
+                None => format!("a tile that is not on this card, {}", quoted(name)),
             }
         }
     };
@@ -364,33 +364,30 @@ fn shows(tiles: &[TileEdit], edit: &TileEdit) -> String {
         ("Kind", edit.kind.as_ref().map(quoted)),
         ("Text", edit.text.as_ref().map(quoted)),
         ("Marked", edit.mark.map(|it| it.name().to_owned())),
-        ("Asks for", edit.asks.map(|it| it.name().to_owned())),
+        ("Asks for", edit.asks.map(|it| it.said().to_owned())),
         (
             "Choices",
-            edit.choices.as_ref().map(|it| {
-                let each = it.iter().map(|choice| choice.as_str().into());
-                json::write(&json::Value::List(each.collect()))
+            edit.choices.as_ref().map(|it| match &it[..] {
+                [] => "none".to_owned(),
+                choices => choices.iter().map(quoted).collect::<Vec<_>>().join(", "),
             }),
         ),
         (
             "Inside",
             match &edit.inside {
                 Inside::Keep => None,
-                Inside::Clear => Some("no tile any more".to_owned()),
+                Inside::Clear => Some("no tile".to_owned()),
                 Inside::Set(of) => Some(link(of)),
             },
         ),
         (
             "After",
             after.map(|it| match &it[..] {
-                [] => "no tile any more".to_owned(),
+                [] => "no tile".to_owned(),
                 links => links.iter().map(link).collect::<Vec<_>>().join(", "),
             }),
         ),
-        (
-            "Kept on it",
-            edit.params.as_ref().map(|it| json::write(it.value())),
-        ),
+        ("Data", edit.params.as_ref().map(|it| in_words(it.value()))),
     ];
     let set = set.into_iter();
     let set = set.filter_map(|(name, to)| Some(format!("{name}: {}", to?)));
@@ -401,9 +398,10 @@ fn shows(tiles: &[TileEdit], edit: &TileEdit) -> String {
 /// what is written, and what its person is shown of it.
 fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
     Ok(match write {
-        Decision::SayAloud { thread, line, .. } => {
-            (Aloud::said(*thread, line), Fact::whole("Words", &line.body))
-        }
+        Decision::SayAloud { thread, line, .. } => (
+            Aloud::said(*thread, line),
+            Fact::whole("Message", &line.body),
+        ),
         Decision::PutTiles(spec) => {
             let Place::Beside(thread) = spec.place else {
                 return Err(NOT_DECIDED);
@@ -412,12 +410,13 @@ fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
             for (at, edit) in spec.tiles.iter().enumerate() {
                 let nth = at + 1;
                 facts.push(match &edit.of {
-                    TileOf::New { .. } => Fact::said("Tile", format!("{nth}, a new one")),
-                    TileOf::Known { tile, base } => {
-                        Fact::said("Tile", format!("{nth}, {tile} as it was at {base}"))
-                    }
+                    TileOf::New { .. } => Fact::said("Tile", format!("{nth}, a new tile")),
+                    TileOf::Known { tile, base } => Fact::said(
+                        "Tile",
+                        format!("{nth}, a change of {tile} as it was at revision {base}"),
+                    ),
                 });
-                facts.extend(Fact::whole("Shows", &shows(&spec.tiles, edit)));
+                facts.extend(Fact::whole("Content", &shows(&spec.tiles, edit)));
             }
             (Aloud::put(thread, &spec.tiles)?, facts)
         }
@@ -842,10 +841,10 @@ impl<'x> Turns<'_, '_, 'x> {
         let mut said = messages::latest(&rows, ThreadRef::Shared(beside), BESIDE)?;
         said.reverse();
         let mut note = String::from(
-            "This is asked beside a shared thread. Its person reads your answer alone, and \
-             everyone seated there reads what you say there. The last that was said there, \
-             each message a line of JSON that names who said it, and what they pointed at on \
-             that thread's canvas where they did:",
+            "This is asked beside a shared thread. Only your person reads your answer, and \
+             everyone in that thread reads what you say there. Here are the latest messages of \
+             it, each a line of JSON that names who wrote it, and what they pointed at on that \
+             thread's canvas if they did:",
         );
         turn.state.read_scopes.insert(ScopeId::Shared(beside));
         for message in said {
@@ -853,7 +852,7 @@ impl<'x> Turns<'_, '_, 'x> {
             let who = match message.author {
                 Author::Person => message.person.to_string(),
                 Author::Aqua => format!("the Aqua of {}", message.person),
-                Author::Home => "the home".to_owned(),
+                Author::Home => "CYFR".to_owned(),
             };
             let body = model_body(&rows, message.id, message.body)?;
             let mut line = serde_json::json!({ "by": who, "said": body });
@@ -947,7 +946,7 @@ impl<'x> Turns<'_, '_, 'x> {
         let what = titles.join(" and ");
         let mut body = match outcome {
             Settlement::Unanswered => {
-                format!("Nobody answered in time, so {what} {was} not done.")
+                format!("Nobody answered the card in time, so {what} {was} not done.")
             }
             Settlement::Allowed | Settlement::Denied | Settlement::Gone => {
                 format!("{what} {was} not allowed, and {was} not done.")
@@ -1180,7 +1179,7 @@ impl<'x> Turns<'_, '_, 'x> {
     fn unsure(&self, turn: &TurnRow, seq: u64, call: &ToolCall) -> Result<(), Refusal> {
         let what = quoted(self.title(call));
         let body =
-            format!("It is not known whether {what} was done. Look before you ask for it again.");
+            format!("It isn't known whether {what} was done. Check before you ask for it again.");
         self.notice(turn, &format!("{}:{seq}:unsure", turn.id), &body)
     }
 

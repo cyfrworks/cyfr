@@ -330,7 +330,7 @@ async function hostile() {
   // ── what is always allowed, answered on another screen ─────
   await page.call(KERNEL, click, "button", "Security");
   const security = (words) => document.querySelector("dialog.form[open]").textContent.includes(words);
-  await page.waitFor(KERNEL, "nothing always allowed", security, "Nothing: you are asked each time.");
+  await page.waitFor(KERNEL, "nothing always allowed", security, "Nothing. You are asked each time.");
   const keyboard = () => page.call(KERNEL, () => document.activeElement?.textContent);
   await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form[open] button")].find((made) => made.textContent === "Invite someone").focus());
   for (const [title, verdict] of [["Send it once?", "allow_once"], ["Send it each time?", "allow_always"]]) {
@@ -340,11 +340,11 @@ async function hostile() {
     home.answers(title, verdict);
     assert.equal(await within(elsewhere, "the answer given elsewhere"), verdict);
     await page.waitFor(KERNEL, "the card gone", () => !document.querySelector("dialog.system").open);
-    if (verdict === "allow_once") await page.waitFor(KERNEL, "still nothing", security, "Nothing: you are asked each time.");
+    if (verdict === "allow_once") await page.waitFor(KERNEL, "still nothing", security, "Nothing. You are asked each time.");
     else await page.waitFor(KERNEL, "what is always allowed", security, title);
     assert.equal(await keyboard(), "Invite someone", `the keyboard is where it was, after ${verdict}`);
   }
-  assert.equal(await page.call(KERNEL, security, "Nothing: you are asked each time."), false);
+  assert.equal(await page.call(KERNEL, security, "Nothing. You are asked each time."), false);
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.form[open] button", "Close");
   await page.waitFor(KERNEL, "the page closed", () => document.querySelector("dialog.form[open]") === null);
@@ -531,7 +531,7 @@ async function hostile() {
   );
   await page.call(KERNEL, () => clearInterval(busy));
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
-  await page.waitFor(KERNEL, "that what was typed goes with it", () => document.querySelector("dialog.form .status").textContent === "Press Cancel again to throw away what you typed.");
+  await page.waitFor(KERNEL, "that what was typed goes with it", () => document.querySelector("dialog.form .status").textContent === "Press Cancel again to discard what you typed.");
   await sleep(GUARD_MS + 100);
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   await page.waitFor(APP, "the application loaded anew, on the page its person was on", () => document.body.getAttribute("data-page") === "settings");
@@ -549,7 +549,7 @@ async function hostile() {
     const answered = home.raise({ kind: "line", title: back ? "Send a request?" : "Send another?", verdicts: ["deny", "allow_once", "allow_always"] });
     await page.waitFor(KERNEL, "the card", (selector, title) => document.querySelector(selector)?.textContent === title, CARD, back ? "Send a request?" : "Send another?");
     await page.type("0123456789");
-    assert.deepEqual(await page.call(KERNEL, () => [document.querySelectorAll("iframe").length, document.querySelector("dialog.system .notice").textContent]), [0, "What was open beneath took the keyboard, so it was closed. It opens again when you are done here."]);
+    assert.deepEqual(await page.call(KERNEL, () => [document.querySelectorAll("iframe").length, document.querySelector("dialog.system .notice").textContent]), [0, "The page behind this took the keyboard, so it was closed. It opens again when you’re done here."]);
     // The application is taken down as it grabs the focus, which may be in the instant a key is on its way: that key goes to nobody. What matters is that the application hears none, and that the card hears whatever is typed from then on: a first key that nobody heard is typed again, and heard.
     const first = await typed();
     assert.ok("0123456789".length - first.length <= 1, `the kernel heard ${first} of 0123456789`);

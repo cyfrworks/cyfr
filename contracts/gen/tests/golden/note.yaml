@@ -26,7 +26,10 @@ operations:
       properties:
         thread: { $ref: "#/$defs/ThreadRef" }
         body: { type: string, minLength: 1, maxLength: 1000 }
-        kind: { type: string, enum: [plain, LIST, to_do] }
+        kind:
+          type: string
+          enum: [plain, LIST, to_do]
+          x-words: { plain: A plain one, LIST: A list, to_do: Something to do }
         weight: { type: integer, minimum: -5, maximum: 5 }
         pinned: { type: boolean }
         tags: { $ref: "#/$defs/Tags" }

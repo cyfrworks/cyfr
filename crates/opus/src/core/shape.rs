@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use prima::json::{Members, Value};
+use prima::words::{counted, in_words, named};
 
 const MAX_DEPTH: usize = 8;
 const STRING_MAX: (u64, u64) = (256, 4_096);
@@ -67,21 +68,21 @@ impl Why {
     /// The word for it, and the same for a person.
     pub(crate) const fn said(self) -> (&'static str, &'static str) {
         match self {
-            Self::Type => ("type", "it is of another kind than it has to be"),
+            Self::Type => ("type", "it is the wrong type"),
             Self::Null => ("null", "it is null"),
             Self::Max => ("max", "it is too long"),
-            Self::Enum => ("enum", "it is none of those there are"),
-            Self::Time => ("time", "it is no time"),
+            Self::Enum => ("enum", "it isn't one of the allowed values"),
+            Self::Time => ("time", "it isn't a time"),
             Self::UnknownField => ("unknown_field", "no field has that name"),
             Self::Required => ("required", "it is missing"),
             Self::UnknownType => ("unknown_type", "there is no such type"),
-            Self::UnknownKey => ("unknown_key", "nothing of that name belongs there"),
+            Self::UnknownKey => ("unknown_key", "there is no such field"),
             Self::Range => ("range", "it is too small or too large"),
-            Self::Name => ("name", "it is not a name it can have"),
+            Self::Name => ("name", "it isn't a valid name"),
             Self::Duplicate => ("duplicate", "it is there twice"),
             Self::Depth => ("depth", "it is nested too deeply"),
             Self::Text => ("text", "it is empty, too long or not plain text"),
-            Self::Reference => ("reference", "it names no reagent, or one at a version"),
+            Self::Reference => ("reference", "it isn't a reagent, or it has a version"),
             Self::Size => ("size", "it is too large"),
         }
     }
@@ -218,6 +219,56 @@ impl Shape {
             _ => Is::Json,
         };
         Ok(Self { nullable, is })
+    }
+
+    /// What a result has to be, as a person reads it: every field, and all that
+    /// its schema holds it to.
+    pub(crate) fn said(&self) -> String {
+        let text = |text: &String| in_words(&text.as_str().into());
+        let is = match &self.is {
+            Is::Text(most) => format!("text of up to {}", counted(*most, "character")),
+            Is::Number => "a number".to_owned(),
+            Is::Integer => "a whole number".to_owned(),
+            Is::Boolean => "yes or no".to_owned(),
+            Is::Time => "a time".to_owned(),
+            Is::Enum(values, labels) => {
+                let called = |value: &String| labels.as_ref()?.get(value)?.as_text();
+                let each = values.iter().map(|value| match called(value) {
+                    None => text(value),
+                    Some(label) => {
+                        format!("{} (shown as {})", text(value), text(&label.to_owned()))
+                    }
+                });
+                format!("one of {}", each.collect::<Vec<_>>().join(", "))
+            }
+            Is::List(of, most) => format!("up to {} of ({})", counted(*most, "item"), of.said()),
+            Is::Object(fields, _) if fields.is_empty() => "an object without fields".to_owned(),
+            Is::Object(fields, required) => {
+                let each = fields.iter().map(|(name, of)| {
+                    let may_miss = if required.contains(name) {
+                        ""
+                    } else {
+                        " (may be missing)"
+                    };
+                    let of = match &of.is {
+                        // One that may be nothing has its brackets already.
+                        Is::Object(held, _) if !held.is_empty() && !of.nullable => {
+                            format!("({})", of.said())
+                        }
+                        _ => of.said(),
+                    };
+                    format!("{}{may_miss}: {of}", named(name))
+                });
+                each.collect::<Vec<_>>().join("; ")
+            }
+            Is::Json => "anything".to_owned(),
+        };
+        match &self.is {
+            _ if !self.nullable => is,
+            // Its last field may be nothing too, which would read the same.
+            Is::Object(held, _) if !held.is_empty() => format!("({is}), or nothing"),
+            _ => format!("{is}, or nothing"),
+        }
     }
 
     /// The one document that says it, with every default written.
@@ -474,6 +525,74 @@ mod tests {
 
     fn expected(case: &serde_json::Value) -> (&str, &str) {
         (text(&case["path"]), text(&case["reason"]))
+    }
+
+    /// A person signs for what a result has to be as its card says it. So no two
+    /// shapes are said alike, whichever part of one may be nothing or missing.
+    #[test]
+    fn no_two_shapes_are_said_alike() {
+        let of = |nullable, is| Shape { nullable, is };
+        let object = |fields: &[(&str, &Shape)], required: &[&str]| {
+            let fields = fields
+                .iter()
+                .map(|(name, of)| ((*name).to_owned(), (*of).clone()));
+            let required = required.iter().map(|name| (*name).to_owned());
+            Is::Object(fields.collect(), required.collect())
+        };
+        let mut shapes: Vec<Shape> = [
+            Is::Text(9),
+            Is::Integer,
+            Is::Object(BTreeMap::new(), BTreeSet::new()),
+        ]
+        .into_iter()
+        .flat_map(|is| [false, true].map(|nullable| of(nullable, is.clone())))
+        .collect();
+        // Each in a field and in a list, and those in a field again.
+        for _ in 0..2 {
+            let within = shapes.iter().flat_map(|one| {
+                let a_field = object(&[("a", one)], &["a"]);
+                let may_miss = object(&[("a", one)], &[]);
+                let whole = of(false, Is::Integer);
+                let two = object(&[("a", &whole), ("b", one)], &["a", "b"]);
+                let list = Is::List(Box::new(one.clone()), 3);
+                [a_field, may_miss, two, list]
+            });
+            let within =
+                within.flat_map(|is| [false, true].map(|nullable| of(nullable, is.clone())));
+            shapes.extend(within.collect::<Vec<_>>());
+            shapes.dedup();
+        }
+        let mut said: BTreeMap<String, &Shape> = BTreeMap::new();
+        for shape in &shapes {
+            if let Some(other) = said.insert(shape.said(), shape) {
+                assert_eq!(other, shape, "{}", shape.said());
+            }
+        }
+        let number = of(false, Is::Integer);
+        let nothing = of(true, Is::Integer);
+        for (is, nullable, says) in [
+            (
+                object(&[("a", &nothing)], &["a"]),
+                false,
+                "a: a whole number, or nothing",
+            ),
+            (
+                object(&[("a", &number)], &["a"]),
+                true,
+                "(a: a whole number), or nothing",
+            ),
+        ] {
+            let one = of(nullable, is);
+            assert_eq!(one.said(), says);
+            // And it has one pair of brackets where another holds it.
+            let held = of(false, object(&[("b", &one)], &["b"]));
+            let inside = if nullable {
+                says.to_owned()
+            } else {
+                format!("({says})")
+            };
+            assert_eq!(held.said(), format!("b: {inside}"));
+        }
     }
 
     #[test]

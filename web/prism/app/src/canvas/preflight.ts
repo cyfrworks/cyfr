@@ -115,7 +115,7 @@ export function preflightAsset(asset: Asset, budget: PreflightBudget, block: Blo
     if (asset.size > budget.asset_bytes) unfit(`It is ${many(asset.size)} bytes, and ${many(budget.asset_bytes)} is the most.`);
     const model = asset.model;
     const edge = model ? model.max_texture_edge : Math.max(asset.width ?? 0, asset.height ?? 0);
-    if (edge > EDGE) unfit(`A picture of it is ${many(edge)} pixels an edge, and ${many(EDGE)} is the most.`);
+    if (edge > EDGE) unfit(`One of its pictures is ${many(edge)} pixels an edge, and ${many(EDGE)} is the most.`);
     let shrink = 1;
     while (edge / shrink > budget.texture_edge) shrink *= 2;
     const texture_bytes = leastOf(asset, shrink, block);
@@ -125,7 +125,7 @@ export function preflightAsset(asset: Asset, budget: PreflightBudget, block: Blo
     if (model.drawn > budget.asset_drawn) unfit(drawLimit(budget.asset_drawn, "model"));
     over(model.vertices, budget.asset_vertices, "points");
     over(model.nodes, budget.gltf_nodes, "parts");
-    over(model.plays, budget.movements, "movements");
+    over(model.plays, budget.movements, "animations");
     over(model.joints, budget.joints, "joints in a skeleton");
     over(model.morphs, budget.morph_targets, "shapes of one mesh");
     if (model.geometry_bytes > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
@@ -168,7 +168,7 @@ export function voxelGrid(voxels: Kinds["voxels"], budget: PreflightBudget): Che
     const at = (cx: number, cy: number, cz: number) => (cz * h + cy) * w + cx;
     for (const { from, to, block } of fills) {
       const palette = block === undefined ? 0 : blocks.findIndex(({ key }) => key === block) + 1;
-      if (block !== undefined && palette === 0) unfit(`It fills with a block it does not name: ${block}.`);
+      if (block !== undefined && palette === 0) unfit(`It fills with a block it doesn’t name: ${block}.`);
       const range = (axis: "x" | "y" | "z", low: number) => [Math.min(from[axis], to[axis]) - low, Math.max(from[axis], to[axis]) - low] as const;
       const [[x0, x1], [y0, y1], [z0, z1]] = [range("x", x), range("y", y), range("z", z)];
       for (let cz = z0; cz <= z1; cz++) for (let cy = y0; cy <= y1; cy++) cells.fill(palette, at(x0, cy, cz), at(x1, cy, cz) + 1);
@@ -253,7 +253,7 @@ export interface SceneFit {
 export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: AssetId | undefined) => Asset | string | undefined, budget: PreflightBudget, block: BlockBytes): SceneFit {
   const fit: SceneFit = { placeholders: new Map(), blobs: new Map(), textures: new Map(), notes: [], drawn: 0, declared_bytes: 0 };
   const sum = checked(() => {
-    if (nodes.length > budget.scene_nodes) unfit(`It holds ${many(nodes.length)} things, and ${many(budget.scene_nodes)} is the most.`);
+    if (nodes.length > budget.scene_nodes) unfit(`It holds ${many(nodes.length)} parts, and ${many(budget.scene_nodes)} is the most.`);
     if (nodes.filter((view) => kindOf(view) === "light").length > budget.scene_lights) unfit(`It has more than ${budget.scene_lights} lights.`);
     let [copies, drawn] = [0, 0];
     for (const view of nodes) {
@@ -279,8 +279,8 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
         if (!model) return 0;
         const asset = assetOf(model.asset);
         if (typeof asset === "string") return unfit(asset);
-        if (!asset) return model.recipe ? unfit("It has not been made yet.") : unfit("Its model is not on this canvas.");
-        if (!asset.model) return unfit("What it names is no model.");
+        if (!asset) return model.recipe ? unfit("It hasn’t been made yet.") : unfit("Its model isn’t on this canvas.");
+        if (!asset.model) return unfit("Its file isn’t a model.");
         const fitted = preflightAsset(asset, budget, block);
         if ("refused" in fitted) return unfit(fitted.refused);
         fit.blobs.set(asset.blob, fitted.ok);
@@ -293,14 +293,14 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
       const one = checked(() => {
         const asset = assetOf(id);
         if (typeof asset === "string") return unfit(asset);
-        if (!asset || asset.model) return unfit("It is not a picture on this canvas.");
+        if (!asset || asset.model) return unfit("It isn’t a picture on this canvas.");
         const fitted = preflightAsset(asset, budget, block);
         if ("refused" in fitted) return unfit(fitted.refused);
         const held = fit.textures.get(asset.blob);
         const ways = new Set([...(held?.ways ?? []), ...read]);
         fit.textures.set(asset.blob, { ...fitted.ok, texture_bytes: times(fitted.ok.texture_bytes, ways.size), assets: [...(held?.assets ?? []), id], ways });
       });
-      if ("refused" in one) fit.notes.push(`A material's picture is not drawn: ${one.refused}`);
+      if ("refused" in one) fit.notes.push(`A material's picture isn’t drawn: ${one.refused}`);
     }
     if (copies > budget.scene_copies) unfit(`It makes ${many(copies)} copies, and this screen draws ${many(budget.scene_copies)}.`);
     if (drawn > budget.scene_drawn) unfit(drawLimit(budget.scene_drawn, "scene"));

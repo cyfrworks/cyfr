@@ -60,10 +60,10 @@ export function placementOf(typed: string): string {
 export function misplaced(placement: string, kind: Kind): string | undefined {
   const isOne = /^[ -~]{3,512}$/.test(placement) && placement.split("{}").length === 2;
   const [, header] = HEADER.exec(placement) ?? [];
-  if (!isOne || !(header || MEMBER.test(placement) || PATH.test(placement.replace("{}", "x")))) return "Say one place in a request, with {} for the secret, such as authorization: Bearer {}.";
-  if (header && (ITS_OWN.has(header) || header.startsWith("x-forwarded-"))) return `Your CYFR sets the header ${header} itself. Say another place.`;
-  if (header && IN_PARTS.includes(header)) return `The header ${header} asks for a part of an answer. Say another place.`;
-  if (kind !== "chat" && /^(?:\/|socket )/.test(placement)) return "Only a chat bot’s token goes there. Say a header, or ?name={} for the address.";
+  if (!isOne || !(header || MEMBER.test(placement) || PATH.test(placement.replace("{}", "x")))) return "Enter one place in a request, with {} for the secret, such as authorization: Bearer {}.";
+  if (header && (ITS_OWN.has(header) || header.startsWith("x-forwarded-"))) return `This CYFR sets the header ${header} itself. Choose another place.`;
+  if (header && IN_PARTS.includes(header)) return `The header ${header} asks for part of a response. Choose another place.`;
+  if (kind !== "chat" && /^(?:\/|socket )/.test(placement)) return "Only a chat bot’s token goes there. Use a header, or ?name={} for the address.";
   return undefined;
 }
 
@@ -72,6 +72,6 @@ export function placeAt(kind: Kind, hosts: readonly string[]): { placement: stri
   const isAt = (host: string, known: string) => host === known || host.endsWith(`.${known}`);
   const known = READERS.find(([of, at]) => of === kind && hosts.some((host) => isAt(host, at)));
   if (known) return { placement: known[2], says: `${known[3]} reads it there.` };
-  if (kind === "chat") return { placement: "", says: "Say the hosts first. Telegram, Slack, Discord and WhatsApp each read a bot’s token in a place of their own." };
-  return { placement: "authorization: Bearer {}", says: "Most services read it there. Yours says in its documentation if it reads it elsewhere." };
+  if (kind === "chat") return { placement: "", says: "Enter the hosts first. Each chat app reads its bot’s token in a different place." };
+  return { placement: "authorization: Bearer {}", says: "Most services read it there. Check your service’s documentation if you are unsure." };
 }

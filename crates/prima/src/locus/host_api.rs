@@ -493,7 +493,7 @@ impl BoundaryRefusal {
             Self::MissingArgument => "The call is missing a required input.",
             Self::InvalidArguments => "The call does not match the function's JSON input.",
             Self::UnsupportedType => "The function uses a type with no JSON form.",
-            Self::ArgumentsTooLarge => "The call's arguments exceed the runner's memory budget.",
+            Self::ArgumentsTooLarge => "The call's input is too large for the memory a run has.",
         }
     }
 }

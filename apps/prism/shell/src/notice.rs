@@ -28,7 +28,7 @@ const TITLE: &str = "CYFR";
 /// screen.
 const fn says(what: Calls) -> &'static str {
     match what {
-        Calls::Card => "Waiting for your answer.",
+        Calls::Card => "A card is waiting for you.",
         Calls::Word => "CYFR has something to tell you.",
         Calls::SignedIn => "You’re signed in.",
         Calls::LetIn => "You’re in.",
@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn what_is_asked_is_told_as_something_and_no_more() {
         for (what, text) in [
-            (Calls::Card, "Waiting for your answer."),
+            (Calls::Card, "A card is waiting for you."),
             (Calls::Word, "CYFR has something to tell you."),
             (Calls::SignedIn, "You’re signed in."),
             (Calls::LetIn, "You’re in."),
