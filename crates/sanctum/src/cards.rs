@@ -34,7 +34,7 @@ use prima::{
 use serde::{Deserialize, Serialize};
 
 use crate::custody::Reader;
-use crate::deck::{self, Settlement};
+use crate::deck::{self, CardSettled, Settlement};
 use crate::gate::Admission;
 use crate::live::Live;
 use crate::ops::system::Verdict;
@@ -1367,10 +1367,15 @@ impl Cards {
         deck::made(&self.core.rows_mut(tx), card)
     }
 
-    /// Whether `card` waits for its person still, in the time it has.
-    pub fn waits<'x>(&self, tx: &impl Tx<'x>, card: CardId) -> Result<bool, Refusal> {
-        let row = self.core.rows(tx).card(card)?;
-        Ok(row.is_some_and(|row| deck::waits(&row) && !deck::late(&row, tx.now().0)))
+    /// What became of `card`, as whoever asked on it is told (`CARD_SETTLED`).
+    /// None while it waits, or is still to be found over, and of one that is not
+    /// there.
+    pub fn settled<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        card: CardId,
+    ) -> Result<Option<CardSettled>, Refusal> {
+        deck::settled(&self.core.rows(tx), card)
     }
 
     /// `allowed` as it is handed over now, or why what it attaches may be

@@ -49,6 +49,8 @@ pub(crate) type Meanwhile = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 /// Whoever owns each name, as a home's roster has them.
 #[derive(Default)]
 struct Owners {
+    /// The files that turns were let write, as they were.
+    written: Arc<Mutex<Vec<String>>>,
     of: OnceLock<(Arc<Sanctum>, Arc<Opus>)>,
     /// For the next calls, in order: none for one that is only answered.
     meanwhile: Mutex<VecDeque<Option<Meanwhile>>>,
@@ -111,8 +113,9 @@ impl Handlers for Owners {
             if call.name.as_str() == "file.write" && self.judges.load(Ordering::Relaxed) {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
                 let is_there = self.changes.load(Ordering::Relaxed);
+                let written = self.written.clone();
                 return Box::pin(async move {
-                    let outcome = writes(sanctum, call, is_there).await;
+                    let outcome = writes(sanctum, call, is_there, written).await;
                     if let Some(first) = first {
                         first().await;
                     }
@@ -234,7 +237,12 @@ async fn looks(sanctum: &Sanctum, opus: Arc<Opus>, call: Dispatch) -> Outcome {
 /// A file a turn writes, as far as its person is asked about it: the home
 /// decides by its own rows whether it may, as it does for the one that
 /// writes it, and nothing is written.
-async fn writes(sanctum: Arc<Sanctum>, call: Dispatch, is_there: usize) -> Outcome {
+async fn writes(
+    sanctum: Arc<Sanctum>,
+    call: Dispatch,
+    is_there: usize,
+    written: Arc<Mutex<Vec<String>>>,
+) -> Outcome {
     use opus::ops::FileWrite;
     use opus::ops::file::FileWriteAnswer;
     use sanctum::asking::{About, Doing, Leave};
@@ -242,6 +250,7 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch, is_there: usize) -> Outco
     let asks = move |call: sanctum::Admitted<FileWrite>| -> BoxFuture<'static, _> {
         Box::pin(async move {
             let store = home.store().clone();
+            let file = call.args().path.clone();
             let asked = store.write(Lane::Normal, move |tx| {
                 let path = call.args().path.clone();
                 let about = About {
@@ -257,11 +266,14 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch, is_there: usize) -> Outco
             });
             Ok(match asked.await? {
                 Leave::Asked(card) => FileWriteAnswer::Asked { card },
-                Leave::Given => FileWriteAnswer::Written {
-                    revision: 1,
-                    size: 4,
-                    already: None,
-                },
+                Leave::Given => {
+                    written.lock().unwrap().push(file);
+                    FileWriteAnswer::Written {
+                        revision: 1,
+                        size: 4,
+                        already: None,
+                    }
+                }
             })
         })
     };
@@ -662,6 +674,13 @@ impl Home {
     /// Has what a turn lists of its tiles be what is there.
     pub(crate) fn answers_itself(&self) {
         assert!(self.owners.aqua.set(Arc::downgrade(&self.aqua)).is_ok());
+    }
+
+    /// The files that turns wrote, by their names.
+    pub(crate) fn files_written(&self) -> Vec<String> {
+        let mut written = self.owners.written.lock().unwrap().clone();
+        written.sort();
+        written
     }
 
     /// The names of the calls that started no run, as they came.

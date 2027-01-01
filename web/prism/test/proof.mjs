@@ -197,7 +197,7 @@ async function slice() {
 
   // ── a message, its turn, and its line card ─────────────────
   await page.call(APP, say, "What is the weather?");
-  await page.waitFor(APP, "the turn working", () => document.querySelector(".turn").textContent.includes("working"));
+  await page.waitFor(APP, "the turn at its card", () => document.querySelector(".turn").textContent === "Your Aqua is waiting for your answer.Answer");
   await answer("Send your OpenAI key?", "Allow once");
   await page.waitFor(APP, "the Aqua's answer", () => document.querySelectorAll(".said li").length === 2);
   assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [said.className, said.textContent])), [

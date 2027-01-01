@@ -17,6 +17,7 @@ use sanctum::{Event, Source};
 use super::children::child;
 use super::vectors::{Case, cases_of, wire};
 use super::*;
+use crate::support::passes;
 
 pub(super) const ASKER: &str = "r:local.asker";
 
@@ -278,16 +279,6 @@ async fn shown(home: &Home, browser: &sanctum::Caller, run: RunId) -> sanctum::o
     crate::support::raised(&home.sanctum, browser, card).await
 }
 
-/// Renews `runner`'s lease each minute for `minutes` of the home's clock.
-async fn passes(home: &Home, runner: &mut Runner, minutes: u64) {
-    let renew = format!(r#"{{"attempts":["{}"]}}"#, runner.attempt.attempt);
-    for _ in 0..minutes {
-        home.clock.advance_ms(60_000);
-        let renewed = runner.call(Callback::Renew, &renew).await;
-        assert_eq!(renewed.kind(), "ok", "{renewed:?}");
-    }
-}
-
 /// A run with half a minute of its own has its person asked for five, and its
 /// card says that. It is over so much later than its own time as it may wait at
 /// cards.
@@ -322,7 +313,7 @@ async fn a_card_that_ran_out_is_nobodys_no_though_nobody_has_a_page_open() {
     let page = super::pin(2, "https://page.test/");
     let asked = runner.call(Callback::EgressPin, &page).await;
     assert_eq!(asked.refused().0, "asked");
-    passes(&home, &mut runner, 4).await;
+    passes(&home.clock, &mut runner, 4).await;
     let short = |ask_no| format!(r#"{{"ask_no":{ask_no},"max_wait_ms":20}}"#);
     let waited = runner.call(Callback::QuestionWait, &short(1)).await;
     assert_eq!(waited, answer(r#"{"pending":true}"#));

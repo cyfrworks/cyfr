@@ -250,6 +250,9 @@ arca::statements! { OpusTables;
     LAST_ANSWER = query "SELECT l.digest, l.state, l.card_id, l.pin_id FROM own_opus_lines l
         WHERE l.run_id = :run_id AND l.digest = :digest AND l.state IN ('spent', 'no', 'denied')
         ORDER BY l.ask_no DESC LIMIT 1";
+    // How often a run was told that a call of its own was not allowed.
+    REFUSALS = query "SELECT count(*) AS n FROM own_opus_lines l
+        WHERE l.run_id = :run_id AND l.digest = :digest AND l.state IN ('denied', 'unanswered')";
     ADD_LINE = insert opus_lines (run_id, ask_no, digest, state, card_id, pin_id);
     SET_LINE = update opus_lines set "state = :state, card_id = :card_id, pin_id = :pin_id"
         where "run_id = :run_id AND ask_no = :ask_no";

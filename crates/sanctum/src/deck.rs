@@ -74,8 +74,9 @@ pub struct CardSettled {
     pub card: CardId,
     /// Whether its person said yes.
     pub allowed: bool,
-    /// Whether it was withdrawn because the credential it asked about is no
-    /// more, which is said only where it is so: nobody said no.
+    /// Whether it was withdrawn because what it asked about is not so any more, a
+    /// credential that is gone or who reads what would be said, which is said only
+    /// where it is so: nobody said no.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
     /// Whether its time ran out, which is said only where it is so: nobody
@@ -100,8 +101,8 @@ impl CardSettled {
 /// What became of a card, for whoever asked and waits for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardAnswer {
-    /// It asks again, and is decided then: allowed, or told that there is no
-    /// such credential.
+    /// It asks again, and is decided then: allowed, told that there is no such
+    /// credential, or asked about those who read there now.
     AsksAgain,
     /// It was denied, cancelled, or withdrawn with what it was about.
     No,
@@ -202,11 +203,9 @@ const REFUSED: Refusal = Refusal::new(
     "This was denied, so it wasn't done.",
 )
 .at(Stage::Fresh);
-const DENIED: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("line_denied"),
-    "This wasn't allowed.",
-);
+/// Why a call is not made that its person said no to, for whoever asks on a card.
+pub const DENIED_BY_PERSON: Reason = Reason::new("line_denied");
+const DENIED: Refusal = Refusal::new(Class::Forbidden, DENIED_BY_PERSON, "This wasn't allowed.");
 /// Why a call is not made that its person said nothing about: the card for it
 /// ran out, or none could be raised that whoever asks could have waited for.
 pub const UNANSWERED: Reason = Reason::new("line_unanswered");
@@ -661,6 +660,64 @@ fn is_unspent(row: &CardRow) -> bool {
     row.state == CardState::Settled && row.verdict == Some(Verdict::AllowOnce)
 }
 
+/// Why what `row` asked about is not done at `now`, where its person said no to it
+/// or answered nothing in its time. A yes is none of these, nor is a card that
+/// waits or was withdrawn. Whoever decides a step asks this first, of the card of
+/// that very step: nothing that is allowed otherwise comes before it.
+pub(crate) fn refused_by(row: &CardRow, now: u64) -> Option<Refusal> {
+    if late(row, now) {
+        return Some(NOBODY_ANSWERED);
+    }
+    match (row.state, row.verdict) {
+        (CardState::Expired, _) => Some(NOBODY_ANSWERED),
+        (CardState::Settled, Some(Verdict::AllowOnce | Verdict::AllowAlways)) => None,
+        (CardState::Settled, _) => Some(DENIED),
+        (CardState::Open | CardState::Left | CardState::Spent | CardState::Withdrawn, _) => None,
+    }
+}
+
+/// What was asked on `row`, the card of a step, is done by what its person always
+/// allows. So that is the answer to the card where it waits still, and a yes to
+/// one use that is on it is used: nobody says no by then to what was done, and
+/// nothing is left to do it once more by.
+pub(crate) fn done_by_always(rows: &RowsMut<'_, '_>, row: CardRow) -> Kept<()> {
+    if waits(&row) {
+        return answered_by_always(rows, row, None);
+    }
+    used(rows, row)
+}
+
+/// The same where nobody has to be asked about it any more: where it waits still, that
+/// is gone, and no answer to it is made up.
+pub(crate) fn done_unasked(rows: &RowsMut<'_, '_>, row: CardRow, now: u64) -> Kept<()> {
+    if waits(&row) {
+        return gone(rows, row, now);
+    }
+    used(rows, row)
+}
+
+/// Uses a yes to one use that is on `row`, whether or not it was still in time.
+fn used(rows: &RowsMut<'_, '_>, mut row: CardRow) -> Kept<()> {
+    if is_unspent(&row) {
+        row.state = CardState::Spent;
+        keep(rows, &mut row)?;
+    }
+    Ok(())
+}
+
+/// Ends the waiting of `row`, whose person always allows what it asks: that is the
+/// answer to it, given at `on`. Whoever waits there is told so.
+fn answered_by_always(
+    rows: &RowsMut<'_, '_>,
+    mut row: CardRow,
+    on: Option<AnsweredOn>,
+) -> Kept<()> {
+    row.state = CardState::Settled;
+    row.verdict = Some(Verdict::AllowAlways);
+    row.answered_on = on;
+    close(rows, &mut row)
+}
+
 /// Whether the card `by` asked on under `number` is over at `now`, so that the
 /// same thing again is another question: what it allowed once was done or is
 /// too late, what it allowed for good is the standing answer's to say, or it
@@ -742,6 +799,18 @@ pub(crate) fn asker(by: Actor, fence: Generation) -> Option<String> {
         Actor::Turn { id, .. } => Some(format!("{TURN}{id}")),
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => None,
     }
+}
+
+/// What became of the card `id` (`Cards::settled`).
+pub(crate) fn settled(rows: &Rows<'_, '_>, id: CardId) -> Result<Option<CardSettled>, Refusal> {
+    let Some(row) = rows.card(id)?.filter(|row| !waits(row)) else {
+        return Ok(None);
+    };
+    let is_there = |entry| Ok::<_, Refusal>(rows.entry(entry)?.is_some_and(|it| it.live()));
+    let is_there = row.entry.map(is_there).transpose()?.unwrap_or(true);
+    let there = row.thread.map(|id| rows.thread(id)).transpose()?.flatten();
+    let is_to_them = there.is_none_or(|it| Some(it.audience_rev) == row.audience_rev);
+    Ok(Some(became(&row, !(is_there && is_to_them))))
 }
 
 /// Ends what was allowed once on the card `id`, if nobody used it: the call it
@@ -848,18 +917,24 @@ fn keep_as_shown(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 /// Keeps a change that ends `row`'s waiting, and owes whoever asked a
 /// reaction to it.
 pub(crate) fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
+    let settled = became(row, false);
+    ends(rows, row, settled)
+}
+
+/// What became of `row`, which waits no more, as whoever asked is told it. What it
+/// asked about `is_gone` where it was withdrawn for that.
+fn became(row: &CardRow, is_gone: bool) -> CardSettled {
     let answered = matches!(row.state, CardState::Settled | CardState::Spent);
     let is_yes = matches!(
         row.verdict,
         Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
     );
-    let settled = CardSettled {
+    CardSettled {
         card: row.id,
         allowed: answered && is_yes,
-        gone: false,
+        gone: is_gone && row.state == CardState::Withdrawn,
         expired: row.state == CardState::Expired,
-    };
-    ends(rows, row, settled)
+    }
 }
 
 /// The same, with what whoever asked is told of it.
@@ -2458,34 +2533,90 @@ fn covering_lines(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// Withdraws each card that was left by a run and that one of `given`, the
-/// answers for good which `answered` has just left, decides: it lets the same
-/// tool do what that card asked, whichever version of it did, by the rule a
-/// run's next call is let on by (`standing`), and with the credential as the
-/// card showed it and as it still is. A run whose card was left is over, so
-/// nobody waits for that one. A turn waits for the answer to its own, and so
-/// does a run whose card is open: those stay, and so does what a version asked
-/// that nobody chose.
-fn withdraw_answered(
+/// Ends the waiting of each card of `athanor`'s person that one of `given`, the
+/// answers for good which they have just given at `on`, decides, but for `of`, the
+/// one they gave them on: it lets the same tool do what that card asked, whichever
+/// version of it did, or any, by the rule its next call is let on by (`standing`),
+/// and with the credential as the card showed it and as it still is.
+/// That is the answer to it, and whoever waits there goes on by it. A run whose
+/// card was left is over, so nobody waits for that one, and it is withdrawn. What
+/// is asked about each time stays, and so does what a version asked that nobody
+/// chose.
+fn close_covered(
+    catalog: &Catalog,
     rows: &RowsMut<'_, '_>,
-    answered: &CardRow,
-    given: &[AnswerRow],
+    athanor: AthanorId,
+    (given, of, on): (&[AnswerRow], Option<CardId>, Option<&AnsweredOn>),
     now: u64,
 ) -> Result<(), Refusal> {
-    for row in rows.cards_waiting(answered.athanor)? {
-        let same = row.id != answered.id && row.tool == answered.tool;
-        let is_theirs = same && asker_is_over(&row);
-        let Some(asked) = row.line.as_deref().filter(|_| is_theirs) else {
+    for row in rows.cards_waiting(athanor)? {
+        let waits = Some(row.id) != of && !late(&row, now);
+        let Some(asked) = row.line.as_deref().filter(|_| waits) else {
             continue;
         };
-        let lines = covering_lines(asked);
-        let lets = |it: &AnswerRow| lines.contains(&it.line) && it.lets(row.stood, now);
-        if !given.iter().any(lets) || !is_as_shown(rows, &row)? {
+        if asked_on(catalog, asked) == authority::Card::LineOnce
+            || !are_covered(rows, &row, asked, given, now)?
+            || !is_as_shown(rows, &row)?
+        {
             continue;
         }
-        withdrawn(rows, row, now)?;
+        if asker_is_over(&row) {
+            withdrawn(rows, row, now)?;
+        } else {
+            answered_by_always(rows, row, on.cloned())?;
+        }
     }
     Ok(())
+}
+
+/// Whether what its person always allows lets on all that `row` asks by the lines it
+/// kept, `asked`, now that `given` is among it: each part by whichever answer there
+/// is, and one of them at least by one of `given`.
+fn are_covered(
+    rows: &Rows<'_, '_>,
+    row: &CardRow,
+    asked: &str,
+    given: &[AnswerRow],
+    now: u64,
+) -> Result<bool, Refusal> {
+    let mut to_it = given
+        .iter()
+        .filter(|it| it.caller.is_none() || it.caller == row.tool);
+    if let (Some(thread), Some(audience_rev)) = (row.thread, row.audience_rev) {
+        let there = (thread, audience_rev);
+        let is_touched =
+            to_it.any(|it| (it.thread, it.audience_rev) == (Some(thread), Some(audience_rev)));
+        return Ok(is_touched
+            && flow::always(rows, row.athanor, row.tool.as_ref(), there, now)?.covers(asked)?);
+    }
+    let parts: Vec<_> = asked.split(BESIDE).collect();
+    let lines = parts.iter().flat_map(|part| covering_lines(part));
+    let lines: Vec<_> = lines.collect();
+    if !to_it.any(|it| lines.contains(&it.line)) {
+        return Ok(false);
+    }
+    for part in parts {
+        if !is_always_let(rows, row, part, now)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether a standing answer lets the tool that asked `row` do what the line `part`
+/// names, or any tool, with the credential as that card showed it (`standing`).
+fn is_always_let(rows: &Rows<'_, '_>, row: &CardRow, part: &str, now: u64) -> Kept<bool> {
+    let any = line_of::<LineName>(part)
+        .is_some_and(|line| authority::tables().any_caller(line).is_some());
+    for caller in row.tool.iter().map(Some).chain(any.then_some(None)) {
+        for line in covering_lines(part) {
+            let answer = rows.answer(row.athanor, caller, &line)?;
+            if answer.is_some_and(|it| it.lets(row.stood, now)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The standing answer `id` of `athanor`'s person that holds at `now`.
@@ -2672,7 +2803,7 @@ fn drops(
 }
 
 /// Takes back the standing answer `id`: the next such call asks again. What
-/// was allowed once of the same and is not used yet goes with it.
+/// was allowed once of anything that it covers and is not used yet goes with it.
 pub(crate) fn forget(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
@@ -2687,7 +2818,7 @@ pub(crate) fn forget(
             Some(thread) => row.thread == Some(thread),
             None => {
                 let mut lines = row.line.iter().flat_map(|line| line.split(BESIDE));
-                lines.any(|line| line == answer.line)
+                lines.any(|line| covering_lines(line).contains(&answer.line))
             }
         };
         line && (answer.caller.is_none() || row.tool == answer.caller)
@@ -2750,9 +2881,11 @@ fn broadening(
     ])
 }
 
-/// Has the standing answer `id` cover any caller, under the id it has. It
-/// is one answer still: its person takes it back whole.
+/// Has the standing answer `id` cover any caller, under the id it has, and answer
+/// each card that waits for what it allows. It is one answer still: its person
+/// takes it back whole.
 pub(crate) fn broaden(
+    catalog: &Catalog,
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
     id: &str,
@@ -2760,12 +2893,13 @@ pub(crate) fn broaden(
 ) -> Result<(), Refusal> {
     let answer = narrow(rows, athanor, id, now)?;
     rows.drop_answer(&answer)?;
-    rows.put_answer(&AnswerRow {
+    let broad = AnswerRow {
         caller: None,
         named: ANYONE.to_owned(),
         ..answer
-    })?;
-    Ok(())
+    };
+    rows.put_answer(&broad)?;
+    close_covered(catalog, rows, athanor, (&[broad], None, None), now)
 }
 
 /// Whether the answer `id` of `athanor`'s person covers any caller.
@@ -3161,8 +3295,9 @@ fn asked_from(
     Ok(from(what, core.definitions.called(own, id)?))
 }
 
-/// Decides one guarded call: by a standing answer, by what was answered to
-/// this very question, or by a card raised here. A call a card was raised for
+/// Decides one guarded call: by what its person refused on the card of this very
+/// question, by a standing answer, by what they allowed on that card, or by a
+/// card raised here. A call a card was raised for
 /// is decided of the credential that card showed: once it no longer covers
 /// the request the call is refused, whatever else would. The card of a run that
 /// is not watched is left for its person at once, and is one that waits for
@@ -3212,6 +3347,13 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
     if asked.as_ref().is_some_and(another) {
         return Err(ANOTHER.into());
     }
+    // What its person said on the card of this very call is the answer to it,
+    // whatever else they have allowed since, and so is that they said nothing in
+    // its time.
+    let asked = asked.map(|row| current(&rows, row, now)).transpose()?;
+    if let Some(why) = asked.as_ref().and_then(|row| refused_by(row, now)) {
+        return Err(why.into());
+    }
     let mut ways = named(core, tx, &rows, &found, line)?;
     if let Some(row) = &asked {
         ways.retain(|way| Some(&way.line) == row.line.as_ref());
@@ -3245,22 +3387,16 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
     let ways = match standing(&core.catalog, &rows, found.athanor, line, ways, now)? {
         Standing::Allowed(way) => {
             let allowed = allow(core, &rows, line, &way, now)?;
-            // What a card of this very call allowed is done with it.
-            if let Some(mut row) = asked.filter(|row| allows_once(row, now)) {
-                row.state = CardState::Spent;
-                keep(&rows, &mut row)?;
+            if let Some(row) = asked {
+                done_by_always(&rows, row)?;
             }
             return Ok(Checked::Allowed(allowed));
         }
         Standing::Silent(ways) => ways,
     };
-    if let Some(row) = asked {
-        let mut row = current(&rows, row, now)?;
+    if let Some(mut row) = asked {
         if waits(&row) {
             return Ok(Checked::Asked(row.id));
-        }
-        if row.state == CardState::Expired {
-            return Err(NOBODY_ANSWERED.into());
         }
         let (true, Some(way)) = (allows_once(&row, now), ways.first()) else {
             return Err(DENIED.into());
@@ -3322,8 +3458,26 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
     if !is_watched && let Some(card) = waits_already(&rows, &row)? {
         return Ok(Checked::Asked(card));
     }
+    supersede(&rows, line.by, &row, now)?;
     raise(&rows, &mut row)?;
     Ok(Checked::Asked(row.id))
+}
+
+/// Withdraws what waits of the question that `by`, a turn, asks on `row` from now on,
+/// of the same words to those who read there by then: others do now, and what was
+/// said on that card would be the answer to nothing. What waits at it asks again, and
+/// has the card of `row`. A run asks of each step by itself, and waits at the card it
+/// has.
+fn supersede(rows: &RowsMut<'_, '_>, by: Actor, row: &CardRow, now: u64) -> Kept<()> {
+    if row.thread.is_none() || !matches!(by, Actor::Turn { .. }) {
+        return Ok(());
+    }
+    for old in rows.cards_about(row.athanor, &row.asker, row.digest)? {
+        if (old.manifest, old.thread) == (row.manifest, row.thread) {
+            gone(rows, old, now)?;
+        }
+    }
+    Ok(())
 }
 
 /// The card that a run which is over left for its person, and that is the same to
@@ -3580,7 +3734,8 @@ pub(crate) fn settle(
                 for answer in &answers {
                     rows.put_answer(answer)?;
                 }
-                withdraw_answered(&rows, &row, &answers, now)?;
+                let given = (&*answers, Some(row.id), row.answered_on.as_ref());
+                close_covered(&core.catalog, &rows, row.athanor, given, now)?;
             }
         }
         // What was asked for is not to be had by it any more.
@@ -4482,21 +4637,22 @@ pub(crate) fn withdraw(
 }
 
 /// Ends the cards that wait for leave to use `entry`, whoever they ask. It is
-/// no more, and nobody said no: whoever asked asks again, and is told that. One
-/// whose time is over has expired instead.
+/// no more: whoever asked asks again, and is told that.
 pub(crate) fn withdraw_of(rows: &RowsMut<'_, '_>, entry: EntryId) -> Result<(), Refusal> {
     for row in rows.cards_waiting_for(entry)? {
-        let mut row = current(rows, row, rows.now())?;
-        if !waits(&row) {
-            continue;
-        }
+        gone(rows, row, rows.now())?;
+    }
+    Ok(())
+}
+
+/// Ends the waiting of `row` at `now`, since what it asked about is not so any more.
+/// Nobody said no: whoever asked asks again. One whose time is over has expired
+/// instead.
+fn gone(rows: &RowsMut<'_, '_>, row: CardRow, now: u64) -> Kept<()> {
+    let mut row = current(rows, row, now)?;
+    if waits(&row) {
         row.state = CardState::Withdrawn;
-        let settled = CardSettled {
-            card: row.id,
-            allowed: false,
-            gone: true,
-            expired: false,
-        };
+        let settled = became(&row, true);
         ends(rows, &mut row, settled)?;
     }
     Ok(())
