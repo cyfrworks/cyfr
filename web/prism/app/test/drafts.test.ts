@@ -35,7 +35,7 @@ function home() {
   const say = by(({ text }, key, said) => new Promise<Outcome>((answer) => void asked.push({ text, key, said, answer })));
   return { asked, say, said: () => asked.map(({ text }) => text) };
 }
-const LOST: Outcome = { why: "Your CYFR's answer was lost: this may or may not have been done.", lost: true };
+const LOST: Outcome = { why: "This CYFR's answer was lost: this may or may not have been done.", lost: true };
 const words = (text: string, more: Partial<Draft> = {}): Draft => ({ text, aside: false, files: [], ...more });
 const files = [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }];
 
@@ -515,7 +515,7 @@ test("one that nobody knows of is said under its first key and as it was said by
 
 test("one the home said nothing of, for trouble of its own or because it is still at it, is kept and asked again after a while that grows, and as the home is told of", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const BUSY = { why: "Your CYFR is closing.", again: true } as const;
+  const BUSY = { why: "This CYFR is closing.", again: true } as const;
   const { drafts } = host();
   const desk = drafts.at("one");
   const { asked, say } = home();
@@ -572,7 +572,7 @@ test("one that may have been said is taken back no more: where the home is still
       drafts.reach(false, false);
       drafts.reach(true, false);
     }
-    asked[0]!.answer(how === "still at it" ? { why: "This is still being done. Ask again in a moment.", again: true, begun: true } : { why: "Your CYFR is closing.", again: true });
+    asked[0]!.answer(how === "still at it" ? { why: "This is still being done. Ask again in a moment.", again: true, begun: true } : { why: "This CYFR is closing.", again: true });
     await settled();
     const left = how !== "trouble alone";
     assert.deepEqual(desk.going.map(({ draft, left }) => [draft.text, left]), [["may stand there already", left]], how);
@@ -583,7 +583,7 @@ test("one that may have been said is taken back no more: where the home is still
 
 test("the next goes at once after one that the home is asked again for is taken back, and is asked again after a while of its own", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const BUSY = { why: "Your CYFR is closing.", again: true } as const;
+  const BUSY = { why: "This CYFR is closing.", again: true } as const;
   const { drafts } = host();
   const desk = drafts.at("one");
   const { asked, say, said } = home();
@@ -655,9 +655,9 @@ test("forgotten, nothing that was written lies anywhere: not at the host, not on
   const [one, other] = [drafts.at("one"), drafts.at("other")];
   one.write(words("a line"));
   other.write(words("and"));
-  other.gives({ draft: words("one that did not go"), why: "Not now." });
+  other.gives({ draft: words("one that didn’t go"), why: "Not now." });
   other.write(words("and another"));
-  for (const kept of ["a line", "and another", "one that did not go"]) assert.ok(held().includes(kept), kept);
+  for (const kept of ["a line", "and another", "one that didn’t go"]) assert.ok(held().includes(kept), kept);
   drafts.forget();
   assert.deepEqual([held(), one.draft, other.draft, other.unsent, one.isOver], ["", words(""), words(""), [], true]);
   // What is written on a desk that was open then goes nowhere.

@@ -3,6 +3,7 @@
 
 //! Where a credential may travel.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -250,6 +251,35 @@ impl Destination {
         }
     }
 
+    /// What both cover: of two hosts or paths of which one is within the other, that
+    /// one. That is nothing where their schemes or ports differ.
+    pub fn both(&self, other: &Self) -> Self {
+        if (self.scheme, self.port) != (other.scheme, other.port) {
+            return Self::nowhere();
+        }
+        let narrower = |one: &HostPattern, other: &HostPattern| {
+            let is_within = one.is_within(other);
+            (is_within || other.is_within(one)).then(|| if is_within { one } else { other }.clone())
+        };
+        let below = |one: &PathPrefix, other: &PathPrefix| {
+            let is_below = other.covers(&one.0);
+            (is_below || one.covers(&other.0)).then(|| if is_below { one } else { other }.clone())
+        };
+        let methods = self.methods.iter().filter(|it| other.methods.contains(it));
+        let paths = match (self.has_every_path(), other.has_every_path()) {
+            (true, true) => Vec::new(),
+            (true, false) => each_with_each(&other.paths, &other.paths, below),
+            (false, true) => each_with_each(&self.paths, &self.paths, below),
+            (false, false) => each_with_each(&self.paths, &other.paths, below),
+        };
+        Self {
+            hosts: each_with_each(&self.hosts, &other.hosts, narrower),
+            methods: methods.copied().collect(),
+            paths,
+            ..*self
+        }
+    }
+
     /// Whether there is a request that both cover.
     pub fn meets(&self, other: &Self) -> bool {
         let is_on = |host: &HostPattern| {
@@ -287,6 +317,15 @@ impl Destination {
                         .iter()
                         .all(|path| other.paths.iter().any(|wider| wider.covers(&path.0))))
     }
+}
+
+/// What `of` makes of each of `ones` with each of `others`, each once.
+fn each_with_each<T: Ord>(ones: &[T], others: &[T], of: impl Fn(&T, &T) -> Option<T>) -> Vec<T> {
+    let pairs = ones
+        .iter()
+        .flat_map(|one| others.iter().map(move |other| (one, other)));
+    let each: BTreeSet<_> = pairs.filter_map(|(one, other)| of(one, other)).collect();
+    each.into_iter().collect()
 }
 
 impl Bounded for Destination {
@@ -417,6 +456,46 @@ mod tests {
             scheme: Scheme::Http,
             ..target
         }));
+    }
+
+    #[test]
+    fn what_both_cover_is_the_narrower_of_each_part() {
+        use Method::{Get, Post};
+        let names = ["a.test", "b.test", "*.example.com"];
+        let one = to(&names, &[Get, Post], &["/v1", "/v2/x"]);
+        let other = to(
+            &["api.example.com", "*.a.example.com", "b.test", "c.test"],
+            &[Post],
+            &["/v1/chat", "/v1/files", "/v2", "/v3"],
+        );
+        let both = to(
+            &["api.example.com", "b.test", "*.a.example.com"],
+            &[Post],
+            &["/v1/chat", "/v1/files", "/v2/x"],
+        );
+        assert_eq!(one.both(&other), both);
+        assert_eq!(other.both(&one), both);
+        assert!(both.is_within(&one) && both.is_within(&other));
+        // Of another scheme or port they have nothing in common.
+        for elsewhere in [
+            Destination {
+                port: 8443,
+                ..one.clone()
+            },
+            Destination {
+                scheme: Scheme::Http,
+                ..one.clone()
+            },
+        ] {
+            assert_eq!(one.both(&elsewhere), Destination::nowhere());
+        }
+        // No paths, or `/` among them, is every path.
+        for every in [&[] as &[&str], &["/", "/v9"]] {
+            let open = to(&names, &[Get, Post], every);
+            assert_eq!(open.both(&one), one);
+            assert_eq!(one.both(&open), one);
+            assert!(open.both(&open).paths.is_empty());
+        }
     }
 
     #[test]

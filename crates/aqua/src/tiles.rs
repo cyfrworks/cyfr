@@ -31,7 +31,7 @@ use crate::threads::{self, Threads};
 pub(crate) const NO_TILE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("tile_not_found"),
-    "This is in the thread no more.",
+    "This is no longer in the thread.",
 );
 const CLOSED: Refusal = Refusal::new(
     Class::Conflict,
@@ -41,22 +41,22 @@ const CLOSED: Refusal = Refusal::new(
 const ANSWERED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("tile_answered"),
-    "This was answered already.",
+    "This was already answered.",
 );
 const NO_ANSWER: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tile_answer_invalid"),
-    "This is no answer to what the tile asks.",
+    "That answer doesn't fit what the tile asks.",
 );
 const NO_CHANGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tile_change_invalid"),
-    "A tile does not hold this.",
+    "A tile can't contain this.",
 );
 const TWICE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tile_twice"),
-    "Each act is on a tile of its own.",
+    "Change each tile only once at a time.",
 );
 const DISMISSED: Refusal = Refusal::new(
     Class::Conflict,
@@ -66,12 +66,12 @@ const DISMISSED: Refusal = Refusal::new(
 const NO_CHOICES: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tile_choices"),
-    "A tile that asks one or many has choices, and no other has.",
+    "A tile needs choices if it asks for one or many of them, and can't have any otherwise.",
 );
 const ELSEWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tile_link"),
-    "A tile is inside, or after, another one of its own thread.",
+    "A tile can only be inside or after another tile of the same thread.",
 );
 const LOOPS: Refusal = Refusal::new(
     Class::InvalidArgument,

@@ -34,7 +34,7 @@ const WITHIN: Duration = Duration::from_secs(10);
 const UNREAD: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("directory_unreachable"),
-    "The account directory cannot be reached just now.",
+    "The account service can't be reached right now. Try again in a moment.",
 );
 
 pub(crate) struct PinnedDirectory {

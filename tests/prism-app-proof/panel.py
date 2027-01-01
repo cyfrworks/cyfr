@@ -9,9 +9,11 @@ Each line of what it writes to the file it is given is JSON: {"picture": title,
 there is another. The picture and a line of its menu are pressed by
 
     busctl --user call org.kde.StatusNotifierWatcher \
-      /StatusNotifierWatcher test.Panel Press
+      /StatusNotifierWatcher test.Panel Press s TOKEN
     busctl --user call org.kde.StatusNotifierWatcher \
-      /StatusNotifierWatcher test.Panel Choose s LINE
+      /StatusNotifierWatcher test.Panel Choose ss LINE TOKEN
+
+with the desktop's token of that press, or none.
 """
 import hashlib
 import json
@@ -28,8 +30,8 @@ INTERFACES = Gio.DBusNodeInfo.new_for_xml("""<node>
     <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
   </interface>
   <interface name="test.Panel">
-    <method name="Press"/>
-    <method name="Choose"><arg direction="in" type="s"/></method>
+    <method name="Press"><arg direction="in" type="s"/></method>
+    <method name="Choose"><arg direction="in" type="s"/><arg direction="in" type="s"/></method>
   </interface>
 </node>""").interfaces
 # Whose the picture is, by its name on the bus, and where its menu is.
@@ -69,12 +71,16 @@ def called(bus, sender, _at, _interface, method, given, answer):
         # A panel lets a picture go as its owner leaves the bus, and by nothing else.
         Gio.bus_watch_name_on_connection(bus, has["of"], Gio.BusNameWatcherFlags.NONE, None, lambda *_: writes(picture=None))
         looks(bus)
-    elif method == "Press":
-        asks(bus, ITEM_AT, ITEM, "Activate", GLib.Variant("(ii)", (0, 0)), lambda *_: None)
     else:
-        line = has["lines"][given.unpack()[0]]
-        chosen = GLib.Variant("(isvu)", (line, "clicked", GLib.Variant("i", 0), 0))
-        asks(bus, has["menu"], MENU, "Event", chosen, lambda *_: None)
+        *line, press = given.unpack()
+        # The press is handed on before what it is of, as Ubuntu's panel and KDE's do.
+        if press:
+            asks(bus, ITEM_AT, ITEM, "ProvideXdgActivationToken", GLib.Variant("(s)", (press,)), lambda *_: None)
+        if method == "Press":
+            asks(bus, ITEM_AT, ITEM, "Activate", GLib.Variant("(ii)", (0, 0)), lambda *_: None)
+        else:
+            chosen = GLib.Variant("(isvu)", (has["lines"][line[0]], "clicked", GLib.Variant("i", 0), 0))
+            asks(bus, has["menu"], MENU, "Event", chosen, lambda *_: None)
     answer.return_value(None)
 
 

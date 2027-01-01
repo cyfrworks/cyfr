@@ -16,13 +16,13 @@ export interface VaultProvidersArgs {
 }
 export type VaultProvidersAnswer = { providers: { more: boolean; providers: Array<ProviderHere> } };
 
-/** End a credential for good. */
+/** Delete a credential for good. */
 export interface VaultRevokeArgs {
   entry: EntryId;
 }
 export type VaultRevokeAnswer = { revoked: { entry: EntryId } };
 
-/** Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it. */
+/** Rename a credential, make it the default, or narrow where it may be sent and whether reagents and programs can read it. */
 export interface VaultUpdateArgs {
   default?: boolean;
   destination?: Destination;
@@ -124,17 +124,17 @@ export const operations = {
       "labels": {
         "entry": "Credential"
       },
-      "sentence": "What it holds is deleted here for good, and its shares end. What used it goes on only with another that fits. Where it is from it stays good, until you end it there.",
-      "title": "End this credential"
+      "sentence": "CYFR no longer uses it, and its shares end. Whatever used it works only if another credential fits. It still works where you got it, until you revoke it there.",
+      "title": "Delete this credential"
     }
   },
   "vault.update": {
     "replay": "safe",
     "words": {
       "labels": {
-        "default": "Used first",
+        "default": "Default",
         "destination": "Where it may be sent",
-        "disclosable": "Whether code may see it",
+        "disclosable": "Reagents and programs can read it",
         "entry": "Credential",
         "name": "Name"
       },

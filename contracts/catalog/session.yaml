@@ -63,7 +63,7 @@ operations:
     comes_to: { revoked: done }
     words:
       title: Sign out there
-      sentence: This CYFR closes there. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.
+      sentence: You are signed out there. A device you let in signs in again automatically until you remove it under Settings → Devices, and a browser can sign in again with a passkey.
       labels: { session: Where }
 
   # Every one but the session it is asked from, whichever they are by the time
@@ -85,7 +85,7 @@ operations:
     comes_to: { revoked_others: done }
     words:
       title: Sign out everywhere else
-      sentence: This CYFR closes everywhere but here. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.
+      sentence: You are signed out everywhere but here. A device you let in signs in again automatically until you remove it under Settings → Devices, and a browser can sign in again with a passkey.
 
   # The account is the same at every CYFR of a person's, so the host alone
   # reads it: it says who is signed in by it, as the desktop app does, and
@@ -212,7 +212,7 @@ streams:
   # hears it reads that list again. It says so once as it opens, and ends with
   # the session it is read in, whose end it never tells.
   session.changes:
-    summary: That where you are signed in is not as it was.
+    summary: Says when the places where you are signed in have changed.
     subject: { type: object, additionalProperties: false, properties: {} }
     item: { $ref: "#/$defs/Others" }
     lane: interactive

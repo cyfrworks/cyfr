@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 
 import { APP } from "./app.mjs";
-import { ANSWERED, hears, one } from "./notices.mjs";
+import { ANSWERED, ASKING, hears, one } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { until } from "./waits.mjs";
 
@@ -96,6 +96,7 @@ export async function closed(desk, home, held, said) {
     assert.ok(!(await isInSight()), "a link that nobody here waits for opens nothing");
     await panel.presses();
     await desk.sees(SAYS.notFinished);
+    await until("the app in front, by that press", async () => (await desk.before()).front.startsWith("prism:"));
     await app.closes();
     await desk.sees(WORDS);
     assert.deepEqual(await notices.news(), [ANSWERED("home.test"), ["CYFR", SAYS.word]]);
@@ -146,6 +147,7 @@ export async function closed(desk, home, held, said) {
   async function quitsFromAway() {
     await desk.quitsFromAway();
     await desk.sees(SAYS.quits);
+    await until("the keyboard at what asks", async () => (await desk.before()).front === ASKING);
     await desk.picture("asked-from-where-it-was-put-away");
     await desk.presses("button", "Cancel");
     await desk.sees(WORDS);

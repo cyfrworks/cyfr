@@ -90,7 +90,7 @@ pub(crate) struct Asked {
 const LOST: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("answer_lost"),
-    "What was asked may or may not have happened.",
+    "This may or may not have been done. Check before you try again.",
 );
 
 impl Handlers for Owners {
@@ -989,6 +989,11 @@ pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
 
 /// Why the last turn of `thread` gave no answer, as `me` is told.
 pub(crate) async fn unanswered(home: &Home, thread: ThreadId) -> Option<Unanswered> {
+    last_change(home, thread).await.why
+}
+
+/// What `me` reads last of the turns of `thread`.
+pub(crate) async fn last_change(home: &Home, thread: ThreadId) -> TurnChange {
     let mut events = home.events(&person(me()), thread, None).await.unwrap();
     let mut last = None;
     loop {
@@ -996,10 +1001,10 @@ pub(crate) async fn unanswered(home: &Home, thread: ThreadId) -> Option<Unanswer
         match until_it_waits(&mut next).await {
             Some(Some(event)) => {
                 if let ThreadEvent::Turn(turn) = event.data {
-                    last = turn.why;
+                    last = Some(turn);
                 }
             }
-            Some(None) | None => return last,
+            Some(None) | None => return last.expect("there was a turn"),
         }
     }
 }
@@ -2037,10 +2042,10 @@ async fn a_call_that_cannot_be_made_is_told_to_the_brain() {
         { "tool-call": { "id": "c1", "name": "rm -rf", "arguments": "{}" } },
     ]));
     let cases = [
-        (calls("run-start", "{"), "arguments do not read"),
+        (calls("run-start", "{"), "arguments couldn't be read"),
         (
             calls("run-start", r#"{"entry":1}"#),
-            "“entry” is not written as it has to be.",
+            "“entry” isn't in the right form.",
         ),
         (unknown, "no such tool"),
     ];

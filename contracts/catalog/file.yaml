@@ -173,7 +173,7 @@ operations:
     comes_to: { written: done, changed: nothing, asked: asked }
     words:
       title: Write this file
-      labels: { path: File, content: Content, seen: Changed from, behind: Behind }
+      labels: { path: File, content: Content, seen: Changed from version, behind: Add after byte }
 
   file.move:
     summary: Move or rename a file or a folder of yours.
@@ -261,8 +261,8 @@ operations:
     comes_to: { deleted: done, asked: asked }
     words:
       title: Delete this
-      sentence: What is deleted is gone for good.
-      labels: { path: File, seen: Changed from, whole: All of it }
+      sentence: What you delete is gone for good.
+      labels: { path: File, seen: Changed from version, whole: All of it }
 
   # A copy as each file is now, to one person who sits in the thread. What
   # becomes of the files here after it changes nothing of it.
@@ -309,7 +309,7 @@ operations:
     comes_to: { offered: done, asked: asked }
     words:
       title: Offer these files
-      sentence: They get a copy once they accept. Until then you can take it back.
+      sentence: They get a copy once they accept. Until then you can withdraw it.
       labels: { thread: In, to: To, files: Files }
 
   file.offers:
@@ -347,7 +347,7 @@ operations:
       labels: { thread: In, before: Before }
 
   file.accept:
-    summary: Take the files someone offered you into your own.
+    summary: Accept files someone offered you, into your own.
     effect: write
     planes: [external]
     caller: person
@@ -382,11 +382,11 @@ operations:
             items: { $ref: "#/$defs/Landed" }
     comes_to: { accepted: done }
     words:
-      title: Take these files
+      title: Accept these files
       labels: { thread: In, offer: Offer, folder: Into }
 
   file.decline:
-    summary: Turn down files someone offered you.
+    summary: Decline files someone offered you.
     effect: write
     planes: [external]
     caller: person
@@ -407,12 +407,12 @@ operations:
       declined: { $ref: "#/$defs/Ended" }
     comes_to: { declined: done }
     words:
-      title: Turn these down
-      sentence: Whoever offered them sees that you turned them down. You can take them only if they are offered again.
+      title: Decline these files
+      sentence: The person who offered them sees that you declined. You can only accept them if they are offered again.
       labels: { thread: In, offer: Offer }
 
   file.withdraw:
-    summary: Take back files you offered.
+    summary: Withdraw files you offered.
     effect: write
     planes: [external, turn]
     turn_card: none
@@ -434,8 +434,8 @@ operations:
       withdrawn: { $ref: "#/$defs/Ended" }
     comes_to: { withdrawn: done }
     words:
-      title: Take these back
-      sentence: They can take them no more. Your own files stay as they are.
+      title: Withdraw these files
+      sentence: They can no longer be accepted. Your own files stay as they are.
       labels: { thread: In, offer: Offer }
 
 $defs:

@@ -103,7 +103,7 @@ pub(crate) fn unreadable() -> GateRejection {
     refused(
         Class::Corrupt,
         "unreadable_answer",
-        "The answer could not be read.",
+        "The answer couldn’t be read.",
     )
 }
 

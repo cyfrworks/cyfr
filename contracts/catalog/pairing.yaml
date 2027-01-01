@@ -14,7 +14,7 @@ operations:
   # takes no authority away. At an address a browser opens, a computer says
   # hello at any time.
   pairing.expect:
-    summary: Add another computer of yours, or call that off.
+    summary: Add another computer of yours, or cancel that.
     effect: write
     planes: [external]
     caller: person
@@ -45,8 +45,8 @@ operations:
     comes_to: { expected: done, called_off: done }
     words:
       title: Add another computer
-      sentence: It asks to be let in as you, and you confirm that there with your passkey.
-      labels: { open: Expect one }
+      sentence: It asks to be let in as you, and you confirm that on it with your passkey.
+      labels: { open: Can ask }
 
   pairing.remove:
     summary: Remove a device of yours.
@@ -76,7 +76,7 @@ operations:
     comes_to: { removed: done }
     words:
       title: Remove this device
-      sentence: It is signed out here, with every browser it opened, and can confirm nothing for you until you let it back in there with your passkey.
+      sentence: It is signed out of this CYFR, along with every browser it opened, and can't confirm anything for you until you let it back in, on that device, with your passkey.
       labels: { device: Device }
 
   # A device that asks to be let in signed with a key its person's account lists,
@@ -136,7 +136,7 @@ operations:
           # server.
           expected: { $ref: "#/$defs/Expected" }
     words:
-      title: Devices that wait
+      title: Devices waiting to be let in
 
 $defs:
   # How others reach this CYFR, each where that way is on: a browser and the

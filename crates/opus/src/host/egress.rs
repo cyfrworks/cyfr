@@ -109,7 +109,7 @@ fn not_sent_to(why: &str) -> Answer {
         "resolution" => "dns_error",
         _ => "private_ip_blocked",
     };
-    Answer::guest(kind, "That address is not one CYFR sends to.")
+    Answer::guest(kind, "CYFR doesn't send anything to that address.")
 }
 
 fn method_of(name: &str) -> Option<Method> {
@@ -162,7 +162,7 @@ fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Opti
         // No manifest has one there.
         Place::Path { .. } => return None,
     };
-    let message = format!("Its connection sets the {what} {name}, and the request may not.");
+    let message = format!("Its connection already sets the {what} {name}, so the request can't.");
     Some(Answer::guest(kind, &message))
 }
 
@@ -212,8 +212,8 @@ fn address(url: &Url) -> Fact {
 /// what must not be written down for good, and stands there while the card waits.
 fn page(url: &Url, holds: bool) -> Vec<Fact> {
     let label = match url.query() {
-        None | Some("") => "Page",
-        Some(_) => "Page, without what stands behind its ?",
+        None | Some("") => "Path",
+        Some(_) => "Path (the part after ? is not shown)",
     };
     if holds {
         return vec![Fact::hidden(label, "Not shown: it holds a credential.")];
@@ -231,7 +231,7 @@ impl sanctum::Addresses for Dialed<'_> {
         const NOWHERE: Refusal = Refusal::new(
             Class::Unavailable,
             Reason::new("provider_unreached"),
-            "The account's provider could not be reached.",
+            "The account's provider couldn't be reached.",
         );
         Box::pin(async move {
             let judged = self.0.judged(host).await;
@@ -271,6 +271,19 @@ impl Opus {
         self.sanctum.vault().renewed(allowed, &Dialed(self)).await
     }
 
+    /// The same for a request that is over `within` a time
+    /// (`Vault::renewed_for`).
+    pub(crate) async fn renewed_for(
+        &self,
+        allowed: Allowed,
+        within: Duration,
+    ) -> Result<Allowed, Refusal> {
+        let vault = self.sanctum.vault();
+        vault
+            .renewed_for(allowed, Some(within), &Dialed(self))
+            .await
+    }
+
     /// One use of a bucket of the run's rate.
     fn take_rate(tx: &WriteTx<'_>, of: &Of, bucket: &str) -> Step<Answer> {
         let live = of.live(tx, false)?;
@@ -279,7 +292,10 @@ impl Opus {
             if rows::take(&live.rows, of.run, bucket, &limits, now_ms())? {
                 Answer::Ok(Value::Bool(true))
             } else {
-                Answer::guest("rate_limited", &format!("The rate for {bucket} is spent."))
+                Answer::guest(
+                    "rate_limited",
+                    &format!("Too many requests for {bucket}. Wait before the next one."),
+                )
             },
         )
     }
@@ -471,7 +487,7 @@ impl Opus {
                 return named(Answer::guest("credential_header_refused", message));
             }
             if net::is_framing_or_override(name) {
-                let message = format!("A request may not set the header {name}.");
+                let message = format!("A request can't set the header {name}.");
                 return named(Answer::guest("invalid_request", &message));
             }
         }
@@ -535,7 +551,7 @@ impl Opus {
             let reached = runnable.egress.allows(asked.scheme, asked.name(), method);
             if !reached || asked.scheme != "https" || !destination.covers(&target) {
                 denied(&live, "domain_blocked")?;
-                let message = "The credential is not sent there.";
+                let message = "This credential isn't sent there.";
                 return answered(Answer::guest("domain_blocked", message));
             }
             if let Some(why) = refused_at {
@@ -543,14 +559,14 @@ impl Opus {
                 return answered(not_sent_to(why));
             }
             let mut facts = vec![
-                fact("Needed as", &need.name, false),
+                fact("Credential it asks for", &need.name, false),
                 fact("Sent as", placement.as_str(), false),
                 address(&asked),
             ];
             // A page that holds a credential goes on no card, and this one is
             // refused for it: what is attached goes in its own place.
             facts.extend(page(&asked, false));
-            facts.push(Fact::said("Kind of request", verb.word()));
+            facts.push(Fact::said("Request method", verb.word()));
             let guarded = Guarded {
                 ask_no,
                 digest,
@@ -575,7 +591,7 @@ impl Opus {
             let allowed = once(tx, &at, &live, &runnable, looked, guarded)?;
             let bucket = format!("http:{}", runnable.entry);
             if !rows::take(&live.rows, at.run, &bucket, &runnable.limits, now_ms())? {
-                let message = format!("The rate for {bucket} is spent.");
+                let message = format!("Too many requests for {bucket}. Wait before the next one.");
                 return answered(Answer::guest("rate_limited", &message));
             }
             Ok(Admitted {
@@ -599,9 +615,13 @@ impl Opus {
             })?;
             let Admitted { allowed, limits } =
                 decided.await.map_err(|stopped| stopped.answer(ask_no))?;
+            let timeout = prima::locus::authority::parse_duration(&limits.timeout);
+            let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
+            let timeout_ms = timeout.unwrap_or(30_000);
             // An account's token that is about to end is renewed first, which
             // sends nothing of the run's.
-            let renewed = self.renewed(allowed).await;
+            let within = Duration::from_millis(timeout_ms);
+            let renewed = self.renewed_for(allowed, within).await;
             let allowed = renewed.map_err(|why| unsent(&call_id, why))?;
             // Allowed, and only now looked up. The teller dials what the home
             // pins: a public address, or a private one of a host the operator
@@ -617,10 +637,7 @@ impl Opus {
                 });
                 return Err(said.await);
             };
-            let timeout = prima::locus::authority::parse_duration(&limits.timeout);
-            let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
-            let timeout_ms = timeout.unwrap_or(30_000);
-            let attach = Attach {
+            let mut attach = Attach {
                 line: digest,
                 head: RequestHead {
                     method: request.method,
@@ -642,22 +659,25 @@ impl Opus {
             // That transaction is the one that holds the home's lease.
             // It is written down there as sent, since it is from here on that
             // nobody can take it back: a home that goes away meanwhile finds
-            // it so. The credential is held to be there still, as it was
-            // allowed.
+            // it so. The credential is held to be there still, with all that
+            // it was allowed for.
             let (at, post, unsent_as) = (of.clone(), post.clone(), call_id.clone());
             let still = self.step(move |tx| {
                 let live = at.live(tx, false)?;
-                match at.sanctum.cards().stands(tx, &allowed) {
-                    Ok(()) => {}
+                let stands = at.sanctum.cards().stands(tx, allowed);
+                let lasts = stands.and_then(|it| Ok((it.lasts(timeout_ms, tx.now())?, it)));
+                let (timeout_ms, allowed) = match lasts {
+                    Ok(lasts) => lasts,
                     Err(why) if matches!(why.class, Class::NotFound | Class::Stale) => {
                         return answered(unsent(&unsent_as, why));
                     }
                     Err(why) => return Err(why.into()),
-                }
+                };
                 rows::posted(&live.rows, at.run, &post, Known::Sent)?;
-                Ok(allowed)
+                Ok((timeout_ms, allowed))
             });
-            let allowed = still.await?;
+            let (timeout_ms, allowed) = still.await?;
+            attach.limits.timeout_ms = timeout_ms;
             Ok((place, allowed, attach, timeout_ms))
         };
         let ready = tokio::time::timeout(CALL_WITHIN, ready).await;

@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [mend, planted] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [base] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -34,18 +34,7 @@ jobs:
       - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism -p prism-platform --all-targets -- -D warnings
       - run: |
           set +e; set +o pipefail
-          F=apps/prism/shell/src/windows.rs; N="whoever is at the application is there, though its page lets go of the keyboard"; M="both come by a press in the taskbar"
-          if [ ${{ matrix.n }} = planted ]; then
-            python - <<'P'
-          p='apps/prism/shell/src/windows.rs'; s=open(p,encoding='utf8').read()
-          a='            let _ = (has, asks_windows(&its));\n'; assert s.count(a) == 1
-          s=s.replace(a,'            focused(&its, label, *has);\n')
-          a='        asks();\n        if let Err(why) = prism_platform::changes_front(of, asks) {'; assert s.count(a) == 1
-          s=s.replace(a,'        let _ = &asks;\n        if let Err(why) = prism_platform::changes_front(of, || ()) {')
-          open(p,'w',encoding='utf8',newline='').write(s)
-          P
-            git diff --stat
-          fi
-          echo "== all of the wall"; cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall >out 2>err; grep -E ": (ok|FAILED)" out | sed 's/^/== /'; grep -B1 -A4 "panicked\|^error" err | sed 's/^/== err: /' | head -60
+          cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall >out 2>err; grep -E ": (ok|FAILED)" out | sed 's/^/== /'; grep -A4 "panicked\|^error" err | sed 's/^/== err: /' | head -60
           B=$(cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall --no-run 2>&1 | sed -n 's/.*(\(.*wall-[0-9a-f]*\.exe\)).*/\1/p' | tr '\\' / | tail -1)
-          for T in "$N" "$M"; do for n in 1 2 3 4; do if PRISM_WALL_TRY="$T" "$B" 2>err; then echo "== $n $T: ok"; else echo "== $n $T: RED $(grep -A3 panicked err | tr '\n' ' ' | cut -c1-300)"; fi; done; done
+          T="whoever quits right after closing the app is asked before it"
+          for n in 1 2 3 4; do if PRISM_WALL_TRY="$T" "$B" 2>err; then echo "== $n $T: ok"; else echo "== $n $T: RED $(grep -A3 panicked err | tr '\n' ' ' | cut -c1-300)"; fi; done

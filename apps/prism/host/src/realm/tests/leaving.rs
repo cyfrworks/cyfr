@@ -125,6 +125,68 @@ fn whoever_quits_with_something_not_sent_is_told_first_and_leaves_at_the_next_pr
     assert_eq!(app.did(), ["quit"]);
 }
 
+/// The system let no window of the app's come before them, so they know of nothing
+/// yet, however long it stood there.
+#[test]
+fn a_press_counts_only_once_what_goes_was_before_them() {
+    let comes_not = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.came_not(now);
+        app.done(acts);
+        app.did();
+    };
+    for leaves in [App::quits, App::signs_out] {
+        let mut app = App::live();
+        app.writes("half a");
+        for _ in 0..3 {
+            assert!(leaves(&mut app).is_empty());
+            app.pass(5_000);
+            comes_not(&mut app);
+            app.pass(5_000);
+        }
+        // This press has it before them, and the next is a word of theirs.
+        assert!(leaves(&mut app).is_empty());
+        app.pass(READS_MS - 1);
+        assert!(leaves(&mut app).is_empty());
+        app.pass(READS_MS);
+        assert!(!leaves(&mut app).is_empty());
+
+        // Whoever saw it and went knows of it.
+        let mut app = App::live();
+        app.writes("half a");
+        leaves(&mut app);
+        let now = app.now();
+        app.homes.is_come(true, now);
+        app.homes.attended(false);
+        app.pass(READS_MS);
+        assert!(!leaves(&mut app).is_empty());
+
+        // Or they come to it by themselves.
+        let mut app = App::live();
+        app.writes("half a");
+        leaves(&mut app);
+        comes_not(&mut app);
+        let now = app.now();
+        assert!(app.homes.is_come(true, now).is_empty());
+        app.pass(READS_MS);
+        assert!(!leaves(&mut app).is_empty());
+    }
+    // One that cannot say it keeps nobody.
+    let mut app = App::live();
+    app.writes("half a");
+    let quits = |app: &mut App| {
+        let now = app.now();
+        app.homes.quits(now)
+    };
+    assert!(made(&quits(&mut app)).is_some());
+    app.clock.pass(3_000);
+    comes_not(&mut app);
+    assert!(matches!(
+        quits(&mut app)[..],
+        [.., Act::Quit { failed: false }]
+    ));
+}
+
 /// A newer app lies in this one's place, and its person starts it: it begins at
 /// once, or they are asked where something is not sent.
 #[test]

@@ -549,6 +549,33 @@ fn the_framework_gives_no_window_the_focus_on_windows() {
     assert_eq!(found, 3);
 }
 
+/// Whatever makes a window, has it go, or has it seen or not, is in the one file where
+/// that takes a turn of the thread that has the windows (`windows/turns.rs`). A list
+/// that a page has open is none of them.
+#[test]
+fn no_window_is_touched_beside_its_turn() {
+    const TOUCHES: [&str; 7] = [
+        "WebviewWindowBuilder::new(",
+        ".destroy()",
+        ".hide()",
+        ".show()",
+        ".minimize()",
+        ".unminimize()",
+        ".request_user_attention(",
+    ];
+    let mut found = [0; TOUCHES.len()];
+    for (name, source) in sources() {
+        for (touches, found) in TOUCHES.iter().zip(&mut found) {
+            let times = source.matches(touches).count();
+            let is_a_list = name == "popups.rs" && *touches == ".hide()";
+            let may = name == "windows.rs" || is_a_list;
+            assert!(times == 0 || may, "{name}: {touches}");
+            *found += times;
+        }
+    }
+    assert!(!found.contains(&0), "{found:?}");
+}
+
 /// Unsafe code is denied in the one crate that may have some, so each place
 /// says so for itself: no file lets all that is in it have some.
 #[test]

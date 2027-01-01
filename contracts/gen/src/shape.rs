@@ -146,9 +146,9 @@ fn is(family: &Family, kind: &Type, value: &Value) -> bool {
             .as_str()
             .is_some_and(|text| written::is_text(rust, text) == Some(true)),
         Type::Text { .. } => value.is_string(),
-        Type::Enum(words) => value
+        Type::Enum { values, .. } => value
             .as_str()
-            .is_some_and(|word| words.iter().any(|it| it == word)),
+            .is_some_and(|word| values.iter().any(|it| it == word)),
         Type::Integer { min, .. } if *min >= 0 => value.is_u64(),
         Type::Integer { .. } => value.is_i64(),
         Type::Boolean => value.is_boolean(),
@@ -208,7 +208,7 @@ fn past(family: &Family, name: &str, kind: &Type, value: &Value) -> Option<Strin
         Type::Document { max_bytes } => {
             unless(value.is_object() && is_within(value.to_string().len(), 0, *max_bytes))
         }
-        Type::Enum(_) | Type::Boolean => None,
+        Type::Enum { .. } | Type::Boolean => None,
         Type::Ref(_) => unreachable!("a resolved type is no reference"),
     }
 }

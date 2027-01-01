@@ -10,7 +10,7 @@ export interface BuildCompileArgs {
 }
 export type BuildCompileAnswer = { asked: { card: CardId } } | { build: Build };
 
-/** What this CYFR can build with, where that is known yet. A build waits for no such word. */
+/** What this CYFR can build with, as far as it knows yet. A build doesn't wait for this. */
 export type BuildToolchainsArgs = Record<string, never>;
 export type BuildToolchainsAnswer = { toolchains: { toolchains: Array<Offered> } } | { unknown: Record<string, never> };
 
@@ -57,9 +57,9 @@ export const operations = {
     "words": {
       "labels": {
         "entry": "Entry",
-        "libraries": "Built in"
+        "libraries": "Libraries"
       },
-      "sentence": "The new version is stored and does not run until you choose it.",
+      "sentence": "The new version is stored. It isn't used until you choose it.",
       "title": "Build this"
     }
   },
@@ -67,7 +67,7 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {},
-      "title": "Toolchains"
+      "title": "Build tools"
     }
   },
   "build.validate": {
@@ -94,8 +94,8 @@ export const turns = {
   "build.toolchains": {
     "card": "none",
     "effect": "read",
-    "summary": "What this CYFR can build with, where that is known yet. A build waits for no such word.",
-    "title": "Toolchains"
+    "summary": "What this CYFR can build with, as far as it knows yet. A build doesn't wait for this.",
+    "title": "Build tools"
   },
   "build.validate": {
     "card": "none",

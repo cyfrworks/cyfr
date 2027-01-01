@@ -309,7 +309,7 @@ async function talks(app, { code }, writes = WRITES[app]) {
   await writes(HELLO[app]);
   await answeredIn(app, HELLO[app]);
   const [paired, ...rest] = await spoken(app);
-  assert.match(paired, new RegExp(`^This chat is paired with your CYFR\\. .* ${app} can read every message`));
+  assert.match(paired, new RegExp(`^This chat is connected to this CYFR\\. .* ${app} can read every message`));
   assert.deepEqual(rest, [`You said: ${HELLO[app]}`]);
 }
 /** Each socket to Discord's Gateway: where, by which token, and the session it began or went on with, and from where on. */
@@ -519,7 +519,7 @@ try {
   const raised = cards();
   await asksToPair("Discord", "Discord bot that cannot listen");
   const lacks = await until("why it is not paired", () => page.call(KERNEL, () => document.querySelector("dialog.form[open] .status")?.textContent));
-  assert.match(lacks, /^Discord needs the bot's token sent as socket \/d\/token \+ authorization: Bot \{\} by GET to gateway\.discord\.gg and \*\.discord\.gg at the path \/, and this credential may not go so\./);
+  assert.match(lacks, /^Discord needs the bot's token sent as socket \/d\/token \+ authorization: Bot \{\} by GET to gateway\.discord\.gg and \*\.discord\.gg at the path \/, and this credential isn't allowed to\./);
   // Each page numbers its calls from the first.
   const asked = carried().findLast(({ sent, op }) => sent && op === "channel.pair");
   const { refusal } = carried().findLast(({ sent, t, id }) => !sent && t === "ret" && id === asked.id);

@@ -31,6 +31,19 @@ impl Act {
         Self::Exists,
     ];
 
+    /// What it is, as somebody is told that it is not allowed.
+    pub(crate) const fn said(self) -> &'static str {
+        match self {
+            Self::Read => "reading files",
+            Self::Write => "writing files",
+            Self::Replace => "replacing files",
+            Self::Append => "adding to files",
+            Self::List => "listing folders",
+            Self::Delete => "deleting files",
+            Self::Exists => "checking whether a file exists",
+        }
+    }
+
     /// As a call names it, and a manifest where `needs` has it.
     pub(crate) const fn name(self) -> &'static str {
         match self {
@@ -116,6 +129,19 @@ mod tests {
         Storage {
             paths: owned(paths),
             actions: owned(actions),
+        }
+    }
+
+    /// Somebody is told in words what a manifest does not allow, and never by the name
+    /// that a call has for it.
+    #[test]
+    fn what_is_not_allowed_is_said_in_words() {
+        let said: std::collections::BTreeSet<_> = Act::ALL.iter().map(|act| act.said()).collect();
+        assert_eq!(said.len(), Act::ALL.len());
+        for act in Act::ALL {
+            // "The manifest doesn't allow reading files.", and not "read files".
+            let (does, _) = act.said().split_once(' ').unwrap();
+            assert!(does.ends_with("ing"), "{}", act.name());
         }
     }
 

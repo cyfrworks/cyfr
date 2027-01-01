@@ -15,10 +15,10 @@ import { refused } from "./wire/rejection.ts";
 export const RECONNECTS = "Reconnecting…";
 
 /** What is said while something that was asked for is being done, and the page it was asked from is gone. */
-export const AT_WORK = "Your CYFR is working on it…";
+export const AT_WORK = "This CYFR is working on it…";
 
 /** What is said, after how, before a form is closed with what its person typed in it. */
-const GOES = "again to throw away what you typed.";
+const GOES = "again to discard what you typed.";
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -177,7 +177,7 @@ export class FormDialog {
    * While the home is out of reach it says that, as the bar does, and not that anything is done.
    */
   works(is: { publishes: boolean; lost: boolean }): void {
-    this.stands(is.lost ? RECONNECTS : AT_WORK, "How it ended is said here.", ...(is.publishes && !is.lost ? ["Publishing can take a few minutes. Leave this tab open: you can go on in another."] : []));
+    this.stands(is.lost ? RECONNECTS : AT_WORK, "The result shows here.", ...(is.publishes && !is.lost ? ["Publishing can take a few minutes. Keep this tab open: you can continue in another."] : []));
   }
 
   /** Says something that goes on and that its person cannot call off. It has no key, a second Escape brings it straight back, and it stays until something else is shown or it is ended. */
@@ -264,7 +264,7 @@ export class FormDialog {
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
       for (const it of held) it.disabled = true;
-      void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
+      void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That couldn’t be done here. Nothing was sent.") })).then((outcome) => {
         // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
         if (!live()) return;
         for (const it of held) it.disabled = false;

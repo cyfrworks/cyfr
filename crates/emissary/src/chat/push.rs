@@ -24,13 +24,13 @@ use crate::tables::Word;
 pub(crate) const NOT_TAKEN: Refusal = surface(
     Class::Unauthenticated,
     "delivery_refused",
-    "Nothing here takes this delivery.",
+    "Nothing here accepts this delivery.",
 );
 /// Said where the same delivery is to be posted again.
 const LATER: Refusal = surface(
     Class::Unavailable,
     "delivery_not_taken_yet",
-    "This could not be taken just now.",
+    "This couldn't be accepted right now.",
 );
 
 /// The most a challenge spans.
