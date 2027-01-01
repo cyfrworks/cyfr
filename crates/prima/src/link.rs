@@ -566,7 +566,7 @@ mod tests {
             r#"{"type":"link","port":4000,"address":"tcA/A"}"#.to_owned(),
             r#"{"type":"link","port":4000,"address":"tcA\nA"}"#.to_owned(),
             r#"{"type":"link","port":4000,"address":"tcAA","more":1}"#.to_owned(),
-            r#"{"type":"link","port":4000,"address":"tcAA","port":4001}"#.to_owned(),
+            r#"{"type":"link","port":4000,"address":"tcAA","port":4030}"#.to_owned(),
             format!(r#"{{"type":"admit","key":"{}"}}"#, key.to_uppercase()),
             format!(r#"{{"type":"admit","key":"nodekey:{key}"}}"#),
             format!(r#"{{"type":"admit","key":"{key}","admit":true}}"#),
