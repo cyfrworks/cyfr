@@ -439,7 +439,8 @@ var ErrRelay = errors.New("the link names a relay the app does not go to")
 // name, and lead neither to this computer nor to one that only its own cable
 // leads to, where clouds keep their keys. To a private address it leads only
 // where it says that one itself, as a link does whose CYFR has a relay of its
-// own.
+// own, and then it says nothing else: of two its writer would learn by the
+// second, were that theirs, what there is at the first.
 func relaysOf(l link.Link) ([]relay, error) {
 	ci, err := tailcat.ParseAddr(l.Tailcat)
 	if err != nil {
@@ -471,7 +472,12 @@ func relaysOf(l link.Link) ([]relay, error) {
 		}
 		relays = append(relays, it)
 	}
-	if len(relays) == 0 {
+	var said []netip.Addr
+	for _, it := range relays {
+		said = append(said, it.at...)
+	}
+	isPrivate := slices.ContainsFunc(said, link.IsPrivate)
+	if len(relays) == 0 || isPrivate && (len(relays) > 1 || len(said) > 1) {
 		return nil, ErrRelay
 	}
 	return relays, nil
