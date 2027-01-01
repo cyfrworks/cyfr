@@ -60,6 +60,8 @@ await proof(async (keep) => {
     if (!pictures || ENGINE !== "chromium") return;
     for (const [where, width, height] of [["desk", 1280, 900], ["phone", 390, 844]]) {
       await page.resize(width, height);
+      // A terminal takes its new size once the window has kept it.
+      await sleep(700);
       for (const [when, scheme] of [["day", "light"], ["night", "dark"]]) {
         await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
         await sleep(150);
