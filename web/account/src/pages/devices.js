@@ -29,7 +29,7 @@
 import {refuse} from "../encoding.js"
 import {next} from "../identity.js"
 import {appendOnce, here, listedPasskeys, listing, namedByPasskey, newPasskey, removing, shownName, signedByPasskey, stillListed} from "./common.js"
-import {codeQuestion} from "../remembered.js"
+import {remembered} from "../remembered.js"
 import {$, attempt, focusOn, keyRow, only, say, showRows, tell, words} from "../view.js"
 
 /** How old a recovery code is before it is asked after: whoever just saved it knows where it is. */
@@ -107,16 +107,16 @@ export async function run(doc, env) {
     const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)))
     showRows(doc, rows)
     const at = codeMade(session.entries)
-    $(doc, "code-question").hidden = env.now() - at < CODE_ASKED_MS || question.isAnswered(session.identifier, at)
+    $(doc, "code-question").hidden = env.now() - at < CODE_ASKED_MS || memory.answered(session.identifier, at)
     say(doc, "removed-note", "")
     $(doc, "removed-way").hidden = true
     only(doc, "list")
   }
 
-  const question = codeQuestion(env.storage)
+  const memory = remembered(env.storage)
   for (const [id, says] of [["code-yes", "code-kept"], ["code-no", "code-lost"]]) {
     $(doc, id).addEventListener("click", () => {
-      question.answered(session.identifier, codeMade(session.entries))
+      memory.answers({identifier: session.identifier, key: session.passkey}, codeMade(session.entries))
       $(doc, "code-question").hidden = true
       $(doc, says).hidden = false
       focusOn($(doc, says))

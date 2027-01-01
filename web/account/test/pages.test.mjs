@@ -1827,6 +1827,23 @@ describe("Your devices asks after the recovery code", () => {
     }
   })
 
+  test("with the account this browser remembers, and as long as that", async () => {
+    const net = world({policy: null})
+    const {env, identifier} = await accountWithPasskey(net)
+    env.clock.now += WEEK
+    const asks = async () => (await open(env)).there().length === 1
+    const memory = remembered(env.storage)
+    ;(await open(env)).at("code-yes").click()
+    assert.deepEqual([env.storage.length, memory.account().identifier, await asks()], [1, identifier, false], "it is kept in the one thing there is")
+    memory.keep({identifier, key: identity.keys.passkey_1})
+    assert.equal(await asks(), false, "another sign-in of theirs leaves it")
+    memory.drop()
+    assert.equal(await asks(), true, "who says that they are somebody else takes it along")
+    ;(await open(env)).at("code-no").click()
+    memory.keep({identifier: `per_${"1".repeat(64)}`, key: identity.keys.passkey_2})
+    assert.equal(await asks(), true, "and so does somebody else's sign-in")
+  })
+
   test("without typing it, and whoever lost it reads what is so and what they can do", () => {
     const html = readFileSync(new URL("../src/devices.html", import.meta.url), "utf8")
     assert.doesNotMatch(html, /<(input|textarea)/)
