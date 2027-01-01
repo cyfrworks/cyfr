@@ -29,13 +29,4 @@ prism=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 installers=$prism/target/release/bundle/nsis
 rm -rf "$installers"
 DIAL=$1 "$prism/package/tauri.sh" bundle --bundles nsis --config ../package/links.json "${signed[@]}" >&2
-
-# Microsoft's own installer of WebView2 is in it, fetched as it was made.
-microsoft=$(cygpath -w "$LOCALAPPDATA/tauri/MicrosoftEdgeWebview2Setup.exe")
-SETUP=$microsoft pwsh -NoProfile -Command '
-  $signature = Get-AuthenticodeSignature -LiteralPath $env:SETUP
-  if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "(^|, )O=Microsoft Corporation(,|$)") {
-    [Console]::Error.WriteLine("the installer of WebView2 is not signed by Microsoft")
-    exit 1
-  }'
 ls "$installers"/*.exe

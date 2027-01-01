@@ -74,8 +74,14 @@ Var Tries
   ${Next}
 !macroend
 
+; What the app needs is asked as its person leaves the installer's first page,
+; before the one that may remove an older CYFR (`webview.nsh`).
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE NeedsWebView
+!define WEBVIEW "${__FILEDIR__}\webview.nsh"
+
 ; Where the installer asks, its last page offers the one on the desktop.
 !macro NSIS_HOOK_PREFINISHPAGE
+  !include "${WEBVIEW}"
   Function DesktopShortcutStands
     !insertmacro ShortcutStands "$DESKTOP\${PRODUCTNAME}.lnk"
   FunctionEnd
