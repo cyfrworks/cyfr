@@ -10,6 +10,16 @@ pub(super) mod pairing {
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::sanctum::ops::PairingHandlers> = owners.sanctum.clone();
         table
+            .operation::<
+                ::sanctum::ops::PairingExpect,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.expect(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::sanctum::ops::PairingReadmit,
             >(
@@ -79,6 +89,7 @@ pub(super) mod pairing {
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::sanctum::ops::PairingExpect>().await;
         held.operation::<::sanctum::ops::PairingReadmit>().await;
         held.operation::<::sanctum::ops::PairingRemove>().await;
         held.operation::<::sanctum::ops::PairingSettle>().await;

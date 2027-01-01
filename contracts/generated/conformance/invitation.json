@@ -9,14 +9,35 @@
             "invited": {
               "code": "aaaaaaaaaaaaaaaaaaaaaa",
               "expires_at": 0,
-              "invitation": "a"
+              "invitation": "a",
+              "links": {}
             }
           },
           "most": {
             "invited": {
               "code": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "expires_at": 9007199254740991,
-              "invitation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              "invitation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "links": {
+                "app": {
+                  "$repeat": [
+                    "a",
+                    2304
+                  ]
+                },
+                "browser": {
+                  "$repeat": [
+                    "a",
+                    2048
+                  ]
+                },
+                "tailnet": {
+                  "$repeat": [
+                    "a",
+                    2048
+                  ]
+                }
+              }
             }
           }
         }

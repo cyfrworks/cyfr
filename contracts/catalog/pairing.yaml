@@ -5,6 +5,35 @@ family: pairing
 owner: sanctum
 
 operations:
+  # Another computer of the caller's comes by the private link, where nobody
+  # knocks who is let in nowhere: for ten minutes the home hears the hello of a
+  # device of the caller's account there, and of no other. It is over as soon as
+  # one was let in. Asked for again it begins anew. At an address a browser
+  # opens, a computer says hello at any time.
+  pairing.expect:
+    summary: Add another computer of yours.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: never
+    reduces_authority: false
+    recorded: true
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      expected:
+        type: object
+        additionalProperties: false
+        required: [links, expires_at]
+        properties:
+          links: { $ref: "#/$defs/Links" }
+          expires_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    comes_to: { expected: done }
+    words:
+      title: Add another computer
+      sentence: It asks to be let in as you, and you let it in here.
+
   pairing.readmit:
     summary: Let a device of yours back in.
     effect: write
@@ -129,6 +158,17 @@ operations:
       title: Devices that wait
 
 $defs:
+  # How others reach this CYFR, each where that way is on: a browser and the
+  # app at its address, the same for who is in the operator's Tailscale
+  # network alone, and the app by the private link. None where it is reached
+  # from its own computer alone.
+  Links:
+    type: object
+    additionalProperties: false
+    properties:
+      browser: { type: string, minLength: 1, maxLength: 2048 }
+      tailnet: { type: string, minLength: 1, maxLength: 2048 }
+      app: { type: string, minLength: 1, maxLength: 2304 }
   # The id of the device's key, as the account's log names it.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }
   Waiting:

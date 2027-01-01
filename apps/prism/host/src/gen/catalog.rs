@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:bb082a0e1a966dae98cb111e986c85150536b2b08d7b6805b6335a7dde06645c";
+    "sha256:c8956595a44b11a4a017efc2cb6de6cc73829793c84eea81850d54dd4a0bae13";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -479,6 +479,14 @@ pub const OPERATIONS: &[Operation] = &[
         signed: false,
     },
     Operation {
+        name: "pairing.expect",
+        reads: false,
+        kernel_only: true,
+        http: false,
+        replay: Replay::Never,
+        signed: false,
+    },
+    Operation {
         name: "pairing.readmit",
         reads: false,
         kernel_only: true,
@@ -769,6 +777,14 @@ pub const OPERATIONS: &[Operation] = &[
     Operation {
         name: "settings.update",
         reads: false,
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+        signed: false,
+    },
+    Operation {
+        name: "settings.ways",
+        reads: true,
         kernel_only: false,
         http: false,
         replay: Replay::Safe,

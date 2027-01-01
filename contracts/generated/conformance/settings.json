@@ -434,6 +434,58 @@
           "why": "revision a text"
         }
       ]
+    },
+    "settings.ways": {
+      "answers": {
+        "ways": {
+          "least": {
+            "ways": {
+              "app": false
+            }
+          },
+          "most": {
+            "ways": {
+              "app": true,
+              "browser": {
+                "$repeat": [
+                  "a",
+                  2048
+                ]
+              },
+              "tailnet": {
+                "$repeat": [
+                  "a",
+                  2048
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [],
+          "expect": "refused",
+          "why": "as a list of its members"
+        }
+      ]
     }
   },
   "streams": {}

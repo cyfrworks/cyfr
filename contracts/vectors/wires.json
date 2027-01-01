@@ -44,6 +44,7 @@
       "device_cert": ["crates/prima"],
       "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],
       "directory_wire": ["crates/sanctum", "tests/slice-proof"],
+      "home_proof": ["crates/prima"],
       "identity": ["crates/prima"],
       "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "recovery_code": ["crates/sanctum"],

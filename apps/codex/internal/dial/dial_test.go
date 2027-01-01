@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,7 @@ import (
 	"tailscale.com/types/nettype"
 
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 const port = 4000
@@ -599,20 +601,41 @@ func TestTheAppHearsWhy(t *testing.T) {
 	}
 }
 
-// A first line that leads nowhere is answered with why, and with nothing of
-// what it said.
+// What the app says first is answered as contracts/vectors/link.json has it.
+func TestWhatTheAppIsAnswered(t *testing.T) {
+	t.Parallel()
+	var vectors struct {
+		Dials []struct {
+			Why    string
+			Said   asked
+			Answer map[string]string
+		}
+	}
+	if err := json.Unmarshal(repotest.Vector(t, "link.json"), &vectors); err != nil || len(vectors.Dials) == 0 {
+		t.Fatal(len(vectors.Dials), err)
+	}
+	for _, row := range vectors.Dials {
+		var out bytes.Buffer
+		err := Carry(io.NopCloser(strings.NewReader(line(row.Said.Link, row.Said.Key)+"\n")), nopWriteCloser{&out})
+		var is map[string]string
+		if json.Unmarshal(out.Bytes(), &is) != nil || !maps.Equal(is, row.Answer) {
+			t.Errorf("%s: answered %q, %v", row.Why, out.String(), err)
+		}
+		if _, refused := row.Answer["refused"]; errors.Is(err, ErrRefused) != refused {
+			t.Errorf("%s: ended with %v", row.Why, err)
+		}
+	}
+}
+
+// A first line that is none is answered with why, and with nothing of what it
+// said.
 func TestARefusedLine(t *testing.T) {
 	good := strings.Repeat("5e", 32)
-	safe := linkBy(nil)
 	for _, row := range []struct{ name, line, why string }{
 		{"no object", "hello", "link"},
-		{"another member", `{"key":"` + good + `","link":"` + safe + `","more":1}`, "link"},
+		{"another member", `{"key":"` + good + `","link":"` + linkBy(nil) + `","more":1}`, "link"},
 		{"no link", line("https://alice.example", good), "link"},
-		{"an invitation", line(safe+"/invite#"+strings.Repeat("A", 43), good), "link"},
-		{"a newer link", line("cyfr://link/2/whatever", good), "newer"},
-		{"no key", line(safe, ""), "key"},
-		{"a key of nothing", line(safe, strings.Repeat("0", 64)), "key"},
-		{"a key in capitals", line(safe, strings.ToUpper(good)), "key"},
+		{"no key", line(linkBy(nil), ""), "key"},
 		{"a long line", strings.Repeat("x", 2*maxLine), "link"},
 	} {
 		var out bytes.Buffer

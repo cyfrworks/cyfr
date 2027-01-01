@@ -9,12 +9,13 @@ use crate::Secret;
 use crate::identity::Key;
 use crate::identity::sign_in::{DeviceAnswer, Purpose};
 use crate::json::Value;
+use crate::link::PeerKey;
 use crate::testkit::{integer, text, vectors};
 
 use super::{Json, Said, key, refusal, said, value};
 use crate::device::Signer as _;
 use crate::device::wire::{
-    Admission, CONTINUOUS_FIELDS, Close, DEVICE_TYPES, FromDevice, FromHome, HOME_TYPES,
+    Admission, Asks, CONTINUOUS_FIELDS, Close, DEVICE_TYPES, FromDevice, FromHome, HOME_TYPES,
     MAX_ARGS_BYTES, PROTOCOL, Unread, rate_limited, retry_after_s,
 };
 
@@ -101,7 +102,7 @@ fn the_protocol_its_types_and_its_closes() {
 fn a_message_reads_and_writes_back_to_itself() {
     let vectors = vectors("device");
     let cases = vectors.cases("messages");
-    assert_eq!(cases.len(), 28);
+    assert_eq!(cases.len(), 33);
     let mut seen = BTreeSet::new();
     for case in cases {
         let message = value(&case["message"]);
@@ -119,7 +120,7 @@ fn a_message_reads_and_writes_back_to_itself() {
 fn what_is_no_message_of_its_sender_is_refused() {
     let vectors = vectors("device");
     let cases = vectors.cases("refusals");
-    assert_eq!(cases.len(), 56);
+    assert_eq!(cases.len(), 73);
     let mut filled = 0;
     for case in cases {
         let (sender, message) = match case.get("args_filler_length") {
@@ -220,7 +221,9 @@ fn a_first_connection_is_one_devices() {
     let Ok(FromDevice::Hello(hello)) = FromDevice::read(&first("hello")) else {
         panic!("a hello");
     };
-    let Ok(FromHome::SignInRequest(request)) = FromHome::read(&first("sign_in_request")) else {
+    let Ok(FromHome::SignInRequest(Asks { request, .. })) =
+        FromHome::read(&first("sign_in_request"))
+    else {
         panic!("a request");
     };
     let Ok(FromDevice::SignInAnswer(answer)) = FromDevice::read(&first("sign_in_answer")) else {
@@ -262,4 +265,39 @@ fn a_first_connection_is_one_devices() {
         FromHome::read(&first("standing")),
         Ok(FromHome::Standing(standing))
     );
+}
+
+#[test]
+fn a_device_signs_in_by_a_link_for_its_own_tunnel_key_alone() {
+    let link = vectors("link");
+    let peers = link.cases("sign_ins").iter();
+    let peers: Vec<PeerKey> = peers
+        .map(|case| PeerKey::parse(text(&case["peer"])).unwrap())
+        .collect();
+    let asked = vectors("device");
+    let asked = asked.cases("messages").iter();
+    let asked = asked.filter(|case| case["message"]["type"] == "sign_in_request");
+    let asked: Vec<Asks> = asked
+        .map(|case| match FromHome::read(&value(&case["message"])) {
+            Ok(FromHome::SignInRequest(asks)) => asks,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let [at_a_domain, by_the_link] = &asked[..] else {
+        panic!("{asked:?}");
+    };
+    assert!(at_a_domain.is_for(None) && !at_a_domain.is_for(Some(&peers[0])));
+    assert!(by_the_link.is_for(Some(&peers[0])));
+    // It was made for whoever passes it on.
+    assert!(!by_the_link.is_for(Some(&peers[1])) && !by_the_link.is_for(None));
+}
+
+#[test]
+fn a_way_by_a_link_says_nothing_of_it() {
+    for case in vectors("device").cases("messages") {
+        if let Some(link) = case["message"]["link"].as_str() {
+            let read = FromHome::read(&value(&case["message"])).unwrap();
+            assert!(!format!("{read:?}").contains(&link[20..]), "{read:?}");
+        }
+    }
 }

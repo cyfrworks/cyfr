@@ -58,6 +58,9 @@ var errNotALink = errors.New("not a CYFR link")
 
 const scheme = "cyfr://link/"
 
+// maxLink is the most bytes a link is written in.
+const maxLink = 2048
+
 var (
 	versionText = regexp.MustCompile(`^[1-9][0-9]*$`)
 	portText    = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
@@ -109,6 +112,9 @@ func ParseLink(text string) (Link, error) {
 	}
 	if version != strconv.Itoa(Version) {
 		return l, ErrNewer
+	}
+	if len(text) > maxLink {
+		return l, refuse("it is too long")
 	}
 	body, secret, hasSecret := strings.Cut(rest, "#")
 	parts := strings.Split(body, "/")

@@ -42,6 +42,8 @@ type vectors struct {
 		Why   string `json:"why"`
 		Text  string `json:"text"`
 		Newer bool   `json:"newer"`
+		// ByAddress is a refusal that only whoever reads the address has.
+		ByAddress bool `json:"by_address"`
 	} `json:"link_refusals"`
 	Control struct {
 		Path         string `json:"path"`

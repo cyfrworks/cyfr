@@ -1,0 +1,248 @@
+{
+  "comment": "The vectors pinning Prima's device::whose (cyfr-home-proof/v1), by which a home shows a device which one it is. A home draws one Ed25519 key when it is first opened and keeps it with its rows; a device is told the public half as it is let in (device.json, admitted). On each connection that a device opens to a home whose key it knows, its first request is GET target, which is path and, as nonce, 32 bytes drawn for that connection in unpadded base64url. The home answers 200 with protocol and sig: its key's signature over signed, the JCS bytes of protocol, home, nonce and, at a link's address (http://h-<16 characters>.localhost) and nowhere else, peer, the tunnel public key the request came by, in 64 lowercase hexadecimal digits. home is the address the request came to, as the home has it, and never a word of the asker's. The device holds sig to the question as it knows it itself: the address it went to, its own tunnel key and the nonce it drew. It says nothing else on a connection that does not answer so, and uses it for nothing. Every side reproduces target and signed of each question, re-signs each answer by the key it names, reads each answer and writes it back to the same map, and reaches the result of each case; no_questions are addresses with a peer or without one that make no question; no_nonces are queries that ask by no nonce; answer_refusals are no answers, and a refusal that names a field carries it as field.",
+  "protocol": "cyfr-home-proof/v1",
+  "path": "/auth/whose",
+  "nonce_bytes": 32,
+  "keys": {
+    "home_1": {
+      "seed": "udcn9fD70sEKo19-C0sFjC9-df6eu9mFERPQfOrszYA",
+      "public": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+    },
+    "home_2": {
+      "seed": "z9KdSvve1CflbGvjLQa1s_HvIs_nYE9vQbMhvJzfsFw",
+      "public": "5WjSlp3AC_X9aEIf1BWe5x1YhMA0UiRLH0aH0QeJcvI"
+    }
+  },
+  "questions": {
+    "domain": {
+      "home": "https://alice.example",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "signed": "{\"home\":\"https://alice.example\",\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "domain_again": {
+      "home": "https://alice.example",
+      "nonce": "fVMwa_uDZsILXiBDnwnOq9jDDaUecsv5Yl8BDYfkl9Q",
+      "target": "/auth/whose?nonce=fVMwa_uDZsILXiBDnwnOq9jDDaUecsv5Yl8BDYfkl9Q",
+      "signed": "{\"home\":\"https://alice.example\",\"nonce\":\"fVMwa_uDZsILXiBDnwnOq9jDDaUecsv5Yl8BDYfkl9Q\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "another_domain": {
+      "home": "https://lapsed.example",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "signed": "{\"home\":\"https://lapsed.example\",\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "this_computer": {
+      "home": "http://localhost:4000",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "signed": "{\"home\":\"http://localhost:4000\",\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "link": {
+      "home": "http://h-xeypbemm44chehc5.localhost:4000",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "signed": "{\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"peer\":\"a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    },
+    "link_by_another": {
+      "home": "http://h-xeypbemm44chehc5.localhost:4000",
+      "nonce": "gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "peer": "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934",
+      "target": "/auth/whose?nonce=gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw",
+      "signed": "{\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"nonce\":\"gU_NWl3pvpDKBTokmPtn4PEGYQXM_FQT8_libtDhspw\",\"peer\":\"bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934\",\"protocol\":\"cyfr-home-proof/v1\"}"
+    }
+  },
+  "answers": {
+    "domain": {
+      "by": "home_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "sig": "22jpRKgv1kWL5LEeCfJpUBrsJkyG1uDcnnTiUAu_iigbpfF1hdn5WIYwld6_hJrbyPhvhhd-1peF17yqvLHvAQ"
+      }
+    },
+    "domain_again": {
+      "by": "home_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "sig": "X_zAiuhPV4GlMNpstmBnY-GR5Q_iVOz-fylE-8hsEYkDCVajZyEFNRwvW7FCDxW5PYob4MiMFASFEk0VzulUBA"
+      }
+    },
+    "another_domain": {
+      "by": "home_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "sig": "lnhXrT-BSpEAC_jm-gfA3shwrEJJ27X-50h1KnACU488UI9t6AMxax9fJrN6ZItW9xJ-M0Afc19wXlNmXx1jAA"
+      }
+    },
+    "this_computer": {
+      "by": "home_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "sig": "SVoSVchia-2DVm1STtAYilfamfwox-ig-reOylWuSR00lK1bXEAu8bhAGDbeR5arTwlRd7evtX30umF7fFDkCw"
+      }
+    },
+    "link": {
+      "by": "home_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "sig": "hBeAmMtnrt4dSeGEf_Rb47efSPOYhiUewumYPLJo9_aJMGA9c5hk_jKystJTt8CMJkntRUBr4HtYHL5gb20bDQ"
+      }
+    },
+    "link_by_another": {
+      "by": "home_1",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "sig": "N_sqjKHFFqXW2fdU01ar7gyj9PG0cpqmAjV1A0lU4J6hlKtXqmxVvKXj-GAKDlqCBThPWJo3WCmz4FYGdhqxDw"
+      }
+    },
+    "domain_by_another": {
+      "by": "home_2",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "sig": "MQ27b8LBZ7Ck_C6am4tsv31Ua9aN_fq3Bwp733R0_b8VeV5sTubqvQgSUIt21iccct5YMjKBqxcr8oIH02ZSDw"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "the home at its domain",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "is_its": true
+    },
+    {
+      "name": "the home on its own computer",
+      "key": "home_1",
+      "question": "this_computer",
+      "answer": "this_computer",
+      "is_its": true
+    },
+    {
+      "name": "the home by its link, asked by the tunnel key it was gone to by",
+      "key": "home_1",
+      "question": "link",
+      "answer": "link",
+      "is_its": true
+    },
+    {
+      "name": "another home at the address",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain_by_another",
+      "is_its": false
+    },
+    {
+      "name": "an answer to the word of another connection",
+      "key": "home_1",
+      "question": "domain_again",
+      "answer": "domain",
+      "is_its": false
+    },
+    {
+      "name": "a lapsed domain that passes the question on to the home at its own",
+      "key": "home_1",
+      "question": "another_domain",
+      "answer": "domain",
+      "is_its": false
+    },
+    {
+      "name": "a program on this computer that passes the question on to the home by its link",
+      "key": "home_1",
+      "question": "this_computer",
+      "answer": "link",
+      "is_its": false
+    },
+    {
+      "name": "whoever has the key of the link and passes the question on by a tunnel key of their own",
+      "key": "home_1",
+      "question": "link",
+      "answer": "link_by_another",
+      "is_its": false
+    }
+  ],
+  "no_questions": [
+    {
+      "name": "a link's address without a tunnel key",
+      "home": "http://h-xeypbemm44chehc5.localhost:4000"
+    },
+    {
+      "name": "a domain with a tunnel key",
+      "home": "https://alice.example",
+      "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a"
+    },
+    {
+      "name": "this computer with a tunnel key",
+      "home": "http://localhost:4000",
+      "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a"
+    }
+  ],
+  "no_nonces": [
+    {
+      "name": "nothing",
+      "query": ""
+    },
+    {
+      "name": "another name",
+      "query": "word=LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE"
+    },
+    {
+      "name": "a word of 16 bytes",
+      "query": "nonce=LXEWQrcmsEQBYnyp-6wy9Q"
+    },
+    {
+      "name": "a padded word",
+      "query": "nonce=LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE="
+    },
+    {
+      "name": "something beside it",
+      "query": "nonce=LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE&a=b"
+    }
+  ],
+  "answer_refusals": [
+    {
+      "name": "no protocol",
+      "error": "missing_field",
+      "field": "protocol",
+      "answer": {
+        "sig": "22jpRKgv1kWL5LEeCfJpUBrsJkyG1uDcnnTiUAu_iigbpfF1hdn5WIYwld6_hJrbyPhvhhd-1peF17yqvLHvAQ"
+      }
+    },
+    {
+      "name": "another protocol",
+      "error": "wrong_protocol",
+      "answer": {
+        "protocol": "cyfr-home-proof/v2",
+        "sig": "22jpRKgv1kWL5LEeCfJpUBrsJkyG1uDcnnTiUAu_iigbpfF1hdn5WIYwld6_hJrbyPhvhhd-1peF17yqvLHvAQ"
+      }
+    },
+    {
+      "name": "no signature",
+      "error": "missing_field",
+      "field": "sig",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1"
+      }
+    },
+    {
+      "name": "a signature of 63 bytes",
+      "error": "invalid_field",
+      "field": "sig",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "sig": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+      }
+    },
+    {
+      "name": "an unknown field",
+      "error": "unknown_field",
+      "field": "home",
+      "answer": {
+        "protocol": "cyfr-home-proof/v1",
+        "sig": "22jpRKgv1kWL5LEeCfJpUBrsJkyG1uDcnnTiUAu_iigbpfF1hdn5WIYwld6_hJrbyPhvhhd-1peF17yqvLHvAQ",
+        "home": "https://alice.example"
+      }
+    }
+  ]
+}

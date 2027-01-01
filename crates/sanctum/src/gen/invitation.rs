@@ -27,7 +27,7 @@ pub mod invitation {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum InvitationCreateAnswer {
         #[serde(rename = "invited")]
-        Invited { code: String, expires_at: u64, invitation: String },
+        Invited { code: String, expires_at: u64, invitation: String, links: Links },
     }
     ::prima::object_only!(InvitationCreateAnswer);
     impl ::std::fmt::Debug for InvitationCreateAnswer {
@@ -137,6 +137,48 @@ pub mod invitation {
         }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Links {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub app: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub browser: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub tailnet: Option<String>,
+    }
+    ::prima::object_only!(Links);
+    impl ::std::fmt::Debug for Links {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Links")
+        }
+    }
+    impl ::prima::op::Bounded for Links {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.app {
+                ::prima::op::check_text("app", value, 1, 2304)?;
+            }
+            if let Some(value) = &self.browser {
+                ::prima::op::check_text("browser", value, 1, 2048)?;
+            }
+            if let Some(value) = &self.tailnet {
+                ::prima::op::check_text("tailnet", value, 1, 2048)?;
+            }
+            Ok(())
         }
     }
     /// What answers for `invitation`. `cyfrd` binds each method to its name.

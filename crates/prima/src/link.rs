@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The link (`contracts/vectors/link.json`): the keys a home and the link
-//! service know each other and each installation by, what they say over
-//! `cyfr-link-control/v1`, what an installation shows to be let in by, and
-//! the private name a home's tunnel key gives it.
+//! The link (`contracts/vectors/link.json`): its text, the keys a home and the
+//! link service know each other and each installation by, what they say over
+//! `cyfr-link-control/v1`, and the private name a home's tunnel key gives it.
 //!
 //! A peer is an installation of the CYFR application, known by the tunnel
 //! public key it made for this home. The tunnel proves that it holds the
@@ -15,6 +14,7 @@ use std::num::NonZeroU16;
 
 use sha2::{Digest as _, Sha256};
 
+use crate::device::wire::{Admission, Reveal};
 use crate::digest::{decode_hex, encode_hex};
 use crate::json::{self, Members, Value, object};
 use crate::secret::{Secret, eq_ct};
@@ -33,12 +33,15 @@ pub const PEER_HEADER: &str = "x-cyfr-link-peer";
 /// among them.
 pub const CONNECTIONS_HEADER: &str = "x-cyfr-link-connections";
 
-/// What an installation's request to be let in begins with.
-const REQUEST: &str = "cyfr-join/1/";
-/// What a key's code and check are the digest of, before the key.
-const JOIN: &[u8] = b"cyfr join v1";
-const CODE_DIGITS: usize = 16;
-const CHECK_DIGITS: usize = 8;
+/// What every link begins with.
+pub const LINK: &str = "cyfr://link/";
+/// The version this release reads and writes: another wire has another.
+const VERSION: &str = "1";
+/// The most bytes a link is written in.
+const MAX_LINK_BYTES: usize = 2_048;
+/// What the challenge of a sign-in by a link is the digest of, before the
+/// tunnel key and the nonce.
+const SIGN_IN: &[u8] = b"cyfr link sign-in v1";
 /// How much of a key's name follows `h-`.
 const NAME_CHARS: usize = 16;
 
@@ -234,51 +237,121 @@ impl FromEndpoint {
     }
 }
 
-/// What an installation shows beside its request to be let in, for its
-/// person to type where they are signed in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JoinCode {
-    /// 16 lowercase hexadecimal digits, which find the request.
-    pub code: String,
-    /// The 8 after them, which the person compares.
-    pub check: String,
+/// Why a text leads nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoLink {
+    /// It is a link of a later version than this release reads.
+    Newer,
+    NotOne,
 }
 
-impl JoinCode {
-    /// The code and check of `key`: the first digits of SHA-256 of
-    /// `cyfr join v1` and the key's 32 bytes.
-    pub fn of(key: &PeerKey) -> Self {
-        let digest = Sha256::new()
-            .chain_update(JOIN)
-            .chain_update(key.0)
-            .finalize();
-        let digits = encode_hex(&digest);
-        let (code, rest) = digits.split_at(CODE_DIGITS);
-        Self {
-            code: code.to_owned(),
-            check: rest[..CHECK_DIGITS].to_owned(),
+/// A link that leads to a home, and brings nothing that lets anybody in.
+///
+/// Its form is read here. What its address names is `cyfr-dial`'s to read
+/// (`apps/codex/internal/link`), which opens it. It says nothing of itself:
+/// whoever has it can knock.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PlainLink(String);
+
+impl fmt::Debug for PlainLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a link")
+    }
+}
+
+impl PlainLink {
+    pub fn parse(text: &str) -> Result<Self, NoLink> {
+        match Given::parse(text)? {
+            Given {
+                link,
+                admission: None,
+            } => Ok(link),
+            Given { .. } => Err(NoLink::NotOne),
         }
     }
 
-    /// The code a person typed, read without case, spaces or dashes, or
-    /// none when what is left is no code.
-    pub fn typed(typed: &str) -> Option<String> {
-        let kept = typed.chars().filter(|c| !matches!(c, ' ' | '-'));
-        let code: String = kept.map(|c| c.to_ascii_lowercase()).collect();
-        let is_code = code.len() == CODE_DIGITS
-            && code.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        is_code.then_some(code)
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The link that brings `admission` with it, for whoever it is given to.
+    pub fn bringing(&self, admission: &Admission, reveal: Reveal<'_>) -> String {
+        let (role, code) = match admission {
+            Admission::Setup(token) => ("setup", token),
+            Admission::Invitation(code) => ("invite", code),
+        };
+        format!("{}/{role}#{}", self.0, reveal(code))
     }
 }
 
-/// The request of the installation whose key is `key`, as it shows it.
-pub fn request(key: &PeerKey) -> String {
-    format!("{REQUEST}{key}")
+/// What a person was given: a link, and what lets them in where it is a setup
+/// link or an invitation. `cyfr-dial` is handed the link alone.
+#[derive(Debug)]
+pub struct Given {
+    pub link: PlainLink,
+    pub admission: Option<Admission>,
 }
 
-/// The key a request names, read without the space around it.
-pub fn request_key(text: &str) -> Option<PeerKey> {
-    PeerKey::parse(text.trim().strip_prefix(REQUEST)?)
+impl Given {
+    /// What `text` is. A link of a later version is that, whatever follows its
+    /// version.
+    pub fn parse(text: &str) -> Result<Self, NoLink> {
+        let rest = text.strip_prefix(LINK).ok_or(NoLink::NotOne)?;
+        let (version, rest) = rest.split_once('/').ok_or(NoLink::NotOne)?;
+        let is_number = !version.starts_with('0') && version.bytes().all(|b| b.is_ascii_digit());
+        if version.is_empty() || !is_number {
+            return Err(NoLink::NotOne);
+        }
+        if version != VERSION {
+            return Err(NoLink::Newer);
+        }
+        Self::of(text, rest).ok_or(NoLink::NotOne)
+    }
+
+    /// The link that `text` is, `rest` of which follows its version.
+    fn of(text: &str, rest: &str) -> Option<Self> {
+        let (body, secret) = match rest.split_once('#') {
+            Some((body, secret)) => (body, Some(secret)),
+            None => (rest, None),
+        };
+        let mut parts = body.split('/');
+        let (port, address) = (parts.next()?, parts.next()?);
+        let (role, more) = (parts.next(), parts.next());
+        let is_port = !port.starts_with('0')
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<NonZeroU16>().is_ok();
+        let spells = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+        let is_address = address
+            .strip_prefix("tc")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(spells));
+        if !is_port || !is_address || more.is_some() || text.len() > MAX_LINK_BYTES {
+            return None;
+        }
+        let admission = match (role, secret) {
+            (None, None) => None,
+            (Some("setup"), Some(token)) => Some(Admission::setup(token)?),
+            (Some("invite"), Some(code)) => Some(Admission::invitation(code)?),
+            (_, _) => return None,
+        };
+        let plain = format!("{LINK}{VERSION}/{port}/{address}");
+        Some(Self {
+            link: PlainLink(plain),
+            admission,
+        })
+    }
+}
+
+/// The challenge a device signs that says hello at a link's address, where it
+/// came by the tunnel key `peer`. `nonce` is drawn for it and told beside it:
+/// so the device sees that it signs for its own key, and whoever passes the
+/// question on to it came by another.
+pub fn sign_in_challenge(peer: &PeerKey, nonce: &[u8; 32]) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(SIGN_IN)
+        .chain_update(peer.0)
+        .chain_update(nonce)
+        .finalize()
+        .into()
 }
 
 /// The private name the home whose tunnel key is `public` has: `h-` and
@@ -322,6 +395,7 @@ pub fn private_address(public: &PeerKey, port: NonZeroU16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::b64;
     use crate::testkit::{integer, text, vectors};
 
     fn key(case: &serde_json::Value, member: &str) -> PeerKey {
@@ -337,13 +411,14 @@ mod tests {
                 "control",
                 "messages",
                 "message_refusals",
-                "requests",
-                "request_refusals",
+                "links",
+                "link_refusals",
+                "sign_ins",
                 "secrets",
                 "secret_refusals",
             ],
-            // What a link's text is made of is the application's to read.
-            &["about", "links", "link_refusals"],
+            // What is said to `cyfr-dial` is the application's.
+            &["about", "dials"],
         );
     }
 
@@ -466,41 +541,63 @@ mod tests {
     }
 
     #[test]
-    fn a_request_names_its_key_and_shows_its_code() {
+    fn a_link_is_read_by_its_form() {
         let vectors = vectors("link");
-        for case in vectors.cases("requests") {
-            let key = key(case, "key");
-            let asked = text(&case["request"]);
-            assert_eq!(request(&key), asked);
-            assert_eq!(request_key(asked), Some(key));
-            assert_eq!(request_key(&format!("  {asked}\n")), Some(key));
-            let shown = JoinCode::of(&key);
-            assert_eq!(shown.code, text(&case["code"]), "{case}");
-            assert_eq!(shown.check, text(&case["check"]), "{case}");
+        let shown = |code: &Secret<String>| code.expose_secret().clone();
+        for case in vectors.cases("links") {
+            let said = text(&case["text"]);
+            let given = Given::parse(said).unwrap_or_else(|why| panic!("{why:?}: {case}"));
+            let plain = format!(
+                "{LINK}{VERSION}/{}/{}",
+                case["port"],
+                text(&case["tailcat"])
+            );
+            assert_eq!(given.link.as_str(), plain);
+            assert_eq!(PlainLink::parse(&plain).as_ref().unwrap(), &given.link);
+            let whole = match &given.admission {
+                Some(admission) => {
+                    assert_eq!(PlainLink::parse(said), Err(NoLink::NotOne), "{case}");
+                    given.link.bringing(admission, &shown)
+                }
+                None => plain,
+            };
+            assert_eq!(whole, said);
+            let role = match &given.admission {
+                Some(Admission::Setup(_)) => "setup",
+                Some(Admission::Invitation(_)) => "invite",
+                None => "",
+            };
+            assert_eq!(role, text(&case["role"]), "{case}");
+            // It is in no word that is printed of it.
+            assert!(!format!("{given:?}").contains(text(&case["tailcat"])));
         }
-        for case in vectors.cases("request_refusals") {
-            assert_eq!(request_key(text(&case["text"])), None, "{case}");
+        let mut by_address = 0;
+        for case in vectors.cases("link_refusals") {
+            let read = Given::parse(text(&case["text"])).map(drop);
+            if case["by_address"] == true {
+                // Whoever opens it finds that.
+                by_address += 1;
+                assert_eq!(read, Ok(()), "{case}");
+                continue;
+            }
+            let newer = case["newer"].as_bool().unwrap();
+            let why = if newer { NoLink::Newer } else { NoLink::NotOne };
+            assert_eq!(read, Err(why), "{case}");
         }
+        assert_eq!(by_address, 3);
+        let long = |more: usize| format!("{LINK}{VERSION}/4000/tc{}", "A".repeat(more));
+        let most = MAX_LINK_BYTES - long(0).len();
+        assert!(Given::parse(&long(most)).is_ok());
+        assert!(Given::parse(&long(most + 1)).is_err());
     }
 
     #[test]
-    fn a_typed_code_is_read_without_case_spaces_or_dashes() {
-        let code = Some("c654e7180920bd4f".to_owned());
-        for typed in [
-            "c654e7180920bd4f",
-            "C654-E718-0920-BD4F",
-            " c654 e718 0920 bd4f ",
-        ] {
-            assert_eq!(JoinCode::typed(typed), code, "{typed}");
-        }
-        for typed in [
-            "",
-            "c654e7180920bd4",
-            "c654e7180920bd4f0",
-            "g654e7180920bd4f",
-            "c654_e7180920bd4f",
-        ] {
-            assert_eq!(JoinCode::typed(typed), None, "{typed}");
+    fn a_sign_in_by_a_link_is_for_one_tunnel_key() {
+        for case in vectors("link").cases("sign_ins") {
+            let spelled = |name: &str| b64::decode_url(text(&case[name])).unwrap();
+            let nonce = spelled("nonce").try_into().unwrap();
+            let challenge = sign_in_challenge(&key(case, "peer"), &nonce);
+            assert_eq!(challenge.as_slice(), spelled("challenge"), "{case}");
         }
     }
 

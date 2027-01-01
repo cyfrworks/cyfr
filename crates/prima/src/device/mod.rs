@@ -3,7 +3,7 @@
 
 //! What a home and a person's devices say to each other, as bytes: the
 //! certificate a home gives a device, the challenges the device proves its
-//! key by, the messages of their channel, and what of a sign-in is written
+//! key by and the home its own, the messages of their channel, and what of a sign-in is written
 //! beside them. Sanctum is one end and the device's own host the other, and
 //! both read this.
 //!
@@ -17,6 +17,7 @@ mod fields;
 pub mod login;
 pub mod proof;
 pub mod unlock;
+pub mod whose;
 pub mod wire;
 
 #[cfg(test)]

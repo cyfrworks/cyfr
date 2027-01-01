@@ -23,14 +23,16 @@ operations:
         # Who it is for, as the one who invites remembers them.
         label: { type: string, minLength: 1, maxLength: 80 }
     answers:
-      # The code is said here and never again: the home keeps its hash.
+      # The links bring the code, which is said here and never again: the home
+      # keeps its hash.
       invited:
         type: object
         additionalProperties: false
-        required: [invitation, code, expires_at]
+        required: [invitation, code, links, expires_at]
         properties:
           invitation: { $ref: "#/$defs/InvitationId" }
           code: { type: string, minLength: 22, maxLength: 64 }
+          links: { $ref: "#/$defs/Links" }
           expires_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
     comes_to: { invited: done }
     words:
@@ -70,3 +72,14 @@ operations:
 
 $defs:
   InvitationId: { type: string, minLength: 1, maxLength: 64 }
+  # How others reach this CYFR, each where that way is on: a browser and the
+  # app at its address, the same for who is in the operator's Tailscale
+  # network alone, and the app by the private link. None where it is reached
+  # from its own computer alone.
+  Links:
+    type: object
+    additionalProperties: false
+    properties:
+      browser: { type: string, minLength: 1, maxLength: 2048 }
+      tailnet: { type: string, minLength: 1, maxLength: 2048 }
+      app: { type: string, minLength: 1, maxLength: 2304 }
