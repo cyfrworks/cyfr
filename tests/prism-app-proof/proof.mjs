@@ -195,36 +195,45 @@ async function slice() {
   await app.writes(HELD);
   const { readFile } = await import("node:fs/promises");
   const traced = async (from) => (await readFile(join(process.env.TEMP, "cyfr-trace.txt"), "utf8")).split("\n").slice(from);
-  let [from, missed] = [0, 0];
-  for (let n = 1; n <= 16; n++) {
-    await app.looksAtHomes();
-    await app.leavesMenu();
-    await desk.keys("Return");
-    await desk.sees(SAYS.another);
-    await app.leavesMenu();
-    await new Promise((resolve) => setTimeout(resolve, 11_000));
-    console.log(`== ${n}: presses by no hand at ${Date.now()}`);
+  let [from, missed] = [(await traced(0)).length - 1, 0];
+  const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const tells = async (n) => { const lines = await traced(from); from += lines.length - 1; for (const line of lines.slice(0, -1)) console.log(`== ${n}:    ${line}`); return lines.join("\n"); };
+  await app.looksAtHomes();
+  await app.leavesMenu();
+  await rest(1000);
+  await tells("before");
+  const ends = performance.now() + 9 * 60_000;
+  let n = 0;
+  for (; performance.now() < ends && missed < 6; n++) {
     await desk.acts("button", SAYS.named("home.test"));
-    const came = async () => { for (let i = 0; i < 16; i++) { if ((await desk.shows()).includes(SAYS.all)) return true; await new Promise((resolve) => setTimeout(resolve, 500)); } return false; };
-    let is = await came();
-    console.log(`== ${n}: ${is ? "the list came" : "NOTHING came"} by ${Date.now()}`);
-    if (!is) {
-      missed++;
-      console.log(`== ${n}: ${JSON.stringify(await desk.told("before"))} windows ${JSON.stringify(await desk.told("windows"))}`);
-      await desk.picture(`missed-${n}`);
-      await desk.acts("button", SAYS.named("home.test"));
-      is = await came();
-      console.log(`== ${n}: once more: ${is ? "the list came" : "NOTHING came"} by ${Date.now()}`);
-    }
+    await rest(900);
     const lines = await traced(from);
-    from += lines.length - 1;
-    for (const line of lines) console.log(`== ${n}:    ${line}`);
-    if (is) {
-      await desk.presses("button", "Close");
-      await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
-    }
+    if (!/LATER known (elsewhere|another)/.test(lines.join("\n"))) { if (n < 3) await tells(n); else from += lines.length - 1; continue; }
+    missed++;
+    console.log(`== ${n}: MISSED`);
+    await tells(n);
+    await desk.picture(`missed-${n}`);
+    console.log(`== ${n}: by Return`);
+    await desk.keys("Return");
+    await rest(1500);
+    await tells(n);
+    await desk.picture(`return-${n}`);
+    await desk.keys("Escape");
+    await rest(700);
+    await tells(n);
+    console.log(`== ${n}: to another program`);
+    await desk.opensLicences().catch((why) => console.log(String(why).slice(0, 200)));
+    await rest(1500);
+    await tells(n);
+    console.log(`== ${n}: by a click on the name`);
+    await desk.presses("button", SAYS.named("home.test"));
+    await rest(1500);
+    await tells(n);
+    await desk.keys("Escape");
+    await rest(700);
+    await tells(n);
   }
-  console.log(`== missed ${missed} of 16`);
+  console.log(`== missed ${missed} of ${n}`);
   process.exit(0);
   // By the keys alone: once the menu is closed, its person is back at the name.
   await app.looksAtHomes();

@@ -61,7 +61,7 @@ fn instead(app: &AppHandle) -> Option<Choice> {
         windows::is_at(app, MAIN),
         presses::was_one_lately()
     ));
-    (windows::is_at(app, MAIN) && !presses::was_one_lately()).then_some(Choice::All)
+    None
 }
 
 /// The person chose a line of the menu at the name, or it is gone.

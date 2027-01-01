@@ -34,7 +34,7 @@ pub use ended::page_ends;
 pub use front::{front, stands_alone};
 pub(crate) use later::calls_back;
 pub use presence::asks_no_more;
-pub use presses::presses;
+pub use presses::{presses, trace, who};
 pub use publish::{NO_LINKS, move_new};
 pub use refuse::{hold, refuse};
 pub use still::{Still, still};
