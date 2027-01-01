@@ -1068,7 +1068,7 @@ fn a_card_to_sign_that_was_begun_elsewhere_does_not_come_up_by_itself() {
     let mut app = App::live();
     app.card("alice", &confirmation("alice", 1));
     assert_eq!(app.homes.surface.instance(), None);
-    assert_eq!(app.homes.aside(), 1);
+    assert_eq!(app.homes.what_waits().aside, 1);
     let waits = json!({"t": "sys_state", "open": false, "waiting": 1});
     assert_eq!(app.told().last(), Some(&waits));
     // Every other card opens as it comes.
@@ -1091,7 +1091,7 @@ fn a_card_to_sign_that_was_begun_elsewhere_does_not_come_up_by_itself() {
     app.app(&op(1, "message.send"));
     app.answers("alice", "message.send", &needs(1));
     assert_eq!(app.shown["own"], true);
-    assert_eq!(app.homes.aside(), 0);
+    assert_eq!(app.homes.what_waits().aside, 0);
 }
 
 #[test]
@@ -1122,11 +1122,11 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
     // The cards that were set aside are counted for it, and asked again.
     app.card("bob", &line(1));
     app.closes();
-    assert_eq!(app.homes.aside(), 1);
+    assert_eq!(app.homes.what_waits().aside, 1);
     assert!(!app.homes.surface.is_open());
     presses(&mut app, Entry::Cards);
     assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
-    assert_eq!(app.homes.aside(), 0);
+    assert_eq!(app.homes.what_waits().aside, 0);
     // Signing out takes it and everything else away.
     presses(&mut app, Entry::SignOut);
     assert!(!app.homes.is_signed_in());
@@ -1666,6 +1666,39 @@ fn a_home_that_needs_its_person_first_leads_to_the_list() {
     assert_eq!(app.shown["page"]["page"], "homes");
 }
 
+/// One line of the menu adds a home and the other lists them, and the newer
+/// release there is has its own.
+#[test]
+fn each_line_of_the_menu_leads_to_its_own_page() {
+    let mut app = App::live();
+    app.app(&host(1, "homes"));
+    assert_eq!(
+        app.offers(),
+        ["* alice", "bob", "Add a CYFR…", "Your CYFRs…"]
+    );
+    app.chooses(Some(Choice::Add));
+    assert_eq!(app.shown["page"]["adds"], true);
+    // It stands as the homes come to say something else, until its person
+    // has the list again.
+    app.loses("bob");
+    assert_eq!(app.shown["page"]["adds"], true);
+    app.submits(&json!({"page": "homes", "act": {"stop": {}}}));
+    assert_eq!(app.shown["page"].get("adds"), None);
+    app.closes();
+    app.chooses(Some(Choice::Add));
+    app.closes();
+    app.chooses(Some(Choice::All));
+    assert_eq!(app.shown["page"].get("adds"), None);
+    app.closes();
+    let now = app.now();
+    let acts = app.homes.newer(version("2.2.0"), false, now);
+    app.done(acts);
+    app.app(&host(2, "homes"));
+    assert_eq!(app.offers()[4], "Update to 2.2.0…");
+    app.chooses(Some(Choice::Update));
+    assert_eq!(app.update()["newer"], "2.2.0");
+}
+
 #[test]
 fn whoever_comes_back_to_a_home_is_in_the_thread_they_left() {
     let mut app = App::live();
@@ -1693,7 +1726,13 @@ fn the_window_is_called_by_its_home_and_says_what_waits_elsewhere() {
     // What waits at the home that is shown its own page counts.
     app.card("alice", &line(1));
     app.closes();
-    assert_eq!((app.homes.aside(), app.homes.elsewhere()), (1, 0));
+    assert_eq!(
+        (
+            app.homes.what_waits().aside,
+            app.homes.what_waits().elsewhere
+        ),
+        (1, 0)
+    );
     app.card("bob", &line(2));
     assert_eq!(app.homes.title(), "alice · CYFR", "it is asked just now");
     app.closes();
@@ -2162,6 +2201,50 @@ fn a_list_names_nobody_who_is_signed_out() {
     app.did.clear();
     app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
     assert_eq!(app.did(), ["say \"malformed\""]);
+}
+
+/// Where the system says that it opened no browser, the sign-in is over and
+/// says why, and can be begun again. Where its person closed the window the
+/// system had for it, they know: the first page comes back without a word.
+#[test]
+fn a_sign_in_that_no_browser_opened_for_says_so() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    let start = json!({"page": "sign_in", "act": {"start": {}}});
+    app.submits(&start);
+    assert_eq!(app.shown["page"]["step"], "waiting");
+    let now = app.now();
+    let acts = app.homes.not_opened(now);
+    app.done(acts);
+    let page = &app.shown["page"];
+    assert_eq!(
+        (&page["step"], &page["why"]),
+        (&json!("failed"), &json!("no_browser"))
+    );
+    assert_eq!(page["account"]["name"], "alice");
+    assert_eq!(app.homes.sign_in.attempt(), None);
+    // Said once more, where nothing waits, it changes nothing.
+    let acts = app.homes.not_opened(now);
+    assert!(acts.is_empty());
+    // The account's log is read as after any attempt that ended, and then
+    // another begins.
+    let mut log = FakeLog::new(1);
+    log.add(app.holder.key());
+    let directory = Directory::Answered {
+        log: log.values(),
+        handle: Called::Held("alice".to_owned()),
+    };
+    let acts = app.homes.account_read(&log.account(), &directory, now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["why"], "no_browser", "it stands");
+    app.submits(&start);
+    assert_eq!(app.shown["page"]["step"], "waiting");
+    let now = app.now();
+    let acts = app.homes.not_returned(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["step"], "start");
 }
 
 /// The device is open, and its keyring is not: a home says so by a word of its
@@ -2793,9 +2876,12 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
             let now = app.now();
             let came = refuse(&mut app.homes, generation, now);
             assert_eq!(app.homes.current(Command::BridgePost), None);
-            let Some(due) = app.homes.due(now) else {
+            // It is given up, and its person is told: the list is there, and
+            // what is due from then on is the list's.
+            if came.iter().any(|it| matches!(it, Act::Unmade { .. })) {
                 break came;
-            };
+            }
+            let due = app.homes.due(now).expect("it is tried again");
             assert!(came.is_empty(), "nothing is made in answer: {came:?}");
             assert!(due > now.steady);
             app.clock.pass(due - now.steady);
@@ -3382,7 +3468,7 @@ fn a_page_that_ends_by_itself_answers_nothing() {
         app.says_by(Command::SystemVerdict, says);
         app.says_by(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
         assert_eq!(app.did(), Vec::<String>::new(), "{what}");
-        assert_eq!(app.homes.aside(), 0, "{what}");
+        assert_eq!(app.homes.what_waits().aside, 0, "{what}");
         let told = app.told();
         assert!(!told.iter().any(|it| it["msg"]["t"] == "ret"), "{what}");
         assert!(!app.sent["bob"].iter().any(|it| it["t"] == "call"));
@@ -3587,7 +3673,7 @@ impl App {
     /// There is a newer release.
     fn hears_of(&mut self, of: &str) {
         let now = self.now();
-        let acts = self.homes.newer(version(of), now);
+        let acts = self.homes.newer(version(of), true, now);
         self.done(acts);
     }
 
@@ -3622,7 +3708,8 @@ fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     app.did.clear();
     app.hears_of("2.2.0");
     let said = json!({"page": "update", "step": "asks", "this": "2.1.0", "newer": "2.2.0",
-        "older": ["alice", "bob"], "unknown": ["carol"], "why": null});
+        "older": ["alice", "bob"], "unknown": ["carol"], "why": null,
+        "notes": "github.com/cyfrworks/cyfr/releases"});
     assert_eq!(*app.update(), said);
     assert_eq!(app.shown["showing"]["home"], Json::Null, "it is of no home");
     // One says so only now.
@@ -3744,10 +3831,92 @@ fn where_the_system_installs_the_app_its_person_is_given_the_command() {
         "copy sudo it",
         "it is there still"
     );
-    let now = app.now();
-    let acts = app.homes.command_copied(page, Ok(()), now);
-    app.done(acts);
-    app.shown = Json::Null;
+    // It is on the clipboard: the page says so and stands, since it says
+    // what to do with it, and copies it again as often as it is asked.
+    for again in [false, true] {
+        if again {
+            app.begins_update();
+            assert_eq!(app.did().last().unwrap(), "copy sudo it");
+        }
+        let now = app.now();
+        let acts = app.homes.command_copied(page, Ok(()), now);
+        app.done(acts);
+        let mut copied = fetched.clone();
+        copied["copied"] = true.into();
+        assert_eq!(*app.update(), copied);
+    }
+    // Closed, it waits in the menus, and comes back as it was.
+    app.puts_away();
     app.pass(1);
     assert_eq!(app.shown, Json::Null);
+    assert_eq!(app.homes.update_waits(), Some(&version("2.2.0")));
+    let now = app.now();
+    let acts = app.homes.asks_update(now);
+    app.done(acts);
+    assert_eq!(app.update()["command"], "sudo it");
+}
+
+/// A release that is found while the program runs comes up over nobody's
+/// work: the menus name it, and its page comes when its person asks for it
+/// there. So does one they said "not now" to.
+#[test]
+fn an_update_comes_by_itself_only_at_a_start() {
+    let mut app = App::live();
+    assert_eq!(app.homes.update_waits(), None);
+    let now = app.now();
+    let acts = app.homes.newer(version("2.2.0"), false, now);
+    app.done(acts);
+    app.pass(1);
+    assert_eq!(app.shown, Json::Null, "nothing comes up");
+    assert_eq!(app.homes.update_waits(), Some(&version("2.2.0")));
+    let now = app.now();
+    let acts = app.homes.asks_update(now);
+    app.done(acts);
+    assert_eq!(app.update()["step"], "asks");
+    // A later one takes its place on the page that stands.
+    let now = app.now();
+    let acts = app.homes.newer(version("2.3.0"), false, now);
+    app.done(acts);
+    assert_eq!(app.update()["newer"], "2.3.0");
+    app.puts_away();
+    app.pass(1);
+    assert_eq!(app.shown, Json::Null, "not now");
+    assert_eq!(app.homes.update_waits(), Some(&version("2.3.0")));
+    let now = app.now();
+    let acts = app.homes.asks_update(now);
+    app.done(acts);
+    assert_eq!(app.update()["newer"], "2.3.0");
+    // While something else is up it waits for that, as the start's does.
+    app.puts_away();
+    let now = app.now();
+    let mut acts = app.homes.open_switcher(now);
+    acts.extend(app.homes.asks_update(now));
+    app.done(acts);
+    assert_eq!(app.shown["page"]["page"], "homes");
+}
+
+/// A home that is known and does not come back is given thirty seconds
+/// before its row says so, and says so no more once it is there.
+#[test]
+fn the_row_of_a_home_that_does_not_come_back_says_so_after_a_while() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    let row = |app: &App| app.shown["page"]["homes"][0].clone();
+    assert_eq!(row(&app)["state"], "live");
+    app.loses("alice");
+    assert_eq!(row(&app)["state"], "lost");
+    assert_eq!(row(&app).get("note"), None);
+    for _ in 0..29 {
+        app.pass(1_000);
+        assert_eq!(row(&app)["state"], "lost");
+        assert_eq!(row(&app).get("note"), None, "it is given a while");
+    }
+    app.pass(2_000);
+    assert_eq!(row(&app)["note"], json!({"unreached": {}}));
+    // It is there again.
+    app.finds("alice", ACT, 2);
+    assert_eq!(row(&app)["state"], "live");
+    assert_eq!(row(&app).get("note"), None);
 }

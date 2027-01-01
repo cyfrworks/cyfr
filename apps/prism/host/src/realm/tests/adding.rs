@@ -55,7 +55,21 @@ impl App {
         kept.homes_of(&account()).map(named).collect()
     }
 
-    /// What the page says of the last thing that was sent from it.
+    /// What the page says of the home it goes to: by its name what came of
+    /// the last try, or nothing while there is nothing to say of it yet.
+    fn came_of(&self) -> String {
+        let note = self.shown["page"]["adding"]["note"].as_object();
+        let name = note.and_then(|it| it.keys().next().cloned());
+        name.unwrap_or_default()
+    }
+
+    /// The person lets go of the home the page goes to.
+    fn stops(&mut self) {
+        self.submits(&json!({"page": "homes", "act": {"stop": {}}}));
+    }
+
+    /// What the page says of the last thing that was sent from it and came
+    /// to nothing before anybody was asked.
     fn says_why(&mut self) -> String {
         self.did()
             .into_iter()
@@ -212,28 +226,88 @@ fn a_link_brings_what_lets_its_person_in() {
     }
 }
 
+/// The page that went to it is that home's while it has the device wait, and
+/// the home is shown once its person lets the device in, with no press here.
+/// Whoever lets go of the page finds it in the list, and nothing moves then.
 #[test]
-fn a_home_whose_person_has_to_let_the_device_in_is_kept_and_says_where() {
+fn a_home_whose_person_has_to_let_the_device_in_is_waited_for_and_opens_by_itself() {
+    for lets_go in [false, true] {
+        let mut app = App::asks_to_add(Lets::Wait);
+        app.adds(CAROL);
+        assert!(app.homes.surface.is_open());
+        let waits = json!({"waits": {"says": "Let it in under Security."}});
+        assert_eq!(app.row(CAROL)["note"], waits);
+        let going = json!({"home": CAROL, "name": "carol.example", "note": waits});
+        assert_eq!(app.shown["page"]["adding"], going);
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), false)]);
+        assert_eq!(
+            app.homes.shown(),
+            Some(&origin("alice")),
+            "nothing else moves"
+        );
+        if lets_go {
+            app.stops();
+            assert_eq!(app.shown["page"].get("adding"), None);
+            assert_eq!(app.row(CAROL)["note"], waits, "it is theirs, and waits");
+        }
+        // The person lets it in, on another device of theirs.
+        let before = app.homes.generation;
+        app.did();
+        let (admits, now) = (app.carol().admits(), app.now());
+        let at = app.homes.at(&origin("carol")).unwrap();
+        let socket = app.homes.homes[at].socket(Line::Device);
+        let acts = app.homes.text(&origin("carol"), socket, &admits, now);
+        app.done(acts);
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+        if lets_go {
+            assert_eq!(app.row(CAROL).get("note"), None);
+            assert_eq!(app.homes.shown(), Some(&origin("alice")), "nor now");
+        } else {
+            assert!(!app.homes.surface.is_open(), "the page has done its work");
+            assert!(app.did().contains(&format!("destroy {before}")));
+            assert_eq!(app.homes.kept.shown, Some(origin("carol")));
+        }
+    }
+}
+
+/// A home that its person has already is given a while: that it does not
+/// answer is said only once it has not for thirty seconds. It is tried
+/// whatever becomes of the page.
+#[test]
+fn a_home_that_is_known_is_given_a_while_before_it_is_said_not_to_answer() {
     let mut app = App::asks_to_add(Lets::Wait);
     app.adds(CAROL);
-    assert!(app.homes.surface.is_open());
-    let waits = json!({"waits": {"says": "Let it in under Security."}});
-    assert_eq!(app.row(CAROL)["note"], waits);
+    app.stops();
     assert_eq!(app.keeps(), [("carol.example".to_owned(), false)]);
-    assert_eq!(
-        app.homes.shown(),
-        Some(&origin("alice")),
-        "nothing else moves"
+    app.carol().names = None;
+    app.adds(CAROL);
+    assert_eq!(app.shown["page"]["adding"]["home"], CAROL);
+    for ms in [1_000, 9_000, 19_000] {
+        assert_eq!(app.came_of(), "", "nothing is said of it yet");
+        assert_eq!(
+            app.row(CAROL)["note"]["waits"]["says"],
+            "Let it in under Security."
+        );
+        app.pass(ms);
+    }
+    app.pass(2_000);
+    assert_eq!(app.came_of(), "unreached");
+    assert!(
+        app.homes
+            .due(app.now())
+            .is_none_or(|due| due > app.now().steady),
+        "nothing is due for it any more"
     );
-    // The person lets it in, on another device of theirs.
-    let (admits, now) = (app.carol().admits(), app.now());
-    let at = app.homes.at(&origin("carol")).unwrap();
-    let socket = app.homes.homes[at].socket(Line::Device);
-    let acts = app.homes.text(&origin("carol"), socket, &admits, now);
-    app.done(acts);
-    assert_eq!(app.row(CAROL).get("note"), None);
+    // The page goes, and the home is asked on: it is there again, and lets
+    // the device in.
+    app.stops();
+    assert_eq!(
+        app.row(CAROL)["note"]["waits"]["says"],
+        "Let it in under Security."
+    );
+    (app.carol().lets, app.carol().names) = (Lets::In, Some(Ok(directory())));
+    app.pass(60_000);
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
-    assert_eq!(app.homes.shown(), Some(&origin("alice")), "nor now");
 }
 
 #[test]
@@ -242,7 +316,7 @@ fn what_is_not_added_is_said_on_the_page_and_leaves_nothing() {
     for (names, lets, reason) in [
         (Some(Err(Unnamed::Missing)), Lets::In, "no_home"),
         (Some(Ok(elsewhere)), Lets::In, "other_directory"),
-        (Some(Ok(directory())), Lets::Nobody, "not_let_in"),
+        (Some(Ok(directory())), Lets::Nobody, "refused"),
     ] {
         let mut app = App::asks_to_add(lets);
         app.carol().names = names;
@@ -250,7 +324,8 @@ fn what_is_not_added_is_said_on_the_page_and_leaves_nothing() {
         if lets == Lets::Nobody {
             app.hangs_up("carol", Close::Unproven);
         }
-        assert_eq!(app.says_why(), format!("say \"{reason}\""));
+        assert_eq!(app.came_of(), reason);
+        assert_eq!(app.shown["page"]["adding"]["home"], CAROL, "{reason}");
         assert!(
             app.homes.surface.is_open(),
             "{reason}: it is there to be tried again"
@@ -276,7 +351,7 @@ fn what_is_not_added_is_said_on_the_page_and_leaves_nothing() {
 fn a_home_that_does_not_let_the_device_in_yet_is_tried_again_beside_the_page() {
     for (names, lets, reason) in [
         (None, Lets::In, "unreached"),
-        (Some(Ok(directory())), Lets::Later, "not_now"),
+        (Some(Ok(directory())), Lets::Later, "later"),
         (Some(Ok(directory())), Lets::Unheard, "not_this_time"),
     ] {
         let tries = |app: &mut App| match lets {
@@ -287,28 +362,25 @@ fn a_home_that_does_not_let_the_device_in_yet_is_tried_again_beside_the_page() {
         app.carol().names = names;
         app.adds(CAROL);
         tries(&mut app);
-        assert_eq!(app.says_why(), format!("say \"{reason}\""));
-        // That it is tried again is said for as long as it is so: until the
-        // page is closed (`whoever_closes_the_page_adds_nothing`).
-        let goes_on = match lets {
-            Lets::Later => "is asked again.",
-            _ => "This app goes on trying until you close this window.",
-        };
-        assert!(app.said.contains(goes_on), "{reason}: {}", app.said);
+        // Of an address that is new it is said at once: it may be mistyped.
+        assert_eq!(app.came_of(), reason);
+        assert_eq!(
+            app.says_why(),
+            "",
+            "the page says it, and no sentence of the host's"
+        );
         // The page stands as it is, whatever is typed in it, and says it once.
         let page = app.shown.clone();
         let heard = app.carol().texts.len();
         for ms in [1_000, 2_000, 4_000] {
             app.pass(ms);
             tries(&mut app);
-            assert_eq!(app.says_why(), "", "{reason}");
         }
         assert_eq!(app.shown, page, "{reason}");
         // The others are lost, so the list is another, and says it too.
         app.pass(8_000);
         tries(&mut app);
-        assert_ne!(app.shown, page, "{reason}");
-        assert_eq!(app.says_why(), format!("say \"{reason}\""));
+        assert_eq!(app.came_of(), reason);
         assert!(lets == Lets::In || app.carol().texts.len() > heard);
         assert_eq!(app.row(CAROL), Json::Null, "it is none of theirs yet");
         assert_eq!(app.keeps(), [], "{reason}");
@@ -327,10 +399,9 @@ fn a_home_that_goes_by_another_address_says_which_and_lets_in_once_it_is_put_rig
     let mut app = App::asks_to_add(Lets::In);
     app.carol().goes_by = Home::parse("http://carol.example").unwrap();
     app.adds(&format!("{CAROL}/setup#{}", "0f".repeat(32)));
-    assert_eq!(app.says_why(), "say \"elsewhere\"");
-    for address in ["http://carol.example", CAROL] {
-        assert!(app.said.contains(&format!("at {address}")), "{}", app.said);
-    }
+    let note = json!({"elsewhere": {"says": "http://carol.example"}});
+    let going = json!({"home": CAROL, "name": "carol.example", "note": note});
+    assert_eq!(app.shown["page"]["adding"], going);
     assert_eq!(app.keeps(), []);
     app.carol().goes_by = origin("carol");
     app.pass(10_000);
@@ -508,11 +579,11 @@ fn a_list_that_ends_by_itself_goes_on_adding() {
     let mut app = App::asks_to_add(Lets::Later);
     app.adds(CAROL);
     app.hangs_up("carol", Close::TryAgain);
-    assert_eq!(app.says_why(), "say \"not_now\"");
+    assert_eq!(app.came_of(), "later");
     app.asking_falls();
     app.pass(250);
     assert_eq!(app.shown["page"]["page"], "homes");
-    assert_eq!(app.says_why(), "say \"not_now\"");
+    assert_eq!(app.came_of(), "later");
     // The next try has begun by now, and comes to nothing too.
     app.hangs_up("carol", Close::TryAgain);
     app.carol().lets = Lets::In;

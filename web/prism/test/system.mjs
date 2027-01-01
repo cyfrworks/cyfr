@@ -61,7 +61,7 @@ const FRAMEWORK = `(() => {
 
 async function run(keep, pictures) {
   const server = createServer(async ({ url }, answer) => {
-    const file = { "/system.html": "text/html", "/system.js": "text/javascript" }[url];
+    const file = { "/system.html": "text/html", "/system.js": "text/javascript", "/nunito.woff2": "font/woff2" }[url];
     if (file) answer.writeHead(200, { "content-type": file }).end(await readFile(at(`../native${url}`)));
     else answer.writeHead(404).end();
   });
@@ -79,12 +79,13 @@ async function run(keep, pictures) {
       const dialog = [...document.querySelectorAll("dialog")].find(({ open }) => open);
       return [dialog.offsetWidth, dialog.offsetHeight, dialog.scrollWidth <= dialog.clientWidth];
     }), [WINDOW.width, WINDOW.height, true], name);
-    // A row's keys stand on one line, however many they are: none is left alone under the others.
-    assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .row")].filter((row) => new Set([...row.querySelectorAll("button")].map((made) => Math.round(made.getBoundingClientRect().top))).size > 1).map((row) => row.innerText)), [], name);
+    // A row's keys stand on one line, however many they are: none is left alone under the others. So do those of a CYFR in the list.
+    assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .row, dialog[open] .cyfr .beside")].filter((row) => new Set([...row.querySelectorAll(row.matches(".beside") ? ":scope > button" : "button")].map((made) => Math.round(made.getBoundingClientRect().top))).size > 1).map((row) => row.innerText)), [], name);
     if (!pictures) return;
     shots++;
     // What a guard held back has come to look itself again: nothing is pictured halfway there.
-    await call(() => Promise.allSettled(document.getAnimations().map((moving) => moving.finished)).then(() => null));
+    // What turns for as long as something goes on never comes to rest, and is pictured as it turns. Nor does anything move in a part of the page that is closed.
+    await call(() => Promise.allSettled(document.getAnimations().filter((moving) => moving.effect?.getComputedTiming().iterations !== Infinity && moving.effect.target?.checkVisibility() !== false).map((moving) => moving.finished)).then(() => null));
     // As it looks by day and by night.
     for (const look of ["light", "dark"]) {
       await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: look }] });
@@ -139,8 +140,16 @@ async function run(keep, pictures) {
   const tab = async () => {
     for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   };
+  const types = (text) => page.type(text);
   const first = pages.find(({ why }) => why === "the list of whoever has no CYFR yet");
-  const lists = { "homes-first": first.page, "homes-notes": pages.find(({ why }) => why === "what there is to say of a home").page };
+  const of = (said) => pages.find(({ why }) => why === said).page;
+  const lists = {
+    "homes-first": first.page,
+    "homes-trying": of("the page while a home is gone to from it, of which there is nothing to say yet"),
+    "homes-tried": of("one that says what came of the last try"),
+    "homes-waiting": of("one whose home has the device wait for its person: it is theirs by now"),
+    "homes-notes": of("what there is to say of a home"),
+  };
   for (const [name, page] of Object.entries(lists)) {
     await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
     await arms(name);
@@ -152,20 +161,44 @@ async function run(keep, pictures) {
       await tab();
       assert.equal(await call(() => document.activeElement.textContent), "Close", "after the address");
       // Whoever has none yet is shown how one is started: the key names no address, which is the host's own.
-      await press("How to install cyfr");
+      await press("Set up your own");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { guide: {} } }, token }]);
-      // The host shows the list again, which says who is signed in and signs them out: no window has a menu yet.
+      // The host shows the page again, which says who is signed in and signs them out: no window has a menu yet.
       token = `${name}-again`;
       await says({ t: "page", showing: { token, seq: 3, home: null }, page });
       await arms(token);
       await press("Sign out");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { sign_out: {} } }, token }]);
     }
+    if (name === "homes-tried") {
+      // What there is more to say is closed until its person opens it, and is reached by the keyboard as any key is.
+      assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] details")].map((made) => made.open)), [false]);
+      await call(() => document.querySelector("dialog[open] .answers .approve").focus());
+      await tab();
+      assert.equal(await call(() => document.activeElement.textContent), "Details");
+      await types(" ");
+      assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] details")].map((made) => made.open)), [true]);
+      await picture(`${name}-details`);
+    }
+    if (name === "homes-waiting") {
+      await press("Open in browser");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { browse: { home: "https://carol.example" } } }, token }]);
+    }
     await says({ t: "close", token, why: "replaced" });
   }
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");
   await picture("homes");
+  // Whoever opens the list to go to another CYFR has typed nothing: no field has the keyboard before they go to it.
+  assert.equal(await call(() => document.activeElement.tagName), "DIALOG");
+  await page.type("x\n");
+  assert.equal((await asked()).at(-1)[1].token === "three", false, "nothing is sent by what is typed at no field");
+  // What is done with a CYFR beside opening it stands behind its three dots.
+  await call(() => document.querySelector("dialog[open] .manage summary").click());
+  await sleep(450);
+  await picture("homes-more");
+  await call(() => document.querySelector("dialog[open] .manage summary").click());
+  await call(() => document.querySelector("dialog[open] input").focus());
   await page.type("carol\n");
   assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { add: { address: "carol" } } }, token: "three" }]);
   await says({ t: "close", token: "three", why: "replaced" });
@@ -299,7 +332,7 @@ async function run(keep, pictures) {
   step("an app that is locked because the keyring is names it, and has it asked again at a press");
 
   const updates = [
-    ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], why: null }],
+    ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], why: null, notes: "github.com/cyfrworks/cyfr/releases" }],
     ["fetching", { newer: "2.2.0" }],
     ["installing", { newer: "2.2.0" }],
     ["fetched", { newer: "2.2.0", command: "sudo apt install /home/alice/.cache/run.cyfr.app/cyfr_2.2.0_amd64.deb" }],

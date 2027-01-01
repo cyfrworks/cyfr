@@ -156,6 +156,7 @@ fn step_json(step: &Step) -> Json {
             Failure::Unread => "unread",
             Failure::KeyLocked => "key_locked",
             Failure::LockUnwatched => "lock_unwatched",
+            Failure::NoBrowser => "no_browser",
         }}),
     }
 }

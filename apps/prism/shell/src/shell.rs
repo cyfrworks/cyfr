@@ -257,18 +257,18 @@ impl Shell {
 
     /// Tells the host something, and does what it says.
     pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
-        let (late, aside, elsewhere, title) = {
+        let (late, waits, title) = {
             let mut homes = held(&self.homes);
             let now = self.clock.now();
             let acts = then(&mut homes, now);
             held(&self.acts).extend(acts);
             let late = held(&self.alarm).is_late_for(homes.due(now));
-            (late, homes.aside(), homes.elsewhere(), homes.title())
+            (late, homes.what_waits(), homes.title())
         };
         if late {
             self.changed.notify_one();
         }
-        menu::counts(&self.app, aside, elsewhere);
+        menu::says(&self.app, waits);
         windows::titled(&self.app, title);
         self.carry_all();
     }

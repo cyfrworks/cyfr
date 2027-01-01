@@ -89,10 +89,19 @@ export class FormDialog {
       if (stays || this.#leaves) event.preventDefault();
       if (!stays) this.end();
     });
-    trapFocus(this.dialog, () => this.#controls().filter(({ disabled }) => !disabled));
+    trapFocus(this.dialog, () => this.#reached());
   }
 
   readonly #controls = () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")];
+
+  /** What Tab goes round: each control that takes a press now, and what opens or closes a part of the page. Nothing of a part that is closed is among them. */
+  #reached(): HTMLElement[] {
+    const inSight = (it: HTMLElement) => {
+      const shut = it.closest("details:not([open])");
+      return !shut || (it.tagName.toLowerCase() === "summary" && it.parentElement === shut);
+    };
+    return [...this.dialog.querySelectorAll<HTMLElement>("input, select, textarea, button, summary")].filter((it) => !(it as Control).disabled && inSight(it));
+  }
 
   /**
    * Whether what stands there is a word of the kernel's that only just came: one with nothing to send, within the
@@ -159,11 +168,23 @@ export class FormDialog {
   /** Says something that goes on and that its person cannot call off. It has no key, a second Escape brings it straight back, and it stays until something else is shown or it is ended. */
   stands(title: string, ...sentences: string[]): void {
     this.end("closed", false);
+    this.#faces(undefined);
     this.#stays = [title, ...sentences];
     this.dialog.setAttribute("aria-busy", "true");
-    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...sentences.map((sentence) => el("p", {}, sentence)), this.notice);
+    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...sentences.map((sentence) => el("p", { class: "lead" }, sentence)), this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#shown();
+  }
+
+  /** Which page of the desktop app's own stands there, for how it is laid out: none, for any other form. */
+  #faces(face: string | undefined): void {
+    if (face) this.dialog.setAttribute("data-face", face);
+    else this.dialog.removeAttribute("data-face");
+  }
+
+  /** The same, for what stands by `stands`. */
+  faces(face: string): void {
+    this.#faces(face);
   }
 
   /** What was signed for is at work no longer, and nothing is said of how it ended. */
@@ -187,10 +208,14 @@ export class FormDialog {
    * called where that is said better than *Continue*, *Cancel* and *Close*. `onward` says that going on gives nothing
    * away, as what there is to do after something never does, and `callsOff` that closing it calls off what is under way,
    * as it does wherever a page with nothing to send has a word of its own for that. Where whoever asked for it calls it
-   * off (`called`), it closes.
+   * off (`called`), it closes. A page of the desktop app's own says which it is (`face`), for how it is laid out, may
+   * have something stand over its title (`above`) and after its answers (`below`), which comes after them for the
+   * keyboard too, and is one that is looked at before anything is typed in it where it says so (`reads`): the dialog
+   * has the focus then, and no field.
    */
-  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close" }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean } = {}): Promise<Filled> {
+  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close", face, above = [], below = [], reads = false }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean; face?: string; above?: HTMLElement[]; below?: HTMLElement[]; reads?: boolean } = {}): Promise<Filled> {
     this.end("closed", false);
+    this.#faces(face);
     this.#left = false;
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
@@ -200,7 +225,7 @@ export class FormDialog {
     const send = el("button", { type: "submit", class: "approve" }, sends);
     const more = next ? [this.guard.button(...next, { class: "approve" }, "guard")] : submit ? [send] : [];
     // What came of a press stands with the answers, which stay in sight however long the form is.
-    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, close, ...more));
+    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, close, ...more), ...below);
     const typed = new Set<HTMLInputElement | HTMLTextAreaElement>();
     form.addEventListener("input", ({ target }) => {
       const field = target as HTMLInputElement | HTMLTextAreaElement;
@@ -229,11 +254,11 @@ export class FormDialog {
         this.status.textContent = outcome.refusal.message;
       });
     }, "all", form);
-    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
+    this.dialog.replaceChildren(this.whose, ...above, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", { class: "lead" }, sentence)] : []), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#shown();
     // The first field has the focus, also in a dialog that stood open, and also where a key stands before that field, which a browser would give it to.
-    const first = submit ? form.querySelectorAll<Control>("input, select, textarea")[0] : undefined;
+    const first = reads ? this.dialog : submit ? form.querySelectorAll<Control>("input, select, textarea")[0] : undefined;
     // With nothing to fill in the way on has it where that gives nothing away, and else what closes the page. What calls off something under way is pressed by nobody who only meant to go on: the dialog has it then.
     const key = onward ? more[0] : callsOff ? this.dialog : close;
     // What is typed for the system's own window fills in nothing here and presses nothing: the dialog has it then.

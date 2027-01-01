@@ -850,6 +850,8 @@ fn a_document_registers_once_and_without_a_token() {
         Page::Homes {
             homes: Vec::new(),
             account: None,
+            adds: false,
+            adding: None,
         },
         0,
     );
@@ -936,6 +938,8 @@ fn a_surface_that_cannot_be_made_is_given_up() {
         let form = Page::Homes {
             homes: Vec::new(),
             account: None,
+            adds: false,
+            adding: None,
         };
         let (form, _) = surface.queue_page(None, form, 0);
         let (mut now, mut made) = (0, 0);
@@ -1433,6 +1437,8 @@ fn nothing_opens_over_what_is_presented() {
     let page = || Page::Homes {
         homes: Vec::new(),
         account: None,
+        adds: false,
+        adding: None,
     };
     let fact = || {
         vec![Fact {
@@ -1497,6 +1503,8 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
     let number = desk.page(Page::Homes {
         homes,
         account: None,
+        adds: false,
+        adding: None,
     });
     let show = |home: &str| json!({"page": "homes", "act": {"show": {"home": home}}});
     assert!(
@@ -1704,6 +1712,8 @@ fn a_request_that_is_given_up_takes_its_page_away() {
         Page::Homes {
             homes: Vec::new(),
             account: None,
+            adds: false,
+            adding: None,
         },
         now,
     );

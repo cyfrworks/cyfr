@@ -82,7 +82,10 @@ test("the desktop app has the application a home serves, and its own system docu
   const [page, script] = await Promise.all(["system.html", "system.js"].map((name) => readFile(join(out, name), "utf8"))) as [string, string];
   assert.match(page, /<script src="system\.js" defer><\/script>/);
   // The stricter of the two policies it is under says what it may load and whom it may ask.
-  assert.match(page, /content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http:\/\/ipc\.localhost; require-trusted-types-for 'script'"/);
+  assert.match(page, /content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src ipc: http:\/\/ipc\.localhost; require-trusted-types-for 'script'"/);
+  // Its type is the application's, which stands beside it in the bundle: the script names that file and no other address.
+  assert.ok(served.includes("nunito.woff2"));
+  assert.deepEqual([...script.matchAll(/url\(([^)]*)\)/g)].map(([, named]) => named), ["./nunito.woff2"]);
   for (const name of ["sessionStorage", "localStorage", "WebSocket", "fetch(", "location."]) assert.equal(script.includes(name), false, name);
 });
 

@@ -375,6 +375,9 @@ struct Enrolled {
     /// How long what is owed waits before it is made again, and until when.
     wait: Retry,
     due: Option<Steady>,
+    /// Since when it has not answered and until when nothing is said of that,
+    /// and what is said then.
+    unanswered: Option<(Steady, Note)>,
 }
 
 impl Enrolled {
@@ -549,6 +552,8 @@ pub struct Homes {
     unkept: Option<Steady>,
     /// The home that is gone to for the page that asks to add one.
     adding: Option<Adding>,
+    /// Whether its person asked for the page that adds one, and not the list.
+    adds: bool,
     /// Whoever asked for the menu at the name of the home, while that is open.
     offering: Option<Asker>,
     /// The page a sign-in is on, and what it says.
@@ -643,6 +648,7 @@ impl Homes {
             kept: Kept::default(),
             unkept: None,
             adding: None,
+            adds: false,
             offering: None,
             step: Step::Start,
             trial: Trial::default(),
@@ -769,6 +775,7 @@ impl Homes {
             over: BTreeMap::new(),
             wait: Retry::default(),
             due: None,
+            unanswered: None,
         });
         Ok(())
     }
@@ -1887,6 +1894,7 @@ impl Homes {
                 self.keys.asks_to_open();
                 self.show_rows(now, acts);
             }
+            Submit::Homes(HomesAct::Stop) => self.stops_adding(number, now, acts),
             Submit::Homes(HomesAct::Guide) => {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
@@ -1945,9 +1953,7 @@ impl Homes {
 
     /// The system document of `instance` hands over its channel.
     pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        let mut acts = self.on_surface(now, |surface| surface.listen(instance, now.steady));
-        self.says_of_adding(now, &mut acts);
-        acts
+        self.on_surface(now, |surface| surface.listen(instance, now.steady))
     }
 
     /// A response of that document's, by the command it came by.
@@ -2050,6 +2056,7 @@ impl Homes {
             let hides = state != DeviceState::KeyLocked;
             acts.extend(self.on_surface(now, |surface| surface.locked(hides, now.steady)));
             self.rest(now, &mut acts);
+            self.waits_for_none();
         }
         self.follow_rows(now, &mut acts);
         acts
@@ -2468,17 +2475,13 @@ impl Homes {
         }
     }
 
-    /// How many cards wait that their person set aside, of every home.
-    pub fn aside(&self) -> usize {
-        self.surface.aside()
-    }
-
     /// An entry of the program's menu was pressed. Nothing of it opens over
     /// what is presented, and a page of a home is of the one that is shown.
     pub fn pressed(&mut self, entry: Entry, now: Now) -> Vec<Act> {
         match entry {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
+            Entry::Update => self.asks_update(now),
             Entry::SignOut => self.sign_out(now),
             Entry::Security => {
                 let mut acts = Vec::new();
@@ -2499,9 +2502,15 @@ impl Homes {
 
     /// Opens the switcher from the app's own menu.
     pub fn open_switcher(&mut self, now: Now) -> Vec<Act> {
+        self.opens_homes(false, now)
+    }
+
+    /// Opens the page of the homes: the list, or what `adds` one.
+    fn opens_homes(&mut self, adds: bool, now: Now) -> Vec<Act> {
         if self.surface.busy().is_some() {
             return Vec::new();
         }
+        self.adds = adds;
         let page = self.switcher();
         let mut acts = Vec::new();
         self.present(page, now, &mut acts);
@@ -2756,6 +2765,7 @@ impl Homes {
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
+            .chain(self.unanswered_is_due())
             .min()
     }
 
@@ -2798,6 +2808,7 @@ impl Homes {
         }
         let done = self.sign_in.tick(now.wall);
         self.signed(done, now, &mut acts);
+        self.follow_rows(now, &mut acts);
         acts
     }
 }

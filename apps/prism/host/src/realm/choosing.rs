@@ -10,7 +10,7 @@ use super::{Act, Enrolled, Homes};
 use crate::bridge::{FormEnd, Reply};
 use crate::outside::Now;
 use crate::realm::Asker;
-use crate::system::menu::{self, Choice, Offer};
+use crate::system::menu::{self, Choice, Offer, Waits};
 use crate::system::page::Note;
 
 impl Homes {
@@ -38,6 +38,9 @@ impl Homes {
             .collect();
         lines.push(Offer::new(Choice::Add, "Add a CYFR…"));
         lines.push(Offer::new(Choice::All, "Your CYFRs…"));
+        if let Some(newer) = self.update_waits() {
+            lines.push(Offer::new(Choice::Update, menu::update(newer)));
+        }
         lines
     }
 
@@ -51,19 +54,21 @@ impl Homes {
         }
     }
 
-    /// How many cards wait that were set aside and are of another home than
-    /// the one that is shown. That one's page counts its own, and knows of no
-    /// other: of these the program's own menu and title say so.
-    pub fn elsewhere(&self) -> usize {
-        self.shown()
-            .map_or(0, |home| self.surface.aside_beside(home))
+    /// What waits, for the program's own menu.
+    pub fn what_waits(&self) -> Waits {
+        let beside = |home| self.surface.aside_beside(home);
+        Waits {
+            aside: self.surface.aside(),
+            elsewhere: self.shown().map_or(0, beside),
+            newer: self.update_waits().cloned(),
+        }
     }
 
     /// What the application's window is called: by the home that is shown. It
     /// stands where others see it: of the cards that wait elsewhere it says how
     /// many, and neither what they ask nor at which home.
     pub fn title(&self) -> String {
-        let head = menu::head(self.elsewhere());
+        let head = self.what_waits().head();
         match self.shown().and_then(|home| self.at(home)) {
             Some(at) => format!("{} · {head}", self.told_apart(&self.homes[at])),
             None => head,
@@ -99,7 +104,9 @@ impl Homes {
         acts.extend(match choice {
             None => Vec::new(),
             Some(Choice::Home(home)) if self.is_open_to(&home) => self.show(&home, now),
-            Some(_) => self.open_switcher(now),
+            Some(Choice::Add) => self.opens_homes(true, now),
+            Some(Choice::Update) => self.asks_update(now),
+            Some(Choice::Home(_) | Choice::All) => self.open_switcher(now),
         });
         acts
     }

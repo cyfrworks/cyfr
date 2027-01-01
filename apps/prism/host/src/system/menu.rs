@@ -7,6 +7,7 @@
 //! `Homes::pressed` and `Homes::chose`.
 
 use prima::identity::grammar::Home;
+use semver::Version;
 
 /// One entry of the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,11 +16,19 @@ pub enum Entry {
     Homes,
     /// Takes up again the cards that were set aside.
     Cards,
+    /// Leads to the page of the newer release, while there is one.
+    Update,
     SignOut,
 }
 
 impl Entry {
-    pub const ALL: [Self; 4] = [Self::Security, Self::Homes, Self::Cards, Self::SignOut];
+    pub const ALL: [Self; 5] = [
+        Self::Security,
+        Self::Homes,
+        Self::Cards,
+        Self::Update,
+        Self::SignOut,
+    ];
 
     /// What a press of it is told by.
     pub const fn id(self) -> &'static str {
@@ -27,6 +36,7 @@ impl Entry {
             Self::Security => "security",
             Self::Homes => "homes",
             Self::Cards => "cards",
+            Self::Update => "update",
             Self::SignOut => "sign_out",
         }
     }
@@ -36,34 +46,61 @@ impl Entry {
         Self::ALL.into_iter().find(|entry| entry.id() == id)
     }
 
-    /// What it is called while `aside` cards wait that were set aside.
-    pub fn label(self, aside: usize) -> String {
-        match (self, aside) {
-            (Self::Security, _) => "Security".to_owned(),
-            (Self::Homes, _) => "Your CYFRs".to_owned(),
-            (Self::SignOut, _) => "Sign out".to_owned(),
-            (Self::Cards, 0) => "No cards waiting".to_owned(),
-            (Self::Cards, 1) => "1 card waiting".to_owned(),
-            (Self::Cards, more) => format!("{more} cards waiting"),
+    /// What it is called while `waits` is how all stands.
+    pub fn label(self, waits: &Waits) -> String {
+        match self {
+            Self::Security => "Security".to_owned(),
+            Self::Homes => "Your CYFRs".to_owned(),
+            Self::Cards => match waits.aside {
+                0 => "No cards waiting".to_owned(),
+                1 => "1 card waiting".to_owned(),
+                more => format!("{more} cards waiting"),
+            },
+            Self::Update => match &waits.newer {
+                Some(newer) => update(newer),
+                None => "No update waiting".to_owned(),
+            },
+            Self::SignOut => "Sign out".to_owned(),
         }
     }
 
-    /// Whether it can be pressed then: there is nothing to take up where
-    /// nothing was set aside.
-    pub const fn is_live(self, aside: usize) -> bool {
-        !matches!(self, Self::Cards) || aside > 0
+    /// Whether it can be pressed then: what leads to something that waits
+    /// leads nowhere where nothing does.
+    pub const fn is_live(self, waits: &Waits) -> bool {
+        match self {
+            Self::Cards => waits.aside > 0,
+            Self::Update => waits.newer.is_some(),
+            Self::Security | Self::Homes | Self::SignOut => true,
+        }
     }
 }
 
-/// What the program is called over that menu, and in its window's title, while
-/// `elsewhere` cards wait that were set aside and are of another home than the
-/// one that is shown.
-pub fn head(elsewhere: usize) -> String {
-    match elsewhere {
-        0 => "CYFR".to_owned(),
-        1 => "CYFR · 1 card waiting elsewhere".to_owned(),
-        more => format!("CYFR · {more} cards waiting elsewhere"),
+/// What waits, as the program's menu says it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Waits {
+    /// How many cards were set aside, of every home.
+    pub aside: usize,
+    /// How many of them are of another home than the one that is shown. That
+    /// one's page counts its own, and knows of no other.
+    pub elsewhere: usize,
+    /// The newer release there is, for as long as the program is not that one.
+    pub newer: Option<Version>,
+}
+
+impl Waits {
+    /// What the program is called over its menu, and in its window's title.
+    pub fn head(&self) -> String {
+        match self.elsewhere {
+            0 => "CYFR".to_owned(),
+            1 => "CYFR · 1 card waiting elsewhere".to_owned(),
+            more => format!("CYFR · {more} cards waiting elsewhere"),
+        }
     }
+}
+
+/// What leads to the page of the release `newer`, in either menu.
+pub fn update(newer: &Version) -> String {
+    format!("Update to {newer}…")
 }
 
 /// What is chosen in the menu at the name of the home that is shown. A page
@@ -77,6 +114,8 @@ pub enum Choice {
     Add,
     /// All of them, to name one or to take one out.
     All,
+    /// The page of the newer release there is.
+    Update,
 }
 
 /// One line of that menu.
@@ -111,18 +150,32 @@ mod tests {
     }
 
     #[test]
-    fn the_cards_that_wait_are_counted_and_nothing_else_is() {
-        let labels = |aside| Entry::ALL.map(|entry| entry.label(aside));
+    fn what_waits_is_said_and_led_to_and_else_it_says_that_nothing_does() {
+        let labels = |waits: &Waits| Entry::ALL.map(|entry| entry.label(waits));
+        let live = |waits: &Waits| Entry::ALL.map(|entry| entry.is_live(waits));
+        let mut waits = Waits::default();
         assert_eq!(
-            labels(0),
-            ["Security", "Your CYFRs", "No cards waiting", "Sign out"]
+            labels(&waits),
+            [
+                "Security",
+                "Your CYFRs",
+                "No cards waiting",
+                "No update waiting",
+                "Sign out"
+            ]
         );
-        assert_eq!(labels(1)[2], "1 card waiting");
-        assert_eq!(labels(12)[2], "12 cards waiting");
-        assert_eq!(
-            Entry::ALL.map(|entry| entry.is_live(0)),
-            [true, true, false, true]
-        );
-        assert!(Entry::ALL.iter().all(|entry| entry.is_live(1)));
+        assert_eq!(live(&waits), [true, true, false, false, true]);
+        assert_eq!(waits.head(), "CYFR");
+        waits = Waits {
+            aside: 1,
+            elsewhere: 1,
+            newer: Some(Version::new(2, 2, 0)),
+        };
+        assert_eq!(labels(&waits)[2..4], ["1 card waiting", "Update to 2.2.0…"]);
+        assert_eq!(live(&waits), [true; 5]);
+        assert_eq!(waits.head(), "CYFR · 1 card waiting elsewhere");
+        (waits.aside, waits.elsewhere) = (12, 11);
+        assert_eq!(labels(&waits)[2], "12 cards waiting");
+        assert_eq!(waits.head(), "CYFR · 11 cards waiting elsewhere");
     }
 }

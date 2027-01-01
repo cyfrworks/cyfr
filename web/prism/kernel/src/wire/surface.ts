@@ -17,13 +17,13 @@ export type HomeFace = { name: string; origin: string; account: AccountFace };
 export type Showing = { token: string; seq: number; home: HomeFace | null; rests?: true };
 
 /** What there is to say of a home beside how it is connected: by its name, and with the home's own words where it has any. */
-export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { elsewhere: { says: string } } | { [name in "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
+export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { elsewhere: { says: string } } | { [name in "unreached" | "not_this_time" | "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
 /** One home in the list of a person's own. */
 export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread";
+export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
@@ -51,11 +51,12 @@ export type HostPage =
   | { page: "works"; later?: true }
   | ({ page: "notice" } & Notice)
   /** A newer release of the app: `this` and `newer` are the two versions, `older` the CYFRs of an older release than the newer one and `unknown` those that have not said theirs, each by its name, and `why` what came of it before. */
-  | { page: "update"; step: "asks"; this: string; newer: string; older: string[]; unknown: string[]; why: string | null }
+  | { page: "update"; step: "asks"; this: string; newer: string; older: string[]; unknown: string[]; why: string | null; notes: string }
   | { page: "update"; step: "fetching" | "installing"; newer: string }
-  /** The system installs it, by this command of its person's. */
-  | { page: "update"; step: "fetched"; newer: string; command: string }
-  | { page: "homes"; homes: HomeRow[]; account?: AccountFace }
+  /** The system installs it, by this command of its person's, which is on the clipboard where they had it `copied`. */
+  | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
+  /** `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet. */
+  | { page: "homes"; homes: HomeRow[]; account?: AccountFace; adds?: true; adding?: { home: string; name: string; note?: Note } }
   /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
   | { page: "sign_in"; step: "start"; accounts: string; account?: AccountFace; others?: true }
   | { page: "sign_in"; step: "waiting"; accounts: string; name: string; code: string }
@@ -87,7 +88,7 @@ export type ToSurface =
 
 /** What a page of the app's own sends. */
 export type Submission =
-  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } | { guide: object } | { sign_out: object } }
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } | { stop: object } | { guide: object } | { sign_out: object } }
   | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } | { confirm: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }
