@@ -324,21 +324,53 @@ fn said_avatar(rows: &impl ScopedRead, row: &CrewRow) -> Result<Option<Avatar>, 
     avatar.transpose().map_err(|_| UNREADABLE)
 }
 
-/// Holds a face to what this release ships: each name and each colour is one
-/// of the set's, and no slot is filled twice.
-fn judged(avatar: &Avatar, faces: Option<&Faces>) -> Result<(), Refusal> {
-    let faces = faces.ok_or(NO_SUCH_FACE)?;
-    let fur = avatar.fur.as_deref().is_none_or(|it| faces.has_fur(it));
-    let glow = avatar.glow.as_deref().is_none_or(|it| faces.has_glow(it));
-    let worn = avatar.worn.as_deref().unwrap_or_default();
+/// Holds what is changed of a face to what this release ships, and answers
+/// the face as it is kept: what it wears in the order of the set's slots. A
+/// name that stands as it `stood` is kept whatever it is: what a later
+/// release has no more is not drawn, stops no other change, and is taken off
+/// by leaving it out. What is new is one of the set's, and no slot is filled
+/// twice.
+fn judged(
+    avatar: &Avatar,
+    stood: Option<&Avatar>,
+    faces: Option<&Faces>,
+) -> Result<Avatar, Refusal> {
+    let has = |now: &Option<String>, of: fn(&Faces, &str) -> bool| {
+        faces.is_some_and(|faces| now.as_deref().is_some_and(|name| of(faces, name)))
+    };
+    let palette = avatar.palette.is_none()
+        || stood.is_some_and(|stood| stood.palette == avatar.palette)
+        || has(&avatar.palette, Faces::has_palette);
+    let glow = avatar.glow.is_none()
+        || stood.is_some_and(|stood| stood.glow == avatar.glow)
+        || has(&avatar.glow, Faces::has_glow);
+    let mut worn = avatar.worn.clone().unwrap_or_default();
+    let before = stood.and_then(|it| it.worn.as_deref()).unwrap_or_default();
     let is_of_the_set = worn.iter().enumerate().all(|(at, it)| {
-        let tone = |tone: &Option<String>| tone.as_deref().is_none_or(|it| faces.has_swatch(it));
-        let once = worn[..at].iter().all(|before| before.slot != it.slot);
-        once && faces.has_part(&it.slot, &it.part) && tone(&it.main) && tone(&it.accent)
+        let once = worn[..at].iter().all(|other| other.slot != it.slot);
+        let stood = before.iter().find(|other| other.slot == it.slot);
+        let stood = stood.filter(|stood| stood.part == it.part);
+        let part = stood.is_some() || faces.is_some_and(|faces| faces.has_part(&it.slot, &it.part));
+        let main = it.main.is_none()
+            || stood.is_some_and(|stood| stood.main == it.main)
+            || has(&it.main, Faces::has_swatch);
+        let accent = it.accent.is_none()
+            || stood.is_some_and(|stood| stood.accent == it.accent)
+            || has(&it.accent, Faces::has_swatch);
+        once && part && main && accent
     });
-    (fur && glow && is_of_the_set)
-        .then_some(())
-        .ok_or(NO_SUCH_FACE)
+    if !(palette && glow && is_of_the_set) {
+        return Err(NO_SUCH_FACE);
+    }
+    // The same face is the same revision, in whichever order it was sent.
+    let place = |slot: &str| faces.map_or(0, |faces| faces.place(slot));
+    worn.sort_by(|one, other| {
+        (place(&one.slot), &one.slot).cmp(&(place(&other.slot), &other.slot))
+    });
+    Ok(Avatar {
+        worn: avatar.worn.as_ref().map(|_| worn),
+        ..avatar.clone()
+    })
 }
 
 /// The digest of what the row says, of one that came with `brought`, if it
@@ -680,11 +712,8 @@ impl Crew {
         if name == SOUL && retired {
             return Err(NOT_RETIRED);
         }
-        if let Some(avatar) = &args.avatar {
-            if name == SOUL || name == RULES {
-                return Err(OWN_FACE);
-            }
-            judged(avatar, faces)?;
+        if args.avatar.is_some() && (name == SOUL || name == RULES) {
+            return Err(OWN_FACE);
         }
         let reagent = match &args.brain {
             Some(Brain::Model(it)) => Some(EntryRef::parse(&it.reagent).map_err(|_| BAD_BRAIN)?),
@@ -706,6 +735,15 @@ impl Crew {
         {
             return Ok(CrewSetAnswer::Changed { revision: at });
         }
+        // What is changed of a face is judged, beside what it was.
+        let stood = match (&args.avatar, &stands) {
+            (Some(_), Some(row)) => said_avatar(rows, row)?,
+            _ => None,
+        };
+        let avatar = args.avatar.as_ref();
+        let avatar = avatar
+            .map(|it| judged(it, stood.as_ref(), faces))
+            .transpose()?;
         let release = brought(rows, name, stands.as_ref())?;
         let is_new = stands.is_none() && release.is_none();
         if is_new && after(rows, "member", "", MOST)?.len() as u64 >= MOST {
@@ -725,7 +763,7 @@ impl Crew {
             own: args.text.is_some() && comes.is_some(),
             tools: args.tools.as_deref(),
             brain: args.brain.as_ref(),
-            avatar: args.avatar.as_ref(),
+            avatar: avatar.as_ref(),
         };
         // To say what is so already makes no revision of it.
         let digest = content.digest()?;

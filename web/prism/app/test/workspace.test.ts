@@ -623,23 +623,23 @@ test("a guest is told who invited them, and asks them for a key with words they 
     const told = at.body.classed("first")[0] as Page;
     return { at, told, welcome: () => told.tagged("header")[0]?.tagged("p").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), acts: () => told.classed("its-aqua")[0]?.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent) };
   };
-  const by = await first("bob", ["bob", "eve"]);
+  const by = await first(bob, ["bob", "eve"]);
   assert.deepEqual([by.welcome(), by.acts()], [["This is Home. @bob invited you."], ["Ask @bob for one", "Add a key"]]);
   assert.match(by.told.textContent, /needs a model key to reply\. Ask @bob for one, or add your own\./);
   await by.at.press("Ask @bob for one");
   await settle();
   assert.deepEqual([by.at.asked("shared_thread.pair"), by.at.heading(), (by.at.body.tagged("textarea")[0] as Page).value, by.at.asked("message.send")], [[{ person: bob }], "@bob", "Could you share a key for my Aqua with me?", []]);
-  // Nobody is named where the home names nobody, where they are here no more, and where it may be either of two.
-  for (const [named, names] of [[undefined, ["bob", "eve"]], ["ann", ["bob", "eve"]], ["bob", ["bob", "bob"]]] as const) {
-    const not = await first(named, [...names]);
-    assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Add a key", "Open Your Aqua"]], `${named} of ${names}`);
+  // Nobody is named where the home names nobody, and where they are here no more.
+  for (const named of [undefined, fixtureId("usr", 3)]) {
+    const not = await first(named, ["bob", "eve"]);
+    assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Add a key", "Open Your Aqua"]], `${named}`);
     assert.match(not.told.textContent, /Whoever runs this CYFR can share one with you/);
   }
   // One that is reached by a private link is called by nothing but that it is a CYFR, which says nothing of where one is.
-  assert.deepEqual((await first("bob", ["bob", "eve"], {}, "CYFR")).welcome(), ["@bob invited you."]);
+  assert.deepEqual((await first(bob, ["bob", "eve"], {}, "CYFR")).welcome(), ["@bob invited you."]);
   assert.deepEqual((await first(undefined, ["bob", "eve"], {}, "CYFR")).welcome(), []);
   // One who has a key is told how that stands, and to ask nobody.
-  const lent = await first("bob", ["bob", "eve"], {
+  const lent = await first(bob, ["bob", "eve"], {
     "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false }], more: false } },
     "share.list": { shares: { yours: [], offered: [], more: false } },
     "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },

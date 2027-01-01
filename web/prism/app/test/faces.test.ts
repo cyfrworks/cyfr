@@ -25,8 +25,8 @@ const few: Parts = {
   canvas: 512,
   colours: [{ fur: "#111111" }, { fur: "#222222" }, { fur: "#333333" }],
   furs: [["dark", "Dark"], ["mid", "Mid"], ["pale", "Pale"]],
-  glows: ["#aaaaaa", "#bbbbbb"],
-  swatches: ["#c00000", "#00c000"],
+  glows: [["dawn", "Dawn", "#aaaaaa"], ["dusk", "Dusk", "#bbbbbb"]],
+  swatches: [["red", "Red", "#c00000"], ["green", "Green", "#00c000"]],
   slots: [{ slot: "head", title: "Character", always: true, view: [0, 0, 512, 512], parts: [part("one", 1)] }, { slot: "hat", title: "Hat", always: false, view: [10, 20, 30, 40], parts: [part("cap", 2), part("crown", 3)] }],
 };
 /** Which circles stand in the face of `name`, from the back to the front. */
@@ -41,19 +41,19 @@ test("a face its person chose is drawn as chosen: its parts and colours, each pa
   const drawn = (name: string, chosen: Parameters<typeof faceOf>[3]) => drawnAt(faceOf(few, name, false, chosen));
   const circles = (text: string) => [...text.matchAll(/r="(\d+)" fill="(#[0-9a-f]+)" stroke="(#[0-9a-f]+)"/g)].map(([, r, fill, stroke]) => [Number(r), fill, stroke]);
   // "ada" wears no hat by its name. Chosen, it wears the crown in red, on fur that is pale: the head keeps its own colour.
-  assert.deepEqual(circles(drawn("ada", { fur: "pale", worn: [{ slot: "hat", part: "crown", main: "#c00000" }] })), [[1, "#000001", "#333333"], [3, "#c00000", "#333333"]]);
+  assert.deepEqual(circles(drawn("ada", { palette: "pale", worn: [{ slot: "hat", part: "crown", main: "red" }] })), [[1, "#000001", "#333333"], [3, "#c00000", "#333333"]]);
   // The same choice is the same face on whoever wears it, but for what it leaves to the name.
-  assert.equal(drawn("ada", { fur: "pale", worn: [{ slot: "head", part: "one" }, { slot: "hat", part: "cap" }] }), drawn("scout", { fur: "pale", worn: [{ slot: "head", part: "one" }, { slot: "hat", part: "cap" }] }));
+  assert.equal(drawn("ada", { palette: "pale", worn: [{ slot: "head", part: "one" }, { slot: "hat", part: "cap" }] }), drawn("scout", { palette: "pale", worn: [{ slot: "head", part: "one" }, { slot: "hat", part: "cap" }] }));
   // A choice that names nothing worn leaves a slot empty that may be, and fills by the name one that never is. Its fur is by the name.
   assert.deepEqual(circles(drawn("scout", {})).map(([r]) => r), [1]);
   assert.equal(circles(drawn("scout", {}))[0]?.[2], circles(drawnAt(faceOf(few, "scout")))[0]?.[2]);
   // A part that the drawings have no more is not drawn, and nothing of what was written reaches the picture.
-  assert.deepEqual(circles(drawn("ada", { fur: "gone", worn: [{ slot: "hat", part: "\"><script>" }, { slot: "nowhere", part: "cap" }] })).map(([r]) => r), [1]);
+  assert.deepEqual(circles(drawn("ada", { palette: "gone", glow: "#aaaaaa", worn: [{ slot: "hat", part: "\"><script>" }, { slot: "nowhere", part: "cap" }, { slot: "head", part: "one", main: "url(#x)" }] })).map(([r]) => r), [1]);
   // A part by itself is that part alone, in its own colours and the character's, seen where its slot lies.
-  const alone = drawnAt(partOf(few, "ada", { slot: "hat", part: "cap", main: "#00c000" }, { fur: "pale" }));
+  const alone = drawnAt(partOf(few, "ada", { slot: "hat", part: "cap", main: "green" }, { palette: "pale" }));
   assert.deepEqual([circles(alone), /viewBox="10 20 30 40"/.test(alone)], [[[200, "#00c000", "#333333"]], true]);
   // What nobody chose is by the name, which says what that is.
-  assert.deepEqual([byName(few, "ada"), byName(few, "scout").worn], [{ fur: byName(few, "ada").fur, worn: [{ slot: "head", part: "one" }] }, [{ slot: "head", part: "one" }, { slot: "hat", part: "crown" }]]);
+  assert.deepEqual([byName(few, "ada"), byName(few, "scout").worn], [{ palette: byName(few, "ada").palette, worn: [{ slot: "head", part: "one" }] }, [{ slot: "head", part: "one" }, { slot: "hat", part: "crown" }]]);
   assert.equal(drawn("scout", byName(few, "scout")), drawnAt(faceOf(few, "scout")));
 });
 

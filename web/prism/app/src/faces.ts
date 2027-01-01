@@ -26,13 +26,15 @@ export interface Parts {
   colours: readonly Readonly<Record<string, string>>[];
   /** What each of those is called: by the set, and to a person. */
   furs: readonly (readonly [name: string, title: string])[];
-  /** The lights of what is lit, the set's own first. */
-  glows: readonly string[];
+  /** The lights of what is lit, the set's own first: each by its name, with what it is called and the colour it is. */
+  glows: readonly Named[];
   /** What the two colours of a part's own are chosen from. */
-  swatches: readonly string[];
+  swatches: readonly Named[];
   /** From the back to the front. One that is not `always` filled may stay empty. A part says which colours of its own it has, as it comes. */
   slots: readonly { slot: string; title: string; always: boolean; /** Where its parts lie on what a face is drawn on. */ view: readonly [x: number, y: number, width: number, height: number]; parts: readonly (readonly [name: string, small: Layers, large: Layers, tones: Tones])[] }[];
 }
+/** A colour of the set: its name there, what a person reads of it, and the colour. */
+export type Named = readonly [name: string, title: string, colour: string];
 /** The two colours of a part's own. */
 export interface Tones {
   main?: string;
@@ -65,12 +67,12 @@ function picked<One>(all: readonly One[], name: string, called: (one: One) => st
  */
 export function byName({ furs, colours, slots }: Parts, name: string): Avatar {
   const its = picked(colours, name, ({ fur }) => `fur ${fur}`);
-  const fur = furs[colours.indexOf(its as (typeof colours)[number])]?.[0];
+  const palette = furs[colours.indexOf(its as (typeof colours)[number])]?.[0];
   const worn = slots.flatMap(({ slot, always, parts }) => {
     const part = picked(always ? parts : [undefined, ...parts], name, (one) => `${slot} ${one?.[0] ?? ""}`);
     return part ? [{ slot, part: part[0] }] : [];
   });
-  return { ...(fur === undefined ? {} : { fur }), worn };
+  return { ...(palette === undefined ? {} : { palette }), worn };
 }
 
 /**
@@ -79,16 +81,19 @@ export function byName({ furs, colours, slots }: Parts, name: string): Avatar {
  * not named is too, and a part the drawings have no more is not drawn.
  */
 export function faceOf(from: Parts, name: string, large = false, chosen?: Avatar): string {
-  const { canvas, colours, furs, slots } = from;
+  const { canvas, colours, furs, glows, swatches, slots } = from;
   const named = byName(from, name);
-  const fur = chosen?.fur ?? named.fur;
-  const its = { ...colours[furs.findIndex(([called]) => called === fur)], ...(chosen?.glow ? { glow: chosen.glow, "glow-core": paler(chosen.glow, 0.35) } : {}) } as Record<string, string | undefined>;
+  // A colour is chosen by its name, and is the one the set has by it now. One it has no more is as nobody had chosen.
+  const at = (palette: string | undefined) => furs.findIndex(([called]) => called === palette);
+  const coloured = (all: readonly Named[], called: string | undefined) => all.find(([one]) => one === called)?.[2];
+  const glow = coloured(glows, chosen?.glow);
+  const its = { ...colours[at(chosen?.palette) < 0 ? at(named.palette) : at(chosen?.palette)], ...(glow ? { glow, "glow-core": paler(glow, 0.35) } : {}) } as Record<string, string | undefined>;
   const worn = slots.flatMap(({ slot, always, parts }) => {
     const wears = (chosen ? (chosen.worn ?? []) : (named.worn ?? [])).find((one) => one.slot === slot) ?? (always ? named.worn?.find((one) => one.slot === slot) : undefined);
     const part = parts.find(([called]) => called === wears?.part);
     if (!part || !wears) return [];
     // A part's own two colours are its own: no other part is drawn in them.
-    const tones: Record<string, string | undefined> = { main: wears.main, accent: wears.accent };
+    const tones: Record<string, string | undefined> = { main: coloured(swatches, wears.main), accent: coloured(swatches, wears.accent) };
     return [part[large ? 2 : 1].map((shapes) => shapes.replace(/var\(--(main|accent), (#[0-9a-f]{6})\)/g, (_, tone: string, own: string) => tones[tone] ?? own)) as unknown as Layers];
   });
   const shapes = [...worn.map(([behind]) => behind), ...worn.map(([, before]) => before)].join("");
@@ -128,6 +133,13 @@ function pictured(from: Parts, name: string, large: boolean): string {
 
 /** The drawings, for whoever shows what there is to choose from. */
 export const drawings = (): Promise<Parts> => (parts ? Promise.resolve(parts) : read());
+
+/** Nobody's crew is known any more: whoever signs in next in this tab sees nothing of the last one's. */
+export function forgetsFaces(): void {
+  for (const name of [...chosen.keys()]) wears(name, undefined);
+  drawn.clear();
+  standing.clear();
+}
 
 /** `name` wears `avatar` now, or is by its name again: the home said so, or took it. Every face of theirs that stands on a page is that one. */
 export function wears(name: string, avatar: Avatar | undefined): void {

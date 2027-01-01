@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:5f7c3a409e7c1ba6acd90c308d311f7affe3180ba86f08b886804b13118104e5";
+    "sha256:cb34b743abe966a7da74a96439cc30e858290f3bfe6fbe50f85029a492177cc7";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -772,6 +772,14 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Never,
+        signed: false,
+    },
+    Operation {
+        name: "session.whose",
+        reads: true,
+        kernel_only: true,
+        http: false,
+        replay: Replay::Safe,
         signed: false,
     },
     Operation {

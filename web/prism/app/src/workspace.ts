@@ -10,7 +10,7 @@ import { type Handed, type Home, isBrowsed, type Page as PageName, type Transpor
 import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
-import { dressed } from "./faces.ts";
+import { dressed, forgetsFaces } from "./faces.ts";
 import { forgetsSource } from "./source.ts";
 import { files } from "./files.ts";
 import { type SymbolName, symbol } from "./icons.ts";
@@ -462,6 +462,7 @@ export function workspace(transport: Transport): void {
    */
   function putOut(): void {
     drafts.forget();
+    forgetsFaces();
     handed = undefined;
     if (isOut) return;
     isOut = true;

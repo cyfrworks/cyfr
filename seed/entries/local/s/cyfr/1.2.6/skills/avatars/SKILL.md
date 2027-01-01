@@ -12,8 +12,8 @@ folder for each slot. This scroll is for drawing another in their style.
 Each of the person's crew has a face on their screen, put together from the
 parts that ship: by that one's name, until the person chooses another. They
 choose it under Settings, Your Aqua, with *Change face* beside that one: a
-part for each slot, the fur, the light, and a part's own two colours, all from
-the set that ships. `crew.list` says what each wears where it was chosen
+part for each slot, the fur, the light, and a part's own two colours, all by
+their names in the set that ships. `crew.list` says what each wears where it was chosen
 (`avatar`), by the names of the parts beside this scroll. You cannot change a
 face: tell the person where they do. No screen takes a part of the person's
 own. Say so before you draw one, so that they know it is a picture to keep.

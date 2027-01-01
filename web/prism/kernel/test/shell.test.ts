@@ -100,8 +100,10 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
   return { ways, home, clock, store, left, copied, header, doors, posts, shown, address: () => address, arrivals: () => arrivals, stage, form, system, status, signIn, own, frames, fetched, reading, end };
 }
 
-/** What the kernel called at `home`, beside asking who is signed in, which it does as every session begins. */
-const calledBy = (home: FakeHome): Json[] => home.sent.filter(({ t, op }) => t === "call" && op !== "athanor.get");
+/** What the kernel asks of who is signed in, as every session begins: their name, and once their account. */
+const WHO = new Set(["athanor.get", "session.whose"]);
+/** What the kernel called at `home`, beside asking who is signed in. */
+const calledBy = (home: FakeHome): Json[] => home.sent.filter(({ t, op }) => t === "call" && !WHO.has(op));
 
 /** Loads the application and takes the one port the kernel transfers to it. */
 function application(kernel: Awaited<ReturnType<typeof document_>>) {
@@ -164,15 +166,15 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 2, data: { ...line, state: "settled", verdict: "allow_once" } });
   await settle();
 
-  // The next card is read for anew. The account stands while it is, and as it changes all waits anew.
+  // The next card is read for anew. The account stands while it is, and as what is said of it changes all waits anew.
   const next = { ...line, card: CARD.replace(/.$/, "1") };
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 3, data: next });
   kernel.clock.advance(GUARD_MS);
   assert.deepEqual([asks().length, whose()[0]?.[1]], [4, WHOSE]);
   // An account that holds no name, or whose name the home has not read, is said by the end of its id alone.
-  answers({ name: undefined, account: SAM.account.replace(/..$/, "a9") });
+  answers({ name: undefined });
   await settle();
-  assert.equal(whose()[0]?.[1], "https://home.example (…5a3d00a9)");
+  assert.equal(whose()[0]?.[1], "https://home.example (…5a3d00f3)");
   press("Allow once");
   assert.deepEqual(settled(), ["allow_once"]);
   // Of somebody who has only just come in the home has not read the name yet. That is said, and not that they have none; it is asked again in a while, sooner at first; and the end of the account is enough for a yes.
@@ -284,7 +286,7 @@ test("a session's kernel reads its cards and mounts the application the home nam
   assert.deepEqual(kernel.frames(), []);
   kernel.home.greet("app1");
   // It reads its cards, and asks who is signed in, to say so above what it asks them.
-  assert.deepEqual(kernel.home.sent.slice(1).map(({ t, stream, op }) => [t, stream ?? op]), [["call", "athanor.get"], ["sub", "system.cards"]]);
+  assert.deepEqual(kernel.home.sent.slice(1).map(({ t, stream, op }) => [t, stream ?? op]), [["call", "athanor.get"], ["call", "session.whose"], ["sub", "system.cards"]]);
   assert.deepEqual(kernel.frames(), [["iframe", "/_app/app1/index.html"]]);
   assert.equal(kernel.signIn.hidden, true);
   const app = application(kernel);
@@ -1562,7 +1564,7 @@ test("another session's ready drops all that the last one showed, and shows what
   assert.deepEqual([kernel.signIn.hidden, kernel.status.textContent, kernel.frames()], [true, "", [["iframe", "/_app/app1/index.html"]]]);
   // It is a frame of its own, and not the last session's, and the home hears of nothing but the cards and who is signed in now.
   assert.equal(kernel.fetched().filter((page) => page === "/_app/app1/index.html").length, 2);
-  assert.deepEqual(kernel.home.sent.slice(1).map(({ t, stream, op, cursor }) => [t, stream ?? op, cursor]), [["call", "athanor.get", undefined], ["sub", "system.cards", undefined]]);
+  assert.deepEqual(kernel.home.sent.slice(1).map(({ t, stream, op, cursor }) => [t, stream ?? op, cursor]), [["call", "athanor.get", undefined], ["call", "session.whose", undefined], ["sub", "system.cards", undefined]]);
   const next = application(kernel);
   await until(() => next.messages[0]?.t === "home");
   assert.equal(next.messages[0]?.home.epoch, 2);
@@ -1746,7 +1748,7 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
     for (; read < kernel.home.sent.length; read++) {
       const call = kernel.home.sent[read] as Json;
       if (call.t === "call" && READS[call.op]) kernel.home.say({ t: "ret", id: call.id, ok: READS[call.op] });
-      else if (call.t === "call" && call.op !== "athanor.get") rest.push(call);
+      else if (call.t === "call" && !WHO.has(call.op)) rest.push(call);
     }
     await settle();
     return rest;

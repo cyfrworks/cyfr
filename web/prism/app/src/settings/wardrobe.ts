@@ -4,8 +4,9 @@
 // The face of one of the crew, as its person chooses it: a slot at a time,
 // from the parts and colours CYFR comes with. Each choice is kept by the home
 // at once (`avatar` of `crew.set`), which holds it to what it ships: nothing
-// is drawn here that the home did not take. *Shuffle* draws one by chance, and
-// *Start over* gives the face back to the name.
+// is drawn here that the home did not take. *Shuffle* draws one by chance,
+// *Start over* gives the face back to the name, and *As it was* has the one
+// again that stood when the wardrobe was opened, until its person is done.
 
 import { button, el, focuses } from "../dom.ts";
 import { type Parts, byName, drawings, faceOf, partOf, wears } from "../faces.ts";
@@ -24,8 +25,14 @@ interface Choice {
 
 /** What a part is called to a person, by its name in the set. */
 const titled = (name: string): string => `${name.charAt(0).toUpperCase()}${name.slice(1).replaceAll("-", " ")}`;
-/** One of `all` by chance. */
-const any = <One>(all: readonly One[]): One => all[crypto.getRandomValues(new Uint32Array(1))[0]! % all.length] as One;
+/** One of `all` by chance, each as likely as any other: a number that would make the first of them likelier is drawn again. */
+function any<One>(all: readonly One[]): One {
+  const even = Math.floor(0x1_0000_0000 / all.length) * all.length;
+  for (;;) {
+    const [drawn = 0] = crypto.getRandomValues(new Uint32Array(1));
+    if (drawn < even) return all[drawn % all.length] as One;
+  }
+}
 
 /** `whole` as `crew.set` takes it, wearing `avatar`: all else of it stays as its person chose it. */
 export function wearing({ name, revision, release, text, tools, brain, retired }: Whole, avatar: Avatar | undefined) {
@@ -38,42 +45,57 @@ function shuffled({ furs, glows, slots }: Parts): Avatar {
     const part = any(always ? parts : [...parts, ...parts.map(() => undefined)]);
     return part ? [{ slot, part: part[0] }] : [];
   });
-  return { fur: any(furs)[0], glow: any(glows), worn };
+  return { palette: any(furs)[0], glow: any(glows)[0], worn };
 }
 
 /**
- * The wardrobe of `name`, opened on what they wear now. `done` is told once its person is through with it, and `changed`
- * each time the home took a choice.
+ * The wardrobe of `name`, opened on what they wear now. `done` is told once its person is through with it.
  */
-export async function wardrobe({ kernel }: Ground, page: Page, name: string, done: () => void, changed: () => void): Promise<HTMLElement | undefined> {
+export async function wardrobe({ kernel }: Ground, page: Page, name: string, done: () => void): Promise<HTMLElement | undefined> {
   const look = async (): Promise<Whole> => (await kernel.call("crew.inspect", { name })).crew.crew;
   const read = await page.does(async () => [await look(), await drawings()] as const, "The faces could not be read.");
   if (!read) return undefined;
   let [whole] = read;
   const [, parts] = read;
+  /** What they wore as this was opened. */
+  const was = whole.avatar;
   const element = el("section", { class: "wardrobe", "aria-label": `The face of ${name}` });
   /** Which of the things to choose is open: the colours of the character, a slot, or the light. */
   let open = "fur";
   /** Nothing is sent while the last is on its way. */
   let isBusy = false;
 
-  /** What they wear, whole: as chosen, and by the name where nobody chose. */
-  const now = (): Avatar => {
+  /**
+   * `chosen` whole, in the order of the slots, and by the name where nobody chose. What was chosen and the drawings have no
+   * more is left out: it is not drawn, and the next choice is sent without it.
+   */
+  const held = (chosen: Avatar | undefined): Avatar => {
     const named = byName(parts, name);
-    const chosen = whole.avatar;
     if (!chosen) return named;
-    const worn = parts.slots.flatMap(({ slot, always }) => {
-      const one = chosen.worn?.find((it) => it.slot === slot) ?? (always ? named.worn?.find((it) => it.slot === slot) : undefined);
-      return one ? [one] : [];
+    const has = (all: readonly (readonly [string, ...unknown[]])[], called: string | undefined) => (called !== undefined && all.some(([one]) => one === called) ? called : undefined);
+    const worn = parts.slots.flatMap(({ slot, always, parts: of }) => {
+      const kept = chosen.worn?.find((it) => it.slot === slot && of.some(([part]) => part === it.part));
+      const one = kept ?? (always ? named.worn?.find((it) => it.slot === slot) : undefined);
+      if (!one) return [];
+      const [main, accent] = [has(parts.swatches, one.main), has(parts.swatches, one.accent)];
+      return [{ slot, part: one.part, ...(main ? { main } : {}), ...(accent ? { accent } : {}) }];
     });
-    const fur = chosen.fur ?? named.fur;
-    return { ...(fur === undefined ? {} : { fur }), ...(chosen.glow ? { glow: chosen.glow } : {}), worn };
+    const [palette, glow] = [has(parts.furs, chosen.palette) ?? named.palette, has(parts.glows, chosen.glow)];
+    return { ...(palette === undefined ? {} : { palette }), ...(glow ? { glow } : {}), worn };
   };
+  /** What they wear. */
+  const now = (): Avatar => held(whole.avatar);
+  /** `avatar` with what it wears in the order of the slots, as the home keeps it. */
+  const ordered = (avatar: Avatar): Avatar => ({ ...avatar, ...(avatar.worn ? { worn: parts.slots.flatMap(({ slot }) => avatar.worn?.filter((it) => it.slot === slot) ?? []) } : {}) });
+
+  /** Whether they wear what they wore as this was opened, as far as it can be drawn. */
+  const isAsItWas = (): boolean => (whole.avatar === undefined) === (was === undefined) && JSON.stringify(ordered(now())) === JSON.stringify(ordered(held(was)));
 
   /** Has the home keep `avatar`, or none, and shows what it took. */
   async function keeps(avatar: Avatar | undefined, at: string): Promise<void> {
     if (isBusy) return;
     isBusy = true;
+    avatar = avatar && ordered(avatar);
     const answer = await page.does(() => kernel.call("crew.set", wearing(whole, avatar)), "That face was not saved. Choose again.");
     isBusy = false;
     if (answer && "changed" in answer) {
@@ -84,7 +106,6 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
       whole = { ...rest, revision: answer.set.revision, ...(avatar ? { avatar } : {}) };
     }
     wears(name, whole.avatar);
-    changed();
     draw(at);
   }
 
@@ -92,8 +113,8 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
   function choices(): Choice[] {
     const wears = now();
     const worn = wears.worn ?? [];
-    if (open === "fur") return parts.furs.map(([fur, title]) => ({ title, is: wears.fur === fur, with: { ...wears, fur } }));
-    if (open === "glow") return parts.glows.map((glow, nth) => ({ title: `Light ${nth + 1}`, is: (wears.glow ?? parts.glows[0]) === glow, with: { ...wears, glow } }));
+    if (open === "fur") return parts.furs.map(([palette, title]) => ({ title, is: wears.palette === palette, with: { ...wears, palette } }));
+    if (open === "glow") return parts.glows.map(([glow, title]) => ({ title, is: (wears.glow ?? parts.glows[0]?.[0]) === glow, with: { ...wears, glow } }));
     const slot = parts.slots.find((it) => it.slot === open);
     if (!slot) return [];
     const others = worn.filter((it) => it.slot !== open);
@@ -114,14 +135,14 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
         const next: Worn = { ...rest, ...(colour ? { [tone]: colour } : {}) };
         return { ...wears, worn: (wears.worn ?? []).map((it) => (it === one ? next : it)) };
       };
-      const swatch = (colour: string | undefined, says: string) => {
-        const at = `${tone} ${colour ?? ""}`;
-        const key = button(colour ? "" : "As drawn", () => keeps(toned(colour), at), { class: colour ? "swatch" : "", "aria-label": says, title: says, "aria-pressed": String(one[tone] === colour) });
+      const swatch = (called: string | undefined, colour: string | undefined, says: string) => {
+        const at = `${tone} ${called ?? ""}`;
+        const key = button(colour ? "" : "As drawn", () => keeps(toned(called), at), { class: colour ? "swatch" : "", "aria-label": says, title: says, "aria-pressed": String(one[tone] === called) });
         if (colour) key.style.setProperty("--swatch", colour);
         made.set(at, key);
         return key;
       };
-      return el("div", { class: "wardrobe-tones", role: "group", "aria-label": label }, el("span", { class: "quiet" }, label), swatch(undefined, `${label} as drawn`), ...parts.swatches.map((colour, nth) => swatch(colour, `${label} ${nth + 1}`)));
+      return el("div", { class: "wardrobe-tones", role: "group", "aria-label": label }, el("span", { class: "quiet" }, label), swatch(undefined, undefined, `${label} as drawn`), ...parts.swatches.map(([called, title, colour]) => swatch(called, colour, `${label}: ${title}`)));
     });
   }
 
@@ -145,7 +166,11 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
       el("div", { class: "wardrobe-head" },
         picture,
         el("div", { class: "what" }, el("p", {}, el("strong", {}, name), el("span", { class: "quiet", role: "status" }, whole.avatar ? " Avatar, as you chose it" : " Avatar, by their name")), key("shuffle", "Shuffle", () => keeps(shuffled(parts), "shuffle"))),
-        el("div", { class: "acts" }, key("over", "Start over", () => keeps(undefined, "over"), { class: "quiet", disabled: whole.avatar ? undefined : "" }), key("done", "Done", done)),
+        el("div", { class: "acts" },
+          key("was", "As it was", () => keeps(was && held(was), "was"), { class: "quiet", disabled: isAsItWas() ? "" : undefined }),
+          key("over", "Start over", () => keeps(undefined, "over"), { class: "quiet", disabled: whole.avatar ? undefined : "" }),
+          key("done", "Done", done),
+        ),
       ),
       el("div", { class: "wardrobe-things", role: "group", "aria-label": "What to change" }, ...things.map(([id, label]) => key(`thing ${id}`, label, () => {
         open = id;
@@ -168,6 +193,8 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
     if (at !== undefined) focuses(pressed && !pressed.hasAttribute("disabled") ? pressed : made.get("done"));
   }
 
+  // A key that is held presses nothing here: each press is a choice the home keeps.
+  element.addEventListener("keydown", (event) => void (event.repeat && (event.key === "Enter" || event.key === " ") && event.preventDefault()));
   draw();
   return element;
 }

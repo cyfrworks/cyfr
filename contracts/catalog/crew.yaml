@@ -175,18 +175,23 @@ $defs:
       access: { type: string, minLength: 1, maxLength: 64 }
   # A face, by what the set a release ships calls its parts and colours
   # (`skills/avatars/set.json` of the scroll every athanor begins with). It
-  # holds names and colours and no drawing. A part that a later release has
-  # no more is not drawn.
+  # holds names and no drawing, and no colour but by its name. What is
+  # changed of it is judged as it is written, and what stands as it stood is
+  # kept whatever it names: a part or a colour that a later release has no
+  # more is not drawn, and can be taken off. One that names nothing is a face
+  # all the same: nothing worn where a slot may be empty, and the rest by the
+  # name.
   Avatar:
     type: object
     additionalProperties: false
     properties:
-      # The colours of the character, by their name among the set's.
-      fur: { $ref: "#/$defs/Part" }
-      # The light of everything that is lit: one of the set's.
-      glow: { $ref: "#/$defs/Colour" }
+      # The colours of the character, by their name among the set's palette.
+      palette: { $ref: "#/$defs/Part" }
+      # The light of everything that is lit, by its name among the set's.
+      glow: { $ref: "#/$defs/Part" }
       # What each slot holds, a slot once. One that is not named is empty, or
-      # as the name has it where the set never leaves it empty.
+      # as the name has it where the set never leaves it empty. It is kept
+      # in the order of the set's slots, whichever order it came in.
       worn:
         type: array
         maxItems: 12
@@ -198,11 +203,10 @@ $defs:
     properties:
       slot: { $ref: "#/$defs/Part" }
       part: { $ref: "#/$defs/Part" }
-      # The part's own two colours, each one of the set's.
-      main: { $ref: "#/$defs/Colour" }
-      accent: { $ref: "#/$defs/Colour" }
+      # The part's own two colours, each by its name among the set's.
+      main: { $ref: "#/$defs/Part" }
+      accent: { $ref: "#/$defs/Part" }
   Part: { type: string, minLength: 1, maxLength: 64 }
-  Colour: { type: string, minLength: 7, maxLength: 7 }
   Member:
     type: object
     additionalProperties: false

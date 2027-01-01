@@ -77,12 +77,13 @@ async fn here(home: &Home, number: u64) -> PersonId {
     person
 }
 
-/// Whoever is of a home is told their own account, which is what every host
-/// of theirs knows them by. Whoever came in by an invitation is told who
-/// invited them, by the name that one holds: nobody before that name was
-/// read, and nobody once the home lets that one in no more.
+/// Whoever came in by an invitation is told who invited them, by their id as
+/// everybody is named: while that one is let in and their athanor lives, and
+/// nobody otherwise. The account is said to the host alone, by a read of its
+/// own.
 #[tokio::test(start_paused = true)]
-async fn whoever_is_here_is_told_their_account_and_who_invited_them() {
+async fn whoever_was_invited_is_told_by_whom_and_the_host_their_account() {
+    use sanctum::ops::{SessionHandlers, SessionWhose};
     let home = home();
     home.directory.names(&alice().identifier, "alice");
     let me = home.alice().await;
@@ -92,22 +93,26 @@ async fn whoever_is_here_is_told_their_account_and_who_invited_them() {
     let opened = people.join(joins, &code).await.unwrap();
     let guest = super::door::caller_of(&home, opened).await;
     let theirs = home.said_of(&guest).await;
-    assert_eq!(theirs["account"], json!(bob().identifier));
-    assert_eq!(theirs.get("invited_by"), None, "no name was read yet");
-    reads_names(&home.sanctum).await;
-    assert_eq!(home.said_of(&guest).await["invited_by"], "alice");
+    assert_eq!(theirs["invited_by"], json!(person_of(&me)));
+    assert_eq!(theirs.get("account"), None, "it is the host's to read");
+    let first = home.sanctum.clone();
+    let asked = home.sanctum.gate().answer::<SessionWhose>(
+        &guest,
+        raw(json!({})),
+        move |call| Box::pin(async move { first.whose(call).await }),
+        sanctum::unrepeatable,
+    );
+    let whose = answer(asked.await);
+    assert_eq!(whose["whose"]["account"], json!(bob().identifier));
     // Whoever set the home up was invited by nobody, and neither was one
     // who came by another way.
-    let mine = home.said_of(&me).await;
-    assert_eq!(mine["account"], json!(alice().identifier));
-    assert_eq!(mine.get("invited_by"), None);
+    assert_eq!(home.said_of(&me).await.get("invited_by"), None);
     let other = here(&home, 1).await;
     assert_eq!(
         home.said_of(&by_device(other)).await.get("invited_by"),
         None
     );
-    // Who invited them is let in no more: there is nobody to ask by that
-    // name.
+    // Who invited them is let in no more: there is nobody to ask.
     testing::deny(&home.sanctum, person_of(&me)).await;
     assert_eq!(home.said_of(&guest).await.get("invited_by"), None);
 }

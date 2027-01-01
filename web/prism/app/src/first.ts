@@ -33,10 +33,10 @@ const ASKS = "Could you share a key for my Aqua with me?";
 
 /** Who invited this page's person, where that one is here still: whom a guest asks. Who runs the CYFR they are not told. */
 async function inviter({ people }: Ground): Promise<string | undefined> {
-  const name = people.me?.invited_by;
-  if (name === undefined) return undefined;
+  const by = people.me?.invited_by;
+  if (by === undefined) return undefined;
   await people.others();
-  return people.holds(name);
+  return people.has(by) ? by : undefined;
 }
 
 /** Who else is here, each with the way to write to them. Where nobody is, or it cannot be read who, nothing is said of it. */
