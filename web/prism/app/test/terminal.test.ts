@@ -12,6 +12,7 @@ import { test } from "node:test";
 
 import { Terminal } from "@xterm/headless/lib-headless/xterm-headless.mjs";
 
+import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { following } from "../src/following.ts";
 import { Held } from "../src/held.ts";
 import { type Drawing, type Pressed, type Row, Screen } from "../src/screen.ts";
@@ -35,7 +36,7 @@ const linesOf = ({ rows }: Drawing) => rows.map(textOf);
 const shown = (drawing: Drawing) => linesOf(drawing).join("\n").trimEnd();
 /** The classes of what says `text` there. */
 const looksOf = ({ rows }: Drawing, text: string) => rows.flatMap(({ pieces }) => pieces).find((piece) => piece.text.includes(text))?.as;
-const pressed = (key: string, held: Partial<Pressed> = {}): Pressed => ({ key, code: "", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false, ...held });
+const pressed = (key: string, held: Partial<Pressed> = {}): Pressed => ({ key, code: "", keyCode: 0, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false, ...held });
 
 // ── the screen ──────────────────────────────────────────────────
 
@@ -259,8 +260,7 @@ test("a key says to the program what a terminal says for it", async () => {
   assert.deepEqual(["Enter", "Escape", "Tab", "Backspace", "Delete", "PageUp", "F1", "F5", "F12"].map((key) => says(key)), ["\r", "\u001b", "\t", "\u007f", "\u001b[3~", "\u001b[5~", "\u001bOP", "\u001b[15~", "\u001b[24~"]);
   assert.deepEqual([says("Tab", { shiftKey: true }), says("ArrowLeft", { ctrlKey: true }), says("ArrowUp", { shiftKey: true }), says("Enter", { altKey: true })], ["\u001b[Z", "\u001b[1;5D", "\u001b[1;2A", "\u001b\r"]);
   assert.deepEqual([says("c", { ctrlKey: true }), says("D", { ctrlKey: true }), says("[", { ctrlKey: true }), says(" ", { ctrlKey: true })], ["\u0003", "\u0004", "\u001b", "\0"]);
-  // WebKit on Linux has no name for Tab where Shift is held.
-  assert.equal(says("Unidentified", { code: "Tab", shiftKey: true }), "\u001b[Z");
+  assert.equal(says(BACK_ON_LINUX.key, BACK_ON_LINUX), "\u001b[Z");
   // By its place where the keyboard writes other letters.
   assert.equal(says("с", { ctrlKey: true, code: "KeyC" }), "\u0003");
   // A letter is written into the field, by whatever way its person has. What pastes, and what is the system's, is none of the program's.

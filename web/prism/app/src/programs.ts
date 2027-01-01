@@ -3,7 +3,7 @@
 
 // The programs a person added, and the terminal of each.
 
-import { button, el, sure } from "./dom.ts";
+import { button, el, focuses, sure } from "./dom.ts";
 import type { Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
@@ -174,10 +174,24 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   // What was asked for and opens after that is shown nowhere.
   ends.push(() => (turn(), close()));
   const ways: [string, string][] = [["terminal", "A terminal you open"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
-  /** Ends a session of a program, which was opened `at`: one at a terminal too, without anybody watching it. */
-  const ending = (program: string, session: string, at: string, again: () => unknown) => sure(`End the one opened ${at}`, async () => {
-    if (await page.does(() => kernel.call("program.session", { program, act: { close: { session } } }))) again();
-  });
+  /** The row of each program, as it was drawn last. */
+  const drawn = new Map<string, HTMLElement>();
+  const keysOf = (program: string) => [...(drawn.get(program)?.querySelectorAll("button") ?? [])];
+  /** Ends a session of a program, which was opened `at`: one at a terminal too, without anybody watching it. Its key goes with it, and whoever pressed that is at the next one of its row. */
+  const ending = (program: string, session: string, at: string, again: () => unknown) => {
+    const made = sure(`End the one opened ${at}`, async () => {
+      if (!(await page.does(() => kernel.call("program.session", { program, act: { close: { session } } })))) return;
+      const keys = keysOf(program);
+      const after = keys.slice(keys.indexOf(made) + 1).map(({ textContent }) => textContent);
+      await again();
+      // They may have turned to something else since.
+      const at = document.activeElement;
+      if (at?.isConnected && at !== document.body) return;
+      const now = keysOf(program);
+      focuses(after.map((name) => now.find(({ textContent }) => textContent === name)).find(Boolean), { preventScroll: true });
+    });
+    return made;
+  };
   /** What a server of tools wrote of its errors, as its own words. */
   async function wrote(program: string): Promise<void> {
     const isMine = turn();
@@ -319,7 +333,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       else everywhere.set(name, revision);
       const [thinks, kept] = [way === "brain", "kept" in folder];
       const openedAt = new Map(apart(sessions.map(({ session, opened_at }) => [session, when(opened_at)]), [], (at) => at));
-      return row(
+      const made = row(
         name,
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !kept && "It keeps no folder, so nothing can be installed and no sign-in is kept. Change it to keep one."),
         thinks && kept && installs(name, revision, again),
@@ -335,6 +349,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
       );
+      drawn.set(name, made);
+      return made;
     },
     "No programs yet.",
   );

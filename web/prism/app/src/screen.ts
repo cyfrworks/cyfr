@@ -16,6 +16,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11/lib/addon-unicode11.mjs";
 import type { IBufferCell, IBufferLine, IMarker } from "@xterm/headless";
 import { Terminal } from "@xterm/headless/lib-headless/xterm-headless.mjs";
 
+import { isTab } from "../../shared/src/keys.ts";
 import { withAddresses } from "./addresses.ts";
 import { Held } from "./held.ts";
 import { URL_LENGTH } from "./markdown.ts";
@@ -50,7 +51,7 @@ export interface Drawing {
   caret: { row: number; column: number };
 }
 /** A key as the browser tells of it. */
-export type Pressed = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "getModifierState">;
+export type Pressed = Pick<KeyboardEvent, "key" | "code" | "keyCode" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "getModifierState">;
 
 /** How many rows that left the screen are kept: a program may write for days. */
 const PAST = 2_000;
@@ -301,8 +302,7 @@ export class Screen {
     if (key === "Enter") return `${escaped}\r`;
     if (key === "Escape") return `${escaped}\u001b`;
     if (key === "Backspace") return `${escaped}${control ? "\b" : "\u007f"}`;
-    // WebKit names it by its place alone where Shift is held, on Linux.
-    if (key === "Tab" || code === "Tab") return control || alt ? undefined : shift ? "\u001b[Z" : "\t";
+    if (isTab(pressed)) return control || alt ? undefined : shift ? "\u001b[Z" : "\t";
     // With AltGr a letter is written, which some systems tell of as Control and Alt.
     if ([...key].length !== 1 || pressed.getModifierState("AltGraph")) return undefined;
     // A Mac writes letters with its Option key.

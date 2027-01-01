@@ -427,7 +427,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   // Whoever presses on the screen types there, unless they marked something on it.
   log.addEventListener("click", () => void (isOver || isMarkedIn(log) || focuses(field, { preventScroll: true })));
   for (const [key, label, name] of KEYS) {
-    const made = button(label, () => types(screen?.key({ key, code: key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false }, false) ?? ""), { "aria-label": name });
+    const made = button(label, () => types(screen?.key({ key, code: key, keyCode: 0, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false }, false) ?? ""), { "aria-label": name });
     // The field keeps the keyboard, and a phone the one on its screen.
     made.addEventListener("pointerdown", (event) => event.preventDefault());
     keys.append(made);

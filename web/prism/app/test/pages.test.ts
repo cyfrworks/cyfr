@@ -3351,6 +3351,31 @@ test("what runs of a program is ended from its row, at a terminal too without an
   view.end?.();
 });
 
+test("whoever ends a session in its program's row is at the next key there, and stays where they turned to since", async () => {
+  const sessions = [1, 2].map((nth) => ({ session: `s${nth}`, way: "terminal", state: "open", opened_at: nth * 86_400_000 }));
+  const program = (left: Json[]) => ({ program: "shell", way: "terminal", command: "sh", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: left, ended: [] });
+  for (const isElsewhere of [false, true]) {
+    let left = sessions;
+    const { ground: on } = await ground({ "program.list": () => ({ programs: { programs: [program(left)] } }), "program.session": ({ act }: Json) => ((left = left.filter(({ session }) => session !== act.close.session)), { closed: act.close }) });
+    const view = automation(on);
+    const made = await shown(view);
+    const at = () => (document.activeElement as unknown as Page | null)?.textContent;
+    const ends = `End the one opened ${when(86_400_000)}`;
+    made.button(ends).click();
+    made.button(ends).click();
+    const other = made.tagged("summary")[0] as Page;
+    if (isElsewhere) other.focus();
+    await settle();
+    assert.throws(() => made.button(ends));
+    assert.equal(at(), isElsewhere ? other.textContent : `Watch the one opened ${when(2 * 86_400_000)}`);
+    if (!isElsewhere) {
+      await twice(made, `End the one opened ${when(2 * 86_400_000)}`);
+      assert.equal(at(), "Its folder");
+    }
+    view.end?.();
+  }
+});
+
 test("a terminal that takes a while to open says so at once, and is opened once however often it is pressed", async () => {
   const program = { program: "shell", way: "brain", command: "sh", revision: 3, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
   let opens!: (answer: unknown) => void;
