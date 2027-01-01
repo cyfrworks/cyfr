@@ -10,7 +10,6 @@
 use prima::GateRejection;
 use prima::identity::grammar::Home;
 use prima::json::Value;
-use prima::link::is_private_host;
 use serde::Serialize;
 
 use super::card::{AnsweredOn, Verdict};
@@ -42,17 +41,37 @@ fn state_name<S: serde::Serializer>(state: &Option<State>, to: S) -> Result<S::O
     }
 }
 
+/// What came of it that a person was to let this device in by their passkey.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Passkey {
+    /// Their account's page is open for that.
+    Opened {},
+    /// The system opened no browser.
+    NoBrowser {},
+    /// They did not in time.
+    Over {},
+    /// They used a passkey of another account than this app's, which the home was
+    /// told nothing of.
+    OtherAccount {},
+    /// The home did not take what they signed, and says why.
+    Refused { says: String },
+}
+
 /// What there is to say of a home beside how it is connected. The page has the
 /// words, but for the home's own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Note {
-    /// It waits for its person to let this device in, and says where they do.
-    /// There it is listed with `code`, which is the one of this device's key, as
-    /// it is where it is let in no more.
+    /// It waits for its person to let this device in, by a passkey of theirs
+    /// (`HomesAct::Confirm`), and says why it waits. There it is listed with
+    /// `code`, which is the one of this device's key, as it is where it is let in
+    /// no more.
     Waits {
         says: String,
         code: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        passkey: Option<Passkey>,
     },
     /// It cannot let this device in for now, and is asked again.
     Later {
@@ -69,6 +88,9 @@ pub enum Note {
     /// Nobody the system trusts vouches for who answers there. It is tried
     /// again.
     Untrusted {},
+    /// Whoever answers there does not show that it is this home. It is tried
+    /// again.
+    Another {},
     /// It says that it is at another address than the one it was added by. It
     /// is tried again.
     Elsewhere {
@@ -103,7 +125,7 @@ impl Note {
         self.is_no_answer()
             || matches!(
                 self,
-                Self::Later { .. } | Self::Untrusted {} | Self::Elsewhere { .. }
+                Self::Later { .. } | Self::Untrusted {} | Self::Another {} | Self::Elsewhere { .. }
             )
     }
 
@@ -123,8 +145,8 @@ pub struct HomeRow {
     pub home: String,
     pub name: String,
     pub origin: String,
-    /// Whether it is reached by a private link, which no browser has the way
-    /// of.
+    /// Whether it has no address but the name that its private link gives it, to
+    /// which no browser has a way.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_link: bool,
     /// How it stands. None before it is gone to: the list of an account that
@@ -149,6 +171,11 @@ pub struct Going {
     pub home: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Where it has the device wait, where that is another address of its than
+    /// `home`: its person signs for that one, and is told of it on the account's
+    /// page too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     /// As in a home's row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_link: bool,
@@ -297,6 +324,10 @@ pub enum Page {
         adds: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         adding: Option<Box<Going>>,
+        /// A link to a home that was pressed elsewhere. The page that adds one has
+        /// it in its field, and sends nothing by itself.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offered: Option<String>,
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
@@ -355,6 +386,11 @@ pub enum HomesAct {
     Remove {
         home: Home,
     },
+    /// Has its person let this device in by their passkey, where the home has it
+    /// wait for them.
+    Confirm {
+        home: Home,
+    },
     /// Opens it in the system's browser.
     Browse {
         home: Home,
@@ -362,7 +398,8 @@ pub enum HomesAct {
     /// Has what keeps this computer's key asked to open, where that alone is
     /// locked.
     Unlock,
-    /// Lets go of the home that is gone to from this page.
+    /// Lets go of the home that is gone to from this page, or of the link that it
+    /// was offered.
     Stop,
     /// Opens the page that says how a CYFR of one's own is started
     /// (`links::GUIDE`), in the system's browser. The page offers it where it
@@ -432,11 +469,13 @@ impl Submit {
                 account,
                 adds,
                 adding,
+                offered,
             } => {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
                 let act = fields.need("act", case)?;
-                let (is_signed_in, adds) = (account.is_some(), *adds || adding.is_some());
+                let adds = *adds || adding.is_some() || offered.is_some();
+                let is_signed_in = account.is_some();
                 Ok(Self::Homes(homes_act(act, homes, is_signed_in, adds)?))
             }
             Page::SignIn(step) => {
@@ -518,9 +557,24 @@ fn homes_act(
             own(&["home"])?;
             // At the name that a private link leads to, a browser would find
             // whoever listens on this computer.
-            let browsed = |it: &Value| listed(it).filter(|home| !is_private_host(home.host()));
+            let has_address = |named: &Home| {
+                let mut homes = homes.iter();
+                homes.any(|it| it.home == named.as_str() && !it.by_link)
+            };
+            let browsed = |it: &Value| listed(it).filter(has_address);
             HomesAct::Browse {
                 home: fields.need("home", browsed)?,
+            }
+        }
+        "confirm" => {
+            own(&["home"])?;
+            let waits = |named: &Home| {
+                let mut homes = homes.iter();
+                let has = |it: &HomeRow| matches!(it.note, Some(Note::Waits { .. }));
+                homes.any(|it| it.home == named.as_str() && has(it))
+            };
+            HomesAct::Confirm {
+                home: fields.need("home", |it| listed(it).filter(waits))?,
             }
         }
         "unlock" => {

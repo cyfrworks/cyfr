@@ -129,12 +129,12 @@ fn a_supervisor_that_is_behind_hears_that_the_home_is_at_work_all_the_same() {
 }
 
 /// The link service's channel to the home that listens for it at `at`, open,
-/// with the link `brings` said over it.
-fn link_channel(at: &Path, brings: &str) -> UnixStream {
+/// with the `address` of the tunnel said over it.
+fn link_channel(at: &Path, address: &str) -> UnixStream {
     let mut channel = UnixStream::connect(at).unwrap();
     channel.set_read_timeout(Some(WITHIN)).unwrap();
     let upgrade = format!(
-        "GET /link/control HTTP/1.1\r\nhost: home.link.example\r\nconnection: upgrade\r\n\
+        "GET /link/control HTTP/1.1\r\nhost: cyfr-link.localhost\r\nconnection: upgrade\r\n\
          upgrade: websocket\r\nsec-websocket-version: 13\r\n\
          sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
          sec-websocket-protocol: cyfr-link-control/v1\r\nx-cyfr-link-secret: {LINK_SECRET}\r\n\r\n"
@@ -149,7 +149,7 @@ fn link_channel(at: &Path, brings: &str) -> UnixStream {
     let head = String::from_utf8(head).unwrap();
     assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
     // One text frame, under a mask that changes nothing.
-    let said = json!({ "type": "link", "text": brings }).to_string();
+    let said = json!({ "type": "link", "port": 4000, "address": address }).to_string();
     let length = u8::try_from(said.len()).unwrap();
     assert!(length < 126);
     channel
@@ -175,10 +175,13 @@ fn a_home_is_at_work_while_the_link_service_is_there_and_tells_its_link() {
     // Not brought yet, which is no fault: whoever waits for it asks again.
     let link = || super::admin::link_text(&description);
     assert_eq!(link(), "");
-    let brought = "cyfr://link/1/4000/tcpGFwW";
+    let brought = format!(
+        "cyfr://link/1/4000/tcpGFwW/{}",
+        sanctum::testing::home_key()
+    );
     // One that would be two lines, whoever tells it, is no link: the channel
     // is closed on whoever brings it.
-    let mut refused = link_channel(&at, "cyfr://link/1\nCYFR_ROSTER={}");
+    let mut refused = link_channel(&at, "tc1\nCYFR_ROSTER={}");
     assert_eq!(started.any_line(), Some(busy.clone()));
     let mut last = Vec::new();
     let _ = refused.read_to_end(&mut last);
@@ -190,7 +193,7 @@ fn a_home_is_at_work_while_the_link_service_is_there_and_tells_its_link() {
     assert_eq!(link(), "");
     drop(refused);
     assert_eq!(started.any_line(), Some(idle.clone()));
-    let channel = link_channel(&at, brought);
+    let channel = link_channel(&at, "tcpGFwW");
     assert_eq!(started.any_line(), Some(busy));
     let until = Instant::now() + WITHIN;
     while link() != brought {

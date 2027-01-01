@@ -254,7 +254,7 @@ $defs:
       calls_itself: { type: string, minLength: 1, maxLength: 64 }
       # Suspended is one that a restore put out, for which its person has not
       # answered since: it waits where it came by until they let it back in
-      # (`pairing.readmit`) or remove it.
+      # there, with a passkey, or remove it.
       state: { type: string, enum: [admitted, suspended, removed] }
   # The id of the device's key, as the account's log names it.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }

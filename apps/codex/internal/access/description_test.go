@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -141,10 +142,11 @@ func TestDescriptionsAreOnesCyfrdOpensBy(t *testing.T) {
 // Each way in answers to its own names, and no name is served by two: this
 // computer's at the port it is published at, whoever ends TLS at the home's
 // socket, and the link service at its own, with the secret it opens its
-// channel by.
+// channel by. Whoever is invited is told where a browser opens it, which is
+// nowhere where it is reached from this computer alone.
 func TestTheWaysInOfEachHead(t *testing.T) {
 	here := AddressListener{Bind: "172.16.241.130:4000", Hosts: []string{"localhost", "127.0.0.1"}}
-	tunnel := &SocketListener{Socket: "/run/cyfr-link/endpoint.sock", Hosts: []string{"h-xeypbemm44chehc5.localhost"}, Secret: testSecret}
+	tunnel := &SocketListener{Socket: "/run/cyfr-link/endpoint.sock", Secret: testSecret}
 	for name, want := range map[string]HomeListeners{
 		"none":         {Proxy: here},
 		"none, linked": {Proxy: here, Tunnel: tunnel},
@@ -158,6 +160,13 @@ func TestTheWaysInOfEachHead(t *testing.T) {
 			got, _ := json.Marshal(h.described().Listeners)
 			if want, _ := json.Marshal(want); string(got) != string(want) {
 				t.Errorf("the listeners are\n%s, want\n%s", got, want)
+			}
+			var ways *HomeWays
+			if at := map[string]string{"domain": "https://home.example.com", "proxy": "https://home.example.com:8443"}[name]; at != "" {
+				ways = &HomeWays{Browser: at}
+			}
+			if told := h.described().Ways; !reflect.DeepEqual(told, ways) {
+				t.Errorf("the ways it tells are %+v, want %+v", told, ways)
 			}
 			if trusted := h.described().TrustedProxies; !slices.Equal(trusted, []string{"172.16.241.129"}) {
 				t.Errorf("it trusts %v, not the gateway this machine comes by", trusted)
@@ -176,16 +185,13 @@ func TestTheWaysInOfEachHead(t *testing.T) {
 	}
 }
 
-// The name the server has by its link is the tunnel's listener's alone, whatever
-// else is switched on, and that listener has no other. Whoever comes to one of
-// this machine's own names is taken for somebody at it, whose work goes on while
-// their account cannot be read: by the name alone, in crates/prima/src/net.rs
-// (is_this_computer). Served by another listener, this name would keep them out
-// of their own work; and with one of those names the tunnel would let anybody
-// pass for them. Before either is changed, the home has to go by the way they
-// came as well.
-func TestTheNameByTheLinkIsTheTunnelsAlone(t *testing.T) {
-	const byLink = "h-xeypbemm44chehc5.localhost"
+// The tunnel's listener is told no name, and no other is told one that a link
+// leads to: the home knows that name itself, and answers by the tunnel to it
+// alone. Whoever comes to one of this machine's own names is taken for somebody
+// at it, whose work goes on while their account cannot be read: by the name
+// alone, in crates/prima/src/net.rs (is_this_computer). Told here, such a name
+// would let anybody pass for them who comes by the link.
+func TestTheTunnelsListenerIsToldNoName(t *testing.T) {
 	for name, values := range heads {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
@@ -202,12 +208,13 @@ func TestTheNameByTheLinkIsTheTunnelsAlone(t *testing.T) {
 			if err := json.Unmarshal([]byte(h.fake.st.Description), &written); err != nil {
 				t.Fatal(err)
 			}
-			if got := written.Listeners["tunnel"].Hosts; !slices.Equal(got, []string{byLink}) {
-				t.Errorf("the tunnel's listener has %v, want %s alone", got, byLink)
+			tunnel, on := written.Listeners["tunnel"]
+			if !on || tunnel.Hosts != nil {
+				t.Errorf("the tunnel's listener is there: %t, and is told %v", on, tunnel.Hosts)
 			}
 			for way, listener := range written.Listeners {
-				if way != "tunnel" && slices.Contains(listener.Hosts, byLink) {
-					t.Errorf("%s has the name by the link too: %v", way, listener.Hosts)
+				if slices.ContainsFunc(listener.Hosts, func(host string) bool { return strings.HasPrefix(host, "h-") }) {
+					t.Errorf("%s is told a name by the link: %v", way, listener.Hosts)
 				}
 			}
 		})

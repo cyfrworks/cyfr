@@ -2,4 +2,5 @@
 Type=Application
 Name=Browser
 Exec=/browser.sh %U
-MimeType=x-scheme-handler/https;x-scheme-handler/http;text/html;
+MimeType=x-scheme-handler/https;x-scheme-handler/http;text/html;text/plain;
+StartupNotify=true

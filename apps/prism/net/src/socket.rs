@@ -5,7 +5,6 @@
 
 use std::time::Duration;
 
-use hyper::client::conn::http1;
 use hyper::header::{
     CONNECTION, HeaderMap, HeaderName, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_EXTENSIONS,
     SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_PROTOCOL, SEC_WEBSOCKET_VERSION, UPGRADE,
@@ -18,11 +17,12 @@ use prism_host::prima::websocket::{Closed, Incoming, Kind, Reader, accept_of, fr
 use prism_host::sync::SILENCE_MS;
 use prism_host::sync::frame::MAX_FRAME_BYTES;
 use prism_host::transport::Line;
+use prism_host::whose::Met;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::dial::{Stream, Unmet};
-use crate::http::{As, Io, MAX_HEAD_BYTES, Way};
+use crate::http::{As, Connection, Io, Way};
 
 /// How long a home may take to answer that it is a socket.
 const OPENS_WITHIN: Duration = Duration::from_secs(10);
@@ -93,51 +93,33 @@ pub(crate) struct Open {
 impl Open {
     /// Opens `line` at the home `way` leads to. Whatever else is answered is
     /// nobody's to follow.
-    pub(crate) async fn over(way: &Way, line: Line) -> Result<Self, Unmet> {
-        let stream = way.dials().await?;
-        let opened = timeout(OPENS_WITHIN, Self::asks(way, line, stream)).await;
-        opened.ok().flatten().ok_or(Unmet::Silent)
+    pub(crate) async fn over(way: &Way, line: Line) -> Result<(Self, Met), Unmet> {
+        let mut by = way.connects().await?;
+        let met = by.met.take().ok_or(Unmet::Silent)?;
+        let opened = timeout(OPENS_WITHIN, Self::asks(way, line, &mut by)).await;
+        let open = opened.ok().flatten().ok_or(Unmet::Silent)?;
+        Ok((open, met))
     }
 
-    async fn asks(way: &Way, line: Line, stream: Stream) -> Option<Self> {
+    async fn asks(way: &Way, line: Line, by: &mut Connection) -> Option<Self> {
         // A device's channel knows it by its key alone, and reads no cookie.
-        let by = match line {
+        let whom = match line {
             Line::Device => As::Nobody,
             Line::Sync => As::Session,
         };
-        let mut request = way.request(Method::GET, line.path(), by)?;
+        let mut request = way.request(Method::GET, line.path(), whom)?;
         let key = b64::encode(&drawn::<16>());
         let headers = request.headers_mut();
         headers.insert(CONNECTION, HeaderValue::from_static("Upgrade"));
         headers.insert(UPGRADE, HeaderValue::from_static("websocket"));
         headers.insert(SEC_WEBSOCKET_VERSION, HeaderValue::from_static("13"));
         headers.insert(SEC_WEBSOCKET_KEY, HeaderValue::from_str(&key).ok()?);
-        let mut speaks = http1::Builder::new();
-        let speaks = speaks.max_buf_size(MAX_HEAD_BYTES).handshake(Io(stream));
-        let (mut sender, connection) = speaks.await.ok()?;
-        let mut connection = std::pin::pin!(connection.with_upgrades());
-        let mut answers = std::pin::pin!(sender.send_request(request));
-        // The connection is over once it became a socket, which may be before
-        // the answer that says so is read here.
-        let mut is_over = false;
-        let mut response = loop {
-            tokio::select! {
-                biased;
-                response = &mut answers => break response.ok()?,
-                _ = &mut connection, if !is_over => is_over = true,
-            }
-        };
+        by.sender.ready().await.ok()?;
+        let mut response = by.sender.send_request(request).await.ok()?;
         if !opens(response.status(), response.headers(), &key) {
             return None;
         }
-        let mut upgrades = std::pin::pin!(hyper::upgrade::on(&mut response));
-        let upgraded = loop {
-            tokio::select! {
-                biased;
-                upgraded = &mut upgrades => break upgraded.ok()?,
-                _ = &mut connection, if !is_over => is_over = true,
-            }
-        };
+        let upgraded = hyper::upgrade::on(&mut response).await.ok()?;
         let parts = upgraded.downcast::<Io>().ok()?;
         let mut open = Self::of(parts.io.0, line);
         open.reader.push(&parts.read_buf);

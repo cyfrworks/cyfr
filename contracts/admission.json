@@ -34,6 +34,13 @@
       "ingress": null
     },
     {
+      "name": "HomeProof",
+      "routes": ["GET /auth/whose"],
+      "decided_by": "Nothing: it lets nobody in. Whoever asks is shown which home this is, by a signature over what they drew and how they came (`cyfr-home-proof/v1`).",
+      "origin": null,
+      "ingress": null
+    },
+    {
       "name": "DeviceUnlock",
       "routes": ["POST /auth/device/complete"],
       "decided_by": "A one-use ticket a device was issued over its channel, good at the address the device reached this home at.",

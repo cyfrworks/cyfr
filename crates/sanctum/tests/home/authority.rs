@@ -40,7 +40,7 @@ const RAISED: [(Asked, bool); 7] = [
     (Asked::Ask, false),
     (Asked::FreshConfirmation, false),
     (Asked::FreshConfirmation, true),
-    (Asked::RestoreChecklist, false),
+    (Asked::News, false),
 ];
 
 /// Whether a card that was begun in the kernel is asked from `surface` too. What
@@ -162,9 +162,9 @@ impl Answering {
                 let name = format!("Key {number}");
                 return asked(home.put(me, raw(a_key(&name, "api_key", KEY, 2))).await);
             }
-            Asked::RestoreChecklist => {
+            Asked::News => {
                 let waiting = home.waiting(me).await;
-                let of = |it: &&Card| it.kind == CardKind::RestoreChecklist;
+                let of = |it: &&Card| it.kind == CardKind::News;
                 return waiting.iter().find(of).unwrap().card;
             }
         };

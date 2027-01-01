@@ -322,6 +322,15 @@ def main():
             said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
             expect(said == [reads], "the answer reaches Claude Code through cyfr-stub as the tool's result", said)
 
+        # ————— what another session wrote is told before the call it asks for —————
+        expect(not any(e["t"] == "written" for e in events), "a call for CYFR's own post is nobody else's", events)
+        d.post("stp_another", "another wrote")
+        events = d.until("ask")
+        expect([e["t"] for e in events if e["t"] in ("written", "ask")] == ["written", "ask"],
+               "that another session wrote comes before the call that follows from it", events)
+        d.ask("answer", ask=events[-1]["ask"], content="three lines", is_error=False)
+        d.until("idle")
+
         # ————— the person's own servers stay beside CYFR's —————
         _, said = d.turn("stp_tools", "tools")
         expect(said == ["Tools in the prompt: mcp__cyfr-2__files. Found by a search: mcp__cyfr__echo_env, mcp__mine__echo_env."],

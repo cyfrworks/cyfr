@@ -24,7 +24,6 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
 )
 
 // control is where a hold takes its steps, inside its own container.
@@ -42,24 +41,20 @@ const readyPath = "/api/health/ready"
 // setup surface.
 const livePath = "/device/websocket"
 
-// holder is the installations of the CYFR application the proof
-// connects through the server's link: each a tailcat client of the
-// link's address under a key of its own, with what it holds open between
-// steps. Its steps run one at a time, each answering its lines.
+// holder is one computer with the CYFR application on it: each installation
+// a cyfr-dial of its own (app.go), under a key of its own, with what it holds
+// open between steps. Its steps run one at a time, each answering its lines.
 type holder struct {
-	addr tailcat.Addr
-	port uint16
-	host string // the Host a request names: the tunnel listener's own
+	file string // where its link is, which is another once it is changed
 
 	mu      sync.Mutex
-	peers   map[string]*peer
+	apps    map[string]*app
 	refusal answer // the tunnel listener's refusal, as the provisional step read it
-	proxyLn net.Listener
 }
 
-type peer struct {
-	key    key.NodePrivate
-	client *tailcat.Client
+type app struct {
+	secret string // its key, 32 bytes in hexadecimal
+	by     *program
 	ws     *websocket.Conn
 	ended  chan struct{} // closed once the live socket's reads end
 	open   net.Conn
@@ -76,38 +71,40 @@ func (a answer) String() string { return fmt.Sprintf("%d %q", a.status, a.body) 
 
 func (a answer) served() bool { return a.status >= 200 && a.status < 400 }
 
-// hold reads the link from FILE, serves its steps on control and prints
-// "holding" once it does.
+// refuses is whether a is the home's one refusal, where this computer has read
+// that, or another's that reads the same.
+func (h *holder) refuses(a answer) bool {
+	return a.status == http.StatusForbidden && (h.refusal == answer{} || a == h.refusal)
+}
+
+// hold serves its steps on control and prints "holding" once it does.
 func hold(args []string) error {
 	fs := flag.NewFlagSet("hold", flag.ContinueOnError)
 	file := fs.String("link", "", "the file holding the server's link")
-	host := fs.String("host", "", "the Host every request names")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	text, err := os.ReadFile(*file)
-	if err != nil {
-		return err
+	if *file == "" {
+		return errors.New("usage: link-proof hold --link FILE")
 	}
-	addr, port, err := parseLink(string(text))
-	if err != nil {
-		return err
-	}
-	if *host == "" {
-		return errors.New("usage: link-proof hold --link FILE --host HOST")
-	}
-	h := &holder{addr: addr, port: port, host: *host, peers: map[string]*peer{}}
+	h := &holder{file: *file, apps: map[string]*app{}}
 	mux := http.NewServeMux()
 	h.step(mux, "/relay", h.relayStep)
+	h.step(mux, "/names", h.namesStep)
 	h.step(mux, "/key", h.keyStep)
+	h.step(mux, "/again", h.againStep)
 	h.step(mux, "/provisional", h.provisionalStep)
 	h.step(mux, "/open", h.openStep)
 	h.step(mux, "/ended", h.endedStep)
 	h.step(mux, "/unlisted", h.unlistedStep)
 	h.step(mux, "/listed", h.listedStep)
 	h.step(mux, "/removed", h.removedStep)
-	h.step(mux, "/proxy", h.proxyStep)
-	h.step(mux, "/unproxy", h.unproxyStep)
+	h.step(mux, "/cut", h.cutStep)
+	h.step(mux, "/reaches", h.reachesStep)
+	h.step(mux, "/cutoff", h.cutoffStep)
+	h.step(mux, "/holds", h.holdsStep)
+	h.step(mux, "/held", h.heldStep)
+	mux.HandleFunc("/through", h.through)
 	ln, err := net.Listen("tcp", control)
 	if err != nil {
 		return err
@@ -116,27 +113,10 @@ func hold(args []string) error {
 	return (&http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
 }
 
-// parseLink reads the link cyfrd holds, with no role: the port the tunnel
-// listener's host carries and its self-contained tailcat address
-// (apps/codex/internal/link's grammar, contracts/vectors/link.json).
-func parseLink(text string) (tailcat.Addr, uint16, error) {
-	rest, ok := strings.CutPrefix(strings.TrimSpace(text), "cyfr://link/1/")
-	if !ok {
-		return "", 0, errors.New("the link does not begin cyfr://link/1/")
-	}
-	parts := strings.Split(rest, "/")
-	if len(parts) != 2 {
-		return "", 0, errors.New("the link is not a port and an address alone")
-	}
-	port, err := strconv.ParseUint(parts[0], 10, 16)
-	if err != nil || port == 0 {
-		return "", 0, errors.New("the link's port is not a port")
-	}
-	addr := tailcat.Addr(parts[1])
-	if _, err := tailcat.ParseAddr(addr); err != nil {
-		return "", 0, fmt.Errorf("the link's address does not read: %v", err)
-	}
-	return addr, uint16(port), nil
+// link reads the link as it is now.
+func (h *holder) link() (string, error) {
+	text, err := os.ReadFile(h.file)
+	return strings.TrimSpace(string(text)), err
 }
 
 // ask runs one step of the hold in this container and prints its lines.
@@ -186,9 +166,9 @@ func (h *holder) step(mux *http.ServeMux, path string, run func(url.Values, saye
 	})
 }
 
-func (h *holder) named(q url.Values) (string, *peer, error) {
+func (h *holder) named(q url.Values) (string, *app, error) {
 	name := q.Get("name")
-	p, ok := h.peers[name]
+	p, ok := h.apps[name]
 	if !ok {
 		return name, nil, fmt.Errorf("no installation %q", name)
 	}
@@ -200,9 +180,13 @@ func (h *holder) named(q url.Values) (string, *peer, error) {
 // decoded address reads as its place in the list, so no region's number
 // is said.
 func (h *holder) relayStep(_ url.Values, say sayer) error {
-	ci, err := tailcat.ParseAddr(h.addr)
+	address, err := h.address()
 	if err != nil {
 		return err
+	}
+	ci, err := tailcat.ParseAddr(address)
+	if err != nil {
+		return fmt.Errorf("the link's address does not read: %v", err)
 	}
 	if len(ci.Region) != 1 || len(ci.Region[0].Nodes) != 1 {
 		return fmt.Errorf("the link's address names %d relay regions, not one region of one relay", len(ci.Region))
@@ -212,26 +196,61 @@ func (h *holder) relayStep(_ url.Values, say sayer) error {
 	return nil
 }
 
-// keyStep: a new installation NAME under a key of its own, its public key
-// printed in hex.
+// keyStep: a new installation NAME by the link as it is now, under a key of its
+// own, its public key printed in hex, by which its cyfr-dial says that the
+// CYFR's end knows it. The link leads, it says, to HOST, the tunnel listener's
+// own, which every request of its names.
 func (h *holder) keyStep(q url.Values, say sayer) error {
 	name := q.Get("name")
-	if name == "" || h.peers[name] != nil {
+	if name == "" || h.apps[name] != nil {
 		return fmt.Errorf("the installation %q is not new", name)
 	}
+	text, err := h.link()
+	if err != nil {
+		return err
+	}
 	k := key.NewNode()
-	h.peers[name] = &peer{key: k, client: h.client(k)}
+	p := &app{secret: k.UntypedHexString()}
+	if p.by, err = begins(p.secret, text); err != nil {
+		return err
+	}
+	if host := q.Get("host"); p.by.home != host {
+		return fmt.Errorf("cyfr-dial says the link leads to %s, not %s", p.by.home, host)
+	}
 	raw := k.Public().Raw32()
-	say("%s", hex.EncodeToString(raw[:]))
+	public := hex.EncodeToString(raw[:])
+	if p.by.own != public {
+		return fmt.Errorf("cyfr-dial says the CYFR's end knows %s by %s, not %s", name, p.by.own, public)
+	}
+	h.apps[name] = p
+	say("%s", public)
 	return nil
 }
 
-func (h *holder) client(k key.NodePrivate) *tailcat.Client {
-	return &tailcat.Client{Server: h.addr, Key: k, Logf: logger.Discard}
+// againStep: NAME's app is closed and opened again, under the same key. Its
+// cyfr-dial is over with its input, and another takes its place.
+func (h *holder) againStep(q url.Values, say sayer) error {
+	name, p, err := h.named(q)
+	if err != nil {
+		return err
+	}
+	text, err := h.link()
+	if err != nil {
+		return err
+	}
+	if err := p.by.ends(); err != nil {
+		return fmt.Errorf("%s's cyfr-dial did not end as it should: %v", name, err)
+	}
+	p.open, p.ws = nil, nil
+	if p.by, err = begins(p.secret, text); err != nil {
+		return err
+	}
+	say("%s's app was closed, and its cyfr-dial with it, and is open again", name)
+	return nil
 }
 
-// provisionalStep, while no person is set up: NAME's ping is answered,
-// /setup is served, the ready path and a path that does not exist both
+// provisionalStep, while no person is set up: a connection of NAME's
+// opens, /setup is served, the ready path and a path that does not exist both
 // answer the one refusal, 403, and NAME's live socket opens and answers a
 // ping. The refusal is kept for the steps after setup.
 func (h *holder) provisionalStep(q url.Values, say sayer) error {
@@ -239,11 +258,11 @@ func (h *holder) provisionalStep(q url.Values, say sayer) error {
 	if err != nil {
 		return err
 	}
-	if err := admitted(p.client, time.Minute); err != nil {
+	if err := admitted(p.by, time.Minute); err != nil {
 		return fmt.Errorf("%s was not let through: %v", name, err)
 	}
-	say("%s is let through: its ping is answered", name)
-	setup, err := h.get(p.client, "/setup", 20*time.Second)
+	say("%s is let through: cyfr-dial answers its CONNECT 200", name)
+	setup, err := h.get(p.by, "/setup", 20*time.Second)
 	if err != nil {
 		return fmt.Errorf("%s's GET /setup was not answered: %v", name, err)
 	}
@@ -256,7 +275,7 @@ func (h *holder) provisionalStep(q url.Values, say sayer) error {
 	absent := "/link-proof-absent-" + hex.EncodeToString(nonce[:])
 	var refusals []answer
 	for _, path := range []string{readyPath, absent} {
-		a, err := h.get(p.client, path, 20*time.Second)
+		a, err := h.get(p.by, path, 20*time.Second)
 		if err != nil {
 			return fmt.Errorf("%s's GET %s was not answered: %v", name, path, err)
 		}
@@ -295,10 +314,9 @@ func (h *holder) openStep(q url.Values, say sayer) error {
 	return nil
 }
 
-// endedStep, once the first person is set up: NAME's live socket ends
-// within 20 seconds, closed or no longer answering a ping, and its next
-// request is not served: the tunnel listener's refusal, or no answer
-// once the link service has dropped it.
+// endedStep, once the first person is set up: NAME's live socket is closed
+// within 20 seconds, and its next request is not served: the tunnel
+// listener's refusal, or no answer once the link service has dropped it.
 func (h *holder) endedStep(q url.Values, say sayer) error {
 	name, p, err := h.named(q)
 	if err != nil {
@@ -307,12 +325,13 @@ func (h *holder) endedStep(q url.Values, say sayer) error {
 	if p.ws == nil {
 		return fmt.Errorf("%s holds no live socket", name)
 	}
-	how, err := ends(p, 20*time.Second)
-	if err != nil {
-		return fmt.Errorf("%s's live socket: %v", name, err)
+	select {
+	case <-p.ended:
+	case <-time.After(20 * time.Second):
+		return fmt.Errorf("%s's live socket is not closed in 20 s", name)
 	}
-	say("%s's live socket ended: %s", name, how)
-	next, err := h.get(p.client, "/setup", 10*time.Second)
+	say("%s's live socket is closed", name)
+	next, err := h.get(p.by, "/setup", 10*time.Second)
 	switch {
 	case err != nil:
 		say("%s's next request, GET /setup, is not carried: %v", name, err)
@@ -324,39 +343,41 @@ func (h *holder) endedStep(q url.Values, say sayer) error {
 	return nil
 }
 
-// unlistedStep: NAME's ping goes unanswered for ten seconds.
+// unlistedStep: cyfr-dial answers NAME's CONNECT 504: nobody says to it that
+// there is a CYFR.
 func (h *holder) unlistedStep(q url.Values, say sayer) error {
 	name, p, err := h.named(q)
 	if err != nil {
 		return err
 	}
-	if err := unanswered(p.client, 10*time.Second); err != nil {
+	took, err := answers(p.by, http.StatusGatewayTimeout, 0)
+	if err != nil {
 		return fmt.Errorf("%s: %v", name, err)
 	}
-	say("%s gets no connection: its ping is unanswered for 10 s", name)
+	say("%s gets no connection: cyfr-dial answers its CONNECT 504 after %s", name, took)
 	return nil
 }
 
-// listedStep, once NAME is on the device list: NAME's ping is answered,
-// and on one connection the ready path answers 200 to a request that
+// listedStep, once NAME is on the device list: a connection of
+// NAME's opens, and on it the ready path answers 200 to a request that
 // sends peer headers of its own (another key's, several, and one its
 // Connection header names), and a socket's upgrade carrying them is
 // served. cyfrd answers 400 to no peer header or two and 403 to a
 // key that does not stand, so each 200 is exactly one header, a standing
-// key's. The connection is kept open for the removal.
+// key's. The connection and the live socket are kept open for the removal.
 func (h *holder) listedStep(q url.Values, say sayer) error {
 	name, p, err := h.named(q)
 	if err != nil {
 		return err
 	}
 	other := q.Get("forged")
-	if err := admitted(p.client, time.Minute); err != nil {
+	if err := admitted(p.by, time.Minute); err != nil {
 		return fmt.Errorf("%s was not let through: %v", name, err)
 	}
-	say("%s is let through: its ping is answered", name)
+	say("%s is let through: cyfr-dial answers its CONNECT 200", name)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	conn, err := p.client.DialTCPPort(ctx, h.port)
+	conn, err := p.by.opens(ctx)
 	if err != nil {
 		return fmt.Errorf("%s opened no connection: %v", name, err)
 	}
@@ -367,7 +388,7 @@ func (h *holder) listedStep(q url.Values, say sayer) error {
 		{"three peer headers", peerHeader + ": " + other + "\r\nx-cyfr-link-peer: forged\r\nX-CYFR-LINK-PEER: forged\r\n"},
 		{"a peer header its Connection header names", peerHeader + ": forged\r\nConnection: " + peerHeader + "\r\n"},
 	} {
-		a, err := roundTrip(p.open, p.openR, h.host, readyPath, forged.headers, 20*time.Second)
+		a, err := roundTrip(p.open, p.openR, p.by.home, readyPath, forged.headers, 20*time.Second)
 		if err != nil {
 			return fmt.Errorf("%s's GET %s with %s was not answered: %v", name, readyPath, forged.what, err)
 		}
@@ -379,132 +400,254 @@ func (h *holder) listedStep(q url.Values, say sayer) error {
 	if err := h.liveSocket(p, http.Header{peerHeader: {"forged", other}}); err != nil {
 		return fmt.Errorf("%s's live socket with two peer headers of its own: %v", name, err)
 	}
-	p.ws.CloseNow()
-	p.ws = nil
 	say("%s: a live socket's upgrade with two peer headers of its own is served", name)
 	return nil
 }
 
-// removedStep, once NAME is removed: the connection it held open closes,
-// never stalls, which would leave its app showing a dead page (a request on
-// it cyfrd refuses while the link service still carries it is asked
-// again); a new connection carries nothing and, once the link has cut the
-// tunnel, a second after the drop, is refused; and from then on a new
-// client under its key gets no answer for ten seconds.
+// removedStep, once NAME is removed: its live socket is ended, though nothing is
+// asked on it, or an app that is open and idle would go on showing a dead page.
+// The connection it holds, and a new one, carry it nothing but the home's one
+// refusal, 403: all it may do is say hello, by which its device hears that it was
+// removed (person.mjs, told).
 func (h *holder) removedStep(q url.Values, say sayer) error {
 	name, p, err := h.named(q)
 	if err != nil {
 		return err
 	}
-	if p.open == nil {
-		return fmt.Errorf("%s holds no open connection", name)
+	if p.open == nil || p.ws == nil {
+		return fmt.Errorf("%s holds no open connection or no live socket", name)
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		a, err := roundTrip(p.open, p.openR, h.host, readyPath, "", 5*time.Second)
-		if stalled(err) {
-			return fmt.Errorf("%s's open connection %s: its app is told nothing", name, broken(err))
-		}
-		if err != nil {
-			say("%s's open connection %s", name, broken(err))
-			break
-		}
-		if a.served() {
-			return fmt.Errorf("%s's open connection was served after the removal: %v", name, a)
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("the link still carries %s's open connection 15 s after the removal: cyfrd answers %v", name, a)
-		}
-		time.Sleep(time.Second)
+	select {
+	case <-p.ended:
+		p.ws = nil
+		say("%s's live socket is ended, though nothing was asked on it", name)
+	case <-time.After(15 * time.Second):
+		return fmt.Errorf("%s's live socket is not ended within 15 s of the removal, and its app, which asks nothing, is not told", name)
 	}
-	for deadline = time.Now().Add(5 * time.Second); ; time.Sleep(250 * time.Millisecond) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		conn, err := p.client.DialTCPPort(ctx, h.port)
-		cancel()
-		if err != nil {
-			say("%s's new connection is refused: %v", name, err)
-			break
-		}
-		a, err := roundTrip(conn, bufio.NewReader(conn), h.host, readyPath, "", 5*time.Second)
-		conn.Close()
-		if err == nil {
-			return fmt.Errorf("the link carried a new connection of %s's after the removal: cyfrd answered %v", name, a)
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("the link still opens a new connection of %s's 5 s after its open one closed", name)
+	held, err := roundTrip(p.open, p.openR, p.by.home, readyPath, "", 20*time.Second)
+	if err != nil {
+		return fmt.Errorf("the connection %s holds does not answer: %v", name, err)
+	}
+	fresh, err := h.get(p.by, readyPath, 20*time.Second)
+	if err != nil {
+		return fmt.Errorf("a new connection of %s's does not answer: %v", name, err)
+	}
+	for _, a := range []answer{held, fresh} {
+		if !h.refuses(a) {
+			return fmt.Errorf("after the removal %s's GET %s answered %v, not the home's one refusal", name, readyPath, a)
 		}
 	}
-	again := h.client(p.key)
-	defer again.Close()
-	if err := unanswered(again, 10*time.Second); err != nil {
-		return fmt.Errorf("a new client under %s's key: %v", name, err)
-	}
-	say("a new client under %s's key gets no connection: its ping is unanswered for 10 s", name)
+	say("%s: GET %s answers the same 403 as to a stranger, on the connection it holds and on a new one", name, readyPath)
 	return nil
 }
 
-// proxyStep opens a TCP forwarder on :7001 carrying connections through NAME's
-// tailcat client to the server's port, so a host helper can complete a real
-// device handshake through that peer's tunnel.
-func (h *holder) proxyStep(q url.Values, say sayer) error {
+// cutStep, once NAME is removed: within so many seconds its tunnel is cut, by
+// which the connection it holds is ended though nothing is asked on it. Its app
+// may come again after that, and is refused all but a hello as before.
+func (h *holder) cutStep(q url.Values, say sayer) error {
 	name, p, err := h.named(q)
 	if err != nil {
 		return err
 	}
-	if h.proxyLn != nil {
-		h.proxyLn.Close()
-		h.proxyLn = nil
-	}
-	ln, err := net.Listen("tcp", "0.0.0.0:7001")
+	within, err := strconv.Atoi(q.Get("within"))
 	if err != nil {
 		return err
 	}
-	h.proxyLn = ln
-	go func() {
-		for {
-			in, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func(c net.Conn) {
-				defer c.Close()
-				if err := admitted(p.client, 30*time.Second); err != nil {
-					return
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				out, err := p.client.DialTCPPort(ctx, h.port)
-				cancel()
-				if err != nil {
-					return
-				}
-				defer out.Close()
-				done := make(chan struct{}, 2)
-				go func() { io.Copy(out, c); done <- struct{}{} }()
-				go func() { io.Copy(c, out); done <- struct{}{} }()
-				<-done
-			}(in)
+	began := time.Now()
+	p.open.SetReadDeadline(began.Add(time.Duration(within) * time.Second))
+	_, err = p.openR.Peek(1)
+	if err == nil || stalled(err) {
+		return fmt.Errorf("%s's tunnel is not cut within %d s: %v", name, within, err)
+	}
+	p.open = nil
+	say("%s's tunnel is cut after %s: %v", name, since(began), err)
+	// For a second after its connections are closed the link still takes one,
+	// and closes it unread: what comes again is heard by its answer.
+	var a answer
+	for asked := time.Now(); ; time.Sleep(250 * time.Millisecond) {
+		if a, err = h.get(p.by, readyPath, 20*time.Second); err == nil {
+			break
 		}
-	}()
-	say("%s proxy listening on :7001", name)
+		if time.Since(asked) > time.Minute {
+			return fmt.Errorf("%s does not come as far as a hello again: %v", name, err)
+		}
+	}
+	if !h.refuses(a) {
+		return fmt.Errorf("%s, come again, is answered %v, not the home's one refusal", name, a)
+	}
+	say("%s may come again, and is refused all but a hello", name)
 	return nil
 }
 
-func (h *holder) unproxyStep(_ url.Values, say sayer) error {
-	if h.proxyLn != nil {
-		h.proxyLn.Close()
-		h.proxyLn = nil
+// reachesStep: within so many seconds the CYFR answers NAME's request for the
+// ready path 200.
+func (h *holder) reachesStep(q url.Values, say sayer) error {
+	name, p, err := h.named(q)
+	if err != nil {
+		return err
 	}
-	say("proxy closed")
+	within, err := strconv.Atoi(q.Get("within"))
+	if err != nil {
+		return err
+	}
+	began, last := time.Now(), error(nil)
+	for time.Since(began) < time.Duration(within)*time.Second {
+		a, err := h.get(p.by, readyPath, opensWithin)
+		if err == nil && a.status == http.StatusOK {
+			say("%s reaches the CYFR: GET %s answered 200 after %s", name, readyPath, since(began))
+			return nil
+		}
+		if last = err; err == nil {
+			last = errors.New(a.String())
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return fmt.Errorf("%s does not reach the CYFR within %d s: %v", name, within, last)
+}
+
+// cutoffStep: within half a minute cyfr-dial answers NAME's CONNECT 503: it is
+// the relay that this computer does not reach, and not the CYFR that is away.
+func (h *holder) cutoffStep(q url.Values, say sayer) error {
+	name, p, err := h.named(q)
+	if err != nil {
+		return err
+	}
+	took, err := answers(p.by, http.StatusServiceUnavailable, 30*time.Second)
+	if err != nil {
+		return fmt.Errorf("%s: %v", name, err)
+	}
+	say("%s is told that it does not reach the relay: cyfr-dial answers its CONNECT 503 after %s", name, took)
+	return nil
+}
+
+// holdsStep: NAME opens a connection and holds it. With FOR it asks something
+// on it every half second for that many seconds, in which a direct path opens
+// where one can.
+func (h *holder) holdsStep(q url.Values, say sayer) error {
+	name, p, err := h.named(q)
+	if err != nil {
+		return err
+	}
+	if p.open != nil {
+		p.open.Close()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), opensWithin)
+	defer cancel()
+	if p.open, err = p.by.opens(ctx); err != nil {
+		p.open = nil
+		return fmt.Errorf("%s opened no connection: %v", name, err)
+	}
+	p.openR = bufio.NewReader(p.open)
+	busy, _ := strconv.Atoi(q.Get("for"))
+	for began := time.Now(); ; time.Sleep(500 * time.Millisecond) {
+		a, err := roundTrip(p.open, p.openR, p.by.home, readyPath, "", 20*time.Second)
+		if err != nil || a.status != http.StatusOK {
+			return fmt.Errorf("%s's GET %s on the connection it is to hold: %v, %v", name, readyPath, a, err)
+		}
+		if time.Since(began) >= time.Duration(busy)*time.Second {
+			say("%s holds a connection open", name)
+			return nil
+		}
+	}
+}
+
+// heldStep: a request on the connection NAME holds is answered or finds it
+// closed within half a minute, since an app that is told nothing would show a
+// dead page; with goes=on it has to be answered.
+func (h *holder) heldStep(q url.Values, say sayer) error {
+	name, p, err := h.named(q)
+	if err != nil {
+		return err
+	}
+	if p.open == nil {
+		return fmt.Errorf("%s holds no connection", name)
+	}
+	began := time.Now()
+	a, err := roundTrip(p.open, p.openR, p.by.home, readyPath, "", 30*time.Second)
+	p.open.Close()
+	p.open = nil
+	switch {
+	case stalled(err):
+		return fmt.Errorf("the connection %s held stalls: no answer and no end in 30 s", name)
+	case err != nil && q.Get("goes") == "on":
+		return fmt.Errorf("the connection %s held does not go on: %v", name, err)
+	case err != nil:
+		say("the connection %s held is closed, which its app is told after %s", name, since(began))
+	case a.status != http.StatusOK:
+		return fmt.Errorf("the connection %s held answers %v", name, a)
+	default:
+		say("the connection %s held goes on: GET %s on it answered 200 after %s", name, readyPath, since(began))
+	}
+	return nil
+}
+
+// through gives who asks a connection of NAME's to the CYFR, as the bytes of
+// this one after its 101: what a proof's device on the host comes by.
+func (h *holder) through(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	name, p, err := h.named(r.URL.Query())
+	h.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), opensWithin)
+	conn, err := p.by.opens(ctx)
+	cancel()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("%s opened no connection: %v", name, err), http.StatusBadGateway)
+		return
+	}
+	defer conn.Close()
+	its, from, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer its.Close()
+	io.WriteString(its, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: bytes\r\n\r\n")
+	over := make(chan struct{}, 2)
+	go func() { io.Copy(conn, from); over <- struct{}{} }()
+	go func() { io.Copy(its, conn); over <- struct{}{} }()
+	<-over
+}
+
+// carries is through's other end, for whoever runs this program in the
+// computer's container: NAME's connection on the standard input and output.
+func carries(args []string) error {
+	if len(args) != 1 {
+		usage()
+	}
+	conn, err := net.Dial("tcp", control)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "GET /through?name=%s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: bytes\r\n\r\n", url.QueryEscape(args[0]), control); err != nil {
+		return err
+	}
+	from := bufio.NewReader(conn)
+	said, err := http.ReadResponse(from, nil)
+	if err != nil {
+		return err
+	}
+	if said.StatusCode != http.StatusSwitchingProtocols {
+		why, _ := io.ReadAll(said.Body)
+		return errors.New(strings.TrimSpace(string(why)))
+	}
+	over := make(chan struct{}, 2)
+	go func() { io.Copy(conn, os.Stdin); over <- struct{}{} }()
+	go func() { io.Copy(os.Stdout, from); over <- struct{}{} }()
+	<-over
 	return nil
 }
 
 // liveSocket opens p's live socket through the tunnel with header added to the
 // upgrade, and pings it.
-func (h *holder) liveSocket(p *peer, header http.Header) error {
+func (h *holder) liveSocket(p *app, header http.Header) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws://"+h.host+livePath, &websocket.DialOptions{
-		HTTPClient: h.httpVia(p.client, 0),
+	ws, _, err := websocket.Dial(ctx, "ws://"+p.by.home+livePath, &websocket.DialOptions{
+		HTTPClient: h.httpVia(p.by, 0),
 		HTTPHeader: header,
 	})
 	if err != nil {
@@ -527,50 +670,23 @@ func (h *holder) liveSocket(p *peer, header http.Header) error {
 	return nil
 }
 
-// ends waits up to within for p's live socket to end: "closed" once its
-// reads end, "answers no ping" once a ping goes unanswered for three
-// seconds.
-func ends(p *peer, within time.Duration) (string, error) {
-	deadline := time.Now().Add(within)
-	for time.Now().Before(deadline) {
-		select {
-		case <-p.ended:
-			return "closed", nil
-		default:
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		err := p.ws.Ping(ctx)
-		cancel()
-		select {
-		case <-p.ended:
-			return "closed", nil
-		default:
-		}
-		if err != nil {
-			return "it answers no ping", nil
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	return "", fmt.Errorf("it still answers a ping %v later", within)
-}
-
-// httpVia is a client whose every connection is a new one through c's
-// tunnel to the link's port; it follows no redirect.
-func (h *holder) httpVia(c *tailcat.Client, within time.Duration) *http.Client {
+// httpVia is a client whose every connection is a CONNECT of its own to p; it
+// follows no redirect.
+func (h *holder) httpVia(p *program, within time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: within,
 		Transport: &http.Transport{
 			DisableKeepAlives: true,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return c.DialTCPPort(ctx, h.port)
+				return p.opens(ctx)
 			},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 
-func (h *holder) get(c *tailcat.Client, path string, within time.Duration) (answer, error) {
-	resp, err := h.httpVia(c, within).Get("http://" + h.host + path)
+func (h *holder) get(p *program, path string, within time.Duration) (answer, error) {
+	resp, err := h.httpVia(p, within).Get("http://" + p.home + path)
 	if err != nil {
 		return answer{}, err
 	}
@@ -601,45 +717,41 @@ func stalled(err error) bool {
 	return errors.As(err, &ne) && ne.Timeout()
 }
 
-// broken says how a connection failed a request: it stalled (no answer
-// within the bound) or it closed.
-func broken(err error) string {
-	if stalled(err) {
-		return "stalls: no answer in 5 s"
-	}
-	return "is closed: " + err.Error()
-}
-
-// admitted waits up to within for c's ping to be answered.
-func admitted(c *tailcat.Client, within time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), within)
-	defer cancel()
-	for {
-		_, err := c.Ping(ctx)
+// admitted waits up to within for a connection to p's CYFR.
+func admitted(p *program, within time.Duration) error {
+	var last error
+	for began := time.Now(); time.Since(began) < within; time.Sleep(250 * time.Millisecond) {
+		ctx, cancel := context.WithTimeout(context.Background(), opensWithin)
+		conn, err := p.opens(ctx)
+		cancel()
 		if err == nil {
-			return nil
+			return conn.Close()
 		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("no ping answered in %v: %v", within, err)
-		case <-time.After(250 * time.Millisecond):
+		last = err
+	}
+	return fmt.Errorf("no connection opened in %v: %v", within, last)
+}
+
+// answers asks for connections until p answers one with want, and the first
+// has to where within is zero. It says how long that took.
+func answers(p *program, want notOpened, within time.Duration) (string, error) {
+	began := time.Now()
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), opensWithin)
+		conn, err := p.opens(ctx)
+		cancel()
+		if errors.Is(err, want) {
+			return since(began), nil
 		}
+		if err == nil {
+			conn.Close()
+			err = errors.New("a connection was opened")
+		}
+		if time.Since(began) >= within {
+			return "", fmt.Errorf("its CONNECT is not answered %d: %v", int(want), err)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
-// unanswered pings c for the whole of within and fails if any ping is
-// answered.
-func unanswered(c *tailcat.Client, within time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), within)
-	defer cancel()
-	for ctx.Err() == nil {
-		if _, err := c.Ping(ctx); err == nil {
-			return errors.New("its ping was answered")
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
-	return nil
-}
+func since(began time.Time) string { return time.Since(began).Round(100 * time.Millisecond).String() }
