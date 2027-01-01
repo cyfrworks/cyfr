@@ -67,10 +67,11 @@ export function pages(desk) {
       await presses(await until("the name of the home that is shown", async () => /^button: (.+, your CYFRs)$/m.exec(await desk.shows())?.[1]));
       await desk.sees(SAYS.another);
     },
-    /** Puts it away, and chooses nothing. */
+    /** Puts it away, chooses nothing, and reads what is before them again. What comes as fast as the press that closed a menu opens none. */
     async leavesMenu() {
       await desk.keys("Escape");
       await until("the menu's end", async () => !(await desk.shows()).includes(SAYS.another));
+      await desk.sees("your CYFRs");
     },
     /** Adds their first home, for which the app asks as they have none. */
     addsFirst: adds,
@@ -138,9 +139,9 @@ export function pages(desk) {
     allowsAlways: () => desk.answers("Always allow"),
     cancels: () => desk.answers("Cancel"),
     setsAside: () => desk.answers("Later"),
-    /** Takes up again the one card that they set aside, by the program's menu. What that is called says where the card waits, unless a system calls it by the program's name alone. */
+    /** Takes up again the one card that they set aside, by the program's menu, which is called by what it says of it. */
     async takesUp() {
-      await desk.presses("menu", desk.menu ?? SAYS.elsewhere);
+      await desk.presses("menu", SAYS.elsewhere);
       await desk.presses("menu item", "1 card waiting");
     },
     /** Puts away what the app only tells them. */

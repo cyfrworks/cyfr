@@ -33,7 +33,6 @@ RUN apt-get update \
     shared-mime-info \
     socat \
     sway \
-    wtype \
     x11-utils \
     xdg-utils \
     xss-lock \

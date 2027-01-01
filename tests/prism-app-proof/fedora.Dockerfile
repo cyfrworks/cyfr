@@ -45,7 +45,6 @@ RUN dnf install --quiet -y --setopt=install_weak_deps=False \
     systemd-pam \
     util-linux \
     webkit2gtk4.1 \
-    wtype \
     xdg-dbus-proxy \
     xdg-utils \
     xdotool \
