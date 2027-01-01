@@ -5,7 +5,7 @@
 // they share. There is one list and nothing to switch it by: a person has
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
-import { button, el, floating, focused, focuses } from "./dom.ts";
+import { button, el, floating, focused, focuses, sayings } from "./dom.ts";
 import { face } from "./faces.ts";
 import type { Thread, Unread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
@@ -156,20 +156,13 @@ export async function sharedChoices(ground: Ground, all = false): Promise<() => 
   return () => sharedThreads(threads, (person) => ground.people.name(person));
 }
 
-/** Marks `way`, a button to what is unread, or takes the mark away. Whoever does not see it is told in words, with what else is said `besides`. */
-function marks(way: HTMLElement, is: boolean, besides?: string): void {
-  way.querySelector(".news")?.remove();
-  if (is) way.append(el("span", { class: "news" }));
-  const says = [is && "Unread", besides].filter(Boolean).join(", ");
-  if (says) way.setAttribute("aria-description", says);
-  else way.removeAttribute("aria-description");
-}
-
 /** An edge of the list. */
 type Side = "above" | "below";
 
 export class Threads {
   readonly element = el("nav", { class: "threads", id: "thread-list", "aria-label": "Threads" });
+  /** What is said of a way to a thread to whoever does not see its mark. */
+  readonly #unseen = sayings();
   readonly #ground: Ground;
   /** Told that today's thread is known, or that the list is another. */
   readonly #changed: () => void;
@@ -244,7 +237,7 @@ export class Threads {
     this.#ground = ground;
     this.#changed = changed;
     this.element.append(
-      this.#edges.above.way, this.#groups, this.#edges.below.way, this.#trouble, this.#again, this.#stopped, this.#begin(), this.#put,
+      this.#edges.above.way, this.#groups, this.#edges.below.way, this.#trouble, this.#again, this.#stopped, this.#begin(), this.#put, this.#unseen.element,
     );
     ground.people.says(this.element, () => this.#draw());
     this.#groups.append(this.#edges.above.element, this.#rows, this.#edges.below.element);
@@ -279,6 +272,13 @@ export class Threads {
   /** `way` leads to the list: it is marked for as long as anything is unread. */
   marks(way: HTMLElement): void {
     this.#ways.push(way);
+  }
+
+  /** Marks `way`, a button to what is unread, or takes the mark away. Whoever does not see it is told in words, with what else is said `besides`. */
+  #marks(way: HTMLElement, is: boolean, besides?: string): void {
+    way.querySelector(".news")?.remove();
+    if (is) way.append(el("span", { class: "news" }));
+    this.#unseen.of(way, [is && "Unread", besides].filter(Boolean).join(", "));
   }
 
   /** Lists those that were put away, or those that are in use. */
@@ -670,7 +670,7 @@ export class Threads {
       });
       made.replaceChildren(typeof picture === "string" ? symbol(picture) : face(picture.member, picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, beside), since !== "" && el("small", { class: "begun" }, since)));
       const thread = place.thread ?? today;
-      marks(made, thread !== undefined && this.#isNews(thread), [pair ? `With ${seat} alone` : beside, since].filter(Boolean).join(" · ") || undefined);
+      this.#marks(made, thread !== undefined && this.#isNews(thread), [pair ? `With ${seat} alone` : beside, since].filter(Boolean).join(" · ") || undefined);
       if (current || this.#focused === undefined) this.#focused = made;
       this.#links.set(place.thread ?? "today", made);
       return made;
@@ -705,15 +705,15 @@ export class Threads {
     const more = this.#next !== undefined && button("Older", () => this.#readOn(), { class: "thread-history" });
     // What is unread in a thread that is not shown is said at the way to it: further down, or among the others.
     const hidden = [...this.#unread.values()].filter(({ thread }) => this.#isNews(thread) && thread !== today && !own.some(({ id }) => id === thread) && !sits.includes(thread));
-    if (more) marks(more, hidden.some(({ archived }) => archived === this.#archived));
+    if (more) this.#marks(more, hidden.some(({ archived }) => archived === this.#archived));
     const shows = this.#archived ? "Show those in use" : "Show those put away";
     this.#put.replaceChildren(symbol("stored"), shows);
     this.#put.setAttribute("title", shows);
-    marks(this.#put, hidden.some(({ archived }) => archived !== this.#archived));
+    this.#marks(this.#put, hidden.some(({ archived }) => archived !== this.#archived));
     const isAny = [...this.#unread.keys()].some((thread) => this.#isNews(thread));
     if (isAny !== this.#isAny) {
       this.#ground.kernel.unread((this.#isAny = isAny));
-      for (const way of this.#ways) marks(way, isAny);
+      for (const way of this.#ways) this.#marks(way, isAny);
     }
     const called = (id: string) => this.#said.get(id)?.title ?? "No title";
     const groups = [

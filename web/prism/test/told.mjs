@@ -3,7 +3,8 @@
 
 // Holds what finds the words that a screen reader on Linux is not told
 // (`untold.mjs`) to what the desktop app's engine there told of each way to
-// lay words out (`told.json`): whatever that engine left out is found, and
+// lay words out, and to say them of something besides its name
+// (`told.json`): whatever that engine left out is found, and
 // whatever it told is let be, but for the few that are held to the rule all
 // the same (`held`), since a `div` is told wherever they stand. Every page
 // that a proof calls into is looked at so (`browser.mjs`), and here each page
@@ -52,7 +53,7 @@ await proof(async (keep) => {
   const flagged = await page.devtools("Runtime.evaluate", { expression: `(${found})(${JSON.stringify(untold.toString())})`, returnByValue: true });
   assert.deepEqual(flagged.result.value, cases.filter(({ told, held }) => !told || held).map(({ name }) => name));
   assert.ok(cases.filter(({ told }) => !told).length > 30 && cases.filter(({ told, held }) => told && !held).length > 100, "both kinds are among the cases");
-  console.log(`ok  of ${cases.length} ways to lay words out, each that the Linux engine leaves out is found, and each that it tells is let be`);
+  console.log(`ok  of ${cases.length} ways to lay words out or to say them of something, each that the Linux engine leaves out is found, and each that it tells is let be`);
 
   // A proof that showed such words fails as its page closes, and says which.
   await page.call(PAGE, () => document.body.replaceChildren(document.getElementById("flex-span")));

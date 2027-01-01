@@ -220,6 +220,15 @@ export class Page {
     this.replaceChildren(...(text === "" ? [] : [text]));
   }
 
+  /** What an assistive program says of it besides what it is called: the words of what it is described by, wherever in its page that stands. Nothing where it names nothing that is there. */
+  get described(): string | null {
+    const ids = (this.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+    let top: Page = this;
+    while (top.parentElement) top = top.parentElement;
+    const said = ids.flatMap((id) => [top, ...top.all].filter((one) => one.getAttribute("id") === id).map((one) => one.textContent));
+    return said.length > 0 ? said.join(" ") : null;
+  }
+
   /** Every element under this one, in the document's order. */
   get all(): Page[] {
     return this.children.flatMap((child) => (typeof child === "string" ? [] : [child, ...child.all]));

@@ -63,6 +63,32 @@ export function focuses(element: HTMLElement | null | undefined, options?: Focus
   addEventListener("focus", gets, { once: true });
 }
 
+/** What is said of something to whoever does not see it has an id of its own, by which that is described. */
+let worded = 0;
+
+/**
+ * Words that an assistive program says of something besides what it is called. They stand in `element`, which nobody sees and which belongs anywhere in
+ * the page of what they are said of. `of` has `made` described by `words` (`aria-describedby`), or by nothing more where there are none. The same words
+ * are kept once. No `aria-description` says them: the desktop app's engine on Linux hands that on to nobody (`test/told.json`).
+ */
+export function sayings(): { element: HTMLElement; of(made: HTMLElement, words?: string | false): void } {
+  const element = el("div", { hidden: "" });
+  const kept = new Map<string, string>();
+  return {
+    element,
+    of(made, words) {
+      if (!words) return made.removeAttribute("aria-describedby");
+      let id = kept.get(words);
+      if (id === undefined) {
+        id = `said-${++worded}`;
+        kept.set(words, id);
+        element.append(el("span", { id }, words));
+      }
+      made.setAttribute("aria-describedby", id);
+    },
+  };
+}
+
 /** What on the page has the focus, or gets it once the page has it again. */
 export const focused = (): Element | null => next?.element ?? document.activeElement;
 
