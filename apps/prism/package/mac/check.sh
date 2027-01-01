@@ -9,7 +9,8 @@
 # Gatekeeper accepts both. Every program in the app is for Apple silicon, is
 # held to the hardened runtime, is given no entitlement, and runs on the oldest
 # macOS that tauri.conf.json names; and none names a path of the machine it was
-# compiled on. The app has this tree's version, trusts the key that
+# compiled on. Where CYFR.provisionprofile lies beside this, the app holds that
+# file, and its own program is given what goes with it (passkeys.py) and no more. The app has this tree's version, trusts the key that
 # scripts/release/app.py says for its updates, and opens. IMAGE.app.tar.gz
 # beside the image, which is what an update is, holds that very app.
 #
@@ -21,7 +22,9 @@ set -euo pipefail
 [ "$#" -eq 2 ] || { echo "usage: $0 IMAGE TEAM" >&2; exit 64; }
 image=$1 team=$2
 [[ $team =~ ^[A-Z0-9]{10}$ ]] || { echo "$0: TEAM is no team's ID" >&2; exit 64; }
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../../../.." && pwd)
+profile=$here/CYFR.provisionprofile
 refuse() { echo "refused: $*" >&2; exit 1; }
 
 # A Developer ID Application certificate of the team's, by the mark Apple puts
@@ -69,6 +72,15 @@ told() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
 oldest=$(jq -r .bundle.macOS.minimumSystemVersion "$root/apps/prism/shell/tauri.conf.json")
 [ "$(told LSMinimumSystemVersion)" = "$oldest" ] || refuse "the app asks for macOS $(told LSMinimumSystemVersion), and not $oldest"
 
+own=Contents/MacOS/$(told CFBundleExecutable)
+held=$app/Contents/embedded.provisionprofile
+if [ -e "$profile" ]; then
+  cmp -s "$profile" "$held" || refuse "the app does not hold the profile that is here"
+  security cms -D -i "$profile" -o "$work/installed/profile.plist"
+else
+  [ ! -e "$held" ] || refuse "the app holds a profile, and none is here"
+fi
+
 programs=0
 while IFS= read -r -d '' file; do
   [[ $(file -b "$file") == Mach-O* ]] || continue
@@ -83,8 +95,12 @@ while IFS= read -r -d '' file; do
   signature=$(codesign -d --verbose=2 "$file" 2>&1)
   grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$signature" || refuse "$name has no hardened runtime"
   grep -q '^Timestamp=' <<<"$signature" || refuse "$name has no timestamp"
-  given=$(codesign -d --entitlements - --xml "$file" 2>/dev/null)
-  [ -z "$given" ] || refuse "$name is given entitlements: $given"
+  codesign -d --entitlements - --xml "$file" 2>/dev/null >"$work/installed/given.plist"
+  if [ "$name" = "$own" ] && [ -e "$profile" ]; then
+    python3 -I "$here/passkeys.py" has "$work/installed/given.plist" "$work/installed/profile.plist"
+  else
+    [ ! -s "$work/installed/given.plist" ] || refuse "$name is given entitlements: $(cat "$work/installed/given.plist")"
+  fi
 done < <(find "$app" -type f -print0)
 [ "$programs" -ge 1 ] || refuse "the app holds no program"
 
@@ -92,7 +108,7 @@ version=$("$root/scripts/release/version.sh")
 [ "$(told CFBundleShortVersionString)" = "$version" ] || refuse "the app is of $(told CFBundleShortVersionString), and the tree of $version"
 [ "$(told CFBundleIdentifier)" = run.cyfr.app ] || refuse "the app is $(told CFBundleIdentifier)"
 
-program=installed/CYFR.app/Contents/MacOS/$(told CFBundleExecutable)
+program=installed/CYFR.app/$own
 LC_ALL=C grep -qaF "$(python3 -I "$root/scripts/release/app.py" trusts)" "$work/$program" || refuse "the app trusts another key for its updates"
 open -n "$app" || refuse "the app does not open"
 for _ in {1..10}; do
@@ -100,4 +116,6 @@ for _ in {1..10}; do
   pgrep -qf "$program" || refuse "the app ended as it opened"
 done
 pkill -f "$program"
-echo "checked ${image##*/}: $version, $programs program(s)"
+with="asks for the passkey in the browser alone"
+[ ! -e "$profile" ] || with="asks for the passkey itself"
+echo "checked ${image##*/}: $version, $programs program(s), $with"
