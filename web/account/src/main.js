@@ -38,6 +38,7 @@ const env = {
   // loaded again it is the page of its new address.
   readdress: (address) => window.history.replaceState(null, "", address),
   print: () => window.print(),
+  after: (ms, does) => window.setTimeout(does, ms),
   // The page is left, though a browser may show it again as it was.
   leaving: (does) => window.addEventListener("pagehide", does)
 }

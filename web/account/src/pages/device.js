@@ -50,7 +50,7 @@ import {refuse} from "../encoding.js"
 import {asked, doneLink, noneLink, readRequest} from "../native_sign_in.js"
 import {answer, parseFragment} from "../sign_in.js"
 import {remembered} from "../remembered.js"
-import {accountSaid, deviceAdded, endsAt, here, namedByPasskey, shownName} from "./common.js"
+import {accountSaid, deviceAdded, endsForApp, here, namedByPasskey, shownName} from "./common.js"
 import {$, attempt, focusOn, only, say, saidOnWays, words} from "../view.js"
 
 /** How long the page waits for an account's name. From then on it shows the end of its identifier alone, and the name once that is there. */
@@ -121,13 +121,13 @@ export async function signedFor(env, place, request, own, {asks = () => {}, name
 export async function run(doc, env) {
   let request
   let place
-  /** Ends at `section`, with the way back to the app. */
-  const ends = (section, link) => endsAt(doc, env, "device", section, link)
+  let app = null
   try {
     request = await readDevice(env.location.hash.slice(1), env.now())
-    if (isOver(request, env.now())) return ends("over", noneLink(request))
+    app = endsForApp(doc, env, "device", {expiresAt: request.expiresAt, none: noneLink(request)})
     place = await here(env)
   } catch (error) {
+    if (app?.isOver()) return
     say(doc, "refused-text", words(error))
     only(doc, "refused")
     return
@@ -154,6 +154,7 @@ export async function run(doc, env) {
     return shows()
   }
   await shows()
+  if (app.isOver()) return
   only(doc, "ask")
 
   $(doc, "other").addEventListener("click", async () => {
@@ -163,9 +164,8 @@ export async function run(doc, env) {
     focusOn($(doc, "ask-title"))
   })
   const use = $(doc, "use-passkey")
-  use.addEventListener("click", async () => {
-    let end = null
-    await attempt(doc, use, "ask-error", async () => {
+  use.addEventListener("click", () =>
+    attempt(doc, use, "ask-error", async () => {
       try {
         const signed = await signedFor(env, place, request, own, {
           asks: (what) => say(doc, "touch", what),
@@ -174,9 +174,10 @@ export async function run(doc, env) {
             memory.keep(account)
           }
         })
-        end = ["signed", doneLink(request, signed)]
+        app.hands(doneLink(request, signed))
       } catch (error) {
-        if (error.reason === "sign_in_over") return void (end = ["over", noneLink(request)])
+        // Nobody is asked to try again once it is over, whatever became of the passkey.
+        if (app.isOver()) return
         // What this browser remembers opens nothing any more.
         if (own && ["unknown_passkey", "not_found", "gone"].includes(error.reason)) await forgets()
         else await shows()
@@ -185,8 +186,5 @@ export async function run(doc, env) {
         say(doc, "touch", "")
       }
     })
-    if (end === null) return
-    ends(...end)
-    if (end[0] === "signed") env.navigate(end[1])
-  })
+  )
 }
