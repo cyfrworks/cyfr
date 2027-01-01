@@ -38,6 +38,8 @@ export interface Ground {
   writes(person: string, words?: string): Promise<void>;
   /** Opens Security, which is the host's own. As that is done with, the keyboard is back at `way`. */
   secures(way: HTMLElement): void;
+  /** Has the host ask again what its person put off, as they pressed `way`. */
+  answers(way: HTMLElement): void;
   /** How the screen is held: a desk's, or one in a hand. */
   posture(): Posture;
   /** Whether the host has a bar of its own over this page, with the way to Security, as a browser's has. */
@@ -295,6 +297,8 @@ export class Page implements View {
   readonly #hands: (() => void)[] = [];
   /** The lists that were ever made for this page. */
   readonly #lists: { element: HTMLElement; anew(): unknown }[] = [];
+  /** What else of it is read, besides its lists. */
+  readonly #others: (() => unknown)[] = [];
   /** Which opening of what was handed back is waited for: the last one, until the line is gone. */
   readonly #opening = turns();
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
@@ -715,7 +719,12 @@ export class Page implements View {
   anew(): boolean {
     const there = this.#lists.filter(({ element }) => element.isConnected);
     for (const { anew } of there) void anew();
+    for (const anew of this.#others) void anew();
     return there.length > 0 && !this.shows;
+  }
+  /** Has `anew` read what else the page shows, whenever its lists are read anew. */
+  also(anew: () => unknown): void {
+    this.#others.push(anew);
   }
 
   /**

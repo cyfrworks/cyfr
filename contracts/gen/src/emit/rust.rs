@@ -386,6 +386,14 @@ impl Writer<'_> {
             } => Some(format!(
                 "::prima::op::check_written({field:?}, {by_ref}, {min}, {max})?;"
             )),
+            Type::Text {
+                is_base64url: true,
+                min,
+                max,
+                ..
+            } => Some(format!(
+                "::prima::op::check_base64url({field:?}, {by_ref}, {min}, {max})?;"
+            )),
             Type::Text { min, max, .. } => Some(format!(
                 "::prima::op::check_text({field:?}, {by_ref}, {min}, {max})?;"
             )),

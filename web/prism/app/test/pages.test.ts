@@ -23,7 +23,7 @@ import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import type { PickedFile } from "../src/kernel.ts";
-import { KNOWN, SERVICES } from "../src/known.ts";
+import { SERVICES } from "../src/known.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
@@ -35,6 +35,7 @@ import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
+import { KNOWN } from "../../shared/src/setups.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
 import { Page, comesToFront, happens, page, painted, scrolled, settle } from "./page.ts";
@@ -72,7 +73,7 @@ async function ground(with_: Record<string, unknown> = {}, back?: { op: string; 
   await people.refresh();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), called: "Home", writes: async () => undefined, secures: () => undefined, handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
+  const made: Ground = { kernel: kernel.as, people, answers() {}, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), called: "Home", writes: async () => undefined, secures: () => undefined, handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
   return { ground: made, kernel, gone };
 }
 /** The kernel of `on`, whose answers a test may have be others. */
@@ -3226,6 +3227,33 @@ test("the program that an Aqua uses is asked first, one at a time, and one whose
   again.end?.();
 });
 
+test("one whose sign-in nobody can confirm is ready on every page once their Aqua answered by it, and no more as its terminal is opened", async () => {
+  const antigravity = knownOne({ program: "antigravity", command: "cyfr-antigravity agy" });
+  let answered: Json = { answered_at: 9_000_000_000_000 };
+  const crew = () => ({ crew: { members: [{ name: "aqua", text: "", tools: [], revision: 1, retired: false, shipped: true, brain: { program: { name: "antigravity" } }, ...answered }] } });
+  const more = { "crew.list": crew, "program.session": ({ act }: Json) => ((answered = {}), "open" in act ? { opened: { session: "s1", revision: 3 } } : { closed: act.close }) };
+  const aqua = await aquaPage({ programs: [antigravity], is: { antigravity: { is: "available", account: { is: "unknown" } } }, brain: { program: { name: "antigravity" } }, more });
+  // When it was is said nowhere: a clock that was set back says a time to come.
+  assert.deepEqual([aqua.ready(), aqua.made.button("Ask Aqua").disabled, standsIn(aqua.made, "Antigravity"), rowOf(aqua.made, "Antigravity").textContent], ["Ready", false, ["Ready", undefined, ""], "AntigravityReady"]);
+  aqua.view.end?.();
+  const { made, view } = await standing([antigravity], stood({ is: "available", account: { is: "unknown" } }), { "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, release: { revision: 1 }, brain: { program: { name: "antigravity" } } } } }, ...more });
+  await turnsOf();
+  assert.deepEqual(standsIn(made, "Antigravity"), ["Ready", undefined, ""]);
+  made.button("Open terminal").click();
+  await turnsOf();
+  assert.deepEqual(standsIn(made, "Antigravity"), ["Sign-in unconfirmed", "Ask Aqua", ""]);
+  // Their Aqua answers again once it is closed, and they come back to the page.
+  made.button("Close this terminal").click();
+  await turnsOf();
+  assert.equal(standsIn(made, "Antigravity")[0], "Sign-in unconfirmed");
+  answered = { answered_at: 1 };
+  comesToFront(false);
+  comesToFront(true);
+  await turnsOf();
+  assert.deepEqual(standsIn(made, "Antigravity"), ["Ready", undefined, ""]);
+  view.end?.();
+});
+
 test("an installation that goes on is the home's to say: whoever comes back finds it, begins no second one, and is told once it is done", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let is: Json = { is: "installing", version: "2.1.357" };
@@ -3498,7 +3526,7 @@ test("what stands in the way of a step is said at that step, and one that cannot
   kernel.answers["program.install"] = { not_done: { program: "antigravity-2", why: "failed", says: "no route" } };
   await press("Install");
   assert.equal(kernel.asked("program.create").at(-1)?.program, "antigravity-2");
-  assert.deepEqual([stepsIn(made)[0]?.[1], stepsIn(made)[0]?.[3]], ["Install failed", "Install again"]);
+  assert.deepEqual([stepsIn(made)[0]?.[1], stepsIn(made)[0]?.[3]], ["Not installed", "Install again"]);
   assert.match(stepsIn(made)[0]?.[2] ?? "", /It said: “no route”$/);
   kernel.answers["program.install"] = ({ program }: Json) => ((held.is = { is: "available", account: { is: "unknown" } }), { done: { program, did: "installed" } });
   await press("Install again");
@@ -3510,7 +3538,7 @@ test("what stands in the way of a step is said at that step, and one that cannot
 });
 
 test("an install that was not done offers what helps, by why it was not and not by the program's words", async () => {
-  for (const [why, word, next] of [["failed", "Install failed", "Install again"], ["signed_out", "Needs sign-in", "Sign in"], ["unsupported", "Install failed", undefined]] as const) {
+  for (const [why, next] of [["failed", "Update"], ["signed_out", "Sign in"], ["unsupported", undefined]] as const) {
     const { made, kernel, view } = await standing([knownOne()], stood({ is: "outdated", updates: true, version: "1.0.0" }));
     kernel.answers["program.install"] = { not_done: { program: "claude-code", why, version: "1.0.0", says: "please log in" } };
     rowOf(made, "Claude Code").button("Update").click();
@@ -3518,7 +3546,8 @@ test("an install that was not done offers what helps, by why it was not and not 
     windowOn(made).close();
     await turnsOf();
     const [said, button, says] = standsIn(made, "Claude Code");
-    assert.deepEqual([said, button], [word, next], why);
+    // It stands as it did, and what came of the install is said beside that.
+    assert.deepEqual([said, button], ["Needs an update", next], why);
     assert.match(says ?? "", /It said: “please log in”$/);
     view.end?.();
   }
@@ -3531,7 +3560,12 @@ test("an install that has to wait for who is at the program leaves it as it was,
     rowOf(made, "Claude Code").tagged("button").filter(({ textContent }) => textContent === "Update").at(-1)?.click();
     await turnsOf();
     assert.deepEqual(standsIn(made, "Claude Code"), [word, next, "Its terminal is open. End it first."]);
-    assert.equal(kernel.asked("program.status").length, 1);
+    // It is asked once more, since nobody knows how it stands after that.
+    assert.equal(kernel.asked("program.status").length, 2);
+    // It is said until somebody asks anew.
+    made.button("Refresh").click();
+    await turnsOf();
+    assert.deepEqual(standsIn(made, "Claude Code"), [word, next, ""]);
     view.end?.();
   }
 });
@@ -3637,6 +3671,162 @@ test("the window of a program that was signed for opens, though its page comes t
   }
 });
 
+test("what a person filled in themselves goes back to their own form, with all of it, and what one press adds to the window", async () => {
+  const own = { program: "claude-code", way: "brain", command: "cyfr-claude-code claude", environment: [], keys: [], folder: { kept: { megabytes: 64 } }, hosts: ["api.anthropic.com"] };
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [] } } }, { op: "program.create", args: own });
+  const view = programsPage(on);
+  const made = await shown(view);
+  await opensAgain(made);
+  await turnsOf();
+  assert.deepEqual([windowOn(made), form(made, OWN).getAttribute("open")], [undefined, ""]);
+  await fill(made, OWN, {});
+  assert.deepEqual(kernel.asked("program.create"), [own]);
+  view.end?.();
+  for (const [programs, steps] of [[[], "Install"], [[knownOne()], "Sign in"]] as [Json[], string][]) {
+    const one = { program: "claude-code", way: "brain", command: "cyfr-claude-code claude", folder: { kept: { megabytes: 5120 } } };
+    const other = await ground({ "program.list": { programs: { programs } }, "program.status": stood({ is: "available", account: { is: "signed_out" } }) }, { op: "program.create", args: one });
+    const back = programsPage(other.ground);
+    const page = await shown(back);
+    await opensAgain(page);
+    await turnsOf();
+    assert.ok(windowOn(page).button(steps), steps);
+    // Nothing is installed or signed for by that alone.
+    assert.deepEqual([other.kernel.asked("program.create"), other.kernel.asked("program.install")], [[], []]);
+    back.end?.();
+  }
+});
+
+test("the window is its page's: there is one at a time, none opens once the page was left, and nothing is read or asked for it then", async () => {
+  for (const page of [programsPage, (on: Ground) => settings(on, "aqua")]) {
+    const waits: (() => void)[] = [];
+    let isLate = false;
+    const list = { programs: { programs: [knownOne()] } };
+    const { ground: on, kernel } = await ground({
+      "program.list": () => (isLate ? new Promise((resolve) => waits.push(() => resolve(list))) : list),
+      "program.status": stood({ is: "available", account: { is: "signed_out" } }),
+      "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1", revision: 1 } } : { closed: act.close }),
+    });
+    const view = page(on);
+    const made = await shown(view);
+    await turnsOf();
+    const windows = () => made.tagged("dialog").filter((one) => one.classList.contains("window")).length;
+    const set = made.tagged("button").find((one) => one.getAttribute("aria-label") === "Set up Antigravity") as Page;
+    set.click();
+    rowOf(made, "Claude Code").button("Sign in").click();
+    await turnsOf();
+    assert.deepEqual([windows(), windowOn(made).tagged("h2")[0]?.textContent], [1, "Sign in to Claude Code"]);
+    // It ends with its page: the sign-in too, which is not read on, and nobody is asked how the program stands.
+    isLate = true;
+    const before = kernel.calls.length;
+    view.added?.("claude-code");
+    view.end?.();
+    await turnsOf();
+    for (const answers of waits.splice(0)) answers();
+    await turnsOf();
+    assert.deepEqual([windows(), kernel.calls.slice(before).filter(([op]) => ["program.status", "program.session"].includes(op)).map(([op, args]) => [op, Object.keys(args.act ?? {})[0]])], [0, [["program.session", "close"]]]);
+    assert.ok(kernel.calls.slice(before).filter(([op]) => op === "program.list").length <= 1);
+  }
+});
+
+test("nothing takes the keyboard from a terminal that stands open, and a sign-in is ended once however often that is pressed", async () => {
+  let closes: (() => void) | undefined;
+  const { made, kernel, press, sets, held, view } = await setting({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1", revision: 1 } } : new Promise((done) => (closes = () => done({ closed: act.close })))) });
+  await sets("Claude Code");
+  await press("Install");
+  await press("Sign in");
+  const field = windowOn(made).tagged("textarea")[0] as Page;
+  assert.equal(document.activeElement, field as unknown);
+  // A break of its stream takes the field for a while, as the page is told something of the program.
+  field.disabled = true;
+  Object.assign(document, { activeElement: document.body });
+  held.is = { is: "available", account: { is: "signed_out" } };
+  made.button("Refresh").click();
+  await turnsOf();
+  assert.equal(document.activeElement, document.body);
+  const close = windowOn(made).button("Close");
+  close.click();
+  close.click();
+  await turnsOf();
+  assert.deepEqual([kernel.asked("program.session").filter(({ act }: Json) => "close" in act).length, close.disabled], [1, true]);
+  closes?.();
+  await turnsOf();
+  assert.equal(windowOn(made).tagged("h2")[0]?.textContent, "Set up Claude Code");
+  view.end?.();
+});
+
+test("a program that was removed elsewhere is set up no more, and one that was changed is signed in to as it is now", async () => {
+  const gone = await setting({}, [knownOne()]);
+  rowOf(gone.made, "Claude Code").button("Install").click();
+  await turnsOf();
+  gone.held.programs = [];
+  gone.made.button("Refresh").click();
+  await turnsOf();
+  assert.equal(windowOn(gone.made), undefined);
+  gone.view.end?.();
+  const { made, kernel, held, view } = await setting({}, [knownOne()]);
+  held.is = { is: "available", account: { is: "signed_out" } };
+  made.button("Refresh").click();
+  await turnsOf();
+  held.programs = [knownOne({ revision: 9 })];
+  kernel.answers["program.session"] = ({ act }: Json) => (act.open?.sign_in === 9 ? { opened: { session: "s1", revision: 9 } } : refusal("program_changed", "The program was changed in the meantime. Look at it again."));
+  rowOf(made, "Claude Code").button("Sign in").click();
+  await turnsOf();
+  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open.sign_in), [knownOne().revision, 9]);
+  assert.equal(windowOn(made).tagged("h2")[0]?.textContent, "Sign in to Claude Code");
+  view.end?.();
+});
+
+test("how an Aqua is set up is never guessed: what could not be read says so, and what is known of it stands", async () => {
+  // Nothing was read yet: neither that it is set up nor that it is not.
+  for (const op of ["crew.inspect", "program.list"]) {
+    const { made, kernel, ready, view } = await aquaPage({ programs: [knownOne()], brain: { program: { name: "claude-code" } }, more: { [op]: refusal("busy", "Not now.", "unavailable") } });
+    assert.deepEqual([ready(), made.button("Ask Aqua").hidden, made.classed("steps")[0]?.hidden, made.classed("fold")[0]?.hidden], ["", true, true, true], op);
+    assert.match(made.textContent, /How your Aqua is set up couldn’t be read\./);
+    kernel.answers[op] = op === "program.list" ? { programs: { programs: [knownOne()] } } : { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { revision: 1 }, brain: { program: { name: "claude-code" } } } } };
+    made.button("Try again").click();
+    await turnsOf();
+    assert.deepEqual([ready(), /How your Aqua is set up couldn’t be read/.test(made.textContent)], ["Ready", false], op);
+    // What was known of it stands, and that it may be of before is said.
+    kernel.answers[op] = refusal("busy", "Not now.", "unavailable");
+    comesToFront(false);
+    comesToFront(true);
+    await turnsOf();
+    assert.deepEqual([ready(), made.button("Ask Aqua").disabled, /How your Aqua is set up couldn’t be read\./.test(made.textContent)], ["Ready", false, true], op);
+    view.end?.();
+  }
+  // A key that could not be read is there still.
+  const { made, kernel, ready, view } = await aquaPage({ keys: [stored(2, "openai", { hosts: ["api.openai.com"] })] });
+  assert.equal(ready(), "Ready");
+  kernel.answers["vault.list"] = refusal("busy", "Not now.", "unavailable");
+  comesToFront(false);
+  comesToFront(true);
+  await turnsOf();
+  assert.deepEqual([ready(), /Key added/.test(rowOf(made, "OpenAI key").textContent)], ["Ready", true]);
+  view.end?.();
+});
+
+test("whatever changes an Aqua on its page is known to all of the page: its crew's own form, and what was signed for elsewhere", async () => {
+  const { made, kernel, held, ready, view } = await aquaPage({ programs: [knownOne()], is: { "claude-code": { is: "available", account: { is: "signed_out" } } }, keys: [stored(2, "openai", { hosts: ["api.openai.com"] })] });
+  const its = () => rowOf(made, "Your Aqua").classed("setting-meta")[0]?.textContent;
+  assert.deepEqual([ready(), its()], ["Ready", "gpt-5.2, through r:local.openai"]);
+  rowOf(made, "Your Aqua").button("Change").click();
+  await turnsOf();
+  await fill(made, "Change your Aqua", { "Model or program": "program", "Which model": "", "For a program: its name": "claude-code" });
+  await turnsOf();
+  assert.deepEqual([kernel.asked("crew.set").at(-1)?.brain, ready(), its()], [{ program: { name: "claude-code" } }, "Needs sign-in", "Claude Code"]);
+  // The page is read anew as its person signed for a key in the kernel's own form.
+  held.keys = [];
+  kernel.answers["crew.inspect"] = { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { revision: 1, brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } };
+  view.anew?.();
+  await turnsOf();
+  assert.equal(ready(), "Not set up");
+  held.keys = [stored(2, "openai", { hosts: ["api.openai.com"] })];
+  view.anew?.();
+  await turnsOf();
+  assert.equal(ready(), "Ready");
+  view.end?.();
+});
+
 test("whoever says not now to a program is at the choice of the second step, which has it by then", async () => {
   const is: Record<string, Json> = { "claude-code": { is: "missing" } };
   const install = ({ program }: Json) => ((is[program] = { is: "available", account: { is: "signed_in" } }), { done: { program, did: "installed" } });
@@ -3719,9 +3909,9 @@ test("a program for thinking is installed from its row, and what came of it is s
     for (let turn = 0; turn < 8; turn++) await settle();
     return made.classed("row-says")[0]?.textContent;
   };
-  assert.match((await install({ not_done: { program: "shell", why: "failed", says: "Failed to fetch package information" } })) ?? "", /^Check that it can connect to its maker’s hosts .* then try again\. It said: “Failed to fetch package information”$/);
+  assert.match((await install({ not_done: { program: "shell", why: "failed", says: "Failed to fetch package information" } })) ?? "", /^The install or update failed\. Check that it can connect to its maker’s hosts .* then try again\. It said: “Failed to fetch package information”$/);
   assert.deepEqual(kernel.asked("program.install"), [{ program: "shell", seen: 3 }]);
-  assert.deepEqual([standsIn(made, "shell")[0], standsIn(made, "shell")[1]], ["Install failed", "Install again"]);
+  assert.deepEqual([standsIn(made, "shell")[0], standsIn(made, "shell")[1]], ["Not installed", "Install again"]);
   // Its last word ends no sentence of the page's, and is said whole.
   const ends = await install({ not_done: { program: "shell", why: "failed", says: ENDS } });
   assert.ok(ends?.endsWith(` It said: ${SAID}`), ends);
@@ -5672,6 +5862,45 @@ test("who answers next in the thread of one of the crew is said by how they stan
   assert.deepEqual(reads, [THREAD]);
 });
 
+test("a turn that waits for its person says so, and is stopped only while it goes on", async () => {
+  const { ground: on, kernel } = await ground({ "thread.stop": { stopped: { turn: "t" } } });
+  const pressed: unknown[] = [];
+  const made = await shown(threadView({ ...on, answers: (way) => void pressed.push(way) }, { known() {}, changed() {}, update }, THREAD));
+  const turn = made.classed("turn")[0] as Page;
+  const stands = () => [turn.textContent, made.button("Stop").hidden, made.classed("answering")[0]?.hidden];
+  const WAITS = "Your Aqua is waiting for your answer.Answer";
+  kernel.says(THREAD, { turn: { id: "t", state: "working" } }, 2);
+  assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+  kernel.says(THREAD, { turn: { id: "t", state: "waiting" } }, 3);
+  assert.deepEqual(stands(), [WAITS, false, false]);
+  // What was put off is asked again from here.
+  const way = turn.button("Answer");
+  way.click();
+  assert.deepEqual([pressed.length, pressed[0] === way], [1, true]);
+  made.button("Stop").click();
+  await settle();
+  assert.deepEqual(kernel.asked("thread.stop"), [{ thread: THREAD }]);
+  // Nothing of one that ended there runs, so there is nothing to stop.
+  kernel.says(THREAD, { turn: { id: "u", state: "paused" } }, 5);
+  assert.deepEqual(stands(), [WAITS, true, false]);
+  made.button("Hide messages").click();
+  assert.equal(made.classed("pane-toggle")[0]?.getAttribute("title"), "Your Aqua is waiting for your answer");
+  // Another is asked meanwhile, and answered or not: that one waits still, and only what goes on is stopped.
+  made.classed("pane-toggle")[0]?.click();
+  kernel.says(THREAD, { turn: { id: "v", state: "working" } }, 7);
+  assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+  kernel.says(THREAD, { turn: { id: "v", state: "answered" } }, 9);
+  assert.deepEqual(stands(), [WAITS, true, false]);
+  kernel.says(THREAD, { turn: { id: "w", state: "failed", why: "told_to_wait" } }, 11);
+  assert.match(turn.textContent, /^Your Aqua couldn’t answer\. .*Your Aqua is waiting for your answer\.Answer$/);
+  assert.equal(made.button("Stop").hidden, true);
+  // The answer takes it up, and once it is over nothing waits.
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 12);
+  assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+  kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 14);
+  assert.deepEqual(stands(), ["", true, true]);
+});
+
 test("each answer has the face of whoever gave it, and so has who is at work, with bubbles until they wait for their person", async () => {
   const { ground: on, kernel } = await ground();
   const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
@@ -5903,7 +6132,7 @@ test("what came of a turn is signed by whoever answered that, as it is said and 
     // Scout answers, is retired, their person's Aqua answers, and scout is back and still at work.
     ["one after another", [turn(1, "working", 1, "scout"), tile(2), says("m1", 3), turn(1, "answered", 4, "scout"), turn(5, "working", 5), tile(6), says("m2", 7), turn(5, "answered", 8), turn(9, "working", 9, "scout"), tile(10), says("m3", 11)], ["scout", "scout", "Your Aqua", "Your Aqua", "scout", "scout"]],
     // Scout waits for its person while their Aqua answers, and goes on after it. What scout placed is scout's: the other turn was not begun by then.
-    ["one waits while another is answered", [turn(1, "working", 1, "scout"), tile(2), turn(1, "waiting", 3, "scout"), turn(4, "working", 4), tile(5), says("m1", 6), says("m2", 7), turn(4, "answered", 8), turn(1, "working", 9, "scout"), tile(10), says("m3", 11), turn(1, "answered", 12, "scout")], ["scout", "", "Your Aqua", "Your Aqua", "scout", "scout"]],
+    ["one waits while another is answered", [turn(1, "working", 1, "scout"), tile(2), turn(1, "paused", 3, "scout"), turn(4, "working", 4), tile(5), says("m1", 6), says("m2", 7), turn(4, "answered", 8), turn(1, "working", 9, "scout"), tile(10), says("m3", 11), turn(1, "answered", 12, "scout")], ["scout", "", "Your Aqua", "Your Aqua", "scout", "scout"]],
     // Both wait, and the older goes on first: what it placed then may be the other's.
     ["two wait", [turn(1, "working", 1, "scout"), turn(1, "waiting", 2, "scout"), turn(3, "working", 3), turn(3, "waiting", 4), turn(1, "working", 5, "scout"), tile(6), says("m1", 7), turn(1, "answered", 8, "scout"), turn(3, "working", 9), says("m2", 10), turn(3, "answered", 11)], ["", "scout", "Your Aqua"]],
     // Where all that may have made it are scout's, it is scout's.

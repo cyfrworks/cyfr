@@ -207,9 +207,10 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   kernel.clock.advance(250);
   kernel.home.account = undefined;
   kernel.home.greet("app1", "act_1", OTHER);
-  assert.equal(kernel.system.elements[0]?.textContent, "https://home.example Reading who is signed in…");
+  assert.equal(kernel.system.textContent, "");
   // Where the home does not say whose session it is, the line says that, with a way to ask again, whatever name it says. Nothing is approved; no is said as ever.
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...next, revision: 3 } });
+  assert.equal(kernel.system.elements[0]?.textContent, "https://home.example Reading who is signed in…");
   answers({ name: "sam" });
   await settle();
   const [unsaid] = kernel.system.elements as [FakeElement];
@@ -651,7 +652,10 @@ test("a program that was added for a person's Aqua is told to the application th
   const notice = ["Add this program", "It was added."];
   for (const [from, args, outcome, told, says] of [
     ["app1", { way: "brain" }, ok, "claude-code", []],
-    // One of another use is done with that, and another application knows nothing of a window.
+    // One that its person filled in is theirs, if only by what they left empty. One of another use is done with that, and another application knows nothing of a window.
+    ["app1", { way: "brain", environment: [], keys: [] }, ok, undefined, notice],
+    ["app1", { way: "brain", environment: [], keys: [], hosts: ["api.anthropic.com"] }, ok, undefined, notice],
+    ["app1", { way: "brain", folder: { scratch: {} } }, ok, undefined, notice],
     ["app1", { way: "terminal" }, ok, undefined, notice],
     ["app2", { way: "brain" }, ok, undefined, notice],
     ["app1", { way: "brain" }, { refusal: { class: "conflict", reason: "program_exists", message: "You have one of that name.", stage: "handler" } }, undefined, ["That wasn’t done", "You have one of that name."]],
@@ -991,9 +995,9 @@ test("a card says how long it may still be answered, and so does the count once 
     assert.equal(time(), "Time’s up. Waiting for this CYFR to say what happened.");
   }
   kernel.clock.advance(GUARD_MS);
-  press("Later");
   // A browser that translates the page writes over neither.
   assert.deepEqual([count, kernel.system.elements.find((made) => made.getAttribute("class") === "time")].map((made) => made?.getAttribute("translate")), ["no", "no"]);
+  press("Later");
   // The widest it ever says stands behind it, so that it is as wide from the first.
   assert.deepEqual(count.getAttribute("data-room")?.split("\n"), ["1 card, out of time", "1 card, for 120 more seconds", "1 card, until 30 Sept, 00:00"]);
   // Of two, the first that runs out is counted.

@@ -35,7 +35,7 @@ import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { UNSEATED } from "./stopped.ts";
-import { calledOf } from "./standing.ts";
+import { calledAt } from "./known.ts";
 import { type Way, lent, unanswered } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
@@ -49,7 +49,7 @@ const UNCOVERED_MS = 500;
 const ON_ITS_WAY_MS = 1_000;
 
 /** What is told of the messages while they are out of sight. */
-const NEWS = { waiting: (who: string) => `${who} is waiting for an answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
+const NEWS = { waiting: (who: string) => `${who} is waiting for your answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
 
 /** The threads whose canvas had something on it when this page last knew: such a thread opens with its canvas, before the home has said anew. */
 const lain = new Set<string>();
@@ -165,7 +165,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Whose face stands beside that: nobody's, where it is not known whose it is. */
   const faced = (item: Item, author: Author | undefined) => (signs(item, author) === "" ? undefined : people.faced(author, item.member));
   /** Who answers what was said here last. */
-  const answered = () => thread.state.turn?.member ?? "Your Aqua";
+  const answered = (turn = thread.state.turn) => turn?.member ?? "Your Aqua";
   /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
   let keyless: { turn: string; found?: { asked: string; lent: Offered[] } | "none" } | undefined;
   /** The turn that found its program being installed, and what that is called, once it was read. */
@@ -183,7 +183,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (last.why === "program_installing" && last.program !== undefined) {
       if (installing?.turn !== last.id) {
         const mine: NonNullable<typeof installing> = (installing = { turn: last.id });
-        void calledOf(ground, last.program).then((called) => {
+        void calledAt(ground, last.program).then((called) => {
           mine.called = called;
           if (installing === mine) draw(thread.state);
         });
@@ -496,13 +496,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const last = items.at(-1)?.place ?? 0;
     const away = isAway();
     if (!away) read = Math.max(read, last);
-    const news = !away ? undefined : turn?.state === "waiting" ? "waiting" : thread.working ? "working" : last > read ? "new" : undefined;
+    const news = !away ? undefined : thread.waits ? "waiting" : thread.working ? "working" : last > read ? "new" : undefined;
     for (const way of [toggle, messagesTab]) {
       if (news) way.setAttribute("data-news", news);
       else way.removeAttribute("data-news");
-      unseen.of(way, news && NEWS[news](answered()));
+      unseen.of(way, news && NEWS[news](answered(thread.waits)));
     }
-    toggle.setAttribute("title", news ? NEWS[news](answered()) : (toggle.textContent ?? ""));
+    toggle.setAttribute("title", news ? NEWS[news](answered(thread.waits)) : (toggle.textContent ?? ""));
   }
 
   /** The messages may have come into sight or gone out of it: by a press, or because the window is a hand's now, or a desk's. */
@@ -670,6 +670,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const hasItems = state.items.length > 0;
     if (hasItems || state.turn !== undefined) empty = false;
     blank.hidden = !live || !empty;
+    begins?.shown(!blank.hidden);
     if (!isShared(named) && !begins) sends.textContent = ["Send a message to start working", answering()].filter(Boolean).join(" with ") + ".";
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
@@ -930,8 +931,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Where nothing is at fault, nothing says that they could not answer: neither while it is found out why that is.
     const unsaid = state.turn?.why !== undefined && failed === undefined;
     const did = failed?.whole ? failed.says : unsaid ? "" : [`${who} couldn’t answer.`, failed?.says].filter(Boolean).join(" ");
-    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? did : "";
-    const waiting = state.turn?.state === "waiting";
+    // One that was answered since, or failed, takes nothing from what an older one waits for.
+    const { waits } = thread;
+    const does = [state.turn?.state === "failed" ? did : "", waits ? `${NEWS.waiting(answered(waits))}.` : thread.working ? `${who} is working…` : ""].filter(Boolean).join(" ");
+    const isOnIt = thread.working || waits !== undefined;
     const { asked } = desk;
     if (elsewhere?.of !== asked) attends(asked);
     // The list was read before the one it is with was retired, or brought back.
@@ -945,16 +948,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
       turnWords.textContent = notice;
-      if (!asked) turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []));
+      if (!asked) turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []), ...(waits ? [answers()] : []));
       // It stays as it is while other words come to stand before it, and keeps the keyboard.
       else if (turnWay.children[0] !== opens) turnWay.replaceChildren(opens);
     }
     turn.hidden = notice === "";
-    turn.setAttribute("data-standing", waiting ? "waiting" : "");
-    at.hidden = !thread.working;
-    rises.toggleAttribute("hidden", waiting);
-    const of = state.turn?.member ?? SOUL;
-    if (thread.working && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
+    turn.setAttribute("data-standing", waits ? "waiting" : "");
+    at.hidden = !isOnIt;
+    rises.toggleAttribute("hidden", waits !== undefined);
+    const of = (waits ?? state.turn)?.member ?? SOUL;
+    if (isOnIt && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
     composes();
     stop.hidden = !thread.working;
     tellNews();
@@ -977,11 +980,18 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const where = on === day() ? "Today" : `your thread of ${dateOf(on)}`;
     switch (elsewhere?.thread.answering(givenAt(message))?.state) {
       case "answered": return `Your Aqua has answered you in ${where}.`;
-      case "waiting": return `Your Aqua is waiting for you in ${where}.`;
+      case "waiting":
+      case "paused": return `Your Aqua is waiting for you in ${where}.`;
       case "failed": return `Your Aqua couldn’t answer you. See why in ${where}.`;
       case "stopped": return `Your Aqua was stopped before it answered you in ${where}.`;
       default: return `Asked your Aqua alone. It answers in ${where}, where only you see it.`;
     }
+  }
+
+  /** The way to what their Aqua waits for an answer to, also once that was put off. */
+  function answers(): HTMLElement {
+    const way: HTMLElement = button("Answer", () => ground.answers(way));
+    return way;
   }
 
   /** A button to where something is put right. */
@@ -1392,6 +1402,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       over = true;
       clearTimeout(looksAgain);
       desk.closes();
+      begins?.shown(false);
       removeEventListener("resize", resized);
       removeEventListener("focus", sees);
       removeEventListener("pointerup", released);

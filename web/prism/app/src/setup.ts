@@ -9,19 +9,22 @@
 import { type Child, button, el, focuses } from "./dom.ts";
 import type { Program } from "./gen/program.ts";
 import { type Keyed, keyed } from "./keyed.ts";
-import { type Known, knownOf } from "./known.ts";
+import { addsKnown, isAquas, thereOf, titleOf } from "./known.ts";
 import { type Ground, type Page, turns } from "./parts.ts";
 import { type Watched, watched } from "./session.ts";
 import { uses } from "./settings/aqua.ts";
-import { addsKnown, isAquas, isReady, says, standingsOf, stepOf, thereOf, titleOf } from "./standing.ts";
+import { isReady, nextOf, says } from "./standing.ts";
+import { AWAY } from "./standing-view.ts";
+import { standingsOf } from "./standings.ts";
 import { sizeIn } from "./terminal.ts";
+import { type Known, knownOf } from "../../shared/src/setups.ts";
 
 /** What is set up, among the programs that are there: one that CYFR knows and that is not there yet, or one that is. */
 export type Sets = ({ known: Known } | { program: Program }) & { beside: readonly Program[] };
+/** The step that is begun as the window opens. */
+type Begins = "install" | "sign_in";
 /** What the page does that a window is opened on. */
 export interface Opener {
-  /** The step that is begun as the window opens, where its person pressed for that. */
-  begins?: "install" | "sign_in" | undefined;
   /** Reads anew what the page shows of the programs and the Aqua. */
   changed(): unknown;
   /** Brings its person to where a key is added. */
@@ -61,14 +64,41 @@ function step(nth: number, title: string, about: string) {
 }
 
 /** A window that is open. */
-export interface Open {
+interface Open {
   closes(): void;
-  /** The programs that are there are these by now: one that was added or changed elsewhere since is the one that is set up. */
+  /** Ends it with its page: nobody reads or looks at anything for it from then on. */
+  ends(): void;
   sees(programs: readonly Program[]): void;
 }
 
-/** Opens the window over `page`. It is gone with the page, or once it was closed. */
-export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, keys, at: goesTo }: Opener): Open {
+/** The window of a page: it is made only while that page stands, one at a time, and goes with it. */
+export interface Setups {
+  /** Opens it on what is to be set up, in the place of one that is open, at the step that its person pressed for. */
+  sets(of: Sets, begins?: Begins): void;
+  /** The programs that are there are these by now: one that was added or changed elsewhere since is the one that is set up. */
+  sees(programs: readonly Program[]): void;
+  ends(): void;
+}
+export function setups(ground: Ground, page: Page, on: Opener): Setups {
+  let [open, isEnded]: [Open | undefined, isEnded: boolean] = [undefined, false];
+  return {
+    sets(of, begins) {
+      if (isEnded) return;
+      open?.closes();
+      open = setsUp(ground, page, of, on, begins);
+    },
+    sees: (programs) => open?.sees(programs),
+    ends() {
+      isEnded = true;
+      open?.ends();
+    },
+  };
+}
+
+/** How a program stands that is not there to sign in to, or may not be. */
+const NOT_THERE = ["asking", "installing", "missing", "blocked", "outdated", "no_folder", "no_answer", "unversioned"];
+
+function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesTo }: Opener, begins: Begins | undefined): Open {
   const { kernel } = ground;
   const standings = standingsOf(kernel);
   /** It as it is there, once it is. */
@@ -87,7 +117,9 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     draws();
   };
   const readsAqua = async () => {
-    aqua = await keyed(ground).catch(() => undefined);
+    // Where it cannot be read, what was known of it stands.
+    const now = await keyed(ground).then((is) => ({ is }), () => undefined);
+    if (now) aqua = now.is;
     isAquaRead = true;
     draws();
   };
@@ -104,7 +136,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
       program = added.program;
       void changed();
       // One that somebody added elsewhere may be installed by now, or signed in to.
-      if (!added.isNew) await standings.again(program);
+      if (!added.isNew) await standings.again([program]);
       if (!added.isNew && standings.of(program)?.state !== "missing") return;
     }
     if (program) await standings.install(program);
@@ -116,24 +148,34 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   const terminal = el("div", { class: "window-body", hidden: "" });
   /** The terminal that is shown, and whether it is the one to sign in at, which is there for no longer than that. */
   let at: { shown: Watched; isToSignIn: boolean } | undefined;
+  /** It is being left: whoever presses once more ends nothing twice. */
+  let isLeaving = false;
   /** Puts the steps back in its place, and `ends` the session first. How the program stands is asked then, unless it `said` that since. */
   const leaves = async (ends: boolean, said = false) => {
     const was = at;
     turn();
-    if (!was) return;
-    if (ends && !was.shown.terminal.isOver && !(await was.shown.ends()) && isOpen) return;
-    at = undefined;
-    was.shown.terminal.end();
-    terminal.replaceChildren();
+    if (!was || isLeaving) return;
+    isLeaving = true;
     draws();
-    if (program && !said) void standings.again(program);
+    const isEnded = !ends || was.shown.terminal.isOver || (await was.shown.ends());
+    isLeaving = false;
+    // The window may be gone by then, and its terminal with it.
+    if (at !== was) return;
+    if (isEnded) {
+      at = undefined;
+      was.shown.terminal.end();
+      terminal.replaceChildren();
+      if (program && !said) void standings.again([program]);
+    }
+    draws();
+    stays();
   };
   const isNowhere = () => [null, document.body].includes(document.activeElement as HTMLElement | null);
   /** What of the window had the keyboard last, which a browser takes from what goes or takes no press. */
   let had: HTMLElement | undefined;
-  const isGone = (one: HTMLElement) => !element.contains(one) || one.hidden || (one as HTMLButtonElement).disabled || (offer.hidden && offer.contains(one));
-  /** Has the keyboard be at the next thing to do: what the window asks, or else the button of the step that is next, or that step while it goes on. */
-  const goesOn = () => focuses([takes, asks, sign, again, install].find((one) => !isGone(one)) ?? [first, second].find((step) => step.isNext)?.element ?? close);
+  const isGone = (one: HTMLElement) => !element.contains(one) || one.hidden || (one as HTMLButtonElement).disabled || [offer, steps].some((part) => part.hidden && part.contains(one));
+  /** Has the keyboard be at the next thing to do: what the window asks, or else the button of the step that is next, or that step while it goes on. From a terminal that is open nothing takes it. */
+  const goesOn = () => at === undefined && focuses([takes, asks, sign, again, install].find((one) => !isGone(one)) ?? [first, second].find((step) => step.isNext)?.element ?? close);
   /** A browser takes the keyboard from a button that takes no press for a while, and gives it back to nothing. */
   const stays = () => void (isOpen && isNowhere() && goesOn());
   const opens = async (isToSignIn: boolean) => {
@@ -146,14 +188,15 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     [steps.hidden, terminal.hidden] = [true, false];
     const size = sizeIn(terminal);
     draws();
-    const answer = await page.does(() => kernel.call("program.session", { program: of.program, act: { open: { ...size, ...(isToSignIn && { sign_in: of.revision }) } } }), undefined, say);
+    const answer = await page.does(() => standings.asItIs(of, ({ revision }) => kernel.call("program.session", { program: of.program, act: { open: { ...size, ...(isToSignIn && { sign_in: revision }) } } })), undefined, say);
     doing = undefined;
     if (answer && "opened" in answer) {
       const { session } = answer.opened;
       if (isOpen && isMine()) {
         const shown = watched(ground, page, { program: of.program, called: title, session, opened: size, over() {
+          if (at?.shown !== shown || isLeaving || !program) return;
           // A sign-in that is done ends by itself: its program says so, and the steps are back.
-          if (at?.shown === shown && isToSignIn) void standings.again(of).then(() => void (at?.shown === shown && isReady(standings.of(of), of) && leaves(false, true)));
+          void standings.again([program]).then(() => void (at?.shown === shown && isToSignIn && program && isReady(standings.of(program), program) && leaves(false, true)));
         } });
         at = { shown, isToSignIn };
         terminal.replaceChildren(shown.element);
@@ -176,7 +219,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   const install = button("Install", () => installs());
   const sign = button("Sign in", () => opens(true));
   /** Asks how the program stands, or, where it is not there yet, any that is: that says whether one could run. */
-  const again = button("Refresh", () => (program ? standings.again(program) : standings.asks(of.beside.filter(isAquas), true)));
+  const again = button("Refresh", () => standings.again(program ? [program] : of.beside.filter(isAquas)));
   const question = el("p", { id: "setup-question" });
   const takes = button("Use it", async () => {
     if (!program) return;
@@ -211,22 +254,21 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   function draws(): void {
     if (!isOpen) return;
     const is = program && standings.of(program);
-    const state = is?.state === "asking" ? (is.was ?? "asking") : is?.state;
-    const next = is && program ? stepOf({ ...is, state: state ?? is.state }, program, false) : undefined;
-    const isThere = is !== undefined && state !== undefined && !["asking", "installing", "install_failed", "missing", "blocked", "outdated", "no_folder", "no_answer", "unversioned"].includes(state);
-    const isDone = isThere && program !== undefined && isReady({ state }, program);
-    const isAsked = is?.state === "asking";
+    const { state, came, isAsked = false } = is ?? {};
+    const next = is && program ? nextOf(is, program, false) : undefined;
+    const isThere = state !== undefined && !NOT_THERE.includes(state);
+    const isDone = isThere && program !== undefined && isReady(is, program);
 
     const word = doing === "adding" ? "Waiting for you to confirm it" : !is ? "" : isThere ? (is.version ? `Version ${is.version}` : "Installed") : says(is, program as Program).word;
-    install.textContent = next?.step === "update" ? "Update" : next?.says === "Install again" ? "Install again" : "Install";
-    install.disabled = doing === "adding" || state === "installing" || (program !== undefined && state === "asking");
+    install.textContent = next?.act === "update" || next?.act === "install" ? next.says : "Install";
+    install.disabled = doing === "adding" || state === "installing" || isAsked;
     install.classList.add("primary");
     again.disabled = isAsked;
     const asksAgain = ["no_answer", "unversioned"].includes(state ?? "");
     // Nobody signs for what could not run, or presses for it.
-    const nowhere = standings.isAway ? "This CYFR can’t run programs right now. Try again in a few minutes." : "";
-    const canInstall = !program || ["asking", "installing", "missing", "install_failed", "outdated"].includes(state ?? "");
-    first.draws(isThere ? "done" : "now", word, isThere ? "" : trouble || nowhere || (is?.why ?? ""), isThere ? undefined : asksAgain || standings.isAway ? again : canInstall && !is?.isByHand ? install : undefined);
+    const nowhere = standings.isAway ? AWAY : "";
+    const canInstall = !program || next?.act === "install" || next?.act === "update" || ["asking", "installing"].includes(state ?? "");
+    first.draws(isThere ? "done" : "now", word, isThere ? "" : trouble || nowhere || (came?.says ?? is?.why ?? ""), isThere ? undefined : asksAgain || standings.isAway ? again : next?.act === "sign_in" ? sign : canInstall ? install : undefined);
 
     sign.disabled = doing === "opening";
     sign.textContent = doing === "opening" ? "Opening…" : "Sign in";
@@ -234,7 +276,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     const unsure = state === "unknown" && !isFree ? `${title} can’t say whether it is signed in. Your Aqua’s first answer shows it.` : "";
     // Free models answer without it: whoever has a provider of their own may sign in, and nobody has to.
     const isSigned = isDone && (!isFree || state === "signed_in" || state === "key");
-    second.draws(isSigned ? "done" : isThere && !isFree ? "now" : "later", isFree && !isSigned ? "Optional" : isThere && is && program ? (isAsked ? says(is, program).word : says({ ...is, state }, program).word) : "", isThere ? trouble || unsure : "", isThere && (!isDone || isFree) ? (state === "unsaid" ? again : sign) : undefined);
+    second.draws(isSigned ? "done" : isThere && !isFree ? "now" : "later", isFree && !isSigned ? "Optional" : isThere && is && program ? says(is, program).word : "", isThere ? trouble || (came?.says ?? unsure) : "", isThere && (!isDone || isFree) ? (state === "unsaid" ? again : sign) : undefined);
 
     // It is offered to the Aqua once it can answer, or nobody can tell but by asking.
     const isUsed = aqua !== undefined && "program" in aqua && aqua.program === program?.program;
@@ -255,6 +297,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     others.hidden = isAtTerminal;
     back.hidden = !isAtTerminal || at?.isToSignIn === true;
     own.disabled = !isThere || doing !== undefined;
+    close.disabled = isLeaving;
     close.textContent = isAtTerminal ? "Close" : isDone || isUsed ? "Done" : "Close, finish later";
 
     // Whoever was at what is gone by this goes on at the next thing, once what they pressed is done. Elsewhere in the window they stay.
@@ -266,14 +309,26 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   element.addEventListener("cancel", (event) => void (at?.shown.element.contains(document.activeElement) && event.preventDefault()));
   const unwatched = standings.watch(draws);
   const closes = () => {
-    if (!isOpen) return;
-    element.close();
+    if (isOpen) element.close();
   };
-  element.addEventListener("close", async () => {
+  /** Ends all that the window has: what its terminal shows is read no more, and a sign-in ends with it. */
+  const ends = () => {
     isOpen = false;
     unwatched();
-    void leaves(at?.isToSignIn === true);
+    turn();
+    const was = at;
+    at = undefined;
+    was?.shown.terminal.end();
     element.remove();
+    if (!was || !program) return;
+    const of = program;
+    // Whoever looks at it next is told how it stands since.
+    if (was.isToSignIn && !was.shown.terminal.isOver && !isLeaving) void was.shown.ends().then(() => standings.again([of]));
+    else void standings.again([of]);
+  };
+  element.addEventListener("close", async () => {
+    if (!isOpen) return;
+    ends();
     await changed();
     // The browser gives the keyboard back to what opened the window. What added the program is gone once that is there.
     if (page.element.isConnected && [null, document.body].includes(document.activeElement as HTMLElement | null)) focuses(goesTo(title));
@@ -288,8 +343,11 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   if (begins === "sign_in") void opens(true);
   return {
     closes,
+    ends,
     sees(programs) {
       const now = program ? programs.find((one) => one.program === program?.program) : "known" in of && thereOf(of.known, programs);
+      // It was removed elsewhere: there is nothing to set up of it.
+      if (program && !now) return closes();
       if (!now || now.revision === program?.revision) return;
       program = now;
       standings.asks([now]);

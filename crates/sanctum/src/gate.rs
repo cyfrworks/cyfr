@@ -1356,6 +1356,7 @@ fn bounded(argument: &str, out: &OutOfBounds) -> String {
         Bound::Least(Number, n) => format!("{what} is too small: at least {n}."),
         Bound::Most(Number, n) => format!("{what} is too large: at most {n}."),
         Bound::NotObject => format!("{what} has to be a JSON object."),
+        Bound::NotBase64url => format!("{what} has to be written in base64url."),
         Bound::MessageEmpty => "Write a message or attach a file.".to_owned(),
     }
 }
@@ -1866,7 +1867,7 @@ impl<O: Operation> Admitted<O> {
     }
 
     /// Whether a step of a turn called, whose person may have to be asked.
-    pub(crate) fn is_by_a_turn(&self) -> bool {
+    pub fn is_by_a_turn(&self) -> bool {
         matches!(self.execution(), Some(Execution::Turn { .. }))
     }
 

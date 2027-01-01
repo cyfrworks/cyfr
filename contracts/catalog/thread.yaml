@@ -427,7 +427,10 @@ $defs:
     required: [id, state]
     properties:
       id: { $ref: "#/$defs/TurnId" }
-      state: { type: string, enum: [working, waiting, answered, stopped, failed] }
+      # `waiting` is at a card, in a turn that goes on and does nothing else
+      # meanwhile. `paused` is over but for
+      # a card that it left: nothing of it runs, and the answer takes it up.
+      state: { type: string, enum: [working, waiting, paused, answered, stopped, failed] }
       # Which one of the crew answers this turn. Their person's Aqua itself
       # does where this is left out. Who answers the next is not said by it.
       member: { $ref: "#/$defs/Name" }
