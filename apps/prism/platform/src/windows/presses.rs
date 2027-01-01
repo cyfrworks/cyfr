@@ -18,9 +18,48 @@ use windows::Win32::UI::Input::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
+    GUITHREADINFO, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, WM_KILLFOCUS, WM_SETFOCUS,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
     RIM_INPUT, WA_INACTIVE, WM_ACTIVATE, WM_INPUT, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PARENTNOTIFY,
     WM_POINTERDOWN,
 };
+
+/// A trial's.
+pub fn trace(what: &str) {
+    use std::io::Write as _;
+    let at = std::env::temp_dir().join("cyfr-trace.txt");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |it| it.as_millis());
+    if let Ok(mut file) = std::fs::File::options().create(true).append(true).open(at) {
+        let _ = writeln!(file, "{now} {what}");
+    }
+}
+
+/// A trial's.
+#[expect(unsafe_code, reason = "a trial")]
+pub fn who() -> String {
+    let class = |window: HWND| {
+        let mut name = [0; 99];
+        // SAFETY: a trial.
+        let long = unsafe { GetClassNameW(window, &mut name) };
+        format!(
+            "{:?} {}",
+            window.0,
+            String::from_utf16_lossy(&name[..long as usize])
+        )
+    };
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a trial.
+    let _ = unsafe { GetGUIThreadInfo(0, &raw mut info) };
+    // SAFETY: a trial.
+    let front = unsafe { GetForegroundWindow() };
+    format!("front {}, focus {}", class(front), class(info.hwndFocus))
+}
 
 /// What tells this from whatever else hears the window's messages.
 const THIS: usize = 0x7072_6573;
@@ -67,6 +106,16 @@ unsafe extern "system" fn hears(
 ) -> LRESULT {
     // What a message says first is in the lower half of its word.
     let what = u32::from(with.0 as u16);
+    match message {
+        WM_ACTIVATE => trace(&format!(
+            "WM_ACTIVATE {what}, itself {:?}, {}",
+            window.0,
+            who()
+        )),
+        WM_SETFOCUS => trace("WM_SETFOCUS"),
+        WM_KILLFOCUS => trace("WM_KILLFOCUS"),
+        _ => {}
+    }
     let is_press = match message {
         WM_ACTIVATE => {
             asks_for_keys((what != WA_INACTIVE).then_some(window));

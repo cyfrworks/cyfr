@@ -51,6 +51,8 @@ pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 pub use system::{Still, drawn, page_ends, still};
 #[cfg(any(target_os = "macos", windows))]
 pub use system::{hold, stands_alone};
+#[cfg(windows)]
+pub use system::{trace, who};
 
 /// What the program is given of the device it runs on.
 pub struct Platform {
