@@ -1,0 +1,22 @@
+import { spawn } from "node:child_process";
+import { join, resolve } from "node:path";
+import { run } from "../slice-proof/stack.mjs";
+import { available, cmd, ends, hand, password, picture, ps, signedIn, tried, wait } from "./hello.mjs";
+const PIN = "482915", S = "ApplicationFrameHost", A = "CredentialUIBroker", over = resolve("over.exe");
+await tried("signed in by a password", signedIn); await hand("keys", "Escape"); await run("taskkill", ["/f", "/im", "SystemPropertiesPerformance.exe"], { check: false }); await ps("(New-Object -ComObject Shell.Application).MinimizeAll()", "powershell");
+await cmd("cmd", "/c", "start", "", "ms-settings:signinoptions"); await hand("sees", S, "Ways to sign in");
+await hand("presses", S, "text", "PIN (Windows Hello)"); await hand("presses", S, "button", "Set up"); await hand("types", A, "password text", "Password", password); await hand("presses", A, "button", "OK");
+await hand("types", A, "password text", "New PIN", PIN); await hand("types", A, "password text", "Confirm PIN", PIN); await hand("presses", A, "button", "OK"); await hand("sees", S, "Change PIN"); await hand("presses", S, "button", "Close Settings");
+console.log(`== a PIN: ${await available()}`);
+await run("cmd", ["/c", "start", "", "msedge", "--no-first-run", "about:blank"], { stdio: "ignore" }); await wait(6000); await picture("edge");
+for (const [kind, by] of [["alone", "pin"], ["owned", "pin"], ["owned", "cancel"], ["owned-front", "pin"], ["owned-on", "pin"], ["owned", "pin"]]) {
+  const child = spawn(over, [kind], { stdio: ["ignore", "pipe", "inherit"] }); let said = ""; child.stdout.on("data", (it) => (said += it)); const ended = new Promise((r) => child.once("exit", r));
+  await wait(1500);
+  await tried(`${kind} by ${by}`, async () => {
+    await hand("presses", "over", "button", "Sign here"); for (let i = 0; i < 30 && !(await hand("shows", A)); i++) await wait(200); await wait(2500); await picture(`${kind}-asks`);
+    if (by === "pin") await hand("writes", PIN); else await hand("presses", A, "button", "Cancel");
+    await wait(3000); await picture(`${kind}-after-${by}`); return hand("before");
+  });
+  child.kill(); await ended; console.log(said);
+}
+ends();

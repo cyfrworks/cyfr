@@ -1,0 +1,72 @@
+// over KIND: a window that asks Windows Hello as CYFR's does, and what Windows does with whose window is in front, meanwhile and after.
+use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
+use std::time::{Duration, Instant};
+use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+static M: AtomicIsize = AtomicIsize::new(0);
+static S: AtomicIsize = AtomicIsize::new(0);
+static KIND: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+fn at(it: &AtomicIsize) -> HWND { HWND(it.load(SeqCst) as *mut _) }
+fn kind(has: &str) -> bool { KIND.get().unwrap().split('-').any(|it| it == has) }
+fn called(w: HWND) -> String {
+    if w.is_invalid() { return "nobody".into(); }
+    if w == at(&M) { return "MAIN".into(); }
+    if w == at(&S) { return "ASKS".into(); }
+    unsafe {
+        let mut id = 0; GetWindowThreadProcessId(w, Some(&mut id));
+        let mut t = [0u16; 100]; let n = GetWindowTextW(w, &mut t) as usize; let mut c = [0u16; 100]; let k = GetClassNameW(w, &mut c) as usize;
+        let mut path = [0u16; 400]; let mut size = 400;
+        let whose = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).and_then(|p| { let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut size); let _ = CloseHandle(p); r }).map(|()| String::from_utf16_lossy(&path[..size as usize])).unwrap_or_default();
+        format!("{}:{}({})", whose.rsplit('\\').next().unwrap(), String::from_utf16_lossy(&t[..n]), String::from_utf16_lossy(&c[..k]))
+    }
+}
+fn now() -> String {
+    unsafe {
+        let f = GetForegroundWindow(); let owner = GetWindow(f, GW_OWNER).unwrap_or_default();
+        format!("front {} owned by {} | MAIN {} ASKS {}", called(f), called(owner), if IsWindowEnabled(at(&M)).as_bool() { "on" } else { "off" }, if IsWindowEnabled(at(&S)).as_bool() { "on" } else { "off" })
+    }
+}
+fn asks() {
+    let it = at(&S).0 as isize;
+    std::thread::spawn(move || {
+        let verifier = factory::<UserConsentVerifier, IUserConsentVerifierInterop>().unwrap();
+        let _ = UserConsentVerifier::CheckAvailabilityAsync().and_then(|it| it.join());
+        let prompt: windows_future::IAsyncOperation<UserConsentVerificationResult> = unsafe { verifier.RequestVerificationForWindowAsync(HWND(it as *mut _), &HSTRING::from("Sign “Store this credential” in CYFR")) }.unwrap();
+        if kind("on") { std::thread::sleep(Duration::from_millis(1500)); unsafe { let _ = EnableWindow(at(&M), true); } println!("MAIN is enabled"); }
+        let came = prompt.join();
+        println!("{:?} at that moment: {}", came, now());
+        if kind("front") { let did = unsafe { SetForegroundWindow(HWND(it as *mut _)) }; println!("SetForegroundWindow: {} then {}", did.as_bool(), now()); }
+    });
+}
+extern "system" fn hears(w: HWND, m: u32, a: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_COMMAND => { println!("pressed"); asks(); LRESULT(0) }
+            WM_ENABLE | WM_ACTIVATE | WM_NCACTIVATE => { println!("{} hears {} {:#x}", if w == at(&M) { "MAIN" } else { "ASKS" }, match m { WM_ENABLE => "ENABLE", WM_ACTIVATE => "ACTIVATE", _ => "NCACTIVATE" }, a.0); DefWindowProcW(w, m, a, l) }
+            _ => DefWindowProcW(w, m, a, l),
+        }
+    }
+}
+fn main() {
+    KIND.set(std::env::args().nth(1).unwrap()).unwrap();
+    unsafe {
+        let class = WNDCLASSW { lpfnWndProc: Some(hears), lpszClassName: w!("over"), hCursor: LoadCursorW(None, IDC_ARROW).unwrap(), ..Default::default() };
+        RegisterClassW(&class);
+        let make = |title, x, y, wide, high, parent| CreateWindowExW(WINDOW_EX_STYLE(0), w!("over"), title, WS_OVERLAPPEDWINDOW | WS_VISIBLE, x, y, wide, high, parent, None, None, None).unwrap();
+        let main = if kind("alone") { HWND::default() } else { make(w!("MAIN"), 0, 0, 1000, 700, None) };
+        M.store(main.0 as isize, SeqCst);
+        let system = make(w!("ASKS"), 250, 30, 520, 640, (!main.is_invalid()).then_some(main));
+        S.store(system.0 as isize, SeqCst);
+        CreateWindowExW(WINDOW_EX_STYLE(0), w!("BUTTON"), w!("Sign here"), WS_CHILD | WS_VISIBLE, 350, 560, 120, 40, Some(system), None, None, None).unwrap();
+        if kind("owned") { let _ = EnableWindow(main, false); }
+        let _ = SetForegroundWindow(system);
+        std::thread::spawn(|| { let (begun, mut before) = (Instant::now(), String::new()); while begun.elapsed() < Duration::from_secs(25) { let it = now(); if it != before { println!("{:>6} ms {it}", begun.elapsed().as_millis()); before = it; } std::thread::sleep(Duration::from_millis(2)); } std::process::exit(0) });
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).as_bool() { let _ = TranslateMessage(&message); DispatchMessageW(&message); }
+    }
+}
