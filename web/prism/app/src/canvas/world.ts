@@ -8,6 +8,7 @@
 // panel holds the node itself, as the board draws it: a control in it is the
 // one control there is.
 
+import { isTab } from "../../../shared/src/keys.ts";
 import { button, el, focuses } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import { type Asks, drawn } from "../markdown.ts";
@@ -685,7 +686,7 @@ export class WorldView {
     ground.addEventListener("keydown", (event: KeyboardEvent) => {
       const { key } = event;
       if (this.#blocked) return;
-      if (key === "Tab") {
+      if (isTab(event)) {
         if (this.#leaving || !this.#steps(event.shiftKey ? -1 : 1, false)) return;
       } else if (key === "ArrowRight" || key === "ArrowDown") this.#steps(1, true);
       else if (key === "ArrowLeft" || key === "ArrowUp") this.#steps(-1, true);

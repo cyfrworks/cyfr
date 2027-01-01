@@ -16,6 +16,7 @@ import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, onceScrolled, sayings, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, peek } from "../../shared/src/aqua.ts";
 import { bubbles, symbol } from "./icons.ts";
+import { isTab } from "../../shared/src/keys.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Going, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
@@ -378,8 +379,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** When Tab went down last. */
   let tabbed = -Infinity;
   /** A key that moves what is read, where it is no field's or button's own. */
-  function steers({ key, shiftKey, target }: KeyboardEvent): void {
-    if (key === "Tab") tabbed = performance.now();
+  function steers(event: KeyboardEvent): void {
+    const { key, shiftKey, target } = event;
+    if (isTab(event)) tabbed = performance.now();
     const [at, way] = [target as HTMLElement, WAYS[key]];
     if (way === undefined || !(said.contains(at) || at.contains(said)) || at.closest("input, textarea, select") || (key === " " && at.closest("button, summary"))) return;
     byHand(key === " " && shiftKey ? -1 : way);

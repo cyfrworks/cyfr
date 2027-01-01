@@ -4,6 +4,8 @@
 // The kernel's whole way of making markup: elements, attributes and text.
 // Nothing here reads HTML, so a string is only ever shown as what it says.
 
+import { isTab } from "../../shared/src/keys.ts";
+
 export function el<Tag extends keyof HTMLElementTagNameMap>(
   tag: Tag,
   attributes: Record<string, string> = {},
@@ -18,7 +20,7 @@ export function el<Tag extends keyof HTMLElementTagNameMap>(
 /** Keeps Tab inside `within`, going round its controls: from none of them to the first, and backwards to the last. */
 export function trapFocus(within: HTMLElement, controls: () => HTMLElement[]): void {
   within.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab") return;
+    if (!isTab(event)) return;
     const held = controls();
     const at = held.indexOf(document.activeElement as HTMLElement);
     event.preventDefault();

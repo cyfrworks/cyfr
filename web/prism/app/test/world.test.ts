@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Frustum, InstancedMesh, type Material, Matrix4, Mesh, Points, Scene, Sprite, Texture, Vector3 } from "three";
 
+import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { Palette } from "../src/canvas/colours.ts";
@@ -560,6 +561,8 @@ test("the keyboard goes from landmark to landmark, opens one, closes it, and lea
   assert.equal(key("Tab"), false, "past the last, Tab leaves the world");
   key("Tab", { shiftKey: true });
   assert.equal(chosen(), order.at(-2));
+  key(BACK_ON_LINUX.key, BACK_ON_LINUX);
+  assert.equal(chosen(), order.at(-3));
   key("Enter");
   assert.equal(panel.hidden, false);
   panel.dispatch("keydown", { key: "Escape" });
