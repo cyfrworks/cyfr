@@ -1308,7 +1308,7 @@ async fn every_saved_trigger_has_a_place_a_finished_one_too() {
     assert!(
         refused
             .message
-            .contains("finished and paused ones included")
+            .contains("Finished and paused ones count too.")
     );
     ends_schedule(&home, id).await.unwrap();
     feeds(&home, counts("many")).await.unwrap();
