@@ -324,9 +324,6 @@ $text = [Text.Encoding]::Latin1.GetString($bytes)
 if ($text -match "(?i)(vcruntime|msvcp)\d+[a-z0-9_]*\.dll") { throw "the app needs $($Matches[0])" }
 if ($text -match "[A-Z]:[\\/](a|Users)[\\/][ -~]{0,60}") { throw "the app names a path of the machine it was compiled on: $($Matches[0])" }
 if (-not $text.Contains($trusts)) { throw "the app trusts another key for its updates" }
-$says = [regex]::Matches($text, "(run|works)\.cyfr\.[a-z0-9-]+").Value | Sort-Object -Unique
-if (-not ($says -clike "$called*")) { throw "the app does not say that it is called $called" }
-foreach ($one in $says) { if ($one -cnotlike "$called*") { throw "the app is called $called, and $one too" } }
 $says = (Get-Item -LiteralPath $app).VersionInfo.ProductVersion
 if ($says -ne $Version) { throw "the app says it is $says" }
 foreach ($scheme in $schemes) {

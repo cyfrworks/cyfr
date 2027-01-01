@@ -120,10 +120,7 @@ called=$(jq -er .identifier "$root/apps/prism/shell/tauri.conf.json")
 [ "$(told CFBundleIdentifier)" = "$called" ] || refuse "the app is $(told CFBundleIdentifier), and not $called"
 [ "$(codesign -d --verbose=2 "$app/Contents/MacOS/cyfr-dial" 2>&1 | sed -n 's/^Identifier=//p')" = "$called.dial" ] ||
   refuse "cyfr-dial is not signed as the app's"
-# What a name of the app's looks like: by no other is it called to the system.
-says=$(LC_ALL=C grep -rahoE '(run|works)\.cyfr\.[a-z0-9-]+' "$app" | sort -u) || true
-grep -q "^$called" <<<"$says" || refuse "the app does not say that it is called $called"
-! grep -v "^$called" <<<"$says" >&2 || refuse "the app is called $called, and by that name too"
+python3 -I "$root/scripts/ci/app-name.py" "$app" >&2 || refuse "the app is called by another name too"
 [ "$(plutil -extract CFBundleURLTypes json -o - "$app/Contents/Info.plist" | jq -c '[.[].CFBundleURLSchemes[]]')" = '["cyfr"]' ] ||
   refuse "the app opens other links than a CYFR's own"
 
