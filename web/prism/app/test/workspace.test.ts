@@ -3659,3 +3659,22 @@ test("what is said of a change that waits on another page goes with the session 
   await on.turns();
   assert.equal(says(), 0);
 });
+
+test("the keyboard stays in the list of threads as that is drawn anew: at Older, and at the open one where its row is gone", async (t) => {
+  const answers: Record<string, unknown> = { ...inGarden(), "thread.list": listing(1, () => [work(3), work(2), work(1)]) };
+  const on = await ticking(t, answers);
+  const list = on.body.classed("threads")[0] as Page;
+  const isAt = (made: Page | undefined) => made !== undefined && (document.activeElement as unknown) === made;
+  const rows = () => list.classed("thread-link");
+  const row = (title: string) => rows().find((link) => link.classed("thread-title")[0]?.textContent === title);
+  const older = list.button("Older");
+  older.focus();
+  await on.moves();
+  assert.equal(list.button("Older") === older, false, "it was drawn anew");
+  assert.equal(isAt(list.button("Older")), true);
+  row("Garden")?.focus();
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  await on.moves();
+  assert.equal(row("Garden") === undefined, true);
+  assert.equal(isAt(rows().find((link) => link.getAttribute("aria-current") === "page")), true);
+});

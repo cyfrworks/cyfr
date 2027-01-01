@@ -205,6 +205,8 @@ export class Threads {
   #focused: HTMLButtonElement | undefined;
   /** The buttons of the threads that are shown, by what each opens. */
   #links = new Map<string, HTMLButtonElement>();
+  /** The way to those further down, while there are any. */
+  #older: HTMLButtonElement | undefined;
   /** What tells that the list may not be as it was. */
   #changes: ReturnType<typeof reading> | undefined;
   /** It was told so, and the list was not begun to be read since. */
@@ -673,8 +675,10 @@ export class Threads {
 
   #draw(): void {
     const { go, people } = this.#ground;
-    // Whoever goes through the list by the keyboard stays at the thread they are at, whatever changes about it.
-    const [at] = [...this.#links].find(([, link]) => link === focused()) ?? [];
+    // Whoever goes through the list by the keyboard stays at what they are at, whatever changes about it.
+    const at = focused();
+    const [thread] = [...this.#links].find(([, link]) => link === at) ?? [];
+    const isOlder = at !== null && at === this.#older;
     this.#links = new Map();
     this.#focused = undefined;
     const today = this.today;
@@ -720,7 +724,7 @@ export class Threads {
     if (isShared(this.#here) && !sits.includes(this.#here as string)) sits.push(this.#here as string);
     const group = (title: string, buttons: HTMLElement[]) => buttons.length > 0 && el("section", { class: "thread-group" }, el("h2", {}, title), ...buttons);
     const of = (kind: Thread["kind"]) => own.filter((thread) => thread.kind === kind);
-    const more = this.#next !== undefined && button("Older", () => this.#readOn(), { class: "thread-history" });
+    const more = (this.#older = this.#next === undefined ? undefined : button("Older", () => this.#readOn(), { class: "thread-history" }));
     // What is unread in a thread that is not shown is said at the way to it: further down, or among the others.
     const hidden = [...this.#unread.values()].filter(({ thread }) => this.#isNews(thread) && thread !== today && !own.some(({ id }) => id === thread) && !sits.includes(thread));
     if (more) this.#marks(more, hidden.some(({ archived }) => archived === this.#archived));
@@ -746,7 +750,9 @@ export class Threads {
       ...(more ? [more] : []),
     );
     this.#looks();
-    if (at !== undefined) focuses(this.#links.get(at));
+    // Where that is gone they are at the one that is open. What came by Older stays in sight: nothing is scrolled to that.
+    if (isOlder) focuses(this.#older ?? this.#focused, { preventScroll: true });
+    else if (thread !== undefined) focuses(this.#links.get(thread) ?? this.#focused);
   }
 
   /** The thread its person has with `whom`, which begins where they have none yet. */
