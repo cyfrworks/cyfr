@@ -240,7 +240,7 @@ fn an_entry_whose_answer_is_lost_is_sent_again() {
     for directory in [device.answered(), Directory::Unreachable, device.answered()] {
         device.sign_in.read(&account, &directory, now);
         now = device.sign_in.due().unwrap();
-        assert_eq!(device.sign_in.tick(now), [append.clone()]);
+        assert_eq!(device.sign_in.tick(now), std::slice::from_ref(&append));
     }
     // It did, twice or not.
     device.takes(&sent);
