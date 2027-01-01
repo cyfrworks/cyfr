@@ -17,6 +17,8 @@ use prism::tray;
 use prism::{menu, windows};
 use prism_host::commands::{MAIN, SYSTEM};
 use prism_host::system::menu::{Choice, Offer};
+#[cfg(windows)]
+use prism_host::system::page::Seen;
 use tauri::{AppHandle, Manager as _, Resource, RunEvent, WindowEvent};
 
 /// What holds, and what tries it. On Linux WebKit names in a frame what it gives
@@ -88,6 +90,10 @@ const TRIES: &[Try] = &[
     (
         "a window that is closed is out of sight, and there again as it was",
         out_of_sight_and_back,
+    ),
+    (
+        "what CYFR asks goes with a window that is closed, and is asked again over it",
+        asked_again_over_it,
     ),
     #[cfg(target_os = "macos")]
     (
@@ -885,6 +891,23 @@ fn out_of_sight_and_back(app: &AppHandle) {
     until("the one that was made meanwhile", is_seen);
 }
 
+/// A card came while its person read that the app goes on: the host's window goes as
+/// theirs is out of sight, and another is made as they open the app.
+fn asked_again_over_it(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    open(app, SYSTEM);
+    until("both windows", || since(&nothing).len() == 2);
+    windows::hides(app);
+    close(app, SYSTEM);
+    sleep(NEVER);
+    let left = since(&nothing);
+    assert!(left.is_empty(), "{left:?}");
+    there(app, |app| windows::comes(app, None));
+    open(app, SYSTEM);
+    until("both again", || since(&nothing).len() == 2);
+}
+
 #[cfg(target_os = "macos")]
 fn out_of_the_whole_screen(app: &AppHandle) {
     let nothing = on_screen(id());
@@ -919,7 +942,7 @@ fn opened_by_its_picture(app: &AppHandle) {
     let nothing = on_screen(id());
     open(app, MAIN);
     tray::stands(app, true);
-    until("its picture", || tray::seen(app).is_some());
+    until("its picture", || tray::seen(app) == Seen::Clock);
     windows::hides(app);
     until("the window is out of sight", || since(&nothing).is_empty());
     let its = app.tray_by_id("CYFR").expect("it has one");

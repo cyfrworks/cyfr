@@ -27,7 +27,7 @@ use semver::Version;
 
 use crate::by_link::{ByLink, Link, TunnelKey};
 use crate::signin::{Account, Pending};
-use crate::system::page::MAX_NAME_CHARS;
+use crate::system::page::{MAX_NAME_CHARS, Seen};
 use crate::wire::{Fields, Unfit, text};
 
 const VERSION: u64 = 1;
@@ -142,10 +142,11 @@ pub struct Kept {
     pub release: Option<Version>,
     /// Whether its person wants no notice of what is new, and no number of it.
     pub hushed: bool,
-    /// Whether its person wants the app to end as they close its window.
-    pub ends: bool,
-    /// Whether they were told that it goes on.
-    pub told_stays: bool,
+    /// Whether its person wants the app to go on as they close its window, where
+    /// they ever said so.
+    pub stays: Option<bool>,
+    /// Where they were told last that it is seen then, if they ever were.
+    pub told_stays: Option<Seen>,
     homes: Vec<KeptHome>,
 }
 
@@ -168,7 +169,7 @@ impl Kept {
                 "shown",
                 "release",
                 "hushed",
-                "ends",
+                "stays",
                 "told_stays",
             ],
         )?;
@@ -185,10 +186,8 @@ impl Kept {
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
             release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             hushed: fields.may("hushed", Value::as_bool)?.unwrap_or_default(),
-            ends: fields.may("ends", Value::as_bool)?.unwrap_or_default(),
-            told_stays: fields
-                .may("told_stays", Value::as_bool)?
-                .unwrap_or_default(),
+            stays: fields.may("stays", Value::as_bool)?,
+            told_stays: fields.may("told_stays", |it| Seen::named(it.as_text()?))?,
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
@@ -224,14 +223,14 @@ impl Kept {
         if let Some(release) = &self.release {
             members.insert("release".to_owned(), release.to_string().as_str().into());
         }
-        for (name, is) in [
-            ("hushed", self.hushed),
-            ("ends", self.ends),
-            ("told_stays", self.told_stays),
-        ] {
-            if is {
-                members.insert(name.to_owned(), Value::Bool(true));
-            }
+        if self.hushed {
+            members.insert("hushed".to_owned(), Value::Bool(true));
+        }
+        if let Some(stays) = self.stays {
+            members.insert("stays".to_owned(), Value::Bool(stays));
+        }
+        if let Some(seen) = self.told_stays {
+            members.insert("told_stays".to_owned(), seen.name().into());
         }
         json::write(&Value::Object(members))
     }
@@ -348,8 +347,8 @@ mod tests {
             "shown": "https://alice.example",
             "release": "2.1.0",
             "hushed": true,
-            "ends": true,
-            "told_stays": true,
+            "stays": false,
+            "told_stays": "panel",
             "homes": [
                 {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1", "key": digest},
                 {"account": ALICE, "home": "http://localhost:4000", "name": "This one"},

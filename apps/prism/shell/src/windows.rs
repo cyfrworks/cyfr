@@ -8,10 +8,13 @@
 use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
+#[cfg(not(target_os = "macos"))]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
+use prism_host::realm::sight::Closes;
 use prism_host::realm::{Calls, Homes};
 #[cfg(windows)]
 use tauri::webview::PlatformWebview;
@@ -205,34 +208,75 @@ fn leads_to_what_asks(app: &AppHandle) {
 }
 
 /// Its person closes the window of `label`: the application's, or the host's where
-/// that is the only one. Answers whether the window stays. The app goes on by that,
-/// out of their sight, or the program ends; and something may be asked or said
-/// first. A desktop that ends their session closes each window too, and has the
-/// program end.
+/// that is the only one. Answers whether the window is not to go by that. The app
+/// goes on out of their sight, or the program ends; and something may be asked or
+/// said first. A desktop that ends their session closes each window too, and has
+/// the program end.
 fn stays_open(app: &AppHandle, shell: &Shell, label: &str) -> bool {
     let is_own = label == SYSTEM;
     let goes_on = !prism_platform::session_ends();
-    let goes = goes_on.then(|| shell.closes(is_own, crate::tray::seen(app)));
-    match goes.flatten() {
-        None => is_kept(app, shell),
-        Some(false) => {
+    // A panel that has not said yet whether it shows the app is waited for, and the
+    // window is closed again then.
+    #[cfg(target_os = "linux")]
+    if goes_on && crate::tray::is_awaited(app, label) {
+        return true;
+    }
+    let closes = match goes_on {
+        true => shell.closes(is_own, crate::tray::seen(app)),
+        false => Closes::Ends,
+    };
+    match closes {
+        Closes::Ends => is_kept(app, shell),
+        Closes::Held => {
             presses_here(app);
             leads_to_what_asks(app);
             true
         }
-        Some(true) => {
-            if is_own {
-                lets_go(app, label);
-                shell.dismissed(label);
-            }
-            // The application's is only out of sight, with its page as it is.
-            !is_own
+        // The application's is only out of sight, with its page as it is.
+        Closes::Unseen => true,
+        Closes::Closed => {
+            lets_go(app, label);
+            shell.dismissed(label);
+            false
         }
     }
 }
 
+/// How often it is asked whether the app is seen still, while its window is closed.
+#[cfg(not(target_os = "macos"))]
+const LOOKS_AFTER: Duration = Duration::from_secs(5);
+
+/// How often the window was closed: only the last time is looked after.
+#[cfg(not(target_os = "macos"))]
+static CLOSED: AtomicUsize = AtomicUsize::new(0);
+
+/// Asks again and again whether the app is seen where its person was told, for as
+/// long as its window is closed. A Mac's Dock has it while it runs.
+#[cfg(not(target_os = "macos"))]
+fn looks_after(app: &AppHandle) {
+    let nth = CLOSED.fetch_add(1, Ordering::AcqRel) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(LOOKS_AFTER).await;
+            if !is_closed() || CLOSED.load(Ordering::Acquire) != nth {
+                return;
+            }
+            let its = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(shell) = its.try_state::<Shell>() {
+                    let seen = crate::tray::seen(&its);
+                    shell.with(|homes, now| homes.is_seen(seen, now));
+                }
+            });
+        }
+    });
+}
+
 /// Puts the application's window out of its person's sight, who closed it.
 pub fn hides(app: &AppHandle) {
+    #[cfg(not(target_os = "macos"))]
+    looks_after(app);
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         IS_CLOSED.store(true, Ordering::Release);
@@ -279,10 +323,13 @@ pub fn shows_again(app: &AppHandle) {
     });
 }
 
-/// Its person opens the app again, or something does for them: what is asked while
-/// its window is closed and nothing tells them of it. The wall's tries have windows
-/// and no host.
-fn reopens(app: &AppHandle) {
+/// Whether its person closed the application's window, and the app goes on.
+pub(crate) fn is_closed() -> bool {
+    IS_CLOSED.load(Ordering::Acquire)
+}
+
+/// Its person opens the app again. The wall's tries have windows and no host.
+pub(crate) fn reopens(app: &AppHandle) {
     match app.try_state::<Shell>() {
         Some(shell) => shell.with(|homes, now| homes.reopens(now)),
         None => shows_again(app),
@@ -473,13 +520,14 @@ fn leaves(window: &tauri::Window) -> tauri::Result<()> {
 
 /// The host calls its person for something, or for nothing any more. Whoever is
 /// at another program is told by a notice, unless they want none. Where what is
-/// asked waits behind the application's window, or that is closed, they hear of it
-/// by nothing else, and are told whatever they want. Where that window is closed
-/// and the system shows no notice, it comes back for it.
+/// asked waits behind the application's window, or that is closed, they are told
+/// whatever they want. Where the system shows no notice, the picture of a closed
+/// one has its dot all the same, and the window does not come back for it.
 pub(crate) fn calls(app: &AppHandle, what: Option<Calls>) {
     let app = app.clone();
     // In the order in which the windows are made and go.
     let _ = app.clone().run_on_main_thread(move || {
+        crate::tray::asks(&app, what.is_some());
         let Some(what) = what else {
             return crate::notice::asks_no_more();
         };
@@ -487,10 +535,7 @@ pub(crate) fn calls(app: &AppHandle, what: Option<Calls>) {
         let waits = is_held_back(&app) && app.get_webview_window(MAIN).is_some();
         let is_elsewhere = keyboard(&app) == Keyboard::Elsewhere;
         if is_closed || waits || (is_elsewhere && crate::menu::tells(&app)) {
-            let may_be_told = crate::notice::asks(what);
-            if is_closed && !may_be_told {
-                reopens(&app);
-            }
+            crate::notice::asks(what);
         }
         // A Mac says to nobody whether its person wants notices, before one is due.
         // The Dock calls them too, as it does where a window opens.
@@ -502,12 +547,10 @@ pub(crate) fn calls(app: &AppHandle, what: Option<Calls>) {
 }
 
 /// The desktop shows no notice of what is asked: the window says so, where that
-/// waits behind it, and comes back where it is closed.
+/// waits behind it. One that is closed stays so.
 #[cfg(target_os = "linux")]
 pub(crate) fn is_not_told(app: &AppHandle) {
-    if IS_CLOSED.load(Ordering::Acquire) {
-        reopens(app);
-    } else if is_held_back(app) {
+    if !is_closed() && is_held_back(app) {
         calls_from(app);
     }
 }

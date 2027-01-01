@@ -101,6 +101,9 @@ pub struct Waits {
     /// Whether the app goes on once its window is closed, for which there is
     /// another.
     pub stays: bool,
+    /// Whether its picture is to be wherever a desktop has a place for it. It is
+    /// where its person wants no app that goes on that it is not.
+    pub has_picture: bool,
 }
 
 impl Waits {
@@ -190,6 +193,7 @@ mod tests {
             newer: Some(Version::new(2, 2, 0)),
             is_told: true,
             stays: true,
+            has_picture: true,
         };
         assert_eq!(labels(&waits)[2..4], ["1 card waiting", "Update to 2.2.0…"]);
         assert_eq!(live(&waits), [true; 7]);

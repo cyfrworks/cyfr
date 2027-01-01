@@ -1345,11 +1345,11 @@ impl Surface {
         acts
     }
 
-    /// The window the surface is owned by and modal to is another now. A
-    /// platform takes an owner only as a window is made, so the surface is
-    /// made anew: what it presents is shown again there, guarded. Nothing
-    /// interrupts a decision, a settlement or a submission: the surface goes
-    /// once that has ended.
+    /// The window the surface is owned by and modal to is another now, or out of
+    /// its person's sight. A platform takes an owner only as a window is made, so
+    /// the surface is made anew, at once or as they open the app: what it presents
+    /// is shown again there, guarded. Nothing interrupts a decision, a settlement
+    /// or a submission: the surface goes once that has ended.
     pub fn owned_anew(&mut self, now: Steady) -> Vec<Act> {
         let Document::Up { number, .. } = self.document else {
             return Vec::new();
@@ -1635,6 +1635,12 @@ impl Surface {
         let mut acts = self.again(token, item, now);
         acts.extend(self.say(None, refusal));
         acts
+    }
+
+    /// Whether its person typed something there that is not sent.
+    pub(crate) fn is_typed(&self) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|it| it.typed && !it.is_carried())
     }
 
     /// Has what is presented say something beside its answers.

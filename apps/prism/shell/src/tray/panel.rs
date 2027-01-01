@@ -16,8 +16,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::gio::{
     self, BusNameWatcherFlags, BusType, Cancellable, DBusCallFlags, DBusConnection,
@@ -30,6 +31,7 @@ use prism_host::system::page::Seen;
 use tauri::{AppHandle, Manager as _};
 
 use super::{OPEN, PICTURES, QUIT, TITLE};
+use crate::shell::held;
 use crate::{Shell, windows};
 
 /// Who shows the pictures, and by what it is told of one.
@@ -107,11 +109,16 @@ const OFFERS: &str = r#"<node>
   </interface>
 </node>"#;
 
-/// Whether the picture is to be there, whether somebody shows it, and whether it
-/// has its dot.
+/// Whether the picture is to be there, and whether it has its dot.
 static STANDS: AtomicBool = AtomicBool::new(false);
-static IS_SHOWN: AtomicBool = AtomicBool::new(false);
 static WAITS: AtomicBool = AtomicBool::new(false);
+/// Whether somebody shows it, once that is known.
+static IS_SHOWN: Mutex<Option<bool>> = Mutex::new(None);
+
+/// How long it may take until it is. A panel that says nothing by then shows none.
+const KNOWN_WITHIN: Duration = Duration::from_secs(2);
+/// Whether a window is closed again as it is known.
+static AWAITS: AtomicBool = AtomicBool::new(false);
 
 /// What the picture is offered by, and whose word is heard there.
 struct Offer {
@@ -125,9 +132,40 @@ thread_local! {
     static OFFER: RefCell<Option<Offer>> = const { RefCell::new(None) };
 }
 
-pub(super) fn seen(_app: &AppHandle) -> Option<Seen> {
-    let is = STANDS.load(Ordering::Acquire) && IS_SHOWN.load(Ordering::Acquire);
-    Some(if is { Seen::Panel } else { Seen::Nowhere })
+pub(super) fn seen(_app: &AppHandle) -> Seen {
+    let is = STANDS.load(Ordering::Acquire) && *held(&IS_SHOWN) == Some(true);
+    if is { Seen::Panel } else { Seen::Nowhere }
+}
+
+/// Whether somebody shows it is known, or is another than it was.
+fn shows(app: &AppHandle, is: bool) {
+    if held(&IS_SHOWN).replace(is) != Some(is) {
+        super::tells(app);
+    }
+}
+
+pub(super) fn is_awaited(app: &AppHandle, label: &str) -> bool {
+    let is_known = || held(&IS_SHOWN).is_some();
+    if !STANDS.load(Ordering::Acquire) || is_known() {
+        return false;
+    }
+    if !AWAITS.swap(true, Ordering::AcqRel) {
+        let (app, label) = (app.clone(), label.to_owned());
+        MainContext::default().spawn_local(async move {
+            let until = Instant::now() + KNOWN_WITHIN;
+            while !is_known() && Instant::now() < until {
+                glib::timeout_future(Duration::from_millis(50)).await;
+            }
+            if !is_known() {
+                shows(&app, false);
+            }
+            AWAITS.store(false, Ordering::Release);
+            if let Some(window) = app.get_webview_window(&label) {
+                let _ = window.close();
+            }
+        });
+    }
+    true
 }
 
 pub(super) fn waits(app: &AppHandle, is: bool) {
@@ -156,6 +194,7 @@ pub(super) fn stands(app: &AppHandle, is: bool) {
                 && let Err(why) = offers(&app).await
             {
                 eprintln!("there is no picture in the panel: {why}");
+                shows(&app, false);
             }
         });
     });
@@ -167,7 +206,7 @@ fn takes_back() {
         gio::bus_unwatch_name(watches);
         bus.close(Cancellable::NONE, |_| ());
     }
-    IS_SHOWN.store(false, Ordering::Release);
+    *held(&IS_SHOWN) = None;
 }
 
 /// Offers the picture, and tells whoever shows them, now and as often as another
@@ -180,10 +219,12 @@ async fn offers(app: &AppHandle) -> Result<(), glib::Error> {
     is_offered(app, &bus)?;
     let hears = |signal| {
         let (by, at, all) = (Some(WATCHER), Some(WATCHER_AT), DBusSignalFlags::NONE);
-        bus.subscribe_to_signal(by, by, Some(signal), at, None, all, |it| {
-            looks(it.connection);
+        let app = app.clone();
+        bus.subscribe_to_signal(by, by, Some(signal), at, None, all, move |it| {
+            looks(&app, it.connection);
         })
     };
+    let (comes, goes) = (app.clone(), app.clone());
     let offer = Offer {
         _hears: [
             hears("StatusNotifierHostRegistered"),
@@ -193,8 +234,8 @@ async fn offers(app: &AppHandle) -> Result<(), glib::Error> {
             &bus,
             WATCHER,
             BusNameWatcherFlags::NONE,
-            |bus, _, _| tells(&bus),
-            |_, _| IS_SHOWN.store(false, Ordering::Release),
+            move |bus, _, _| tells(&comes, &bus),
+            move |_, _| shows(&goes, false),
         ),
         bus,
     };
@@ -251,16 +292,16 @@ fn replies(answer: DBusMethodInvocation, says: Result<Option<Variant>, &'static 
 
 /// Tells whoever shows the pictures of this one, and looks whether anybody does. One
 /// that comes up itself just now may not answer yet.
-fn tells(bus: &DBusConnection) {
+fn tells(app: &AppHandle, bus: &DBusConnection) {
     let Some(name) = bus.unique_name() else {
         return;
     };
-    let its = bus.clone();
+    let (app, its) = (app.clone(), bus.clone());
     MainContext::default().spawn_local(async move {
         let of = (&*name,).to_variant();
         for wait in AGAIN_AFTER {
             match asks(&its, WATCHER, "RegisterStatusNotifierItem", &of).await {
-                Ok(_) => return looks(&its),
+                Ok(_) => return looks(&app, &its),
                 Err(_) if its.is_closed() => return,
                 Err(why) => eprintln!("the panel takes no picture: {why}"),
             }
@@ -270,8 +311,8 @@ fn tells(bus: &DBusConnection) {
 }
 
 /// Whether there is a panel that shows them, by the word of whoever knows.
-fn looks(bus: &DBusConnection) {
-    let its = bus.clone();
+fn looks(app: &AppHandle, bus: &DBusConnection) {
+    let (app, its) = (app.clone(), bus.clone());
     MainContext::default().spawn_local(async move {
         let of = (WATCHER, "IsStatusNotifierHostRegistered").to_variant();
         let told = asks(&its, "org.freedesktop.DBus.Properties", "Get", &of).await;
@@ -279,7 +320,7 @@ fn looks(bus: &DBusConnection) {
             .ok()
             .and_then(|it| it.try_child_value(0)?.as_variant()?.get::<bool>());
         if !its.is_closed() {
-            IS_SHOWN.store(is == Some(true), Ordering::Release);
+            shows(&app, is == Some(true));
         }
     });
 }

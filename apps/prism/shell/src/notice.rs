@@ -79,15 +79,9 @@ pub(crate) fn takes_back(place: u64) {
     prism_platform::notices::takes_back(place);
 }
 
-/// Tells its person what they are called for, and says where the system shows
-/// none. On Linux that is heard later (`windows::is_not_told`).
-pub(crate) fn asks(what: Calls) -> bool {
+/// Tells its person what they are called for.
+pub(crate) fn asks(what: Calls) {
     gives(ASKS, TITLE, says(what));
-    #[cfg(windows)]
-    let may_be_told = prism_platform::notices::are_shown();
-    #[cfg(not(windows))]
-    let may_be_told = true;
-    may_be_told
 }
 
 pub(crate) fn asks_no_more() {

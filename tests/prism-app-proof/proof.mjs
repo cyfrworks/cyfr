@@ -398,7 +398,7 @@ async function slice() {
   await types("entry", "Message", "half a");
   await closes();
   await sees("CYFR keeps running");
-  await sees("Closing the window keeps CYFR’s icon in the panel. Open its menu and choose Quit CYFR to stop it.");
+  await sees("Closing the window keeps CYFR’s icon in the panel, so notifications still reach you. Open its menu and choose Quit CYFR to stop it.");
   await picture("it-keeps-running");
   await presses("button", "OK");
   await outOfSight();

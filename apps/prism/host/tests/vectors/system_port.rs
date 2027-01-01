@@ -186,7 +186,7 @@ fn page_of(json: &Json) -> Page {
             later: json.get("later").is_some_and(|it| it == true),
         },
         "unsent" => Page::Unsent {
-            leaving: [Leaving::Quit, Leaving::SignOut]
+            leaving: [Leaving::Quit, Leaving::SignOut, Leaving::Newer]
                 .into_iter()
                 .find(|it| serde_json::to_value(it).unwrap() == json["leaving"])
                 .expect("a person leaves so"),

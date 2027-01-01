@@ -29,6 +29,7 @@ pub(super) fn stands(app: &AppHandle, is: bool) {
         } else {
             app.remove_tray_by_id(TITLE);
         }
+        super::tells(&app);
     });
 }
 
@@ -76,12 +77,11 @@ pub(super) fn waits(app: &AppHandle, is: bool) {
 
 /// By what Windows says. A taskbar that is busy as it is started anew may not take
 /// the picture, and is given it once more then.
-pub(super) fn seen(app: &AppHandle) -> Option<Seen> {
-    app.tray_by_id(TITLE)?;
-    if at(app).is_none() {
+pub(super) fn seen(app: &AppHandle) -> Seen {
+    if app.tray_by_id(TITLE).is_some() && at(app).is_none() {
         gives(app);
     }
-    at(app).map(|_| Seen::Clock)
+    at(app).map_or(Seen::Nowhere, |_| Seen::Clock)
 }
 
 /// Where the picture is, or the arrow that it is under.

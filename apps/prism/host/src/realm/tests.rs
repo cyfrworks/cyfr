@@ -284,6 +284,7 @@ impl App {
                 }
                 Act::DestroyMain { generation, .. } => format!("destroy {generation}"),
                 Act::HideMain => "hide".to_owned(),
+                Act::GiveWay => "give way".to_owned(),
                 Act::ShowMain => "show".to_owned(),
                 // The platform says so.
                 Act::DestroySystem { instance } => {

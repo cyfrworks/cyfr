@@ -14,6 +14,8 @@
 use std::ffi::OsString;
 use std::sync::{Mutex, PoisonError};
 
+#[cfg(target_os = "linux")]
+use prism_host::realm::Homes;
 use tauri::{AppHandle, Manager as _};
 
 use crate::{Shell, windows};
@@ -91,17 +93,6 @@ impl Start {
 pub(crate) fn one_program() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri_plugin_single_instance::init(|app, arguments, _| {
         let start = Start::of(arguments.into_iter().map(OsString::from));
-        // A newer app lies in this one's place, and its person starts it. What a
-        // link is of is known to this one alone, and so is what is not sent.
-        #[cfg(target_os = "linux")]
-        if start.link.is_none()
-            && crate::replaced::is()
-            && let Some(shell) = app.try_state::<Shell>()
-            && !shell.is_unsent()
-        {
-            crate::replaced::pressed(start.press);
-            return shell.give_way();
-        }
         came(app, start.link, start.press);
     })
 }
@@ -122,11 +113,28 @@ pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>)
     app.state::<Early>().tells(link, move |link| {
         if let Some(shell) = told.try_state::<Shell>() {
             let is_pressed = windows::is_pressed(press.as_deref());
-            // Whoever starts the app again means it. A page may open any link.
+            // Whoever starts the app again means it.
             if is_start && is_pressed {
                 windows::comes_here(&told);
             }
-            windows::front(&told, press);
+            // By a start they mean the newer app that lies in this one's place, where
+            // one does. What a link is of is known to this one alone.
+            #[cfg(target_os = "linux")]
+            if is_start && crate::replaced::is() {
+                crate::replaced::pressed(press.clone());
+                shell.with(Homes::gives_way);
+                if shell.is_quit() {
+                    return;
+                }
+                // They are asked first, and the press has this one come.
+                crate::replaced::pressed(None);
+            }
+            // A page may open any link. One that nobody here waits for has no window
+            // come back that is closed.
+            let is_theirs = link.as_deref().map_or(is_start, |link| shell.awaits(link));
+            if is_theirs || !windows::is_closed() {
+                windows::front(&told, press);
+            }
             if let Some(link) = link {
                 shell.returned(&link, is_pressed);
             }

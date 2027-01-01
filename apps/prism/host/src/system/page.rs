@@ -278,11 +278,12 @@ pub enum UpdatePage {
 pub enum Leaving {
     Quit,
     SignOut,
+    /// A newer app that lies in this one's place, which they started.
+    Newer,
 }
 
 /// Where the app is seen while its window is closed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Seen {
     /// In a Mac's Dock.
     Dock,
@@ -291,7 +292,31 @@ pub enum Seen {
     /// By its picture in the panel of a Linux desktop.
     Panel,
     /// Nowhere: the desktop has no place for it.
+    #[default]
     Nowhere,
+}
+
+impl Seen {
+    const ALL: [Self; 4] = [Self::Dock, Self::Clock, Self::Panel, Self::Nowhere];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Dock => "dock",
+            Self::Clock => "clock",
+            Self::Panel => "panel",
+            Self::Nowhere => "nowhere",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|it| it.name() == name)
+    }
+}
+
+impl Serialize for Seen {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
 }
 
 /// A page, from the host.

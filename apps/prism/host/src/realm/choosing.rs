@@ -78,6 +78,7 @@ impl Homes {
             newer: self.update_waits().cloned(),
             is_told: self.gives_notices(),
             stays: self.stays(),
+            has_picture: self.kept.stays != Some(false),
         }
     }
 

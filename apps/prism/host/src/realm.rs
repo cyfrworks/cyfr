@@ -159,6 +159,8 @@ pub enum Act {
     Quit {
         failed: bool,
     },
+    /// The program ends, for the one that is in its place by now to begin.
+    GiveWay,
     Prompt(CardFace),
     EndPrompt(u64),
     /// Puts the text on the clipboard. `Homes::replied` is told what came of
@@ -657,7 +659,7 @@ pub struct Homes {
     /// Whether the keyboard is with a window of this app's.
     is_attended: bool,
     /// Whether the app goes on without a window (`sight.rs`).
-    unseen: bool,
+    sight: sight::Sight,
     /// What the app's icon says.
     counted: usize,
     /// What this device calls itself, to its homes.
@@ -753,7 +755,7 @@ impl Homes {
             callers: Vec::new(),
             calls_later: false,
             is_attended: false,
-            unseen: false,
+            sight: sight::Sight::default(),
             counted: 0,
             device: device_name(device),
             grants: Grants::default(),
@@ -2190,8 +2192,8 @@ impl Homes {
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
             Submit::Leave { leaving } => self.leaves(leaving, now, acts),
+            // Whoever quits there has not taken it that the app goes on.
             Submit::Quit => {
-                self.keeps(|kept| kept.told_stays = true, acts);
                 self.close_page(number, FormEnd::Done, now, acts);
                 acts.extend(self.quits(now));
             }
@@ -2301,7 +2303,7 @@ impl Homes {
     /// Otherwise something was finished, or a sign-in goes on in the browser, and
     /// what comes next is shown.
     fn stay_seen(&mut self, now: Now, acts: &mut Vec<Act>) {
-        if self.unseen {
+        if self.is_unseen() {
             return;
         }
         let main_is_there = match &self.main {
@@ -2749,6 +2751,11 @@ impl Homes {
     }
 
     fn host(&mut self, home: &Home, asker: Asker, act: HostAct, now: Now, acts: &mut Vec<Act>) {
+        // Nor does anything where its person closed the window and is not back.
+        if self.is_unseen() {
+            self.refuse(asker, Fault::NotGranted, acts);
+            return;
+        }
         // Nothing the application asks for opens over what is presented.
         if let Some(open) = self.surface.busy() {
             self.refuse(asker, busy(open), acts);

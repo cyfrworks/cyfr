@@ -16,9 +16,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use prism_host::outside::{Draw as _, SystemDraw};
 use windows::Data::Xml::Dom::XmlDocument;
-use windows::UI::Notifications::{
-    NotificationSetting, ToastNotification, ToastNotificationManager, ToastTemplateType,
-};
+use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, ToastTemplateType};
 use windows::core::{HSTRING, Result};
 
 /// The id of the shortcut (`tauri.conf.json`), and the one group there is.
@@ -94,13 +92,6 @@ fn shows(place: u64, title: &str, says: &str, link: &str) -> Result<()> {
     notice.SetGroup(&HSTRING::from(GROUP))?;
     let app = HSTRING::from(APP);
     ToastNotificationManager::CreateToastNotifierWithId(&app)?.Show(&notice)
-}
-
-/// Whether its person sees any. An app that was not installed is refused.
-pub fn are_shown() -> bool {
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP));
-    let setting = notifier.and_then(|it| it.Setting());
-    setting.is_ok_and(|it| it == NotificationSetting::Enabled)
 }
 
 pub fn takes_back(place: u64) {

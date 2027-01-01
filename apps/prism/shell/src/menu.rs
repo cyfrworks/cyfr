@@ -170,8 +170,8 @@ pub(crate) fn says(app: &AppHandle, waits: Waits) {
     if before == waits {
         return;
     }
-    if before.stays != waits.stays {
-        crate::tray::stands(app, waits.stays);
+    if before.has_picture != waits.has_picture {
+        crate::tray::stands(app, waits.has_picture);
     }
     // It is changed by the thread the windows are of, which may be making a
     // menu meanwhile: that is not waited for with this one held.

@@ -57,7 +57,7 @@ export type HostPage =
   /** `later` where the home cannot do it just now, and is asked again. */
   | { page: "works"; later?: true }
   /** Something is written in threads of `homes`, by their names, and not sent. It is gone once its person is `leaving`, which comes by itself at `deadline`, in milliseconds since 1970, where there is one. */
-  | { page: "unsent"; leaving: "quit" | "sign_out"; homes: string[]; deadline?: number }
+  | { page: "unsent"; leaving: "quit" | "sign_out" | "newer"; homes: string[]; deadline?: number }
   /** The app goes on once its window is closed, and is `seen` there: in a Mac's Dock, beside the clock of Windows, in the panel of a Linux desktop, or nowhere. */
   | { page: "stays"; seen: "dock" | "clock" | "panel" | "nowhere" }
   | ({ page: "notice" } & Notice)

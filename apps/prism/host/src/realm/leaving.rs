@@ -3,11 +3,12 @@
 
 //! What its person wrote in threads that is not sent, as they leave.
 //!
-//! It is held in memory alone, so it is gone once they quit or sign out. The
-//! first press of either is held back for that, and says what would go. The
-//! next goes, or the page's own key does, once those words have been before
-//! them. Nobody is kept in a program that cannot say it: the page has a while
-//! to come, and whoever closes its window was told, whatever that showed them.
+//! It is held in memory alone, so it is gone once they quit or sign out, or a
+//! newer app takes this one's place. The first press of any is held back for
+//! that, and says what would go. The next goes, or the page's own key does,
+//! once those words have been before them. Nobody is kept in a program that
+//! cannot say it: the page has a while to come, and whoever closes its window
+//! was told, whatever that showed them.
 //!
 //! **Whoever signs out and walks away means it.** So that goes by itself after
 //! a while that the page counts, and nobody who finds it there later can call
@@ -78,6 +79,12 @@ impl Homes {
         unsent.map(|it| self.told_apart(it)).collect()
     }
 
+    /// Whether anything is lost where the app gives way to another by itself: what
+    /// is typed in a form too, whose person is not at leaving.
+    fn is_typing(&self, leaving: Leaving) -> bool {
+        leaving == Leaving::Newer && self.surface.is_typed()
+    }
+
     /// Whether anything is lost by leaving.
     pub fn is_unsent(&self) -> bool {
         !self.unsent().is_empty()
@@ -87,6 +94,11 @@ impl Homes {
     /// that is theirs to close.
     pub fn quits(&mut self, now: Now) -> Vec<Act> {
         self.asks_to_leave(Leaving::Quit, now)
+    }
+
+    /// The person starts the app, and a newer one lies in this one's place.
+    pub fn gives_way(&mut self, now: Now) -> Vec<Act> {
+        self.asks_to_leave(Leaving::Newer, now)
     }
 
     /// The person signs out where nothing says what that drops.
@@ -175,13 +187,15 @@ impl Homes {
         match leaving {
             Leaving::Quit => acts.push(Act::Quit { failed: false }),
             Leaving::SignOut => acts.extend(self.sign_out(now)),
+            Leaving::Newer => acts.push(Act::GiveWay),
         }
     }
 
     /// Whether they stay for now, and are told what for.
     fn holds_back(&mut self, leaving: Leaving, now: Now, acts: &mut Vec<Act>) -> bool {
         let homes = self.unsent();
-        if homes.is_empty() || self.surface.is_unmade() {
+        let is_typing = self.is_typing(leaving);
+        if (homes.is_empty() && !is_typing) || self.surface.is_unmade() {
             return false;
         }
         let stands = |it: &Held| it.page.is_some() || now.steady < it.at + STANDS_MS;
@@ -190,7 +204,7 @@ impl Homes {
             return !self.is_their_word(now);
         }
         let deadline = match leaving {
-            Leaving::Quit => None,
+            Leaving::Quit | Leaving::Newer => None,
             Leaving::SignOut => Some(now.wall + ANSWERS_MS),
         };
         // It is said where they see it.
@@ -204,11 +218,12 @@ impl Homes {
             let shown = self.surface.replace_page(page, says, now.steady);
             self.surfaced(shown, now, acts);
             Some(page)
-        } else if let Some((page, shown)) = self.surface.page_first(says, now.steady) {
+        } else if !is_typing && let Some((page, shown)) = self.surface.page_first(says, now.steady)
+        {
             self.presented(page, shown, now, acts);
             Some(page)
         } else {
-            let said = self.surface.says(unsent(leaving));
+            let said = self.surface.says(unsent(leaving, is_typing));
             self.surfaced(said.into_iter().collect(), now, acts);
             None
         };
@@ -224,14 +239,21 @@ impl Homes {
 }
 
 /// The same where a form stands, which gives way to nothing.
-fn unsent(leaving: Leaving) -> GateRejection {
+fn unsent(leaving: Leaving, is_typing: bool) -> GateRejection {
     let message = match leaving {
+        Leaving::Newer if is_typing => {
+            "What you typed here is not sent yet. Start CYFR once more, and it is gone."
+        }
         Leaving::Quit => {
             "You wrote something in a thread that is not sent yet. Quit once more, and it is gone."
         }
         Leaving::SignOut => {
             "You wrote something in a thread that is not sent yet. \
              Sign out once more, or leave this open for a minute, and it is gone."
+        }
+        Leaving::Newer => {
+            "You wrote something in a thread that is not sent yet. \
+             Start CYFR once more, and it is gone."
         }
     };
     refused(Class::Conflict, "unsent", message)
