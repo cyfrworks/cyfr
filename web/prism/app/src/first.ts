@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// What a person meets who has said nothing here yet: whose CYFR this is, and
-// the first thing to do in it.
+// What a person meets who has said nothing here yet: where they are, who else
+// is there, and what their Aqua needs before it answers.
 
 import { button, el } from "./dom.ts";
 import { aquaFace } from "../../shared/src/aqua.ts";
 import { keyed } from "./keyed.ts";
 import type { Ground } from "./parts.ts";
+import { why } from "./thread.ts";
 import { lent } from "./unanswered.ts";
-import { KEYLESS, welcome } from "./welcome.ts";
+import { KEYLESS, greeting, welcome } from "./welcome.ts";
 
 /** What today's thread is, for whoever asks at its title too. */
 export const TODAY = "Today is your thread with your Aqua, a new one each day.";
@@ -24,16 +25,59 @@ async function ready(ground: Ground): Promise<{ says: string; lacks: boolean } |
   return is.lent.length > 0 ? { says: `${lent(is.asked, is.lent, (person) => ground.people.name(person)).says} Then write below.`, lacks: true } : undefined;
 }
 
+const NOT_OPENED = "That thread could not be opened.";
+/** How many of the others are named: the rest are counted, and found where a thread is begun. */
+const NAMED = 5;
+/** What a guest is given to send to whoever invited them. */
+const ASKS = "Could you share a key for my Aqua with me?";
+
+/** Who invited this page's person, where that one is here still: whom a guest asks. Who runs the CYFR they are not told. */
+async function inviter({ people }: Ground): Promise<string | undefined> {
+  const by = people.me?.invited_by;
+  if (by === undefined) return undefined;
+  await people.others();
+  return people.has(by) ? by : undefined;
+}
+
+/** Who else is here, each with the way to write to them. Where nobody is, or it cannot be read who, nothing is said of it. */
+function others({ people, writes }: Ground): HTMLElement {
+  const trouble = el("p", { class: "trouble", role: "alert" });
+  const list = el("ul", { class: "people-here" });
+  const more = el("p", { class: "quiet" });
+  const here = el("section", { class: "here", hidden: "" }, el("h3", {}, "Who else is here"), list, more, trouble);
+  const row = (person: string): HTMLElement => {
+    const way = button("Message", () => {
+      trouble.textContent = "";
+      return writes(person).catch((error) => void (trouble.textContent = why(error, NOT_OPENED)));
+    });
+    people.says(way, () => way.setAttribute("aria-label", `Message ${people.name(person)}`));
+    return el("li", {}, people.shows(person), way);
+  };
+  void people.others().then((found) => {
+    const all = found();
+    list.replaceChildren(...all.slice(0, NAMED).map(([person]) => row(person)));
+    more.textContent = all.length > NAMED ? `And ${all.length - NAMED} more. “Begin a thread” has them all.` : "";
+    more.hidden = all.length <= NAMED;
+    here.hidden = all.length === 0;
+  }, () => undefined);
+  return here;
+}
+
 /** `again` looks anew whether it is set up: something was done since. */
 export function first(ground: Ground): { element: HTMLElement; again(): void } {
   const { kernel, people, go } = ground;
   const runs = people.me?.administrator === true;
   // Said by who reads it: whoever runs this CYFR has the key to add, and anybody else may be given one.
-  const stands = el("p", {}, runs
-    ? KEYLESS
-    : "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.");
-  const add = button(runs ? "Add a key" : "Add a credential", () => kernel.form("secret_form").catch(() => undefined), { class: "primary" });
-  const needed = stands.textContent;
+  let needed = runs ? KEYLESS : "Your Aqua needs a model key to reply. Whoever runs this CYFR can share one with you, or you can add your own.";
+  const stands = el("p", {}, needed);
+  const add = button("Add a key", () => kernel.form("secret_form").catch(() => undefined), { class: "primary" });
+  const opens = button("Open Your Aqua", () => go({ page: "settings", section: "aqua" }));
+  const trouble = el("p", { class: "trouble", role: "alert" });
+  let by: string | undefined;
+  const asks = button("", () => {
+    trouble.textContent = "";
+    return by && ground.writes(by, ASKS).catch((error) => void (trouble.textContent = why(error, NOT_OPENED)));
+  }, { class: "primary", hidden: "" });
   let looks = 0;
   const again = () => {
     const mine = ++looks;
@@ -41,14 +85,35 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
       if (mine !== looks) return;
       stands.textContent = is?.says ?? needed;
       add.hidden = is?.lacks === false;
+      // Whoever has one that goes elsewhere is told that, and whoever has none has somebody to ask, and that is the one thing to do first.
+      asks.hidden = by === undefined || is !== undefined;
+      opens.hidden = !asks.hidden;
+      add.classList.toggle("primary", asks.hidden);
     });
   };
   again();
-  const opens = button("Open Your Aqua", () => go({ page: "settings", section: "aqua" }));
+  if (runs) return { again, element: welcome(people, stands, add, opens) };
+  // One that is reached by a private link has no address to go by, and is a CYFR until its person names it.
+  const place = ground.called === "CYFR" ? "" : `This is ${ground.called}.`;
+  const where = el("p", {}, place);
+  where.hidden = place === "";
+  void inviter(ground).then((found) => {
+    if (found === undefined) return;
+    by = found;
+    people.says(where, () => {
+      const name = people.name(found);
+      [where.textContent, asks.textContent] = [`${place} ${name} invited you.`.trim(), `Ask ${name} for one`];
+      where.hidden = false;
+      needed = `Your Aqua needs a model key to reply. Ask ${name} for one, or add your own.`;
+    });
+    again();
+  }, () => undefined);
   return {
     again,
-    element: runs
-      ? welcome(people, stands, add, opens)
-      : el("div", { class: "first" }, aquaFace(), el("strong", {}, "Welcome"), el("p", {}, TODAY), stands, el("div", { class: "acts" }, add, opens)),
+    element: el("div", { class: "first" },
+      el("header", {}, aquaFace(), greeting(people), where),
+      others(ground),
+      el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, add, opens), trouble),
+    ),
   };
 }

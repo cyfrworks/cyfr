@@ -35,8 +35,11 @@ pub struct Fact {
     pub untrusted: bool,
 }
 
-fn state_name<S: serde::Serializer>(state: &State, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(state.name())
+fn state_name<S: serde::Serializer>(state: &Option<State>, to: S) -> Result<S::Ok, S::Error> {
+    match state {
+        Some(state) => to.serialize_str(state.name()),
+        None => to.serialize_none(),
+    }
 }
 
 /// What there is to say of a home beside how it is connected. The page has the
@@ -124,8 +127,10 @@ pub struct HomeRow {
     /// of.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_link: bool,
-    #[serde(serialize_with = "state_name")]
-    pub state: State,
+    /// How it stands. None before it is gone to: the list of an account that
+    /// this app was not of is seen before any of its homes is.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "state_name")]
+    pub state: Option<State>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
     /// How many of its cards wait.
@@ -147,6 +152,9 @@ pub struct Going {
     /// As in a home's row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_link: bool,
+    /// Whether an invitation goes with what was given.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub invited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
 }
@@ -164,14 +172,14 @@ pub enum SignInPage {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         others: bool,
     },
-    /// The page is open at `accounts`, and shows this name and code.
-    Waiting {
+    /// The page is open at `accounts`.
+    Waiting { accounts: String },
+    /// Its person is back from there, and what they signed is on its way.
+    /// `waits` says what of `accounts` is waited for, where it does not come.
+    SigningIn {
         accounts: String,
-        name: String,
-        code: String,
-    },
-    ConfirmAccount {
-        account: AccountFace,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        waits: Option<String>,
     },
     Failed {
         why: String,
@@ -220,6 +228,9 @@ pub enum Notice {
     NotFinished,
     /// What the next start is to find could not be written. It is tried again.
     NotKept,
+    /// A sign-in came back that this app did not ask for, and was dropped. The
+    /// account service is at `accounts`, whose page lists its person's devices.
+    Unasked { accounts: String },
     /// The program is this release since this start, and was an older one
     /// before.
     Updated { version: String },
@@ -279,6 +290,10 @@ pub enum Page {
         homes: Vec<HomeRow>,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
+        /// Its person asked to add one: it is no list, until they let go of
+        /// that.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        adds: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         adding: Option<Box<Going>>,
     },
@@ -368,7 +383,6 @@ pub enum SignInAct {
     /// Nor of any other account.
     ForgetOthers,
     Cancel,
-    Confirm,
 }
 
 /// What a person sends from a page of the host's own.
@@ -415,12 +429,13 @@ impl Submit {
             Page::Homes {
                 homes,
                 account,
+                adds,
                 adding,
             } => {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
                 let act = fields.need("act", case)?;
-                let (is_signed_in, adds) = (account.is_some(), adding.is_some());
+                let (is_signed_in, adds) = (account.is_some(), *adds || adding.is_some());
                 Ok(Self::Homes(homes_act(act, homes, is_signed_in, adds)?))
             }
             Page::SignIn(step) => {
@@ -537,16 +552,14 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
         | SignInPage::Failed {
             account, others, ..
         } => (true, account.is_some(), *others),
-        SignInPage::Waiting { .. } | SignInPage::ConfirmAccount { .. } => (false, false, false),
+        SignInPage::Waiting { .. } | SignInPage::SigningIn { .. } => (false, false, false),
     };
-    let confirms = matches!(step, SignInPage::ConfirmAccount { .. });
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,
         "another" if has_one && is_nothing(held) => SignInAct::Another,
         "forget" if has_one && is_nothing(held) => SignInAct::Forget,
         "forget_others" if has_others && is_nothing(held) => SignInAct::ForgetOthers,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
-        "confirm" if confirms && is_nothing(held) => SignInAct::Confirm,
         _ => return None,
     })
 }

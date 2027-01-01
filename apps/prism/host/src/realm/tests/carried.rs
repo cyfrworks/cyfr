@@ -1672,7 +1672,7 @@ fn whoever_closes_a_form_that_asks_hears_how_it_ended() {
                     assert_eq!(form_state(&mut app), Some("closed".into()));
                     assert!(!app.homes.surface.is_open());
                     if goes_on {
-                        app.app(&host(2, "homes"));
+                        app.lists();
                     }
                     app.answers("alice", op, &answer);
                     let is_done = answer.get("ok").is_some();

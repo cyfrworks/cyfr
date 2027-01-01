@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { entry } from "../src/entries.ts";
 import { BUILT_NOTHING } from "../src/reasons.ts";
 import { files } from "../src/files.ts";
+import { forgetsSource } from "../src/source.ts";
 import { Page as AppPage, type Ground } from "../src/parts.ts";
 import { servers } from "../src/servers.ts";
 import { aqua } from "../src/settings/aqua.ts";
@@ -382,6 +383,25 @@ test("a draft and what stands in its way outlast the rows around them being read
   view.button("Use 0.6.0").click();
   await rest();
   assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "There is a a.txt"]]);
+});
+
+test("what was typed of a source and not saved is let go of on a computer that is let in no more", async () => {
+  const { ground } = await sourced({ "a.txt": "a" });
+  const comes = async () => {
+    const view = entry(ground, ENTRY);
+    await rest();
+    return { view, made: view.element as unknown as Page };
+  };
+  const first = await comes();
+  first.made.button("Edit").click();
+  await rest();
+  (form(first.made, "Edit a.txt").tagged("textarea")[0] as Page).value = "mine";
+  first.view.end?.();
+  forgetsSource(ground.kernel);
+  const { view, made } = await comes();
+  assert.equal(form(made, "Edit a.txt"), undefined);
+  assert.doesNotMatch(made.textContent, /You typed this before/);
+  view.end?.();
 });
 
 test("what was typed of a source and not saved stands there again as its person comes back, and says so", async () => {

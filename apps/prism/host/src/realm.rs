@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use prima::device::Id;
-use prima::identity::Identifier;
 use prima::identity::grammar::Home;
+use prima::identity::{self, Identifier};
 use prima::json::{Value, object};
 use prima::net::is_this_computer;
 use prima::op::{IdempotencyKey, Lane, Replay};
@@ -34,11 +34,12 @@ use self::account::Trial;
 use self::adding::Adding;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
-    Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
+    Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, Payload, Refused, Reply, Saved,
+    Whereabouts,
 };
 use crate::by_link::ByLink;
 use crate::catalog::{Catalog, Operation};
-use crate::channel::Channel;
+use crate::channel::{Channel, device_name};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::kept::Kept;
 use crate::keys::{Attended, CardFace, PresenceError};
@@ -48,12 +49,12 @@ use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
 use crate::refusals::{Fault, refused};
 use crate::saving::Saving;
-use crate::signin::{SignIn, Step, device_name};
+use crate::signin::{SignIn, Step};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
 use crate::system::form::{self, AUTHORIZE, Came, Done, Form, is_unsaid};
-use crate::system::menu::Entry;
+use crate::system::menu::{Entry, Offer};
 use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Next, Place, Settle, Surface, Waits};
@@ -113,6 +114,9 @@ pub enum Act {
         instance: u64,
         told: ToSystem,
     },
+    /// Has the menu come up at the name of the home, with these lines. What
+    /// its person chooses, or that it is gone, is `Homes::chose`'s.
+    Menu(Vec<Offer>),
     /// This WebView could not be made or ended by itself, again and again. It
     /// is tried no more before `Homes::wake`, or before its person asks for
     /// something.
@@ -131,6 +135,9 @@ pub enum Act {
     Guide,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
+    /// Sends the entry to the account's directory, whatever that answers, and
+    /// then reads its log. `Homes::account_read` is told what came of that.
+    Append(Identifier, Box<identity::Entry>),
     /// Opens a provider's page, and says so by `Homes::replied`. Its return is
     /// `Homes::returned`'s.
     Provider {
@@ -390,8 +397,8 @@ struct Enrolled {
     /// Counts the home's sessions here.
     epoch: u64,
     draft: Option<String>,
-    /// The page of the application its person is on, as it last said.
-    page: Option<PageName>,
+    /// Where in the application its person is, as it last said.
+    place: Option<Whereabouts>,
     errands: BTreeMap<u64, (Errands, Call)>,
     owed: Vec<Owed>,
     /// The cards that were over before the call that waits for them was heard
@@ -504,8 +511,8 @@ enum Main {
 
 /// What a page or a question was opened for.
 enum Opened {
-    /// A page of the host's own, for the application's request or for none.
-    Own(Option<Asker>),
+    /// A page of the host's own.
+    Own,
     Form(Open),
     Question {
         asker: Asker,
@@ -519,10 +526,9 @@ impl Opened {
     /// The request of the application's that it was opened for.
     fn asker(&self) -> Option<Asker> {
         match self {
-            Self::Own(asker) => *asker,
+            Self::Own | Self::Update => None,
             Self::Form(open) => open.asker,
             Self::Question { asker, .. } => Some(*asker),
-            Self::Update => None,
         }
     }
 }
@@ -587,6 +593,10 @@ pub struct Homes {
     unkept: Option<Steady>,
     /// The home that is gone to for the page that asks to add one.
     adding: Option<Adding>,
+    /// Whether its person asked for the page that adds one, and not the list.
+    adds: bool,
+    /// Whoever asked for the menu at the name of the home, while that is open.
+    offering: Option<Asker>,
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
     step: Step,
@@ -594,12 +604,14 @@ pub struct Homes {
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
     dismissed: bool,
+    /// Whether the homes that were kept wait for their person to open one.
+    unopened: bool,
     /// How many cards asked of the person, and how many pages, when that was
     /// last looked at.
     waited: (usize, usize),
     /// What they were called for last, while that is so.
     called: Option<Calls>,
-    /// What this device calls itself, to the account pages and to its homes.
+    /// What this device calls itself, to its homes.
     device: String,
     grants: Grants,
     main: Main,
@@ -680,9 +692,12 @@ impl Homes {
             kept: Kept::default(),
             unkept: None,
             adding: None,
+            adds: false,
+            offering: None,
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
+            unopened: false,
             leaving: None,
             waited: (0, 0),
             called: None,
@@ -811,7 +826,7 @@ impl Homes {
             session: None,
             epoch: 0,
             draft: None,
-            page: None,
+            place: None,
             errands: BTreeMap::new(),
             owed: Vec::new(),
             over: BTreeMap::new(),
@@ -1039,7 +1054,7 @@ impl Homes {
             .values_mut()
             .filter_map(move |opened| match opened {
                 Opened::Form(open) if open.home == *home => Some(open),
-                Opened::Form(_) | Opened::Own(_) | Opened::Question { .. } | Opened::Update => None,
+                Opened::Form(_) | Opened::Own | Opened::Question { .. } | Opened::Update => None,
             })
     }
 
@@ -1118,7 +1133,7 @@ impl Homes {
                 let anew = matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED);
                 let followed = match self.opened.get(&page) {
                     Some(Opened::Form(open)) => open.follows,
-                    Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => None,
+                    Some(Opened::Own | Opened::Question { .. } | Opened::Update) | None => None,
                 };
                 if let Some(stream) = followed.filter(|_| anew) {
                     self.follow(home, page, stream, now, acts);
@@ -1979,9 +1994,7 @@ impl Homes {
                 system::Act::Visit { asked } => {
                     let page = match self.opened.get(&asked.page) {
                         Some(Opened::Form(open)) => open.visits.clone(),
-                        Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => {
-                            None
-                        }
+                        Some(Opened::Own | Opened::Question { .. } | Opened::Update) | None => None,
                     };
                     let asker = Asker::Form(asked);
                     match page {
@@ -2019,7 +2032,7 @@ impl Homes {
                         continue;
                     };
                     let reply = match &opened {
-                        Opened::Own(None) => {
+                        Opened::Own => {
                             self.dismissed = true;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
                             continue;
@@ -2029,7 +2042,6 @@ impl Homes {
                             continue;
                         }
                         Opened::Form(open) => Reply::Form(open.ends()),
-                        Opened::Own(Some(_)) => Reply::Form(FormEnd::Closed),
                         Opened::Question { .. } => Reply::Cancelled,
                     };
                     if let Some(asker) = opened.asker() {
@@ -2107,7 +2119,7 @@ impl Homes {
     }
 
     fn presented(&mut self, page: u64, shown: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
-        self.opened.insert(page, Opened::Own(None));
+        self.opened.insert(page, Opened::Own);
         self.dismissed = false;
         self.surfaced(shown, now, acts);
     }
@@ -2281,6 +2293,11 @@ impl Homes {
     fn switch(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if self.at(home).is_none() || self.shown() == Some(home) {
             return;
+        }
+        if std::mem::take(&mut self.unopened) {
+            for home in self.origins() {
+                acts.extend(self.connect(&home, None, now).unwrap_or_default());
+            }
         }
         if self.kept.shown.as_ref() != Some(home) {
             self.keeps(|kept| kept.shown = Some(home.clone()), acts);
@@ -2518,7 +2535,7 @@ impl Homes {
         realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
         let first = Beside {
             draft: enrolled.draft.as_deref(),
-            page: enrolled.page,
+            place: enrolled.place.as_ref(),
             signed: false,
         };
         let first = realm.bridge.home(&says, first);
@@ -2599,8 +2616,8 @@ impl Homes {
                 self.homes[at].draft = Some(draft.0);
                 Vec::new()
             }
-            FromApp::Page(page) => {
-                self.homes[at].page = Some(page);
+            FromApp::Page(place) => {
+                self.homes[at].place = Some(place);
                 Vec::new()
             }
             FromApp::Unread(unread) => {
@@ -2643,14 +2660,7 @@ impl Homes {
             return;
         }
         match act {
-            // The list is the host's own and stands under no home, as from the
-            // app's menu: it opens and stays whatever becomes of a session.
-            HostAct::Homes => {
-                let page = self.switcher();
-                let (number, shown) = self.surface.queue_page(None, page, now.steady);
-                self.opened.insert(number, Opened::Own(Some(asker)));
-                self.surfaced(shown, now, acts);
-            }
+            HostAct::Homes => self.offers(asker, acts),
             // What waits for its person is asked already, or `busy` said so.
             HostAct::Cards => {
                 let shown = self.surface.resume(now.steady);
@@ -2686,17 +2696,13 @@ impl Homes {
         }
     }
 
-    /// How many cards wait that their person set aside, of every home.
-    pub fn aside(&self) -> usize {
-        self.surface.aside()
-    }
-
     /// An entry of the program's menu was pressed. Nothing of it opens over
     /// what is presented, and a page of a home is of the one that is shown.
     pub fn pressed(&mut self, entry: Entry, now: Now) -> Vec<Act> {
         match entry {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
+            Entry::Update => self.asks_update(now),
             Entry::SignOut => self.asks_to_sign_out(now),
             Entry::Security => {
                 let mut acts = Vec::new();
@@ -2717,9 +2723,15 @@ impl Homes {
 
     /// Opens the switcher from the app's own menu.
     pub fn open_switcher(&mut self, now: Now) -> Vec<Act> {
+        self.opens_homes(false, now)
+    }
+
+    /// Opens the page of the homes: the list, or what `adds` one.
+    fn opens_homes(&mut self, adds: bool, now: Now) -> Vec<Act> {
         if self.surface.busy().is_some() {
             return Vec::new();
         }
+        self.adds = adds;
         let page = self.switcher();
         let mut acts = Vec::new();
         self.present(page, now, &mut acts);
@@ -2737,7 +2749,7 @@ impl Homes {
             Ok((number, shown)) => {
                 let follows = match &opened {
                     Opened::Form(open) => open.follows,
-                    Opened::Own(_) | Opened::Question { .. } | Opened::Update => None,
+                    Opened::Own | Opened::Question { .. } | Opened::Update => None,
                 };
                 self.opened.insert(number, opened);
                 self.surfaced(shown, now, acts);
@@ -3144,6 +3156,7 @@ impl Realm {
 
 mod account;
 mod adding;
+mod choosing;
 mod door;
 mod leaving;
 #[cfg(test)]

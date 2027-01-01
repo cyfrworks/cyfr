@@ -926,6 +926,7 @@ fn a_document_registers_once_and_without_a_token() {
         Page::Homes {
             homes: Vec::new(),
             account: None,
+            adds: false,
             adding: None,
         },
         0,
@@ -1013,6 +1014,7 @@ fn a_surface_that_cannot_be_made_is_given_up() {
         let form = Page::Homes {
             homes: Vec::new(),
             account: None,
+            adds: false,
             adding: None,
         };
         let (form, _) = surface.queue_page(None, form, 0);
@@ -1511,6 +1513,7 @@ fn nothing_opens_over_what_is_presented() {
     let page = || Page::Homes {
         homes: Vec::new(),
         account: None,
+        adds: false,
         adding: None,
     };
     let fact = || {
@@ -1568,7 +1571,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         name: "alice".into(),
         origin: "https://alice.example".into(),
         by_link: false,
-        state: State::Live,
+        state: Some(State::Live),
         note: None,
         waiting: 0,
         shown: false,
@@ -1577,6 +1580,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
     let number = desk.page(Page::Homes {
         homes,
         account: None,
+        adds: false,
         adding: None,
     });
     let show = |home: &str| json!({"page": "homes", "act": {"show": {"home": home}}});
@@ -1620,8 +1624,6 @@ fn a_page_that_says_something_else_is_presented_anew() {
     let before = desk.token.clone();
     let waiting = Page::SignIn(SignInPage::Waiting {
         accounts: "account.example".into(),
-        name: "Laptop".into(),
-        code: "96aa".into(),
     });
     let now = desk.now();
     let acts = desk.surface.replace_page(number, waiting, now);
@@ -1785,6 +1787,7 @@ fn a_request_that_is_given_up_takes_its_page_away() {
         Page::Homes {
             homes: Vec::new(),
             account: None,
+            adds: false,
             adding: None,
         },
         now,

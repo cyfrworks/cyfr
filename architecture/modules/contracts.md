@@ -148,7 +148,7 @@ These fields are the **authority fields**: changing any of them runs the fortres
 
 **The `door` field.** An operation may also declare `door: http`. It is then carried by the HTTP door alone, `POST /api/v2/call/<op>`: the generator writes the name into both of Prism's hosts' routing, a host refuses it from the application as an ordinary `op`, and Emissary refuses it on `/sync` ([emissary.md](emissary.md) §4.4). `canvas.asset` declares it, so asset pieces never stand on lane 0 ahead of a card ([canvas.md](canvas.md) §4.11). An operation without `door` is served by both doors. The field has nothing to do with Sanctum's `door` family (§4.6). `door` is part of the wire: it stays in the catalog digest (§4.2), and widening the `door: http` list or the `kernel_only` list is a stated decision recorded in [SECURITY.md](../SECURITY.md) first ([prism.md](prism.md) §5.5).
 
-**Host-only operations and streams.** Because a trusted host holds the session, every operation or stream that settles or reads cards, carries secrets, manages share audiences, or handles pairings is marked `kernel_only`:
+**Host-only operations and streams.** Because a trusted host holds the session, every operation or stream that settles or reads cards, carries secrets, manages share audiences, handles pairings, or tells whose session it is, is marked `kernel_only`:
 
 | Family | Operations and streams |
 |---|---|
@@ -157,7 +157,7 @@ These fields are the **authority fields**: changing any of them runs the fortres
 | `share` | `share.create`, `share.audience` |
 | `channel`, `pairing` | Every operation that pairs, creates an external token, or readmits |
 | `invitation` | `invitation.create` |
-| `session` | `session.end`, `session.lock`, `session.revoke`, `session.revoke_others` |
+| `session` | `session.end`, `session.lock`, `session.revoke`, `session.revoke_others`, `session.whose` |
 
 `vault.put` and `share.create` are what a host's own secret and share pages submit from the system surface. The application may ask its host to open a page, but it never fills in or submits one ([prism.md](prism.md) §4.7).
 
@@ -277,7 +277,7 @@ All cross-language wire vectors live in `contracts/vectors/`, covering the ident
 | `host_bridge.json` | The `HostBridge` between the application and its host: envelopes, messages, answers, limits, and each refusal with its `prima::Refusal` class ([prism.md](prism.md) §3.1) | Rust (`prism-host`), TypeScript (the browser kernel, the application) |
 | `system_port.json` | The system port between the native host and the system document ([prism.md](prism.md) §3.2) | Rust (`prism-host`), TypeScript (the system document, `web/prism/kernel/src/surface.ts`) |
 | `app_packages.json` | What a release calls the packages of the native client, what `latest.json` calls each update, and names that are none ([prism.md](prism.md) §4.15) | Python (`scripts/release/app.py`), Rust (`prism-host`) |
-| `native_sign_in.json` | `cyfr-native-sign-in/v1` between the native host and the account pages ([prism.md](prism.md) §4.2) | Rust (`prism-host`), TypeScript (`web/account/`) |
+| `native_sign_in.json` | `cyfr-native-sign-in/v2` between the native host and the account pages ([prism.md](prism.md) §4.2) | Rust (`prism-host`), TypeScript (`web/account/`) |
 | `oauth_return.json` | The return of a provider grant: the prefixed `state`, the callback page, and the posted `{state, code}` ([prism.md](prism.md) §4.8) | Rust (Emissary, Sanctum, `prism-host`), TypeScript (the browser kernel) |
 | `canvas_scene.json` | One page with a node of every kind and its assets; change items, late pages, and what the reader has after each; presence | Rust (`canvas`), TypeScript (the application) |
 | `canvas_ops.json` | A document, a batch, a writer, and the result: applied, `changed`, or refused, with undo, keyed lists, `face`, `source`, and `made_from` | Rust (`canvas`), TypeScript (the application) |
