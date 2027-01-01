@@ -15,7 +15,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, IsIconic, WM_ACTIVATE, WM_NCACTIVATE, WM_NCDESTROY,
+    GetForegroundWindow, GetWindowThreadProcessId, IsIconic, WM_ACTIVATE, WM_NCACTIVATE,
+    WM_NCDESTROY,
 };
 
 /// What tells this from whatever else hears the window's messages.
@@ -24,6 +25,23 @@ const THIS: usize = 0x6163_7476;
 thread_local! {
     /// By the window that each is for.
     static TELLS: RefCell<BTreeMap<isize, Rc<dyn Fn()>>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// The window in front, where it is this program's own.
+#[expect(unsafe_code, reason = "the window in front has no safe way in")]
+pub(super) fn in_front() -> Option<HWND> {
+    // SAFETY: it takes nothing.
+    let window = unsafe { GetForegroundWindow() };
+    let mut process = 0;
+    // SAFETY: `process` is written to. Of a window that is none it stays 0.
+    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    (process == std::process::id()).then_some(window)
+}
+
+/// Whether another program's window is in front, or none. This program may not have
+/// heard of it yet.
+pub fn is_another_in_front() -> bool {
+    in_front().is_none()
 }
 
 /// Whether `window` has the keyboard: it is in front, and not put away.

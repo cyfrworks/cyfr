@@ -390,7 +390,7 @@ fn asks_windows(turn: &Turn<'_>) {
 /// called, as one is who was on their way and did not come.
 fn comes_before_them(turn: &Turn<'_>, window: &tauri::WebviewWindow) {
     let gone = match whose::now() {
-        Keyboard::In(label) => (!is_any_in_front(turn.app())).then_some(label),
+        Keyboard::In(label) => prism_platform::is_another_in_front().then_some(label),
         _ => None,
     };
     let Some(label) = gone else {
@@ -399,18 +399,6 @@ fn comes_before_them(turn: &Turn<'_>, window: &tauri::WebviewWindow) {
     focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
     whose::is_now(turn, |_| Keyboard::Coming(Instant::now()));
     whose::settles(turn);
-}
-
-/// Whether one of the two is in front by the system's own word.
-fn is_any_in_front(app: &AppHandle) -> bool {
-    #[cfg(windows)]
-    let is = in_front(app).is_some();
-    #[cfg(not(windows))]
-    let is = {
-        let _ = app;
-        true
-    };
-    is
 }
 
 /// Which of the two is in front, by Windows' own word.
