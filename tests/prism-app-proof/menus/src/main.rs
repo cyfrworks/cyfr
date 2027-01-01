@@ -7,7 +7,7 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::BOOL;
-const WAYS: [&str; 7] = ["moved", "moved-late", "moved-apart", "moved-focus", "moved-shut", "quiet", "moved-shutfocus"];
+const WAYS: [&str; 7] = ["blip", "blip-late", "blip-apart", "blip-focus", "blip-shut", "quiet", "quiet-shut"];
 thread_local! { static ALL: RefCell<(isize, usize)> = const { RefCell::new((0, 0)) }; }
 fn nudge() { let one = |x| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: x, dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } }; unsafe { SendInput(&[one(1), one(-1)], size_of::<INPUT>() as i32) }; }
 fn threads(of: HWND) -> Vec<u32> {
@@ -20,7 +20,7 @@ unsafe extern "system" fn goes(_: HWND, _: u32, timer: usize, _: u32) {
     let (way, w) = (WAYS[n % WAYS.len()], HWND(window as *mut _));
     let others = threads(w);
     let before = unsafe { format!("left {:x} async {:x} capture {:?} focus {:?} others {others:?}", GetKeyState(VK_LBUTTON.0.into()), GetAsyncKeyState(VK_LBUTTON.0.into()), GetCapture().0, GetFocus().0) };
-    if way.starts_with("moved") { std::thread::spawn(|| for _ in 0..45 { nudge(); std::thread::sleep(std::time::Duration::from_millis(7)); }); std::thread::sleep(std::time::Duration::from_millis(3)); }
+    if way.starts_with("blip") { let after = [40, 80, 160][n / WAYS.len() % 3]; std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(after)); nudge(); }); }
     let apart = way.ends_with("apart"); let shut = way.contains("shut");
     if apart { for t in &others { unsafe { let _ = AttachThreadInput(*t, GetCurrentThreadId(), false); } } }
     if way.ends_with("focus") { unsafe { let _ = SetFocus(Some(w)); } }
