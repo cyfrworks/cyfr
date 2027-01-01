@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The faces of a crew. Each is put together from CYFR's own drawings by the
-// name of whoever wears it: the same name has the same face on every page and
-// every computer, and nothing of it is kept or asked for. Aqua's own is a
-// drawing of its own (`icons.ts`).
+// The faces of a crew. Each is put together from CYFR's own drawings: as its
+// person chose it, which the home keeps (`avatar` of `crew.set`), and else by
+// the name of whoever wears it, the same on every page and every computer.
+// Aqua's own is a drawing of its own (`icons.ts`).
 //
 // A face reaches the page as a picture, in which nothing runs and nothing is
 // fetched. It says nothing to whoever does not see it: the name stands beside
@@ -12,6 +12,8 @@
 
 import { el } from "./dom.ts";
 import { aquaFace } from "../../shared/src/aqua.ts";
+import type { Avatar } from "./gen/crew.ts";
+import type { Kernel } from "./kernel.ts";
 import { SOUL } from "./settings/aqua.ts";
 
 /** What of a part stands behind the whole character, and what before what was drawn until then: shapes, as text. */
@@ -22,9 +24,23 @@ export interface Parts {
   canvas: number;
   /** The colours of a character, by their names in the drawings. */
   colours: readonly Readonly<Record<string, string>>[];
-  /** From the back to the front. One that is not `always` filled may stay empty. */
-  slots: readonly { slot: string; always: boolean; parts: readonly (readonly [name: string, small: Layers, large: Layers])[] }[];
+  /** What each of those is called: by the set, and to a person. */
+  furs: readonly (readonly [name: string, title: string])[];
+  /** The lights of what is lit, the set's own first. */
+  glows: readonly string[];
+  /** What the two colours of a part's own are chosen from. */
+  swatches: readonly string[];
+  /** From the back to the front. One that is not `always` filled may stay empty. A part says which colours of its own it has, as it comes. */
+  slots: readonly { slot: string; title: string; always: boolean; /** Where its parts lie on what a face is drawn on. */ view: readonly [x: number, y: number, width: number, height: number]; parts: readonly (readonly [name: string, small: Layers, large: Layers, tones: Tones])[] }[];
 }
+/** The two colours of a part's own. */
+export interface Tones {
+  main?: string;
+  accent?: string;
+}
+
+/** `colour` mixed with white, so that `share` of it is left: the core of a light. */
+const paler = (colour: string, share: number): string => `#${[1, 3, 5].map((at) => Math.round(parseInt(colour.slice(at, at + 2), 16) * share + 255 * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
 
 /** A number for `text` that looks like chance and is the same everywhere. */
 function drawnBy(text: string): number {
@@ -44,16 +60,47 @@ function picked<One>(all: readonly One[], name: string, called: (one: One) => st
   return all[numbers.indexOf(Math.max(...numbers))];
 }
 
-/** The face of `name` as the address of a picture, as it looks in a line of text, or `large`. */
-export function faceOf({ canvas, colours, slots }: Parts, name: string, large = false): string {
+/**
+ * What `name` wears where nobody chose it: by the name alone. A slot that may stay empty does for some names.
+ */
+export function byName({ furs, colours, slots }: Parts, name: string): Avatar {
   const its = picked(colours, name, ({ fur }) => `fur ${fur}`);
+  const fur = furs[colours.indexOf(its as (typeof colours)[number])]?.[0];
   const worn = slots.flatMap(({ slot, always, parts }) => {
     const part = picked(always ? parts : [undefined, ...parts], name, (one) => `${slot} ${one?.[0] ?? ""}`);
-    return part ? [part[large ? 2 : 1]] : [];
+    return part ? [{ slot, part: part[0] }] : [];
+  });
+  return { ...(fur === undefined ? {} : { fur }), worn };
+}
+
+/**
+ * The face of `name` as the address of a picture, as it looks in a line of text, or `large`: as `chosen`, and by the name
+ * where nobody chose. Of what was chosen, colours that are not named are by the name, a slot that is never empty and is
+ * not named is too, and a part the drawings have no more is not drawn.
+ */
+export function faceOf(from: Parts, name: string, large = false, chosen?: Avatar): string {
+  const { canvas, colours, furs, slots } = from;
+  const named = byName(from, name);
+  const fur = chosen?.fur ?? named.fur;
+  const its = { ...colours[furs.findIndex(([called]) => called === fur)], ...(chosen?.glow ? { glow: chosen.glow, "glow-core": paler(chosen.glow, 0.35) } : {}) } as Record<string, string | undefined>;
+  const worn = slots.flatMap(({ slot, always, parts }) => {
+    const wears = (chosen ? (chosen.worn ?? []) : (named.worn ?? [])).find((one) => one.slot === slot) ?? (always ? named.worn?.find((one) => one.slot === slot) : undefined);
+    const part = parts.find(([called]) => called === wears?.part);
+    if (!part || !wears) return [];
+    // A part's own two colours are its own: no other part is drawn in them.
+    const tones: Record<string, string | undefined> = { main: wears.main, accent: wears.accent };
+    return [part[large ? 2 : 1].map((shapes) => shapes.replace(/var\(--(main|accent), (#[0-9a-f]{6})\)/g, (_, tone: string, own: string) => tones[tone] ?? own)) as unknown as Layers];
   });
   const shapes = [...worn.map(([behind]) => behind), ...worn.map(([, before]) => before)].join("");
-  const drawn = shapes.replace(/var\(--([a-z-]+), (#[0-9a-f]{6})\)/g, (_, named: string, own: string) => its?.[named] ?? own);
+  const drawn = shapes.replace(/var\(--([a-z-]+), (#[0-9a-f]{6})\)/g, (_, named: string, own: string) => its[named] ?? own);
   return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${canvas} ${canvas}">${drawn}</svg>`)}`;
+}
+
+/** One part by itself, as the address of a picture: `worn` as the face of `name` would wear it, seen where its slot lies. */
+export function partOf(from: Parts, name: string, worn: { slot: string; part: string; main?: string; accent?: string }, chosen?: Avatar): string {
+  const slot = from.slots.find((it) => it.slot === worn.slot);
+  const whole = decodeURIComponent(faceOf({ ...from, slots: slot ? [{ ...slot, always: false }] : [] }, name, true, { ...chosen, worn: [worn] }).replace(/^data:image\/svg\+xml,/, ""));
+  return `data:image/svg+xml,${encodeURIComponent(whole.replace(/viewBox="[^"]*"/, `viewBox="${(slot?.view ?? [0, 0, from.canvas, from.canvas]).join(" ")}"`))}`;
 }
 
 /** The drawings, once they were read. */
@@ -67,12 +114,48 @@ const read = (): Promise<Parts> => (reading ??= import("./face-parts.ts").then((
 
 /** The faces that were drawn, by whose they are: a list is drawn anew with each change of it, and a face that stands there is there at once. */
 const drawn = new Map<string, string>();
+/** What each of the crew wears whose person chose it, as the home last said. */
+const chosen = new Map<string, Avatar>();
+/** The faces that stand on a page, by whose they are: each is drawn anew as that one comes to wear something else. */
+const standing = new Map<string, Set<WeakRef<HTMLImageElement>>>();
 
 function pictured(from: Parts, name: string, large: boolean): string {
   const key = `${large} ${name}`;
-  const address = drawn.get(key) ?? faceOf(from, name, large);
+  const address = drawn.get(key) ?? faceOf(from, name, large, chosen.get(name));
   drawn.set(key, address);
   return address;
+}
+
+/** The drawings, for whoever shows what there is to choose from. */
+export const drawings = (): Promise<Parts> => (parts ? Promise.resolve(parts) : read());
+
+/** `name` wears `avatar` now, or is by its name again: the home said so, or took it. Every face of theirs that stands on a page is that one. */
+export function wears(name: string, avatar: Avatar | undefined): void {
+  const [was, is] = [JSON.stringify(chosen.get(name)), JSON.stringify(avatar)];
+  if (was === is) return;
+  if (avatar) chosen.set(name, avatar);
+  else chosen.delete(name);
+  for (const large of [true, false]) drawn.delete(`${large} ${name}`);
+  const from = parts;
+  for (const held of standing.get(name) ?? []) {
+    const made = held.deref();
+    if (!made) standing.get(name)?.delete(held);
+    else if (from) made.src = pictured(from, name, made.classList.contains("large"));
+  }
+}
+
+/** Reads what each of the crew wears, all of them: a face that stands on a page before that is by its name until then. */
+export async function dressed(kernel: Pick<Kernel, "call">): Promise<void> {
+  const seen = new Set<string>();
+  for (let after: string | undefined, pages = 0; pages < 8; pages++) {
+    const { crew } = await kernel.call("crew.list", after ? { after } : {});
+    for (const { name, avatar } of crew.members) {
+      seen.add(name);
+      wears(name, avatar);
+    }
+    if ((after = crew.next) === undefined) break;
+  }
+  for (const name of [...chosen.keys()]) if (!seen.has(name)) wears(name, undefined);
 }
 
 /**
@@ -84,6 +167,7 @@ export function face(name: string, { large = false, retired = false }: { large?:
   const look = ["face", large && "large", retired && "retired"].filter(Boolean).join(" ");
   if (name === SOUL) return aquaFace(look);
   const made = el("img", { class: look, alt: "", draggable: "false" });
+  standing.set(name, (standing.get(name) ?? new Set()).add(new WeakRef(made)));
   const draws = (from: Parts) => void (made.src = pictured(from, name, large));
   if (parts) draws(parts);
   else read().then(draws, () => {});

@@ -159,9 +159,9 @@ export const unguarded = () => {
 };
 
 /** Whoever a fake home says is signed in, where a test says nobody else. */
-export const SAM = { person: "usr_01a09fee-045b-770b-b745-a62792bb87f3", name: "sam", name_read: true, administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb87f3", state: "live", bytes: 0 };
+export const SAM = { person: "usr_01a09fee-045b-770b-b745-a62792bb87f3", account: "per_5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a3d00f3", name: "sam", name_read: true, administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb87f3", state: "live", bytes: 0 };
 /** What the kernel's own line says of them, at the origin a fake document has. */
-export const WHOSE = "https://home.example @sam (…92bb87f3)";
+export const WHOSE = "https://home.example @sam (…5a3d00f3)";
 
 /** `guard`, with who is signed in said: what approves and sends waits for that. */
 export const known = (guard: Guard): Guard => (guard.sure(true), guard);

@@ -369,10 +369,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (stands === undefined) whose(READING);
     const me = await confirmations.call("athanor.get", {});
     if (mine !== reading || began !== session) return;
-    const { person, name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
+    // Whose it is, is said by their account, as every host of theirs says it: who they are in this home is the home's own name for them.
+    const { account: own, name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
     const isNamed = typeof name === "string";
-    whose(typeof person === "string" ? { account: `${account(person, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` } : UNSAID);
-    if (typeof person === "string" && (isNamed || isRead === true)) return void (soon = 0);
+    whose(typeof own === "string" ? { account: `${account(own, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` } : UNSAID);
+    if (typeof own === "string" && (isNamed || isRead === true)) return void (soon = 0);
     again = browser.clock.after(SOON_MS[soon++] ?? AGAIN_MS, () => void who());
   }
 

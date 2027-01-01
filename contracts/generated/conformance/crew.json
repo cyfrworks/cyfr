@@ -21,6 +21,23 @@
           "most": {
             "crew": {
               "crew": {
+                "avatar": {
+                  "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "glow": "aaaaaaa",
+                  "worn": {
+                    "$repeat": [
+                      [
+                        {
+                          "accent": "aaaaaaa",
+                          "main": "aaaaaaa",
+                          "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                          "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                        }
+                      ],
+                      12
+                    ]
+                  }
+                },
                 "brain": {
                   "program": {
                     "access": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -163,6 +180,23 @@
                 "$repeat": [
                   [
                     {
+                      "avatar": {
+                        "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "glow": "aaaaaaa",
+                        "worn": {
+                          "$repeat": [
+                            [
+                              {
+                                "accent": "aaaaaaa",
+                                "main": "aaaaaaa",
+                                "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                              }
+                            ],
+                            12
+                          ]
+                        }
+                      },
                       "brain": {
                         "program": {
                           "access": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -307,6 +341,23 @@
         },
         {
           "args": {
+            "avatar": {
+              "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "glow": "aaaaaaa",
+              "worn": {
+                "$repeat": [
+                  [
+                    {
+                      "accent": "aaaaaaa",
+                      "main": "aaaaaaa",
+                      "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  12
+                ]
+              }
+            },
             "brain": {
               "program": {
                 "access": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -350,6 +401,23 @@
         {
           "args": [
             {
+              "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "glow": "aaaaaaa",
+              "worn": {
+                "$repeat": [
+                  [
+                    {
+                      "accent": "aaaaaaa",
+                      "main": "aaaaaaa",
+                      "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  12
+                ]
+              }
+            },
+            {
               "program": {
                 "access": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "effort": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -379,6 +447,699 @@
           ],
           "expect": "refused",
           "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar left out"
+        },
+        {
+          "args": {
+            "avatar": null,
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar null"
+        },
+        {
+          "args": {
+            "avatar": {
+              "x_unknown": 1
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar with a member it does not have"
+        },
+        {
+          "args": {
+            "avatar": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "aaaaaaa",
+              {
+                "$repeat": [
+                  [
+                    {
+                      "accent": "aaaaaaa",
+                      "main": "aaaaaaa",
+                      "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  12
+                ]
+              }
+            ],
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar as a list of its members"
+        },
+        {
+          "args": {
+            "avatar": {},
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar fur left out"
+        },
+        {
+          "args": {
+            "avatar": {
+              "fur": null
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar fur null"
+        },
+        {
+          "args": {
+            "avatar": {
+              "fur": ""
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar fur empty"
+        },
+        {
+          "args": {
+            "avatar": {
+              "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar fur one character past its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar fur at its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "fur": 1
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar fur a number"
+        },
+        {
+          "args": {
+            "avatar": {},
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar glow left out"
+        },
+        {
+          "args": {
+            "avatar": {
+              "glow": null
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar glow null"
+        },
+        {
+          "args": {
+            "avatar": {
+              "glow": ""
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar glow empty"
+        },
+        {
+          "args": {
+            "avatar": {
+              "glow": "aaaaaaaa"
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar glow one character past its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "glow": "aaaaaaa"
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar glow at its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "glow": 1
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar glow a number"
+        },
+        {
+          "args": {
+            "avatar": {},
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar worn left out"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": null
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn null"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": []
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar worn empty"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": {
+                "$repeat": [
+                  [
+                    {
+                      "part": "a",
+                      "slot": "a"
+                    }
+                  ],
+                  13
+                ]
+              }
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn one item past its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": {}
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn an object"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "a",
+                  "slot": "a",
+                  "x_unknown": 1
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item with a member it does not have"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                [
+                  "aaaaaaa",
+                  "aaaaaaa",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item as a list of its members"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar worn with an item accent left out"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "accent": null,
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item accent null"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "accent": "",
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item accent empty"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "accent": "aaaaaaaa",
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item accent one character past its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "accent": "aaaaaaa",
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar worn with an item accent at its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "accent": 1,
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item accent a number"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar worn with an item main left out"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "main": null,
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item main null"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "main": "",
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item main empty"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "main": "aaaaaaaa",
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item main one character past its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "main": "aaaaaaa",
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar worn with an item main at its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "main": 1,
+                  "part": "a",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item main a number"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item part left out"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": null,
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item part null"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item part empty"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item part one character past its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar worn with an item part at its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": 1,
+                  "slot": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item part a number"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "a"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item slot left out"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "a",
+                  "slot": null
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item slot null"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "a",
+                  "slot": ""
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item slot empty"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "a",
+                  "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item slot one character past its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "a",
+                  "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar worn with an item slot at its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                {
+                  "part": "a",
+                  "slot": 1
+                }
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item slot a number"
+        },
+        {
+          "args": {
+            "avatar": {
+              "worn": [
+                "x"
+              ]
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar worn with an item a text"
+        },
+        {
+          "args": {
+            "avatar": "x",
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar a text"
         },
         {
           "args": {

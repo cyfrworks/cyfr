@@ -158,6 +158,12 @@ pub mod crew {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub avatar: Option<Avatar>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub brain: Option<Brain>,
         #[serde(
             default,
@@ -200,6 +206,9 @@ pub mod crew {
     }
     impl ::prima::op::Bounded for CrewSetArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.avatar {
+                ::prima::op::check_within("avatar", value)?;
+            }
             if let Some(value) = &self.brain {
                 ::prima::op::check_within("brain", value)?;
             }
@@ -273,6 +282,7 @@ pub mod crew {
                 kind: "crew_member",
             }),
             labels: &[
+                ("avatar", "Face"),
                 ("brain", "Thinks with"),
                 ("in_use", "While in use"),
                 ("name", "Who"),
@@ -306,6 +316,56 @@ pub mod crew {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Avatar {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub fur: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub glow: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub worn: Option<Vec<Worn>>,
+    }
+    ::prima::object_only!(Avatar);
+    impl ::std::fmt::Debug for Avatar {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Avatar")
+        }
+    }
+    impl ::prima::op::Bounded for Avatar {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.fur {
+                ::prima::op::check_text("fur", value, 1, 64)?;
+            }
+            if let Some(value) = &self.glow {
+                ::prima::op::check_text("glow", value, 7, 7)?;
+            }
+            if let Some(value) = &self.worn {
+                ::prima::op::check_len("worn", value.len(), 0, 12)?;
+                ::prima::op::check_each(
+                    "worn",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("worn", item)?;
+                        Ok(())
+                    },
+                )?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum Brain {
         #[serde(rename = "model")]
         Model(Model),
@@ -334,6 +394,12 @@ pub mod crew {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Member {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub avatar: Option<Avatar>,
         pub brain: Brain,
         pub name: String,
         #[serde(
@@ -356,6 +422,9 @@ pub mod crew {
     }
     impl ::prima::op::Bounded for Member {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.avatar {
+                ::prima::op::check_within("avatar", value)?;
+            }
             ::prima::op::check_within("brain", &self.brain)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             ::prima::op::check_integer(
@@ -505,6 +574,12 @@ pub mod crew {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub avatar: Option<Avatar>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub brain: Option<Brain>,
         pub name: String,
         pub offered: bool,
@@ -532,6 +607,9 @@ pub mod crew {
     }
     impl ::prima::op::Bounded for Whole {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.avatar {
+                ::prima::op::check_within("avatar", value)?;
+            }
             if let Some(value) = &self.brain {
                 ::prima::op::check_within("brain", value)?;
             }
@@ -557,6 +635,43 @@ pub mod crew {
                     },
                 )?;
             }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Worn {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub accent: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub main: Option<String>,
+        pub part: String,
+        pub slot: String,
+    }
+    ::prima::object_only!(Worn);
+    impl ::std::fmt::Debug for Worn {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Worn")
+        }
+    }
+    impl ::prima::op::Bounded for Worn {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.accent {
+                ::prima::op::check_text("accent", value, 7, 7)?;
+            }
+            if let Some(value) = &self.main {
+                ::prima::op::check_text("main", value, 7, 7)?;
+            }
+            ::prima::op::check_text("part", &self.part, 1, 64)?;
+            ::prima::op::check_text("slot", &self.slot, 1, 64)?;
             Ok(())
         }
     }

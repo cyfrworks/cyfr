@@ -221,7 +221,7 @@ await proof(async (keep) => {
   /** What stands first in the CYFR at `host`, to each. */
   const FIRST = (host) => ({
     runs: ["Welcome to CYFR,your secure personal foundry.", "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."],
-    guest: [`Welcome to ${host}`, "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own."],
+    guest: [`Welcome to ${host}`, "It begins on an OpenAI model and needs a key for that. Ask @bob for one, or add your own."],
     lent: [`Welcome to ${host}`, `${LENT} Then write below.`],
   });
   const UNANSWERED = {
@@ -246,7 +246,7 @@ await proof(async (keep) => {
     };
     const stands = FIRST(new URL(home.origin).host)[who];
     await at.waitFor(APP, "what stands first", (says) => document.querySelector(".message-empty .first")?.textContent.includes(says), stands[1]);
-    assert.deepEqual(await at.call(APP, first), [...stands, ["Add a credential", "Open Your Aqua"]], who);
+    assert.deepEqual(await at.call(APP, first), [...stands, [...(who === "guest" ? ["Ask @bob for one"] : []), "Add a credential", "Open Your Aqua"].slice(0, 2)], who);
     assert.deepEqual(await at.call(APP, () => [...document.querySelectorAll(".people-here > li")].map((made) => made.textContent)), ["@bobMessage"], who);
     for (const [width, height] of [[1024, 600], [400, 640], [1440, 900]]) {
       await at.resize(width, height);
@@ -269,7 +269,7 @@ await proof(async (keep) => {
   await keyless("runs");
   step("whoever runs the CYFR is told to add a key, before anything is said and where their Aqua could not answer");
   await keyless("guest");
-  step("a guest is told that their Aqua has no key yet, that whoever runs the CYFR can share one, and that they may add their own");
+  step("a guest is told that their Aqua has no key yet, and whom to ask for one: whoever invited them");
   await keyless("lent");
   step("whoever was lent a key that is for another address is told which it is, who shares it, where their Aqua's model is asked, and the way to choose another");
 

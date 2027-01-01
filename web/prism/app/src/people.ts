@@ -182,6 +182,12 @@ export class People {
     return this.#names.has(person);
   }
 
+  /** Whoever here holds `name`, where that is one alone. */
+  holds(name: string): string | undefined {
+    const [found, ...more] = [...this.#names].filter(([, held]) => held === name);
+    return more.length === 0 ? found?.[0] : undefined;
+  }
+
   /** Everyone else of the home to choose among, but whoever `but` names, by what each is called as that is asked. Who is here is read anew, and it fails where that cannot be read. */
   async others(but: () => readonly string[] = () => []): Promise<() => Choice[]> {
     const { failed } = await this.#refreshed();

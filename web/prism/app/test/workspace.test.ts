@@ -528,7 +528,7 @@ test("whoever has said nothing here yet is told which CYFR it is, who else is th
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;
       const its = told.classed("its-aqua")[0] as Page;
-      assert.deepEqual([blank().hidden, told.tagged("h2")[0]?.textContent, its.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "Welcome to CYFR,your secure personal foundry." : "Welcome to Home", [
+      assert.deepEqual([blank().hidden, told.tagged("h2")[0]?.textContent, its.tagged("p").filter((made) => !made.classList.contains("trouble")).map(({ textContent }) => textContent)], [false, runs ? "Welcome to CYFR,your secure personal foundry." : "Welcome to Home", [
         "Today is your thread with your Aqua, a new one each day.",
         // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
         lent
@@ -585,6 +585,43 @@ test("whoever has said nothing here yet writes to one who is there by a press, i
   assert.deepEqual([alone.here.hidden, alone.here.classed("quiet")[0]?.textContent], [false, "Nobody yet."]);
   alone.here.button("Invite someone").click();
   assert.deepEqual(alone.at.posted.findLast(({ t }) => t === "host")?.act, "security");
+});
+
+test("a guest is told who invited them, and asks them for a key with words they send themselves", async () => {
+  const [bob, eve] = [fixtureId("usr", 1), fixtureId("usr", 2)];
+  const thread = fixtureId("sth", 1);
+  const first = async (invited_by: string | undefined, names: [string, string], more: Record<string, unknown> = {}) => {
+    const at = await opened(1200, {
+      "thread.list": { threads: { threads: [] } },
+      "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator: false, ...(invited_by !== undefined && { invited_by }) } },
+      "shared_thread.everyone": { everyone: { people: [bob, eve].map((person, nth) => ({ person, name: names[nth] })), more: false } },
+      "shared_thread.pair": { paired: { thread } },
+      "shared_thread.list": { threads: { threads: [{ thread, kind: "pair", others: [bob], seated: 2, archived: false, aqua_listens: false }], more: false } },
+      ...more,
+    });
+    const told = at.body.classed("first")[0] as Page;
+    return { at, told, welcome: () => told.classed("welcome")[0]?.tagged("p").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), acts: () => told.classed("its-aqua")[0]?.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent) };
+  };
+  const by = await first("bob", ["bob", "eve"]);
+  assert.deepEqual([by.welcome(), by.acts()], [["@bob invited you."], ["Ask @bob for one", "Add a credential", "Open Your Aqua"]]);
+  assert.match(by.told.textContent, /needs a key for that\. Ask @bob for one, or add your own\./);
+  await by.at.press("Ask @bob for one");
+  await settle();
+  assert.deepEqual([by.at.asked("shared_thread.pair"), by.at.heading(), (by.at.body.tagged("textarea")[0] as Page).value, by.at.asked("message.send")], [[{ person: bob }], "@bob", "Could you share a key for my Aqua with me?", []]);
+  // Nobody is named where the home names nobody, where they are here no more, and where it may be either of two.
+  for (const [named, names] of [[undefined, ["bob", "eve"]], ["ann", ["bob", "eve"]], ["bob", ["bob", "bob"]]] as const) {
+    const not = await first(named, [...names]);
+    assert.deepEqual([not.welcome(), not.acts()], [[], ["Add a credential", "Open Your Aqua"]], `${named} of ${names}`);
+    assert.match(not.told.textContent, /Whoever runs this CYFR can share one with you/);
+  }
+  // One who has a key is told how that stands, and to ask nobody.
+  const lent = await first("bob", ["bob", "eve"], {
+    "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false }], more: false } },
+    "share.list": { shares: { yours: [], offered: [], more: false } },
+    "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
+    "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["api.openai.com"] } } } } } },
+  });
+  assert.deepEqual([lent.welcome(), lent.acts()], [["@bob invited you."], ["Open Your Aqua"]]);
 });
 
 test("whoever has said nothing here yet, and has set up what their Aqua thinks with, is asked for no key", async () => {
@@ -1605,7 +1642,7 @@ test("a thread that was read is shown as it was by a page that opens it out of r
   // Let in no more, there is no page at all, and none is opened. Out of reach after that, what was read before is not shown either.
   at.home("signed_out");
   assert.deepEqual([at.body.classed("said"), (at.body.classed("page")[0] as Page).children], [[], []]);
-  at.home("live", { epoch: 3 });
+  at.home("live");
   await at.turns();
   await open("Move the blog");
   at.home("lost");

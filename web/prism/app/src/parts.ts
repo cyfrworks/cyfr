@@ -31,8 +31,8 @@ export interface Ground {
   handed<Name extends Operation>(op: Name): { args: Args<Name>; why: string; taken(): void } | undefined;
   /** What this CYFR is called here. */
   readonly called: string;
-  /** Opens the thread this person has with `person`, which begins as they first do. */
-  writes(person: string): Promise<void>;
+  /** Opens the thread this person has with `person`, which begins as they first do. Where they are writing nothing there yet, `words` are there for them to send. */
+  writes(person: string, words?: string): Promise<void>;
   /** Opens Security, which is the host's own. As that is done with, the keyboard is back at `way`. */
   secures(way: HTMLElement): void;
   /** How the screen is held: a desk's, or one in a hand. */
