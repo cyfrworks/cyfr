@@ -68,6 +68,8 @@ export interface CanvasOptions {
    * there.
    */
   pointed?(pointing: Pointing | undefined, by: "hand" | "home"): void;
+  /** Whether anything lies on it, once the home has said, and again each time that is another. */
+  holds?(some: boolean): void;
   clock?: Clock;
   /** What a host's build adds to what is drawn in 3D. */
   extensions?: Extensions;
@@ -180,6 +182,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
   const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "What Aqua put in this thread", hidden: "" });
   /** What stands there while there is nothing on it, not hidden either. The board beneath it is moved all the same. */
+  /** Whether anything lies here, as it was last told: nothing is told before the home has said. */
+  let lying: boolean | undefined;
   const bare = el("div", { class: "cv-bare", hidden: "" }, nothingYet("Nothing on the canvas yet", "Your Aqua can draw, write and build here. Ask it to, or press Add a note."));
   const body = el("div", { class: "cv-body" }, stage, stack, alone, bare, acts, opened);
   /** Which way the canvas is walked: as the board, or as a world. */
@@ -194,6 +198,13 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const looks = [button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Lets the others here see where you look" }, follow, "Let others follow")];
   /** What of those a world has no use for: it has no scale, and nobody follows a walk. */
   const flat = [zoomed, looks[4] as HTMLElement];
+  /** What of the bar is used least: the board's scale, and who follows, which nobody can where a thread is one's own. Where the bar has no room for all it holds in one line, these stand together in a menu of their own. */
+  const seldom = looks as HTMLElement[];
+  const spare = el("div", { class: "form-panel" });
+  const summary = el("summary", { title: shared ? "Zoom and follow" : "Zoom" }, el("span", {}, "More"), symbol("down"));
+  const more = floating(el("details", { class: "cv-more", hidden: "" }, summary, spare));
+  /** Where the bar stood when it was last found too full for one line: it is tried anew once it stands elsewhere. */
+  let fullAt: string | undefined;
   const lenses = LENSES.map(({ id, name: called, kind }) => ({ id, press: button(called.split(" ")[0] as string, () => options.appearance?.setLens(id), { title: `${called} (${kind})`, "aria-label": `${called}, ${kind}` }) }));
   /** A note of a person's own hand: their words, put on the board where they look. */
   const words = el("textarea", { rows: "3", maxlength: String(NOTE_CHARS), "aria-label": "What the note says", placeholder: "Write a note" });
@@ -203,7 +214,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
   const undo = button("Undo", () => store.undo(), { title: "Takes back the last thing that you or your Aqua did here since you opened it", class: "cv-undo" });
   undo.replaceChildren(symbol("undo"), el("span", {}, "Undo"));
-  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, undo, flip);
+  const bar = el("header", { class: "cv-bar" }, el("strong", { class: "cv-name" }, "Canvas"), status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, undo, flip, more);
 
   const store = new CanvasStore(port, thread, notice, (person) => name(person) === "You");
   const presence = new Presence(
@@ -840,6 +851,37 @@ export function canvasView(options: CanvasOptions): CanvasView {
     return made;
   }
 
+  /** Whether what the bar holds stands in more than one line. */
+  const wraps = (): boolean => {
+    const lines = new Set([...bar.children].map((part) => part.getBoundingClientRect()).filter(({ width }) => width > 0).map(({ top, height }) => Math.round(top + height / 2)));
+    return lines.size > 1;
+  };
+  /**
+   * Gives the bar one line where it can have it: what is used least goes
+   * into a menu of its own, and comes back once the bar stands elsewhere and
+   * has room for it. A menu that is open is left alone.
+   */
+  function fits(): void {
+    const { left, width } = (bar.parentElement ?? bar).getBoundingClientRect();
+    const stands = `${Math.round(left)} ${Math.round(width)} ${Math.round(bar.getBoundingClientRect().left)}`;
+    if (more.open || (!more.hidden && stands === fullAt)) return;
+    // What has the keyboard as its key is moved has it after: at that key in the bar, or at the menu that holds it now.
+    const had = document.activeElement;
+    const keeps = () => {
+      if (had !== summary && !seldom.some((part) => part === had || part.contains(had))) return;
+      focuses(more.hidden ? (had === summary ? seldom[0] : (had as HTMLElement)) : summary);
+    };
+    if (!more.hidden) {
+      adding.before(...seldom);
+      more.hidden = true;
+    }
+    if (!wraps() || seldom.every((part) => part.hidden)) return keeps();
+    fullAt = stands;
+    spare.append(...seldom);
+    more.hidden = false;
+    keeps();
+  }
+
   /** Mounts what is near the view and lets go of what is not, each layer in its own way. */
   function sync(): void {
     const hand = options.posture() === "hand";
@@ -847,13 +889,15 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const column = hand && listed && !walks;
     flip.hidden = !hand || walks;
     flip.textContent = listed ? "Board" : "List";
-    for (const one of looks) one.hidden = column || (walks && flat.includes(one));
+    for (const one of looks) one.hidden = column || (walks && flat.includes(one)) || (one === looks[4] && !shared);
     for (const { id, press } of lenses) press.setAttribute("aria-pressed", String(id === lens()));
     if (inspected !== undefined && !store.view(inspected)) inspected = undefined;
     alone.hidden = inspected === undefined || walks;
     stage.hidden = column || walks || !alone.hidden;
     stack.hidden = !column || !alone.hidden;
     bare.hidden = walks || store.standing !== "live" || store.inside().length > 0;
+    const some = store.standing === "live" ? store.inside().length > 0 : lying;
+    if (some !== lying) options.holds?.((lying = some) as boolean);
     zoomed.textContent = `${Math.round(camera.zoom * 100)}%`;
     plane.style.transform = `translate(${size.width / 2 - camera.x * camera.zoom}px, ${size.height / 2 - camera.y * camera.zoom}px) scale(${camera.zoom})`;
 
@@ -1287,6 +1331,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
   });
   follow.addEventListener("change", () => {
     presence.followed = follow.checked;
+    // Nobody shows where they look without seeing that they do, also while the key for it is in the menu.
+    summary.toggleAttribute("data-followed", follow.checked);
+    if (follow.checked) summary.setAttribute("aria-description", "Others follow where you look");
+    else summary.removeAttribute("aria-description");
     tell();
   });
 
@@ -1324,6 +1372,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     },
     resize() {
       recolour();
+      fits();
       if (!world.isShown) {
         const over = stage.getBoundingClientRect();
         size = { width: over.width, height: over.height };

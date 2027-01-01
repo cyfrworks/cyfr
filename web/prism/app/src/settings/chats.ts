@@ -22,7 +22,7 @@ export function chats(ground: Ground, page: Page): void {
       const why = silent ? "silent: its token cannot be used. Replace it under Credentials, or pair the chat again with another" : reason;
       const details = [chat, why, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · ");
       const status = pill(state, state === "suspended" || silent ? "warn" : undefined);
-      return row(called, el("span", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
+      return row(called, el("div", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
     },
     () => nothingYet("No chats yet", "Write to your Aqua from Telegram, Slack, Discord or WhatsApp, and it answers you there.", asks(ground, page, "Pair a chat", "pair_form", list)),
     ({ channel, label, platform }) => [channel, label ?? CHATS[platform]],

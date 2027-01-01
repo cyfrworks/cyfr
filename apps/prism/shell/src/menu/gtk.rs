@@ -48,7 +48,11 @@ fn shows(app: &AppHandle, offers: Vec<Offer>, press: &Press) -> Option<()> {
     // The page stands last in the window, under its title and its menu, and
     // within the shadow that a desktop has the window draw by itself.
     let page = main.default_vbox().ok()?.children().pop()?;
+    // The engine draws the whole page as large as the desktop has its letters.
+    let letters = WidgetExt::screen(&window)?.resolution();
+    let large = if letters > 0.0 { letters / 96.0 } else { 1.0 };
     let (x, y) = UNDER_THE_NAME;
+    let [x, y] = [x, y].map(|it| (f64::from(it) * large).round() as i32);
     let (left, above) = page.translate_coordinates(&window, x, y)?;
     let menu = Menu::new();
     let is_over = Rc::new(Cell::new(false));

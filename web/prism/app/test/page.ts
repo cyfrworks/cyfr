@@ -312,6 +312,8 @@ export function page(): Page {
   Object.assign(globalThis, {
     innerWidth: 1280,
     innerHeight: 800,
+    // Nothing is laid out here, so nothing is selected, unless a test has its own say what is.
+    ...("getSelection" in globalThis ? {} : { getSelection: () => null }),
     requestAnimationFrame: (run: (at: number) => void) => {
       if (frames.push(run) === 1) setImmediate(painted);
     },

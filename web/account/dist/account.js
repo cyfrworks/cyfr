@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs.
+// Built from web/account/src by web/account/build.mjs: 79bd86e9a99fd2ac
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
     for (var name in all)
       __defProp(target, name, { get: all[name], enumerable: true });
   };
+
+  // build_mark.js
+  var BUILD = "79bd86e9a99fd2ac";
+  var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
+  function showChanged(doc, reload) {
+    const made = (tag, props) => Object.assign(doc.createElement(tag), props);
+    const key = made("button", { type: "button", className: "primary", textContent: "Load it again" });
+    key.addEventListener("click", reload);
+    const title = made("h1", { textContent: "This page was changed meanwhile" });
+    doc.querySelector("main").replaceChildren(title, key);
+  }
 
   // base64url.js
   function b64url(bytes2) {
@@ -587,9 +598,9 @@
   var PROTOCOL2 = "cyfr-sign-in/v1";
   var CHALLENGE_BYTES = 32;
   var MAX_FRAGMENT_BYTES = 32768;
-  var REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"];
-  var BY_PURPOSE = { sign_in: [], confirm: ["subject"] };
-  var OPTIONAL = { sign_in: [], confirm: ["record", "title"] };
+  var REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at"];
+  var BY_PURPOSE = { sign_in: ["return"], confirm: ["return", "subject"], let_in: ["kid"] };
+  var OPTIONAL = { sign_in: [], confirm: ["record", "title"], let_in: ["removed"] };
   var MAX_TITLE_BYTES = 255;
   function readRequest(map) {
     if (!isObject(map)) refuse("invalid_field", { field: "request" });
@@ -600,6 +611,11 @@
     check(map, "audience", isHome);
     binary(map, "challenge", CHALLENGE_BYTES);
     check(map, "expires_at", isMs);
+    if (map.purpose === "let_in") {
+      check(map, "kid", isDigest);
+      if (Object.hasOwn(map, "removed")) check(map, "removed", (value) => value === true);
+      return map;
+    }
     check(map, "return", (value) => isDirectoryUrl(value) && directoryOrigin(value).origin === map.audience);
     if (Object.hasOwn(map, "subject")) check(map, "subject", isDigest);
     if (Object.hasOwn(map, "record")) check(map, "record", isObject);
@@ -1222,7 +1238,7 @@
     element2.tabIndex = -1;
     element2.focus();
   }
-  function keyRow(doc, { kid: kid2, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.` }) {
+  function keyRow(doc, { kid: kid2, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. On a device of your own, confirm with a passkey again in the CYFR app.` }) {
     const row = doc.createElement("li");
     row.setAttribute("data-kid", kid2);
     const text = doc.createElement("span");
@@ -1350,6 +1366,15 @@
     const { origin, host } = directoryOrigin(dir.url);
     if (await verifyAssertion(proofOf(picked), unb64(passkey.pub, 65), asked2, origin, host) !== "ok") refuse("not_proven");
     return { identifier: picked.identifier, state, entries, passkey, answer: picked };
+  }
+  function endsAt(doc, env2, own, section, link2) {
+    env2.readdress(own);
+    const back = $(doc, "return");
+    back.addEventListener("click", () => env2.navigate(link2));
+    back.hidden = false;
+    $(doc, "opens").hidden = section !== "signed";
+    only(doc, section);
+    back.focus();
   }
   var ownId = ({ passkey }) => unb64(passkey.credential_id, 1, 1023);
   async function signedByPasskey(env2, session, entry) {
@@ -1491,15 +1516,7 @@
   async function run(doc, env2) {
     let request;
     let place;
-    const ends = (section, link2) => {
-      env2.readdress("device");
-      const back = $(doc, "return");
-      back.addEventListener("click", () => env2.navigate(link2));
-      back.hidden = false;
-      $(doc, "opens").hidden = section !== "signed";
-      only(doc, section);
-      back.focus();
-    };
+    const ends = (section, link2) => endsAt(doc, env2, "device", section, link2);
     try {
       request = await readDevice(env2.location.hash.slice(1), env2.now());
       if (isOver(request, env2.now())) return ends("over", noneLink(request));
@@ -1753,6 +1770,39 @@
     showAsked: () => showAsked,
     sign: () => sign
   });
+
+  // pages/let_in.js
+  var BY_LINK = /^http:\/\/h-[a-z0-9]+\.localhost(?::\d+)?$/;
+  var letInLink = (signed3) => `run.cyfr.app:/account/let-in?answer=${fragment(signed3)}`;
+  var calledHome = (audience) => BY_LINK.test(audience) ? "A CYFR that you reach by its private link" : audience;
+  async function letsIn(doc, env2, request) {
+    const none = noneLink({ attempt: request.challenge });
+    const isOver2 = () => env2.now() >= request.expires_at;
+    const ends = (section, link2) => endsAt(doc, env2, "sign", section, link2);
+    if (isOver2()) return ends("over", none);
+    $(doc, "what").textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?";
+    $(doc, "what-facts").replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)));
+    $(doc, "what-by").textContent = "It can then read and do everything as you there, until you remove it.";
+    $(doc, "care").hidden = false;
+    $(doc, "recover-way").hidden = true;
+    showWays(doc, false);
+    only(doc, "ask");
+    const button = $(doc, "use-passkey");
+    button.addEventListener("click", async () => {
+      let end = null;
+      await attempt(doc, button, "ask-error", async () => {
+        if (isOver2()) return void (end = ["over", none]);
+        const made = await answeredBy(env2, await digest(request));
+        if (!made.identifier) refuse("no_account");
+        end = isOver2() ? ["over", none] : ["signed", letInLink(answer(request, made))];
+      });
+      if (end === null) return;
+      ends(...end);
+      if (end[0] === "signed") env2.navigate(end[1]);
+    });
+  }
+
+  // pages/sign.js
   function showAsked(doc, id, request, change) {
     $(doc, id).textContent = change ? change.what : `Sign in to ${request.audience}`;
     $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)));
@@ -1764,7 +1814,9 @@
     return request;
   }
   function readSigned(text, now) {
-    return current(readRequest(parseFragment(text)), now);
+    const request = readRequest(parseFragment(text));
+    if (request.purpose === "let_in") refuse("bad_link");
+    return current(request, now);
   }
   async function goBack(request, env2, answered) {
     current(request, env2.now());
@@ -1782,7 +1834,9 @@
   async function run3(doc, env2) {
     let request;
     try {
-      request = readSigned(env2.location.hash.slice(1), env2.now());
+      request = readRequest(parseFragment(env2.location.hash.slice(1)));
+      if (request.purpose === "let_in") return await letsIn(doc, env2, request);
+      current(request, env2.now());
       showAsked(doc, "what", request, await named(request));
     } catch (error) {
       tell(doc, "refused-text", error, request);
@@ -2645,7 +2699,8 @@
     event.preventDefault();
     env.navigate(link2.href);
   });
-  PAGES[document.body.dataset.page]?.run(document, env);
+  if (isOfThisBuild(document)) PAGES[document.body.dataset.page]?.run(document, env);
+  else showChanged(document, () => window.location.reload());
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {
   });
 })();

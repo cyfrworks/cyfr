@@ -1529,7 +1529,9 @@ fn record_of(card: &Card) -> Record {
             record: Some(record),
             ..
         } => *record,
-        Purpose::Confirm { record: None, .. } | Purpose::SignIn => panic!("it is of no change"),
+        Purpose::Confirm { record: None, .. } | Purpose::SignIn | Purpose::LetIn { .. } => {
+            panic!("it is of no change")
+        }
     }
 }
 
