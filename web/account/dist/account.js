@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 1f792fcf1faee95b
+// Built from web/account/src by web/account/build.mjs: 0f925afbe5b4dc14
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "1f792fcf1faee95b";
+  var BUILD = "0f925afbe5b4dc14";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -1911,7 +1911,7 @@
   var letInLink = (signed3) => back(`let-in?answer=${fragment(signed3)}`);
   var calledHome = (audience) => {
     const [, end] = BY_LINK.exec(audience) ?? [];
-    return end ? `Private link \u2026${end}` : audience;
+    return end ? `${end}, by private link` : audience;
   };
   async function letsIn(doc, env2, request) {
     endsInTime(request.expires_at, env2.now());

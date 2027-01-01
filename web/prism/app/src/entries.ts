@@ -30,7 +30,8 @@ const isLocal = (entry: string) => {
 const isMine = (origin: Origin) => origin === "built" || origin === "forked";
 const LOCAL_STAYS = "An entry named local stays on this CYFR. To publish it, make a copy under your namespace below: yourname.thing instead of local.thing.";
 /** What each kind of entry is, said once where the page begins. */
-const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions your Aqua reads. A tincture is a page; CYFR can’t open these yet.";
+const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions your Aqua reads.";
+const PAGES = "A tincture is a page. CYFR can’t open these yet.";
 /** Where a version of an entry came from. */
 /** Which version an entry is at from now on, in words. */
 const FOLLOWS: Record<Follows, string> = { release: "each release of CYFR", pinned: "the version you chose" };
@@ -104,6 +105,12 @@ function wholly(entry: string, called: string): string {
   return name;
 }
 
+/** What a change of `defaults` looks like, by the first that fits in a sentence. */
+function changing(defaults: Record<string, unknown>): string {
+  const all = Object.entries(defaults).map(([name, value]) => `{${JSON.stringify(name)}: ${JSON.stringify(value)}}`);
+  return all.find((one) => one.length <= 80) ?? "{}";
+}
+
 /** What of `defaults` may be changed, and how that is written. */
 function changeable(defaults: Record<string, unknown>): string {
   // What was changed for another version is taken back here too.
@@ -142,7 +149,7 @@ export function entries(ground: Ground): View {
         ),
         button("Details", () => go({ page: "entries", entry })),
       ),
-    "No entries match.",
+    () => (kind.value === "tincture" ? `No tinctures match. ${PAGES}` : "No entries match."),
   );
   let waits: ReturnType<typeof setTimeout> | undefined;
   text.addEventListener("input", () => {
@@ -439,7 +446,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     news.replaceChildren();
     unbuilt.hidden = false;
     if (isUnbuilt) unbuilt.replaceChildren(part("Not built yet", el("p", { class: "quiet" }, "Build it under Source, then choose the version to use it.")));
-    const parts: HTMLElement[] = [news, ...(isUnbuilt ? [unbuilt] : [
+    const parts: HTMLElement[] = [news, ...(isTincture(entry) ? [el("p", { class: "quiet" }, "This tincture is a page. CYFR can’t open it yet.")] : []), ...(isUnbuilt ? [unbuilt] : [
       part(
         "Version in use",
         facts({ version: active ?? "—", newer: offered, follows: follows && FOLLOWS[follows], where_from: origin && CAME[origin] }),
@@ -462,9 +469,10 @@ export function entry(ground: Ground, named: string, file?: string): View {
     if (changes) {
       const idle = (unused ?? []).map(({ default: name, address, version }) => el("p", { class: "quiet" },
         `Version ${active}, which is in use, ${address ? `doesn’t send to your ${name}: it has an address of its own` : `doesn’t use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : address ? "No version here can send to what you wrote. Write https:// and a hostname, with a path if it needs one, and no port." : "No version here does."}`));
-      parts.push(part("Changed defaults", facts(changes), ...idle));
+      // By the name that is written where it is changed.
+      parts.push(part("Changed defaults", facts(changes, (name) => name), ...idle));
     }
-    if (using && (Object.keys(defaults).length > 0 || changes)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), again, "Change its defaults", `${changeable(defaults)}${follows === "release" ? ` ${CHOSEN}` : ""}`, { of: () => entry }));
+    if (using && (Object.keys(defaults).length > 0 || changes)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}", like: changing(defaults) }], ({ changes }) => ({ entry: using, changes }), again, "Change its defaults", `${changeable(defaults)}${follows === "release" ? ` ${CHOSEN}` : ""}`, { of: () => entry }));
     if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), again, undefined, SWITCHED_OFF, { of: () => entry }));
     if (using && !isTincture(entry) && !isScroll(entry)) {
       parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run }), undefined, undefined, { of: () => entry, ended: () => "The run was started." }));

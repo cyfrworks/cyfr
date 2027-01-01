@@ -29,7 +29,7 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | 
   credentials: ["Credentials", "The keys and sign-ins this CYFR keeps for you.", "Press Add a credential to give this CYFR a key and say where it may be sent."],
   shares: ["Shares", "What you share, and what is shared with you.", "Press Share a credential to let someone use one of yours. They never see it."],
   chats: ["Chats", "Chat apps that reach your Aqua as you.", "Press Connect a chat. You need a bot of your own there."],
-  devices: ["Devices", "The computers and phones that use this CYFR as you.", "Remove a device you no longer have."],
+  devices: ["Devices", "Where you use this CYFR: in the CYFR app and in browsers.", "Remove a device you no longer have."],
   aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "One of your crew is your Aqua: connect a program or a key, add a crew member, and press Make Aqua to give the role to another. Press Change beside Your Aqua for what it is told and what it may use."],
   programs: ["Programs", "What your Aqua can use, and the terminals you open.", "Press Set up beside a program you have a plan for. CYFR installs it, and you sign in on its maker’s own page."],
   servers: ["Tool servers", "The tools your Aqua and your entries can use.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],

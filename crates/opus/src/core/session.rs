@@ -179,7 +179,6 @@ impl Over {
                 word,
                 "unfit"
                     | "dropped"
-                    | "too_many_tools"
                     | "signed_in"
                     | "asked"
                     | "uncertain"
@@ -250,7 +249,6 @@ impl Over {
                 "The program is signed in and uses that instead of the key you gave it. Sign it \
                  out in its terminal, or remove the key."
             }
-            "driver:too_many_tools" => "The program doesn't support this many tools.",
             "driver:uncertain" => {
                 "The program didn't say whether it still remembers what was said before."
             }

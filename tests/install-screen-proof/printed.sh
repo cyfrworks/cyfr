@@ -10,6 +10,9 @@
 #       the CYFR at ADDRESS, by `cyfr up`'s sentence for whoever sits at this
 #       machine (setupNext, apps/codex/cmd/lifecycle.go). Exits 1, printing
 #       nothing, unless the text has exactly one setup link and it is there.
+#   link_first ADDRESS
+#       Whether the first thing that the text on standard input gives to open at
+#       ADDRESS is its setup link: nothing else there lets anybody in before.
 #   links_redacted
 #       Standard input with the token of every setup link in it taken out,
 #       whatever stands around the link: what a kept transcript has of it.
@@ -43,6 +46,10 @@ setup_token() {
   [[ "$links" =~ ^/setup#([0-9a-f]{64})$ ]] || return 1
   grep -qxF "Open $1$links to set up its first administrator." <<<"$text" || return 1
   printf '%s\n' "${links#/setup#}"
+}
+
+link_first() {
+  [[ "$(grep -m1 -oE "$1/[^ ]*")" == "$1/setup#"* ]]
 }
 
 links_redacted() { sed -E 's|(/setup#)[0-9a-f]+|\1<the token>|g'; }

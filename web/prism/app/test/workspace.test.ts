@@ -1635,7 +1635,7 @@ test("the connection is cut before the press: what is sent stands over the box a
   const { type, stands, unsent, open, said, away } = reach(at);
   assert.deepEqual(away(), []);
   at.home("lost");
-  assert.deepEqual(away(), ["This CYFR is out of reach. You see what was here last, and what you send waits until it is back."]);
+  assert.deepEqual(away(), ["This CYFR is out of reach. You see what was here last. If it stays that way, its computer may be off, or its address may have changed."]);
   type("Line one");
   await at.press("Send");
   assert.deepEqual([stands()[0], unsent(), said()], ["", [`${ONE_WAITS}Line oneTake back`], []]);

@@ -381,7 +381,7 @@ describe("/account/sign", () => {
     for (const [name, title, home] of [
       ["let_in", "Let this computer in?", "https://alice.example"],
       ["let_in_back", "Let this removed computer back in?", "https://alice.example"],
-      ["let_in_by_link", "Let this computer in?", "Private link …nxcp"]
+      ["let_in_by_link", "Let this computer in?", "nxcp, by private link"]
     ]) {
       const {request, digest: signed} = signIn.requests[name]
       const canned = {answer: {...signIn.answers.passkey_let_in.answer, challenge: request.challenge}}

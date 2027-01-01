@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Why a turn came to no answer, as whoever reads its thread is told: one of
-//! the few reasons `thread.yaml` names. What a provider, a program or a
-//! reagent wrote of it is in none of them.
+//! the few reasons `thread.yaml` names, and of a program that could not go on
+//! the home's own sentence for it. What a provider, a program or a reagent wrote
+//! of it is in none of them.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +26,19 @@ pub(crate) fn why(phase: &Phase) -> Option<Unanswered> {
         | Phase::AwaitCard => None,
     }
 }
+
+/// What kept the program of the turn at `phase` from answering, as the refusal
+/// says it: the home's own sentence, and nothing the program wrote.
+pub(crate) fn says(phase: &Phase) -> Option<String> {
+    let Phase::Ended(EndReason::Failed(why)) = phase else {
+        return None;
+    };
+    let is_one = (1..=MAX_SAYS).contains(&why.message.chars().count());
+    (of(why) == Unanswered::ProgramFailed && is_one).then(|| why.message.to_string())
+}
+
+/// The most characters of that, as `thread.yaml` has it.
+const MAX_SAYS: usize = 400;
 
 /// How many turns ended by each reason that `unexplained` names.
 pub type Unexplained = BTreeMap<String, u64>;

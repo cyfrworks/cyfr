@@ -83,3 +83,6 @@ export const unanswered = (why: Unanswered, runs: boolean, who: string, program?
   const said = runs ? says : (guest ?? says);
   return typeof said === "string" ? { says: said, ...(way && { way }) } : { says: said(who, program), whole: true, ...(way && { way }) };
 };
+
+/** Why a program did not answer, where the `home` has words of its own for what kept it from that. */
+export const inHomesWords = (home: string): { says: string; way: Way } => ({ says: `${home} If asking again doesn’t help, check the program under Programs.`, way: PROGRAMS });

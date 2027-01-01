@@ -77,11 +77,11 @@ const isRefused = (outcome: Outcome): boolean =>
   "refusal" in outcome && (outcome.refusal.stage !== "surface" || [UNREAD, CLOSING].includes(outcome.refusal.reason)) && !["uncertain", "confirmation_required"].includes(outcome.refusal.class) && outcome.refusal.reason !== AT_WORK;
 /** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
 const CHECKED = "Whether it still works is checked once you are signed in.";
-/** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it. */
+/** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it: also for whoever installed it and is to be its first, since nobody who is not signed in is told whether it is set up. */
 const OPENS: Record<keyof typeof DOORS, readonly [title: string, ...says: string[]]> = {
   setup: ["Set up this CYFR", `Anyone who signs in with this link becomes an administrator of this CYFR. ${CHECKED}`],
   invite: ["Join this CYFR", `This link lets one person into this CYFR: the first to sign in with it. ${CHECKED}`, RUNS],
-  sign_in: ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you."],
+  sign_in: ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you.", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."],
 };
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
@@ -327,7 +327,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
     const opens = signIn.hidden ? undefined : OPENS[door.kind];
-    const [title = "", ...says] = opens ?? [];
+    const [title = "", ...all] = opens ?? [];
+    // What the home's own refusal tells already is not told twice.
+    const says = all.filter((one) => !said?.includes(one));
     outside.replaceChildren(...(opens ? [el("h2", {}, title), ...says.map((one) => el("p", {}, one)), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []), ...(mends ? [el("a", { href: `${new URL(browser.pages).origin}/account/recover` }, "Use your recovery code")] : []));
     on.textContent = signIn.textContent;
     return layer;

@@ -38,6 +38,7 @@ enum Happened {
         state: String,
         why: Option<String>,
         program: Option<String>,
+        says: Option<String>,
     },
 }
 
@@ -61,7 +62,12 @@ fn told(item: &RawValue) -> Option<String> {
             state,
             why,
             program,
-        } if state == "failed" => Some(unanswered::told(why.as_deref(), program.as_deref())),
+            says,
+        } if state == "failed" => Some(unanswered::told(
+            why.as_deref(),
+            program.as_deref(),
+            says.as_deref(),
+        )),
         Happened::Message { .. } | Happened::Turn { .. } => None,
     }
 }
