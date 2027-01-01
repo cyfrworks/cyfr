@@ -1490,3 +1490,25 @@ fn a_relay_that_is_not_reached_is_told_from_a_home_that_is_silent() {
         assert_eq!(app.came_of(), says);
     }
 }
+
+/// The same of a home that has let the device in, and whose relay goes away.
+#[test]
+fn a_relay_that_goes_away_is_told_from_a_home_that_falls_silent() {
+    for (why, says) in [(Some(Unmet::Unrelayed), "unrelayed"), (None, "unreached")] {
+        let mut app = App::asks_to_add_by_a_link(Lets::In);
+        app.adds(LINK);
+        app.is_led(Ok(LINKED));
+        assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
+        let home = app.doors.get_mut(LINKED).unwrap();
+        (home.is_away, home.unmet) = (true, why);
+        let (at, now) = (Home::parse(LINKED).unwrap(), app.now());
+        let socket = app.homes.homes[app.homes.at(&at).unwrap()].socket(Line::Device);
+        let acts = app.homes.closed(&at, socket, None, now);
+        app.done(acts);
+        for _ in 0..40 {
+            app.pass(1_000);
+        }
+        let row = app.row_of(LINKED);
+        assert!(row["note"].get(says).is_some(), "{says}: {row}");
+    }
+}

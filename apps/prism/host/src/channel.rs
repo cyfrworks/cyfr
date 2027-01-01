@@ -495,20 +495,18 @@ impl Channel {
         }
     }
 
-    /// Nobody is met there for this, so no page is read and no socket opens.
-    /// That nobody vouches for who answers is told of every home, and that the
-    /// relay is not reached of one that has not let the device in, as that
-    /// nobody answers is.
+    /// Nobody is met there for this, so no page is read and no socket opens,
+    /// which is told of every home, also of one that has let the device in:
+    /// that its relay is not reached is nothing that is wrong with it.
     pub fn unmet(&mut self, why: Unmet, now: Steady) -> Vec<Out> {
         if !matches!(self.link, Link::Looking { .. } | Link::Proving { .. }) {
             return Vec::new();
         }
         self.dial_later(0, now);
-        let door = match why {
-            Unmet::Untrusted => Some(Door::Untrusted),
-            Unmet::Unrelayed => self.client.is_none().then_some(Door::Unrelayed),
-        };
-        door.map(Out::Door).into_iter().collect()
+        vec![Out::Door(match why {
+            Unmet::Untrusted => Door::Untrusted,
+            Unmet::Unrelayed => Door::Unrelayed,
+        })]
     }
 
     /// The socket is open.
