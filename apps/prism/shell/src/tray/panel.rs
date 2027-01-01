@@ -27,6 +27,7 @@ use gtk::gio::{
 };
 use gtk::glib::{self, MainContext, Variant, VariantTy};
 use gtk::prelude::ToVariant as _;
+use prism_host::app::NAME;
 use prism_host::system::page::Seen;
 use tauri::{AppHandle, Manager as _};
 
@@ -376,7 +377,7 @@ fn no_pixmap() -> Variant {
 fn of_the_item(name: &str, waits: bool) -> Variant {
     match name {
         "Category" => "Communications".to_variant(),
-        "Id" => "run.cyfr.app".to_variant(),
+        "Id" => NAME.to_variant(),
         "Title" => TITLE.to_variant(),
         "Status" => "Active".to_variant(),
         "WindowId" => 0_i32.to_variant(),

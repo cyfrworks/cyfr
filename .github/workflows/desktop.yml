@@ -271,7 +271,7 @@ jobs:
         env:
           DIAL: dial
           LICENCES: licences.txt
-        run: apps/prism/package/tauri.sh build --bundles app --no-sign --config ../package/mac/links.json -- --locked
+        run: apps/prism/package/tauri.sh build --bundles app --no-sign --config ../package/links.json -- --locked
 
       # A zip, which is what an artifact is, would lose who may run what.
       - name: Set the app in one file, and its digest
@@ -679,9 +679,9 @@ jobs:
           here=apps/prism/package/windows
           # In a file, since Windows starts nothing as another person by a line of
           # more than 1024 characters.
-          python3 -I scripts/release/app.py trusts >trusts
+          { jq -er .identifier apps/prism/shell/tauri.conf.json; python3 -I scripts/release/app.py trusts; } >named
           pwsh "$here/as-person.ps1" "$here/check.ps1" package/*.exe "$SIGNER" \
-            "$version" "$ARCHITECTURE" older/*.exe trusts
+            "$version" "$ARCHITECTURE" older/*.exe named
           sha256sum package/*.exe | tee -a "$GITHUB_STEP_SUMMARY"
 
   windows-proof:

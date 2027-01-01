@@ -17,12 +17,13 @@ use std::sync::{Mutex, OnceLock};
 use gtk::gio::{self, BusType, DBusCallFlags, DBusConnection, DBusSignalFlags};
 use gtk::glib::{self, MainContext, Variant};
 use gtk::prelude::ToVariant as _;
+use prism_host::app::NAME;
 use tauri::AppHandle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::{ASKS, TITLE};
 use crate::shell::held;
-use crate::{ENTRY, windows};
+use crate::windows;
 
 /// Who shows them, on the person's own bus, and by what.
 const DESKTOP: &str = "org.freedesktop.Notifications";
@@ -30,7 +31,6 @@ const AT: &str = "/org/freedesktop/Notifications";
 
 /// By what a dock is told the number: Ubuntu's, KDE's and others hear of it.
 const DOCK: &str = "com.canonical.Unity.LauncherEntry";
-const DOCK_AT: &str = "/run/cyfr/app";
 
 /// What a press on the notification itself is called.
 const PRESSED: &str = "default";
@@ -203,12 +203,12 @@ async fn asks(bus: &DBusConnection, what: &str, of: &Variant) -> Result<Variant,
 }
 
 fn notification(title: &str, says: &str) -> Variant {
-    let hints = HashMap::from([("desktop-entry", ENTRY.to_variant())]);
+    let hints = HashMap::from([("desktop-entry", NAME.to_variant())]);
     let (replaces, actions, as_long_as_it_has_them) = (0_u32, [PRESSED, ""], -1_i32);
     (
         TITLE,
         replaces,
-        ENTRY,
+        NAME,
         title,
         says,
         actions.as_slice(),
@@ -221,7 +221,8 @@ fn notification(title: &str, says: &str) -> Variant {
 fn says_to_docks(bus: &Result<DBusConnection, glib::Error>, waits: usize) {
     if let Ok(bus) = bus {
         let says = number(waits, IS_ASKED.load(Ordering::Acquire));
-        let _ = bus.emit_signal(None, DOCK_AT, DOCK, "Update", Some(&says));
+        let at = format!("/{}", NAME.replace('.', "/"));
+        let _ = bus.emit_signal(None, &at, DOCK, "Update", Some(&says));
     }
 }
 
@@ -234,7 +235,7 @@ fn number(count: usize, is_asked: bool) -> Variant {
         ("count-visible", (count > 0).to_variant()),
         ("urgent", is_asked.to_variant()),
     ]);
-    (format!("application://{ENTRY}.desktop"), says).to_variant()
+    (format!("application://{NAME}.desktop"), says).to_variant()
 }
 
 /// What the desktop says of the ones that `stand`: the token of a press comes
@@ -308,7 +309,7 @@ mod tests {
             assert_eq!(of.type_().as_str(), "(sa{sv})");
             assert_eq!(
                 of.child_value(0).str(),
-                Some("application://run.cyfr.app.desktop")
+                Some(&*format!("application://{NAME}.desktop"))
             );
             let says = glib::VariantDict::new(Some(&of.child_value(1)));
             assert_eq!(says.lookup::<i64>("count").unwrap(), Some(count as i64));

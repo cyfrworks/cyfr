@@ -391,7 +391,7 @@ describe("/account/sign", () => {
       assert.deepEqual(["care", "new-way", "recover-way", "start-again", "return"].map((id) => doc.getElementById(id).hidden), [false, true, true, true, true])
       assert.deepEqual([went, passkey.asked.length], [[], 0])
       await press("use-passkey")
-      const link = `run.cyfr.app:/account/let-in?answer=${fragment(canned.answer)}`
+      const link = `${nativeSignIn.scheme}:/account/let-in?answer=${fragment(canned.answer)}`
       assert.deepEqual([shown(), went, addresses], [["signed"], [link], ["sign"]], name)
       // Where the browser did nothing with it, a button does it again.
       await press("return")
@@ -412,7 +412,7 @@ describe("/account/sign", () => {
   test("asks for no passkey to let a computer in once its time is over, and hands over nothing signed after it", async () => {
     const {request} = signIn.requests.let_in
     const text = signIn.fragments.requests.let_in
-    const none = `run.cyfr.app:/account/none?attempt=${request.challenge}`
+    const none = `${nativeSignIn.scheme}:/account/none?attempt=${request.challenge}`
     const late = await lettingIn(text, undefined, request.expires_at)
     assert.deepEqual(late.shown(), ["over"])
     await late.press("return")
@@ -837,7 +837,8 @@ describe("/account/device and /account/devices", () => {
   const {device_1: offered, device_2: held, passkey_1: own} = identity.keys
   /** What the browser brought to the app: the attempt, and what was signed for it. */
   const handed = (link) => {
-    const [, attempt, signed] = link.match(/^run\.cyfr\.app:\/account\/done\?attempt=([^&]+)&signed=([^&]+)$/)
+    const [, scheme, attempt, signed] = link.match(/^([^:]+):\/account\/done\?attempt=([^&]+)&signed=([^&]+)$/)
+    assert.equal(scheme, nativeSignIn.scheme)
     return {attempt, signed: parseFragment(signed)}
   }
   const allowed = (page) => page.prompts.map(({assert: {allow}}) => allow?.map(b64))
@@ -1073,7 +1074,7 @@ describe("/account/device and /account/devices", () => {
   })
 
   test("past the time of the request the page asks nothing and hands over nothing, and leads back to begin again", async () => {
-    const none = `run.cyfr.app:/account/none?attempt=${ATTEMPT}`
+    const none = `${nativeSignIn.scheme}:/account/none?attempt=${ATTEMPT}`
     const ENDS = 1790000600000
     const over = async (page) => {
       assert.deepEqual([page.shown(), page.went, page.at("return").hidden, page.addresses], [["over"], [], false, ["device"]])
@@ -2308,8 +2309,32 @@ describe("the way back after a loss", () => {
     await until(() => page.entries() > before && !page.at("saved")["aria-disabled"])
     assert.deepEqual([stands(), page.at("no-keys").hidden], [[true, false, false], false])
     assert.equal(page.at("added-note").textContent, "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey.")
-    const [, asks] = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/<p id="replacing-text">([\s\S]*?)<\/p>/)
+    await presses(page.at, "add-passkey")
+    await until(() => page.at("added-note").textContent.startsWith("Your passkey is added."))
+    assert.equal(page.at("added-note").textContent, "Your passkey is added. Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in.")
+    const [, asks] = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/<div id="replacing-text">([\s\S]*?)<\/div>/)
     for (const ends of ["passkey", "device", "recovery code", "publishing key", "CYFR app", "usually within five minutes"]) assert.ok(asks.includes(ends), ends)
+    for (const then of ["Then add a passkey and sign in again. Each CYFR asks for your new passkey once on each computer.</p>", "<p><strong>If you lost a computer, remove it in your CYFR too:</strong> then it stays out.</p>"]) assert.ok(asks.includes(then), then)
+  })
+
+  test("loaded again after everything was replaced, the page says what is left by the account's log, until there is a passkey", async () => {
+    const page = await opened()
+    await presses(page.at, "replace")
+    const code = page.code()
+    page.at("saved").click()
+    await until(() => page.at("added-note").textContent.startsWith("Everything is replaced."))
+    const again = async () => {
+      const doc = documentFor("recover")
+      await recoveryRun(doc, page.env)
+      doc.getElementById("code-input").value = code
+      await doc.getElementById("enter-code").click()
+      return (id) => doc.getElementById(id)
+    }
+    const at = await again()
+    assert.equal(at("added-note").textContent, page.at("added-note").textContent)
+    await at("add-passkey").click()
+    assert.match(at("added-note").textContent, /^Your passkey is added\. Now sign in again on each computer/)
+    assert.equal((await again())("added-note").hidden, true)
   })
 
   test("Copied is said of a code only while that one is on the clipboard, however late the writing of another ends", async () => {
@@ -2390,7 +2415,7 @@ describe("the way back after a loss", () => {
       const over = () => {
         account.env.clock.now += DAY
         t.mock.timers.tick(DAY)
-        assert.deepEqual([at("over-note").textContent, at("start-again").hidden, at("start-again").href.split("?")[0]], ["The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.", false, "run.cyfr.app:/account/none"])
+        assert.deepEqual([at("over-note").textContent, at("start-again").hidden, at("start-again").href.split("?")[0]], ["The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.", false, `${nativeSignIn.scheme}:/account/none`])
         assert.deepEqual([at("make-for").hidden, at("have-way").hidden], [true, true], "nothing leads to the sign-in that is over")
         assert.equal(at("start-again").className, "button", "the page's own button is the one that adds a passkey")
       }
@@ -2666,7 +2691,7 @@ describe("one press at a time", () => {
     }
     return opened
   }
-  const [DONE, LET_IN, NONE] = ["done", "let-in", "none"].map((path) => `run.cyfr.app:/account/${path}`)
+  const [DONE, LET_IN, NONE] = ["done", "let-in", "none"].map((path) => `${nativeSignIn.scheme}:/account/${path}`)
 
   test("what was signed for the app is handed over for as long as the app takes it, and whoever comes back later reads what holds whether it did", async () => {
     const pages = await waitedFor((passkey, options) => passkey.assert(options))
@@ -4364,7 +4389,7 @@ describe("ways on", () => {
     await doc.getElementById("saved").click()
     const [again, late] = [doc.getElementById("start-again"), doc.getElementById("done-late")]
     assert.deepEqual([went, net.handles.has("alice"), late.hidden, addresses], [[], true, false, ["devices"]])
-    assert.deepEqual([again.hidden, again.textContent, again.href], [false, "Return to the CYFR app", `run.cyfr.app:/account/none?attempt=${ATTEMPT}`])
+    assert.deepEqual([again.hidden, again.textContent, again.href], [false, "Return to the CYFR app", `${nativeSignIn.scheme}:/account/none?attempt=${ATTEMPT}`])
     // The recovery page asks for no code for an app that waits no more.
     const recover = documentFor("recover")
     await recoveryRun(recover, {...env, location: {hash}})

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 65af96843fdf7942
+// Built from web/account/src by web/account/build.mjs: 39f1e6ad9cbe51eb
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "65af96843fdf7942";
+  var BUILD = "39f1e6ad9cbe51eb";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -677,7 +677,7 @@
   }
 
   // ../../../contracts/vectors/native_sign_in.json
-  var native_sign_in_default = { limits: { attempt_ms: 6e5, clock_ms: 3e5, kept_ms: 864e5, attempt_bytes: 32 } };
+  var native_sign_in_default = { limits: { attempt_ms: 6e5, clock_ms: 3e5, kept_ms: 864e5, attempt_bytes: 32 }, scheme: "works.cyfr.prism" };
 
   // native_sign_in.js
   var PROTOCOL3 = "cyfr-native-sign-in/v2";
@@ -702,8 +702,9 @@
     return { attempt: map.attempt, device, expiresAt: map.expires_at, account: map.account, known: map.known };
   }
   var asked = ({ attempt: attempt2, device: { kid: kid2 } }) => sha256(utf8(jcs({ protocol: PROTOCOL3, attempt: attempt2, kid: kid2 })));
-  var doneLink = ({ attempt: attempt2 }, signed3) => `run.cyfr.app:/account/done?attempt=${attempt2}&signed=${fragment(signed3)}`;
-  var noneLink = ({ attempt: attempt2 }) => `run.cyfr.app:/account/none?attempt=${attempt2}`;
+  var back = (place) => `${native_sign_in_default.scheme}:/account/${place}`;
+  var doneLink = ({ attempt: attempt2 }, signed3) => back(`done?attempt=${attempt2}&signed=${fragment(signed3)}`);
+  var noneLink = ({ attempt: attempt2 }) => back(`none?attempt=${attempt2}`);
 
   // remembered.js
   var KEY = "cyfr-account";
@@ -1427,18 +1428,18 @@
     return isOver2;
   }
   function endsForApp(doc, env2, own, { expiresAt, none }) {
-    const back = $(doc, "return");
+    const back2 = $(doc, "return");
     let link2;
     const ends = (section, leads) => {
       link2 = leads;
       env2.readdress(own);
       say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "");
-      back.hidden = false;
-      back.disabled = false;
+      back2.hidden = false;
+      back2.disabled = false;
       only(doc, section);
     };
     const isOver2 = untilOver(doc, env2, expiresAt, () => ends(link2 === void 0 ? "over" : "handed", none));
-    back.addEventListener("click", () => {
+    back2.addEventListener("click", () => {
       isOver2();
       env2.navigate(link2);
     });
@@ -1869,7 +1870,7 @@
 
   // pages/let_in.js
   var BY_LINK = /^http:\/\/h-[a-z2-7]{22}([a-z2-7]{4})\.localhost(?::\d+)?$/;
-  var letInLink = (signed3) => `run.cyfr.app:/account/let-in?answer=${fragment(signed3)}`;
+  var letInLink = (signed3) => back(`let-in?answer=${fragment(signed3)}`);
   var calledHome = (audience) => {
     const [, end] = BY_LINK.exec(audience) ?? [];
     return end ? `Private link \u2026${end}` : audience;
@@ -2557,6 +2558,7 @@
     Recovery: () => Recovery,
     run: () => run6
   });
+  var AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in.";
   var Recovery = class _Recovery {
     /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
     static async open(env2, place, text) {
@@ -2573,6 +2575,13 @@
       const read2 = await this.place.directory.read(this.identifier, mending);
       if (!read2.state.recovery.includes(this.key.pubText)) refuse("code_replaced");
       Object.assign(this, read2);
+    }
+    /** How many passkeys came to the account since everything was replaced last, or null where it never was. The log says it, so the page does too when it is loaded again in between. */
+    passkeysSinceReplaced() {
+      const last = this.entries.map(({ kind }) => kind).lastIndexOf("recover");
+      if (last < 0) return null;
+      const [{ keys: keys2 }, ...after] = this.entries.slice(last);
+      return [...keys2, ...after.flatMap(({ kind, key }) => kind === "add_key" ? [key] : [])].filter(({ kind }) => kind === "passkey").length;
     }
     /** What a person calls the account (`shownName`), asked until the registry says it: it is its identifier meanwhile, which keeps nobody from their account. */
     async name() {
@@ -2694,7 +2703,9 @@
       showRows(doc, rows);
       const { kind } = recovery2.landed ?? {};
       say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "");
-      say(doc, "added-note", kind === "add_key" ? "Your passkey is added. Your recovery code still works." : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "");
+      const since = recovery2.passkeysSinceReplaced();
+      const added = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
+      say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? added : "");
       asksToReplace(false);
       for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
       say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");

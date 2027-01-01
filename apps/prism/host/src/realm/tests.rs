@@ -14,7 +14,7 @@ use super::*;
 use crate::by_link::ByLink;
 use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
-use crate::links::AttemptId;
+use crate::links::{AttemptId, SCHEME};
 use crate::outside::{Clock as _, Millis};
 use crate::passkeys::Ungiven;
 use crate::routes::Route;
@@ -3509,7 +3509,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     let proof = prima::json::object([("proof", log.proves(&id, &offered).to_json())]);
     let signed = prima::identity::sign_in::fragment(&proof);
     let attempt = id.encoded();
-    let link = format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}");
+    let link = format!("{SCHEME}:/account/done?attempt={attempt}&signed={signed}");
     let now = app.now();
     let acts = app.homes.returned(&link, now);
     app.done(acts);
@@ -3857,7 +3857,7 @@ fn a_thread_that_left_the_list_is_given_out_nothing_of() {
 fn a_providers_code_goes_to_the_session_that_asked() {
     use crate::links::GrantState;
     const DRAWN: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
-    let link = format!("run.cyfr.app:/oauth?state=n.{DRAWN}&code=c0de");
+    let link = format!("{SCHEME}:/oauth?state=n.{DRAWN}&code=c0de");
     let answer = |url: &str| {
         json!({"ok": {"authorizing": {"entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "url": url, "expires_at": 1_000_000}}})

@@ -8,6 +8,7 @@
 // a script of the system's, and `hand` is `hand.py`. What an entry `has` is the
 // desk's own.
 
+import { APP } from "./app.mjs";
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 
@@ -35,9 +36,6 @@ const LOCKERS = {
     },
   }),
 };
-
-/** What the app's windows say whose they are. */
-const APP = "run.cyfr.app";
 
 /** An X server, with openbox for its windows and the locker that the desktop has. */
 export async function x11({ name, root, ada, text, hand, unit, locker: kind }) {
