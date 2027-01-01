@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Makes the disk image a person installs CYFR from on a Mac, of the app that
-# `tauri.sh build --bundles app --no-sign --config ../package/mac/links.json` made,
+# `tauri.sh build --bundles app --no-sign --config ../package/links.json` made,
 # with cyfr-dial in it:
 #   apps/prism/package/mac/package.sh CYFR.app.tar IMAGE.dmg
 #
@@ -12,6 +12,10 @@
 # App and image are each signed, notarised and stapled. An app is asked about
 # again once it was dragged out of its image, by a Mac that may be offline, so
 # the image's own ticket is not enough for it.
+#
+# With CYFR.provisionprofile beside this, macOS gives the app the passkeys of the
+# account pages' site, which the app is signed to have then, and nothing else
+# (passkeys.py). Without it the app is signed to have nothing.
 #
 # From the environment:
 #   APPLE_CERTIFICATE            the Developer ID certificate and its key, a
@@ -34,7 +38,9 @@ for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY 
   [ -n "${!name:-}" ] || { echo "$name is not set" >&2; exit 64; }
 done
 packed=$1 image=$2
-retry=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/scripts/ci/retry.sh
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+retry=$(cd "$here/../../../.." && pwd)/scripts/ci/retry.sh
+profile=$here/CYFR.provisionprofile
 
 umask 077
 work=$(mktemp -d)
@@ -85,8 +91,18 @@ tar -xf "$packed" -C "$work/shown"
 xattr -cr "$app"
 
 # From the inside out: the app's signature holds that of what lies in it.
-sign --options runtime --identifier run.cyfr.app.dial "$app/Contents/MacOS/cyfr-dial"
-sign --options runtime "$app"
+sign --options runtime --identifier "$(jq -er .identifier "$here/../../shell/tauri.conf.json").dial" "$app/Contents/MacOS/cyfr-dial"
+if [ -e "$profile" ]; then
+  cp "$profile" "$app/Contents/embedded.provisionprofile"
+  security cms -D -i "$profile" -o "$work/profile.plist"
+  python3 -I "$here/passkeys.py" given "$work/profile.plist" >"$work/given.plist"
+  sign --options runtime --entitlements "$work/given.plist" "$app"
+  (cd "$work" && codesign -d --extract-certificates "$app" 2>/dev/null)
+  python3 -I "$here/passkeys.py" signer "$work/profile.plist" "$work/codesign0"
+else
+  echo "no profile is here: the app asks for no passkey itself"
+  sign --options runtime "$app"
+fi
 ditto -c -k --keepParent "$app" "$work/CYFR.zip"
 notarise "$work/CYFR.zip" "$app"
 # Every person of the Mac reads it, its signature and its ticket too, which were

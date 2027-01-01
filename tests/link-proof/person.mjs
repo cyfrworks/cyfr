@@ -21,6 +21,10 @@
 //   told      has the device say hello, which is told that it was removed,
 //             where, and how it comes back, and waits.
 //   back      has the device say hello and `who` let it back in there.
+//   replace   has `who` replace everything of their account, whatever they have
+//             open at the home, and the device say hello by the key it had.
+//   anew      has the device say hello by the key it has since, and `who` let it
+//             in there, by the passkey they have since.
 //
 // Before a device says anything on its computer's way to the home, it has the
 // home show which one it is.
@@ -32,7 +36,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 
 import { asksWhose, greetDevice, letsIn } from "../browser/device.mjs";
-import { accountsIn, accountsOf, published } from "../lib/accounts.mjs";
+import { accountsIn, accountsOf, published, replaced } from "../lib/accounts.mjs";
 import { Home, passkeyAnswers } from "../lib/home.mjs";
 
 const WITHIN_MS = 30_000;
@@ -115,9 +119,23 @@ async function saysHello(one, { meanwhile = async () => {}, then = (channel) => 
   }
 }
 
-/** Has the device say hello and its person let it in there, where what they sign says whether they had `removed` it. */
-const comesIn = (one, removed) => saysHello(one, {
+/** Has the device say hello by a key that its account lists no more, which is told nothing and waits for nobody. */
+async function isNobodys(one) {
+  const computer = await on(cfg.computer);
+  try {
+    const { channel, outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
+    const { code, refused } = await inTime("the device by its old key", outcome);
+    assert.equal(refused?.class, "unauthenticated", `the home does not refuse the old key: ${code}`);
+    assert.deepEqual(channel.told, [], "the old key waits");
+  } finally {
+    computer.leaves();
+  }
+}
+
+/** Has the device say hello and its person let it in there, where what they sign says whether they had `removed` it, and `says` is how what it shows them begins. */
+const comesIn = (one, removed, says = "") => saysHello(one, {
   async meanwhile(channel) {
+    assert.ok((await inTime("the device", channel.waits)).startsWith(says), channel.told[0]);
     const { request } = await letsIn(channel, (request) => passkeyAnswers(one.account, request), { timeoutMs: WITHIN_MS });
     assert.equal(request.removed ?? false, removed);
   },
@@ -169,6 +187,12 @@ const acts = {
   },
   told: (one) => isTold(one),
   back: (one) => comesIn(one, true),
+  async replace(one) {
+    await published(cfg.stand_in, replaced(cfg.accounts_file, cfg.who));
+    await isNobodys(one);
+    return { device: one.device.kid };
+  },
+  anew: (one) => comesIn(one, false, "This computer has a new key."),
 };
 
 if (!Object.hasOwn(acts, cfg.action)) {

@@ -1,21 +1,27 @@
-name: What Windows offers of Hello, tried
+name: The prompt's own tests on Windows, tried
 on: { push: { branches: ["try/na-proof-win*"] } }
 permissions: { contents: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 jobs:
-  hello:
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm] } }
+  native:
+    strategy: { fail-fast: false, matrix: { on: [windows-11-arm, windows-2025] } }
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-      - run: cargo build --release --manifest-path tests/prism-app-proof/over/Cargo.toml --target-dir over-target && cp over-target/release/over.exe .
-      - run: node tests/prism-app-proof/hello-5.mjs
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "pictures-${{ matrix.on }}", path: pictures }
+      - run: rustup component add clippy
+      - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-platform --all-targets -- -D warnings
+      - run: |
+          D=apps/prism/platform/src/windows/presence; cp -r $D keep
+          t() { timeout 200 cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism-platform --lib presence 2>&1 | grep -E "^test |panicked|never|left:|right:|waited|no longer|test result|^error" || echo "not through"; }
+          echo "== as it is"; for n in 1 2 3; do t; done
+          p() { cp keep/question.rs keep/prompts.rs $D/; python -c "import sys; p=sys.argv[1]; s=open(p,encoding='utf8').read(); assert s.count(sys.argv[2]) == 1; open(p,'w',encoding='utf8',newline='').write(s.replace(sys.argv[2],sys.argv[3]))" "$D/$2" "$3" "$4"; echo "== planted: $1"; t; }
+          p "closed once alone" question.rs "            desk.closes(said);" "            if until - Instant::now() > D::GIVEN_UP - AGAIN / 2 { desk.closes(said); }"
+          p "the next does not wait" question.rs "let _one = held(&line.one);" ""
+          p "never given up" question.rs " && Instant::now() < until {" " && until > Instant::now() - D::GIVEN_UP * 1000 {"
+          p "the time it is heard of" question.rs "its.answers(answer.map(|()| now));" "let _ = now; its.answers(answer.map(|()| clock.now().steady));"
+          p "asked though taken back" question.rs "if !self.is_waited_for() || line" "if line"
+          p "the end takes nothing back" question.rs "            question.takes_back();" "            drop(question);"
+          p "whichever is there" prompts.rs "&self.says) }.is_ok()" "&self.says) }.is_ok() || !window.is_invalid()"

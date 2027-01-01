@@ -207,6 +207,7 @@ impl Grants {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::links::SCHEME;
 
     const DRAWN: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
     const OTHER: &str = "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA";
@@ -228,7 +229,7 @@ mod tests {
     }
 
     fn back(drawn: &str) -> Return {
-        Return::parse(&format!("run.cyfr.app:/oauth?state=n.{drawn}&code=c0de")).unwrap()
+        Return::parse(&format!("{SCHEME}:/oauth?state=n.{drawn}&code=c0de")).unwrap()
     }
 
     fn redeemed(returned: Option<Returned>) -> Option<Redeem> {
@@ -299,7 +300,7 @@ mod tests {
         let mut elsewhere = begun();
         elsewhere.over(&Home::parse("https://bob.example").unwrap());
         assert!(redeemed(elsewhere.returned(back(DRAWN), 0)).is_some());
-        let none = Return::parse(&format!("run.cyfr.app:/account/none?attempt={DRAWN}"));
+        let none = Return::parse(&format!("{SCHEME}:/account/none?attempt={DRAWN}"));
         assert!(begun().returned(none.unwrap(), 0).is_none());
     }
 

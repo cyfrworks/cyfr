@@ -274,6 +274,11 @@ export const kindName = (kind: string): string => kind.charAt(0).toUpperCase() +
 export interface TileView extends View {
   /** Says anew who put it there: somebody is called something else by now. */
   named(): void;
+  /** Whether its person has written something in answer that they have not sent, wherever the keyboard is. */
+  isBegun(): boolean;
+  /** An element that is taken out of the page is at its first line again: where its person was in what they write is kept, and taken once it is back. */
+  keepsPlace(): void;
+  takesPlace(): void;
 }
 
 /** Puts `parts` in place of what `into` holds. */
@@ -300,8 +305,10 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
   const element = el("div", { class: "tile-view", "data-tile": id }, head, form, said, trouble, acts);
   /** What is drawn, as it was written: what is read as the same is not drawn anew. */
   let was = "";
-  /** The question the form is of. */
+  /** The question the form is of, and the field it has for words. */
   let asked: string | undefined;
+  let field: HTMLTextAreaElement | undefined;
+  let down = 0;
   /** The tile as it is drawn. */
   let shown: Tile | undefined;
   /** What is said under the tile, and the question it is said of. What is said of the tile itself is of none. */
@@ -361,7 +368,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       return { input, label: el("label", { class: "tile-choice" }, input, el("span", {}, choice)) };
     });
     const picks = choices.length > 0;
-    const words = el("textarea", { rows: "2", maxlength: "4096", "aria-label": picks ? "Words with your answer" : "Your answer", placeholder: picks ? "Add a few words, if you like" : "Write your answer" });
+    const words = (field = el("textarea", { rows: "2", maxlength: "4096", "aria-label": picks ? "Words with your answer" : "Your answer", placeholder: picks ? "Add a few words, if you like" : "Write your answer" }));
     const send: HTMLButtonElement = button("Answer", () => {
       const picked = choices.flatMap(({ input }, at) => (input.checked ? [at] : []));
       const written = words.value.trim();
@@ -390,6 +397,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       form.hidden = asking === undefined;
       if (asking) question(asking);
       else {
+        field = undefined;
         form.replaceChildren();
         if (!brief) acts.append(dismiss);
       }
@@ -427,6 +435,11 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
   return {
     element,
     named,
+    isBegun: () => (field?.value ?? "") !== "",
+    keepsPlace: () => void (element.isConnected && (down = field?.scrollTop ?? 0)),
+    takesPlace() {
+      if (field && element.isConnected && down > 0) [field.scrollTop, down] = [down, 0];
+    },
     end() {
       unpress();
       unheard();

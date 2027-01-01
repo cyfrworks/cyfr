@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="build" content="2708e13abf559539">
+<meta name="build" content="39f1e6ad9cbe51eb">
 <title>Your devices</title>
 <link rel="stylesheet" href="account.css">
 <script src="account.js" defer></script>
@@ -34,13 +34,15 @@
 <ul class="keys" id="keys"></ul>
 <p id="removed-note" role="status" hidden></p>
 <p id="removed-way" hidden><a href="recover">Use your recovery code</a></p>
-<p class="hint">A key you remove can still open a CYFR for a while, usually up to five minutes.</p>
-<p class="hint">The passkey you are using cannot remove itself. Add one below, reload this page and use that one. Or use <a href="recover">your recovery code</a>.</p>
+<details class="hint">
+<summary>How to remove the passkey in use</summary>
+<p>It cannot remove itself. Add another, reload this page and use that one. Or use <a href="recover">your recovery code</a>.</p>
+</details>
 <h2>Add a passkey</h2>
-<p class="hint"><strong>Is a computer of yours lost or stolen?</strong> First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too.</p>
-<p class="hint">Make it on another device or a security key, then confirm with the passkey you used.</p>
+<p>Save it somewhere else than the one in use: another password manager, device or security key.</p>
+<p class="hint"><strong>If a computer of yours is lost or stolen</strong>, first sign it out of your Google or Apple account or password manager, or remove it there: a new passkey would reach it too.</p>
 <div class="actions"><button type="button" class="primary" id="add-passkey">Add a passkey</button></div>
-<p class="hint" id="add-note" hidden></p>
+<p class="hint" id="add-note" role="status" hidden></p>
 <p class="error" id="list-error" role="alert" hidden></p>
 <h2>Publishing keys</h2>
 <p class="hint">What your CYFRs publish with. <a href="publishing">See your publishing keys</a>.</p>
