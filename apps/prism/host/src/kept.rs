@@ -39,7 +39,7 @@ use crate::by_link::{ByLink, TunnelKey, home_of};
 use crate::channel::Known;
 use crate::routes::{Asked, Places};
 use crate::signin::{Account, Pending};
-use crate::system::page::MAX_NAME_CHARS;
+use crate::system::page::{MAX_NAME_CHARS, Seen};
 use crate::wire::{Fields, Unfit, text};
 
 const VERSION: u64 = 1;
@@ -269,6 +269,11 @@ pub struct Kept {
     pub release: Option<Version>,
     /// Whether its person wants no notice of what is new, and no number of it.
     pub hushed: bool,
+    /// Whether its person wants the app to go on as they close its window, where
+    /// they ever said so.
+    pub stays: Option<bool>,
+    /// Where they were told last that it is seen then, if they ever were.
+    pub told_stays: Option<Seen>,
     /// Whether the app came to be of this account and its person has opened none
     /// of the homes yet that were kept for it. None is gone to before.
     pub unopened: bool,
@@ -288,7 +293,15 @@ impl Kept {
             "kept",
             &["v", "homes"],
             &[
-                "account", "pending", "begun", "shown", "release", "hushed", "unopened",
+                "account",
+                "pending",
+                "begun",
+                "shown",
+                "release",
+                "hushed",
+                "stays",
+                "told_stays",
+                "unopened",
             ],
         )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
@@ -304,6 +317,8 @@ impl Kept {
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
             release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             hushed: fields.may("hushed", Value::as_bool)?.unwrap_or_default(),
+            stays: fields.may("stays", Value::as_bool)?,
+            told_stays: fields.may("told_stays", |it| Seen::named(it.as_text()?))?,
             unopened: fields.may("unopened", Value::as_bool)?.unwrap_or_default(),
             homes: Vec::new(),
         };
@@ -347,6 +362,12 @@ impl Kept {
         }
         if self.hushed {
             members.insert("hushed".to_owned(), Value::Bool(true));
+        }
+        if let Some(stays) = self.stays {
+            members.insert("stays".to_owned(), Value::Bool(stays));
+        }
+        if let Some(seen) = self.told_stays {
+            members.insert("told_stays".to_owned(), seen.name().into());
         }
         if self.unopened {
             members.insert("unopened".to_owned(), Value::Bool(true));
@@ -488,6 +509,9 @@ mod tests {
             ],
             "shown": "https://alice.example",
             "release": "2.1.0",
+            "hushed": true,
+            "stays": false,
+            "told_stays": "panel",
             "homes": [
                 {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1", "key": digest, "home_key": "A".repeat(43)},
                 {

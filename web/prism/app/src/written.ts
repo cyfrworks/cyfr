@@ -5,7 +5,7 @@
 // drawn once a frame, and only what is new of it is laid out: the page has its
 // turns for whoever presses or scrolls something meanwhile.
 
-import { button, el, focuses } from "./dom.ts";
+import { button, el, focuses, onceScrolled } from "./dom.ts";
 
 /** How much of it is kept: a program may write for days. */
 const KEPT = 200_000;
@@ -59,7 +59,11 @@ export function written(log: HTMLElement): { element: HTMLElement; write(text: s
     log.scrollTop = log.scrollHeight;
     stood = stands();
   }
-  log.addEventListener("scroll", () => {
+  /** Whether it was scrolled, and nobody looked where to yet. */
+  let isScrolled = false;
+  function looks(): void {
+    if (!isScrolled) return;
+    isScrolled = false;
     const [was, now] = [stood, stands()];
     stood = now;
     // One step up is enough to leave the end, unless it was the end that came nearer.
@@ -67,6 +71,11 @@ export function written(log: HTMLElement): { element: HTMLElement; write(text: s
     if (follows) return;
     if (now.top > was.top) moves();
     if (now.top >= Math.min(goal ?? now.end, now.end) - 2) comes(goal);
+  }
+  const looksSoon = onceScrolled(looks);
+  log.addEventListener("scroll", () => {
+    isScrolled = true;
+    looksSoon();
   });
   // A wheel and a key glide: following the end as they begin would end that before anything moved. With Control a wheel zooms.
   log.addEventListener("wheel", ({ deltaY, ctrlKey }) => {
@@ -127,12 +136,14 @@ export function written(log: HTMLElement): { element: HTMLElement; write(text: s
 
   function draws(): void {
     isAsked = false;
+    // Whoever has just left the end is not taken back to it.
+    looks();
     const text = waits;
     waits = "";
     adds(text);
     trims();
     if (follows) ends();
-    else back.textContent = "There is more. To the end";
+    else back.textContent = "More below. To the end";
   }
 
   return {

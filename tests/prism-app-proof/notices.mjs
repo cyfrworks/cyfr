@@ -15,11 +15,11 @@ const TOLD = "/tmp/notices";
 /** What CYFR says of itself: that it has something to say, as where it asks them to sign in, that they are signed in, and that something is asked. */
 const WORD = ["CYFR", SAYS.word];
 const SIGNED_IN = ["CYFR", SAYS.signedInAgain];
-const ASKS = ["CYFR", "Waiting for your answer."];
+const ASKS = ["CYFR", "A card is waiting for you."];
 /** The window in which it asks that, as a hand tells of it. The app's own has the CYFR's name in its title. */
-const ASKING = "prism: CYFR";
+export const ASKING = "prism: CYFR";
 /** What it says of an answer in a thread of its person's own, which is as little as it says of anything that a home has. */
-const ANSWERED = (host) => [host, "New message."];
+export const ANSWERED = (host) => [host, "New message."];
 
 /** Whether what a notice says is one of these, as whoever took the application over would word none. */
 export const isOurs = (says, hosts) => [WORD, ASKS, ...hosts.map(ANSWERED)].some((own) => own.join() === says.join());
@@ -48,7 +48,7 @@ export async function shown({ root, ada, text }) {
 }
 
 /** The one notice that stands, once one does, which says `what`. */
-async function one({ notices }, what) {
+export async function one({ notices }, what) {
   const [[number, ...says], ...more] = await until(`the notice: ${what.join(", ")}`, async () => ((all) => all.length > 0 && all)(await notices.standing()));
   assert.deepEqual([says, more], [what, []]);
   return number;
@@ -104,11 +104,14 @@ export async function asksElsewhere(desk, asks, said) {
   await one(desk, ASKS);
   assert.deepEqual([await notices.news(), await notices.icon()], [[ASKS], 1]);
   assert.equal((await desk.before()).front, front, "they are at their browser still");
+  // Whoever has the app in sight beside it reads it there.
+  await desk.sees(SAYS.asks);
+  assert.ok(!(await desk.shows()).includes(SAYS.request), "what is asked waits for them");
   await desk.picture("asked-elsewhere");
   await desk.goesToApp();
   await until("the keyboard at the window that asks", async () => (await desk.before()).front === ASKING);
   await desk.sees(SAYS.request);
   await until("nothing asked of them elsewhere", async () => (await notices.standing()).length === 0);
   await app.allows();
-  said("what is asked while they are at their browser comes before nobody: the desktop says that CYFR waits for an answer, and not for what, and that is gone as they come");
+  said("what is asked while they are at their browser comes before nobody: the desktop says that CYFR waits for an answer, and not for what, and so does the app where it stands beside their browser, and that is gone as they come");
 }

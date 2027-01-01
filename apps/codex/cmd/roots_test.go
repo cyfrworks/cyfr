@@ -31,7 +31,7 @@ import (
 
 // The certificates of the tests' own authorities: the one the snapshot holds, and
 // the one that took its place since.
-var theirRoots, sinceRoots = sync.OnceValue(func() string { return authority("the snapshot's") }), sync.OnceValue(func() string { return authority("since") })
+var theirRoots, sinceRoots = sync.OnceValue(func() string { return authority("the backup's") }), sync.OnceValue(func() string { return authority("since") })
 
 // authority is a certificate that name signed itself, PEM.
 func authority(name string) string {
@@ -83,7 +83,7 @@ func TestTheCertificatesGoWithTheSnapshot(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := read(t, filepath.Join(r.dir, rootsPart)); !slices.Contains(m.Parts, rootsPart) || got != theirRoots() {
-				t.Fatalf("the snapshot holds %v, with the certificates %q", m.Parts, got)
+				t.Fatalf("the backup holds %v, with the certificates %q", m.Parts, got)
 			}
 			if err := os.WriteFile(at, []byte(sinceRoots()), 0o644); err != nil {
 				t.Fatal(err)
@@ -110,7 +110,7 @@ func TestMissingCertificatesAreBackBeforeTheStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr restore answered %v\n%s", err, out)
 	}
-	if got := read(t, "roots.pem"); got != theirRoots() || !strings.Contains(out, "Put roots.pem back, the certificates CYFR_CERTIFICATE_ROOTS names, which were not there.\n") {
+	if got := read(t, "roots.pem"); got != theirRoots() || !strings.Contains(out, "Restored roots.pem, the certificates that CYFR_CERTIFICATE_ROOTS names, which were missing.\n") {
 		t.Errorf("the certificates are %q, and the restore said\n%s", got, out)
 	}
 }
@@ -142,10 +142,10 @@ func TestARefusedRestoreTakesTheMissingCertificatesAwayAgain(t *testing.T) {
 			refuse(r)
 			before := treeOf(t, r.project)
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(out, "Put own/certs/roots.pem back") {
+			if err == nil || !strings.Contains(out, "Restored own/certs/roots.pem") {
 				t.Fatalf("cyfr restore answered %v, or did not put the certificates back first\n%s", err, out)
 			}
-			if !strings.Contains(out, "Took the certificates CYFR_CERTIFICATE_ROOTS names away again: they were not there before.\n") {
+			if !strings.Contains(out, "Removed the certificates that CYFR_CERTIFICATE_ROOTS names again, because they were missing before.\n") {
 				t.Errorf("it does not say that they are gone again:\n%s", out)
 			}
 			if after := treeOf(t, r.project); !maps.Equal(before, after) {
@@ -171,7 +171,7 @@ func TestCertificatesOutsideTheFolderAreNotWritten(t *testing.T) {
 		}
 		compose, env := read(t, "docker-compose.yml"), read(t, ".env")
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "Nothing was changed. Put the snapshot's copy there first:\n  "+shellQuote([]string{"cp", filepath.Join(r.dir, rootsPart), outside})) {
+		if err == nil || !strings.Contains(err.Error(), "Nothing was changed. Copy them there from the backup first:\n  "+shellQuote([]string{"cp", filepath.Join(r.dir, rootsPart), outside})) {
 			t.Fatalf("cyfr restore answered %v\n%s", err, out)
 		}
 		r.nothingStopped()
@@ -249,7 +249,7 @@ func TestCertificatesTakeNoPlaceOfCYFRsOwn(t *testing.T) {
 		r.tamper(name, theirRoots())
 		tampered := treeOf(t, r.project)
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "that is a place of CYFR's own in its folder; nothing was changed") {
+		if err == nil || !strings.Contains(err.Error(), "at a place that CYFR uses itself; nothing was changed") {
 			t.Errorf("%s: cyfr restore answered %v\n%s", name, err, out)
 		}
 		if after := treeOf(t, r.project); len(after) != len(before) || !maps.Equal(after, tampered) {
@@ -379,7 +379,7 @@ func TestMissingCertificatesWaitForTheLock(t *testing.T) {
 	r.engine.holder = "update"
 	defer func() { r.engine.holder = "" }()
 	var out bytes.Buffer
-	if err := runRestore(t.Context(), r.dir, true, &out, &out); err == nil || !strings.Contains(err.Error(), "Another cyfr command holds CYFR's lock") {
+	if err := runRestore(t.Context(), r.dir, true, &out, &out); err == nil || !strings.Contains(err.Error(), "Another cyfr command is running") {
 		t.Fatalf("cyfr restore answered %v\n%s", err, out.String())
 	}
 	if fileExists("roots.pem") {
@@ -395,9 +395,9 @@ func TestOnlyWholeCertificatesAreTakenOrPutBack(t *testing.T) {
 		"empty":                    {"", "it holds no certificate (PEM)"},
 		"text":                     {"a certificate", "it holds no certificate (PEM)"},
 		"a key alone":              {string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("x")})), "it holds no certificate (PEM)"},
-		"PEM of no certificate":    {string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")})), "a certificate in it does not read"},
-		"one cut off":              {whole[:len(whole)/2], "a certificate in it is not whole"},
-		"a whole one and half one": {whole + whole[:len(whole)/2], "a certificate in it is not whole"},
+		"PEM of no certificate":    {string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")})), "a certificate in it could not be read"},
+		"one cut off":              {whole[:len(whole)/2], "a certificate in it is not complete"},
+		"a whole one and half one": {whole + whole[:len(whole)/2], "a certificate in it is not complete"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", whole) })
@@ -456,7 +456,7 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 			return restore(r, filepath.Join(r.project, secret))
 		}, "what it names is not a folder."},
 		"a restore, an address": {func(r *restoreScenario) (string, error) { r.edit("https:", "x"); return restore(r, url) }, "what it names is not a folder."},
-		"a restore, outside":    {func(r *restoreScenario) (string, error) { return restore(r, "/nowhere/../nowhere/"+secret) }, "in a file outside CYFR's folder (CYFR_CERTIFICATE_ROOTS), and they do not read there (no such file or directory)."},
+		"a restore, outside":    {func(r *restoreScenario) (string, error) { return restore(r, "/nowhere/../nowhere/"+secret) }, "in a file outside CYFR's folder (CYFR_CERTIFICATE_ROOTS), which could not be read there (no such file or directory)."},
 		"a restore, a folder not to be written": {func(r *restoreScenario) (string, error) {
 			if os.Geteuid() == 0 {
 				r.t.Skip("root writes everywhere")
@@ -465,7 +465,7 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 				r.t.Fatal(err)
 			}
 			return restore(r, secret)
-		}, "this account may not write the place it names (CYFR_CERTIFICATE_ROOTS)"},
+		}, "this account does not have permission to write the place it names (CYFR_CERTIFICATE_ROOTS)"},
 		"another snapshot's bar": {func(r *restoreScenario) (string, error) {
 			r.edit(".env", string(r.live)+restoreBarrier+"="+secret+"\n")
 			return r.restore(true)
@@ -473,7 +473,7 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 		"cyfr up under a bar": {func(r *restoreScenario) (string, error) {
 			r.edit(".env", string(r.live)+restoreBarrier+"="+secret+"\n")
 			return "", refuseUndeclaredRestore()
-		}, "cyfr restore of <redacted> has not been declared"},
+		}, "cyfr restore of <redacted> was cut short"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
@@ -535,7 +535,7 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := restore(r, secret)
-		if err != nil || !strings.Contains(out, "Put the certificates CYFR_CERTIFICATE_ROOTS names back, which were not there.\n") || read(t, secret) != theirRoots() {
+		if err != nil || !strings.Contains(out, "Restored the certificates that CYFR_CERTIFICATE_ROOTS names, which were missing.\n") || read(t, secret) != theirRoots() {
 			t.Errorf("cyfr restore answered %v\n%s", err, out)
 		}
 		if strings.Contains(out, first) || strings.Contains(out, second) {
@@ -614,7 +614,7 @@ func anotherSettingIn(t *testing.T, named string) {
 			env := filepath.Join(r.dir, ".env")
 			raw := strings.Replace(read(t, env), access.RootsVar+"=roots.pem", access.RootsVar+"="+named, 1)
 			if err := os.WriteFile(env, []byte(raw), 0o600); err != nil || !strings.Contains(raw, named) {
-				t.Fatalf("the snapshot's .env names no other setting (%v)", err)
+				t.Fatalf("the backup's .env names no other setting (%v)", err)
 			}
 			return r.restore(true)
 		},

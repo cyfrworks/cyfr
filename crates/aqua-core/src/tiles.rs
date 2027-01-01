@@ -71,6 +71,16 @@ impl Asks {
         }
     }
 
+    /// The same in words, for its person.
+    pub const fn said(self) -> &'static str {
+        match self {
+            Self::None => "nothing",
+            Self::One => "one of its choices",
+            Self::Many => "one or more of its choices",
+            Self::Words => "an answer in words",
+        }
+    }
+
     pub fn parse(text: &str) -> Option<Self> {
         let all = [Self::None, Self::One, Self::Many, Self::Words];
         all.into_iter().find(|it| it.name() == text)

@@ -146,7 +146,7 @@ enum Breaks {
     Garbled,
 }
 
-const UNBEGUN: &str = "aqua: This is not answered yet:";
+const UNBEGUN: &str = "aqua: This isn't answered yet:";
 
 /// Ada answers, and is asked more behind that. By then she does not read. Her
 /// answer stands, what was asked behind it is kept and whoever asked is told,
@@ -230,7 +230,7 @@ async fn a_program_goes_on_with_its_session_after_a_turn_that_did_not_begin() {
     let context = texts(&posts[1]["context"]);
     assert_eq!(context.len(), 1, "{context:?}");
     assert!(
-        context[0].contains("This is not answered yet"),
+        context[0].contains("This isn't answered yet"),
         "{context:?}"
     );
 }
@@ -322,7 +322,7 @@ async fn that_nothing_begins_is_from_what_was_asked() {
     let mut told = None;
     while told.is_none() {
         if let ThreadEvent::Message(it) = events.next().await.unwrap().data
-            && it.body.starts_with("This is not answered yet")
+            && it.body.starts_with("This isn't answered yet")
         {
             told = Some(it.id);
         }

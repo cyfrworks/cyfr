@@ -22,8 +22,8 @@ const VERSION: u64 = 1;
 const OPERATION_PROSE: [&str; 4] = ["summary", "words", "cases", "comes_to"];
 /// What of a stream is.
 const STREAM_PROSE: [&str; 2] = ["summary", "cases"];
-/// The one keyword of a schema that is.
-const SCHEMA_PROSE: &str = "examples";
+/// The keywords of a schema that are.
+const SCHEMA_PROSE: [&str; 2] = ["examples", "x-words"];
 
 /// Why a catalog has no digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +156,7 @@ fn stream_part(name: &str, value: &Value) -> Result<Value, Undigested> {
     })
 }
 
-/// One schema without its `examples`, and every schema in it likewise: what
+/// One schema without what is said to people alone, and every schema in it likewise: what
 /// `properties` names, `items`, and each case of `oneOf`. A keyword that
 /// holds no schema is kept as it stands.
 fn typed(schema: &Value) -> Value {
@@ -180,7 +180,7 @@ fn typed(schema: &Value) -> Value {
     Value::Object(
         members
             .iter()
-            .filter(|(name, _)| *name != SCHEMA_PROSE)
+            .filter(|(name, _)| !SCHEMA_PROSE.contains(name))
             .map(keyword)
             .collect(),
     )
@@ -209,6 +209,7 @@ mod tests {
                 "properties": {
                     "words": {"type": "string", "maxLength": 80, "x-rust": "prima::EntryId", "examples": ["a"]},
                     "summary": {"type": "string", "maxLength": 9},
+                    "way": {"type": "string", "enum": ["in"], "x-words": {"in": "In words"}},
                     "examples": {"type": "array", "maxItems": 2,
                         "items": {"type": "string", "maxLength": 5, "examples": ["b"]}},
                     "cases": {"oneOf": [
@@ -263,6 +264,10 @@ mod tests {
             (
                 "an example of a member called words",
                 edited(r#"["a"]"#, r#"["z"]"#),
+            ),
+            (
+                "what a person is shown for a value",
+                edited(r#", "x-words": {"in": "In words"}"#, ""),
             ),
             ("an example in a list", edited(r#"["b"]"#, r#"["z"]"#)),
             ("an example in a case", edited(r#"["c"]"#, r#"["z"]"#)),
@@ -351,6 +356,10 @@ mod tests {
             (
                 "what is required",
                 edited(r#""required": ["words"]"#, r#""required": []"#),
+            ),
+            (
+                "one of a few values",
+                edited(r#""enum": ["in"]"#, r#""enum": ["out"]"#),
             ),
             ("a stream's lane", edited("interactive", "bulk")),
             (

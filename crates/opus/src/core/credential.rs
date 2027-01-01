@@ -12,6 +12,9 @@
 //! `Custody::mask` knows it.
 
 use prima::mask::MASK;
+use prima::net::is_credential;
+
+use crate::locus::brain::reason::CUT;
 
 /// The credentials a value alone tells: what each begins with, and how many
 /// characters of base64url follow, no more and no fewer.
@@ -21,7 +24,9 @@ const SIGNED: &str = "SFMyNTY.";
 const MAX_PAYLOAD: usize = 1_024;
 const SIGNATURE: usize = 43;
 
-/// The headers whose value is a credential.
+/// The headers whose value is a credential, whatever stands before their name and
+/// before a dash, beside those that Teller lets nobody else set
+/// (`prima::net::is_credential`).
 const HEADERS: [&str; 3] = ["authorization", "set-cookie", "cookie"];
 /// The words a credential stands after.
 const SCHEMES: [&str; 2] = ["bearer", "basic"];
@@ -36,6 +41,39 @@ pub(crate) fn masked(text: &str) -> String {
     let text = headers(&text);
     let text = schemes(&text);
     addresses(&text)
+}
+
+/// `text` with every mail address in it masked: a program that says why it did not
+/// do something may say who is signed in to it. What only looks like one goes with
+/// them, and so does one whose end was cut off. A name is a word like any other, and
+/// is not known for one.
+pub(crate) fn nameless(text: &str) -> String {
+    let in_name = |c: char| c.is_alphanumeric() || "._%+-'".contains(c);
+    let in_host = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-');
+    let mut out = String::with_capacity(text.len());
+    let mut kept = 0;
+    for (at, _) in text.match_indices('@') {
+        // Of one that holds two, the first took the second with it.
+        let Some(before) = text.get(kept..at) else {
+            continue;
+        };
+        let name = before.len() - before.trim_end_matches(in_name).len();
+        let after = &text[at + 1..];
+        let host = after.len() - after.trim_start_matches(in_host).len();
+        let is_cut = after[host..].starts_with(CUT);
+        let host = after[..host].trim_end_matches(['.', '-']);
+        let ends = host.rsplit_once('.').map(|(_, last)| last);
+        let is_end = |last: &str| {
+            last.chars().all(char::is_alphabetic) || last.to_ascii_lowercase().starts_with("xn--")
+        };
+        if name > 0 && (is_cut || ends.is_some_and(is_end)) {
+            out.push_str(&before[..before.len() - name]);
+            out.push_str(MASK);
+            kept = at + 1 + host.len();
+        }
+    }
+    out.push_str(&text[kept..]);
+    out
 }
 
 const fn is_base64url(byte: u8) -> bool {
@@ -129,16 +167,24 @@ fn headers(text: &str) -> String {
         if colon < kept {
             continue;
         }
-        let name = low[kept..colon].trim_end_matches([' ', '\t']);
+        // It is quoted where a request is told as JSON, which has any blank and any
+        // line break around the colon.
+        let before = &low[kept..colon];
+        let quoted = before.trim_end().strip_suffix(['"', '\'']);
+        let name = quoted.unwrap_or_else(|| before.trim_end_matches([' ', '\t']));
         let is_one = HEADERS.iter().any(|header| {
             let begins = name.strip_suffix(header).map(|before| kept + before.len());
             begins.is_some_and(|begins| begins_word(bytes, begins))
         });
-        if !is_one {
+        let in_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+        let word = &name[name.trim_end_matches(in_name).len()..];
+        if !is_one && !is_credential(word) {
             continue;
         }
-        let end = unit_end(bytes, colon + 1);
-        if end > colon + 1 {
+        let blank = |b: u8| b.is_ascii_whitespace() && quoted.is_some();
+        let value = colon + 1 + run(bytes, colon + 1, usize::MAX, blank);
+        let end = unit_end(bytes, value);
+        if end > value {
             out.push_str(&text[kept..=colon]);
             out.push(' ');
             out.push_str(MASK);
@@ -251,6 +297,11 @@ fn address(scheme: &str, rest: &str, out: &mut String) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
+    use prima::net::CREDENTIAL_HEADERS;
+    use prima::placement::{Place, Placement};
+
     use super::*;
 
     fn sample(letter: char, length: usize) -> String {
@@ -285,6 +336,92 @@ mod tests {
             "cyfr_sk_",
         ] {
             assert_eq!(masked(not_one), *not_one);
+        }
+    }
+
+    #[test]
+    fn nobody_is_named_by_their_mail_address() {
+        for (said, shown) in [
+            ("as bob@example.com.", "as [REDACTED]."),
+            ("<o'b.x+y@a-b.example.co.uk>, c", "<[REDACTED]>, c"),
+            ("a@b.com,c@d.org", "[REDACTED],[REDACTED]"),
+            ("é@bücher.example's", "[REDACTED]'s"),
+            ("bob@example.XN--P1AI.", "[REDACTED]."),
+            ("It is bob@exam…", "It is [REDACTED]…"),
+            ("It is bob@…", "It is [REDACTED]…"),
+            // None of these is one: a version, a handle and a place.
+            ("sonnet@20250101", "sonnet@20250101"),
+            ("x@1.2", "x@1.2"),
+            ("@bob at home.example", "@bob at home.example"),
+            (
+                "https://[REDACTED]@a.example/",
+                "https://[REDACTED]@a.example/",
+            ),
+            ("a @ b.com @", "a @ b.com @"),
+        ] {
+            assert_eq!(nameless(said), shown, "{said:?}");
+        }
+    }
+
+    /// Wherever a key is put in a request by what ships here, and in the other headers
+    /// that commonly carry one: a line that tells of it tells nobody the key.
+    #[test]
+    fn a_header_that_carries_a_key_tells_nobody_its_value() {
+        use crate::ops::program::Provider;
+        let mut names: Vec<String> = ["api-key", "x-goog-api-key", "proxy-authorization"]
+            .into_iter()
+            .chain(CREDENTIAL_HEADERS)
+            .map(str::to_owned)
+            .collect();
+        let header_of = |placement: &Placement| match placement.place() {
+            Place::Header { name, .. } => name.to_owned(),
+            Place::Query { .. } | Place::Path { .. } => panic!("a provider reads it in a header"),
+        };
+        for provider in [Provider::Anthropic, Provider::Openai, Provider::Xai] {
+            // Another one is another line here.
+            match provider {
+                Provider::Anthropic | Provider::Openai | Provider::Xai => {}
+            }
+            names.push(header_of(&provider.placed()));
+        }
+        // Of each reagent that ships, as its manifest has it.
+        let seed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed/entries/local/r");
+        let folders = |of: &Path| -> Vec<PathBuf> {
+            let all = std::fs::read_dir(of).unwrap();
+            all.map(|it| it.unwrap().path()).collect()
+        };
+        let mut shipped = 0;
+        for version in folders(&seed).iter().flat_map(|entry| folders(entry)) {
+            let manifest = std::fs::read(version.join("cyfr-manifest.json")).unwrap();
+            let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+            for need in manifest["needs"]
+                .as_object()
+                .into_iter()
+                .flat_map(|it| it.values())
+            {
+                if need["attach"]["in"] == "header" {
+                    shipped += 1;
+                    names.push(need["attach"]["name"].as_str().unwrap().to_owned());
+                }
+            }
+        }
+        assert!(shipped >= 3, "{names:?}");
+        for name in names {
+            for line in [
+                format!("{name}: fixture-only"),
+                format!("{}:fixture-only", name.to_ascii_uppercase()),
+                format!("It sent {name}: fixture-only and failed"),
+                format!("curl -H '{name}: fixture-only'"),
+                format!(r#"{{"{name}": "fixture-only"}}"#),
+                format!("{{\n\"{name}\":\n\"fixture-only\"\n}}"),
+                format!("{{\r\n\"{name}\"\r\n :\r\n\r\n\t\"fixture-only\",\r\n\"model\": \"m\"}}"),
+                format!("'{name}' :\n\n'fixture-only'"),
+                format!("{name}:\n  fixture-only"),
+            ] {
+                let masked = masked(&line);
+                assert!(!masked.contains("fixture"), "{line:?}: {masked}");
+                assert!(masked.contains(MASK), "{line:?}: {masked}");
+            }
         }
     }
 

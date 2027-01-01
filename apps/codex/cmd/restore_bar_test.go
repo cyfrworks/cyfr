@@ -14,7 +14,7 @@ import (
 	"github.com/cyfr/codex/internal/access"
 )
 
-const stillBarred = "it stays barred from starting"
+const stillBarred = "it stays blocked from starting"
 
 // Whoever had .env open since before the restore, and saves it, takes no bar away
 // and loses nothing: not where the restore is refused, not where it is not
@@ -59,10 +59,10 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 					r.liveElsewhere()
 				}
 				_, err := r.restore(true)
-				if err == nil || strings.Contains(err.Error(), stillBarred) || !strings.HasSuffix(err.Error(), "but for .env, which somebody changed since and which is left so. Start the stack again with 'cyfr up'") {
+				if err == nil || strings.Contains(err.Error(), stillBarred) || !strings.HasSuffix(err.Error(), "except for .env, which someone changed since and which stays so. Start CYFR again with 'cyfr up'") {
 					t.Fatalf("live %t: cyfr restore answered %v", live, err)
 				}
-				if !live && !strings.Contains(err.Error(), "somebody saved .env while the restore worked") {
+				if !live && !strings.Contains(err.Error(), "someone saved .env during the restore") {
 					t.Errorf("cyfr restore answered %v", err)
 				}
 				if got := read(t, ".env"); got != saved {
@@ -80,11 +80,11 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 			r.answer("late", saved)
 			r.answer("mark.exit", "1")
 			_, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), "could not be declared") || !strings.Contains(err.Error(), stillBarred) || !strings.Contains(err.Error(), "then remove "+access.RestoreRecord) {
+			if err == nil || !strings.Contains(err.Error(), "could not be told that it was restored") || !strings.Contains(err.Error(), stillBarred) || !strings.Contains(err.Error(), "then remove "+filepath.Join(r.project, filepath.FromSlash(access.RestoreRecord))) {
 				t.Fatalf("cyfr restore answered %v", err)
 			}
 			if got := read(t, blob); got != "blob" {
-				t.Fatalf("the snapshot is not back: %q", got)
+				t.Fatalf("the backup is not back: %q", got)
 			}
 			kept := func(saved string) {
 				t.Helper()
@@ -108,7 +108,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 			r.savedDuring(afterEveryChange, ".env")
 			r.answer("late", saved)
 			r.liveElsewhere()
-			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "other-host") || !strings.HasSuffix(err.Error(), stillBarred+". Run 'cyfr restore "+r.dir+"' again") {
+			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "other-host") || !strings.HasSuffix(err.Error(), stillBarred+". Run `"+restoreCommand(r.dir)+"` again") {
 				t.Fatalf("the restore run again answered %v", err)
 			}
 			untouched(t, r)
@@ -136,7 +136,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 				if err != nil {
 					t.Fatalf("cyfr restore answered %v\n%s", err, out)
 				}
-				if !strings.Contains(out, "Somebody saved .env while the restore worked. That is left as it is, and is not the snapshot's.\n") {
+				if !strings.Contains(out, "Someone saved .env during the restore. It stays as they saved it, and not as in the backup.\n") {
 					t.Errorf("the restore said\n%s", out)
 				}
 				if got := read(t, ".env"); got != saved {
@@ -166,7 +166,7 @@ func TestTheRestoresRecordBarsWhateverIsInIt(t *testing.T) {
 		before := treeOf(t, r.project)
 		out, restored := r.restore(true)
 		for command, err := range map[string]error{"restore": restored, "up": refuseUndeclaredRestore()} {
-			if err == nil || !strings.Contains(err.Error(), "its record, .cyfr/restore.env, does not say of which snapshot") {
+			if err == nil || !strings.Contains(err.Error(), "its note, .cyfr/restore.env, does not say which backup it was of") {
 				t.Errorf("under the record %q, cyfr %s answered %v\n%s", text, command, err, out)
 			}
 		}
@@ -194,7 +194,7 @@ func TestTheRestoresRecordBarsWhateverIsInIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.fake, "docker"), []byte(docker), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restore(true); err == nil || strings.Contains(err.Error(), stillBarred) || !strings.Contains(err.Error(), "it could not be barred from starting (") {
+	if _, err := r.restore(true); err == nil || strings.Contains(err.Error(), stillBarred) || !strings.Contains(err.Error(), "it could not be blocked from starting (") {
 		t.Fatalf("cyfr restore answered %v", err)
 	}
 }
@@ -221,7 +221,7 @@ func TestEnvHasTheBarAsLongAsTheRecordStands(t *testing.T) {
 			r.edit(".env", string(r.live)+"# saved\n")
 		}
 		os.Remove(filepath.Join(r.fake, "seen"))
-		if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be declared") {
+		if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be told that it was restored") {
 			t.Fatalf("the restore %s answered %v", what, err)
 		}
 		if calls := strings.Count(read(t, filepath.Join(r.fake, "seen")), "."); calls < 5 {
@@ -276,11 +276,11 @@ func TestAFileThatAppearsMeanwhileRefusesTheRestore(t *testing.T) {
 		t.Skip("the scenario's docker is a shell script")
 	}
 	for name, says := range map[string]string{
-		locusEnvFile:                  "CYFR's folder holds " + locusEnvFile + " and the snapshot has none",
-		"docker-compose.override.yml": "CYFR's folder holds docker-compose.override.yml and the snapshot has none",
-		"compose.override.yaml":       "CYFR's folder holds compose.override.yaml and the snapshot has none",
-		caddyfile:                     "CYFR's folder holds " + caddyfile + " and the snapshot has none",
-		"compose.yaml":                "the project holds compose.yaml and docker-compose.yml, of which docker compose loads one",
+		locusEnvFile:                  "CYFR's folder has " + locusEnvFile + " and the backup has none",
+		"docker-compose.override.yml": "CYFR's folder has docker-compose.override.yml and the backup has none",
+		"compose.override.yaml":       "CYFR's folder has compose.override.yaml and the backup has none",
+		caddyfile:                     "CYFR's folder has " + caddyfile + " and the backup has none",
+		"compose.yaml":                "CYFR's folder has compose.yaml and docker-compose.yml, of which docker compose reads one",
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.lose(caddyfile) })
@@ -288,7 +288,7 @@ func TestAFileThatAppearsMeanwhileRefusesTheRestore(t *testing.T) {
 			before := treeOf(t, r.project)
 			r.savedDuring(afterEveryChange, name)
 			_, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), says) || !strings.HasSuffix(err.Error(), "Start the stack again with 'cyfr up'") {
+			if err == nil || !strings.Contains(err.Error(), says) || !strings.HasSuffix(err.Error(), "Start CYFR again with 'cyfr up'") {
 				t.Fatalf("cyfr restore answered %v", err)
 			}
 			if got := read(t, name); got != lateEdit {
@@ -306,7 +306,7 @@ func TestAFileThatAppearsMeanwhileRefusesTheRestore(t *testing.T) {
 	// One that comes as the last part of the snapshot is in place is said.
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	r.savedDuringCall(afterEveryChange, "restore-declare", locusEnvFile)
-	if out, err := r.restore(true); err != nil || !strings.Contains(out, "Somebody saved "+locusEnvFile+" while the restore worked.") {
+	if out, err := r.restore(true); err != nil || !strings.Contains(out, "Someone saved "+locusEnvFile+" during the restore.") {
 		t.Errorf("cyfr restore answered %v\n%s", err, out)
 	}
 }

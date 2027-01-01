@@ -294,7 +294,7 @@ async fn a_credential_fits_only_what_has_it_where_it_is_bound_to_go() {
     };
     assert_eq!(why.reason.as_str(), "no_credential_fits");
     // Its person is told what is needed, and where they add it.
-    for said in ["sent as x-note: {}", "Credentials in Settings"] {
+    for said in ["sent as x-note: {}", "under Settings → Credentials"] {
         assert!(why.message.contains(said), "{}", why.message);
     }
 }
@@ -408,7 +408,7 @@ fn to_paths(paths: &[&str]) -> Value {
 /// Of what a card says, each fact of what stands there now, by its label.
 pub(super) fn of_before(facts: Vec<system::Fact>) -> Vec<(String, String)> {
     let is_of = |fact: &system::Fact| {
-        let labels = ["Takes the place of", "Used first", "What you share of it"];
+        let labels = ["Replaces", "Default", "Your shares of it"];
         labels.contains(&fact.label.as_str()) || fact.label.starts_with("Until now")
     };
     let of = facts.into_iter().filter(is_of);
@@ -608,7 +608,7 @@ async fn a_card_says_who_can_read_what_is_stored() {
                 .find(|it| it.label == label)
                 .map(|it| it.value.clone())
         };
-        (of("Who can read it").unwrap(), of("Whom it serves"))
+        (of("Who can read it").unwrap(), of("Who uses it"))
     };
     let addresses = "Nobody. CYFR sends it to the addresses here and nowhere else.";
     assert_eq!(says("api_key", false, true).await.0, addresses);
@@ -617,11 +617,14 @@ async fn a_card_says_who_can_read_what_is_stored() {
         (addresses.to_owned(), None)
     );
     let seen = says("api_key", true, true).await.0;
-    assert!(seen.contains("can send it anywhere it may reach"), "{seen}");
+    assert!(
+        seen.contains("can send it anywhere they can connect to"),
+        "{seen}"
+    );
     let bundle = says("bundle", true, false).await.0;
-    assert!(bundle.contains("CYFR sends it nowhere itself"), "{bundle}");
+    assert!(bundle.contains("CYFR itself sends it nowhere"), "{bundle}");
     let signs = says("signing", false, false).await.0;
-    assert!(signs.contains("compares signatures"), "{signs}");
+    assert!(signs.contains("checks signatures"), "{signs}");
 }
 
 /// What the card of `put` says of what stands there now: each of its facts that
@@ -632,7 +635,7 @@ async fn says_of_before(home: &Home, me: &Caller, put: Value) -> Vec<(String, St
 }
 
 /// Whoever replaces a credential is shown what stands there now and what will,
-/// whatever kinds the two are: that what it holds is gone, each thing that
+/// whatever kinds the two are: that it is no longer used, each thing that
 /// will be otherwise, and that it is used first no more. What stays as it is
 /// is not said twice, and a new one takes nothing's place.
 #[tokio::test]
@@ -652,11 +655,22 @@ async fn a_replacement_shows_what_stands_there_now() {
         facts.map(owned).collect::<Vec<_>>()
     };
     let gone = (
-        "Takes the place of",
-        "“OpenAI”. What it holds is gone for good once this is done.",
+        "Replaces",
+        "“OpenAI”. CYFR no longer uses the old one once this is done.",
     );
     key["revision"] = json!(2);
     assert_eq!(says_of_before(&home, &me, key.clone()).await, of(&[gone]));
+    // What code read of one is where it was read.
+    let mut read = a_key("Read", "api_key", BOT, 1);
+    read["disclosable"] = json!(true);
+    home.stores(&me, read.clone()).await;
+    read["revision"] = json!(2);
+    let was_read = (
+        "Replaces",
+        "“Read”. CYFR no longer uses the old one once this is done. Reagents and programs that \
+         read it may still have it. Revoke it where you got it, too.",
+    );
+    assert_eq!(says_of_before(&home, &me, read).await, of(&[was_read]));
 
     key["name"] = json!("Other");
     key["disclosable"] = json!(true);
@@ -666,17 +680,17 @@ async fn a_replacement_shows_what_stands_there_now() {
     let wider = of(&[
         gone,
         ("Until now: CYFR sent it only to", "api.example.com"),
-        (
-            "Until now: at these paths, and all below them",
-            "Every path",
-        ),
+        ("Until now: paths, and everything below them", "Every path"),
         (
             "Until now: sent as, with {} for the secret",
             "authorization: Bearer {}",
         ),
-        ("Until now: code may see it", "no"),
+        ("Until now: reagents and programs could read it", "no"),
         // What it was first among goes elsewhere in a request than it will.
-        ("Used first", "It is now, and is no more once this is done."),
+        (
+            "Default",
+            "It is the default now, and no longer is once this is done.",
+        ),
     ]);
     assert_eq!(says_of_before(&home, &me, key.clone()).await, wider);
 
@@ -687,17 +701,17 @@ async fn a_replacement_shows_what_stands_there_now() {
         ("Until now: kind", "API key"),
         ("Until now: provider", "openai.example"),
         ("Until now: CYFR sent it only to", "api.example.com"),
-        ("Until now: sent over, and at port", "https, 443"),
-        ("Until now: with these kinds of request", "POST"),
-        (
-            "Until now: at these paths, and all below them",
-            "Every path",
-        ),
+        ("Until now: protocol and port", "https, 443"),
+        ("Until now: request methods", "POST"),
+        ("Until now: paths, and everything below them", "Every path"),
         (
             "Until now: sent as, with {} for the secret",
             "authorization: Bearer {}",
         ),
-        ("Used first", "It is now, and is no more once this is done."),
+        (
+            "Default",
+            "It is the default now, and no longer is once this is done.",
+        ),
     ]);
     assert_eq!(says_of_before(&home, &me, signs).await, another);
 }
@@ -708,8 +722,8 @@ async fn a_replacement_shows_what_stands_there_now() {
 #[tokio::test]
 async fn a_replacement_says_that_it_puts_what_is_held_back_in_use() {
     let held_back = (
-        "Until now: in use".to_owned(),
-        "Held back since the restore. This puts it in use.".to_owned(),
+        "Until now: state".to_owned(),
+        "Suspended since the restore. This puts it back in use.".to_owned(),
     );
     for is_held_back in [true, false] {
         let home = home();
@@ -763,13 +777,13 @@ async fn a_replacement_tells_a_name_from_none() {
     let home = home();
     let me = home.alice().await;
     let mut key = a_key("OpenAI", "api_key", KEY, 1);
-    key["provider"] = json!("There was none");
+    key["provider"] = json!("None");
     home.stores(&me, key).await;
     let said = says_of_before(&home, &me, a_key("OpenAI", "api_key", KEY, 2)).await;
     let provider = said
         .iter()
         .find(|(label, _)| label == "Until now: provider");
-    assert_eq!(provider.unwrap().1, "There was none");
+    assert_eq!(provider.unwrap().1, "None");
 }
 
 /// A bundle is for code to see. Kept from code it would be of use to nothing,
@@ -899,9 +913,7 @@ async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
         let share = home.lends_key(owner, KEY, json!({ "everyone": {} })).await;
         let next = put(2, kind, paths, placement, disclosable);
         let said = says_of_before(&home, &me, next.clone()).await;
-        let ends = said
-            .iter()
-            .any(|(label, _)| label == "What you share of it");
+        let ends = said.iter().any(|(label, _)| label == "Your shares of it");
         assert_eq!(ends, !lent, "{on}");
         home.stores(&me, next).await;
         assert_eq!(home.offered(bob, share).await.is_some(), lent, "{on}");
@@ -1047,7 +1059,7 @@ async fn every_path_spelled_another_way_changes_nothing() {
     again["destination"] = to_paths(&["/"]);
     let said = says_of_before(&home, &me, again).await;
     let labels: Vec<_> = said.iter().map(|(label, _)| label.as_str()).collect();
-    assert_eq!(labels, ["Takes the place of"]);
+    assert_eq!(labels, ["Replaces"]);
 }
 
 /// Narrowing has the teller seal the same secret for less, as the next
@@ -1470,7 +1482,7 @@ async fn a_replaced_signing_secret_names_the_webhooks_it_signs_for() {
         }
         put
     };
-    let on = "Webhooks and chats that go on with it";
+    let on = "Webhooks and chats that keep working";
     let stops = "Webhooks and chats that stop until you set them up again";
     let named = format!("Webhook “Issues” ({paused}), Webhook “Pushes” ({pushes})");
     let says = async |card| {

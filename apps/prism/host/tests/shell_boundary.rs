@@ -299,7 +299,7 @@ fn the_channels_transport_is_the_pinned_one() {
 #[test]
 fn each_crate_is_built_of_what_was_reviewed() {
     const LINUX: &str = r#"cfg(target_os = "linux")"#;
-    let reviewed: [(&str, &str, &str, &[&str]); 8] = [
+    let reviewed: [(&str, &str, &str, &[&str]); 9] = [
         (
             "host",
             "dependencies",
@@ -358,13 +358,16 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "windows +Data_Xml_Dom +Security_Credentials_UI \
                  +UI_Notifications +Win32_Security_Cryptography \
                  +Win32_Storage_FileSystem \
+                 +Win32_System_Com \
                  +Win32_System_DataExchange +Win32_System_JobObjects \
-                 +Win32_System_Memory \
+                 +Win32_System_Memory +Win32_System_Ole \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
                  +Win32_System_Threading \
-                 +Win32_System_TpmBaseServices +Win32_System_WinRT \
+                 +Win32_System_TpmBaseServices +Win32_System_Variant \
+                 +Win32_System_WinRT +Win32_UI_Accessibility \
                  +Win32_UI_Input +Win32_UI_Input_KeyboardAndMouse \
                  +Win32_UI_Shell +Win32_UI_WindowsAndMessaging +std",
+                "windows-future +std",
             ],
         ),
         (
@@ -392,6 +395,14 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "dependencies",
             LINUX,
             &["gtk", "tauri-runtime-wry"],
+        ),
+        // Its picture beside the clock, by which the app is seen while its window is
+        // closed. Linux has one over the bus it has already, and a Mac has the Dock.
+        (
+            "shell",
+            "dependencies",
+            "cfg(windows)",
+            &["tauri +common-controls-v6 +tray-icon +wry"],
         ),
         (
             "shell",
@@ -513,6 +524,29 @@ fn one_library_speaks_tls() {
     let library = &sources()["lib.rs"];
     let run = library.split("pub fn run() {").nth(1).unwrap();
     assert!(run.trim_start().starts_with("prism_net::provide();"));
+}
+
+/// To take the front where Windows refuses it, the framework presses a key in the
+/// program that has it. So on Windows no window is given the focus by it, neither as
+/// it is made nor later: `prism_platform::front` asks the system alone.
+#[test]
+fn the_framework_gives_no_window_the_focus_on_windows() {
+    let mut found = 0;
+    for (name, source) in sources() {
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        for (before, line) in lines.iter().zip(&lines[1..]) {
+            if line.contains("set_focus(") {
+                assert_eq!(*before, "#[cfg(not(windows))]", "{name}: {line}");
+                found += 1;
+            }
+            if line.contains(".focused(") {
+                assert!(line.contains("&& !cfg!(windows)"), "{name}: {line}");
+                found += 1;
+            }
+        }
+    }
+    // A window as it is made, its page then, and a window that is to have it.
+    assert_eq!(found, 3);
 }
 
 /// Unsafe code is denied in the one crate that may have some, so each place

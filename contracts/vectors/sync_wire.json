@@ -82,7 +82,7 @@
     {"why": "one stream too many", "frame": "{\"t\":\"end\",\"id\":65,\"reason\":\"too_many\"}", "reads": {"id": 65, "reason": "too_many"}},
     {"why": "an answer", "frame": "{\"t\":\"ret\",\"id\":7,\"ok\":{\"sent\":{\"message\":\"msg_01a09fee-045b-770b-b745-a62792bb8798\",\"seq\":1,\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}}}", "reads": {"id": 7, "ok": "{\"sent\":{\"message\":\"msg_01a09fee-045b-770b-b745-a62792bb8798\",\"seq\":1,\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}}", "refusal": null}},
     {"why": "an answer of nothing", "frame": "{\"t\":\"ret\",\"id\":7,\"ok\":null}", "reads": {"id": 7, "ok": "null", "refusal": null}},
-    {"why": "a refusal", "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":{\"class\":\"conflict\",\"reason\":\"idempotency_key_reused\",\"message\":\"This call's key was used for another.\",\"stage\":\"once\"}}", "reads": {"id": 7, "ok": null, "refusal": {"class": "conflict", "reason": "idempotency_key_reused", "message": "This call's key was used for another.", "stage": "once"}}},
+    {"why": "a refusal", "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":{\"class\":\"conflict\",\"reason\":\"idempotency_key_reused\",\"message\":\"The request's ID was already used for another one.\",\"stage\":\"once\"}}", "reads": {"id": 7, "ok": null, "refusal": {"class": "conflict", "reason": "idempotency_key_reused", "message": "The request's ID was already used for another one.", "stage": "once"}}},
     {"why": "a change that waits for a card", "frame": "{\"t\":\"ret\",\"id\":8,\"refusal\":{\"class\":\"confirmation_required\",\"reason\":\"confirmation_required\",\"message\":\"Confirm this change first.\",\"stage\":\"fresh\",\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}}", "reads": {"id": 8, "ok": null, "refusal": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": "card_01a09fee-045b-770b-b745-a62792bb8798"}}},
     {"why": "a session that was signed out, a chat that was paused or has ended, or either whose person is let in no more", "frame": "{\"t\":\"revoke\",\"reason\":\"ended\"}", "reads": {"reason": "ended"}},
     {"why": "a session that reached its end", "frame": "{\"t\":\"revoke\",\"reason\":\"expired\"}", "reads": {"reason": "expired"}},
@@ -123,7 +123,7 @@
   "rets_refused": [
     {"why": "neither an answer nor a refusal", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}},
     {"why": "both, the refusal with a card to sign", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"ok\":{\"sent\":{\"message\":\"msg_01a09fee-045b-770b-b745-a62792bb8798\",\"seq\":1,\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}},\"refusal\":{\"class\":\"confirmation_required\",\"reason\":\"confirmation_required\",\"message\":\"Confirm this change first.\",\"stage\":\"fresh\",\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}},
-    {"why": "a refusal of a class there is none of", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":{\"class\":\"denied\",\"reason\":\"idempotency_key_reused\",\"message\":\"This call's key was used for another.\",\"stage\":\"once\"}}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}},
+    {"why": "a refusal of a class there is none of", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":{\"class\":\"denied\",\"reason\":\"idempotency_key_reused\",\"message\":\"The request's ID was already used for another one.\",\"stage\":\"once\"}}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}},
     {"why": "a confirmation that names no card", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":{\"class\":\"confirmation_required\",\"reason\":\"confirmation_required\",\"message\":\"Confirm this change first.\",\"stage\":\"fresh\"}}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}},
     {"why": "a refusal that is null", "id": 7, "frame": "{\"t\":\"ret\",\"id\":7,\"refusal\":null}", "reads": {"class": "corrupt", "reason": "unreadable_answer"}}
   ],
@@ -181,13 +181,13 @@
       {"kernel": "{\"t\":\"call\",\"id\":2,\"op\":\"message.send\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\",\"body\":\"Hi\"},\"idem\":\"k1\"}"},
       {"home": "{\"t\":\"ret\",\"id\":2,\"ok\":{\"sent\":{\"message\":\"msg_01a09fee-045b-770b-b745-a62792bb8798\",\"seq\":1,\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}}}"},
       {"kernel": "{\"t\":\"call\",\"id\":3,\"op\":\"message.send\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\",\"body\":\"Ho\"},\"idem\":\"k1\"}"},
-      {"home": "{\"t\":\"ret\",\"id\":3,\"refusal\":{\"class\":\"conflict\",\"reason\":\"idempotency_key_reused\",\"message\":\"This call's key was used for another.\",\"stage\":\"once\"}}"}
+      {"home": "{\"t\":\"ret\",\"id\":3,\"refusal\":{\"class\":\"conflict\",\"reason\":\"idempotency_key_reused\",\"message\":\"The request's ID was already used for another one.\",\"stage\":\"once\"}}"}
     ]},
     {"why": "a name there is none of is a refusal, and the socket goes on", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
       {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"call\",\"id\":1,\"op\":\"message.gone\",\"args\":{},\"idem\":\"k1\"}"},
-      {"home": "{\"t\":\"ret\",\"id\":1,\"refusal\":{\"class\":\"not_found\",\"reason\":\"not_offered_here\",\"message\":\"There is no such operation here.\",\"stage\":\"known\"}}"},
+      {"home": "{\"t\":\"ret\",\"id\":1,\"refusal\":{\"class\":\"not_found\",\"reason\":\"not_offered_here\",\"message\":\"This CYFR can't do that.\",\"stage\":\"known\"}}"},
       {"kernel": "{\"t\":\"pong\"}"}
     ]},
     {"why": "an item is sent against credit, and none past it", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [

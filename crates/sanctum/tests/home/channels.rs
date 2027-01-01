@@ -532,7 +532,7 @@ async fn a_chat_is_paired_by_a_credential_that_may_go_where_its_bridge_sends_it(
         let told = &*refusal.message;
         assert!(told.starts_with(&begins), "{told}");
         assert!(
-            told.ends_with("replace the token, with that allowed."),
+            told.ends_with("replace the token, and allow it then."),
             "{told}"
         );
         for part in says {
@@ -650,7 +650,7 @@ async fn a_pairing_is_signed_for_with_everything_it_uses_shown() {
         let reads = format!("{} can read every message", platform.name());
         assert!(sentence.contains(&reads), "{sentence}");
         let bot = format!("“telegram-studio” ({BOT})");
-        let mut expected = vec![("Bot", &*bot), ("Chat app", platform.word())];
+        let mut expected = vec![("Bot", &*bot), ("Chat app", platform.name())];
         expected.extend(beside.as_ref().map(|(label, named)| (*label, &**named)));
         expected.sort_unstable();
         // Nothing else: what the change is on is the bot, which is said.
@@ -791,7 +791,7 @@ async fn a_paired_chat_goes_by_no_token_that_came_to_go_elsewhere() {
 /// with a token that goes elsewhere.
 #[tokio::test]
 async fn a_replaced_token_names_the_chats_that_go_by_it() {
-    let on = "Webhooks and chats that go on with it";
+    let on = "Webhooks and chats that keep working";
     let stops = "Webhooks and chats that stop until you set them up again";
     for (platform, kept) in [
         (Platform::Telegram, vec![(BOT, "chat")]),
@@ -856,7 +856,7 @@ async fn a_chat_that_lacks_its_other_token_is_not_said_to_go_on() {
             let of_it = facts.iter().find(|fact| fact.value.contains(&named));
             of_it.map(|fact| fact.label.clone())
         };
-        let on = Some("Webhooks and chats that go on with it".to_owned());
+        let on = Some("Webhooks and chats that keep working".to_owned());
         assert_eq!(says().await, on, "{kept}");
         let broken = EntryId::parse(broken).unwrap();
         testing::places(&home.sanctum, broken, None).await;

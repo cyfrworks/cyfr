@@ -15,6 +15,7 @@ use crate::by_link::ByLink;
 use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::{AttemptId, SCHEME};
+use crate::oauth::Handed;
 use crate::outside::{Clock as _, Millis};
 use crate::passkeys::Ungiven;
 use crate::routes::Route;
@@ -333,6 +334,9 @@ impl App {
                     format!("create {generation} {}", home.host())
                 }
                 Act::DestroyMain { generation, .. } => format!("destroy {generation}"),
+                Act::HideMain => "hide".to_owned(),
+                Act::GiveWay => "give way".to_owned(),
+                Act::ShowMain => "show".to_owned(),
                 // The platform says so.
                 Act::DestroySystem { instance } => {
                     self.windows[1] += 1;
@@ -440,6 +444,13 @@ impl App {
                 Net::Look | Net::Redeem { .. } => panic!("a home answers it"),
             }
         }
+        // A Mac and GNOME take the window that asks off the screen with the
+        // application's, and tell nobody.
+        let asks = self.homes.surface.instance().is_some();
+        assert!(
+            !(asks && self.homes.is_unseen()),
+            "it asks where nobody sees it"
+        );
     }
 
     /// The network is told by which way a home is reached.
@@ -960,7 +971,7 @@ fn a_card_of_a_home_that_is_out_of_reach_stands_in_nobodys_way() {
     // Its person goes on with their other home, and with the list of them.
     app.told.clear();
     app.app(&host(1, "homes"));
-    assert_eq!(app.offers()[..2], ["* alice", "bob · 1 waiting"]);
+    assert_eq!(app.offers()[..2], ["* alice", "bob · 1 card waiting"]);
     app.chooses(Some(Choice::All));
     assert_eq!(app.shown["page"]["page"], "homes");
     assert_eq!(app.shown["page"]["homes"][1]["waiting"], 1);
@@ -3587,6 +3598,43 @@ fn the_security_page_hears_where_its_person_signs_in() {
     assert_eq!(app.frame("alice", "unsub")["id"], last);
 }
 
+/// What its person always allows is none of any stream's: the page is told to
+/// read it again as a card of theirs there ends with that, here or elsewhere,
+/// and by no other end and no other home's.
+#[test]
+fn the_security_page_hears_that_something_is_always_allowed() {
+    let mut app = App::live();
+    opens(&mut app, "security");
+    let is_told = |app: &mut App| {
+        let told = app.heard.iter().any(|it| it["t"] == "changes");
+        app.heard.clear();
+        told
+    };
+    app.heard.clear();
+    let ends = |nth: u8, verdict: &str| {
+        let mut card = line(nth);
+        for (name, is) in [
+            ("revision", json!(1)),
+            ("state", json!("settled")),
+            ("verdict", json!(verdict)),
+            ("verdicts", json!([])),
+        ] {
+            card[name] = is;
+        }
+        card
+    };
+    for (nth, verdict) in [(1, "allow_once"), (2, "deny")] {
+        app.card("alice", &ends(nth, verdict));
+        assert!(!is_told(&mut app), "{verdict}");
+    }
+    app.card("alice", &ends(3, "allow_always"));
+    assert!(is_told(&mut app));
+    app.closes();
+    app.heard.clear();
+    app.card("alice", &ends(4, "allow_always"));
+    assert!(!is_told(&mut app));
+}
+
 /// Where the system gives this app the passkeys of the account pages it is asked
 /// for one, twice on a new computer, and the page says each time what it is for.
 /// The browser is the other way, at each step.
@@ -3900,18 +3948,39 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     // again.
     let state = GrantState::parse(&format!("n.{DRAWN}")).unwrap();
     let now = app.now();
-    let acts = app.homes.handed_in(&origin("alice"), &state, false, now);
+    let acts = app
+        .homes
+        .handed_in(&origin("alice"), &state, Handed::Refused, now);
     app.done(acts);
     assert_eq!(app.shown["page"], not_finished);
     app.closes();
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
     // The home took it, and the application reads its accounts again.
     app.told();
-    let acts = app.homes.handed_in(&origin("alice"), &state, true, now);
+    let acts = app
+        .homes
+        .handed_in(&origin("alice"), &state, Handed::Taken, now);
     app.done(acts);
     let told = app.told();
     assert_eq!((told.len(), &told[0]["signed"]), (1, &json!(true)));
     assert!(!app.homes.surface.is_open());
+    // Nobody knows whether the home took it: its person is told so, the
+    // application reads its accounts again, and the code is not brought twice.
+    let mut app = begun();
+    assert_eq!(returns(&mut app), ["redeem alice.example"]);
+    app.told();
+    let acts = app
+        .homes
+        .handed_in(&origin("alice"), &state, Handed::Unknown, now);
+    app.done(acts);
+    // That something stands over the application is told it too.
+    let told = app.told();
+    let again = told.iter().filter(|it| it["signed"] == true).count();
+    assert_eq!(again, 1, "{told:?}");
+    let not_confirmed = json!({"page": "notice", "notice": "not_confirmed"});
+    assert_eq!(app.shown["page"], not_confirmed);
+    app.closes();
+    assert!(returns(&mut app).is_empty() && !app.homes.surface.is_open());
     let mut app = begun();
     app.reconnects("alice", ACT, 2);
     assert!(returns(&mut app).is_empty());
@@ -4321,6 +4390,7 @@ mod confirming;
 mod leaving;
 mod news;
 mod replaced;
+mod sight;
 mod ways;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()

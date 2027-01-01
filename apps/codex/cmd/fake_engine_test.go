@@ -63,6 +63,8 @@ type fakeStack struct {
 	startErr             error
 	// stalls is a Docker that lists no container until it is waited for no more.
 	stalls bool
+	// started, when set, is called once a start has brought the stack up.
+	started func()
 	// startCtx is the context the last start was given.
 	startCtx    context.Context
 	stopReceipt access.Receipt
@@ -154,8 +156,12 @@ func startedLocalFor(op, code string, payload map[string]string) access.Receipt 
 }
 
 // httpsOff is the tailnet_https_off payload of a machine joined with its
-// tailnet's HTTPS certificates off.
+// tailnet's HTTPS certificates off, and unservedHTTPSOff that of a CYFR that was
+// started on one.
 func httpsOff() map[string]string { return map[string]string{"name": "cyfr.tail1234.ts.net"} }
+func unservedHTTPSOff() map[string]string {
+	return map[string]string{"name": "cyfr.tail1234.ts.net", "started": "local"}
+}
 
 // receiptAnswered is a receipt as the engine's methods return it: with its
 // refusal as the error when it carries a code.
@@ -622,7 +628,8 @@ func (e *fakeEngine) derive(t access.Target, joinID string) (access.Derivation, 
 		cur.Publish = env["CYFR_PROXY_PUBLISH"]
 	}
 	cur.Trusted = env["CYFR_TRUSTED_PROXY_HOPS"] == "1"
-	cur.Link = env["CYFR_LINK"] == access.LinkOn
+	cur.Link = env["CYFR_LINK"]
+	cur.Head, _ = e.Head()
 	var join *access.Join
 	if j, ok := e.s.joined[joinID]; ok && t.Browser == access.BrowserTailnet {
 		join = &j
@@ -785,6 +792,9 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 		// A home that opens has its database from then on.
 		if err := e.opened(); err != nil {
 			return access.Receipt{}, err
+		}
+		if s.started != nil {
+			s.started()
 		}
 		// The receipt names the head the start brought up, as the
 		// engine's does.

@@ -75,16 +75,17 @@ pub mod toolserver {
                 kind: "toolserver",
             }),
             labels: &[
-                ("arguments", "With"),
-                ("declared", "Declared"),
+                ("arguments", "Input"),
+                ("declared", "Version of the tool"),
                 ("server", "Server"),
                 ("tool", "Tool"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &["arguments"],
             summary: "Use a tool of a server you connected.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"arguments\":{\"description\":\"With\",\"type\":\"object\"},\"declared\":{\"description\":\"Declared\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"server\":{\"description\":\"Server\",\"maxLength\":40,\"minLength\":1,\"type\":\"string\"},\"tool\":{\"description\":\"Tool\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"arguments\",\"server\",\"tool\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"arguments\":{\"description\":\"Input\",\"type\":\"object\"},\"declared\":{\"description\":\"Version of the tool\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"server\":{\"description\":\"Server\",\"maxLength\":40,\"minLength\":1,\"type\":\"string\"},\"tool\":{\"description\":\"Tool\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"arguments\",\"server\",\"tool\"],\"type\":\"object\"}",
             ),
             title: "Use this tool",
             sentence: None,
@@ -107,7 +108,7 @@ pub mod toolserver {
         }
     }
     impl ::prima::op::Keyed for ToolserverCall {}
-    /// Ask a tool server of yours again what it offers.
+    /// Ask a tool server of yours again which tools it offers.
     pub struct ToolserverCheck;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -169,10 +170,11 @@ pub mod toolserver {
             }),
             labels: &[("server", "Server")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "Ask a tool server of yours again what it offers.",
+            summary: "Ask a tool server of yours again which tools it offers.",
             args_schema: None,
-            title: "Ask this server again",
+            title: "Check this server again",
             sentence: None,
         };
         type Args = ToolserverCheckArgs;
@@ -185,7 +187,7 @@ pub mod toolserver {
             None
         }
     }
-    /// Connect a server whose tools your Aqua and your reagents may use.
+    /// Connect a server whose tools your Aqua and your reagents can use.
     pub struct ToolserverCreate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -255,14 +257,15 @@ pub mod toolserver {
                 arg: "server",
                 kind: "toolserver",
             }),
-            labels: &[("at", "At"), ("server", "Called"), ("tools", "Tools")],
+            labels: &[("at", "Address"), ("server", "Name"), ("tools", "Tools")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "Connect a server whose tools your Aqua and your reagents may use.",
+            summary: "Connect a server whose tools your Aqua and your reagents can use.",
             args_schema: None,
             title: "Connect this server",
             sentence: Some(
-                "What it offers can be used for you, and what is sent to it leaves this CYFR.",
+                "Its tools can be used for you, and what is sent to them leaves this CYFR.",
             ),
         };
         type Args = ToolserverCreateArgs;
@@ -329,12 +332,13 @@ pub mod toolserver {
             }),
             labels: &[("server", "Server")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Disconnect a tool server.",
             args_schema: None,
             title: "Disconnect this server",
             sentence: Some(
-                "Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that no other server is stops serving, and stays under Programs with its folder.",
+                "Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Automation → Programs with its folder.",
             ),
         };
         type Args = ToolserverDeleteArgs;
@@ -347,7 +351,7 @@ pub mod toolserver {
             None
         }
     }
-    /// How a tool server of yours is reached, and what it may offer.
+    /// How a tool server of yours is reached, and which tools it may offer.
     pub struct ToolserverInspect;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -410,8 +414,9 @@ pub mod toolserver {
             }),
             labels: &[("server", "Server")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "How a tool server of yours is reached, and what it may offer.",
+            summary: "How a tool server of yours is reached, and which tools it may offer.",
             args_schema: None,
             title: "How this server is set up",
             sentence: None,
@@ -533,6 +538,7 @@ pub mod toolserver {
             resource: None,
             labels: &[("after", "After"), ("server", "Server"), ("tool", "Tool")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "The tool servers you connected, what one of them offers, or one of its tools.",
             args_schema: Some(
@@ -547,7 +553,7 @@ pub mod toolserver {
             None
         }
     }
-    /// Change how a tool server of yours is reached, or what it may offer.
+    /// Change how a tool server of yours is reached, or which tools it may offer.
     pub struct ToolserverUpdate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -624,14 +630,15 @@ pub mod toolserver {
                 arg: "server",
                 kind: "toolserver",
             }),
-            labels: &[("at", "At"), ("server", "Called"), ("tools", "Tools")],
+            labels: &[("at", "Address"), ("server", "Name"), ("tools", "Tools")],
             whether: &[],
+            worded: &[],
             as_written: &[],
-            summary: "Change how a tool server of yours is reached, or what it may offer.",
+            summary: "Change how a tool server of yours is reached, or which tools it may offer.",
             args_schema: None,
             title: "Change this server",
             sentence: Some(
-                "What it offers can be used for you, and what is sent to it leaves this CYFR.",
+                "Its tools can be used for you, and what is sent to them leaves this CYFR.",
             ),
         };
         type Args = ToolserverUpdateArgs;
@@ -908,7 +915,7 @@ pub mod toolserver {
             '_,
             Result<ToolserverCallAnswer, ::prima::Refusal>,
         >;
-        /// Ask a tool server of yours again what it offers.
+        /// Ask a tool server of yours again which tools it offers.
         fn check(
             &self,
             call: ::sanctum::Admitted<ToolserverCheck>,
@@ -916,7 +923,7 @@ pub mod toolserver {
             '_,
             Result<ToolserverCheckAnswer, ::prima::Refusal>,
         >;
-        /// Connect a server whose tools your Aqua and your reagents may use.
+        /// Connect a server whose tools your Aqua and your reagents can use.
         fn create(
             &self,
             call: ::sanctum::Admitted<ToolserverCreate>,
@@ -940,7 +947,7 @@ pub mod toolserver {
             '_,
             Result<ToolserverDeleteAnswer, ::prima::Refusal>,
         >;
-        /// How a tool server of yours is reached, and what it may offer.
+        /// How a tool server of yours is reached, and which tools it may offer.
         fn inspect(
             &self,
             call: ::sanctum::Admitted<ToolserverInspect>,
@@ -956,7 +963,7 @@ pub mod toolserver {
             '_,
             Result<ToolserverListAnswer, ::prima::Refusal>,
         >;
-        /// Change how a tool server of yours is reached, or what it may offer.
+        /// Change how a tool server of yours is reached, or which tools it may offer.
         fn update(
             &self,
             call: ::sanctum::Admitted<ToolserverUpdate>,

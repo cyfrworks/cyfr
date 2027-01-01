@@ -59,7 +59,7 @@ const MAC = {
       async installs(file) {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
         const volume = join(scratch, "volume");
-        await run("hdiutil", ["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", volume, file]);
+        await run("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", volume, file]);
         await rm(APP, { recursive: true, force: true });
         await run("ditto", [join(volume, "CYFR.app"), APP]);
         await run("hdiutil", ["detach", "-quiet", volume]);
@@ -67,6 +67,21 @@ const MAC = {
       asks: (address) => run("nscurl", [address]),
       version: () => text(run("defaults", ["read", `${APP}/Contents/Info`, "CFBundleShortVersionString"], { check: false })),
       opens: () => run("open", ["--stdout", join(scratch, "said"), "--stderr", join(scratch, "said"), APP]),
+      /** By its window's own button, which leaves the app in the Dock where its person wants that. */
+      async closesWindow() {
+        await hand("goes", "prism");
+        await wait(500);
+        await hand("closes", "prism");
+      },
+      /** They put its window into the Dock, and quit it there. */
+      async quitsFromAway() {
+        await hand("goes", "prism");
+        await wait(500);
+        await hand("puts away", "prism");
+        await wait(1500);
+        await hand("quits", "prism");
+      },
+      ticks: (entry) => hand("chooses", "CYFR", entry),
       async closes() {
         await hand("goes", "prism");
         await wait(500);
@@ -91,6 +106,13 @@ const MAC = {
         await wait(1000);
         await desk.picture("is-it-you");
         await hand("types", "a file's text", own);
+        await until("the end of the system's question", async () => !(await desk.isAsked()));
+      },
+      /** Calls the system's own question off. */
+      async callsOff() {
+        await until("the system's question", desk.isAsked);
+        await wait(1000);
+        await desk.keys("Escape");
         await until("the end of the system's question", async () => !(await desk.isAsked()));
       },
       /** Whether the system asks them whether it is them. */

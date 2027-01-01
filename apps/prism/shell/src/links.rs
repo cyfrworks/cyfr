@@ -107,12 +107,35 @@ pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>)
         return;
     }
     let told = app.clone();
+    let is_start = link.is_none();
     app.state::<Early>().tells(link, move |link| {
         if let Some(shell) = told.try_state::<Shell>() {
+            // A page may open any link. One that nobody here waits for has no window
+            // come back that is closed.
+            let is_theirs = link.as_deref().map_or(is_start, |link| shell.awaits(link));
+            // Whoever starts the app again means it, and so does whoever comes back
+            // from where it sent them.
             let is_pressed = windows::is_pressed(press.as_deref());
-            windows::front(&told, press);
+            if is_theirs && is_pressed {
+                windows::comes_here(&told);
+            }
+            // By a start they mean the newer app that lies in this one's place, where
+            // one does. What a link is of is known to this one alone.
+            #[cfg(target_os = "linux")]
+            if is_start && crate::replaced::is() {
+                crate::replaced::pressed(press.clone());
+                shell.with(|homes, now| homes.gives_way(is_pressed, now));
+                if shell.is_quit() {
+                    return;
+                }
+                // They are asked first, and the press has this one come.
+                crate::replaced::pressed(None);
+            }
+            if is_theirs || !windows::is_closed() {
+                windows::front(&told, press, is_pressed);
+            }
             if let Some(link) = link {
-                shell.returned(&link, is_pressed);
+                shell.with(|homes, now| homes.returned(&link, now));
             }
         }
     });

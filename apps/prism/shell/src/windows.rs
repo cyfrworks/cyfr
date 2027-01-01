@@ -8,10 +8,13 @@
 use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
+#[cfg(not(target_os = "macos"))]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
+use prism_host::realm::sight::Closes;
 use prism_host::realm::{Calls, Homes};
 #[cfg(windows)]
 use tauri::webview::PlatformWebview;
@@ -26,8 +29,13 @@ use crate::popups;
 use crate::shell::held;
 use crate::{Shell, presses, refuse};
 
+mod sees;
+
+use sees::{App, Asks, Came, Happens, Sees, Stands, sees};
+
 /// Where the keyboard is, by what CYFR's own windows tell: each says when it
-/// has it and when it has it no more, and none says where it went then.
+/// has it and when it has it no more, and none says where it went then. On Windows
+/// the system is asked (`asks_windows`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Keyboard {
     /// With another program, or with nobody.
@@ -79,7 +87,11 @@ static IS_GOING: AtomicBool = AtomicBool::new(false);
 
 /// What it says meanwhile.
 #[cfg(target_os = "linux")]
-const LEFT: &str = "Press here to go on.";
+const LEFT: &str = "Press here to continue.";
+
+/// Whether its person closed the application's window and the app goes on: that
+/// window is out of their sight, and so is one that is made in its place.
+static IS_CLOSED: AtomicBool = AtomicBool::new(false);
 
 /// Whether the menu at the name is open. It has the keyboard then, which is
 /// CYFR's though none of its windows says so.
@@ -175,8 +187,33 @@ pub(crate) fn is_at(app: &AppHandle, label: &'static str) -> bool {
 /// Its person presses to quit by the close of a window, or in a Mac's Dock,
 /// wherever they are: a desktop's list of windows has that too. Answers whether
 /// that is held back. What says so comes before them by that press, and waits
-/// for them no more than they wait for it.
-fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
+/// for them no more than they wait for it. Not every desktop hands on that `press`.
+pub(crate) fn is_kept(app: &AppHandle, shell: &Shell, press: Option<String>) -> bool {
+    leads_before_them(app, press, || !shell.quits())
+}
+
+/// Its person pressed, and `does` what that comes to. Where that answers that
+/// something is asked or said first, it is before them by that press.
+pub fn leads_before_them(
+    app: &AppHandle,
+    press: Option<String>,
+    does: impl FnOnce() -> bool,
+) -> bool {
+    let was_at_one = is_at_one();
+    presses_here(app);
+    let is_asked = does();
+    if is_asked {
+        // They pressed at the desktop, and no window of the app's heard of it.
+        #[cfg(target_os = "linux")]
+        let press = press.or_else(crate::press::now);
+        brings(app, press, was_at_one);
+    }
+    is_asked
+}
+
+/// Its person presses at a window of CYFR's, or in the Dock, whoever has the
+/// keyboard: what comes by that comes before them.
+fn presses_here(app: &AppHandle) {
     {
         let mut keyboard = held(&KEYBOARD);
         if matches!(*keyboard, Keyboard::Elsewhere | Keyboard::Coming(_)) {
@@ -184,13 +221,185 @@ fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
         }
     }
     attends(app, true);
-    let is_kept = !shell.quits();
-    if is_kept && let Some(asking) = app.get_webview_window(SYSTEM) {
-        #[cfg(target_os = "linux")]
-        shows(app, &asking);
-        let _ = asking.set_focus();
+}
+
+/// Its person closes the window of `label`: the application's, or the host's where
+/// that is the only one. Answers whether the window is not to go by that. The app
+/// goes on out of their sight, or the program ends; and something may be asked or
+/// said first. A desktop that ends their session closes each window too, and has
+/// the program end.
+fn stays_open(app: &AppHandle, shell: &Shell, label: &str) -> bool {
+    let is_own = label == SYSTEM;
+    let goes_on = !prism_platform::session_ends();
+    // A panel that has not said yet whether it shows the app is waited for, and the
+    // window is closed again then.
+    #[cfg(target_os = "linux")]
+    if goes_on && crate::tray::is_awaited(app, label) {
+        return true;
     }
-    is_kept
+    // What is said first comes before them by that press, and is no news to them.
+    let mut closes = Closes::Ends;
+    leads_before_them(app, None, || {
+        if goes_on {
+            closes = shell.closes(is_own, crate::tray::seen(app));
+        }
+        closes == Closes::Held
+    });
+    match closes {
+        Closes::Ends => is_kept(app, shell, None),
+        Closes::Held => true,
+        // The application's is only out of sight, with its page as it is.
+        Closes::Unseen => true,
+        Closes::Closed => {
+            lets_go(app, label);
+            false
+        }
+    }
+}
+
+/// How often it is asked whether the app is seen still, while its window is closed.
+#[cfg(not(target_os = "macos"))]
+const LOOKS_AFTER: Duration = Duration::from_secs(5);
+
+/// How often the window was closed: only the last time is looked after.
+#[cfg(not(target_os = "macos"))]
+static CLOSED: AtomicUsize = AtomicUsize::new(0);
+
+/// Asks again and again whether the app is seen where its person was told, for as
+/// long as its window is closed. A Mac's Dock has it while it runs.
+#[cfg(not(target_os = "macos"))]
+fn looks_after(app: &AppHandle) {
+    let nth = CLOSED.fetch_add(1, Ordering::AcqRel) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(LOOKS_AFTER).await;
+            if !is_closed() || CLOSED.load(Ordering::Acquire) != nth {
+                return;
+            }
+            let its = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(shell) = its.try_state::<Shell>() {
+                    let seen = crate::tray::seen(&its);
+                    shell.with(|homes, now| homes.is_seen(seen, now));
+                }
+            });
+        }
+    });
+}
+
+/// Puts the application's window out of its person's sight, who closed it.
+pub fn hides(app: &AppHandle) {
+    #[cfg(not(target_os = "macos"))]
+    looks_after(app);
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        IS_CLOSED.store(true, Ordering::Release);
+        *held(&KEYBOARD) = Keyboard::Elsewhere;
+        attends(&app, false);
+        let Some(main) = app.get_webview_window(MAIN) else {
+            return;
+        };
+        // One that has the whole screen leaves that first.
+        #[cfg(target_os = "macos")]
+        if let Ok(main) = main.ns_window() {
+            prism_platform::hides(main);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = main.hide();
+        is_on_screen(&main, false);
+    });
+}
+
+/// Tells the page of the application's window whether it `is` on a screen: it
+/// draws then, and counts as one that is looked at. The other two systems tell it
+/// by themselves.
+fn is_on_screen(main: &tauri::WebviewWindow, is: bool) {
+    #[cfg(windows)]
+    let _ = match is {
+        true => main.as_ref().show(),
+        false => main.as_ref().hide(),
+    };
+    #[cfg(not(windows))]
+    let _ = (main, is);
+}
+
+/// Has it be seen again (`sees`).
+pub fn shows_again(app: &AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if !IS_CLOSED.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let Some(main) = app.get_webview_window(MAIN) else {
+            return;
+        };
+        let sees = sees(Happens {
+            app: App::Closed,
+            asks: asks(&app),
+            came: Came::Back,
+            is_here: is_here(&app),
+            has_front: has_front_again(),
+        });
+        #[cfg(target_os = "macos")]
+        prism_platform::hides_no_more();
+        is_on_screen(&main, true);
+        // In this turn, as it may be put away in the same.
+        #[cfg(target_os = "linux")]
+        if let Ok(window) = main.gtk_window() {
+            use gtk::prelude::{GtkWindowExt as _, WidgetExt as _};
+            window.set_focus_on_map(sees.app == Stands::Shown);
+            window.show_all();
+        }
+        if sees.app == Stands::PutAway {
+            puts_away(&main);
+        } else {
+            #[cfg(not(target_os = "linux"))]
+            let _ = main.show();
+        }
+        if sees.app == Stands::Shown {
+            to_the_front(&main);
+        } else {
+            let _ = main.request_user_attention(Some(UserAttentionType::Informational));
+        }
+    });
+}
+
+/// Has a window that nobody came for be there put away. On Wayland that is in the
+/// turn in which it is shown: it has the front with its first picture.
+fn puts_away(window: &tauri::WebviewWindow) {
+    // The framework has one that was made without the keyboard take none before its
+    // first picture, which this one has as its person comes.
+    #[cfg(target_os = "linux")]
+    if let Ok(window) = window.gtk_window() {
+        use gtk::prelude::{GtkWindowExt as _, WidgetExt as _};
+        window.set_accept_focus(true);
+        window.show_all();
+        window.iconify();
+    }
+    // Windows does it first, which leaves the keyboard where it is. The framework
+    // finds the window so then, and only takes note of it.
+    #[cfg(windows)]
+    if let Ok(its) = window.hwnd() {
+        prism_platform::shows_put_away(its);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window.minimize();
+    #[cfg(windows)]
+    let _ = window.show();
+}
+
+/// Whether its person closed the application's window, and the app goes on.
+pub(crate) fn is_closed() -> bool {
+    IS_CLOSED.load(Ordering::Acquire)
+}
+
+/// Its person opens the app again. The wall's tries have windows and no host.
+pub(crate) fn reopens(app: &AppHandle) {
+    match app.try_state::<Shell>() {
+        Some(shell) => shell.with(|homes, now| homes.reopens(now)),
+        None => shows_again(app),
+    }
 }
 
 /// Has whoever quits in a Mac's Dock told first what goes with that, as whoever
@@ -200,7 +409,7 @@ pub(crate) fn hears_the_dock(app: &AppHandle) {
     static APP: OnceLock<AppHandle> = OnceLock::new();
     extern "C" fn ends() -> bool {
         let app = APP.get().expect("it is asked once it is there");
-        !is_kept(app, &app.state::<Shell>())
+        !is_kept(app, &app.state::<Shell>(), None)
     }
     let _ = APP.set(app.clone());
     prism_platform::quits(ends);
@@ -221,13 +430,14 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
         if label == MAIN
             && let Some(asking) = app.get_webview_window(SYSTEM)
         {
-            #[cfg(target_os = "linux")]
             shows(app, &asking);
+            // Windows gives it to no window while it is at the application's.
             let is_from_it = matches!(came, Keyboard::In(SYSTEM) | Keyboard::Left(SYSTEM));
-            let is_given_back = is_from_it && WAS_HANDED_ON.load(Ordering::Acquire);
+            let is_given_back =
+                !cfg!(windows) && is_from_it && WAS_HANDED_ON.load(Ordering::Acquire);
             if !is_given_back {
                 WAS_HANDED_ON.store(true, Ordering::Release);
-                let _ = asking.set_focus();
+                to_the_front(&asking);
             }
         }
         #[cfg(target_os = "linux")]
@@ -240,6 +450,62 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
             presses::takes();
         }
         looks(app, label);
+    }
+}
+
+/// How long the page of a window in front may be without the keyboard. The engine
+/// takes it back by itself in a fraction of that, where it does.
+#[cfg(windows)]
+const TAKES_BACK: Duration = Duration::from_millis(100);
+
+/// The engine of `label` says whether its page `has` the keyboard, which is no word
+/// of who has it: as a screen reader presses, the page lets go of it for a moment
+/// while the window has it. Now and then it is left in a window of the engine's own
+/// by that, from where no key comes to the page, and is given back to it here.
+#[cfg(windows)]
+fn page_focused(app: &AppHandle, label: &'static str, has: bool) {
+    static SAID: AtomicUsize = AtomicUsize::new(0);
+    let nth = SAID.fetch_add(1, Ordering::AcqRel) + 1;
+    asks_windows(app);
+    if has {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(TAKES_BACK).await;
+        let _ = app.clone().run_on_main_thread(move || {
+            if SAID.load(Ordering::Acquire) == nth
+                && is_at(&app, label)
+                && let Some(window) = app.get_webview_window(label)
+            {
+                let _ = tell(&window, |webview| {
+                    prism_platform::page_hears(&webview.controller())
+                });
+            }
+        });
+    });
+}
+
+/// Windows is asked which of CYFR's windows is in front, each time that it may be
+/// another.
+#[cfg(windows)]
+fn asks_windows(app: &AppHandle) {
+    let now = [SYSTEM, MAIN].into_iter().find(|label| {
+        let window = app.get_webview_window(label).and_then(|it| it.hwnd().ok());
+        window.is_some_and(prism_platform::is_in_front)
+    });
+    let known = match *held(&KEYBOARD) {
+        Keyboard::In(label) => Some(label),
+        _ => None,
+    };
+    if now == known {
+        return;
+    }
+    if let Some(label) = known {
+        focused(app, label, false);
+    }
+    if let Some(label) = now {
+        focused(app, label, true);
     }
 }
 
@@ -281,37 +547,103 @@ fn attends(app: &AppHandle, is: bool) {
     }
 }
 
-/// Whether CYFR can put up no window now, and take none away for another,
-/// without coming before its person: on Wayland a desktop may give every new
-/// window the front, whatever that asks for, and they are at another program.
-/// What there is to say waits then behind the application's window, which they
-/// come to by a press.
-fn is_held_back(app: &AppHandle) -> bool {
+/// Whether a window has the front as it is shown, whatever it asks for: on Wayland
+/// a desktop may give it to every new one.
+fn has_front() -> bool {
     #[cfg(target_os = "linux")]
-    let is_wayland = crate::press::is_wayland();
+    let has = crate::press::is_wayland();
     #[cfg(not(target_os = "linux"))]
-    let is_wayland = false;
-    is_wayland && keyboard(app) == Keyboard::Elsewhere
+    let has = false;
+    has
 }
+
+/// Whether one has it that was out of sight. Windows gives the keyboard to such a
+/// one, whosever that is.
+fn has_front_again() -> bool {
+    has_front() || cfg!(windows)
+}
+
+/// Whether its person is here, by the keyboard.
+fn is_here(app: &AppHandle) -> bool {
+    keyboard(app) != Keyboard::Elsewhere
+}
+
+/// Whether they are at a window of CYFR's, or were a moment ago.
+fn is_at_one() -> bool {
+    matches!(*held(&KEYBOARD), Keyboard::In(_) | Keyboard::Left(_))
+}
+
+/// How the application's window stands.
+fn stands(app: &AppHandle) -> App {
+    match staying(app) {
+        _ if is_closed() => App::Closed,
+        None => App::Gone,
+        Some(main) if is_put_away(&main) => App::PutAway,
+        Some(_) => App::Open,
+    }
+}
+
+/// Whether the window that asks was made unseen, until its person comes. A Mac and
+/// Windows have one out of sight by themselves as well, and show that again.
+static WAITS: AtomicBool = AtomicBool::new(false);
 
 /// Whether what the host asks waits so.
 fn waits(app: &AppHandle) -> bool {
-    cfg!(target_os = "linux")
-        && app
-            .get_webview_window(SYSTEM)
-            .is_some_and(|it| matches!(it.is_visible(), Ok(false)))
+    asks(app) == Asks::New
+}
+
+/// How the window in which the host asks stands.
+fn asks(app: &AppHandle) -> Asks {
+    match app.get_webview_window(SYSTEM) {
+        None => Asks::Nothing,
+        Some(_) if WAITS.load(Ordering::Acquire) => Asks::New,
+        Some(_) => Asks::Seen,
+    }
+}
+
+/// What is theirs to see as `came` happens, with both windows as they are.
+fn follows(app: &AppHandle, came: Came) -> Sees {
+    sees(Happens {
+        app: stands(app),
+        asks: asks(app),
+        came,
+        is_here: is_here(app),
+        has_front: has_front(),
+    })
+}
+
+/// Whether `window` is nowhere but in the taskbar or the Dock. No window of Wayland
+/// is told so.
+fn is_put_away(window: &tauri::WebviewWindow) -> bool {
+    matches!(window.is_minimized(), Ok(true))
 }
 
 /// Its person is here: what waited is shown.
-#[cfg(target_os = "linux")]
 fn shows(app: &AppHandle, asking: &tauri::WebviewWindow) {
-    use gtk::prelude::WidgetExt as _;
-    if waits(app)
-        && let Ok(window) = asking.gtk_window()
-    {
-        window.show_all();
-        names(app);
+    if !WAITS.swap(false, Ordering::AcqRel) {
+        return;
     }
+    // The framework has one that was made without the keyboard take none before its
+    // first picture.
+    #[cfg(target_os = "linux")]
+    if let Ok(window) = asking.gtk_window() {
+        use gtk::prelude::{GtkWindowExt as _, WidgetExt as _};
+        window.set_accept_focus(true);
+        window.show_all();
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(window) = asking.ns_window() {
+        let below = staying(app).and_then(|main| main.ns_window().ok());
+        prism_platform::shows_over(window, below);
+    }
+    #[cfg(windows)]
+    {
+        let _ = asking.show();
+        if let Some(main) = staying(app) {
+            let _ = main.set_enabled(false);
+        }
+    }
+    names(app);
 }
 
 /// The application's window goes that stood without its page. Its person may have
@@ -344,7 +676,7 @@ const HOLDS: Duration = Duration::from_millis(50);
 /// on it, and the window goes as they come to CYFR.
 pub fn goes(window: &tauri::Window) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
-    if window.label() == MAIN && is_held_back(window.app_handle()) {
+    if window.label() == MAIN && has_front() && !is_here(window.app_handle()) && !is_closed() {
         return leaves(window);
     }
     destroys(window)
@@ -385,49 +717,65 @@ fn leaves(window: &tauri::Window) -> tauri::Result<()> {
             its.close();
         })?;
     }
-    calls_from(app);
+    calls_by(app, sees::Calls::Window);
     Ok(())
 }
 
-/// The host calls its person for something, or for nothing any more. Whoever is
-/// at another program is told by a notice, unless they want none. Where what is
-/// asked waits behind the application's window they hear of it by nothing else,
-/// and are told whatever they want.
+/// The host calls its person for something, or for nothing any more: each time
+/// anew, whether or not its window is there already. Whoever is at another program
+/// is told by a notice, unless they want none. Where no button in a taskbar could
+/// call them, as on Wayland or while the app is closed, they are told whatever they
+/// want. Where the system shows no notice, the picture of a closed one has its dot
+/// all the same, and the window does not come back for it.
 pub(crate) fn calls(app: &AppHandle, what: Option<Calls>) {
     let app = app.clone();
     // In the order in which the windows are made and go.
     let _ = app.clone().run_on_main_thread(move || {
+        // That they are signed in, or let in, waits for nobody.
+        let waits = matches!(what, Some(Calls::Card | Calls::Word | Calls::SignedOut));
+        crate::tray::asks(&app, waits);
         let Some(what) = what else {
             return crate::notice::asks_no_more();
         };
-        let waits = is_held_back(&app) && app.get_webview_window(MAIN).is_some();
-        let is_elsewhere = keyboard(&app) == Keyboard::Elsewhere;
-        if waits || (is_elsewhere && crate::menu::tells(&app)) {
+        let Some(by) = follows(&app, Came::Asked).calls else {
+            return;
+        };
+        if by == sees::Calls::Picture || has_front() || crate::menu::tells(&app) {
             crate::notice::asks(what);
+        }
+        if waits {
+            calls_by(&app, by);
         }
     });
 }
 
-/// The desktop shows no notice of what is asked: the window says so, where that
-/// waits behind it.
+/// The desktop shows no notice of what is asked: the window says so.
 #[cfg(target_os = "linux")]
 pub(crate) fn is_not_told(app: &AppHandle) {
-    if is_held_back(app) {
-        calls_from(app);
+    if let Some(by) = follows(app, Came::Asked).calls {
+        calls_by(app, by);
     }
 }
 
-/// Has the application's window say that something waits behind it, and the
-/// desktop tell its person.
-#[cfg(target_os = "linux")]
-pub(crate) fn calls_from(app: &AppHandle) {
+/// Calls its person beside a notice. The picture in the panel or beside the clock
+/// has its dot already (`tray::asks`). A Mac's Dock calls for a window that is out
+/// of sight too, and the title of one is marked that something waits behind.
+fn calls_by(app: &AppHandle, by: sees::Calls) {
     names(app);
-    if crate::notice::is_enough() {
+    let Some(main) = app.get_webview_window(MAIN) else {
+        return;
+    };
+    if by == sees::Calls::Picture && !cfg!(target_os = "macos") {
         return;
     }
-    if let Some(Ok(main)) = app.get_webview_window(MAIN).map(|it| it.gtk_window()) {
+    #[cfg(target_os = "linux")]
+    if !crate::notice::is_enough()
+        && let Ok(main) = main.gtk_window()
+    {
         crate::press::front(&main, None);
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = main.request_user_attention(Some(UserAttentionType::Informational));
 }
 
 /// The room that is left for the bar a desktop draws over a window, which
@@ -543,19 +891,47 @@ pub fn make<R: Resource>(
     if label == MAIN {
         window = window.menu(crate::menu::bar(app)?);
     }
-    // Where CYFR is not the program in front, a window of its own opens
-    // without the focus, and the system is asked to call for its person's
-    // attention. One that stands for a window that was put away is put away.
-    // So is one that is held back with no other to wait behind, unless it is among
-    // the first of a program that nobody pressed for.
-    let over = staying(app).filter(|_| label == SYSTEM);
-    let is_behind = over.is_some() && is_held_back(app);
-    let is_late = !is_behind && is_held_back(app) && WAS_HERE.load(Ordering::Acquire);
-    let stands_for_one = label == MAIN && WAS_PUT_AWAY.swap(false, Ordering::AcqRel);
-    let is_away = is_late || stands_for_one;
-    let calls = is_away || keyboard(app) == Keyboard::Elsewhere;
-    window = window.focused(!calls);
-    window = window.visible(!is_behind);
+    let is_asking = label == SYSTEM;
+    let over = staying(app).filter(|_| is_asking);
+    // The first windows of a program that nobody pressed for open as the desktop
+    // has it.
+    let has_front = has_front() && WAS_HERE.load(Ordering::Acquire);
+    let is_here = is_here(app);
+    let happens = match is_asking {
+        true => Happens {
+            app: stands(app),
+            asks: Asks::New,
+            came: Came::Asked,
+            is_here,
+            has_front,
+        },
+        false => Happens {
+            // One that stands for a window that was put away is put away.
+            app: match WAS_PUT_AWAY.swap(false, Ordering::AcqRel) {
+                true => App::PutAway,
+                false => App::Gone,
+            },
+            asks: asks(app),
+            came: Came::Back,
+            is_here,
+            has_front,
+        },
+    };
+    let sees = sees(happens);
+    // One whose person closed the app is out of their sight.
+    let is_closed = !is_asking && is_closed();
+    // The application comes first, and what is asked before it.
+    let is_led = is_asking && is_here && happens.app == App::PutAway;
+    let stands = match is_asking {
+        true if is_led => Stands::Unseen,
+        true => sees.asks,
+        false if is_closed => Stands::Unseen,
+        false => sees.app,
+    };
+    // To give a window the focus as it is made, the framework presses a key on
+    // Windows where that is refused.
+    window = window.focused(stands == Stands::Shown && !cfg!(windows));
+    window = window.visible(stands != Stands::Unseen);
     if label == MAIN {
         IS_GOING.store(false, Ordering::Release);
         IS_LEFT.store(false, Ordering::Release);
@@ -563,6 +939,7 @@ pub fn make<R: Resource>(
         window = window.title(title(app));
     }
     if label == SYSTEM {
+        WAITS.store(stands == Stands::Unseen, Ordering::Release);
         WAS_HANDED_ON.store(false, Ordering::Release);
         // No higher than its screen has room for, with the bar a desktop
         // draws over it: what it shows scrolls then, with its answers in
@@ -571,7 +948,10 @@ pub fn make<R: Resource>(
             .inner_size(520.0, 640.0)
             .prevent_overflow_with_margin(tauri::LogicalSize::new(0.0, FRAME))
             .resizable(false);
-        if let Some(main) = over {
+        // A Mac shows a window as it is tied to another: one that waits is tied as its
+        // person comes (`shows`).
+        let is_tied_later = cfg!(target_os = "macos") && stands == Stands::Unseen;
+        if let Some(main) = over.filter(|_| !is_tied_later) {
             window = window.parent(&main)?;
         }
     } else {
@@ -584,27 +964,41 @@ pub fn make<R: Resource>(
             .prevent_overflow();
     }
     let window = window.center().build()?;
-    // In this same turn: on Wayland it has the front with its first picture.
-    #[cfg(target_os = "linux")]
-    if is_away && let Ok(window) = window.gtk_window() {
-        use gtk::prelude::GtkWindowExt as _;
-        window.iconify();
+    if stands == Stands::PutAway {
+        puts_away(&window);
     }
     window.resources_table().add(made);
     // Its page has the keyboard as soon as its person comes to the window, and
     // takes their first press. The framework sees to that where a window is
     // made with the focus, and on Windows for every one.
     #[cfg(not(windows))]
-    if calls {
-        let _ = window.as_ref().set_focus();
-    }
+    let _ = (stands != Stands::Shown).then(|| window.as_ref().set_focus());
     // Whose the keyboard is, each window says by itself, wherever it was made.
     let its = app.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::Focused(has) = event {
+            #[cfg(windows)]
+            page_focused(&its, label, *has);
+            #[cfg(not(windows))]
             focused(&its, label, *has);
         }
     });
+    #[cfg(windows)]
+    {
+        let (its, of) = (app.clone(), window.hwnd()?);
+        // Once the system is done with the one and the other.
+        let asks = move || {
+            let app = its.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = app.clone().run_on_main_thread(move || asks_windows(&app));
+            });
+        };
+        // It may be there already.
+        asks();
+        if let Err(why) = prism_platform::changes_front(of, asks) {
+            eprintln!("whether the {label} window comes to the front is not told: {why}");
+        }
+    }
     // Where none is seen, the list of homes comes in the place of the menu at the
     // name.
     if label == MAIN
@@ -623,13 +1017,17 @@ pub fn make<R: Resource>(
     if is_told.is_err() {
         // None stays open whose engine does as a page says.
         let _ = destroys(&window.as_ref().window());
-    } else if is_away {
-        #[cfg(not(target_os = "linux"))]
-        let _ = window.minimize();
-    } else if is_behind {
-        #[cfg(target_os = "linux")]
-        calls_from(app);
-    } else if calls {
+    } else if is_closed {
+        // Nobody is called to what they do not see.
+        is_on_screen(&window, false);
+    } else if is_led {
+        brings(app, None, false);
+    } else if stands == Stands::Shown {
+        #[cfg(windows)]
+        to_the_front(&window);
+    } else if stands == Stands::Unseen {
+        calls_by(app, sees::Calls::Window);
+    } else if sees.calls.is_some() {
         let _ = window.request_user_attention(Some(UserAttentionType::Informational));
     }
     is_told
@@ -648,13 +1046,13 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         WindowEvent::CloseRequested { api, .. } if label == SYSTEM && shell.leaves(label) => {
             api.prevent_close();
         }
-        // Closing the application's window quits. So does closing the host's
-        // where there is no other; over the application it only puts off what
-        // is asked.
+        // Closing the application's window has the app go on without one, or
+        // quits. So does closing the host's where there is no other; over the
+        // application it only puts off what is asked.
         WindowEvent::CloseRequested { api, .. }
             if label == MAIN || app.get_webview_window(MAIN).is_none() =>
         {
-            if is_kept(app, &shell) {
+            if stays_open(app, &shell, label) {
                 api.prevent_close();
             }
         }
@@ -788,15 +1186,13 @@ fn names(app: &AppHandle) {
     }
 }
 
-/// Its person pressed on a notice of the app's, which comes before them. Not
-/// every desktop hands on that press.
-pub(crate) fn comes(app: &AppHandle, press: Option<String>) {
+/// Its person pressed for the app: on a notice of its, on its picture or in a menu
+/// of that, or in the Dock. Not every desktop hands on that `press`.
+pub fn comes(app: &AppHandle, press: Option<String>) {
     #[cfg(target_os = "linux")]
     let press = press.or_else(crate::press::now);
-    if is_pressed(press.as_deref()) {
-        comes_here(app);
-    }
-    front(app, press);
+    comes_here(app);
+    front(app, press, true);
 }
 
 /// Whether whoever comes with `press` pressed for it. On Linux a start may come
@@ -805,43 +1201,110 @@ pub(crate) fn is_pressed(press: Option<&str>) -> bool {
     press.is_some() || cfg!(not(target_os = "linux"))
 }
 
-/// Brings the app before its person, who pressed for it elsewhere: what the
-/// host asks, where it asks, and the application otherwise. No system is made
-/// to where nobody did.
-pub fn front(app: &AppHandle, press: Option<String>) {
+/// Somebody starts the app, or comes back to it. Where that `is_pressed` by its
+/// person they have it before them, and else it only calls. Where its window is
+/// closed, it is opened by that.
+pub(crate) fn front(app: &AppHandle, press: Option<String>, is_pressed: bool) {
+    let was_at_one = is_at_one();
+    reopens(app);
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
-        let is_there = |label: &&str| *label == MAIN || press.is_some() || !waits(&app);
-        let mut windows = [SYSTEM, MAIN].into_iter().filter(is_there);
-        let Some(window) = windows.find_map(|label| app.get_webview_window(label)) else {
-            return;
+        let came = match is_pressed {
+            true => Came::Pressed,
+            false => Came::Back,
         };
-        #[cfg(target_os = "linux")]
-        if window.label() == SYSTEM {
-            shows(&app, &window);
+        let sees = follows(&app, came);
+        if sees.front.is_some() {
+            brings(&app, press, was_at_one);
+        } else if let Some(by) = sees.calls {
+            calls_by(&app, by);
         }
-        // On Linux a start may come with no press of anybody's: a window that
-        // was put away stays so then, and the desktop is told.
-        #[cfg(target_os = "linux")]
-        {
-            if press.is_some() {
-                let _ = window.unminimize();
-            }
-            if let Ok(window) = window.gtk_window() {
-                crate::press::front(&window, press.as_deref());
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = window.unminimize();
-        // The start that was pressed for handed on its right to the front.
-        #[cfg(windows)]
-        if let Ok(window) = window.hwnd() {
-            prism_platform::front(window);
-        }
-        // A Mac brings a program to the front with the link it tells it of.
-        #[cfg(not(target_os = "linux"))]
-        drop(press);
     });
+}
+
+/// Has its person see both windows: the application, and before it what the host
+/// asks, where it asks. No system is made to where nobody pressed. They may have
+/// pressed while they `were_at_one` of them.
+fn brings(app: &AppHandle, press: Option<String>, were_at_one: bool) {
+    let (main, asking) = (staying(app), app.get_webview_window(SYSTEM));
+    // A Mac takes a while to bring the application back, and gives it the keyboard
+    // once it is there. What waited comes then (`focused`).
+    let is_on_its_way = cfg!(target_os = "macos") && main.as_ref().is_some_and(is_put_away);
+    [&main, &asking].into_iter().flatten().for_each(comes_back);
+    #[cfg(target_os = "linux")]
+    if press.is_none() && has_front() && !were_at_one {
+        comes_anew(main.as_ref(), asking.as_ref());
+    }
+    if let Some(asking) = asking.as_ref().filter(|_| !is_on_its_way) {
+        shows(app, asking);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(Ok(window)) = comes_first(main, asking).map(|it| it.gtk_window()) {
+        crate::press::front(&window, press.as_deref());
+    }
+    // A window on its way has the keyboard only where the program is in front.
+    #[cfg(target_os = "macos")]
+    prism_platform::comes_forward();
+    // To Windows the start that was pressed for handed on its right to the front.
+    #[cfg(not(target_os = "linux"))]
+    if let Some(window) = asking.or(main) {
+        to_the_front(&window);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (press, were_at_one);
+}
+
+/// Shows both windows as new ones. Wayland brings back none that was put away but
+/// by a press that the desktop handed on, and has a new one before its person.
+#[cfg(target_os = "linux")]
+fn comes_anew(main: Option<&tauri::WebviewWindow>, asking: Option<&tauri::WebviewWindow>) {
+    use gtk::prelude::WidgetExt as _;
+    for window in [asking, main].into_iter().flatten() {
+        if let Ok(window) = window.gtk_window() {
+            window.hide();
+        }
+    }
+    if let Some(Ok(main)) = main.map(tauri::WebviewWindow::gtk_window) {
+        main.show_all();
+    }
+    WAITS.store(asking.is_some(), Ordering::Release);
+}
+
+/// Brings `window` back from where it was put away. On Linux that is in this same
+/// turn: the framework does it after what is done to the next.
+fn comes_back(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    if let Ok(window) = window.gtk_window() {
+        use gtk::prelude::GtkWindowExt as _;
+        window.deiconify();
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window.unminimize();
+}
+
+/// Which of the two takes the press. On Wayland nothing else brings back a window
+/// that was put away, and the application's has what asks come with it. One that
+/// stands there without its page is about to go.
+#[cfg(target_os = "linux")]
+fn comes_first(
+    main: Option<tauri::WebviewWindow>,
+    asking: Option<tauri::WebviewWindow>,
+) -> Option<tauri::WebviewWindow> {
+    if crate::press::is_wayland() && !IS_LEFT.load(Ordering::Acquire) {
+        main.or(asking)
+    } else {
+        asking.or(main)
+    }
+}
+
+/// Gives `window` the keyboard, on Windows where that lets this program.
+fn to_the_front(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(window) = window.hwnd() {
+        prism_platform::front(window);
+    }
+    #[cfg(not(windows))]
+    let _ = window.set_focus();
 }
 
 /// The application's window, where there is one and it is not about to go.
@@ -864,7 +1327,8 @@ pub(crate) fn lets_go(app: &AppHandle, label: &str) {
     if label == MAIN {
         IS_GOING.store(true, Ordering::Release);
         if let Some(asking) = app.get_webview_window(SYSTEM) {
-            stands_alone(&asking);
+            let main = app.get_webview_window(MAIN);
+            stands_alone(app, &asking, main.as_ref().is_some_and(is_put_away));
         }
     }
     #[cfg(windows)]
@@ -875,15 +1339,15 @@ pub(crate) fn lets_go(app: &AppHandle, label: &str) {
     }
 }
 
-/// The window that asks belongs to the application's no more.
-fn stands_alone(asking: &tauri::WebviewWindow) {
+/// The window that asks belongs to the application's no more, which `was_away` or
+/// not. Where it was out of sight with that, it is now as one is that is asked with
+/// no application there.
+fn stands_alone(app: &AppHandle, asking: &tauri::WebviewWindow, was_away: bool) {
+    let is_unseen = matches!(asking.is_visible(), Ok(false));
     #[cfg(target_os = "linux")]
-    {
+    if let Ok(window) = asking.gtk_window() {
         use gtk::prelude::GtkWindowExt as _;
-        shows(asking.app_handle(), asking);
-        if let Ok(window) = asking.gtk_window() {
-            window.set_modal(false);
-        }
+        window.set_modal(false);
     }
     #[cfg(target_os = "macos")]
     if let Ok(window) = asking.ns_window() {
@@ -895,12 +1359,30 @@ fn stands_alone(asking: &tauri::WebviewWindow) {
         prism_platform::stands_alone(window);
         let _ = asking.set_skip_taskbar(false);
     }
-    // It went out of sight with the application's as that was put away, and no
-    // start would bring it back. It is put away itself from now.
-    #[cfg(not(target_os = "linux"))]
-    if let (Ok(false), Ok(false)) = (asking.is_visible(), asking.is_minimized()) {
-        let _ = asking.minimize();
+    if !is_unseen || is_closed() {
+        return;
     }
+    let sees = sees(Happens {
+        app: App::Gone,
+        asks: Asks::New,
+        came: Came::Asked,
+        is_here: is_here(app),
+        has_front: was_away || has_front_again(),
+    });
+    match sees.asks {
+        Stands::Shown => return shows(app, asking),
+        Stands::PutAway => puts_away(asking),
+        _ => {
+            #[cfg(target_os = "linux")]
+            if let Ok(window) = asking.gtk_window() {
+                use gtk::prelude::WidgetExt as _;
+                window.show_all();
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = asking.show();
+        }
+    }
+    WAITS.store(false, Ordering::Release);
 }
 
 /// While the host asks, the application takes no pointer and no key, for just as
@@ -932,16 +1414,22 @@ pub fn arrange(app: &AppHandle) {
         crate::menu::at::goes();
         return;
     };
+    // The taskbar passes over a window that takes nothing, and leaves the keyboard
+    // with no window of CYFR's. While what is asked waits, its person comes by the
+    // application's.
     #[cfg(windows)]
-    let _ = main.set_enabled(system.is_none());
+    let _ = main.set_enabled(system.is_none() || waits(app));
+    if is_closed() {
+        return;
+    }
     // The keyboard goes from one of CYFR's windows to the other: what asks
     // has it where the application had it, and the application where what
     // asked had it as it went.
-    let _ = match (system, keyboard(app)) {
-        (Some(system), Keyboard::In(MAIN) | Keyboard::Left(MAIN)) => system.set_focus(),
-        (None, Keyboard::Ours) => main.set_focus(),
-        _ => Ok(()),
-    };
+    match (system, keyboard(app)) {
+        (Some(system), Keyboard::In(MAIN) | Keyboard::Left(MAIN)) => to_the_front(&system),
+        (None, Keyboard::Ours) => to_the_front(&main),
+        _ => {}
+    }
 }
 
 #[cfg(test)]

@@ -87,7 +87,7 @@ impl Consumer for Work {
             let came = if built {
                 "is built"
             } else {
-                "could not be built"
+                "couldn't be built"
             };
             messages::note(&rows, thread, &by, &format!("{entry} {came}."))?;
             turns.begins_next(ordered.thread)?.into_iter().collect()

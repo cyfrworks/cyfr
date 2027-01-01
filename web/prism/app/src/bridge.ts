@@ -91,10 +91,10 @@ export interface Bridged {
 
 const isHeld = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const unavailable: Refusal = { class: "unavailable", reason: "bridge_closed", message: "The application's connection to its host was closed.", stage: "surface" };
+const unavailable: Refusal = { class: "unavailable", reason: "bridge_closed", message: "This page lost its connection.", stage: "surface" };
 /** What a host says of what names a session that is over. It took nothing of it. */
 const over: Refusal = { class: "stale", reason: "epoch_over", message: "The session this was asked in is over.", stage: "surface" };
-const uncertain: Refusal = { class: "uncertain", reason: "uncertain", message: "The host did not acknowledge the message.", stage: "surface" };
+const uncertain: Refusal = { class: "uncertain", reason: "uncertain", message: "CYFR didn’t confirm that this arrived.", stage: "surface" };
 
 function postRefusal(error: unknown): Refusal {
   if (isHeld(error)) {

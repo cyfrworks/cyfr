@@ -42,7 +42,7 @@ const OF_PLAYS: &str = "plays.";
 const NO_SUCH_PLACE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("place_unreadable"),
-    "This is no place an answer before named.",
+    "You can't read from there. Continue from the point the last answer gave.",
 );
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,

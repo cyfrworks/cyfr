@@ -6,7 +6,7 @@ owner: sanctum
 
 operations:
   settings.get:
-    summary: How this CYFR is set up, and the most it lets anyone have.
+    summary: How this CYFR is set up, and its limits for each person.
     effect: read
     planes: [external]
     caller: person
@@ -61,7 +61,7 @@ operations:
   # not capped. `revision` is the one the caller read, so that two people's
   # changes are not laid over each other.
   settings.update:
-    summary: Change the most this CYFR lets anyone have.
+    summary: Change the limits of this CYFR for each person.
     effect: write
     planes: [external]
     caller: person
@@ -87,7 +87,7 @@ operations:
     comes_to: { updated: done }
     words:
       title: Change settings
-      labels: { caps: The most anyone may have }
+      labels: { caps: Limits for each person }
 
 $defs:
   # The most of each a person may have. One that is left out is not capped.

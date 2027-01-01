@@ -80,6 +80,8 @@ export interface StubHome {
   shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
+  /** Has the person answer the open card that is called `title` on another of their screens. */
+  answers(title: string, verdict: string): void;
   /** The word of an invitation's link, which lets one person in. */
   invite(): string;
   /** A device's one-time ticket, as its shell gets one over the device channel. */
@@ -363,7 +365,18 @@ export async function stubHome(options: Options): Promise<StubHome> {
   function end(card: string, state: string, verdict?: string): void {
     const held = cards.get(card);
     if (!held || held.state !== "open") return;
+    if (verdict === "allow_always") allowed.push({ answer: id("ans"), line: "http", caller: "Your Aqua", about: held.title, may_be_for_any: false });
     showCard({ ...held, state, ...(verdict ? { verdict } : {}) });
+  }
+
+  /** What the person always allows, each from the card they answered so. */
+  const allowed: Json[] = [];
+
+  /** Ends a card with its person's answer, on whichever screen they gave it. */
+  function settle(card: string, verdict: string): void {
+    end(card, "settled", verdict);
+    settled.get(card)?.(verdict);
+    settled.delete(card);
   }
 
   // ── operations ─────────────────────────────────────────────
@@ -463,7 +476,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if ((args.opened_with !== undefined) !== (args.platform === "slack") || (args.signed_with !== undefined) !== (args.platform === "whatsapp")) {
           return { refusal: refusal("invalid_argument", "channel_credentials_mismatch", "Slack is paired with a token to connect with, WhatsApp with a signing secret, and no other chat app with either.", "fresh") };
         }
-        const waits = fresh(frame, "Pair a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
+        const waits = fresh(frame, "Connect a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
           fact("Chat app", args.platform),
           fact("Bot", args.bot),
         ]);
@@ -475,10 +488,12 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (!lent || shareable(lent).shareable !== "now") return { refusal: refusal("invalid_argument", "credential_unbounded", "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.", "fresh") };
         const [[kind, who] = ["everyone", {}]] = Object.entries(args.audience);
         const whom = kind === "everyone" ? "this CYFR" : who;
-        const waits = fresh(frame, "Share this", "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
+        const waits = fresh(frame, "Share this", "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
         if (waits) return waits;
         return { ok: { shared: { share: id("shr") } } };
       }
+      case "system.answers":
+        return { ok: { answers: { answers: allowed, more: false } } };
       case "system.settle": {
         const card = cards.get(args.card);
         if (!card || card.state !== "open" || card.revision !== args.revision || !card.verdicts.includes(args.verdict)) {
@@ -494,9 +509,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } else if (waits) {
           confirmations.delete(args.card);
         }
-        end(args.card, "settled", args.verdict);
-        settled.get(args.card)?.(args.verdict);
-        settled.delete(args.card);
+        settle(args.card, args.verdict);
         return { ok: { settled: { card: args.card, revision: args.revision, verdict: args.verdict } } };
       }
       case "tile.list": {
@@ -679,7 +692,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       default: {
         const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
-        return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
+        return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
       }
     }
   }
@@ -777,6 +790,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
             readings.add(reading);
             deliver(reading, ++listsSeq, { item: { refresh: true, data: { change: 1 } } });
             deliver(reading, ++listsSeq, { snapshot: { at: Date.now(), revision: 0 } });
+          } else if (frame.stream === "session.changes") {
+            // Whoever reads where they are signed in is told at once to read it, and nothing here changes it.
+            readings.add(reading);
+            deliver(reading, 1, { item: { refresh: false, data: {} } });
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });
           }
@@ -1002,6 +1019,7 @@ document.getElementById("sign").onclick = () => {
       listsChanged();
     },
     raise: (card) => raise(card).verdict,
+    answers: (title, verdict) => settle([...cards.values()].find((card) => card.title === title && card.state === "open")!.card, verdict),
     invite() {
       const code = toBase64Url(randomBytes(32));
       invitations.add(code);

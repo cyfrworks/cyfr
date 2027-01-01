@@ -11,7 +11,7 @@ operations:
   # In the order of the threads' ids, those you have put away among them.
   # `more` says whether another page follows.
   shared_thread.list:
-    summary: The shared threads you sit in.
+    summary: The shared threads you are in.
     effect: read
     planes: [external]
     caller: person
@@ -45,7 +45,7 @@ operations:
   # ids. `more` says whether another page follows. Whoever is let in no more
   # is named to an administrator alone (`door.list`).
   shared_thread.everyone:
-    summary: Everyone of this CYFR, each by their name.
+    summary: Everyone on this CYFR, each by their name.
     effect: read
     planes: [external]
     caller: person
@@ -78,7 +78,7 @@ operations:
   # nobody is and there is no thread: each is someone the home lets in, and
   # together with the caller no more than a thread seats.
   shared_thread.create:
-    summary: Start a shared thread, with you in it and whoever you name.
+    summary: Start a shared thread with the people you name.
     effect: write
     planes: [external]
     caller: person
@@ -111,7 +111,7 @@ operations:
 
   # Two people have one pair, and asking again finds it.
   shared_thread.pair:
-    summary: Open the thread you and one other person have between you.
+    summary: Open the thread between you and one other person.
     effect: write
     planes: [external]
     caller: person
@@ -142,7 +142,7 @@ operations:
   # A page is in the order of the ids, and `more` says whether another
   # follows.
   shared_thread.people:
-    summary: Who sits in a shared thread you sit in.
+    summary: Who is in a shared thread of yours.
     effect: read
     planes: [external]
     caller: person
@@ -172,12 +172,12 @@ operations:
             items: { $ref: "#/$defs/PersonId" }
           more: { type: boolean }
     words:
-      title: People here
+      title: People in this thread
       labels: { thread: Thread }
 
   # The title is everyone's. The other two are of the caller's own seat.
   shared_thread.update:
-    summary: Rename a shared thread, or change how you sit in it.
+    summary: Rename a shared thread, or change your own settings in it.
     effect: write
     planes: [external]
     caller: person
@@ -208,10 +208,10 @@ operations:
     comes_to: { updated: done }
     words:
       title: Change this thread
-      labels: { thread: Thread, title: Title, aqua_listens: Your Aqua listens, archived: Put away }
+      labels: { thread: Thread, title: Title, aqua_listens: Your Aqua listens, archived: Archived }
 
   shared_thread.add:
-    summary: Seat someone of this CYFR in a shared thread.
+    summary: Add someone on this CYFR to a shared thread.
     effect: write
     planes: [external]
     caller: person
@@ -239,12 +239,12 @@ operations:
     comes_to: { seated: done }
     words:
       title: Add someone
-      sentence: They read everything in this thread, also what was said before they came.
+      sentence: They can read everything in this thread, also what was said before they joined.
       labels: { thread: Thread, person: Person }
 
   # Naming yourself is leaving. A thread nobody sits in any more closes.
   shared_thread.remove:
-    summary: Take a seat away in a shared thread, or leave it.
+    summary: Remove someone from a shared thread, or leave it.
     effect: write
     planes: [external]
     caller: person
@@ -274,7 +274,7 @@ operations:
     comes_to: { unseated: done }
     words:
       title: Remove from this thread
-      sentence: "They no longer see this thread, unless somebody adds them again: then they read all of it, also what was said meanwhile. What they share with this thread ends for good. What they said stays."
+      sentence: They no longer see this thread, unless someone adds them again. Then they can read all of it, also what was said in between. What they share with this thread ends for good. What they said stays.
       labels: { thread: Thread, person: Person }
 
 $defs:

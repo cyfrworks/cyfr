@@ -148,15 +148,15 @@ fn not_admitted() -> (Class, String) {
 /// there, being erased or was.
 const REMOVED: (&str, &str) = (
     "removed",
-    "This CYFR's administrators took you out of it. What you kept is still here.",
+    "An administrator removed you from this CYFR. What you kept is still here.",
 );
 const ERASING: (&str, &str) = (
     "removed",
-    "This CYFR's administrators took you out of it, and what you kept is being erased.",
+    "An administrator removed you from this CYFR, and what you kept is being erased.",
 );
 const ERASED: (&str, &str) = (
     "removed",
-    "This CYFR's administrators took you out of it, and what you kept was erased.",
+    "An administrator removed you from this CYFR, and what you kept was erased.",
 );
 
 fn said((reason, words): (&str, &str)) -> (String, String) {
@@ -167,8 +167,7 @@ fn said((reason, words): (&str, &str)) -> (String, String) {
 /// The app shows no more of it than so much.
 fn said_to_an_invited((reason, words): (&str, &str)) -> (String, String) {
     let words = format!(
-        "{words} No invitation changes that, and yours was not used. \
-         Only they can, with “Let back in” at your name, under People."
+        "{words} An invitation can't change that, and yours wasn't used. An administrator can allow you again under Settings → People."
     );
     assert!(words.chars().count() <= MAX_SAID_CHARS, "{words}");
     (reason.to_owned(), words)
@@ -641,7 +640,7 @@ async fn a_home_keeps_one_administrator() {
         shown
             .sentence
             .unwrap()
-            .contains("remove them, you among them")
+            .contains("remove members, including you")
     );
     answer(home.signs(&admin, &alice(), card).await);
     let promoted = call!(
@@ -1002,7 +1001,7 @@ async fn a_person_reads_what_was_decided_of_their_calls_and_nothing_that_was_ask
     assert_eq!(all[0]["why"], json!(told));
     assert_eq!(
         (&all[0]["came_to"], &all[0]["title"]),
-        (&json!("refused"), &json!("Looked at who is here"))
+        (&json!("refused"), &json!("Members"))
     );
     assert_eq!(
         (&all[1]["admitted"], &all[1]["actor"]),
@@ -1048,7 +1047,7 @@ async fn a_person_reads_what_came_of_each_call() {
         .iter()
         .map(|it| [&it["title"], &it["came_to"], &it["why"]].map(Value::as_str))
         .collect();
-    let (stores, answers) = (Some("Store this credential"), Some("Answer"));
+    let (stores, answers) = (Some("Store this credential"), Some("Answer a card"));
     let first = "Confirm this change first.";
     assert_eq!(
         said,

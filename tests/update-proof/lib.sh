@@ -213,7 +213,7 @@ updated() {
 # (after) does not, as sorted names one a line; `$5` names the kind.
 removed_as_said() {
   local said gone
-  said="$(sed -nE "s/^$1 release [^ ]+ does not (run|use): (.*)\.$/\2/p" "$2" | tr ',' '\n' | sed 's/^ *//' | grep . | sort -u)"
+  said="$(sed -nE "s/^$1 that release [^ ]+ does not (run|use): (.*)\.$/\2/p" "$2" | tr ',' '\n' | sed 's/^ *//' | grep . | sort -u)"
   gone="$(comm -23 <(grep . <<<"$3" | sort -u) <(grep . <<<"$4" | sort -u))"
   [ "$said" = "$gone" ] || { echo "the update says it removed the $5 '$(tr '\n' ' ' <<<"$said")', and what was there before and is gone after is '$(tr '\n' ' ' <<<"$gone")'"; return 1; }
 }
@@ -226,7 +226,7 @@ removed_as_said() {
 # line, each in the one form a person can follow: the host named, what
 # to put in its place, and the rest of the line kept.
 report_edits() {
-  sed -nE 's/^  ([A-Z0-9_]+), line ([0-9]+), names ([a-z0-9-]+): put ([a-z0-9.-]+) in place of \3 in (its URL, keeping the rest of the line as it is|that line, keeping the rest of it as it is)$/\2 \1 \3 \4/p' "$1"
+  sed -nE 's/^  ([A-Z0-9_]+), line ([0-9]+), names ([a-z0-9-]+): write ([a-z0-9.-]+) instead of \3( in its URL)?, and keep the rest of the line$/\2 \1 \3 \4/p' "$1"
 }
 
 # The report in the log `$1` is sane: every line it names comes with an
@@ -240,10 +240,10 @@ report_sane() {
   named="$(grep -E '^  [A-Z0-9_]+, line [0-9]+, names [a-z0-9-]+: ' "$1" || true)"
   edits="$(report_edits "$1")"
   if [ "$(grep -c . <<<"$named")" != "$(grep -c . <<<"$edits")" ]; then
-    echo "the update names .env lines whose advice is no edit a person can follow: $(grep -vE ': put [a-z0-9.-]+ in place of [a-z0-9-]+ in (its URL, keeping the rest of the line as it is|that line, keeping the rest of it as it is)$' <<<"$named" | head -n 3)"
+    echo "the update names .env lines whose advice is no edit a person can follow: $(grep -vE ': write [a-z0-9.-]+ instead of [a-z0-9-]+( in its URL)?, and keep the rest of the line$' <<<"$named" | head -n 3)"
     return 1
   fi
-  closing="$(grep -c -E "^Until each of these lines is changed so and 'cyfr up' is run, CYFR cannot reach " "$1" || true)"
+  closing="$(grep -c -E "^Until you change each of these lines and run 'cyfr up', CYFR cannot reach " "$1" || true)"
   if [ -n "$edits" ] && [ "$closing" != 1 ]; then echo "the update names .env lines to change and does not say what cannot work until they are"; return 1; fi
   if [ -z "$edits" ] && [ "$closing" != 0 ]; then echo "the update says CYFR cannot reach a host until lines are changed, and names no line to change"; return 1; fi
   egress="$(awk '$2 == "CYFR_PRIVATE_EGRESS_TARGETS" { print $3 " " $4 }' <<<"$edits" | sort -u)"
@@ -253,7 +253,7 @@ before, after = sys.argv[1].split(","), sys.argv[2].split(",")
 print("\n".join(sorted({b + " " + a for b, a in zip(before, after) if b != a})))' "$2" "$3")"
   [ "$egress" = "$want" ] || { echo "for CYFR_PRIVATE_EGRESS_TARGETS ($2, to become $3) the update advises '$(tr '\n' ';' <<<"$egress")', not '$(tr '\n' ';' <<<"$want")'"; return 1; }
   if [ -n "$want" ]; then
-    grep -E "^Until each of these lines is changed so and 'cyfr up' is run, CYFR cannot reach " "$1" | grep -qwF -- "$(cut -d ' ' -f 2 <<<"$want" | head -n 1)" ||
+    grep -E "^Until you change each of these lines and run 'cyfr up', CYFR cannot reach " "$1" | grep -qwF -- "$(cut -d ' ' -f 2 <<<"$want" | head -n 1)" ||
       { echo "the update's closing sentence does not name $(cut -d ' ' -f 2 <<<"$want" | head -n 1), which CYFR cannot reach until the egress line is changed"; return 1; }
   fi
 }
@@ -269,7 +269,7 @@ def read(path):
 now, left, but = read(sys.argv[1]), read(sys.argv[2]), set(sys.argv[4:])
 key = r"[A-Za-z_][A-Za-z0-9_]*"
 removal = re.compile(
-    r"Removed from \.env the settings release [0-9][A-Za-z0-9.+-]* shipped and release "
+    r"Removed from \.env the settings that release [0-9][A-Za-z0-9.+-]* had and release "
     + r"[0-9][A-Za-z0-9.+-]* no longer reads: (" + key + r"(?:, " + key + r")*)\."
 )
 with open(sys.argv[3]) as report:
