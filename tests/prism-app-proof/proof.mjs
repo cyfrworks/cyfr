@@ -130,6 +130,16 @@ async function slice() {
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
 
+  if (process.env.PLANTED) {
+    const { run } = await import("../slice-proof/stack.mjs");
+    const { spawn } = await import("node:child_process");
+    const does = {
+      async gone() { await run("taskkill", ["/f", "/im", "prism.exe"]); await desk.sees("no such words"); },
+      async over() { spawn("pwsh", ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'Somebody elses'; $f.WindowState = 'Maximized'; $f.TopMost = $true; [void]$f.ShowDialog()"], { stdio: "ignore" }); await new Promise((r) => setTimeout(r, 6000)); await app.looksAtSettings(); await desk.sees("no such words"); },
+      async words() { await app.looksAtSettings(); await desk.sees("no such words"); },
+    };
+    await does[process.env.PLANTED]();
+  }
   if (!desk.isThere) {
     await sendsPicture(desk, said);
     await opensAgain("home.test");
