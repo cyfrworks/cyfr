@@ -759,11 +759,11 @@ fn what_is_signed_is_signed() {
         (app, request)
     };
     let (mut app, request) = begun();
-    for account in [1, 2] {
-        let other = signed_as(FakeLog::new(account).account(), &request);
+    for person in [1, 2] {
+        let other = signed_as(FakeLog::new(person).account(), &request);
         app.comes_back(&link_of(&other));
-        assert!(!app.says_unasked(), "{account}");
-        assert_eq!(app.passkey(), json!({"signed": {}}), "{account}");
+        assert!(!app.says_unasked(), "{person}");
+        assert_eq!(app.passkey(), json!({"signed": {}}), "{person}");
     }
     locked(false, &mut app);
     // It is the one that the system gave, and not the page's after it.

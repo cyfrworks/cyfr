@@ -46,6 +46,9 @@ import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
 import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, showRows, stillWaits, tell} from "../view.js"
 
+/** What is left to do where everything was replaced and a passkey was added. A computer that was lost is removed then by whoever could not do it before, as where it was their only one. */
+const AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in."
+
 export class Recovery {
   /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
   static async open(env, place, text) {
@@ -64,6 +67,14 @@ export class Recovery {
     const read = await this.place.directory.read(this.identifier, mending)
     if (!read.state.recovery.includes(this.key.pubText)) refuse("code_replaced")
     Object.assign(this, read)
+  }
+
+  /** How many passkeys came to the account since everything was replaced last, or null where it never was. The log says it, so the page does too when it is loaded again in between. */
+  passkeysSinceReplaced() {
+    const last = this.entries.map(({kind}) => kind).lastIndexOf("recover")
+    if (last < 0) return null
+    const [{keys}, ...after] = this.entries.slice(last)
+    return [...keys, ...after.flatMap(({kind, key}) => (kind === "add_key" ? [key] : []))].filter(({kind}) => kind === "passkey").length
   }
 
   /** What a person calls the account (`shownName`), asked until the registry says it: it is its identifier meanwhile, which keeps nobody from their account. */
@@ -205,7 +216,9 @@ export async function run(doc, env) {
     showRows(doc, rows)
     const {kind} = recovery.landed ?? {}
     say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "")
-    say(doc, "added-note", kind === "add_key" ? "Your passkey is added. Your recovery code still works." : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "")
+    const since = recovery.passkeysSinceReplaced()
+    const added = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works."
+    say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? added : "")
     asksToReplace(false)
     for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery.spoiled
     say(doc, "spoiled", recovery.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "")
