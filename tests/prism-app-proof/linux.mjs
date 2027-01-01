@@ -174,13 +174,12 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
       await run("docker", ["exec", "--interactive", "--user", "ada", name, "sh", "-c", 'cat >"$1"', "sh", file], { input: bytes });
       return file;
     },
-    /** They type where the file is, which the window for files takes once it is asked for a place. */
+    /** They look into their own folder in the window for files, and take the file there. */
     async picks(file) {
-      await desk.sees("Open File");
-      await desk.keys("ctrl+l");
-      await hand("writes", file);
+      await desk.presses("label", "Home");
+      await desk.presses("table cell", basename(file));
       await desk.picture("a-file-is-picked");
-      await desk.keys("Return");
+      await desk.presses("button", "Open");
     },
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
