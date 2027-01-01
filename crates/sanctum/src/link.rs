@@ -134,14 +134,22 @@ pub enum Reach {
     /// opened, made within the hour: any peer may come to set it up, and reaches
     /// nothing else.
     Provisional,
-    /// The home is open to someone new, a computer of somebody's is expected, or
-    /// the peer is kept for a device of somebody's who is let in still, which
-    /// waits for them, a declared restore suspended or was removed: it may ask
-    /// which home this is and where
-    /// accounts live and say a device's hello, and nothing else. One that was
-    /// removed hears so by that.
+    /// It is kept for a device of somebody's who is let in still, which waits for
+    /// them, a declared restore suspended or is out: it may ask which home this is
+    /// and where accounts live and say a device's hello, and nothing else. One that
+    /// was removed hears so by that. It has connections of its own for it.
+    Kept,
+    /// The home is open to someone new, or a computer of somebody's is expected:
+    /// it may do the same, among so many strangers.
     Joining,
     Refused,
+}
+
+impl Reach {
+    /// Whether it may say a device's hello, and little beside that.
+    pub const fn only_knocks(self) -> bool {
+        matches!(self, Self::Kept | Self::Joining)
+    }
 }
 
 /// One open control channel.
@@ -160,6 +168,8 @@ enum Seat {
     Own,
     /// It was opened on the little a joining peer reaches.
     Stranger,
+    /// The same of a peer that is kept for a device, and no stranger's.
+    Kept,
     /// So was it, and this device, which said hello over it, waits for this person,
     /// whose account it has shown: one that is new, or one that is out.
     Waits {
@@ -183,8 +193,10 @@ struct State {
     /// The newest last.
     channels: Vec<Open>,
     sockets: BTreeMap<PeerKey, Vec<Held>>,
-    /// The keys that are joining, each with when its stay began.
+    /// The keys that are joining, each with when its stay began, and those that
+    /// are kept and knock.
     joining: BTreeMap<PeerKey, u64>,
+    knocking: BTreeMap<PeerKey, u64>,
     /// How many sockets were given another seat since this opening began.
     seated: u64,
     /// How often each joining peer asked in the minute that began then.
@@ -219,7 +231,7 @@ impl State {
         for held in self.sockets.remove(&peer).into_iter().flatten() {
             held.over.cancel();
         }
-        self.joining.remove(&peer);
+        self.stays_no_more(&peer);
     }
 
     /// Ends each socket that `is_over`, by the peer that holds it.
@@ -251,18 +263,31 @@ impl State {
         room
     }
 
-    /// The peers of `reported`, which are joining, that are past their stay. One
-    /// that is not reported is forgotten once it is.
-    fn stayed(&mut self, reported: &[PeerKey], now: u64) -> Vec<PeerKey> {
+    /// The peers of `reported` that are past their stay, as those that are
+    /// joining, or are kept and knock. One that is not reported is forgotten once
+    /// it is.
+    fn stayed(&mut self, reported: &[(PeerKey, Reach)], now: u64) -> Vec<PeerKey> {
         let is_over = |since: u64| now.saturating_sub(since) >= STAY_MS;
         let mut ended = Vec::new();
-        for peer in reported {
-            if is_over(*self.joining.entry(*peer).or_insert(now)) {
+        for (peer, reach) in reported {
+            let stays = match reach {
+                Reach::Kept => &mut self.knocking,
+                _ => &mut self.joining,
+            };
+            if is_over(*stays.entry(*peer).or_insert(now)) {
                 ended.push(*peer);
             }
         }
-        self.joining.retain(|_, since| !is_over(*since));
+        for stays in [&mut self.joining, &mut self.knocking] {
+            stays.retain(|_, since| !is_over(*since));
+        }
         ended
+    }
+
+    /// `peer` has proven more, or is gone.
+    fn stays_no_more(&mut self, peer: &PeerKey) {
+        self.joining.remove(peer);
+        self.knocking.remove(peer);
     }
 
     /// Whether a computer of anybody's is expected at `now`.
@@ -423,13 +448,12 @@ pub(crate) fn hears(
 
 /// Keeps the installation `peer` for the device `kid` of `person`'s, which waits
 /// for them there: it may come again and say hello, and nothing else, and nobody
-/// else comes in by it. One that is listed already stays as it is. `waited` is
-/// whether the device had waited before.
+/// else comes in by it. One that is listed already stays as it is.
 pub(crate) fn waits_at(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     peer: &PeerKey,
-    (person, device, waited): (&PersonRow, &DeviceRow, bool),
+    (person, device): (&PersonRow, &DeviceRow),
 ) -> Kept<()> {
     let rows = core.rows_mut(tx);
     let known = rows.link_peer(peer)?;
@@ -444,10 +468,10 @@ pub(crate) fn waits_at(
         rows.drop_link_peers_by(&device.kid, Some(peer))?;
     }
     // The computer that was expected has come. One that has its place here, its
-    // own or the one it had under another key, comes again and again for as long
-    // as it waits, and is none that was. Nor is one that its person removed.
-    let comes_again = known.is_some_and(|row| waited || row.device == Some(device.kid));
-    if !comes_again && !device.is_out() {
+    // own or the one it had under another key, needs nobody to expect it. Nor is
+    // one that its person removed any that was.
+    let has_its_place = known.is_some_and(|row| row.person == person.id);
+    if !has_its_place && !device.is_out() {
         core.link.expects_no_more(tx, &person.account, None);
     }
     Ok(())
@@ -462,17 +486,19 @@ pub(crate) const ANOTHERS: Refusal = Refusal::new(
 );
 
 /// The row of the installation `peer`, where it is kept for the one device it is
-/// of: it waits for its person, a declared restore suspended it, or it was
-/// removed. Nobody else comes in by it meanwhile, and it stands once its person
-/// lets the device in.
+/// of: it waits for its person, a declared restore suspended it, or it is out.
+/// Nobody else comes in by it meanwhile, and it stands once its person lets the
+/// device in. What a restore put aside for one device is for its person's next
+/// once that one is out.
 pub(crate) fn kept_for(rows: &Rows<'_, '_>, peer: &PeerKey) -> Kept<Option<LinkPeerRow>> {
-    let Some(row) = rows.link_peer(peer)? else {
+    let Some(mut row) = rows.link_peer(peer)? else {
         return Ok(None);
     };
     let device = match &row.device {
         Some(kid) => rows.device(kid)?,
         None => None,
     };
+    row.suspended &= !device.as_ref().is_some_and(DeviceRow::is_out);
     let is_kept = row.suspended || device.is_some_and(|it| it.state != DeviceState::Admitted);
     Ok(is_kept.then_some(row))
 }
@@ -497,7 +523,7 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, open: bool, now: u64) -> Kept<R
         // Its person's device says hello there, whatever else is open: it waits
         // for them, or hears that they removed it.
         if is_open && kept_for(rows, peer)?.is_some() {
-            return Ok(Reach::Joining);
+            return Ok(Reach::Kept);
         }
     }
     if rows.people()? == 0 {
@@ -654,8 +680,8 @@ impl Link {
     }
 
     /// Answers the link service's `admit` of a key that is not connected:
-    /// yes for a peer that stands or is provisional, yes for a joining one
-    /// while there is room among the keys that are joining, no for any
+    /// yes for a peer that stands, is kept or is provisional, yes for a joining
+    /// one while there is room among the keys that are joining, no for any
     /// other. None when the home's rows could not be read: that is no refusal,
     /// and the key asks again.
     pub async fn admit(&self, peer: PeerKey) -> Option<bool> {
@@ -663,7 +689,7 @@ impl Link {
         let now = self.core.store.now().0;
         let mut state = self.state();
         Some(match reach {
-            Reach::Standing(_) | Reach::Provisional => true,
+            Reach::Standing(_) | Reach::Kept | Reach::Provisional => true,
             Reach::Joining => state.waits(&peer) || state.joins(peer, now),
             Reach::Refused => false,
         })
@@ -734,25 +760,31 @@ impl Link {
     }
 
     /// Takes a socket `peer` opens into account, so that it ends once the
-    /// peer may hold it no more. One that is `joining` takes a seat among
-    /// the sockets of joining peers, of which there are only so many. How
-    /// the peer stands is read once more afterwards: one that is refused by
-    /// then is told so by what this answers.
-    pub fn track(&self, peer: PeerKey, joining: bool) -> Result<Tracked, Refusal> {
+    /// peer may hold it no more. One that is joining by its `reach` takes a seat
+    /// among the sockets of joining peers, of which there are only so many, and
+    /// one that is kept has as many as any one of those to itself. How the peer
+    /// stands is read once more afterwards: one that is refused by then is told so
+    /// by what this answers.
+    pub fn track(&self, peer: PeerKey, reach: Reach) -> Result<Tracked, Refusal> {
         let (over, ended) = Token::new();
         let mut state = self.state();
-        if joining {
+        let seat = match reach {
+            Reach::Kept => Seat::Kept,
+            Reach::Joining => Seat::Stranger,
+            Reach::Standing(_) | Reach::Provisional | Reach::Refused => Seat::Own,
+        };
+        if seat != Seat::Own {
             let own = state.sockets.get(&peer).into_iter().flatten();
             let own = own.filter(|held| held.seat != Seat::Own).count();
             if own >= MAX_JOINING_SOCKETS_EACH {
                 return Err(ASKING_TOO_OFTEN);
             }
-            if state.seated_as(|seat| seat == Seat::Stranger) >= MAX_JOINING_SOCKETS {
+            let strangers = state.seated_as(|seat| seat == Seat::Stranger);
+            if seat == Seat::Stranger && strangers >= MAX_JOINING_SOCKETS {
                 return Err(JOINING_FULL);
             }
         }
         let id = state.number();
-        let seat = if joining { Seat::Stranger } else { Seat::Own };
         let held = Held { id, over, seat };
         state.sockets.entry(peer).or_default().push(held);
         Ok(Tracked {
@@ -787,12 +819,10 @@ impl Link {
             for (peer, reach) in &reaches {
                 match reach {
                     Reach::Refused => state.lets_go(*peer),
-                    Reach::Joining => {
+                    Reach::Kept | Reach::Joining => {
                         state.ends(|by, held| by == *peer && held.seat == Seat::Own);
                     }
-                    Reach::Standing(_) => {
-                        state.joining.remove(peer);
-                    }
+                    Reach::Standing(_) => state.stays_no_more(peer),
                     Reach::Provisional => {}
                 }
             }
@@ -979,10 +1009,9 @@ impl Channel {
         let reaches = self.link.read_again(named).await.unwrap_or_default();
         let now = self.link.core.store.now().0;
         let mut state = self.link.state();
-        let joining = reaches.iter().filter(|(_, reach)| *reach == Reach::Joining);
-        let joining = joining.map(|(peer, _)| *peer);
-        let joining: Vec<_> = joining.filter(|peer| !state.waits(peer)).collect();
-        for peer in state.stayed(&joining, now) {
+        let knocking = reaches.into_iter().filter(|(_, reach)| reach.only_knocks());
+        let knocking: Vec<_> = knocking.filter(|(peer, _)| !state.waits(peer)).collect();
+        for peer in state.stayed(&knocking, now) {
             state.lets_go(peer);
         }
     }
@@ -1118,7 +1147,7 @@ impl Tracked {
         for held in held.filter(|held| held.id == self.id) {
             held.seat = seat;
         }
-        state.joining.remove(&self.peer);
+        state.stays_no_more(&self.peer);
         state.seated += 1;
     }
 }

@@ -55,7 +55,7 @@ use crate::people::{
     ticket_known_by,
 };
 use crate::rates::{Client, Counted, Kind, Tried};
-use crate::rows::{DeviceRow, DeviceState, EndedBy, Kept, PersonRow, SessionRow};
+use crate::rows::{DeviceRow, DeviceState, EndedBy, Kept, LinkPeerRow, PersonRow, SessionRow};
 use crate::shared_threads::rises_for;
 use crate::tables::{Rows, RowsMut};
 use crate::{Admitted, Core, entropy};
@@ -92,6 +92,9 @@ pub(crate) const UNREAD_SINCE: Refusal = Refusal::new(
 /// in. Its app shows the first `MAX_SAID_CHARS` of that, and what lets it in is
 /// always whole there.
 const NEW_HERE: &str = "This device is new here.";
+/// The same where it comes by the place of one that was here, which its person
+/// gave another key.
+const NEW_KEY: &str = "This computer has a new key.";
 /// The same where it brought an invitation, which lets in nobody who is here.
 const NOT_INVITED: &str = "You are in this CYFR already, so your invitation was not used.";
 /// The same of one that a restore put out.
@@ -466,12 +469,27 @@ pub(crate) fn end_where(
     Ok(())
 }
 
-/// Lists no installation any more of a device of `person`'s whose own key their
-/// account, as `state` has it, does not list: nobody can let that back in, and
-/// the computer may have another key by now.
-pub(crate) fn gone_for_good(rows: &RowsMut<'_, '_>, person: PersonId, state: &State) -> Kept<()> {
+/// Ends the place at the link of each device of `person`'s that is sent away by
+/// how its own key was taken off their account, before that ends the device
+/// itself. A key that `is_named` there by itself is its person's word on that
+/// computer, and whether it is listed again since makes no difference.
+///
+/// An account that `is_anew`, with every key replaced, says nothing of which
+/// computer is the bad one: each that had been let in here keeps its place, and may
+/// say hello by the key it is given next. It is no way in, for whoever held it
+/// could come by it before. One that its person had sent away here, or that only
+/// ever waited, has none any more.
+pub(crate) fn end_places(
+    rows: &RowsMut<'_, '_>,
+    person: PersonId,
+    is_named: impl Fn(&Digest) -> bool,
+    is_anew: bool,
+) -> Kept<()> {
     for device in rows.devices_of(person)? {
-        if key_of(state, &device.kid).is_none() {
+        let stood = device.state == DeviceState::Admitted
+            || device.suspended
+            || device.ended_by == Some(EndedBy::Key);
+        if is_named(&device.kid) || is_anew && !stood {
             rows.drop_link_peers_by(&device.kid, None)?;
         }
     }
@@ -585,18 +603,20 @@ fn named(
 }
 
 /// `person`'s device that they name `named`, where removing it takes
-/// anything away: it is let in, or is suspended.
+/// anything away: it is let in, is suspended, or is out by a key alone and may
+/// have its place at the link still.
 fn removable(rows: &Rows<'_, '_>, person: PersonId, named: &str) -> Result<DeviceRow, Refusal> {
     let device = theirs(rows, person, named)?;
     let is_in = device.state == DeviceState::Admitted;
-    (is_in || device.suspended)
+    (is_in || device.suspended || device.ended_by == Some(EndedBy::Key))
         .then_some(device)
         .ok_or(NO_DEVICE)
 }
 
 /// Removes the device `found`'s person names `device`: it is let in no more,
 /// and comes back by nothing but their letting it in. The installation it said
-/// hello through stays listed for it, and is its way back.
+/// hello through stays listed for it, and is its way back: where its own key is
+/// gone from their account nothing lets it in, and it is listed no longer.
 pub(crate) fn removes(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -606,6 +626,10 @@ pub(crate) fn removes(
     let rows = core.rows(tx);
     let device = removable(&rows, found.person, device)?;
     let by = deck::answered_on(&rows, found)?.map(EndedBy::Person);
+    let (kid, person) = (device.kid, rows.person(found.person)?.ok_or(NO_DEVICE)?);
+    if key_of(&held_of(&person)?, &kid).is_none() {
+        core.rows_mut(tx).drop_link_peers_by(&kid, None)?;
+    }
     end(core, tx, device, by)
 }
 
@@ -1090,7 +1114,9 @@ impl Devices {
         };
         let tries = [Some(Kind::Device), brought].into_iter().flatten();
         let tries = tries.map(|kind| Tried::from(self.client, kind));
+        let brought = brought.is_some();
         core.count(&Vec::from_iter(tries))?;
+        self.is_for(&asking, brought).await?;
         let reading = reading(core, &asking.account, &asking.home).await?;
         let now = core.store.now().0;
         let request = &asking.request;
@@ -1127,9 +1153,11 @@ impl Devices {
                 Some(peer) => link::kept_for(&rows, peer)?,
                 None => None,
             };
-            if kept.is_some_and(|row| {
-                row.person != id || row.suspended && row.device != Some(asking.kid)
-            }) {
+            let is_anothers = |row: &LinkPeerRow| row.device != Some(asking.kid);
+            if kept
+                .as_ref()
+                .is_some_and(|row| row.person != id || row.suspended && is_anothers(row))
+            {
                 return Err(if begins { link::ANOTHERS } else { NOT_LET_IN });
             }
             let known = rows.device(&asking.kid)?;
@@ -1140,7 +1168,6 @@ impl Devices {
             }
             let returns = returning.is_some();
             let is_new = known.is_none();
-            let waited = its.is_some_and(|row| row.state == DeviceState::Waiting);
             let mut device = known.unwrap_or(DeviceRow {
                 kid: asking.kid,
                 person: id,
@@ -1191,12 +1218,16 @@ impl Devices {
                         rows.signal(DEVICES);
                     }
                     if let Some(peer) = asking.came.peer() {
-                        link::waits_at(&held, tx, peer, (&person, &device, waited))?;
+                        link::waits_at(&held, tx, peer, (&person, &device))?;
                     }
                     let message = match asking.invitation {
                         _ if returns => format!("{RESTORED} {LETS_BACK_IN}"),
                         _ if is_out => let_out(device.ended_by.as_ref()),
                         Some(_) => format!("{NOT_INVITED} {LETS_IN}"),
+                        // It comes by the place of one that was here before.
+                        None if kept.as_ref().is_some_and(is_anothers) => {
+                            format!("{NEW_KEY} {LETS_IN}")
+                        }
                         None => format!("{NEW_HERE} {LETS_IN}"),
                     };
                     return Ok(Greeted::Waits(Waits {
@@ -1217,6 +1248,30 @@ impl Devices {
             Ok(Greeted::LetIn(Box::new(let_in)))
         });
         greeted.await
+    }
+
+    /// Refuses whoever comes through an installation that is kept for somebody
+    /// else, before a directory is asked of them: what is kept is for one person,
+    /// and has the home ask about nobody else. Who `brought` something to be let
+    /// in by is told that it is good at another.
+    async fn is_for(&self, asking: &Asking, brought: bool) -> Result<(), Refusal> {
+        let Some(peer) = asking.came.peer().copied() else {
+            return Ok(());
+        };
+        let (core, account) = (self.core.clone(), asking.account.clone());
+        let is_theirs = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            let Some(kept) = link::kept_for(&rows, &peer)? else {
+                return Ok::<_, Refusal>(true);
+            };
+            let of = rows.person(kept.person)?;
+            Ok(of.is_some_and(|person| person.account == account))
+        });
+        match is_theirs.await? {
+            true => Ok(()),
+            false if brought => Err(link::ANOTHERS),
+            false => Err(NOT_LET_IN),
+        }
     }
 
     /// How a device that `waits` stands by now. One that its person refused
@@ -1584,6 +1639,7 @@ mod tests {
         }
         for (why, lets_in) in [
             (NEW_HERE, LETS_IN),
+            (NEW_KEY, LETS_IN),
             (NOT_INVITED, LETS_IN),
             (RESTORED, LETS_BACK_IN),
         ] {

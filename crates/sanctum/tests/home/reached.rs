@@ -272,7 +272,7 @@ async fn a_device_says_by_which_installation_it_comes_through_the_link() {
                 "a" => Reach::Standing(her),
                 "b" => Reach::Standing(his),
                 // It may say hello, and hears that it was removed.
-                "b, removed" => Reach::Joining,
+                "b, removed" => Reach::Kept,
                 other => panic!("{other}"),
             };
             let key = PeerKey::parse(key).unwrap();
@@ -387,7 +387,7 @@ async fn a_computer_that_is_expected_knocks_once_and_waits_for_its_person() {
     expects(true).await;
     waits(home.greets_through(peer(1), &bob_and_device(), None).await);
     assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
-    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
     waits(home.greets_through(peer(1), &bob_and_device(), None).await);
     // Nobody else comes by it, whatever they bring.
     let (invitation, code) = invites(&home, &me).await;
@@ -626,7 +626,7 @@ async fn a_computer_that_waits_already_leaves_the_door_to_the_next_one() {
     let another = home.adds_device(bob(), "bob-recovery");
     waits(home.greets_through(peer(2), &another, None).await);
     assert_eq!(home.reach(&peer(3)).await, Reach::Refused);
-    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
 }
 
 /// Whoever opened the door for somebody closes what they opened and nothing else,
@@ -681,10 +681,10 @@ async fn a_device_that_was_removed_lists_no_installation() {
     assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
 }
 
-/// A computer that was given a new key has the place it had, and is the one that
-/// was expected as it first comes. From then on it is one that waits.
+/// A computer that was given a new key has the place it had, and needs nobody to
+/// open a door for it: the one that is open is for another.
 #[tokio::test]
-async fn a_computer_that_waits_under_a_new_key_leaves_the_door_open_too() {
+async fn a_computer_that_comes_under_a_new_key_leaves_the_door_open_too() {
     let home = home_with_ways(None);
     let me = home.alice().await;
     let him = home.bob_comes(&me).await;
@@ -698,10 +698,10 @@ async fn a_computer_that_waits_under_a_new_key_leaves_the_door_open_too() {
     assert!(matches!(let_in, Ok(Greeted::LetIn(_))));
     home.removes_device(&him, &bob_and_device()).await;
     let anew = home.adds_device(bob_and_device(), "bob-recovery");
-    for reach in [Reach::Refused, Reach::Joining, Reach::Joining] {
-        expects_his(&home, &him).await;
+    expects_his(&home, &him).await;
+    for _ in 0..3 {
         waits(home.greets_through(peer(1), &anew, None).await);
-        assert_eq!(home.reach(&peer(2)).await, reach);
+        assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
     }
 }
 

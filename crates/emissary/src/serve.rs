@@ -250,7 +250,7 @@ impl Arrived {
         let link = home.sanctum.link();
         let tracked = self
             .through
-            .map(|through| link.track(through.peer, through.joining));
+            .map(|through| link.track(through.peer, through.reach));
         tracked.transpose()
     }
 }
@@ -431,7 +431,7 @@ async fn route<C: AsyncConn>(
                 client: arrived.client,
                 peer: arrived.peer(),
                 tracked: arrived.tracked(home)?,
-                joining: through.is_some_and(|through| through.joining),
+                joining: through.is_some_and(|through| through.reach.only_knocks()),
                 place: stranger.map(|stranger| Box::new(stranger) as Held),
             };
             return upgraded::<C, _, _>(home, request, None, move |home, socket, early| {

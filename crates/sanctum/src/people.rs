@@ -775,6 +775,10 @@ pub(crate) fn keep(
         rows.reduces()?;
     }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
+    let is_named =
+        |kid: &Digest| since().any(|(_, taken)| matches!(taken, Taken::Key(key) if key == kid));
+    let is_anew = since().any(|(_, taken)| matches!(taken, Taken::All));
+    devices::end_places(&rows, person, is_named, is_anew)?;
     devices::end_where(
         core,
         tx,
@@ -787,7 +791,6 @@ pub(crate) fn keep(
         },
         Some(&EndedBy::Key),
     )?;
-    devices::gone_for_good(&rows, person, state)?;
     Ok(state.clone())
 }
 
