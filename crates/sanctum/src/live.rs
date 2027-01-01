@@ -39,13 +39,13 @@ pub(crate) struct Live;
 const NOT_THIS_CALLER: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("caller_not_allowed"),
-    "This cannot be asked for this way.",
+    "This can't be asked for this way.",
 )
 .at(Stage::Who);
 const CEILING: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("above_ceiling"),
-    "This cannot be done from here. Open CYFR to do it.",
+    "This can't be done from here. Open CYFR to do it.",
 )
 .at(Stage::May);
 

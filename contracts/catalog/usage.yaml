@@ -6,7 +6,7 @@ owner: opus
 
 operations:
   usage.read:
-    summary: How much memory what you ran took, day by day.
+    summary: How much memory your runs used, day by day.
     effect: read
     planes: [external]
     caller: person

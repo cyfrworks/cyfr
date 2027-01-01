@@ -53,11 +53,11 @@ export const menuOpen = (within: HTMLElement): boolean => [...within.querySelect
 /** How a CYFR stands, in words. */
 const STANDS: Record<NonNullable<HomeRow["state"]>, string> = {
   live: "Connected",
-  lost: "Reconnecting…",
+  lost: "Out of reach",
   locked: "Locked",
   key_locked: "Keyring locked",
   mismatch: "Another version",
-  signed_out: "Not let in",
+  signed_out: "Signed out",
 };
 
 /** What is said of a CYFR: one sentence, whether the app goes on trying by itself, what stands under Details, and what its person can do from its row where that is not to open it. */
@@ -74,27 +74,27 @@ interface Said {
   code?: string;
 }
 
-const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or this computer cannot reach it.";
+const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or this computer can’t reach it.";
 /** Where a new computer of somebody who is in a CYFR already gets the link it comes by. */
-const BY_SECURITY = "open Security and press “Add another computer of yours”. Or ask an administrator there for a link.";
+const BY_SECURITY = "open Security and press “Add another computer”. Or ask an administrator there for a link.";
 const OWN_LINK = `On a computer that already opens that CYFR, ${BY_SECURITY}`;
 /** The same before anything was tried, for whoever has no link. */
 const IN_ALREADY = `Already in a CYFR? On a computer that opens it, ${BY_SECURITY}`;
 /** What lets one in who is new is used up with the first of them, and nobody new is answered by the link then: nor is a new computer of somebody who is in. */
 const USED_UP = "Couldn’t connect. The invitation may have been used. If you are in that CYFR already, this new computer needs a link of its own.";
-const USED_UP_MORE = `${OWN_LINK} If you are new there, ask whoever invited you for a new link, or whether that CYFR is running.`;
-const NOT_BY_LINK = "It may not be running, or may let no new computers in by its link right now.";
+const USED_UP_MORE = `${OWN_LINK} If you are new there, ask the person who invited you for a new link, or whether that CYFR is running.`;
+const NOT_BY_LINK = "It may not be running, or its link may not be taking new computers right now.";
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
 /** Of one that only its link leads to, and that has not let this computer in by its key: what it may be, and who can help. */
 const NO_PLACE = `Nothing answered by the private link. That CYFR may not be running, or it doesn’t know this computer. ${OWN_LINK}`;
 const NEW_KEY = "This computer has a new key. Confirm with your passkey, on this device, to let it in.";
-const NOT_IN = "It answered, but this computer did not get in this time.";
+const NOT_IN = "It answered, but this computer didn’t get in this time.";
 /** What stands there shows by no key that it is the CYFR that is meant. A computer whose date is days off takes the right one for it too. */
-const NOT_ITS_KEY = "It didn’t show this CYFR’s key. If this computer’s date is wrong, put that right. If the CYFR was set up anew, remove it here and add it again.";
+const NOT_ITS_KEY = "It didn’t show this CYFR’s key. If this computer’s date is wrong, fix that. If the CYFR was set up again, remove it here and add it again.";
 const APP_OLDER = "This app is too old for that CYFR. Update the app.";
 const HOME_OLDER = "That CYFR is too old for this app. Update it.";
 const UPDATES = "Run “cyfr update” on the computer where it runs.";
-const OTHER_ACCOUNTS = "Its accounts are at another service than this app’s.";
+const OTHER_ACCOUNTS = "It uses a different account service than this app.";
 const NO_BROWSER = "No browser opened. Set a default browser, then try again.";
 const own = (says: string | undefined) => (says ? `It says: ${quoted(says, says.length)}` : "");
 
@@ -108,13 +108,13 @@ function noted(note: Note): [is: string, says: string | undefined, code: string 
 /** What came of it that the person of a CYFR that waits was to let this computer in by their passkey: one sentence, which is `waiting` before they pressed, and what stands under Details. The CYFR's own words are why it waits, or why it did not take what was signed. */
 function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
   const { says: why, new_key: newKey, passkey } = "waits" in note ? note.waits : { says: undefined, new_key: undefined, passkey: undefined };
-  if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here by itself." : "Confirm in your browser. It opens here by itself." };
+  if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here automatically." : "Confirm in your browser. It opens here automatically." };
   if (passkey && "pressed" in passkey) return { says: "Waiting for its answer." };
   if (passkey && "signed" in passkey) return { says: "Confirmed with your passkey. Waiting for its answer." };
   if (passkey && "no_browser" in passkey) return { says: NO_BROWSER };
   if (passkey && "clock" in passkey) return { says: "This computer’s clock may be wrong. Set it, then try again." };
   if (passkey && "over" in passkey) return { says: "That took too long. Try again." };
-  if (passkey && "other_account" in passkey) return { says: "That passkey is for another account. Use one of the account you’re signed in to here." };
+  if (passkey && "other_account" in passkey) return { says: "That passkey is for another account. Use one for the account you’re signed in to here." };
   if (passkey && "refused" in passkey) return { says: "It wasn’t confirmed. Try again.", more: own(passkey.refused.says) };
   return { says: newKey ? NEW_KEY : waiting, more: own(why) };
 }
@@ -138,7 +138,7 @@ function ofRow(note: Note, byLink?: true): Said | undefined {
     not_this_time: { says: "Couldn’t get in.", tries: true, more: NOT_IN, away: true },
     untrusted: { says: "Certificate not trusted. Nothing is sent there.", tries: true },
     another: { says: "Something else answers there. Nothing is sent.", tries: true, more: NOT_ITS_KEY },
-    elsewhere: { says: "Says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer does not sign in there. Whoever runs it can put that right.` },
+    elsewhere: { says: "Says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer doesn’t sign in there. An administrator there can fix that.` },
     refused: { says: "Didn’t let this computer in.", more: own(says), does: ["again"], no: true },
     ended: { says: "No longer lets this computer in.", does: ["again"], no: true },
     no_home: { says: "No CYFR at this address.", does: ["again"] },
@@ -160,7 +160,7 @@ function ofAdding(note: Note, host: string, home: string): Said | undefined {
     unreached: { says: `Couldn’t connect to ${host}. Check the link.`, tries: true, more: NOT_RUNNING },
     not_this_time: { says: `Couldn’t get in at ${host}.`, tries: true, more: NOT_IN },
     untrusted: { says: `${host}’s certificate isn’t trusted. Nothing was sent.`, tries: true, more: "It may have expired, or be for another address." },
-    elsewhere: { says: `${host} says it is at another address.`, tries: true, more: `It says that it is at ${says}, and not at ${home}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
+    elsewhere: { says: `${host} says it is at another address.`, tries: true, more: `It says that it is at ${says}, and not at ${home}, so this computer didn’t sign in there. An administrator there can fix that: its log says how.` },
     refused: { says: `${host} didn’t let this computer in.`, more: own(says) },
     another: { says: `Something else answers at ${host}. Nothing was sent.`, tries: true, more: NOT_ITS_KEY },
     app_older: { says: APP_OLDER, tries: true },
@@ -180,7 +180,7 @@ function ofLinked(note: Note, invited?: true): Said | undefined {
     unplaced: { says: "Couldn’t connect. That CYFR may not know this computer.", tries: true, more: NO_PLACE },
     unrelayed: { says: "Couldn’t connect to that CYFR.", tries: true, more: NO_RELAY },
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
-    elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
+    elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer didn’t sign in there. An administrator there can fix that: its log says how.` },
     refused: { says: "That CYFR didn’t let this computer in.", more: own(says) },
     another: { says: "Something else answers by that link. Nothing was sent.", tries: true, more: NOT_ITS_KEY },
     app_older: { says: APP_OLDER, tries: true },
@@ -388,7 +388,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el(part, {}, said.says), ...(said.code ? [coded(said.code, part)] : []), ...(said.tries ? [el(part, { class: "tries" }, "Trying again…")] : [])]
       : state === undefined
         ? []
-        : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el(part, {}, STANDS[state]), ...(waiting > 0 ? [el(part, { class: "badge" }, `${waiting} waiting for you`)] : []), ...(isNew ? [el(part, { class: "badge" }, "New")] : [])];
+        : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el(part, {}, STANDS[state]), ...(waiting > 0 ? [el(part, { class: "badge" }, `${waiting} ${waiting === 1 ? "card" : "cards"} waiting`)] : []), ...(isNew ? [el(part, { class: "badge" }, "New")] : [])];
     const whole = [el("span", { class: "top" }, ...named(name, origin, byLink), ...(press ? [el("span", { class: press[0] === "Open now" ? "now" : "does" }, press[0])] : [])), ...(stands.length > 0 ? [el(part, { class: "stands" }, ...stands)] : [])];
     // The whole row is the key that opens its CYFR, or does the one thing there is to do about it: what else there is stands under it.
     let head: HTMLElement = el("div", { class: "opens" }, ...whole);

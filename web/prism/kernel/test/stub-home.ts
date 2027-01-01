@@ -476,7 +476,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if ((args.opened_with !== undefined) !== (args.platform === "slack") || (args.signed_with !== undefined) !== (args.platform === "whatsapp")) {
           return { refusal: refusal("invalid_argument", "channel_credentials_mismatch", "Slack is paired with a token to connect with, WhatsApp with a signing secret, and no other chat app with either.", "fresh") };
         }
-        const waits = fresh(frame, "Pair a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
+        const waits = fresh(frame, "Connect a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
           fact("Chat app", args.platform),
           fact("Bot", args.bot),
         ]);
@@ -488,7 +488,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (!lent || shareable(lent).shareable !== "now") return { refusal: refusal("invalid_argument", "credential_unbounded", "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.", "fresh") };
         const [[kind, who] = ["everyone", {}]] = Object.entries(args.audience);
         const whom = kind === "everyone" ? "this CYFR" : who;
-        const waits = fresh(frame, "Share this", "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
+        const waits = fresh(frame, "Share this", "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
         if (waits) return waits;
         return { ok: { shared: { share: id("shr") } } };
       }
@@ -692,7 +692,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       default: {
         const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
-        return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
+        return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
       }
     }
   }

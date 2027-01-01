@@ -22,7 +22,7 @@ export interface Placing {
 export const NOWHERE: Placing = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], middle: [0, 0, 0] };
 /** The furthest anything is from the middle of a scene, in micrometres. */
 const MAX_LENGTH = 10_000_000_000;
-const WIDE = "It reaches further than a scene does.";
+const WIDE = "It reaches further than a scene can.";
 
 export const plus = ([a, b, c]: Triple, [x, y, z]: Triple): Triple => [a + x, b + y, c + z];
 export const times = ([a, b, c]: Triple, by: number): Triple => [a * by, b * by, c * by];

@@ -941,7 +941,7 @@ async fn a_device_ends_with_the_key_that_let_it_in_and_with_its_own() {
             not_let_in(&why_not(home.says_hello(&alice, ORIGIN, None).await));
         } else {
             let waits = home.waits(&alice).await;
-            let told = "The key of this device, or the passkey that let it in, was taken off your account. Confirm with your passkey, on this device, to let it back in.";
+            let told = "This device's key, or the passkey that let it in, was removed from your account. Confirm with your passkey, on this device, to let it back in.";
             assert_eq!(waits.message, told);
             let refused = why_not(home.confirms(&waits, &alice).await);
             assert_eq!(refused.reason.as_str(), "signature_refused");
@@ -1737,7 +1737,7 @@ async fn whoever_begins_here_by_a_device_comes_in_by_the_door() {
     // He lets it back in himself.
     let told = home.waits(&bob).await.message;
     assert!(
-        told.starts_with("This device is let in here no more."),
+        told.starts_with("This device is no longer let in here."),
         "{told}"
     );
     drop(home.lets_device_in(&bob).await);

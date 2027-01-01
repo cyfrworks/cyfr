@@ -19,7 +19,7 @@ export function got(page: Page, done: EntryPullAnswer): void {
   if (!("pulled" in done)) return;
   const { entry } = done.pulled;
   const [name, version] = [unversioned(entry), entry.split(":")[2]];
-  page.arrived(`You have ${name}${version === undefined ? "" : ` ${version}`} now. To use it, choose that version on its page.`, button(`Open ${name}`, () => page.ground.go({ page: "entries", entry: name }), { class: "link" }));
+  page.arrived(`You have ${name}${version === undefined ? "" : ` ${version}`} now. Choose that version on its page to use it.`, button(`Open ${name}`, () => page.ground.go({ page: "entries", entry: name }), { class: "link" }));
 }
 
 /** What the registries of this person and of this CYFR have, as a part of `page`. `then` follows once an entry was got. */
@@ -27,14 +27,14 @@ export function published(page: Page, then: () => unknown): HTMLElement {
   const { kernel } = page.ground;
   const shown = el("div", {}, el("p", { class: "loading", role: "status" }, "Reading registries…"));
   const read = async (isAsked = false): Promise<void> => {
-    const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("registry.inspect", {}), "Your registries could not be read.");
+    const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("registry.inspect", {}), "Your registries couldn’t be read.");
     if (!answer) return shown.replaceChildren(button("Try again", () => read(true)));
     const { registries, defaults } = answer.registries;
     const known = [...new Set([...registries.map(({ address }) => address), ...defaults.registries])];
-    if (known.length === 0) return shown.replaceChildren(empty("No registry is chosen. Add one in Settings, under Registries, to see what it has."));
+    if (known.length === 0) return shown.replaceChildren(empty("No registry is chosen. Add one in Settings → Registries."));
     const where = el("select", { "aria-label": "Registry to look in" }, ...known.map((address) => el("option", { value: address }, address)));
     where.value = known[0] ?? "";
-    const text = el("input", { type: "search", placeholder: "Search what it has…", "aria-label": "Search what it has" });
+    const text = el("input", { type: "search", placeholder: "Search this registry…", "aria-label": "Search this registry" });
     const found = el("div");
     const look = (words: string) => found.replaceChildren(list(page, where.value, words, then));
     const search = () => look(text.value.trim());
@@ -46,8 +46,8 @@ export function published(page: Page, then: () => unknown): HTMLElement {
     });
     look("");
     shown.replaceChildren(
-      el("p", { class: "quiet" }, "The registry named here is asked when this page is read and when you choose it, and is sent the words you search for. A credential chosen for it goes along where it may. What you get is kept, and runs once you choose it."),
-      el("div", { class: "acts filter-bar", role: "group", "aria-label": "Search what you can get" }, where, text, button("Search", search)),
+      el("p", { class: "quiet" }, "Opening this page or choosing a registry asks that registry. It gets what you search for, and its credential where that may be sent. What you get runs only once you choose its version."),
+      el("div", { class: "acts filter-bar", role: "group", "aria-label": "Search entries you can get" }, where, text, button("Search", search)),
       found,
     );
   };

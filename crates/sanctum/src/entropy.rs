@@ -8,7 +8,7 @@ use prima::{Class, Reason, Refusal};
 const UNAVAILABLE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("entropy_unavailable"),
-    "This home cannot do that just now.",
+    "This CYFR can't do that right now. Try again in a moment.",
 );
 
 /// `N` bytes nobody can guess. A system that gives none is refused, and

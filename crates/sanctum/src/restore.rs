@@ -95,7 +95,10 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
         let administers = person.administrator && person.admitted;
         if administers && (!groups.is_empty() || let_in.len() > 1) {
             let names = everybody.called(&let_in, person.id);
-            groups.insert(0, Group::of("People let in", names));
+            groups.insert(
+                0,
+                Group::of("Members (also anyone removed since the backup)", names),
+            );
         }
         // Nobody comes back to an athanor that is being erased.
         if groups.is_empty() || athanor.state == AthanorState::Purging {
@@ -198,7 +201,7 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
         (
             "Suspended schedules",
             schedules,
-            "in Security, but for any whose one time has passed",
+            "in Security, except those whose only time has passed",
         ),
         ("Suspended webhooks", webhooks, "in Security"),
         ("Suspended feeds", feeds, "in Security"),

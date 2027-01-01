@@ -41,7 +41,7 @@ const turns = async () => {
 
 test("a home nothing was chosen in shows CYFR Classic on the board, and says nothing of it", async () => {
   const { appearance, kernel, theme } = kept();
-  assert.deepEqual(kernel.calls, [], "nothing is asked of a home that is not there yet");
+  assert.deepEqual(kernel.calls, [], "nothing is asked of a home that isn’t there yet");
   appearance.reach(true);
   await turns();
   assert.deepEqual([appearance.get(), theme(), appearance.kept], [{ theme: "system", lens: "studio" }, null, "current"]);

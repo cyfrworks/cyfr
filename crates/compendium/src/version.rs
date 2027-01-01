@@ -34,12 +34,12 @@ pub(crate) const TINCTURE_BOUNDS: Bounds = Bounds {
 const NO_PAGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tincture_invalid"),
-    "The tincture does not hold the page it opens with.",
+    "The tincture is missing the page it opens with.",
 );
 const NOT_ITS_KIND: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("entry_kind_wrong"),
-    "The entry's files are not of its kind.",
+    "The entry's files don't match its kind.",
 );
 
 /// What an entry is made of, before anyone looked at it.
@@ -229,7 +229,7 @@ impl Provenance {
         match self {
             Self::Seed {} => "CYFR's own release".to_owned(),
             Self::Built { .. } | Self::Forked { .. } => {
-                "This CYFR, where you or your Aqua made it".to_owned()
+                "This CYFR: you or your Aqua made it".to_owned()
             }
             Self::Pulled {
                 registry,
@@ -237,10 +237,10 @@ impl Provenance {
                 signer,
                 ..
             } => match signer {
-                None => format!("{registry}, held to no key"),
+                None => format!("{registry}, signature not checked"),
                 // It was let in before anybody wrote down by which.
-                Some(key) if key == digest => format!("{registry}, by a key that is not known"),
-                Some(key) => format!("{registry}, by the key {}", &key.hex()[..16]),
+                Some(key) if key == digest => format!("{registry}, signed by an unknown key"),
+                Some(key) => format!("{registry}, signed by the key {}", &key.hex()[..16]),
             },
         }
     }
@@ -440,7 +440,7 @@ mod tests {
             signature: Some("a bundle".to_owned()),
             signer: Some(Digest::of(b"1")),
         };
-        let said = "https://registry.example, by a key that is not known";
+        let said = "https://registry.example, signed by an unknown key";
         assert_eq!(unknown.maker(), said);
     }
 

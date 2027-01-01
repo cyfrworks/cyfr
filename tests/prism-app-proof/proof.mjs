@@ -28,6 +28,7 @@ import { extname, join, resolve } from "node:path";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { APP } from "./app.mjs";
+import { closed } from "./closed.mjs";
 import { lock } from "./lock.mjs";
 import { answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
@@ -105,7 +106,7 @@ async function signsOut(host, held) {
   await app.signsOut();
   await until("the home's window gone", async () => !(await desk.shows()).includes(host));
   await desk.picture("signed-out");
-  await desk.opens("again");
+  await desk.opens();
   await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
   if (desk.notices) await openAgain(desk);
   await desk.picture("signed-in-again");
@@ -165,6 +166,7 @@ async function slice() {
 
   if (!desk.isThere) {
     await sendsPicture(desk, said);
+    await closed(desk, home, HELD, said);
     await opensAgain("home.test");
     await readsPicture(desk, said);
     await signsOut("home.test", again);
@@ -193,45 +195,19 @@ async function slice() {
 
   // ── another home, and what is of each ───────────────────────
   await app.writes(HELD);
-  const { readFile } = await import("node:fs/promises");
-  const traced = async (from) => (await readFile(join(process.env.TEMP, "cyfr-trace.txt"), "utf8")).split("\n").slice(from);
-  let [from, missed] = [(await traced(0)).length - 1, 0];
   const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const tells = async (n) => { const lines = await traced(from); from += lines.length - 1; for (const line of lines.slice(0, -1)) console.log(`== ${n}:    ${line}`); return lines.join("\n"); };
   await app.looksAtHomes();
   await app.leavesMenu();
-  await rest(1000);
-  await tells("before");
-  const ends = performance.now() + 9 * 60_000;
-  let n = 0;
-  for (; performance.now() < ends && missed < 6; n++) {
+  const until_ = performance.now() + 11 * 60_000;
+  let [n, missed] = [0, 0];
+  for (; performance.now() < until_ && missed < 5; n++) {
     await desk.acts("button", SAYS.named("home.test"));
-    await rest(900);
-    const lines = await traced(from);
-    if (!/LATER known (elsewhere|another)/.test(lines.join("\n"))) { if (n < 3) await tells(n); else from += lines.length - 1; continue; }
-    missed++;
-    console.log(`== ${n}: MISSED`);
-    await tells(n);
-    await desk.picture(`missed-${n}`);
-    console.log(`== ${n}: by Return`);
+    await rest(600);
     await desk.keys("Return");
-    await rest(1500);
-    await tells(n);
-    await desk.picture(`return-${n}`);
-    await desk.keys("Escape");
-    await rest(700);
-    await tells(n);
-    console.log(`== ${n}: to another program`);
-    await desk.opensLicences().catch((why) => console.log(String(why).slice(0, 200)));
-    await rest(1500);
-    await tells(n);
-    console.log(`== ${n}: by a click on the name`);
-    await desk.presses("button", SAYS.named("home.test"));
-    await rest(1500);
-    await tells(n);
-    await desk.keys("Escape");
-    await rest(700);
-    await tells(n);
+    let is = false;
+    for (let i = 0; i < 16 && !is; i++) { is = (await desk.shows()).includes(SAYS.another); if (!is) await rest(200); }
+    if (!is) { missed++; console.log(`== ${n}: NOTHING came by Return`); await desk.picture(`missed-${n}`); await desk.opensLicences().catch(() => {}); continue; }
+    await app.leavesMenu();
   }
   console.log(`== missed ${missed} of ${n}`);
   process.exit(0);
@@ -315,6 +291,9 @@ async function slice() {
 
   // ── a picture ───────────────────────────────────────────────
   await sendsPicture(desk, said);
+
+  // ── closed, and there all the same ──────────────────────────
+  await closed(desk, home, HELD, said);
 
   // ── closed, and opened again ────────────────────────────────
   // At the home that is not the first of its list, where it opens by itself.

@@ -55,13 +55,13 @@ operations:
     comes_to: { set: done, asked: asked }
     words:
       title: Schedule this
-      sentence: While active, it runs under your name until you end it, whether you are here or not.
-      labels: { schedule: Schedule, seen: The revision it is changed from, seen_paused: Seen paused, title: Called, when: When, starts: Starts }
+      sentence: While active, it runs in your name until you end it, also while you are away.
+      labels: { schedule: Schedule, seen: Changed from revision, seen_paused: Was paused, title: Name, when: When, starts: Starts }
 
   # What a change replaces, whole and in its own words: `revision` goes back as
   # `seen`.
   schedule.inspect:
-    summary: When a schedule of yours starts something, what, and what that is given.
+    summary: When a schedule of yours runs, what it starts, and with which input.
     effect: read
     planes: [external]
     caller: person
@@ -95,7 +95,7 @@ operations:
       labels: { schedule: Schedule }
 
   schedule.list:
-    summary: What starts at a time for you.
+    summary: What is scheduled for you.
     effect: read
     planes: [external, turn]
     turn_card: none
@@ -129,7 +129,7 @@ operations:
 
   # It keeps its place and all it is set to. One that is paused stays so.
   schedule.pause:
-    summary: Have a schedule start nothing until it is resumed.
+    summary: Pause a schedule until it is resumed.
     effect: write
     planes: [external, turn]
     turn_card: scoped
@@ -167,12 +167,12 @@ operations:
     comes_to: { paused: done, asked: asked }
     words:
       title: Pause this schedule
-      sentence: It starts nothing until you resume it, and what it started that still runs is stopped.
-      labels: { schedule: Schedule, seen: The revision it is at }
+      sentence: It starts nothing until you resume it, and anything it started that is still running is stopped.
+      labels: { schedule: Schedule, seen: At revision }
 
   # From the next time it names after now. One that goes on already does.
   schedule.resume:
-    summary: Have a schedule that is paused go on.
+    summary: Resume a paused schedule.
     effect: execute
     planes: [external, turn]
     turn_card: scoped
@@ -212,8 +212,8 @@ operations:
     comes_to: { resumed: done, asked: asked }
     words:
       title: Resume this schedule
-      sentence: It goes on under your name until you pause or end it, whether you are here or not.
-      labels: { schedule: Schedule, seen: The revision it is at }
+      sentence: It keeps running in your name until you pause or end it, also while you are away.
+      labels: { schedule: Schedule, seen: At revision }
 
   schedule.delete:
     summary: End a schedule for good.
@@ -251,7 +251,7 @@ operations:
     comes_to: { deleted: done, asked: asked }
     words:
       title: End this schedule
-      sentence: It starts nothing more, and what it started that still runs is stopped.
+      sentence: It starts nothing from now on, and anything it started that is still running is stopped.
       labels: { schedule: Schedule }
 
 $defs:

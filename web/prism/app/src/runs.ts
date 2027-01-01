@@ -4,22 +4,32 @@
 // What ran for a person, and one run as it goes.
 
 import { type View, button, el } from "./dom.ts";
-import type { CallRefusal, Run } from "./gen/run.ts";
+import type { CallRefusal, Run, Uncertain } from "./gen/run.ts";
 import { reading } from "./reading.ts";
-import { type Ground, type Listing, Page, facts, isAt, metadata, onceFree, part, pill, row, statePill, when } from "./parts.ts";
+import { type Ground, type Listing, Page, facts, isAt, metadata, onceFree, part, pill, row, stands, statePill, when } from "./parts.ts";
 
 /** Whether what a run returned is its reagent's own word that it did not do what it was asked. */
 const erred = ({ answered }: Pick<Run, "answered">) => answered === "err";
-const ERRED = "returned an error";
+const ERRED = "Returned an error";
+/** Who or what a run may come of, in words. */
+const ORIGINS: Record<Run["origin"], string> = { interactive: "You", programmatic: "A connected chat", schedule: "A schedule", webhook: "A webhook", feed: "A feed" };
 /** What a run came of, as its person reads it. */
-const cameOf = ({ origin, thread }: Pick<Run, "origin" | "thread">) => (thread === undefined ? origin : "your Aqua");
+const cameOf = ({ origin, thread }: Pick<Run, "origin" | "thread">) => (thread === undefined ? ORIGINS[origin] : "Your Aqua");
+/** What a run asked for whose effect nobody knows, by how many of each kind: a request to another service, or something of this CYFR. */
+function unknown(uncertain: readonly Uncertain[]): string {
+  const of = (asked: string) => uncertain.filter(({ op }) => op === asked).length;
+  const [requests, calls, changes] = [of("fetch"), of("tool_call"), of("storage")];
+  const counted = (count: number, one: string, many: string) => (count === 0 ? [] : [count === 1 ? one : `${count} ${many}`]);
+  const what = [...counted(requests, "a request to another service", "requests to other services"), ...counted(calls, "a call to a tool server", "calls to tool servers"), ...counted(changes, "a change on this CYFR", "changes on this CYFR"), ...counted(uncertain.length - requests - calls - changes, "another step", "other steps")];
+  return `CYFR doesn’t know whether ${what.join(", ").replace(/, ([^,]*)$/, " and $1")} went through. Check before you run it again.`;
+}
 
 const CALL_REFUSAL_WORDS: Record<CallRefusal, string> = {
-  call_unknown_function: "The reagent has no function by that name. Choose one it exports.",
-  call_missing_argument: "The call is missing a required input. Supply all required inputs and try again.",
-  call_invalid_arguments: "The call does not match the function's JSON input. Check the input names and types, then try again.",
-  call_unsupported_type: "This function uses a type with no JSON form. Choose a function that takes and returns JSON.",
-  call_arguments_too_large: "The inputs exceed the runner's memory budget. Reduce their size and try again.",
+  call_unknown_function: "The reagent has no function by that name. Choose one it has.",
+  call_missing_argument: "A required input is missing. Add it and try again.",
+  call_invalid_arguments: "The inputs don’t match what the function takes. Check their names and types.",
+  call_unsupported_type: "This function takes or returns something that isn’t JSON. Choose another function.",
+  call_arguments_too_large: "The inputs are too large. Make them smaller and try again.",
 };
 
 function runReason({ call_refusal, reason }: Run): string | undefined {
@@ -54,7 +64,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
       } while (next !== undefined && items.length < most);
       if (of === sought) depth = shown + items.length;
       const at = new Date().toLocaleTimeString(undefined, { timeStyle: "short" });
-      return { items, next, shown: () => void (before === undefined && (readAt.textContent = `Read at ${at}. Refresh reads it again.`)) };
+      return { items, next, shown: () => void (before === undefined && (readAt.textContent = `Updated ${at}.`)) };
     },
     (item, _, started) => {
       const { run, entry, function: called, state, input } = item;
@@ -71,7 +81,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
         button("Details", () => go({ page: "automation", run })),
       );
     },
-    () => (sought.named === undefined && !sought.open ? "There are no runs. What your Aqua, a schedule or a webhook starts is listed here for up to 30 days." : "No runs match this view."),
+    () => (sought.named === undefined && !sought.open ? "No runs yet. They stay listed here for up to 30 days." : "No runs match."),
     // A run has no name. When it started tells it from any other.
     ({ run, started_at }) => [run, when(started_at)],
   );
@@ -92,7 +102,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
       void list.again();
     }, AGAIN_MS);
   };
-  const changes = reading(kernel, "the changes of your runs", "runs.changes", {}, {
+  const changes = reading(kernel, "updates to your runs", "runs.changes", {}, {
     // What it begins with are the runs as they stand. The word that this was all of it is the first to read by: one may have ended since the list was read.
     item: (item) => void (("snapshot" in item || ("item" in item && !item.item.refresh)) && hears()),
     reread: () => {},
@@ -107,21 +117,21 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
   };
 }
 
-const OVER = ["completed", "failed", "stopped", "lapsed", "uncertain"];
+const OVER: readonly Run["state"][] = ["completed", "failed", "stopped", "lapsed", "uncertain"];
 
 /** One run: how it stands, what it said as it went, and what it returned. */
 export function run(ground: Ground, named: string): View {
   const { kernel, go } = ground;
   const page = new Page(ground, "Run", named);
-  const about = el("div", { class: "detail-content" }, el("p", { class: "quiet", role: "status" }, "Reading the run…"));
+  const about = el("div", { class: "detail-content" }, el("p", { class: "quiet", role: "status" }, "Loading…"));
   const input = el("pre", {});
   const given = part("Input", input);
   given.hidden = true;
   const output = el("pre", { hidden: "" });
-  const emptyOutput = el("p", { class: "quiet", hidden: "" }, "No output has been returned.");
+  const emptyOutput = el("p", { class: "quiet", hidden: "" }, "No output.");
   const returned = part("Output", emptyOutput, output);
   const said = el("ol", { class: "events" });
-  const emptyEvents = el("p", { class: "quiet" }, "No events shown yet.");
+  const emptyEvents = el("p", { class: "quiet" }, "No events yet.");
   let shown = false;
   let asked = 0;
   const read = async (isAsked = false) => {
@@ -129,7 +139,7 @@ export function run(ground: Ground, named: string): View {
     const at = isAsked ? document.activeElement : null;
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
-      const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run could not be read.");
+      const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run couldn’t be read.");
       if (current !== asked) return;
       if (!answer) {
         if (!shown) about.replaceChildren(button("Try again", asks));
@@ -143,7 +153,7 @@ export function run(ground: Ground, named: string): View {
         const { entry, function: called, state, thread, started_at, ended_at, parent } = run;
         returned.hidden = run.call_refusal !== undefined;
         const draw = () => about.replaceChildren(
-          facts({ reagent: entry, function: called, state: erred(run) ? ERRED : state, why: runReason(run), started_by: cameOf(run), started: when(started_at), ended: ended_at && when(ended_at) }),
+          facts({ reagent: entry, function: called, state: erred(run) ? ERRED : stands(state), why: runReason(run), started_by: cameOf(run), started: when(started_at), ended: ended_at && when(ended_at) }),
           el(
             "div",
             { class: "acts" },
@@ -152,7 +162,7 @@ export function run(ground: Ground, named: string): View {
             thread !== undefined && button("Open the thread", () => go({ page: "thread", thread })),
           ),
           ...(changes ? [part("Changed defaults", facts(changes))] : []),
-          ...(uncertain.length > 0 ? [part("May or may not have been done", ...uncertain.map(({ op, key }) => row(op, key)))] : []),
+          ...(uncertain.length > 0 ? [part("Result unknown", el("p", {}, unknown(uncertain)))] : []),
         );
         // Whoever is at Stop keeps it until they leave it.
         onceFree(() => shown && current === asked && isAt(about, at), () => void (current === asked && draw()));
@@ -171,7 +181,7 @@ export function run(ground: Ground, named: string): View {
     item(event) {
       emptyEvents.hidden = true;
       if ("said" in event) return said.append(el("li", {}, JSON.stringify(event.said)));
-      said.append(el("li", {}, erred(event.state) ? ERRED : event.state.state));
+      said.append(el("li", {}, erred(event.state) ? ERRED : stands(event.state.state)));
       over = OVER.includes(event.state.state);
       clearTimeout(waits);
       // How it stands above is how it stands below. What it went through before is said in one go as the page opens, and is read once.

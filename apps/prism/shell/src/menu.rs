@@ -32,7 +32,10 @@ use crate::presses::{self, Press};
 use crate::shell::held;
 use crate::{Shell, windows};
 
-const QUIT: &str = "quit";
+pub(crate) const QUIT: &str = "quit";
+/// The way back to the app that goes on without its window, where that is seen
+/// (`crate::tray`).
+pub(crate) const OPEN: &str = "open";
 
 /// Where the menu at the name has its corner, from that of the page: under the
 /// name, which stands at the top of the application's strip in every window. It
@@ -42,13 +45,7 @@ const UNDER_THE_NAME: (i32, i32) = (8, 50);
 /// The press that the menu at the name may come up for: of a person who is at
 /// the application, and pressed there a moment ago. The next one takes another.
 fn pressed_for(app: &AppHandle) -> Option<Press> {
-    let took = presses::takes();
-    windows::trace(&format!(
-        "asked for the menu: pressed {}, is at {}",
-        took.is_some(),
-        windows::is_at(app, MAIN)
-    ));
-    took.filter(|_| windows::is_at(app, MAIN))
+    presses::takes().filter(|_| windows::is_at(app, MAIN))
 }
 
 /// What comes in the menu's place where no press was seen for it: the list of the
@@ -56,12 +53,7 @@ fn pressed_for(app: &AppHandle) -> Option<Press> {
 /// whoever presses by a screen reader or by their voice comes there too, and a page
 /// that asks by itself has no more by it than by any form it may ask for.
 fn instead(app: &AppHandle) -> Option<Choice> {
-    windows::trace(&format!(
-        "instead: is at {}, lately {}",
-        windows::is_at(app, MAIN),
-        presses::was_one_lately()
-    ));
-    None
+    (windows::is_at(app, MAIN) && presses::was_one_lately() && false).then_some(Choice::All)
 }
 
 /// The person chose a line of the menu at the name, or it is gone.
@@ -82,12 +74,26 @@ pub struct Waiting {
 }
 
 /// The menu by what it is called, and its entries: each that says what it leads
-/// to, and the one that has a tick.
+/// to, and those that have a tick.
 #[derive(Clone)]
 struct Made {
     head: Submenu<Wry>,
     entries: [(Entry, MenuItem<Wry>); 6],
-    tick: CheckMenuItem<Wry>,
+    ticks: [(Entry, CheckMenuItem<Wry>); 2],
+}
+
+/// Whether the entry of a tick has it.
+const fn is_ticked(entry: Entry, waits: &Waits) -> bool {
+    match entry {
+        Entry::Tells => waits.is_told,
+        Entry::Stays => waits.stays,
+        Entry::Security
+        | Entry::Homes
+        | Entry::Cards
+        | Entry::Update
+        | Entry::SignOut
+        | Entry::Licences => false,
+    }
 }
 
 /// Whether its person wants to be told of what is new.
@@ -112,16 +118,21 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         made(Entry::SignOut)?,
         made(Entry::Licences)?,
     ];
-    let (id, label) = (Entry::Tells.id(), Entry::Tells.label(&waits));
-    let tick = CheckMenuItem::with_id(app, id, label, true, waits.is_told, None::<&str>)?;
+    let ticked = |entry: Entry| {
+        let (label, is) = (entry.label(&waits), is_ticked(entry, &waits));
+        let item = CheckMenuItem::with_id(app, entry.id(), label, true, is, None::<&str>)?;
+        tauri::Result::Ok((entry, item))
+    };
+    let ticks = [ticked(Entry::Tells)?, ticked(Entry::Stays)?];
     let (above, below) = (
         PredefinedMenuItem::separator(app)?,
         PredefinedMenuItem::separator(app)?,
     );
     let quit = MenuItem::with_id(app, QUIT, "Quit CYFR", true, Some("CmdOrCtrl+Q"))?;
     let [security, homes, cards, update, sign_out, licences] = entries.each_ref().map(|(_, it)| it);
-    let own: [&dyn IsMenuItem<Wry>; 10] = [
-        security, homes, cards, update, &tick, &above, sign_out, &below, licences, &quit,
+    let [tells, stays] = ticks.each_ref().map(|(_, it)| it);
+    let own: [&dyn IsMenuItem<Wry>; 11] = [
+        security, homes, cards, update, tells, stays, &above, sign_out, &below, licences, &quit,
     ];
     // A Mac calls it by the program's own name, whatever it is called here.
     let head = Submenu::with_items(app, waits.head(), true, &own)?;
@@ -144,7 +155,7 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     *held(&waiting.made) = Some(Made {
         head,
         entries,
-        tick,
+        ticks,
     });
     Ok(menu)
 }
@@ -158,7 +169,10 @@ pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
     let shell = app.state::<Shell>();
     match Entry::of(event.id().as_ref()) {
         Some(entry) => shell.with(|homes, now| homes.pressed(entry, now)),
-        None if event.id().as_ref() == QUIT => drop(shell.quits()),
+        None if event.id().as_ref() == QUIT => {
+            windows::is_kept(app, &shell, None);
+        }
+        None if event.id().as_ref() == OPEN => windows::comes(app, None),
         None => {}
     }
 }
@@ -170,13 +184,16 @@ pub(crate) fn says(app: &AppHandle, waits: Waits) {
     if before == waits {
         return;
     }
+    if before.has_picture != waits.has_picture {
+        crate::tray::stands(app, waits.has_picture);
+    }
     // It is changed by the thread the windows are of, which may be making a
     // menu meanwhile: that is not waited for with this one held.
     let made = held(&waiting.made).clone();
     let Some(Made {
         head,
         entries,
-        tick,
+        ticks,
     }) = made
     else {
         return;
@@ -184,8 +201,10 @@ pub(crate) fn says(app: &AppHandle, waits: Waits) {
     if before.head() != waits.head() {
         at::names(app, &head, waits.head());
     }
-    // A press on it ticks it by itself, whatever came of that.
-    let _ = tick.set_checked(waits.is_told);
+    // A press on one ticks it by itself, whatever came of that.
+    for (entry, its) in ticks {
+        let _ = its.set_checked(is_ticked(entry, &waits));
+    }
     for (entry, its) in entries {
         if entry.label(&before) != entry.label(&waits) {
             let _ = its.set_text(entry.label(&waits));

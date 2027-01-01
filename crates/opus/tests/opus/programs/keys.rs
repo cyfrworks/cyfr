@@ -347,12 +347,42 @@ async fn what_is_asked_once_goes_with_the_key_too() {
     assert_eq!(of.home.lists().await[0]["keys"], json!(["anthropic"]));
 }
 
+/// A question to the program asks no model anything, whatever the program does of it:
+/// that would spend what its person has there.
+#[tokio::test]
+async fn a_question_to_a_program_asks_no_model() {
+    for path in ["/v1/messages", "/v1/messages/count_tokens"] {
+        let of = Keyed::new(anywhere(), move |told| {
+            let id = &told["id"];
+            Some(match told["t"].as_str()? {
+                "status" => vec![request("r1", path, 2)],
+                "more" => vec![body("r1", b"{}"), more("r1", 100)],
+                "over" => vec![json!({ "t": "status", "id": "c", "program": "available",
+                    "version": "1.2.3", "offers": [], "account": "key" })],
+                "post" => vec![json!({ "t": "accepted", "id": id }), request("r1", path, 2)],
+                _ => return None,
+            })
+        })
+        .await;
+        let _ = (of.custody.clone()).answers_with(Ok(answers(200)), vec![b"{}".to_vec()]);
+        let me = of.home.asking().await;
+        let status = of.home.opus.programs().status(&me, "thinker").await;
+        assert!(matches!(status, Ok(BrainAnswer::Answered(_))), "{path}");
+        assert_eq!(of.why().await.as_deref(), Some("unfit"), "{path}");
+        assert!(!of.has_asked(), "{path}");
+    }
+}
+
 /// What is none of its provider's to be asked by a model's program, or where
 /// the key may not go, comes to nothing, and nobody is asked for it.
 #[tokio::test]
 async fn a_key_is_for_what_a_model_is_asked_alone() {
     let narrow = || Destination {
         paths: vec![prima::dest::PathPrefix::parse("/llm/v1/messages").unwrap()],
+        ..destination()
+    };
+    let for_posts = Destination {
+        methods: vec![prima::dest::Method::Post],
         ..destination()
     };
     let get = |path: &str| {
@@ -385,8 +415,8 @@ async fn a_key_is_for_what_a_model_is_asked_alone() {
         (anywhere(), get("/v1/models/../../other"), "refused"),
         (anywhere(), get("/v1/models/%2e%2e/files"), "refused"),
         (anywhere(), others, "unfit"),
-        // Its credential is for posts, and for one path.
-        (destination(), get("/v1/models"), "refused"),
+        // Its credential is for posts, or for one path.
+        (for_posts, get("/v1/models"), "refused"),
         (
             narrow(),
             request("r1", "/v1/messages/count_tokens?a=b", 0),
@@ -698,21 +728,7 @@ impl Keyed {
         let home = &self.home;
         lets_in(&home.sanctum, &bob()).await;
         let (who, me, _) = signs_in(&home.sanctum, &bob()).await;
-        let theirs = Home {
-            sanctum: home.sanctum.clone(),
-            compendium: home.compendium.clone(),
-            opus: home.opus.clone(),
-            backends: home.backends.of(home.backends.home()),
-            locus: home.locus.clone(),
-            turns: home.turns.clone(),
-            clock: home.clock.clone(),
-            tasks: home.tasks.clone(),
-            speaking: home.speaking.clone(),
-            who,
-            me,
-            lease: None,
-            teller: None,
-        };
+        let theirs = home.seen_by(who, me);
         let entry = kept(EntryId::mint(1, [9; 10]), "anthropic", anywhere());
         let mut program = keyed(brain::COMMAND, "anthropic");
         program["keys"][0]["entry"] = json!(entry.entry);
@@ -789,7 +805,7 @@ async fn a_driver_that_does_not_keep_to_the_wire_is_ended() {
         .await;
         let mut brain = of.asks().await;
         let (reason, _) = over(&mut brain).await;
-        assert_eq!(reason, "The program stopped before it was done.");
+        assert_eq!(reason, "The program stopped before it was finished.");
         assert!(of.custody.asked().is_empty());
     }
 }
@@ -805,7 +821,7 @@ async fn a_program_with_no_key_has_no_request_passed_on() {
     assert!(program.heard("start")[0].get("keys").is_none());
     let _ = brain.post(saying("p1", "Hello.")).await;
     let (reason, _) = over(&mut brain).await;
-    assert_eq!(reason, "The program stopped before it was done.");
+    assert_eq!(reason, "The program stopped before it was finished.");
 }
 
 /// The program's own words come in their order and whole, whatever goes on

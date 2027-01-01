@@ -83,7 +83,7 @@ export function viewed(page: Page, viewer: Viewer, draws: (me: Me) => Drawn | un
     try {
       me = await asked;
     } catch (error) {
-      if (mine === reading) unknown(why(error, "How you stand here could not be read."));
+      if (mine === reading) unknown(why(error, "Your account couldn’t be read."));
       return;
     }
     if (mine !== reading) return;
@@ -99,7 +99,7 @@ export function viewed(page: Page, viewer: Viewer, draws: (me: Me) => Drawn | un
   page.refused = ({ refusal }) => {
     if (refusal.reason !== NOT_THEIRS || drawn === undefined) return false;
     viewer.refused();
-    if (isDoubted) unknown("Your CYFR did not say what you may see here.");
+    if (isDoubted) unknown("This CYFR didn’t say what you may see here.");
     else {
       isDoubted = true;
       clears();
