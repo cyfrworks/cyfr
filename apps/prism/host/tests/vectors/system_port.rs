@@ -19,7 +19,7 @@ use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
     Fact, Going, HomeRow, HomesAct, Leaving, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note,
-    Notice, Over, Page, Seen, SignInAct, SignInPage, Submit, UpdatePage,
+    Notice, Over, Page, Passkey, Seen, SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
@@ -83,6 +83,20 @@ fn state(json: &Json) -> State {
 }
 
 /// What there is to say of a home, which is written as `json`.
+fn passkey(json: &Json) -> Passkey {
+    let (name, of) = json.as_object().unwrap().iter().next().unwrap();
+    match name.as_str() {
+        "opened" => Passkey::Opened {},
+        "no_browser" => Passkey::NoBrowser {},
+        "over" => Passkey::Over {},
+        "other_account" => Passkey::OtherAccount {},
+        "refused" => Passkey::Refused {
+            says: string(&of["says"]),
+        },
+        other => panic!("{other}"),
+    }
+}
+
 fn note(json: &Json) -> Note {
     let (name, of) = json.as_object().unwrap().iter().next().unwrap();
     let says = || string(&of["says"]);
@@ -91,9 +105,11 @@ fn note(json: &Json) -> Note {
         "waits" => Note::Waits {
             says: says(),
             code: code(),
+            passkey: of.get("passkey").map(passkey),
         },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
+        "another" => Note::Another {},
         "elsewhere" => Note::Elsewhere { says: says() },
         "refused" => Note::Refused {
             says: says(),
@@ -133,11 +149,13 @@ fn page_of(json: &Json) -> Page {
                 Box::new(Going {
                     home: it.get("home").map(string),
                     name: it.get("name").map(string),
+                    origin: it.get("origin").map(string),
                     by_link: it.get("by_link").is_some(),
                     invited: it.get("invited").is_some(),
                     note: it.get("note").map(note),
                 })
             }),
+            offered: json.get("offered").map(string),
         },
         "update" => {
             let names = |name: &str| each(&json[name], string);
@@ -291,6 +309,7 @@ fn submit_json(submit: &Submit) -> Json {
                 json!({"rename": {"home": home.as_str(), "name": name}})
             }
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
+            HomesAct::Confirm { home } => json!({"confirm": {"home": home.as_str()}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
             HomesAct::Stop => json!({"stop": {}}),
@@ -537,6 +556,7 @@ impl Desk {
         let face = self.homes.iter().find(|face| face.origin == text(origin));
         Place {
             home: Home::parse(text(origin)).unwrap(),
+            at: Home::parse(text(origin)).unwrap(),
             epoch: 1,
             face: face.unwrap().clone(),
         }
@@ -608,6 +628,7 @@ impl Desk {
                     self.asked = Some(asked);
                     json!({"sign_out": true})
                 }
+                Act::Remove { device, .. } => json!({"remove": device}),
                 Act::Answered { yes, .. } => json!({"answer": yes}),
                 Act::Closed { .. } => json!({"unanswered": true}),
                 Act::Anew { .. } => continue,

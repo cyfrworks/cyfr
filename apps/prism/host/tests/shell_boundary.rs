@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use prism_host::commands::{
     Command, DOCUMENT_START, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of,
 };
-use prism_host::links::SCHEME;
+use prism_host::links::{HOME_SCHEME, SCHEME};
 use serde_json::{Value, json};
 
 fn shell(path: &str) -> PathBuf {
@@ -157,12 +157,16 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
 }
 
 /// A package has the system hand the app the links the host reads, and those
-/// of no other scheme.
+/// of no other scheme. On a Mac what comes back from the browser comes to the
+/// session that opened it, and by no scheme that is the system's to hand on.
 #[test]
-fn a_package_registers_the_hosts_scheme() {
+fn a_package_registers_the_hosts_schemes() {
+    let registered =
+        |schemes: &[&str]| json!({"plugins": {"deep-link": {"desktop": {"schemes": schemes}}}});
     let links = json_of("../package/links.json");
-    let registered = json!({"plugins": {"deep-link": {"desktop": {"schemes": [SCHEME]}}}});
-    assert_eq!(links, registered);
+    assert_eq!(links, registered(&[SCHEME, HOME_SCHEME]));
+    let on_a_mac = json_of("../package/mac/links.json");
+    assert_eq!(on_a_mac, registered(&[HOME_SCHEME]));
 }
 
 #[test]

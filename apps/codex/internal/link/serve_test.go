@@ -122,21 +122,38 @@ func TestServiceAdmitsListedKeysAlone(t *testing.T) {
 		t.Errorf("the control channel opened with %v", open)
 	}
 	if len(r.ep.got) == 0 || r.ep.got[0].Type != "link" {
-		t.Fatalf("the first message was not the link: %v", r.ep.got)
+		t.Fatalf("the first message was not where the tunnel is: %v", r.ep.got)
 	}
-	l, err := ParseLink(r.ep.got[0].Text)
-	if err != nil || l.Role != Reach || l.Port != testPort || l.Tailcat != r.svc.srv.TailcatAddr() {
-		t.Errorf("the link %q reads as %+v, %v", r.ep.got[0].Text, l, err)
+	address := r.ep.got[0].Address
+	if r.ep.got[0].Port != testPort || address != string(r.svc.srv.TailcatAddr()) {
+		t.Errorf("the tunnel is told to be at %q, port %d", address, r.ep.got[0].Port)
+	}
+	l, err := ParseLink(Link{Port: testPort, Tailcat: tailcat.Addr(address), Home: HomeKey{7}}.String())
+	if err != nil || l.Public() != Public(r.cfg.Key.Public().Raw32()) {
+		t.Errorf("the link of %q reads as %+v, %v", address, l, err)
 	}
 	for _, m := range r.ep.raw {
 		strict(t, m)
+	}
+	// Whoever has the link of a CYFR reckons its next one by the key it is about
+	// to have, and that is the one it then gives.
+	other, err := Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := l.Moved(other)
+	if err != nil || string(before) == address {
+		t.Fatalf("with another key the tunnel is at %q, %v", before, err)
+	}
+	if now, err := (Link{Tailcat: before}).Moved(r.keyText); err != nil || string(now) != address {
+		t.Errorf("with this key it is reckoned at %q, %v, and is at %q", now, err, address)
 	}
 	private, psk, _ := ParseKey(r.keyText)
 	logs := r.logs.String()
 	if logs == "" {
 		t.Error("the service logged nothing")
 	}
-	for _, secret := range []string{r.secret, fmt.Sprintf("%x", private), fmt.Sprintf("%x", psk), string(l.Tailcat)} {
+	for _, secret := range []string{r.secret, fmt.Sprintf("%x", private), fmt.Sprintf("%x", psk), address} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("the log holds a secret:\n%s", logs)
 		}
@@ -855,7 +872,7 @@ func TestServiceAskLimits(t *testing.T) {
 // Every refusal of the environment names the variable and never the
 // value given; a minted key and a full environment are read.
 func TestConfigFromEnv(t *testing.T) {
-	keyText, _, err := Mint()
+	keyText, err := Mint()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -941,7 +958,7 @@ func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "endpoint.sock")
-	keyText, _, err := Mint()
+	keyText, err := Mint()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -981,17 +998,13 @@ func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 
 // host is the Host a peer's browser sends: the server's private address.
 func (r *rig) host() string {
-	return strings.TrimPrefix(Public(r.cfg.Key.Public().Raw32()).Address(testPort), "http://")
+	return strings.TrimPrefix(HomeKey{7}.Address(testPort), "http://")
 }
 
-// client is a tailcat client of the rig's server, made from its link.
+// client is a tailcat client of the rig's server.
 func (r *rig) client(t *testing.T, k key.NodePrivate) *tailcat.Client {
 	t.Helper()
-	l, err := ParseLink(r.svc.Link())
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := &tailcat.Client{Server: l.Tailcat, Key: k, Logf: logger.Discard}
+	c := &tailcat.Client{Server: r.svc.Address(), Key: k, Logf: logger.Discard}
 	t.Cleanup(func() { c.Close() })
 	return c
 }
@@ -1154,11 +1167,12 @@ type endpoint struct {
 }
 
 type endpointSeen struct {
-	Type  string   `json:"type"`
-	Text  string   `json:"text"`
-	Key   string   `json:"key"`
-	Keys  []string `json:"keys"`
-	Paths []string `json:"paths"`
+	Type    string   `json:"type"`
+	Port    int      `json:"port"`
+	Address string   `json:"address"`
+	Key     string   `json:"key"`
+	Keys    []string `json:"keys"`
+	Paths   []string `json:"paths"`
 }
 
 type forwarded struct{ host, path string }

@@ -128,7 +128,7 @@ local_listener='{"bind":"172.16.241.130:4123","hosts":["localhost","127.0.0.1"]}
 described() { printf '{"version":1,"listeners":{%s}}\n' "$1"; }
 edge_listener() { printf '{"socket":"/run/cyfr-edge/http.sock","hosts":["%s"]}' "$1"; }
 tailnet_desc="$(described '"proxy":'"$local_listener"',"home":'"$(edge_listener cyfr-1.proof.ts.net)")"
-tunnel='"tunnel":{"socket":"/run/cyfr-link/endpoint.sock","hosts":["h-a.localhost"]}'
+tunnel='"tunnel":{"socket":"/run/cyfr-link/endpoint.sock"}'
 none_runs="cyfrd locus locus-guard teller"
 tailnet_runs="cyfrd locus locus-guard tailscale teller"
 domain_runs="caddy cyfrd locus locus-guard teller"

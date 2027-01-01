@@ -148,6 +148,9 @@ async function run(keep, pictures) {
     "homes-trying": of("the page while a home is gone to from it, of which there is nothing to say yet"),
     "homes-tried": of("one that says what came of the last try"),
     "homes-waiting": of("one whose home has the device wait for its person: it is theirs by now"),
+    "homes-confirming": of("one whose person is at their account's page for that"),
+    "homes-not-confirmed": of("one that did not take what they signed"),
+    "homes-offered": of("a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person"),
     "homes-notes": of("what there is to say of a home"),
   };
   for (const [name, page] of Object.entries(lists)) {
@@ -185,8 +188,8 @@ async function run(keep, pictures) {
       await picture(`${name}-details`);
     }
     if (name === "homes-waiting") {
-      await press("Open in browser");
-      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { browse: { home: "https://carol.example" } } }, token }]);
+      await press("Confirm with your passkey");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: "https://carol.example" } } }, token }]);
     }
     await says({ t: "close", token, why: "replaced" });
   }
@@ -627,11 +630,11 @@ async function run(keep, pictures) {
   step("each of the kernel's forms fits the app's window");
 
   const security = await opens("security", "Sign out of this app");
-  const key = "Let back in";
+  const key = "Remove";
   await call((label) => [...document.querySelectorAll("dialog[open] .row button")].find((made) => made.textContent === label).scrollIntoView({ block: "center" }), key);
   await sleep(450);
   await press(key);
-  await until("what the row asks", async () => (await asked()).at(-1)[1].op === "pairing.readmit");
+  await until("what the row asks", async () => (await asked()).at(-1)[1].op === "pairing.remove");
   // Its home wants a signature: the host has the form go, whose call is answered to nobody, and asks the card.
   const { card: signs } = exchanges.flatMap(({ steps }) => steps).find(({ card }) => card?.kind === "fresh_confirmation");
   await says({ t: "close", token: security, why: "answered" });

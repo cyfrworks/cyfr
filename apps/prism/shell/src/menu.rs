@@ -70,7 +70,7 @@ pub struct Waiting {
 #[derive(Clone)]
 struct Made {
     head: Submenu<Wry>,
-    entries: [(Entry, MenuItem<Wry>); 5],
+    entries: [(Entry, MenuItem<Wry>); 6],
     ticks: [(Entry, CheckMenuItem<Wry>); 2],
 }
 
@@ -79,7 +79,12 @@ const fn is_ticked(entry: Entry, waits: &Waits) -> bool {
     match entry {
         Entry::Tells => waits.is_told,
         Entry::Stays => waits.stays,
-        Entry::Security | Entry::Homes | Entry::Cards | Entry::Update | Entry::SignOut => false,
+        Entry::Security
+        | Entry::Homes
+        | Entry::Cards
+        | Entry::Update
+        | Entry::SignOut
+        | Entry::Licences => false,
     }
 }
 
@@ -103,6 +108,7 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         made(Entry::Cards)?,
         made(Entry::Update)?,
         made(Entry::SignOut)?,
+        made(Entry::Licences)?,
     ];
     let ticked = |entry: Entry| {
         let (label, is) = (entry.label(&waits), is_ticked(entry, &waits));
@@ -115,10 +121,10 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         PredefinedMenuItem::separator(app)?,
     );
     let quit = MenuItem::with_id(app, QUIT, "Quit CYFR", true, Some("CmdOrCtrl+Q"))?;
-    let [security, homes, cards, update, sign_out] = entries.each_ref().map(|(_, it)| it);
+    let [security, homes, cards, update, sign_out, licences] = entries.each_ref().map(|(_, it)| it);
     let [tells, stays] = ticks.each_ref().map(|(_, it)| it);
-    let own: [&dyn IsMenuItem<Wry>; 10] = [
-        security, homes, cards, update, tells, stays, &above, sign_out, &below, &quit,
+    let own: [&dyn IsMenuItem<Wry>; 11] = [
+        security, homes, cards, update, tells, stays, &above, sign_out, &below, licences, &quit,
     ];
     // A Mac calls it by the program's own name, whatever it is called here.
     let head = Submenu::with_items(app, waits.head(), true, &own)?;

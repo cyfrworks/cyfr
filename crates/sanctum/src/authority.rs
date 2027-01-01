@@ -87,7 +87,7 @@ pub enum Card {
     LineSecret,
     Ask,
     FreshConfirmation,
-    RestoreChecklist,
+    News,
 }
 
 impl Card {
@@ -97,7 +97,7 @@ impl Card {
         Self::LineSecret,
         Self::Ask,
         Self::FreshConfirmation,
-        Self::RestoreChecklist,
+        Self::News,
     ];
 }
 

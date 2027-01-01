@@ -132,15 +132,6 @@ records! {
         /// answers none.
         answered: Vec<Id>,
         stop: Stop,
-        from: Option<OtherSession>,
-    }
-
-    /// Another session of the program's own, whose message a turn answered.
-    OtherSession {
-        /// The program's name for it.
-        name: Id,
-        /// What it wrote.
-        text: String,
     }
 
     /// Why a turn failed.
@@ -252,6 +243,9 @@ pub(crate) enum Native {
     Usage(Usage),
     Idle(Idle),
     Error(Failure),
+    /// Another session of the program's own wrote to it, or may have: all it
+    /// says and calls from here on may follow from that.
+    Written,
 }
 
 /// What a program used.
@@ -495,6 +489,7 @@ impl Native {
             Self::Usage(_) => "usage",
             Self::Idle(_) => "idle",
             Self::Error(_) => "error",
+            Self::Written => "written",
         }
     }
 
@@ -509,6 +504,7 @@ impl Native {
             "usage" => members.record().map(Self::Usage),
             "idle" => members.record().map(Self::Idle),
             "error" => members.record().map(Self::Error),
+            "written" => members.all(Self::Written),
             _ => return Err(Unread::Unknown),
         };
         read.ok_or(Unread::Unreadable)
@@ -526,6 +522,7 @@ impl Native {
             Self::Usage(usage) => usage.give(made),
             Self::Idle(idle) => idle.give(made),
             Self::Error(failure) => failure.give(made),
+            Self::Written => made,
         }
     }
 }

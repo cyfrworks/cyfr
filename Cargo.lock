@@ -2701,6 +2701,7 @@ name = "teller"
 version = "0.5.0-alpha.1"
 dependencies = [
  "aes-gcm",
+ "aws-lc-rs",
  "ed25519-dalek",
  "getrandom 0.4.4",
  "hkdf",

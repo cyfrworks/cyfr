@@ -763,12 +763,12 @@ test("the token of a script is copied by a key, and a pairing's code has none", 
 });
 
 test("an invitation's link is shown once with what limits it, is copied by a key, and says so where nobody else can open it", async () => {
-  const { forms, dialog, clipboard, button } = forms_();
+  const { forms, dialog, clipboard, button, answer } = forms_();
   const code = "c".repeat(43);
   // It works until a day that is said as its reader's own calendar has it, wherever they are.
   const until = new Date(2027, 0, 6, 12).getTime();
   const invited = { ok: { invited: { invitation: "inv_1", code, expires_at: until } } };
-  const says = () => dialog.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
+  const says = () => dialog.querySelectorAll("h2, p").filter((made) => !made.hidden).map((made) => made.textContent).filter(Boolean);
   const one = "It lets in one person: whoever signs in with it first. Anyone who has the link can use it, so send it to them privately.";
   forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   const link = `https://home.example/invite#${code}`;
@@ -798,14 +798,21 @@ test("an invitation's link is shown once with what limits it, is copied by a key
 
   // Made at an address that leads whoever opens it to their own computer, as the one by a private link does too, the link opens for nobody else: the dialog says so.
   const local = "The link opens for nobody you send it to. “cyfr access” gives this CYFR an address that others reach.";
-  for (const [origin, warned] of [["http://localhost:4000", true], ["http://home.localhost:4000", true], ["http://a.b.localhost", true], ["http://h-abcdefghijklmn23.localhost:4000", true], ["http://h-abc.localhost:4000", true], ["http://h-abcdefghijklmn23.a.localhost", true], ["http://127.0.0.1:4000", true], ["http://127.8.9.1", true], ["http://[::1]:4000", true], ["https://localhost.example", false], ["https://notlocalhost", false], ["http://128.0.0.1", false]] as const) {
+  for (const [origin, warned] of [["http://localhost:4000", true], ["http://home.localhost:4000", true], ["http://a.b.localhost", true], ["http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000", true], ["http://h-abc.localhost:4000", true], ["http://h-abcdefghijklmn23.a.localhost", true], ["http://127.0.0.1:4000", true], ["http://127.8.9.1", true], ["http://[::1]:4000", true], ["https://localhost.example", false], ["https://notlocalhost", false], ["http://128.0.0.1", false]] as const) {
     (globalThis as Json).location = { origin };
     forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);
     assert.equal(says().at(-1) === local, warned, origin);
     forms.end();
-    // It is said before the link is made as well.
+    // It is said before the link is made as well, once the home has said that it has no other.
     void forms.invite();
+    assert.equal(says().includes(local), false, origin);
+    if (warned) await answer({ ok: { ways: { app: false } } });
     assert.equal(says().includes(local), warned, origin);
+    forms.end();
+    // Where it has one, the link opens for whoever gets it, wherever it is made.
+    void forms.invite();
+    if (warned) await answer({ ok: { ways: { app: true } } });
+    assert.equal(says().includes(local), false, origin);
     forms.end();
   }
   // An invitation whose answer has no code shows nothing.

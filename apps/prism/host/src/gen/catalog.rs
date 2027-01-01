@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:cb34b743abe966a7da74a96439cc30e858290f3bfe6fbe50f85029a492177cc7";
+    "sha256:59d6277a9a38339d1686ea914ef82a3b70948fb744cfe9d384fda7f88dc7c232";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -186,6 +186,14 @@ pub const OPERATIONS: &[Operation] = &[
         name: "door.deny",
         reads: false,
         kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+        signed: false,
+    },
+    Operation {
+        name: "door.expect",
+        reads: false,
+        kernel_only: true,
         http: false,
         replay: Replay::Safe,
         signed: false,
@@ -479,12 +487,20 @@ pub const OPERATIONS: &[Operation] = &[
         signed: false,
     },
     Operation {
-        name: "pairing.readmit",
+        name: "pairing.expect",
+        reads: false,
+        kernel_only: true,
+        http: false,
+        replay: Replay::Safe,
+        signed: false,
+    },
+    Operation {
+        name: "pairing.refuse",
         reads: false,
         kernel_only: true,
         http: false,
         replay: Replay::Keyed,
-        signed: true,
+        signed: false,
     },
     Operation {
         name: "pairing.remove",
@@ -493,14 +509,6 @@ pub const OPERATIONS: &[Operation] = &[
         http: false,
         replay: Replay::Keyed,
         signed: true,
-    },
-    Operation {
-        name: "pairing.settle",
-        reads: false,
-        kernel_only: true,
-        http: false,
-        replay: Replay::Keyed,
-        signed: false,
     },
     Operation {
         name: "pairing.waiting",
@@ -793,6 +801,14 @@ pub const OPERATIONS: &[Operation] = &[
     Operation {
         name: "settings.update",
         reads: false,
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+        signed: false,
+    },
+    Operation {
+        name: "settings.ways",
+        reads: true,
         kernel_only: false,
         http: false,
         replay: Replay::Safe,

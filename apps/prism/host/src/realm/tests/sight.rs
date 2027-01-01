@@ -55,7 +55,7 @@ impl App {
         self.did()
     }
 
-    fn is_told(&self) -> bool {
+    fn says_so(&self) -> bool {
         self.shown["page"]["page"] == "stays" && self.homes.surface.is_open()
     }
 }
@@ -110,13 +110,13 @@ fn whoever_is_told_may_quit_there() {
     let mut app = App::live();
     app.writes("half a");
     app.closes_it(Seen::Dock);
-    assert!(app.is_told(), "nothing is lost by the close");
+    assert!(app.says_so(), "nothing is lost by the close");
     app.submits(&json!({"page": "stays"}));
     assert!(app.did().is_empty());
     assert_eq!(app.shown["page"]["page"], "unsent");
     app.closes();
     assert_eq!(app.closes_it(Seen::Dock), Some(false));
-    assert!(app.is_told());
+    assert!(app.says_so());
 }
 
 /// It goes on for what it can tell. With nobody to tell it of, where its person
@@ -129,7 +129,7 @@ fn closing_ends_what_has_nothing_to_tell() {
     // One that has not let this device in yet tells it nothing.
     let mut app = App::homeless();
     app.homes
-        .enroll(origin("carol"), None, "carol", None)
+        .enroll(origin("carol"), Places::default(), "carol", None)
         .unwrap();
     assert_eq!(app.closes_it(Seen::Dock), None);
 
@@ -360,7 +360,7 @@ fn an_app_that_nothing_shows_goes_on_only_where_its_person_wants_that() {
     assert_eq!(app.closes_it(Seen::Nowhere), None);
     app.homes.kept.stays = Some(true);
     assert_eq!(app.closes_it(Seen::Nowhere), Some(false));
-    assert!(app.is_told());
+    assert!(app.says_so());
 }
 
 /// What came behind the page that says that the app goes on, or stood there before

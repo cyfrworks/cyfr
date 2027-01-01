@@ -137,7 +137,7 @@ test("where the host has no bar of its own the name of the CYFR brings up its pe
   // What tells an assistive program of another way is for its name alone.
   const too = app.body.classed("brand")[0]?.children[2] as Page;
   assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live", "The app’s own menu leads to your CYFRs too."], "Home, your CYFRs"]);
-  assert.deepEqual([ways(app)[0]?.getAttribute("aria-describedby"), too.hidden], [too.id, true]);
+  assert.deepEqual([ways(app)[0]?.described, too.hidden], ["The app’s own menu leads to your CYFRs too.", true]);
   await app.press("HHome");
   assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });
@@ -2447,9 +2447,10 @@ test("groups that read alike in the list say when each was begun, and no other t
   const rows = () => (list.classed("thread-group").find((group) => group.tagged("h2")[0]?.textContent === "Shared threads") as Page).classed("thread-link");
   const beside = () => rows().map((row) => row.tagged("small").map(({ textContent }) => textContent).join(" · "));
   assert.deepEqual(beside(), [`With @bob and 3 more · Begun ${begun(at(1))}`, `With @bob and 3 more · Begun ${begun(at(2))}`, "With @bob and 2 more", `Begun ${begun(at(4))}`, `Begun ${begun(at(5))}`, "With @bob", `Begun ${begun(at(7))} (2 of 2)`, `Begun ${begun(at(7))} (1 of 2)`].map(asRead));
-  assert.equal(new Set(rows().map((row) => row.getAttribute("title"))).size, 8);
-  // It is heard as well as seen, and is the thread that its press opens.
-  assert.equal(rows()[1]?.getAttribute("aria-description"), beside()[1]);
+  assert.equal(new Set(rows().map((row) => row.textContent)).size, 8);
+  // A row is called by all that stands in it, so nothing says that once more: it has no title of its own, which would describe it, and is described by what it shows in no words alone. Its whole title is at the title, which is cut short.
+  assert.deepEqual(rows().map((row) => [row.getAttribute("title"), row.classed("thread-title")[0]?.getAttribute("title"), row.described]), [["Plans", null], ["Plans", null], ["Plans", null], ["Alone", null], ["Alone", null], ["Plans", "Between the two of you"], ["Same", null], ["Same", null]].map(([title, described]) => [null, title, described]));
+  // And it is the thread that its press opens.
   rows()[1]?.click();
   await settle();
   assert.deepEqual([heading(), reading().filter(({ stream }) => stream === "thread.events").at(-1)?.args], ["Plans", { thread: at(2) }]);
@@ -3034,7 +3035,7 @@ async function written(t: TestContext, more: Record<string, unknown> = {}, width
     },
     /** Somebody else said it, and it is on its way still. */
     wrote: (seq: number, thread = SHARED) => void last.set(thread, seq),
-    marked: () => [...list.classed("thread-link"), ...list.classed("thread-history")].filter((link) => link.classed("news").length === 1 && link.getAttribute("aria-description")?.startsWith("Unread")).map((link) => link.classed("thread-title")[0]?.textContent ?? link.textContent),
+    marked: () => [...list.classed("thread-link"), ...list.classed("thread-history")].filter((link) => link.classed("news").length === 1 && link.described?.startsWith("Unread")).map((link) => link.classed("thread-title")[0]?.textContent ?? link.textContent),
     tab: () => at.posted.filter((message) => message.t === "unread").map((message) => message.unread),
     told: () => at.asked("thread.seen"),
   };
@@ -3450,9 +3451,9 @@ test("a thread has the whole width until something lies on its canvas, and the c
   assert.deepEqual([stands(hand.body), tabs(), (hand.body.classed("panes")[0] as Page).getAttribute("data-shows")], [{ open: true, way: false, waits: false }, false, "talk"]);
   // The way to it is marked as a thread with something new is, until they have looked there.
   const onCanvas = hand.body.button("On the canvas");
-  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], ["new", "Something new is on the canvas"]);
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.described], ["new", "Something new is on the canvas"]);
   await hand.press("On the canvas");
-  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], [null, null]);
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.described], [null, null]);
   await hand.press("Messages");
 
   // A computer that is let in no more forgets how each thread stood.
@@ -3523,6 +3524,6 @@ test("a browser is offered for every home but one that only its private link lea
   const { names } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/link.json", import.meta.url), "utf8")) as { names: { address: string }[] };
   assert.ok(names.length > 0);
   for (const { address } of names) assert.equal(isBrowsed(address), false, address);
-  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-xeypbemm44chehc5.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
+  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-hm66mhqsq43xng7g77b4uinxcp.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
   assert.equal(isBrowsed(""), false, "before the host has said it");
 });
