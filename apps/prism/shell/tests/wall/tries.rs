@@ -521,6 +521,7 @@ fn nothing_copied(app: &AppHandle) {
     );
     let before = on_screen(id());
     press(app, MAIN);
+    hears(app, r#"["pointerdown"]"#);
     sleep(NEVER);
     assert_eq!(since(&before), [""; 0]);
     assert_eq!(heard(app, MAIN), r#"["pointerdown"]"#);
