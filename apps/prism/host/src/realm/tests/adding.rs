@@ -9,11 +9,12 @@ use prima::identity::Identifier;
 use prima::identity::grammar::Address;
 
 use super::*;
-use crate::by_link::{NoLink, Unled};
+use crate::by_link::Unled;
 use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
+use crate::keys::PublicKey;
 use crate::signin::{Attempt, Called};
-use crate::testkit::{Lets, note_of};
+use crate::testkit::{Lets, note_of, peer};
 
 const CAROL: &str = "https://carol.example";
 
@@ -27,6 +28,7 @@ fn row(account: Identifier, home: &str, name: &str, client: Client) -> KeptHome 
         account,
         home: origin(home),
         by: None,
+        home_key: Some(FakeHome::new(origin(home), PublicKey([0; 32])).home_key()),
         name: name.to_owned(),
         client: Some(client),
     }
@@ -196,13 +198,13 @@ fn a_home_is_added_by_its_address_and_is_shown() {
     assert_eq!(app.did(), [format!("create {} carol.example", before + 1)]);
     // What it calls this device is there at the next start, and nothing that
     // proves anything is.
-    let client = app.carol().client();
     let kept = app.kept.clone().unwrap();
     let alice = account();
     let mut homes = kept.homes_of(&alice);
     let carol = homes.find(|it| it.home == origin("carol")).unwrap();
     let key = Some(app.holder.key().kid());
-    assert_eq!(carol.client_by(key), Some(&client));
+    let known = Some(app.carol().known());
+    assert_eq!(carol.known_by(key), known);
     assert_eq!(kept.shown, Some(origin("carol")));
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
     // One that is here already is only shown.
@@ -212,7 +214,7 @@ fn a_home_is_added_by_its_address_and_is_shown() {
     app.done(acts);
     let heard = app.doors[origin("bob").as_str()].heard.len();
     let client = Client {
-        id: client,
+        id: app.doors[origin("bob").as_str()].client(),
         key: app.holder.key().kid(),
     };
     app.homes.kept.put(row(account(), "bob", "bob", client));
@@ -651,7 +653,8 @@ fn a_home_of_another_version_is_told_of_once_and_opens_in_the_browser() {
         let acts = app.homes.wake(now);
         app.done(acts);
         let socket = app.socket("alice");
-        let acts = app.homes.opened(&origin("alice"), socket, now);
+        let met = app.met("alice");
+        let acts = app.homes.opened(&origin("alice"), socket, met, now);
         app.done(acts);
         app.says("alice", &older);
         if time == "the first time" {
@@ -1160,15 +1163,17 @@ fn no_home_is_told_of_another() {
 
 // ----- By a private link.
 
-const LINK: &str = "cyfr://link/1/4000/tcAbc";
+/// The link of the home that is called "linked" (`FakeHome::by_link`).
+const LINK: &str = "cyfr://link/1/4000/tcAbc/4cYxIsPrNWbu9FMUcDIval1FNltOfla7XQgPuc01Uys";
 /// Where it leads, by the word of `cyfr-dial`.
-const LINKED: &str = "http://h-abcdefghijkl2345.localhost:4000";
+const LINKED: &str = "http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000";
 
 impl App {
     /// The list is open, and a home stands behind a link.
     fn asks_to_add_by_a_link(lets: Lets) -> Self {
         let mut app = Self::live();
-        let mut linked = FakeHome::new(Home::parse(LINKED).unwrap(), app.holder.key());
+        let (mut linked, link) = FakeHome::by_link("linked", 4_000, app.holder.key());
+        assert_eq!(link.as_str(), LINK);
         linked.lets = lets;
         app.doors.insert(LINKED.to_owned(), linked);
         app.app(&host(1, "homes"));
@@ -1176,13 +1181,13 @@ impl App {
         app
     }
 
-    /// `cyfr-dial` says where the last link leads.
-    fn is_led(&mut self, came: Result<&str, Unled>) -> ByLink {
-        let (number, by) = self.leads.take().expect("a link is asked for");
-        let (came, now) = (came.map(|it| Home::parse(it).unwrap()), self.now());
-        let acts = self.homes.led(number, came, now);
+    /// `cyfr-dial` says by which key the last link is gone by.
+    fn is_led(&mut self, came: Result<(), Unled>) -> ByLink {
+        let (number, link, key) = self.leads.take().expect("a link is asked for");
+        let (own, now) = (peer(), self.now());
+        let acts = self.homes.led(number, came.map(|()| own), now);
         self.done(acts);
-        by
+        ByLink { link, key, own }
     }
 
     /// The application that was shown is gone. Answers whose is next.
@@ -1214,11 +1219,14 @@ fn a_home_is_added_by_its_link() {
     assert!(app.through.is_empty(), "nobody is gone to before it is led");
     assert_eq!(app.shown["page"]["adding"], json!({"by_link": true}));
     assert_eq!(app.keeps(), [], "nor is anything kept of it");
-    let by = app.is_led(Ok(LINKED));
+    let by = app.is_led(Ok(()));
     assert_eq!(by.link.as_str(), LINK, "what lets a person in is no part");
     // The network is told the way there, and the home what was left off.
     let (to, through) = app.through.first().unwrap();
-    assert_eq!((to.as_str(), through), ("h-abcdefghijkl2345", &by));
+    assert_eq!(
+        (to.as_str(), through),
+        ("h-g4hdczs3qsndbmrid2bgpe6mfp", &by)
+    );
     let heard = &app.doors[LINKED].heard;
     assert!(heard.iter().any(|it| it == "an invitation"), "{heard:?}");
     assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
@@ -1236,7 +1244,7 @@ fn a_home_is_added_by_its_link() {
         let acts = app.homes.device(state, now);
         app.done(acts);
     }
-    assert_eq!(app.left.last().unwrap(), "h-abcdefghijkl2345");
+    assert_eq!(app.left.last().unwrap(), "h-g4hdczs3qsndbmrid2bgpe6mfp");
     assert!(!app.through.is_empty());
     assert!(app.through.iter().all(|(_, it)| *it == by) && app.leads.is_none());
 }
@@ -1248,41 +1256,39 @@ fn a_link_that_leads_nowhere_says_why() {
         ("cyfr://link/2/anything".to_owned(), "newer_link"),
         (LINK.replace("tc", ""), "broken_link"),
         (format!("{LINK}/setup#0f"), "broken_link"),
+        (LINK.rsplit_once('/').unwrap().0.to_owned(), "broken_link"),
     ] {
         app.adds(&pasted);
         assert!(app.leads.is_none(), "{pasted}");
         assert_eq!(app.says_why(), format!("say \"{why}\""));
     }
     for (came, why) in [
-        (Err(Unled::No(NoLink::Newer)), "newer_link"),
-        (Err(Unled::No(NoLink::Broken)), "broken_link"),
-        (Err(Unled::Relay), "link_relay"),
-        (Err(Unled::NotStarted), "link_not_opened"),
-        // An address of another kind is none that a link leads to.
-        (Ok("http://localhost:4000"), "link_not_opened"),
-        (Ok("https://evil.example"), "link_not_opened"),
+        (Unled::Newer, "newer_link"),
+        (Unled::Broken, "broken_link"),
+        (Unled::Relay, "link_relay"),
+        (Unled::NotStarted, "link_not_opened"),
     ] {
         app.adds(LINK);
-        app.is_led(came);
+        app.is_led(Err(came));
         assert_eq!(app.says_why(), format!("say \"{why}\""));
         assert!(app.through.is_empty() && app.keeps().is_empty());
     }
 }
 
-/// Where a link leads counts for the page that asked, and for no other.
+/// What is heard of a link counts for the page that asked, and for no other.
 #[test]
 fn a_link_that_nobody_waits_for_any_more_leads_nowhere() {
     let mut app = App::asks_to_add_by_a_link(Lets::In);
     app.adds(LINK);
-    let (first, _) = app.leads.take().unwrap();
+    let (first, ..) = app.leads.take().unwrap();
     app.dismisses();
-    let (home, now) = (Home::parse(LINKED).unwrap(), app.now());
-    assert!(app.homes.led(first, Ok(home.clone()), now).is_empty());
+    let now = app.now();
+    assert!(app.homes.led(first, Ok(peer()), now).is_empty());
     app.lists();
     app.adds(LINK);
-    assert!(app.homes.led(first, Ok(home), now).is_empty());
+    assert!(app.homes.led(first, Ok(peer()), now).is_empty());
     assert!(app.through.is_empty());
-    app.is_led(Ok(LINKED));
+    app.is_led(Ok(()));
     assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
 }
 
@@ -1290,14 +1296,14 @@ fn a_link_that_nobody_waits_for_any_more_leads_nowhere() {
 fn a_home_that_is_here_keeps_its_key_by_another_link() {
     let mut app = App::asks_to_add_by_a_link(Lets::In);
     app.adds(LINK);
-    let by = app.is_led(Ok(LINKED));
+    let by = app.is_led(Ok(()));
     app.goes_on();
     app.through.clear();
     app.lists();
     let other = LINK.replace("tcAbc", "tcAbd");
     app.adds(&other);
-    let asked = app.is_led(Ok(LINKED));
-    assert_ne!(asked.key, by.key, "where it leads is asked by a new key");
+    let asked = app.is_led(Ok(()));
+    assert_eq!(asked.key, by.key, "by another it would be a new one there");
     let kept = app.kept_by(LINKED).unwrap();
     assert_eq!((kept.link.as_str(), &kept.key), (&*other, &by.key));
     assert!(app.through.iter().all(|(_, it)| *it == kept) && !app.through.is_empty());
@@ -1311,7 +1317,7 @@ fn a_home_that_is_here_keeps_its_key_by_another_link() {
 fn a_row_by_a_link_is_asked_again() {
     let mut app = App::asks_to_add_by_a_link(Lets::Wait);
     app.adds(LINK);
-    let by = app.is_led(Ok(LINKED));
+    let by = app.is_led(Ok(()));
     assert_eq!(app.keeps(), [("CYFR".to_owned(), false)]);
     let code = shown_code(&app.holder.key().kid());
     let going = json!({"home": LINKED, "name": "CYFR", "by_link": true,
@@ -1332,7 +1338,7 @@ fn a_row_by_a_link_is_asked_again() {
 fn a_home_by_a_link_that_lets_nobody_in_is_said_to_be_one() {
     let mut app = App::asks_to_add_by_a_link(Lets::Nobody);
     app.adds(LINK);
-    app.is_led(Ok(LINKED));
+    app.is_led(Ok(()));
     let (home, now) = (Home::parse(LINKED).unwrap(), app.now());
     let socket = app.homes.homes[app.homes.at(&home).unwrap()].socket(Line::Device);
     let why = Closed {
@@ -1354,9 +1360,9 @@ fn a_relay_that_is_not_reached_is_told_from_a_home_that_is_silent() {
     for (why, says) in [(Some(Unmet::Unrelayed), "unrelayed"), (None, "unreached")] {
         let mut app = App::asks_to_add_by_a_link(Lets::In);
         app.adds(LINK);
-        let (number, _) = app.leads.take().unwrap();
+        let (number, ..) = app.leads.take().unwrap();
         let (linked, now) = (Home::parse(LINKED).unwrap(), app.now());
-        let acts = app.homes.led(number, Ok(linked.clone()), now);
+        let acts = app.homes.led(number, Ok(peer()), now);
         let looks = |act: &Act| matches!(act, Act::Net { net: Net::Look, .. });
         assert!(acts.iter().any(looks));
         let acts = match why {
@@ -1366,4 +1372,49 @@ fn a_relay_that_is_not_reached_is_told_from_a_home_that_is_silent() {
         app.done(acts);
         assert_eq!(app.came_of(), says);
     }
+}
+
+/// Each thing that keeps a home and this app apart is said on its row, and
+/// where its person is at that home the list comes by itself, once.
+#[test]
+fn a_home_that_does_not_show_which_one_it_is_is_told_of_once() {
+    for (why, says) in [(Unmet::Another, "another"), (Unmet::TooOld, "home_older")] {
+        let mut app = App::live();
+        let alice = origin("alice");
+        for time in ["the first time", "each time after"] {
+            let socket = app.homes.homes[app.homes.at(&alice).unwrap()].socket(Line::Device);
+            let now = app.now();
+            let acts = app.homes.closed(&alice, socket, None, now);
+            app.done(acts);
+            app.comes_to_nothing(&alice, why);
+            assert_eq!(app.homes.surface.is_open(), time == "the first time");
+            if app.homes.surface.is_open() {
+                let row = app.row(alice.as_str());
+                assert!(row["note"].get(says).is_some(), "{row}");
+                app.closes();
+            }
+        }
+    }
+}
+
+/// What a home is kept by is its key, from the first that it lets the device in.
+#[test]
+fn a_home_is_kept_with_its_key() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    let key = app.doors[CAROL].home_key();
+    let kept = app.kept.as_ref().unwrap();
+    let carol = kept
+        .homes_of(&account())
+        .find(|it| it.home == origin("carol"));
+    let mut without = carol.unwrap().clone();
+    assert_eq!(without.home_key, Some(key));
+    // The next start holds it to that, before anything is said there.
+    app.knows.clear();
+    app.starts_again();
+    assert!(app.knows.contains(&("carol".to_owned(), key)));
+    // What one that has no key called the device counts for nothing.
+    without.home_key = None;
+    assert_eq!(without.known_by(Some(app.holder.key().kid())), None);
 }

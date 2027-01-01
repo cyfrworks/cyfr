@@ -24,7 +24,7 @@ export interface Home {
 }
 
 /** Whether a browser has a way to the home at `origin`: not to one under the name that only its private link leads to (`prima::link::is_private_host`). */
-export const isBrowsed = (origin: string): boolean => origin !== "" && !/^h-[a-z2-7]{16}\.localhost$/.test(new URL(origin).hostname);
+export const isBrowsed = (origin: string): boolean => origin !== "" && !/^h-[a-z2-7]{26}\.localhost$/.test(new URL(origin).hostname);
 
 export type ToHost =
   | { t: "op"; id: number; op: string; args: object; idem: string }

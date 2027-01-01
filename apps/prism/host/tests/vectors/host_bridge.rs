@@ -597,17 +597,18 @@ impl Host {
         for (nth, home) in (1..).zip(vectors.cases("homes")) {
             let at = origin(&home["origin"]);
             let door = FakeHome::new(at.clone(), key);
-            let client = Some(door.client());
+            let known = Some(door.known());
+            let met = door.met(host.now().wall);
             host.doors.insert(at.as_str().to_owned(), door);
             let enrolled = host
                 .homes
-                .enroll(at.clone(), None, text(&home["name"]), client);
+                .enroll(at.clone(), None, text(&home["name"]), known);
             assert_eq!(enrolled, Ok(()));
             let acts = host.homes.connect(&at, None, host.now()).unwrap();
             host.done(acts);
             let acts = host
                 .homes
-                .opened(&at, host.sockets[at.as_str()], host.now());
+                .opened(&at, host.sockets[at.as_str()], met, host.now());
             host.done(acts);
             host.brings(
                 &at,

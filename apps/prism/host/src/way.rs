@@ -6,15 +6,13 @@
 //!
 //! An address is read as people write them: without its scheme, in capitals, or
 //! with the path of some page there. What it leads to is one home in its one
-//! spelling. Where a private link leads `cyfr-dial` says (`by_link`). Beside
-//! either is the word that lets its person in, where it brings one.
+//! spelling. A private link names its home by that one's key. Beside either is
+//! the word that lets its person in, where it brings one.
 
 use prima::device::wire::Admission;
 use prima::identity::grammar::Home;
-use prima::link::is_private_host;
+use prima::link::{Given, NoLink, PlainLink, is_private_host};
 use prima::net::is_this_computer;
-
-use crate::by_link::{Link, NoLink};
 
 /// The page a setup link opens, and the page an invitation does.
 const SETUP: &str = "/setup";
@@ -30,7 +28,7 @@ pub struct Way {
 #[derive(Debug, PartialEq, Eq)]
 pub enum To {
     Address(Home),
-    Link(Link),
+    Link(PlainLink),
 }
 
 /// Why nobody can be led anywhere by what was pasted.
@@ -49,16 +47,22 @@ impl From<NoLink> for Astray {
     fn from(why: NoLink) -> Self {
         match why {
             NoLink::Newer => Self::Newer,
-            NoLink::Broken => Self::Broken,
+            NoLink::NotOne => Self::Broken,
         }
     }
+}
+
+/// Whether `text` is meant to be a private link, whole or not.
+fn is_link(text: &str) -> bool {
+    let scheme = text.split(':').next().unwrap_or_default();
+    scheme.len() < text.len() && scheme.eq_ignore_ascii_case("cyfr")
 }
 
 impl Way {
     pub fn parse(pasted: &str) -> Result<Self, Astray> {
         let pasted = pasted.trim();
-        if Link::is_meant(pasted) {
-            let (link, admission) = Link::read(pasted)?;
+        if is_link(pasted) {
+            let Given { link, admission } = Given::parse(pasted)?;
             let to = To::Link(link);
             return Ok(Self { to, admission });
         }
@@ -139,9 +143,9 @@ mod tests {
             "ftp://alice.example",
             "https://alice.example:0443x",
             "http://[::1]:4000",
-            "h-abcdefghijkl2345.localhost:4000",
-            "http://H-abcdefghijkl2345.localhost:4000/",
-            "https://h-abcdefghijkl2345.localhost",
+            "h-abcdefghijklmnopqrst234567.localhost:4000",
+            "http://H-abcdefghijklmnopqrst234567.localhost:4000/",
+            "https://h-abcdefghijklmnopqrst234567.localhost",
         ] {
             assert_eq!(led(pasted), Err(Astray::NoAddress), "{pasted}");
         }
@@ -180,7 +184,8 @@ mod tests {
 
     #[test]
     fn a_private_link_leads_by_itself_and_brings_its_word_beside() {
-        let (link, code) = ("cyfr://link/1/4000/tcAbc-_9", "A".repeat(43));
+        let code = "A".repeat(43);
+        let link = format!("cyfr://link/1/4000/tcAbc-_9/{code}");
         for (pasted, is_let_in) in [
             (format!(" {link}\n"), false),
             (format!("{link}/invite#{code}"), true),
@@ -192,6 +197,7 @@ mod tests {
         for (pasted, why) in [
             (link.replace("/1/", "/2/"), Astray::Newer),
             (format!("{link}/invite"), Astray::Broken),
+            (link.replace(&format!("/{code}"), ""), Astray::Broken),
             (link.to_uppercase(), Astray::Broken),
             ("cyfr://".to_owned(), Astray::Broken),
         ] {

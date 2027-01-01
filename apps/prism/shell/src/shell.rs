@@ -334,7 +334,7 @@ impl Shell {
     fn carry(&self, act: Act) {
         match act {
             Act::Net { home, net } => net.carry(&home, &self.network),
-            Act::Lead { number, by } => self.network.leads(number, &by),
+            Act::Lead { number, link, key } => self.network.leads(number, &link, &key),
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),

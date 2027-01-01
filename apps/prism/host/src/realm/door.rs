@@ -16,6 +16,7 @@ use crate::channel::{self, Channel, Device, Door};
 use crate::outside::Now;
 use crate::sync::State;
 use crate::transport::{Line, Net, Socket, Unmet};
+use crate::whose::Met;
 
 impl Enrolled {
     /// The last socket of `line` that was dialed.
@@ -94,9 +95,13 @@ impl Homes {
                 return;
             };
             let enrolled = &mut self.homes[at];
-            if let (channel::Out::Look | channel::Out::Dial, Some(by)) = (&out, &enrolled.by) {
-                let (home, net) = (home.clone(), Net::Through(by.clone()));
-                acts.push(Act::Net { home, net });
+            if let channel::Out::Look | channel::Out::Dial = &out {
+                let through = enrolled.by.clone().map(Net::Through);
+                let knows = enrolled.channel.key().copied().map(Net::Knows);
+                acts.extend(through.into_iter().chain(knows).map(|net| {
+                    let home = home.clone();
+                    Act::Net { home, net }
+                }));
             }
             let net = match out {
                 channel::Out::Look => Net::Look,
@@ -110,6 +115,7 @@ impl Homes {
                     Net::Redeem { number, ticket }
                 }
                 channel::Out::Leave => Net::Leave,
+                channel::Out::Knows(key) => Net::Knows(key),
                 channel::Out::Unlocked => {
                     let out = enrolled.sync.start(now.steady);
                     self.synced(home, out, now, acts);
@@ -198,14 +204,14 @@ impl Homes {
         last == Some(socket)
     }
 
-    /// A socket is open.
-    pub fn opened(&mut self, home: &Home, socket: Socket, now: Now) -> Vec<Act> {
+    /// A socket is open, and was come by so.
+    pub fn opened(&mut self, home: &Home, socket: Socket, met: Met, now: Now) -> Vec<Act> {
         if !self.is_last(home, socket) {
             return Vec::new();
         }
         match socket.line {
             Line::Device => self.at_the_door(home, now, |channel, device| {
-                channel.opened(device, now.steady)
+                channel.opened(met, device, now.steady)
             }),
             Line::Sync => self.with(home, now, |sync| sync.opened(now.steady)),
         }

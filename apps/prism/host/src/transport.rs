@@ -6,10 +6,12 @@
 //! tells the `Program` what comes back.
 
 use prima::CardId;
+use prima::device::whose::HomeKey;
 use prima::identity::grammar::Home;
+use prima::link::PlainLink;
 use prima::op::IdempotencyKey;
 
-use crate::by_link::ByLink;
+use crate::by_link::{ByLink, TunnelKey};
 use crate::outside::Now;
 use crate::realm::{Act, Homes};
 use crate::wire::{Raw, Text};
@@ -73,6 +75,10 @@ pub enum Unmet {
     /// This computer does not reach the relay that the home's link goes
     /// through.
     Unrelayed,
+    /// Whoever answers does not show that it is this home, and was told nothing.
+    Another,
+    /// The home speaks nothing that this app still does.
+    TooOld,
 }
 
 /// It notices a line that died without a close. Where nothing came over the
@@ -84,14 +90,21 @@ pub enum Unmet {
 /// Whoever answers at a home and is not vouched for by anybody the system
 /// trusts is told nothing. `Homes::unmet` is told of that, and of each `Unmet`,
 /// in the place of the page or of the socket that there is not.
+///
+/// Every connection to a home begins with the question whose it is (`whose`),
+/// and nothing else goes over one before it is answered. Once the home's key is
+/// known, whoever does not show it is none that is met.
 pub trait Transport: Send + Sync {
-    /// Has `cyfr-dial` say where a link leads, and goes nowhere. `Homes::led`
-    /// is told, by `number`.
-    fn leads(&self, number: u64, by: &ByLink);
+    /// Has `cyfr-dial` say by which tunnel key this installation comes by a
+    /// link, and goes nowhere. `Homes::led` is told, by `number`.
+    fn leads(&self, number: u64, link: &PlainLink, key: &TunnelKey);
     /// Says by what a home is reached that no address leads to, before anything
     /// is asked there. It holds until all of the home is dropped, and `cyfr-dial`
     /// runs for that home no longer.
     fn through(&self, home: &Home, by: &ByLink);
+    /// Says by which key a home is known. Every connection that opens there from
+    /// then on is held to it, for as long as `through` holds.
+    fn knows(&self, home: &Home, key: &HomeKey);
     /// Reads the page on which the home names its people's directory
     /// (`prima::device::login`). `Homes::looked` is told.
     fn look(&self, home: &Home);
@@ -126,6 +139,7 @@ pub trait Program: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Net {
     Through(ByLink),
+    Knows(HomeKey),
     Look,
     Dial(Socket),
     Send(Socket, Text),
@@ -140,6 +154,7 @@ impl Net {
     pub fn carry(&self, home: &Home, by: &dyn Transport) {
         match self {
             Self::Through(link) => by.through(home, link),
+            Self::Knows(key) => by.knows(home, key),
             Self::Look => by.look(home),
             Self::Dial(socket) => by.dial(home, *socket),
             Self::Send(socket, Text(text)) => by.send(home, *socket, text),

@@ -16,6 +16,7 @@ mod directory;
 mod http;
 mod link;
 mod socket;
+mod whose;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -23,14 +24,16 @@ use std::time::Duration;
 
 use hyper::header::HeaderName;
 use hyper::{Method, StatusCode};
-use prism_host::by_link::ByLink;
+use prism_host::by_link::{ByLink, TunnelKey};
 use prism_host::oauth::{CALLBACK_PATH, Redeem};
 use prism_host::outside::Now;
 use prism_host::prima::device::login::{self, Unnamed};
 use prism_host::prima::device::unlock::{COMPLETE_FORM, COMPLETE_PATH};
+use prism_host::prima::device::whose::HomeKey;
 use prism_host::prima::identity::Identifier;
 use prism_host::prima::identity::grammar::{Address, Home};
 use prism_host::prima::json::{self, object};
+use prism_host::prima::link::PlainLink;
 use prism_host::prima::websocket::Closed;
 use prism_host::realm::{Act, Homes};
 use prism_host::signin::Directory;
@@ -42,10 +45,11 @@ use tokio::task::AbortHandle;
 
 use dial::{Place, Trust, Unmet};
 use directory::Service;
-use http::{As, Bounds, Way, held};
+use http::{As, Bounds, Way, cannot_now, held};
 pub use link::Dial;
 use link::{Dialer, Starts, Turn};
 use socket::{Came, Open};
+use whose::Whose;
 
 /// The page of a home that names its people's directory.
 const PAGE: Bounds = Bounds {
@@ -136,8 +140,10 @@ impl Shared {
     }
 
     /// What there is of a home that begins here.
-    fn reached(&self, place: Place) -> Reached {
-        let way = Way::to(place, self.trust.clone(), self.runtime.clone());
+    fn reached(&self, home: &Home, place: Place) -> Reached {
+        let whose = Whose::of(home, place.link());
+        let to = (place, Some(whose));
+        let way = Way::to(to, self.trust.clone(), self.runtime.clone());
         Reached {
             way: Arc::new(way),
             sockets: BTreeMap::new(),
@@ -153,7 +159,7 @@ impl Shared {
     fn at<T>(&self, home: &Home, then: impl FnOnce(&mut Reached) -> T) -> Option<T> {
         let mut homes = held(&self.homes);
         if !homes.contains_key(home.as_str()) {
-            let reached = self.reached(Place::of(home)?);
+            let reached = self.reached(home, Place::of(home)?);
             homes.insert(home.as_str().to_owned(), reached);
         }
         homes.get_mut(home.as_str()).map(then)
@@ -186,8 +192,8 @@ async fn carries(
         // Nothing is said before it is open: it was given up.
         _ = orders.recv() => return,
     };
-    let mut open = match opened {
-        Ok(open) => open,
+    let (mut open, met) = match opened {
+        Ok(opened) => opened,
         Err(why) => {
             let Some(why) = why.told() else {
                 return tells_over(None).await;
@@ -197,7 +203,7 @@ async fn carries(
         }
     };
     let is = home.clone();
-    let tells = move |homes: &mut Homes, now| homes.opened(&is, socket, now);
+    let tells = move |homes: &mut Homes, now| homes.opened(&is, socket, met, now);
     shared.tell(tells).await;
     loop {
         // Whatever is written is written here, where nothing breaks it off.
@@ -235,9 +241,7 @@ async fn directory_of(way: &Way) -> Result<Result<Address, Unnamed>, Unmet> {
             let page = std::str::from_utf8(&answer.body).map_err(|_| Unnamed::Missing);
             Ok(page.and_then(login::read))
         }
-        status if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
-            Err(Unmet::Silent)
-        }
+        status if cannot_now(status) => Err(Unmet::Silent),
         // Somebody is there, and it is no home.
         _ => Ok(Err(Unnamed::Missing)),
     }
@@ -285,7 +289,7 @@ impl Network {
     ) -> Self {
         let trust = Arc::new(trust);
         let account = Place::of(&directory.home()).map(|place| {
-            let way = Way::to(place, trust.clone(), runtime.clone());
+            let way = Way::to((place, None), trust.clone(), runtime.clone());
             Arc::new(Service { way, directory })
         });
         Self(Arc::new(Shared {
@@ -337,10 +341,10 @@ impl Network {
 }
 
 impl Transport for Network {
-    fn leads(&self, number: u64, by: &ByLink) {
-        let (shared, by) = (self.0.clone(), by.clone());
+    fn leads(&self, number: u64, link: &PlainLink, key: &TunnelKey) {
+        let (shared, link, key) = (self.0.clone(), link.clone(), key.clone());
         self.0.runtime.spawn(async move {
-            let came = link::leads(&*shared.dial, &by).await;
+            let came = link::leads(&*shared.dial, &link, &key).await;
             let tells = move |homes: &mut Homes, now| homes.led(number, came, now);
             shared.tell(tells).await;
         });
@@ -357,8 +361,12 @@ impl Transport for Network {
         let turn = turns.entry(home.as_str().to_owned()).or_default().clone();
         let dialer = Dialer::to(home, by.clone(), starts, turn, runtime);
         if let Some(place) = dialer.and_then(|it| Place::through(home, it)) {
-            homes.insert(home.as_str().to_owned(), self.0.reached(place));
+            homes.insert(home.as_str().to_owned(), self.0.reached(home, place));
         }
+    }
+
+    fn knows(&self, home: &Home, key: &HomeKey) {
+        self.0.at(home, |reached| reached.way.knows(*key));
     }
 
     fn look(&self, home: &Home) {

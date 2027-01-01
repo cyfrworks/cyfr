@@ -11,16 +11,18 @@ use std::task::{Context, Poll, Waker};
 
 use ed25519_dalek::{Signer as _, SigningKey};
 use prima::confirm::{Preview, Record, Reference};
+use prima::device::whose::HomeKey;
 use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{Purpose, Request, fragment};
 use prima::identity::{Change, Entry, Identifier, Key, Signature as LogSignature, Signer};
 use prima::json::Value;
+use prima::link::PlainLink;
 use prima::op::OpName;
 use prima::task::BoxFuture;
 use prima::{AthanorId, CardId, PersonId};
 
-use crate::by_link::ByLink;
+use crate::by_link::{ByLink, TunnelKey};
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
     PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
@@ -37,7 +39,7 @@ mod home;
 
 #[cfg(test)]
 pub(crate) use home::drawn;
-pub use home::{CERTIFICATE_MS, FakeHome, Lets, at_the_doors};
+pub use home::{CERTIFICATE_MS, FakeHome, Lets, at_the_doors, peer};
 
 /// Clocks that stand still until they are moved.
 pub struct FakeClock {
@@ -121,12 +123,16 @@ impl FakeTransport {
 }
 
 impl Transport for FakeTransport {
-    fn leads(&self, _: u64, _: &ByLink) {
-        unreachable!("a test says where a link leads");
+    fn leads(&self, _: u64, _: &PlainLink, _: &TunnelKey) {
+        unreachable!("a test says by which key a link is gone by");
     }
 
     fn through(&self, home: &Home, by: &ByLink) {
         self.put(home, Net::Through(by.clone()));
+    }
+
+    fn knows(&self, home: &Home, key: &HomeKey) {
+        self.put(home, Net::Knows(*key));
     }
 
     fn look(&self, home: &Home) {
@@ -510,7 +516,7 @@ pub fn confirm_signing(home: &Home, title: &str, nth: u8) -> String {
         audience: home.clone(),
         challenge: [nth; 32],
         expires_at: 300_000,
-        return_to: return_to.expect("a home has addresses"),
+        return_to: Some(return_to.expect("a home has addresses")),
         purpose: Purpose::Confirm {
             subject: record.digest(),
             record: Some(Box::new(record)),

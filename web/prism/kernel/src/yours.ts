@@ -58,6 +58,11 @@ const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or th
 const NOT_BY_LINK = "It may not be running, or may let no new computers in by its link right now.";
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
 const NOT_IN = "It answered, but this computer did not get in this time.";
+/** What stands there shows by no key that it is the CYFR that is meant. A computer whose date is days off takes the right one for it too. */
+const NOT_ITS_KEY = "It didn’t show this CYFR’s key. If this computer’s date is wrong, put that right. If the CYFR was set up anew, remove it here and add it again.";
+const APP_OLDER = "This app is too old for that CYFR. Update the app.";
+const HOME_OLDER = "That CYFR is too old for this app. Update it.";
+const UPDATES = "Run “cyfr update” on the computer where it runs.";
 const OTHER_ACCOUNTS = "Its accounts are at another service than this app’s.";
 const own = (says: string | undefined) => (says ? `It says: ${quoted(says, says.length)}` : "");
 
@@ -81,6 +86,7 @@ function ofRow(note: Note, byLink?: true): Said | undefined {
     unrelayed: { says: "Couldn’t connect.", tries: true, more: NO_RELAY, away: true },
     not_this_time: { says: "Couldn’t get in.", tries: true, more: NOT_IN, away: true },
     untrusted: { says: "Certificate not trusted. Nothing is sent there.", tries: true },
+    another: { says: "Something else answers there. Nothing is sent.", tries: true, more: NOT_ITS_KEY },
     elsewhere: { says: "Says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer does not sign in there. Whoever runs it can put that right.` },
     // One that was removed there is told so by its CYFR, and how it comes back.
     refused: { says: "Didn’t let this computer in.", more: own(says), does: ["again"], no: true },
@@ -88,7 +94,7 @@ function ofRow(note: Note, byLink?: true): Said | undefined {
     no_home: { says: "No CYFR at this address.", does: ["again"] },
     other_directory: { says: "This app can’t sign in there.", more: OTHER_ACCOUNTS, does: ["browser"] },
     app_older: { says: "Newer than this app. Update the app.", does: ["browser"] },
-    home_older: { says: "Older than this app. Update this CYFR.", more: "Run “cyfr update” on the computer where it runs.", does: ["browser"] },
+    home_older: { says: "Older than this app. Update this CYFR.", more: UPDATES, does: ["browser"] },
     unlike: { says: "Doesn’t match this app. Update both.", does: ["browser"] },
     stopped: { says: "Keeps stopping on this computer.", does: ["open", "browser"] },
   };
@@ -110,6 +116,9 @@ function ofAdding(note: Note, host: string, home: string): Said | undefined {
     untrusted: { says: `${host}’s certificate isn’t trusted. Nothing was sent.`, tries: true, more: "It may have expired, or be for another address." },
     elsewhere: { says: `${host} says it is at another address.`, tries: true, more: `It says that it is at ${says}, and not at ${home}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
     refused: { says: `${host} didn’t let this computer in.`, more: own(says) },
+    another: { says: `Something else answers at ${host}. Nothing was sent.`, tries: true, more: NOT_ITS_KEY },
+    app_older: { says: APP_OLDER, tries: true },
+    home_older: { says: HOME_OLDER, tries: true, more: UPDATES },
     no_home: { says: `No CYFR at ${host}. Check the link.` },
     other_directory: { says: `This app can’t sign in at ${host}. Open it in your browser.`, more: OTHER_ACCOUNTS },
   };
@@ -126,6 +135,9 @@ function ofLinked(note: Note): Said | undefined {
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
     elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
     refused: { says: "That CYFR didn’t let this computer in.", more: own(says) },
+    another: { says: "Something else answers by that link. Nothing was sent.", tries: true, more: NOT_ITS_KEY },
+    app_older: { says: APP_OLDER, tries: true },
+    home_older: { says: HOME_OLDER, tries: true, more: UPDATES },
     no_home: { says: "No CYFR at that link. Ask for it again." },
     other_directory: { says: "This app can’t sign in at that CYFR.", more: OTHER_ACCOUNTS },
   };

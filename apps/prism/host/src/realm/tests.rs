@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 
+use prima::device::whose::HomeKey;
 use prima::device::wire::Close;
 use prima::digest::Digest;
 use prima::websocket::Closed;
@@ -22,6 +23,7 @@ use crate::testkit::{
     wait_for,
 };
 use crate::transport::{Socket, Unmet};
+use crate::whose::Met;
 use crate::wire::Text;
 
 const ACT: &str = "act_01a09fee-045b-770b-b745-a62792bb8800";
@@ -91,7 +93,9 @@ struct App {
     /// By what link the network was told that a home is reached.
     through: Vec<(String, ByLink)>,
     /// The last link that was asked where it leads, and its number.
-    leads: Option<(u64, ByLink)>,
+    leads: Option<(u64, PlainLink, TunnelKey)>,
+    /// By which key each home is held to have to show itself.
+    knows: Vec<(String, HomeKey)>,
     /// What each home was sent and has not answered, in order.
     sent: BTreeMap<&'static str, VecDeque<Json>>,
     posts: VecDeque<(Home, Post)>,
@@ -134,9 +138,9 @@ impl App {
         let mut doors = BTreeMap::new();
         for name in ["alice", "bob"] {
             let door = FakeHome::new(origin(name), holder.key());
-            let client = Some(door.client());
+            let known = Some(door.known());
             doors.insert(origin(name).as_str().to_owned(), door);
-            homes.enroll(origin(name), None, name, client).unwrap();
+            homes.enroll(origin(name), None, name, known).unwrap();
         }
         Self {
             homes,
@@ -149,6 +153,7 @@ impl App {
             left: Vec::new(),
             through: Vec::new(),
             leads: None,
+            knows: Vec::new(),
             sent: ["alice", "bob", "carol"]
                 .map(|name| (name, VecDeque::new()))
                 .into(),
@@ -248,8 +253,8 @@ impl App {
                     self.prompts.push(face);
                     continue;
                 }
-                Act::Lead { number, by } => {
-                    self.leads = Some((number, by));
+                Act::Lead { number, link, key } => {
+                    self.leads = Some((number, link, key));
                     continue;
                 }
                 Act::CreateMain { generation, home } => {
@@ -316,10 +321,38 @@ impl App {
                 }
                 Net::Leave => self.left.push(name),
                 Net::Through(by) => self.through.push((name, by)),
+                Net::Knows(key) => self.knows.push((name, key)),
                 Net::Dial(_) | Net::Close(_) => {}
                 Net::Look | Net::Redeem { .. } => panic!("a home answers it"),
             }
         }
+    }
+
+    /// What comes with a socket to the home `name`.
+    fn met(&self, name: &str) -> Met {
+        let door = &self.doors[origin(name).as_str()];
+        door.met(self.now().wall)
+    }
+
+    /// The home is gone to once it is due, and nobody is met there for this.
+    fn comes_to_nothing(&mut self, home: &Home, why: Unmet) {
+        let at = self.homes.at(home).unwrap();
+        let due = self.homes.homes[at].channel.due().unwrap();
+        self.clock.pass(due.saturating_sub(self.now().steady));
+        let now = self.now();
+        let acts = self.homes.tick(now);
+        let dials = |act: &Act| {
+            matches!(
+                act,
+                Act::Net {
+                    net: Net::Dial(_),
+                    ..
+                }
+            )
+        };
+        assert!(acts.iter().any(dials), "{acts:?}");
+        let acts = self.homes.unmet(home, None, why, now);
+        self.done(acts);
     }
 
     fn did(&mut self) -> Vec<String> {
@@ -358,7 +391,8 @@ impl App {
         let acts = self.homes.connect(&origin(name), None, now).unwrap();
         self.done(acts);
         let socket = self.socket(name);
-        let acts = self.homes.opened(&origin(name), socket, now);
+        let met = self.met(name);
+        let acts = self.homes.opened(&origin(name), socket, met, now);
         self.done(acts);
         self.says(
             name,
@@ -1623,7 +1657,7 @@ fn a_home_that_is_removed_takes_everything_with_it() {
     };
     assert_eq!(enroll("http://carol.example"), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://10.0.0.1:4000"), Err(Unenrolled::InTheClear));
-    let linked = "http://h-xeypbemm44chehc5.localhost:4000";
+    let linked = "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000";
     assert_eq!(enroll(linked), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://localhost:4000"), Ok(()));
     assert_eq!(enroll("http://one.localhost:4000"), Ok(()));
@@ -2740,9 +2774,9 @@ fn what_one_sign_in_asked_is_never_answered_in_the_next() {
     app.done(acts);
     app.homes.sign_in = following(&app.holder, true);
     app.homes.keys.follow(&app.homes.sign_in);
-    let client = Some(app.doors[home.as_str()].client());
+    let known = Some(app.doors[home.as_str()].known());
     app.homes
-        .enroll(home.clone(), None, "alice", client)
+        .enroll(home.clone(), None, "alice", known)
         .unwrap();
     app.sent.get_mut("alice").unwrap().clear();
     app.connects("alice", ACT, 9);
@@ -2934,9 +2968,9 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
     app.homes = homes_of(keys, following(&holder, false));
-    let client = app.doors[origin("alice").as_str()].client();
+    let known = app.doors[origin("alice").as_str()].known();
     app.homes
-        .enroll(origin("alice"), None, "alice", Some(client))
+        .enroll(origin("alice"), None, "alice", Some(known))
         .unwrap();
     let now = app.now();
     assert_eq!(
@@ -2990,7 +3024,15 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     assert_eq!(app.homes.keys().key(), Some(holder.key()));
     let now = app.now();
     let dialed = app.homes.connect(&origin("alice"), None, now).unwrap();
-    assert_eq!(dialed.len(), 1);
+    let nets = dialed.iter().filter_map(|act| match act {
+        Act::Net { net, .. } => Some(net),
+        _ => None,
+    });
+    let nets: Vec<&Net> = nets.collect();
+    assert!(
+        matches!(nets[..], [Net::Knows(_), Net::Dial(_)]),
+        "{nets:?}"
+    );
 }
 
 #[test]
@@ -3719,10 +3761,10 @@ impl App {
 fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     let mut app = App::live();
     let door = FakeHome::new(origin("carol"), app.holder.key());
-    let client = Some(door.client());
+    let known = Some(door.known());
     app.doors.insert(origin("carol").as_str().to_owned(), door);
     app.homes
-        .enroll(origin("carol"), None, "carol", client)
+        .enroll(origin("carol"), None, "carol", known)
         .unwrap();
     app.sent.insert("carol", VecDeque::new());
     app.did.clear();

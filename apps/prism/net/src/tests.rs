@@ -14,15 +14,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use hyper::header::{HeaderMap, SET_COOKIE};
 use prism_host::Raw;
 use prism_host::assets::DESK_CACHE_BYTES;
-use prism_host::by_link::{NoLink, Unled};
+use prism_host::by_link::Unled;
 use prism_host::catalog::Catalog;
-use prism_host::channel::STEP_MS;
+use prism_host::channel::{Known, STEP_MS};
 use prism_host::kept::Kept;
 use prism_host::keys::PublicKey;
 use prism_host::links::GrantState;
 use prism_host::lock::DeviceState;
 use prism_host::outside::{Clock as _, SystemClock, SystemDraw};
-use prism_host::prima::device::Id;
+use prism_host::prima::device::whose::Question;
+use prism_host::prima::link::PlainLink;
 use prism_host::prima::op::IdempotencyKey;
 use prism_host::prima::websocket::accept_of;
 use prism_host::prima::{CardId, EntryId, GateRejection, Secret};
@@ -31,7 +32,7 @@ use prism_host::sync::SILENCE_MS;
 use prism_host::system::page::Note;
 use prism_host::testkit::{
     CATALOG_DIGEST, FakeHolder, FakeHome, FakeLockWatch, FakeLog, directory, following, note_of,
-    signed_in,
+    peer, signed_in,
 };
 use prism_host::transport::Telling;
 use rustls::client::WebPkiServerVerifier;
@@ -85,7 +86,13 @@ enum Says {
 
 struct House {
     home: Home,
+    /// Its link, where it is reached by that alone.
+    link: Option<PlainLink>,
     device: Mutex<FakeHome>,
+    /// What each connection began with.
+    began: Mutex<Vec<String>>,
+    /// What is answered whose it is in the place of its own answer.
+    shows: Mutex<VecDeque<String>>,
     /// The cookie of the last session, and how many there were.
     session: Mutex<(String, u64)>,
     asked: Mutex<Vec<Asked>>,
@@ -107,27 +114,33 @@ fn answer(status: &str, more: &str, body: &str) -> String {
 impl House {
     /// One for the device of `key`, in the clear or by `tls`.
     async fn opens(key: PublicKey, tls: Option<TlsAcceptor>) -> Arc<Self> {
-        Self::opens_as("localhost", key, tls).await
-    }
-
-    /// One that is called `host`, whoever leads there.
-    async fn opens_as(host: &str, key: PublicKey, tls: Option<TlsAcceptor>) -> Arc<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let scheme = if tls.is_some() { "https" } else { "http" };
-        let home = Home::parse(&format!("{scheme}://{host}:{port}")).unwrap();
-        Self::listens(listener, home, key, tls)
+        let home = Home::parse(&format!("{scheme}://localhost:{port}")).unwrap();
+        Self::listens(listener, FakeHome::new(home, key), None, tls)
+    }
+
+    /// One that is reached by its link alone, whoever leads there.
+    async fn behind_a_link(key: PublicKey) -> Arc<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (device, link) = FakeHome::by_link("linked", port, key);
+        Self::listens(listener, device, Some(link), None)
     }
 
     fn listens(
         listener: TcpListener,
-        home: Home,
-        key: PublicKey,
+        device: FakeHome,
+        link: Option<PlainLink>,
         tls: Option<TlsAcceptor>,
     ) -> Arc<Self> {
         let house = Arc::new(Self {
-            device: Mutex::new(FakeHome::new(home.clone(), key)),
-            home,
+            home: device.home().clone(),
+            link,
+            device: Mutex::new(device),
+            began: Mutex::default(),
+            shows: Mutex::default(),
             session: Mutex::default(),
             asked: Mutex::default(),
             says: Mutex::default(),
@@ -169,6 +182,7 @@ impl House {
 
     async fn serves(&self, mut stream: BufReader<Stream>) -> std::io::Result<()> {
         let connection = self.connections.fetch_add(1, Ordering::Relaxed);
+        let mut is_new = true;
         loop {
             let mut head = Vec::new();
             while !head.ends_with(b"\r\n\r\n") {
@@ -186,6 +200,16 @@ impl House {
                 .map_or(0, |it| it.parse().unwrap());
             let mut body = vec![0; length];
             stream.read_exact(&mut body).await?;
+            if std::mem::take(&mut is_new) {
+                held(&self.began).push(line.to_owned());
+            }
+            if let Some(query) = line.strip_prefix("GET /auth/whose?") {
+                let own = held(&self.shows).pop_front();
+                let said = own.unwrap_or_else(|| answer("200 OK", "", &self.shown(query)));
+                stream.write_all(said.as_bytes()).await?;
+                stream.flush().await?;
+                continue;
+            }
             let asked = Asked {
                 line: line.to_owned(),
                 headers,
@@ -214,6 +238,15 @@ impl House {
             stream.write_all(said.as_bytes()).await?;
             stream.flush().await?;
         }
+    }
+
+    /// What it answers whose it is.
+    fn shown(&self, query: &str) -> String {
+        let (nonce, reads) = Question::asked_by(query).unwrap();
+        let device = held(&self.device);
+        let question = Question::new(self.home.clone(), device.peer, nonce, reads);
+        let now = SystemClock::start().now().wall;
+        json::write(&device.shows(&question.unwrap(), now).to_json())
     }
 
     /// What the home answers, or none for what becomes a socket.
@@ -331,7 +364,14 @@ impl House {
 }
 
 fn way_to(home: &Home, trust: Trust) -> Way {
-    Way::to(Place::of(home).unwrap(), Arc::new(trust), Handle::current())
+    let to = (Place::of(home).unwrap(), Some(Whose::of(home, None)));
+    Way::to(to, Arc::new(trust), Handle::current())
+}
+
+/// One to a place that is no home.
+fn way_to_a_service(home: &Home, trust: Trust) -> Way {
+    let to = (Place::of(home).unwrap(), None);
+    Way::to(to, Arc::new(trust), Handle::current())
 }
 
 /// One frame of a client's: its opcode, and what it holds.
@@ -455,10 +495,10 @@ impl App {
         app
     }
 
-    /// Goes to a home, which calls the device `client` where it let it in.
-    fn goes_to(&self, home: &Home, client: Option<Id>) {
+    /// Goes to a home, with what is `known` of it.
+    fn goes_to(&self, home: &Home, known: Option<Known>) {
         self.tell(Box::new(|homes, now| {
-            homes.enroll(home.clone(), None, "one", client).unwrap();
+            homes.enroll(home.clone(), None, "one", known).unwrap();
             homes.connect(home, None, now).unwrap()
         }));
     }
@@ -508,8 +548,8 @@ async fn a_home_is_gone_to_from_its_page_to_its_cards() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_whose_sockets_are_cut_is_there_again_under_its_session() {
     let (house, app) = (House::opens(key(), None).await, App::opens());
-    let client = held(&house.device).client();
-    app.goes_to(&house.home, Some(client));
+    let known = held(&house.device).known();
+    app.goes_to(&house.home, Some(known));
     house.until("the two agree", |it| it.agreed(1)).await;
     house.cuts.send_modify(|it| *it += 1);
     house.until("they do again", |it| it.agreed(2)).await;
@@ -539,8 +579,8 @@ async fn a_locked_device_leaves_every_home_and_comes_back() {
         House::opens(key(), None).await,
     ];
     for house in &houses {
-        let client = held(&house.device).client();
-        app.goes_to(&house.home, Some(client));
+        let known = held(&house.device).known();
+        app.goes_to(&house.home, Some(known));
         house.until("the two agree", |it| it.agreed(1)).await;
     }
     app.device(DeviceState::Locked);
@@ -685,8 +725,8 @@ async fn a_request_goes_once_and_by_a_connection_there_is() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
     let (house, app) = (House::opens(key(), None).await, App::opens());
-    let client = held(&house.device).client();
-    app.goes_to(&house.home, Some(client));
+    let known = held(&house.device).known();
+    app.goes_to(&house.home, Some(known));
     house.until("the two agree", |it| it.agreed(1)).await;
     let asks = |number| {
         let errand = Errand::Call {
@@ -734,8 +774,8 @@ async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
     let (house, app) = (House::opens(key(), None).await, App::opens());
-    let client = held(&house.device).client();
-    app.goes_to(&house.home, Some(client));
+    let known = held(&house.device).known();
+    app.goes_to(&house.home, Some(known));
     house.until("the two agree", |it| it.agreed(1)).await;
     app.tell(Box::new(|homes, now| {
         let mut acts = homes.show(&house.home, now);
@@ -824,7 +864,7 @@ async fn a_post_that_is_given_up_ends_its_connection() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let home = Home::parse(&format!("https://localhost:{port}")).unwrap();
-    let way = Arc::new(way_to(&home, trusts(vouches)));
+    let way = Arc::new(way_to_a_service(&home, trusts(vouches)));
     let session = [(SET_COOKIE, "a=1".parse().unwrap())];
     assert!(way.keeps(&HeaderMap::from_iter(session)));
     let before = alive();
@@ -892,6 +932,91 @@ async fn a_page_names_a_directory_or_is_no_homes() {
         house.says_next(Says::Last(long));
         assert_eq!(directory_of(&way).await, came, "{more}");
     }
+}
+
+// ----- Whose it is.
+
+/// Each connection begins with that question, by a word of its own, and hears
+/// nothing else before it is answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn whose_a_home_is_is_asked_first_on_every_connection() {
+    for house in [
+        House::opens(key(), None).await,
+        House::behind_a_link(key()).await,
+    ] {
+        let app = match house.link {
+            Some(_) => App::opens_with(Trust::of_the_system(), {
+                Arc::new(Shares(Gate::to(&house)))
+            }),
+            None => App::opens(),
+        };
+        match house.link {
+            Some(_) => app.goes_through(&house),
+            None => app.goes_to(&house.home, None),
+        }
+        house.until("the two agree", |it| it.agreed(1)).await;
+        let began = held(&house.began).clone();
+        assert!(began.len() > 2);
+        assert_eq!(
+            began.len() as u64,
+            house.connections.load(Ordering::Relaxed)
+        );
+        for (nth, line) in began.iter().enumerate() {
+            assert!(line.starts_with("GET /auth/whose?nonce="), "{line}");
+            assert!(!began[..nth].contains(line), "no word is used twice");
+        }
+    }
+}
+
+#[tokio::test]
+async fn who_does_not_show_that_it_is_the_home_is_told_nothing() {
+    let house = House::opens(key(), None).await;
+    let other = House::opens(key(), None).await;
+    let [its, another] = [&house, &other].map(|it| held(&it.device).home_key());
+    let way = house.way();
+    way.knows(its);
+    assert_eq!(directory_of(&way).await, Ok(Ok(directory())));
+    // What it answered before is no answer now, nor is what is none.
+    let (_, met) = Open::over(&house.way(), Line::Device).await.unwrap();
+    let before = json::write(&met.shown.unwrap().answer.to_json());
+    for (status, body, why) in [
+        ("200 OK", before.as_str(), Unmet::Another),
+        ("200 OK", "{}", Unmet::Another),
+        ("200 OK", "<html>", Unmet::Another),
+        ("404 Not Found", "", Unmet::Another),
+        ("503 Service Unavailable", "", Unmet::Silent),
+        ("429 Too Many Requests", "", Unmet::Silent),
+    ] {
+        way.begins_anew();
+        held(&house.shows).push_back(answer(status, "", body));
+        let asked = house.asked().len();
+        assert_eq!(directory_of(&way).await, Err(why), "{status} {body}");
+        held(&house.shows).push_back(answer(status, "", body));
+        assert_eq!(Open::over(&way, Line::Device).await.err(), Some(why));
+        assert_eq!(house.asked().len(), asked, "{status} {body}");
+    }
+    // Another home stands there now: a connection that is open is not asked
+    // again, and none opens to it.
+    assert_eq!(directory_of(&way).await, Ok(Ok(directory())));
+    let asked = house.asked().len();
+    way.knows(another);
+    assert_eq!(directory_of(&way).await, Err(Unmet::Another));
+    assert_eq!(house.asked().len(), asked);
+}
+
+/// Of a home that no key is known of the host has the answer, and holds it to
+/// the key that one names.
+#[tokio::test]
+async fn what_a_home_showed_goes_with_its_channel() {
+    let house = House::opens(key(), None).await;
+    let its = held(&house.device).home_key();
+    let way = house.way();
+    let (_, met) = Open::over(&way, Line::Device).await.unwrap();
+    assert_eq!(met.came.peer(), None);
+    assert_eq!(met.shown.unwrap().is_of(&its), Ok(()));
+    way.knows(its);
+    let (_, met) = Open::over(&way, Line::Device).await.unwrap();
+    assert_eq!(met.shown, None);
 }
 
 // ----- Sockets.
@@ -1091,8 +1216,8 @@ async fn a_home_is_trusted_as_soon_as_the_system_does() {
         let trusted = Arc::new(Mutex::new(shows("elsewhere.example").1));
         let reads = trusted.clone();
         let app = App::opens_by(Trust::by(move |_| Some(held(&reads).clone())));
-        let client = is_known.then(|| held(&house.device).client());
-        app.goes_to(&house.home, client);
+        let known = is_known.then(|| held(&house.device).known());
+        app.goes_to(&house.home, known);
         let is_told = async {
             while note_of(&held(&app.homes), &house.home) != Some(Note::Untrusted {}) {
                 sleep(Duration::from_millis(5)).await;
@@ -1129,12 +1254,12 @@ async fn a_place_is_reached_by_the_address_that_answers() {
     assert!(first(Vec::new()).await.is_err());
 }
 
-/// What a home's link and the key at it may be.
-fn by_link() -> ByLink {
+/// By what a home is reached that has this link.
+fn by_link(link: &PlainLink) -> ByLink {
     let kept = json!({"v": 1, "homes": [{
-        "account": FakeLog::new(1).account().to_string(),
-        "home": "http://h-abcdefghijkl2345.localhost", "name": "one",
-        "link": "cyfr://link/1/4000/tcAbc", "tunnel": "1f".repeat(32),
+        "account": FakeLog::new(1).account().to_string(), "name": "one",
+        "home": link.home(), "home_key": link.home_key().to_string(),
+        "link": link.as_str(), "tunnel": "1f".repeat(32), "own": peer().hex(),
     }]});
     let kept = Kept::read(kept.to_string().as_bytes()).unwrap();
     let account = FakeLog::new(1).account();
@@ -1142,7 +1267,16 @@ fn by_link() -> ByLink {
     home.by.clone().unwrap()
 }
 
-const BEHIND: &str = "h-abcdefghijkl2345.localhost";
+impl House {
+    fn by_link(&self) -> ByLink {
+        by_link(self.link.as_ref().unwrap())
+    }
+}
+
+/// What `cyfr-dial` says of a link that it goes by.
+fn goes_by(home: &str) -> String {
+    json!({"home": home, "own": peer().hex(), "server": "6b".repeat(32)}).to_string()
+}
 
 /// What stands for `cyfr-dial`: it leads to a house of this computer's, by the
 /// pipe that the program has.
@@ -1150,7 +1284,7 @@ const BEHIND: &str = "h-abcdefghijkl2345.localhost";
 struct Gate {
     /// Where the house is, and the port it listens at.
     to: Mutex<(String, u16)>,
-    /// What it says in the place of where the link leads.
+    /// What it says in the place of by which key the link is gone by.
     says: Mutex<Option<String>>,
     /// What it answers in the place of a connection.
     answers: Mutex<Option<StatusCode>>,
@@ -1240,8 +1374,8 @@ impl Gate {
         }
         held(&self.told).push(String::from_utf8(line).unwrap());
         let (home, port) = held(&self.to).clone();
-        let leads = json!({"home": home, "server": "6b".repeat(32)}).to_string();
-        let says = held(&self.says).clone().unwrap_or(leads) + "\n";
+        let says = held(&self.says).clone();
+        let says = says.unwrap_or_else(|| goes_by(&home)) + "\n";
         if pipe.write_all(says.as_bytes()).await.is_err() {
             return;
         }
@@ -1286,10 +1420,15 @@ impl Gate {
 
 impl App {
     /// Goes to a home by its link.
-    fn goes_through(&self, home: &Home) {
+    fn goes_through(&self, house: &House) {
         self.tell(Box::new(|homes, now| {
-            let by = Some(by_link());
-            homes.enroll(home.clone(), by, "one", None).unwrap();
+            let (home, by) = (&house.home, house.by_link());
+            let known = Known {
+                key: *by.link.home_key(),
+                client: None,
+            };
+            let enrolled = homes.enroll(home.clone(), Some(by), "one", Some(known));
+            enrolled.unwrap();
             homes.connect(home, None, now).unwrap()
         }));
     }
@@ -1297,10 +1436,10 @@ impl App {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_is_gone_to_by_its_link_and_its_program_ends_with_it() {
-    let house = House::opens_as(BEHIND, key(), None).await;
+    let house = House::behind_a_link(key()).await;
     let gate = Gate::to(&house);
     let app = App::opens_with(Trust::of_the_system(), Arc::new(Shares(gate.clone())));
-    app.goes_through(&house.home);
+    app.goes_through(&house);
     house.until("the two agree", |it| it.agreed(1)).await;
     let way = [
         "GET /login",
@@ -1315,7 +1454,8 @@ async fn a_home_is_gone_to_by_its_link_and_its_program_ends_with_it() {
         assert!(house.home.as_str().ends_with(asked.header("host").unwrap()));
     }
     let told: Json = serde_json::from_str(&held(&gate.told)[0]).unwrap();
-    let says = json!({"key": "1f".repeat(32), "link": "cyfr://link/1/4000/tcAbc"});
+    let link = house.link.as_ref().unwrap().as_str();
+    let says = json!({"key": "1f".repeat(32), "link": link});
     assert_eq!(
         (told, held(&gate.told).len(), gate.is_running()),
         (says, 1, 1)
@@ -1347,10 +1487,10 @@ async fn a_home_is_gone_to_by_its_link_and_its_program_ends_with_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_program_that_ended_by_itself_is_started_again() {
-    let house = House::opens_as(BEHIND, key(), None).await;
+    let house = House::behind_a_link(key()).await;
     let gate = Gate::to(&house);
     let app = App::opens_with(Trust::of_the_system(), Arc::new(Shares(gate.clone())));
-    app.goes_through(&house.home);
+    app.goes_through(&house);
     house.until("the two agree", |it| it.agreed(1)).await;
     gate.ends.as_ref().unwrap().send_modify(|it| *it += 1);
     house.until("they do again", |it| it.agreed(2)).await;
@@ -1362,14 +1502,20 @@ async fn a_program_that_ended_by_itself_is_started_again() {
 fn through(house: &House, gate: &Arc<Gate>) -> Way {
     let starts = Arc::new(Shares(gate.clone()));
     let (turn, runtime) = (Turn::default(), Handle::current());
-    let dialer = Dialer::to(&house.home, by_link(), starts, turn, runtime).unwrap();
-    let place = Place::through(&house.home, dialer).unwrap();
-    Way::to(place, Arc::new(Trust::of_the_system()), Handle::current())
+    let (home, by) = (&house.home, house.by_link());
+    let whose = Whose::of(home, Some(&by));
+    let dialer = Dialer::to(home, by, starts, turn, runtime).unwrap();
+    let place = Place::through(home, dialer).unwrap();
+    Way::to(
+        (place, Some(whose)),
+        Arc::new(Trust::of_the_system()),
+        Handle::current(),
+    )
 }
 
 #[tokio::test]
 async fn who_is_not_met_by_a_link_is_told_by_why() {
-    let house = House::opens_as(BEHIND, key(), None).await;
+    let house = House::behind_a_link(key()).await;
     for (status, why) in [
         (StatusCode::SERVICE_UNAVAILABLE, Unmet::Unrelayed),
         (StatusCode::GATEWAY_TIMEOUT, Unmet::Silent),
@@ -1382,13 +1528,16 @@ async fn who_is_not_met_by_a_link_is_told_by_why() {
         drop(way);
         gate.until_running(0).await;
     }
-    // A program that leads elsewhere now is asked for nothing.
+    // A program that leads elsewhere, or by another key than it did, is asked
+    // for nothing.
+    let by_another = goes_by(house.home.as_str()).replace("5e", "6e");
     for says in [
-        r#"{"home":"http://h-22222222222222aa.localhost:4000"}"#,
-        "{}",
+        goes_by("http://localhost:4000"),
+        by_another,
+        "{}".to_owned(),
     ] {
         let gate = Gate::to(&house);
-        *held(&gate.says) = Some(says.to_owned());
+        *held(&gate.says) = Some(says);
         let way = through(&house, &gate);
         assert_eq!(directory_of(&way).await, Err(Unmet::Silent));
         gate.until_running(0).await;
@@ -1397,22 +1546,22 @@ async fn who_is_not_met_by_a_link_is_told_by_why() {
 }
 
 #[tokio::test]
-async fn where_a_link_leads_is_the_programs_to_say() {
-    let house = House::opens_as(BEHIND, key(), None).await;
+async fn by_which_key_a_link_is_gone_by_is_the_programs_to_say() {
+    let house = House::behind_a_link(key()).await;
     let gate = Gate::to(&house);
-    let starts = Shares(gate.clone());
-    assert_eq!(leads(&starts, &by_link()).await, Ok(house.home.clone()));
+    let (starts, ByLink { link, key, .. }) = (Shares(gate.clone()), house.by_link());
+    assert_eq!(leads(&starts, &link, &key).await, Ok(peer()));
     for (says, why) in [
-        (r#"{"refused":"newer"}"#, Unled::No(NoLink::Newer)),
-        (r#"{"refused":"link"}"#, Unled::No(NoLink::Broken)),
+        (r#"{"refused":"newer"}"#, Unled::Newer),
+        (r#"{"refused":"link"}"#, Unled::Broken),
         (r#"{"refused":"relay"}"#, Unled::Relay),
         (r#"{"refused":"key"}"#, Unled::NotStarted),
-        (r#"{"home":"over there"}"#, Unled::NotStarted),
+        (&*goes_by("http://localhost:4000"), Unled::NotStarted),
         ("usage: cyfr-dial", Unled::NotStarted),
         (&*"x".repeat(5_000), Unled::NotStarted),
     ] {
         *held(&gate.says) = Some(says.to_owned());
-        assert_eq!(leads(&starts, &by_link()).await, Err(why), "{says}");
+        assert_eq!(leads(&starts, &link, &key).await, Err(why), "{says}");
     }
     gate.until_running(0).await;
     assert!(house.asked().is_empty(), "nobody is gone to for that");
@@ -1428,9 +1577,13 @@ fn is_listed(number: &str, name: &str) -> bool {
     listed.contains(name)
 }
 
-/// Says where its link leads, and nothing any more.
+/// Says by which key its link is gone by, and nothing any more.
 #[derive(Default)]
 struct Hangs(Arc<AtomicU64>, AtomicU64);
+
+fn linked() -> PlainLink {
+    FakeHome::by_link("linked", 4_000, key()).1
+}
 
 impl Starts for Hangs {
     fn starts(&self) -> std::io::Result<Running> {
@@ -1439,7 +1592,7 @@ impl Starts for Hangs {
         self.0.fetch_add(1, Ordering::SeqCst);
         let counts = Counts(self.0.clone());
         let ends = async move {
-            let says = json!({"home": format!("http://{BEHIND}:4000")}).to_string() + "\n";
+            let says = goes_by(&linked().home()) + "\n";
             other.write_all(says.as_bytes()).await.unwrap();
             // It has its pipe open, and is ended.
             std::future::pending::<()>().await;
@@ -1458,10 +1611,10 @@ impl Starts for Hangs {
 
 #[tokio::test(start_paused = true)]
 async fn a_program_that_hangs_is_ended_and_begun_anew() {
-    let (starts, home) = (Arc::new(Hangs::default()), format!("http://{BEHIND}:4000"));
+    let (starts, link) = (Arc::new(Hangs::default()), linked());
     let dialer = Dialer::to(
-        &Home::parse(&home).unwrap(),
-        by_link(),
+        &Home::parse(&link.home()).unwrap(),
+        by_link(&link),
         starts.clone(),
         Turn::default(),
         Handle::current(),
@@ -1491,8 +1644,9 @@ async fn a_process_is_started_bare_and_ends_with_its_pipe() {
         program: program.into(),
         ties: notes,
     };
-    // It says back what it is told, which is not where that leads.
-    let came = leads(&by("/bin/cat"), &by_link()).await;
+    // It says back what it is told, which is no answer to that.
+    let ByLink { link, key, .. } = by_link(&linked());
+    let came = leads(&by("/bin/cat"), &link, &key).await;
     assert_eq!(came, Err(Unled::NotStarted));
     let ended = STARTED.load(Ordering::SeqCst).to_string();
     assert!(!is_listed(&ended, "cat"));
@@ -1504,7 +1658,7 @@ async fn a_process_is_started_bare_and_ends_with_its_pipe() {
     let is_proxy = |it: &str| it.to_ascii_lowercase().contains("_proxy=");
     assert!(said.lines().all(is_proxy), "{said}");
 
-    let none = leads(&by("/nowhere/cyfr-dial"), &by_link()).await;
+    let none = leads(&by("/nowhere/cyfr-dial"), &link, &key).await;
     assert_eq!(none, Err(Unled::NotStarted));
     // One that the system would find on its path is not looked for there.
     STARTED.store(0, Ordering::SeqCst);
@@ -1568,7 +1722,7 @@ fn a_place_in_the_clear_is_this_computer_or_none() {
         "http://10.0.0.1:4000",
         "http://localhost.example",
         // A home's by its link, which is not on this computer.
-        "http://h-xeypbemm44chehc5.localhost:4000",
+        "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
     ] {
         assert!(place(home).is_none(), "{home}");
     }

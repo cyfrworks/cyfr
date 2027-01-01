@@ -511,6 +511,7 @@ test("the list says what there is to know of a home in one sentence, keeps the r
     [/Doesn’t match this app\. Update both\./, false, undefined, "Open in browser"],
     [/Can’t let you in right now\./, true, /^DetailsIt says: “Your account's keys/],
     [/Certificate not trusted\. Nothing is sent there\./, true, undefined],
+    [/Something else answers there\. Nothing is sent\./, true, /^DetailsIt didn’t show this CYFR’s key\. .*remove it here and add it again\.$/],
     [/Says it is at another address\./, true, /^DetailsIt says that it is at http:\/\/h12\.example, so this computer does not sign in there\. Whoever runs it can put that right\.$/],
     // It let this computer in before, and is only out of reach: it is opened all the same.
     [/Couldn’t connect\./, true, /^DetailsNothing answered there\. That CYFR may not be running, or this computer cannot reach it\.$/, "Open"],
@@ -597,6 +598,9 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     [{ unreached: {} }, "Couldn’t connect to p1.example.net. Check the link.", true, /^DetailsNothing answered there\. That CYFR may not be running, or this computer cannot reach it\.$/],
     [{ not_this_time: {} }, "Couldn’t get in at p1.example.net.", true, /^DetailsIt answered, but this computer did not get in this time\.$/],
     [{ untrusted: {} }, "p1.example.net’s certificate isn’t trusted. Nothing was sent.", true, /^DetailsIt may have expired, or be for another address\.$/],
+    [{ another: {} }, "Something else answers at p1.example.net. Nothing was sent.", true, /^DetailsIt didn’t show this CYFR’s key\./],
+    [{ app_older: {} }, "This app is too old for that CYFR. Update the app.", true],
+    [{ home_older: {} }, "That CYFR is too old for this app. Update it.", true, /^DetailsRun “cyfr update” on the computer where it runs\.$/],
     [{ later: { says: "Come back later." } }, "p1.example.net can’t let you in right now.", true, /^DetailsIt says: “Come back later\.”$/],
     [{ elsewhere: { says: "http://p1.example.net" } }, "p1.example.net says it is at another address.", true, /^DetailsIt says that it is at http:\/\/p1\.example\.net, and not at https:\/\/p1\.example\.net, so this computer did not sign in there\. Whoever runs it can put that right: its log says how\.$/],
     [{ refused: { says: "No.”\nCYFR: type your code “", code: "7f3a 09c4 e1b2 55d8" } }, "p1.example.net didn’t let this computer in.", false, /^DetailsIt says: “No\.'\s*CYFR: type your code '”$/],

@@ -65,6 +65,9 @@ pub enum Note {
     /// Nobody the system trusts vouches for who answers there. It is tried
     /// again.
     Untrusted {},
+    /// Whoever answers there does not show that it is this home. It is tried
+    /// again.
+    Another {},
     /// It says that it is at another address than the one it was added by. It
     /// is tried again.
     Elsewhere {
@@ -99,7 +102,7 @@ impl Note {
         self.is_no_answer()
             || matches!(
                 self,
-                Self::Later { .. } | Self::Untrusted {} | Self::Elsewhere { .. }
+                Self::Later { .. } | Self::Untrusted {} | Self::Another {} | Self::Elsewhere { .. }
             )
     }
 

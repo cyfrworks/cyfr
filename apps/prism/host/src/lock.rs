@@ -182,6 +182,7 @@ mod tests {
         outside::{Draw, SystemDraw},
         testkit::{confirm_signing, directory},
     };
+    use prima::device::came::Came;
     use prima::device::proof::Challenge;
     use prima::identity::grammar::Home;
     #[cfg(target_os = "linux")]
@@ -199,7 +200,8 @@ mod tests {
         challenge["device_key"] = prima::b64::encode_url(&holder.key().0).into();
         let challenge = prima::json::read(challenge.to_string().as_bytes()).unwrap();
         let challenge = Challenge::read(&challenge).unwrap();
-        ProofRequest::of(challenge, &home(), &holder.key()).unwrap()
+        let came = Came::to(&home(), None, 1).unwrap();
+        ProofRequest::of(challenge, (&home(), &came), &holder.key()).unwrap()
     }
 
     fn keys(watch: &Arc<FakeLockWatch>) -> (Keys, Arc<FakeHolder>) {
@@ -382,7 +384,8 @@ mod tests {
         let request = requests.section("requests")["sign_in"]["request"].to_string();
         let request = prima::json::read(request.as_bytes()).unwrap();
         let request = Request::read(&request).unwrap();
-        let request = SignInRequest::of(request, &home()).unwrap();
+        let came = Came::to(&home(), None, 1).unwrap();
+        let request = SignInRequest::of(request, &home(), came).unwrap();
         let signs_in = || {
             keys.sign_unattended(Unattended::SignIn(&request)).unwrap();
         };

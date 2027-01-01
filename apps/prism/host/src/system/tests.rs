@@ -535,7 +535,7 @@ fn where_to_sign_instead_is_where_the_home_is_reached() {
             .clone()
     };
     assert!(says("https://alice.example").contains("in your browser"));
-    let linked = says("http://h-abcdefghijkl2345.localhost:4000");
+    let linked = says("http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000");
     assert!(linked.contains("another device") && !linked.contains("browser"));
 }
 

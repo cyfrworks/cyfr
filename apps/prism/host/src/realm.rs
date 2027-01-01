@@ -19,10 +19,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use prima::device::Id;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::json::{Value, object};
+use prima::link::PlainLink;
 use prima::net::is_this_computer;
 use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
@@ -36,9 +36,9 @@ use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
-use crate::by_link::ByLink;
+use crate::by_link::{ByLink, TunnelKey};
 use crate::catalog::{Catalog, Operation};
-use crate::channel::Channel;
+use crate::channel::{Channel, Known};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::kept::Kept;
 use crate::keys::{Attended, CardFace, PresenceError};
@@ -77,11 +77,12 @@ pub enum Act {
         home: Home,
         net: Net,
     },
-    /// Has `cyfr-dial` say where a link leads. `Homes::led` is told, by this
-    /// number.
+    /// Has `cyfr-dial` say by which tunnel key this device comes by a link.
+    /// `Homes::led` is told, by this number.
     Lead {
         number: u64,
-        by: ByLink,
+        link: PlainLink,
+        key: TunnelKey,
     },
     /// Makes the `main` WebView of this generation, for this home. Where it
     /// cannot be made, `Homes::main_failed` is told.
@@ -767,14 +768,14 @@ impl Homes {
     // ----- The homes.
 
     /// Adds a home, which is reached `by` its link where no address leads to
-    /// it, and calls this device `client` where it let it in before. Nothing is
-    /// dialed before `connect`.
+    /// it, with what is `known` of it from before. Nothing is dialed before
+    /// `connect`.
     pub fn enroll(
         &mut self,
         home: Home,
         by: Option<ByLink>,
         name: &str,
-        client: Option<Id>,
+        known: Option<Known>,
     ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
@@ -796,7 +797,7 @@ impl Homes {
             by,
             name: name.to_owned(),
             note: None,
-            channel: Channel::new(client, self.draw.clone()),
+            channel: Channel::new(known, self.draw.clone()),
             sync,
             nth: self.last,
             sockets: [0; 2],

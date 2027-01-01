@@ -33,9 +33,9 @@ impl Rig {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let home = FakeHome::new(home(), holder.key());
-        let client = is_known.then(|| home.client());
+        let known = is_known.then(|| home.known());
         Self {
-            channel: Channel::new(client, Arc::new(FakeDraw::default())),
+            channel: Channel::new(known, Arc::new(FakeDraw::default())),
             keys: signed_in(&holder, &watch),
             watch,
             home,
@@ -71,7 +71,8 @@ impl Rig {
                 }
                 Out::Dial => {
                     self.did.push("dial".to_owned());
-                    out.extend(self.channel.opened(&device, self.now));
+                    let met = self.home.met(self.now);
+                    out.extend(self.channel.opened(met, &device, self.now));
                 }
                 Out::Send(Text(text)) => {
                     for said in self.home.hears(&text) {
@@ -85,6 +86,7 @@ impl Rig {
                 Out::Close => self.did.push("close".to_owned()),
                 Out::Unlocked => self.did.push("unlocked".to_owned()),
                 Out::Leave => self.did.push("leave".to_owned()),
+                Out::Knows(key) => assert_eq!(key, self.home.home_key()),
                 Out::Door(door) => self.did.push(format!("{door:?}")),
                 Out::Revoked => self.did.push("revoked".to_owned()),
             }
@@ -212,6 +214,7 @@ fn a_home_that_did_not_let_the_device_in_this_time_is_told_of_and_tried_again() 
 
     // It says nothing: its socket never opens, or closes, or stays silent.
     let (client, silent) = (rig.home.client(), failed(None));
+    let met = rig.home.met(0);
     rig.told(|channel, device, now| {
         let mut now = now;
         for _ in 0..3 {
@@ -224,7 +227,7 @@ fn a_home_that_did_not_let_the_device_in_this_time_is_told_of_and_tried_again() 
         now = channel.due().unwrap();
         channel.tick(device, now);
         channel.looked(Some(Ok(directory())), device, now);
-        channel.opened(device, now);
+        channel.opened(met, device, now);
         // A device it gave no name to is not let in.
         let standing = prima::device::wire::Standing {
             client_id: client,
@@ -604,20 +607,22 @@ fn a_home_has_signed_what_it_may_ask_and_nothing_else() {
     let own = Rig::new(true).home.client();
     let (at, client) = ("https://alice.example", own.as_str());
     let session = Id::parse("ses_1").unwrap();
+    let came = |reads| Came::to(&home(), None, reads).unwrap();
+    let renew = || Purpose::Renew(came(READS));
     for (challenge, signs) in [
-        (renewal(at, client, Purpose::Renew), true),
-        (
-            renewal("https://bob.example", client, Purpose::Renew),
-            false,
-        ),
-        (renewal(at, "pcl_other", Purpose::Renew), false),
-        (renewal(at, client, Purpose::Connect), false),
+        (renewal(at, client, renew()), true),
+        (renewal("https://bob.example", client, renew()), false),
+        (renewal(at, "pcl_other", renew()), false),
+        // Somebody else came there so, and passes it on.
+        (renewal(at, client, Purpose::Renew(came(READS + 1))), false),
+        (renewal(at, client, Purpose::Connect(came(READS))), false),
         (renewal(at, client, Purpose::Unlock { session }), false),
     ] {
         let mut rig = Rig::new(true);
+        let met = rig.home.met(0);
         rig.told(|channel, device, now| {
             channel.start(None, device, now);
-            channel.opened(device, now);
+            channel.opened(met, device, now);
             let out = channel.text(&challenge, device, now);
             assert_eq!(matches!(out[..], [Out::Send(_)]), signs, "{challenge}");
             assert_eq!(out.first() == Some(&Out::Close), !signs, "{challenge}");
@@ -640,7 +645,7 @@ fn what_the_device_asked_for_is_signed_once() {
             audience: home(),
             challenge: [nth; 32],
             expires_at: 1,
-            return_to: Address::parse("https://alice.example/login").unwrap(),
+            return_to: Some(Address::parse("https://alice.example/login").unwrap()),
             purpose: sign_in::Purpose::SignIn,
         }))
     };
@@ -653,19 +658,21 @@ fn what_the_device_asked_for_is_signed_once() {
             client_id: client_id.clone(),
             device_key,
         };
-        let challenge = Challenge::issue(binding, Purpose::Renew, [nth; 32], 0);
+        let came = Came::to(&home(), None, READS).unwrap();
+        let challenge = Challenge::issue(binding, Purpose::Renew(came), [nth; 32], 0);
         FromHome::Challenge(Box::new(challenge))
     };
     let asks: [(bool, &dyn Fn(u8) -> FromHome); 2] = [(false, &hellos), (true, &renewals)];
     for (is_known, asks) in asks {
         let mut rig = Rig::new(is_known);
+        let met = rig.home.met(0);
         rig.told(|channel, device, now| {
             channel.start(None, device, now);
             channel.looked(Some(Ok(directory())), device, now);
             // Nothing is asked for yet.
             let early = json::write(&asks(0).to_json());
             assert!(channel.text(&early, device, now).is_empty());
-            channel.opened(device, now);
+            channel.opened(met, device, now);
             let signed = (1..=5).filter(|nth| {
                 let asked = json::write(&asks(*nth).to_json());
                 match channel.text(&asked, device, now)[..] {
@@ -713,4 +720,87 @@ fn an_unlock_is_proved_by_a_challenge_to_unlock() {
         });
         assert!(rig.did().is_empty());
     }
+}
+
+/// A home that the host knows no key of names it as it lets the device in, and
+/// is held to what it showed before. From then on it is that one.
+#[test]
+fn a_home_is_the_one_it_showed_itself_to_be() {
+    let mut rig = Rig::new(false);
+    rig.starts(None);
+    assert_eq!(rig.channel.key(), Some(&rig.home.home_key()));
+
+    // Whoever shows one home and names another is neither.
+    let bob = Home::parse("https://bob.example").unwrap();
+    let another = FakeHome::new(bob, rig.keys.key().unwrap());
+    let mut rig = Rig::new(false);
+    rig.home.lets = Lets::Unheard;
+    assert_eq!(rig.starts(None), ["look", "dial"]);
+    let said = json::read(rig.home.admits().as_bytes()).unwrap();
+    let Ok(FromHome::Admitted {
+        client_id,
+        certificate,
+        standing,
+        ..
+    }) = FromHome::read(&said)
+    else {
+        panic!("{said:?}");
+    };
+    let named = FromHome::Admitted {
+        client_id,
+        certificate,
+        standing,
+        home_key: another.home_key(),
+    };
+    let named = json::write(&named.to_json());
+    rig.told(|channel, device, now| channel.text(&named, device, now));
+    assert_eq!(rig.did(), ["close", "Another"]);
+    assert_eq!(rig.channel.key(), None);
+    // And a known home is known by no other key for its saying so.
+    let mut rig = Rig::new(true);
+    rig.starts(None);
+    rig.closes(Close::Unproven.code(), "");
+    rig.home.lets = Lets::Unheard;
+    rig.waits();
+    rig.told(|channel, device, now| channel.text(&named, device, now));
+    assert_eq!(rig.did(), ["close", "Another"]);
+    assert_eq!(rig.channel.key(), Some(&rig.home.home_key()));
+}
+
+#[test]
+fn who_does_not_show_that_it_is_the_home_is_told_of() {
+    let mut rig = Rig::new(true);
+    for (why, door, within) in [
+        (Unmet::Another, Door::Another, 250),
+        (Unmet::TooOld, Door::TooOld(Older::Home), LATER_MS),
+    ] {
+        rig.told(|channel, device, now| {
+            channel.start(None, device, now);
+            let out = channel.unmet(why, now);
+            assert_eq!(out, [Out::Door(door)]);
+            let due = channel.due().unwrap();
+            assert!(due - now <= within && !channel.is_off());
+            channel.stop();
+            Vec::new()
+        });
+    }
+    // Where no home is known yet, somebody else's page is none.
+    let mut rig = Rig::new(false);
+    rig.told(|channel, device, now| {
+        channel.start(None, device, now);
+        let out = channel.unmet(Unmet::Another, now);
+        assert_eq!(out, [Out::Leave, Out::Door(Door::NoHome)]);
+        assert!(channel.is_off());
+        Vec::new()
+    });
+}
+
+#[test]
+fn a_home_that_is_too_new_for_this_app_is_told_of_and_tried_again() {
+    let mut rig = Rig::unlocked();
+    let too_old = format!("{:?}", Door::TooOld(Older::Host));
+    assert_eq!(rig.closes(Close::TooOld.code(), ""), [too_old]);
+    let (waited, did) = rig.waits();
+    assert!(waited >= LATER_MS);
+    assert_eq!(did, ["dial"]);
 }

@@ -94,6 +94,7 @@ fn note(json: &Json) -> Note {
         },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
+        "another" => Note::Another {},
         "elsewhere" => Note::Elsewhere { says: says() },
         "refused" => Note::Refused {
             says: says(),

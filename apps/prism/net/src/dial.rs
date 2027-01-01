@@ -53,6 +53,10 @@ pub(crate) enum Unmet {
     Untrusted,
     /// This computer does not reach the relay of the link that leads there.
     Unrelayed,
+    /// Somebody does who does not show that it is this home.
+    Another,
+    /// The home speaks nothing that this app still does.
+    TooOld,
 }
 
 impl Unmet {
@@ -62,6 +66,8 @@ impl Unmet {
             Self::Silent => None,
             Self::Untrusted => Some(transport::Unmet::Untrusted),
             Self::Unrelayed => Some(transport::Unmet::Unrelayed),
+            Self::Another => Some(transport::Unmet::Another),
+            Self::TooOld => Some(transport::Unmet::TooOld),
         }
     }
 }

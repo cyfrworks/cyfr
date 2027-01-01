@@ -14,6 +14,11 @@
 //! A device the home has not let in, or whose key it takes no more, says
 //! hello.
 //!
+//! **The home has shown which one it is before anything is said to it**
+//! (`whose`). One whose key the host does not know yet names it as it lets the
+//! device in, and is held to what it showed as the channel opened. What the
+//! device signs there names how it came, so it is good on no other connection.
+//!
 //! **A session outlives a channel that is lost.** The home ends it with the
 //! last channel of the device, or a minute after nothing was heard of it. So
 //! the channel is dialed again at once, and another session is unlocked only
@@ -28,10 +33,12 @@ use std::sync::Arc;
 
 use prima::Class;
 use prima::device::Id;
+use prima::device::came::{Came, READS};
 use prima::device::cert::Certificate;
 use prima::device::login::Unnamed;
 use prima::device::proof::{Challenge, Proof};
 use prima::device::unlock::{LOCK, UNLOCK};
+use prima::device::whose::HomeKey;
 use prima::device::wire::{Admission, Close, FromDevice, FromHome, Hello, Intent, retry_after_s};
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::Request;
@@ -44,8 +51,9 @@ use crate::keys::{HolderError, SignInRequest, Unattended};
 use crate::lock::Keys;
 use crate::outside::{Draw, Millis, Retry, Steady};
 use crate::proof::ProofRequest;
-use crate::sync::SILENCE_MS;
+use crate::sync::{Older, SILENCE_MS};
 use crate::transport::Unmet;
+use crate::whose::{Met, Shown};
 use crate::wire::Text;
 
 /// How long the home may take over its next word, which may be to read the
@@ -90,6 +98,11 @@ pub enum Door {
     /// person gave: what is before it tells it so. A key signs for the address
     /// it was asked at alone. It is tried again.
     Elsewhere(Home),
+    /// Whoever answers does not show that it is this home. It is tried again.
+    Another,
+    /// One of the two speaks nothing that the other still does, by which is the
+    /// older. It is tried again: it may be updated.
+    TooOld(Older),
     /// Whoever answers there is no home.
     NoHome,
     /// Its people have their accounts at another directory.
@@ -119,6 +132,8 @@ pub enum Out {
     /// Sends what was sent, and then has nothing of the home's any more: no
     /// socket, no session and nothing that is asked.
     Leave,
+    /// The home is known by this key from now on.
+    Knows(HomeKey),
     Door(Door),
     /// The home ended the device.
     Revoked,
@@ -202,10 +217,24 @@ impl From<HolderError> for Unsigned {
     }
 }
 
+/// A home that the host knows, by the key that is that home's for life.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    pub key: HomeKey,
+    /// What it calls the device, where it let it in.
+    pub client: Option<Id>,
+}
+
 pub struct Channel {
     draw: Arc<dyn Draw>,
+    /// The key that the home is known by, where the host knows one.
+    key: Option<HomeKey>,
     /// What the home calls the device, where it let it in.
     client: Option<Id>,
+    /// How the device came by the socket there is.
+    came: Option<Came>,
+    /// What was shown on it, until it is held to the home's key.
+    shown: Option<Shown>,
     /// What lets in a person who is new to the home.
     admission: Option<(Admission, Brought)>,
     link: Link,
@@ -236,35 +265,50 @@ fn call_id(number: u64) -> Id {
     Id::parse(&format!("int_{number}")).expect("a number is an id's")
 }
 
-/// `challenge`, as `device` signs it for its home.
-fn proves(challenge: Challenge, device: &Device<'_>) -> Result<Proof, Unsigned> {
+/// `challenge`, as `device` signs it for its home, where it `came` so.
+fn proves(
+    challenge: Challenge,
+    device: &Device<'_>,
+    came: Option<Came>,
+) -> Result<Proof, Unsigned> {
+    let came = came.ok_or(Unsigned::Unasked)?;
     let key = device.keys.key().ok_or(HolderError::SignedOut)?;
     let asked = &challenge.binding().home;
     if asked != device.home {
         return Err(Unsigned::Elsewhere(asked.clone()));
     }
-    let request = ProofRequest::of(challenge, device.home, &key).ok_or(Unsigned::Unasked)?;
+    let request = ProofRequest::of(challenge, (device.home, &came), &key);
+    let request = request.ok_or(Unsigned::Unasked)?;
     let signature = device.keys.sign_unattended(Unattended::Proof(&request))?;
     Ok(request.answer(&signature))
 }
 
-/// The answer to the home's request to sign in there.
-fn signs_in(request: Request, device: &Device<'_>) -> Result<sign_in::DeviceAnswer, Unsigned> {
+/// The answer to the home's request to sign in there, where it `came` so.
+fn signs_in(
+    request: Request,
+    device: &Device<'_>,
+    came: Option<Came>,
+) -> Result<sign_in::DeviceAnswer, Unsigned> {
+    let came = came.ok_or(Unsigned::Unasked)?;
     let key = device.keys.key().ok_or(HolderError::SignedOut)?;
     if request.audience != *device.home {
         return Err(Unsigned::Elsewhere(request.audience));
     }
-    let request = SignInRequest::of(request, device.home).ok_or(Unsigned::Unasked)?;
+    let request = SignInRequest::of(request, device.home, came).ok_or(Unsigned::Unasked)?;
     let signature = device.keys.sign_unattended(Unattended::SignIn(&request))?;
     Ok(request.answer(&key, &signature))
 }
 
 impl Channel {
-    /// `client` is what the home calls the device, where it let it in before.
-    pub fn new(client: Option<Id>, draw: Arc<dyn Draw>) -> Self {
+    /// `known` is what the host has of the home from before.
+    pub fn new(known: Option<Known>, draw: Arc<dyn Draw>) -> Self {
+        let (key, client) = known.map_or((None, None), |it| (Some(it.key), it.client));
         Self {
             draw,
+            key,
             client,
+            came: None,
+            shown: None,
             admission: None,
             link: Link::Off,
             is_reached: false,
@@ -308,6 +352,11 @@ impl Channel {
             self.link = Link::Looking { until };
             vec![Out::Look]
         }
+    }
+
+    /// The key that the home is known by, where one is known.
+    pub const fn key(&self) -> Option<&HomeKey> {
+        self.key.as_ref()
     }
 
     /// Whether the home is gone to by nobody.
@@ -377,6 +426,7 @@ impl Channel {
     fn end(&mut self) {
         self.is_to_sign = false;
         (self.certifies, self.renews, self.refused) = (None, None, None);
+        (self.came, self.shown) = (None, None);
         // A ticket that is on its way is redeemed or not, which is told.
         if let Session::Asked { .. } | Session::Proved { .. } = self.session {
             self.session = Session::None { again: 0 };
@@ -478,28 +528,33 @@ impl Channel {
     }
 
     /// Nobody is met there for this, so no page is read and no socket opens.
-    /// That nobody vouches for who answers is told of every home, and that the
-    /// relay is not reached of one that has not let the device in, as that
-    /// nobody answers is.
+    /// What is so of who answers is told of every home, and that the relay is
+    /// not reached of one that has not let the device in, as that nobody answers
+    /// is.
     pub fn unmet(&mut self, why: Unmet, now: Steady) -> Vec<Out> {
         if !matches!(self.link, Link::Looking { .. } | Link::Proving { .. }) {
             return Vec::new();
         }
-        self.dial_later(0, now);
-        let door = match why {
-            Unmet::Untrusted => Some(Door::Untrusted),
-            Unmet::Unrelayed => self.client.is_none().then_some(Door::Unrelayed),
+        let (least, door) = match why {
+            Unmet::Untrusted => (0, Some(Door::Untrusted)),
+            Unmet::Unrelayed => (0, self.client.is_none().then_some(Door::Unrelayed)),
+            // Nobody knows yet that a home is there.
+            Unmet::Another if self.key.is_none() => return self.shut(Out::Door(Door::NoHome)),
+            Unmet::Another => (0, Some(Door::Another)),
+            Unmet::TooOld => (LATER_MS, Some(Door::TooOld(Older::Home))),
         };
+        self.dial_later(least, now);
         door.map(Out::Door).into_iter().collect()
     }
 
-    /// The socket is open.
-    pub fn opened(&mut self, device: &Device<'_>, now: Steady) -> Vec<Out> {
+    /// The socket is open, and was come by so.
+    pub fn opened(&mut self, met: Met, device: &Device<'_>, now: Steady) -> Vec<Out> {
         let by = now + STEP_MS;
         let Link::Proving { until } = &mut self.link else {
             return Vec::new();
         };
         *until = by;
+        (self.came, self.shown) = (Some(met.came), met.shown);
         if self.client.is_some() {
             return self.certify(by);
         }
@@ -521,6 +576,7 @@ impl Channel {
             holder: device.keys.kind(),
             display_name: device.name.to_owned(),
             admission,
+            reads: READS,
         }));
         let said = says(&hello);
         // It is brought again where this hello comes to nothing.
@@ -542,6 +598,7 @@ impl Channel {
         vec![says(&FromDevice::Renew {
             client_id,
             certificate: None,
+            reads: READS,
         })]
     }
 
@@ -556,7 +613,7 @@ impl Channel {
         match message {
             FromHome::SignInRequest(request) if self.is_to_sign && self.client.is_none() => {
                 self.is_to_sign = false;
-                match signs_in(*request, device) {
+                match signs_in(*request, device, self.came) {
                     Ok(answer) => {
                         if let Some((_, brought @ Brought::No)) = &mut self.admission {
                             *brought = Brought::Unheard;
@@ -571,7 +628,7 @@ impl Channel {
                 let is_asked = challenge.purpose() == "renew"
                     && self.client.as_ref() == Some(&challenge.binding().client_id);
                 let proof = if is_asked {
-                    proves(*challenge, device)
+                    proves(*challenge, device, self.came)
                 } else {
                     Err(Unsigned::Unasked)
                 };
@@ -587,11 +644,16 @@ impl Channel {
             FromHome::Admitted {
                 client_id,
                 certificate,
+                home_key,
                 ..
             } if is_proving || matches!(self.link, Link::Held) => {
+                let Some(mut out) = self.is_its(home_key) else {
+                    self.dial_later(0, now);
+                    return vec![Out::Close, Out::Door(Door::Another)];
+                };
                 self.certified(&certificate, now);
                 (self.client, self.admission) = (Some(client_id.clone()), None);
-                let mut out = vec![Out::Door(Door::Admitted(client_id))];
+                out.push(Out::Door(Door::Admitted(client_id)));
                 out.extend(self.enter(now));
                 out
             }
@@ -623,8 +685,25 @@ impl Channel {
             | FromHome::Standing(_)
             | FromHome::Waits(_)
             | FromHome::Refused { .. }
+            | FromHome::LetInRequest(_)
+            | FromHome::Listed(_)
+            | FromHome::Ways(_)
             | FromHome::Stream(_)
             | FromHome::Event { .. } => Vec::new(),
+        }
+    }
+
+    /// Whether the home that lets the device in is the one of `key`: the one that
+    /// is known, or that showed itself as this channel opened. It is known by it
+    /// from then on.
+    fn is_its(&mut self, key: HomeKey) -> Option<Vec<Out>> {
+        match (self.key, self.shown.take()) {
+            (Some(known), _) => (known == key).then(Vec::new),
+            (None, Some(shown)) if shown.is_of(&key).is_ok() => {
+                self.key = Some(key);
+                Some(vec![Out::Knows(key)])
+            }
+            (None, _) => None,
         }
     }
 
@@ -695,8 +774,8 @@ impl Channel {
                     return Vec::new();
                 };
                 let lock = Challenge::lock(challenge.binding().clone(), session);
-                let signed =
-                    proves(challenge, device).and_then(|proof| Ok((proof, proves(lock, device)?)));
+                let signed = proves(challenge, device, self.came)
+                    .and_then(|proof| Ok((proof, proves(lock, device, self.came)?)));
                 let (proof, lock) = match signed {
                     Ok(signed) => signed,
                     Err(why) => return self.unsigned(&why, now),
@@ -787,6 +866,10 @@ impl Channel {
                 let after = why.and_then(|it| retry_after_s(&it.reason));
                 let after = after.unwrap_or(0).saturating_mul(1_000);
                 after.min(LONGEST_MS)
+            }
+            Some(Close::TooOld) => {
+                self.dial_later(LATER_MS, now);
+                return vec![Out::Door(Door::TooOld(Older::Host))];
             }
             Some(Close::Malformed) => LATER_MS,
             Some(Close::Renew | Close::Closing) | None => 0,
