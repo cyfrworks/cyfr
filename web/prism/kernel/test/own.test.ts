@@ -742,3 +742,24 @@ test("what its person always allowed on another computer stands on the page once
   assert.equal(nothing(), false);
   assert.match(page.textContent, /always allowed: /);
 });
+
+test("what is paused is read again with the rest once the page is back in reach", async () => {
+  let state = "paused";
+  const { page, home, answer, cuts, returns } = await shown({}, () => true, ({op}) => {
+    if (op === "schedule.list") return {schedules:{schedules:[{schedule:fixtureId("std",11),title:"Morning review",state}]}};
+    if (op === "feed.list") return {feeds:{feeds:[{feed:fixtureId("std",14),name:"weather",label:"Weather report",state}]}};
+    return undefined;
+  });
+  assert.match(page.textContent,/Morning review/);
+  assert.match(page.textContent,/Weather report/);
+  cuts();
+  state = "active";
+  returns();
+  const { id } = home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  home.say({t:"ev",id,seq:1,data:{resync:{}}});
+  home.say({t:"ev",id,seq:2,data:{item:{refresh:true,data:{}}}});
+  await answer();
+  assert.doesNotMatch(page.textContent,/may be out of date/);
+  const stale = ["Morning review","Weather report"].filter(word => page.textContent.includes(word));
+  assert.deepEqual(stale,[]);
+});
