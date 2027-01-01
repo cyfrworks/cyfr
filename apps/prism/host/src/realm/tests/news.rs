@@ -175,13 +175,9 @@ fn each_author_has_a_sentence_of_the_apps_own() {
         ),
         (message("aqua", MIRA), &nameless, "New message."),
         (message("person", MIRA), &nameless, "New message."),
-        (tile("person"), &named, "@mira put something on the canvas."),
-        (
-            tile("aqua"),
-            &named,
-            "@mira’s Aqua put something on the canvas.",
-        ),
-        (tile("aqua"), &nameless, "New on the canvas."),
+        (tile("person"), &named, "@mira added a tile."),
+        (tile("aqua"), &named, "@mira’s Aqua added a tile."),
+        (tile("aqua"), &nameless, "New tile in a thread."),
     ] {
         let mut app = App::elsewhere();
         app.is_new("bob", &[row(SHARED, 7)]);

@@ -65,9 +65,10 @@ enum Told {
     Wrote(Option<Name>),
     /// Somebody's Aqua did.
     AquaWrote(Option<Name>),
-    /// Somebody put a tile on the canvas of one, or their Aqua did.
-    Put(Option<Name>),
-    AquaPut(Option<Name>),
+    /// Somebody added a tile to one, or their Aqua did. A tile stands among the
+    /// messages of its thread, which is where the notice leads.
+    Added(Option<Name>),
+    AquaAdded(Option<Name>),
     /// Something is there in a thread of their own: their Aqua, or one of their
     /// crew, has done what was asked.
     Answer,
@@ -81,9 +82,9 @@ impl Told {
             Self::Wrote(Some(name)) => format!("@{name} sent a message."),
             Self::AquaWrote(Some(name)) => format!("@{name}’s Aqua sent a message."),
             Self::Wrote(None) | Self::AquaWrote(None) | Self::Answer => "New message.".to_owned(),
-            Self::Put(Some(name)) => format!("@{name} put something on the canvas."),
-            Self::AquaPut(Some(name)) => format!("@{name}’s Aqua put something on the canvas."),
-            Self::Put(None) | Self::AquaPut(None) => "New on the canvas.".to_owned(),
+            Self::Added(Some(name)) => format!("@{name} added a tile."),
+            Self::AquaAdded(Some(name)) => format!("@{name}’s Aqua added a tile."),
+            Self::Added(None) | Self::AquaAdded(None) => "New tile in a thread.".to_owned(),
             Self::Several(threads) => format!("New in {threads} threads."),
         }
     }
@@ -104,9 +105,9 @@ impl Last {
         let [(whose, person)] = one_of(what.get("author")?)?;
         let told: fn(_) -> _ = match (kind, whose) {
             ("message", "person") => Told::Wrote,
-            ("tile", "person") => Told::Put,
+            ("tile", "person") => Told::Added,
             ("message", "aqua") => Told::AquaWrote,
-            ("tile", "aqua") => Told::AquaPut,
+            ("tile", "aqua") => Told::AquaAdded,
             _ => return None,
         };
         let person = PersonId::parse(person.as_text()?).ok()?;
