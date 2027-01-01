@@ -102,7 +102,8 @@ await proof(async (keep) => {
   await shown("Open this link on the new computer");
   const own = await looks();
   assert.deepEqual([own.says[1], own.keys, own.named, own.fits, asked("pairing.expect")], [PLAIN_LINK, ["Cancel", "Close", "Copy"], true, true, [{ open: true }]]);
-  assert.match(own.says[2], /^One new computer of yours can ask to be let in with this link until \d.*\.$/);
+  assert.equal(own.says[2], "Send it to yourself, in a message or an email, and open it on the other computer. It lets nobody in without your passkey.");
+  assert.match(own.says[3], /^One new computer of yours can ask to be let in with this link until \d.*\.$/);
   // The keyboard is at what there is to do with the link, and the link is copied by it.
   assert.equal(own.focus, "Copy");
   await shoot("3-the-link-for-a-computer-of-yours");

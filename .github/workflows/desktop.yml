@@ -16,7 +16,9 @@ name: Desktop app
 # every dependency's build script and macro does: it has no secret, and hands on
 # the unsigned app, and beside it two that only the fourth has a use for. The
 # second has the signing secrets: it takes that app by its digest, runs nothing
-# of it, and gives them to Apple's own tools. The third has neither, and holds
+# of it, and gives them to Apple's own tools. Before the first one compiles for a
+# Mac, `mac-key` has said by the same tools who signs, since an app that nobody
+# can sign is not worth its compile. The third has neither, and holds
 # the package to what a person's machine asks of it. Nor has the fourth, which
 # holds that same package to its wall, its lock and an update
 # (tests/prism-app-proof), at homes that `homes` makes once for every system. For
@@ -38,12 +40,15 @@ on:
         description: Whether it is a release's
         type: boolean
         default: false
+    # What signs it for macOS, and nothing else there is. GitHub looks each up
+    # where it is read, so what the environment `signing` has is there for the
+    # jobs in it alone.
     secrets:
       APPLE_CERTIFICATE:
         required: true
       APPLE_CERTIFICATE_PASSWORD:
         required: true
-      APPLE_SIGNING_IDENTITY:
+      APPLE_PROVISIONING_PROFILE:
         required: true
       APPLE_TEAM_ID:
         required: true
@@ -222,10 +227,33 @@ jobs:
           compression-level: 0
           retention-days: ${{ env.KEPT_DAYS }}
 
+  # Before the app is compiled, so that none is that nobody can sign. It has the
+  # certificate, and runs nothing but what signs by it later.
+  mac-key:
+    name: Who signs the app for macOS
+    needs: web
+    if: needs.web.outputs.macos != '[]' && (github.ref == 'refs/heads/main' || inputs.release && startsWith(github.ref, 'refs/tags/'))
+    environment: signing
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the certificate and the profile that the app gets
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+        run: apps/prism/package/mac/package.sh key
+
   mac-compile:
     name: The app for macOS, compiled
-    needs: [web, dial]
-    if: needs.web.outputs.macos != '[]'
+    needs: [web, dial, mac-key]
+    # What a branch holds is never signed, and nobody is asked there who would.
+    # One that was cut off by its bound has not failed.
+    if: ${{ !failure() && !cancelled() && needs.mac-key.result != 'cancelled' && needs.web.outputs.macos != '[]' }}
     # Apple silicon, the only Mac CYFR is for.
     runs-on: macos-26
     timeout-minutes: 45
@@ -290,6 +318,10 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
 
+      - name: Say that nobody signs it here
+        if: needs.mac-key.result == 'skipped'
+        run: echo "**The app for macOS is not signed.** What a branch holds is compiled alone, and is \`unsigned-macos-arm64\` among the files of this run. \`main\` and a release have it signed, checked and proved." >>"$GITHUB_STEP_SUMMARY"
+
       # For the proof alone, and of the same sources.
       - name: Compile one whose application was taken over, and one of an older version
         env:
@@ -309,8 +341,9 @@ jobs:
     name: Its package, signed and notarised
     needs: mac-compile
     # What a branch holds is compiled and never signed: a signature is for what
-    # was reviewed.
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    # was reviewed. Nor is what a tag holds, but in a release, whose first job has
+    # found the tag's commit in main.
+    if: github.ref == 'refs/heads/main' || inputs.release && startsWith(github.ref, 'refs/tags/')
     environment: signing
     runs-on: macos-26
     # Apple's notary is asked twice, and mostly answers in minutes.
@@ -336,7 +369,7 @@ jobs:
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
@@ -402,6 +435,10 @@ jobs:
           artifact-ids: ${{ needs.mac-sign.outputs.package }}
           path: package
           merge-multiple: true
+
+      # It says much where it fails, and the app says whose it is to whoever asks.
+      - name: Have the log say nothing of who signed it
+        run: apps/prism/package/mac/names.sh package/*.dmg
 
       - name: Set out the two that were made for the proof
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -675,6 +712,8 @@ jobs:
           SIGNER: ${{ needs.windows-sign.outputs.signer }}
         run: |
           set -euo pipefail
+          # What it installs, and the uninstaller in it, as they lie there.
+          python3 -I scripts/ci/app-name.py package/*.exe
           version=$(scripts/release/version.sh)
           here=apps/prism/package/windows
           # In a file, since Windows starts nothing as another person by a line of
@@ -1033,7 +1072,7 @@ jobs:
       (needs.web.outputs.macos == '[]' || needs.mac-check.result == 'success' && needs.mac-proof.result == 'success') &&
       (needs.web.outputs.windows == '[]' || needs.windows-check.result == 'success' && needs.windows-proof.result == 'success') &&
       (needs.web.outputs.linux == '[]' || needs.linux-check.result == 'success' && needs.linux-proof.result == 'success') &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+      (github.ref == 'refs/heads/main' || inputs.release && startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:

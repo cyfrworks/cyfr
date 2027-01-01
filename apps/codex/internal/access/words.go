@@ -75,7 +75,7 @@ func (w Words) on(values map[string]string) Words {
 }
 
 // signsIn is who gets further than the page at a browser address.
-const signsIn = "Only people who are let in can sign in."
+const signsIn = "Only members can sign in."
 
 // Describe is the words a head reads as, on a server whose private
 // address is private.
@@ -88,18 +88,18 @@ func Describe(h Head, private string) Words {
 	case BrowserNone:
 		w.Who = "only this computer"
 		if h.Link() {
-			w.Who = "this computer, and the CYFR app of people who are let in"
+			w.Who = "this computer, and the CYFR app of members and people who were invited"
 		}
 	case BrowserTailnet:
-		w.Who = "your devices on Tailscale, and people you share this machine with"
+		w.Who = "your devices on Tailscale, and people you share this machine with there"
 		w.Opens = "Your devices on Tailscale, and people you share this machine with there, can open the page. " + signsIn
 	case BrowserDomain:
 		w.Who = "anyone on the internet, who still has to sign in"
 		w.Opens = "Anyone can open the page. " + signsIn
 		w = w.on(nil)
 	case BrowserProxy:
-		w.Who = "whoever your own proxy lets through, who still has to sign in"
-		w.Opens = "Whoever your own proxy lets through can open the page. " + signsIn
+		w.Who = "anyone your own proxy lets through, who still has to sign in"
+		w.Opens = "Anyone your own proxy lets through can open the page. " + signsIn
 		w.Forward = "http://" + h.Publish
 	}
 	if h.ACMEEmail != "" {
@@ -124,7 +124,7 @@ func (w Words) Shared() string {
 func (w Words) Sentences() []string {
 	app, browser := "The CYFR app, by a private link: "+w.Link+".", "A browser on other devices: off."
 	if w.Link == LinkOn {
-		app += " Only people who are let in get through."
+		app += " Only members and people who were invited get through."
 		if w.Relay != "" {
 			app += " It goes through your own relay, " + w.Relay + "."
 		}
@@ -153,7 +153,7 @@ func (w Words) Sentences() []string {
 var settingForms = map[string]string{
 	"CYFR_PORT":                "a port from 1 to 65535",
 	"CYFR_TRUSTED_PROXY_HOPS":  hopsRule,
-	"CYFR_TRUSTED_PROXY_CIDRS": "a trust CYFR holds to: it takes no addresses, and CYFR_TRUSTED_PROXY_HOPS=1 states the one it does, your own proxy alone",
+	"CYFR_TRUSTED_PROXY_CIDRS": "a setting that CYFR accepts: it takes no addresses, only CYFR_TRUSTED_PROXY_HOPS=1, for your own proxy",
 	"CYFR_PROXY_PUBLISH":       "an IPv4 loopback address and a port, as 127.0.0.1:4001",
 	"CYFR_LINK":                "on or off",
 }
@@ -174,13 +174,13 @@ func (r *Refusal) Sentence() string {
 	}
 	switch r.Code {
 	case "access_missing":
-		return "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
+		return "CYFR_BROWSER is not set in .env, so CYFR is not set up completely. Nothing was started. Run `cyfr up` to finish it."
 	case "access_proxy_trust_missing":
-		return "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: CYFR_TRUSTED_PROXY_HOPS is not set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`: CYFR believes your own proxy about who is calling, and no other."
+		return "CYFR trusts your own proxy to say who is calling only if .env says so, and CYFR_TRUSTED_PROXY_HOPS is not set there. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, which sets it."
 	case "access_unknown_browser":
-		return "CYFR_BROWSER is `" + p["value"] + "`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
+		return "CYFR_BROWSER is `" + p["value"] + "`. It must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>`, which sets it and the address with it."
 	case "access_none_mismatch":
-		return "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but " + p["key"] + " is `" + p["value"] + "`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
+		return "CYFR_BROWSER is `none`, which is for this computer only, but " + p["key"] + " is `" + p["value"] + "`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
 	case "access_tailnet_host_invalid":
 		return tailnet(hostIs("CYFR_HOST is not set to") + " a tailnet machine name (<machine>.<tailnet>.ts.net)")
 	case "access_tailnet_node_invalid":
@@ -191,7 +191,7 @@ func (r *Refusal) Sentence() string {
 	case "access_domain_host_invalid":
 		if p["port"] == "443" {
 			name := strings.TrimSuffix(p["host"], ":443")
-			return "CYFR_BROWSER is `proxy`, but CYFR_HOST `" + p["host"] + "` writes out port 443, which a browser leaves out of the address, so no page's origin would match it. Run `cyfr access browser proxy --domain " + name + "`, which writes CYFR_HOST without the port."
+			return "CYFR_BROWSER is `proxy`, but CYFR_HOST `" + p["host"] + "` names port 443, which a browser leaves out of the address, so the two would not match. Run `cyfr access browser proxy --domain " + name + "`, which writes CYFR_HOST without the port."
 		}
 		return "CYFR_BROWSER is `" + p["browser"] + "`, but " + hostIs("CYFR_HOST is not set to") + " a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser " + p["browser"] + " --domain <your domain>`."
 	case "access_public_url_mismatch":
@@ -204,12 +204,12 @@ func (r *Refusal) Sentence() string {
 		return "`" + p["key"] + "` is set, but only `" + p["needs"] + "` uses it (CYFR_BROWSER is `" + p["browser"] + "`). Remove it, or run `cyfr access browser " + p["needs"] + "`."
 	case "access_setting_invalid":
 		if _, ok := p["port"]; ok {
-			return "`CYFR_PROXY_PUBLISH` is `" + p["value"] + "`, where the loopback listener is published already (127.0.0.1 on CYFR_PORT `" + p["port"] + "`). Nothing started. Publish the proxy listener at another port."
+			return "`CYFR_PROXY_PUBLISH` is `" + p["value"] + "`, which CYFR itself already uses (127.0.0.1 on CYFR_PORT `" + p["port"] + "`). Nothing was started. Choose another port for your proxy."
 		}
 		if _, ok := p["value"]; !ok {
-			return "`" + p["key"] + "` is not valid UTF-8 text. Nothing started. Correct it, or remove it."
+			return "`" + p["key"] + "` is not valid UTF-8 text. Nothing was started. Correct it, or remove it."
 		}
-		return "`" + p["key"] + "` is `" + p["value"] + "`, which is not " + settingForms[p["key"]] + ". Nothing started. Correct it, or remove it to take the default."
+		return "`" + p["key"] + "` is `" + p["value"] + "`, which is not " + settingForms[p["key"]] + ". Nothing was started. Correct it, or remove it to use the default."
 	}
 	return r.Code
 }

@@ -44,7 +44,7 @@ func TestEditEnvRefusesALineComposeCannotRead(t *testing.T) {
 			if !errors.As(err, &r) || r.Code != "compose_env_refused" || r.Payload["line"] != c.line || len(r.Payload) != 1 {
 				t.Fatalf("EditEnvFile answered %v, want compose_env_refused naming line %s", err, c.line)
 			}
-			want := "Line " + c.line + " of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Nothing was changed. Correct that line, then run the command again."
+			want := "Line " + c.line + " of `.env` is not written as Docker Compose needs it, so cyfr cannot read or change .env. Nothing was changed. Correct that line, then run the command again."
 			if r.Message() != want || strings.Contains(err.Error(), secret) {
 				t.Errorf("the refusal reads %q (%v)", r.Message(), err)
 			}

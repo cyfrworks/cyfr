@@ -5,7 +5,7 @@
 // they share. There is one list and nothing to switch it by: a person has
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
-import { button, el, floating, focused, focuses, sayings } from "./dom.ts";
+import { button, el, floating, focused, focuses, onceScrolled, sayings } from "./dom.ts";
 import { face } from "./faces.ts";
 import type { Thread, Unread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
@@ -249,7 +249,7 @@ export class Threads {
     );
     ground.people.says(this.element, () => this.#draw());
     this.#groups.append(this.#edges.above.element, this.#rows, this.#edges.below.element);
-    this.#groups.addEventListener("scroll", () => this.#looks());
+    this.#groups.addEventListener("scroll", onceScrolled(() => this.#looks()));
     new ResizeObserver(() => this.#looks()).observe(this.#groups);
   }
 

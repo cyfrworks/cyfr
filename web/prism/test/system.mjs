@@ -255,6 +255,61 @@ async function run(keep, pictures) {
     }
     await says({ t: "close", token, why: "replaced" });
   }
+
+  // ── whose computer it is ────────────────────────────────────
+  // Whoever comes in by an invitation is told that right under its link, whatever else the page says, and in the app's smallest window and with large letters too.
+  const INVITATION = `https://cyfr.run/open#1/4030/tc${"A".repeat(60)}/${"k".repeat(43)}/invite/${"c".repeat(43)}`;
+  const RUNS = "Whoever runs the computer this CYFR is on could read what you keep here.";
+  const gone = { home: "http://h-abc.localhost:4030", name: "CYFR", origin: "http://h-abc.localhost:4030", by_link: true, invited: true };
+  const { adding: unreached } = lists["homes-invited"];
+  const states = {
+    "none-yet": first.page,
+    "one-more": { ...list, adds: true },
+    offered: { ...list, offered: INVITATION },
+    connecting: { ...first.page, adding: gone },
+    "connecting-one-more": { ...list, adding: gone },
+    trouble: { ...first.page, adding: unreached },
+    "trouble-one-more": { ...list, adding: unreached },
+    list,
+  };
+  for (const [width, height] of [[WINDOW.width, WINDOW.height], [400, WINDOW.height], [WINDOW.width / 2, WINDOW.height / 2]]) {
+    await page.devtools("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+    for (const [state, page_] of Object.entries(states)) {
+      const token = `runs-${state}-${width}`;
+      await says({ t: "page", showing: { token, seq: 3, home: null }, page: page_ });
+      await arms(token);
+      const stands = await call((link, runs) => {
+        const dialog = document.querySelector("dialog[open]");
+        const field = dialog.querySelector("form > input, .pasted input");
+        if (!field.disabled) {
+          field.value = link;
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        const said = [...dialog.querySelectorAll(".runs")].filter((made) => made.checkVisibility());
+        const [its, at] = [said[0]?.getBoundingClientRect(), field.getBoundingClientRect()];
+        // What else the form shows is beside the field, over it, or under the sentence.
+        const others = [...dialog.querySelectorAll("form p, form button, form summary, form .moving")].filter((made) => made !== said[0] && made.checkVisibility() && made.textContent.trim() !== "");
+        const between = others.filter((made) => {
+          const box = made.getBoundingClientRect();
+          return its && box.bottom > at.bottom + 1 && box.top < its.bottom - 1;
+        });
+        said[0]?.scrollIntoView({ block: "nearest" });
+        return { says: said.map((made) => made.textContent).join() === runs, gap: Math.round(its?.top - at.bottom), between: between.map((made) => made.textContent), wide: dialog.scrollWidth <= dialog.clientWidth && its?.left >= at.left - 1 };
+      }, INVITATION, RUNS);
+      if (pictures) await writeFile(join(pictures, `${token}.png`), await page.screenshot());
+      assert.deepEqual([stands.says, stands.gap >= 0 && stands.gap <= 12, stands.between, stands.wide], [true, true, [], true], `${token}: ${stands.gap} under the link`);
+      // What was typed stays as the page is shown again: the next one begins with nothing.
+      await call(() => {
+        const field = document.querySelector("dialog[open] form > input");
+        if (field) field.value = "";
+        field?.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await says({ t: "close", token, why: "replaced" });
+    }
+  }
+  await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
+  step("whose computer a CYFR is on stands right under an invitation's link, in every state of both pages that take one and in the smallest window");
+
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");
   await picture("homes");

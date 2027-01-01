@@ -85,7 +85,7 @@ async function slice() {
     const main = document.querySelector("main");
     return [[...outside.children].map((made) => made.textContent), top >= 0 && bottom <= innerHeight, wraps && main.scrollWidth <= main.clientWidth && document.documentElement.scrollWidth <= innerWidth];
   });
-  assert.deepEqual(said, [["Join this CYFR", "This link lets one person into this CYFR: the first to sign in with it. Whether it still works is checked once you are signed in.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "Join this CYFR"], true, true]);
+  assert.deepEqual(said, [["Join this CYFR", "This link lets one person into this CYFR: the first to sign in with it. Whether it still works is checked once you are signed in.", "Whoever runs the computer this CYFR is on could read what you keep here.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "Join this CYFR"], true, true]);
   await page.call(invited, click, "main .outside button", "Join this CYFR");
   await sign();
   assert.deepEqual(await back(), ["reload", ""]);

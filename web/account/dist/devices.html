@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="build" content="39f1e6ad9cbe51eb">
+<meta name="build" content="620f1b34eb3227d5">
 <title>Your devices</title>
 <link rel="stylesheet" href="account.css">
 <script src="account.js" defer></script>
@@ -34,6 +34,22 @@
 <ul class="keys" id="keys"></ul>
 <p id="removed-note" role="status" hidden></p>
 <p id="removed-way" hidden><a href="recover">Use your recovery code</a></p>
+<div id="code-question" hidden>
+<p>Do you still have your recovery code?</p>
+<div class="actions">
+<button type="button" id="code-yes">Yes</button>
+<button type="button" id="code-no">No</button>
+</div>
+</div>
+<p class="hint" id="code-kept" hidden>Good. Keep it somewhere that is not this computer.</p>
+<div id="code-lost" hidden>
+<p><strong>It can't be made again,</strong> not with a passkey and not by anybody else. What you can do:</p>
+<ul class="steps">
+<li>Add a passkey on a second device. If you lose every passkey too, nobody can bring your account back.</li>
+<li>Look for the code. Whoever finds it can open your account. If you find it, <a href="recover">use it</a> and press Replace everything: you get a new one.</li>
+<li>If somebody else may have it, a passkey can't stop them. Then only a new @name is safe.</li>
+</ul>
+</div>
 <details class="hint">
 <summary>How to remove the passkey in use</summary>
 <p>It cannot remove itself. Add another, reload this page and use that one. Or use <a href="recover">your recovery code</a>.</p>

@@ -418,6 +418,7 @@ test("each step of a sign-in says what to do and sends what the host takes of it
     assert.doesNotMatch(said, /The page is in your browser/);
     assert.deepEqual([keys, calls], [["Cancel"], of("signing_in").get("cancel")]);
   }
+  assert.match((await step({ step: "failed", why: "account_newer" }, "Close"))[0], /Update this app to use this account here\./);
   assert.match((await step({ step: "failed", why: "held_up" }, "Close"))[0], /didn’t add this computer in time\. You did your part\. Try again in a while\./);
   const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /doesn’t list this computer/);
@@ -1646,4 +1647,21 @@ test("from a page that is looked at first, Tab goes to the first of what can be 
     form().dispatch("keydown", { key: "Tab", shiftKey });
     assert.ok(document.activeElement === inSight.at(at));
   }
+});
+
+test("whoever comes in by an invitation is told whose computer a CYFR is on before they add it, and nobody else is", async () => {
+  const { shows, form } = surfaced();
+  const none = vectors.pages.find(({ why }: Json) => why === "the list of whoever has no CYFR yet");
+  const RUNS = "Whoever runs the computer this CYFR is on could read what you keep here.";
+  const code = "ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0";
+  shows({ t: "page", page: none.page }, null);
+  const [link] = form().querySelectorAll("input") as [FakeElement];
+  for (const [address, is] of [[`https://carol.example/invite#${code}`, true], [`cyfr://link/1/4030/tcAA/key/invite#${code}`, true], [`https://cyfr.run/open#1/4030/tcAA/key/invite/${code}`, true], ["https://cyfr.run/open#1/4030/tcAA/key", false], ["https://carol.example", false], ["", false]] as const) {
+    link.value = address;
+    link.dispatch("input");
+    assert.equal(form().textContent.includes(RUNS), is, address);
+  }
+  // A link that was pressed elsewhere stands there from the first.
+  shows({ t: "page", page: { ...none.page, offered: `https://cyfr.run/open#1/4030/tcAA/key/invite/${code}` } }, null);
+  assert.equal(form().textContent.includes(RUNS), true);
 });

@@ -202,6 +202,8 @@ const OWN_LINK = `You get a link to open in the CYFR app on the new computer. ${
 /** The same, to whoever the home has not told whether it has a private link: no link is promised. */
 const OWN_LINK_MAYBE = `If this CYFR has a private link, you get it here, to open in the CYFR app on the new computer. ${BY_IT("yours")} You confirm there with your passkey.`;
 const THEIR_LINK = `For a member with a new computer and no other device to add it from. You get a link to send them. ${BY_IT("theirs")}`;
+/** How one's own link gets to one's other computer. */
+const TO_YOURSELF = "Send it to yourself, in a message or an email, and open it on the other computer. It lets nobody in without your passkey.";
 /** What that does not do, said before and with the link. */
 const LETS_NOBODY_IN = "The link alone lets nobody in: they confirm with their own passkey. While it works, their Security page shows that an administrator made it.";
 /** What the forms have of the page they are in. */
@@ -768,14 +770,31 @@ export class Forms extends FormDialog {
     }, {}, "guard");
     const stands = el("p", {}, `One new computer of ${whose ?? "yours"} can ask to be let in with this link ${until}.`);
     const row = el("div", { class: "row" }, stands, closes);
+    const sends = el("p", {}, TO_YOURSELF);
     void (whose === undefined
-      ? this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [row, "You confirm there with your passkey."])
+      ? this.#comes(this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [sends, row]))
       : this.#link("Send them this link", "They open it in the CYFR app on their new computer.", app, [row, LETS_NOBODY_IN]));
     // The page has the time: once that is up it says so by itself, and there is nothing left to call off.
     if (ends !== undefined) this.#lasts(ends, () => {
       stands.textContent = "This link’s time is up.";
-      closes.hidden = true;
+      closes.hidden = sends.hidden = true;
     });
+  }
+
+  /** Says in the place of the page that was `shown` that a computer of its person's came in, by its name, for as long as that page stands. Of somebody else's computers nobody is told. */
+  #comes(shown: Promise<Filled>): void {
+    const form = this.open;
+    const readIn = async () => (await readList(this.home, "session.list", "listed", "device", "devices"))?.filter(({ state }) => state === "admitted");
+    const before = readIn();
+    const following = this.home.follows("session.changes", {
+      heard: async () => {
+        const [were, are] = await Promise.all([before, readIn()]);
+        const come = were && are?.find(({ device }) => !were.some((one) => one.device === device));
+        if (come && this.open === form) void this.ask(`${quoted(String(come.name))} is in.`, "", [], undefined, { closes: "Done", callsOff: false });
+      },
+      lost() {},
+    });
+    void shown.finally(() => following.end());
   }
 
   /**
@@ -823,7 +842,7 @@ export class Forms extends FormDialog {
     // At an address that leads to one's own computer, the home says whether it has another.
     const warning = LEADS_HOME();
     warning.hidden = true;
-    if (isOwn(new URL(this.home.origin).hostname)) void readWays(this.home).then((ways) => void (warning.hidden = ways !== undefined && (ways.app || ways.browser !== undefined || ways.network !== undefined)));
+    if (isOwn(new URL(this.home.origin).hostname)) void readWays(this.home, true).then((ways) => void (warning.hidden = ways !== undefined && (ways.app || ways.browser !== undefined || ways.network !== undefined)));
     let invited: Outcome | undefined;
     const send = async (live: () => boolean) => (invited = await this.does("invitation.create", { label: label.value.trim() }, live));
     const { state } = await this.ask("Invite someone", `You get a link to send them. ${NOT_BACK}`, [field("Who it is for", label), warning], send);

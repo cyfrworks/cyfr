@@ -43,14 +43,14 @@ func checkTeller(dir, home string) error {
 		at := filepath.Join(dir, file.name)
 		info, err := os.Lstat(at)
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return fmt.Errorf("its %s folder holds no %s, without which nothing in its database is read again", tellerPart, file.name)
+			return fmt.Errorf("its folder %s has no %s, without which its credentials cannot be opened", tellerPart, file.name)
 		}
 		if info.Size() > maxTellerFile {
-			return fmt.Errorf("its %s/%s is larger than any the teller writes", tellerPart, file.name)
+			return fmt.Errorf("its %s/%s is too large", tellerPart, file.name)
 		}
 		text, err := os.ReadFile(at)
 		if err != nil {
-			return fmt.Errorf("its %s/%s does not read (%v)", tellerPart, file.name, err)
+			return fmt.Errorf("its %s/%s could not be read (%v)", tellerPart, file.name, err)
 		}
 		if err := file.check(text, home); err != nil {
 			return fmt.Errorf("its %s/%s %w", tellerPart, file.name, err)
@@ -59,7 +59,7 @@ func checkTeller(dir, home string) error {
 	return nil
 }
 
-var errNoKeyring = errors.New("is no keyring the teller reads, and nothing in its database is read again without it")
+var errNoKeyring = errors.New("is not valid, and its credentials cannot be opened without it")
 
 // checkKeyring refuses a text that is no keyring: the label of the master key
 // in use, the master keys by their labels, the one intake key and the one
@@ -150,12 +150,12 @@ func checkFloor(text []byte, home string) error {
 		return errNoFloor
 	}
 	if id != home {
-		return fmt.Errorf("is of another CYFR, %q, and a teller refuses every home but its own", id)
+		return fmt.Errorf("belongs to another CYFR, %q", id)
 	}
 	return nil
 }
 
-var errNoFloor = errors.New("is no floor the teller reads, and it refuses its home without one")
+var errNoFloor = errors.New("is not valid, and CYFR does not open its keys without it")
 
 // members are the members of text, one JSON object and nothing after it, each
 // named once. A teller reads its texts where they lie, so one with an escape in

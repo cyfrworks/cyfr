@@ -22,7 +22,7 @@ import (
 // is held back by cyfr alone.
 
 // errUnreadBar is the refusal under a record that is there and says no snapshot.
-var errUnreadBar = fmt.Errorf("A cyfr restore was cut short, and its record, %s, does not say of which snapshot, so nothing starts and nothing else is put back. Nothing was changed. Have this account read that file, with the one line %s=<the snapshot's folder> in it, and run cyfr restore of that snapshot again", access.RestoreRecord, restoreBarrier)
+var errUnreadBar = fmt.Errorf("A cyfr restore was cut short, and its note, %s, does not say which backup it was of, so CYFR does not start and no other backup can be restored. Nothing was changed. Make that file readable for this account, with the one line %s=<the backup's folder> in it, and run cyfr restore of that backup again", access.RestoreRecord, restoreBarrier)
 
 // standingBar is the snapshot whose restore bars the CYFR of the .env at env from
 // starting, and the file that says so, "" for no bar. A record that is there and
@@ -91,16 +91,16 @@ func (r *restorer) barEnv() error {
 // bar is seen to first, in .env as it stands, whoever saved it.
 func (r *restorer) barSaid() string {
 	if err := r.record(); err != nil {
-		return fmt.Sprintf("it could not be barred from starting (%v), so do not start it", r.redactor().Text(err.Error()))
+		return fmt.Sprintf("it could not be blocked from starting (%v), so do not start it", r.redactor().Text(err.Error()))
 	}
 	now, err := folderFile{name: ".env", linked: true}.read()
 	if err == nil {
 		err = r.barOver(now)
 	}
 	if err != nil {
-		return fmt.Sprintf("cyfr does not start it. The bar could not be put into .env as well (%v), so do not start it with docker compose", r.redactor().Text(err.Error()))
+		return fmt.Sprintf("cyfr does not start it. The block could not be written into .env too (%v), so do not start it with docker compose", r.redactor().Text(err.Error()))
 	}
-	return "it stays barred from starting"
+	return "it stays blocked from starting"
 }
 
 // barOver puts the bar's line into .env while that is still now.
@@ -113,7 +113,15 @@ func (r *restorer) barOver(now folderFile) error {
 }
 
 // barFrom is where a person who declares the restore by hand takes the bar away.
-const barFrom = "remove " + access.RestoreRecord + " and take the " + restoreBarrier + " line out of .env"
+func barFrom() string {
+	in := func(name string) string {
+		if at, err := filepath.Abs(filepath.FromSlash(name)); err == nil {
+			return at
+		}
+		return name
+	}
+	return "remove " + in(access.RestoreRecord) + " and remove the " + restoreBarrier + " line from " + in(".env")
+}
 
 // lowerBarrier takes the bar away once the restore is declared, or has gone back
 // with nothing of CYFR's changed: out of .env, which is the snapshot's again, or

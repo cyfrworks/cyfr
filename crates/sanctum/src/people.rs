@@ -21,7 +21,7 @@ use prima::device::Signer;
 use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
 use prima::identity::directory::{MAX_ENTRIES, MAX_PAGES, Page};
-use prima::identity::grammar::{Address, Home};
+use prima::identity::grammar::{Address, Home, Invalid};
 use prima::identity::sign_in::{
     CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment,
     parse_fragment,
@@ -171,6 +171,12 @@ const UNFOLLOWED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_unfollowed"),
     "This account can't be used here: its list of keys couldn't be verified.",
+);
+/// An account whose log has a kind of entry that this release knows none of.
+const NEWER: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("account_newer"),
+    "This CYFR has to be updated before this account can be used here.",
 );
 /// An account that a device's key changed, which its recovery code mends.
 const SPOILED: Refusal = Refusal::new(
@@ -576,6 +582,7 @@ async fn read(
 fn unfollowed(broken: Broken) -> Refusal {
     match broken.why {
         Unfollowed::DeviceSigned => SPOILED,
+        Unfollowed::Invalid(Invalid::UnknownKind(_)) => NEWER,
         _ => UNFOLLOWED,
     }
 }

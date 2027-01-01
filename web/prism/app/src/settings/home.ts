@@ -6,6 +6,7 @@
 import { button, el } from "../dom.ts";
 import type { Decision } from "../gen/decision.ts";
 import { type Ground, Missing, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
+import { RUNS } from "../../../shared/src/runs.ts";
 import type { Me } from "../people.ts";
 import { type Drawn, type Viewer, viewed } from "./viewer.ts";
 
@@ -99,7 +100,7 @@ function standing(ground: Ground, page: Page, me: Me): Drawn {
   const { people } = ground;
   const called = el("p", { class: "quiet" });
   people.says(called, () => void (called.textContent = people.mine === undefined ? "You have no name here yet." : `Others here see you as ${people.mine}.`));
-  const yours = part("Your account", called, facts({ Administrator: me.administrator ? "Yes" : "No", "Storage used": bytes(me.bytes), Status: STANDS[me.state] }));
+  const yours = part("Your account", called, facts({ Administrator: me.administrator ? "Yes" : "No", "Storage used": bytes(me.bytes), Status: STANDS[me.state] }), el("p", { class: "quiet" }, RUNS));
   return { parts: [yours, me.administrator && reached(ground, page), me.administrator && limits(ground, page)] };
 }
 

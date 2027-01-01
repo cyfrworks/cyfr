@@ -477,6 +477,29 @@ fn a_log_that_cannot_be_trusted_adopts_nothing() {
     }
 }
 
+/// A kind of entry that this release does not know says that the app is what
+/// has to change, and breaks nothing: no key is adopted, and the one that is
+/// here stays.
+#[test]
+fn an_account_of_a_later_release_is_told_to_update_the_app() {
+    let mut device = Device::signed_out();
+    let known = device.sign_in.known();
+    let pending = device.start(0);
+    device.sign_in.returned(&device.done(&pending), 1);
+    let mut log = device.log.values();
+    let Some(Value::Object(last)) = log.last_mut() else {
+        panic!("an entry is an object")
+    };
+    last.insert("kind".to_owned(), "reclaim".into());
+    let handle = Called::Held("alice".to_owned());
+    let answered = Directory::Answered { log, handle };
+    let acts = device.sign_in.read(&device.log.account(), &answered, 2);
+    let shown = Act::Show(Step::Failed(Failure::AccountNewer));
+    assert_eq!(acts, [Act::Forget, shown]);
+    assert_eq!(device.sign_in.known(), known);
+    assert!(!device.sign_in.is_signed_in());
+}
+
 /// The registry says what an account is called, and nothing else goes by it: a
 /// name that is not to be read holds up no sign-in, and takes none away.
 #[test]

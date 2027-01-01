@@ -20,7 +20,7 @@ func init() {
 // and no person runs.
 var internalCmd = &cobra.Command{
 	Use:    "internal",
-	Short:  "Commands cyfr runs of itself",
+	Short:  "Commands that cyfr runs itself",
 	Hidden: true,
 }
 
@@ -31,7 +31,7 @@ var internalCmd = &cobra.Command{
 // it ends the process itself rather than answer Execute.
 var dockerRunCmd = &cobra.Command{
 	Use:                "docker-run",
-	Short:              "Run one docker call to its deadline, holding the stack's lock",
+	Short:              "Run one docker call to its deadline, holding CYFR's lock",
 	Hidden:             true,
 	DisableFlagParsing: true,
 	Run: func(cmd *cobra.Command, args []string) {

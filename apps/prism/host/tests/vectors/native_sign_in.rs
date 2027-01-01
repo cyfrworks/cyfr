@@ -155,6 +155,7 @@ fn step_json(step: &Step) -> Json {
             Failure::NotListed => "not_listed",
             Failure::UnknownPasskey => "unknown_passkey",
             Failure::NotTrusted => "not_trusted",
+            Failure::AccountNewer => "account_newer",
             Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
             Failure::OtherAccount => "other_account",
@@ -339,6 +340,7 @@ fn a_log_settles_which_key_the_device_holds() {
             Reconciled::Absent(_) => "absent",
             Reconciled::Closed => "closed",
             Reconciled::NotTrusted => "not_trusted",
+            Reconciled::Newer => "newer",
             Reconciled::Unreachable => "unreachable",
         };
         assert_eq!(outcome, case["outcome"], "{}", case["why"]);

@@ -34,6 +34,7 @@ const FAILED: Record<Failure, string> = {
   unknown_passkey: "Your account doesn’t list that passkey. You may have removed it. Try another, or use your browser.",
   held_up: "Your account didn’t add this computer in time. You did your part. Try again in a while.",
   not_trusted: "Your account’s record couldn’t be verified, so nobody was signed in.",
+  account_newer: "Update this app to use this account here.",
   unreachable: "Your account’s record couldn’t be read. This app keeps trying.",
   no_key: "This computer has no keyring for this app to keep your key in, so nobody can sign in here. Use CYFR in your browser.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",

@@ -1795,6 +1795,63 @@ describe("a passkey is added while the registry says no account's name", () => {
   })
 })
 
+describe("Your devices asks after the recovery code", () => {
+  const WEEK = 7 * DAY
+  const open = async (env) => {
+    const doc = documentFor("devices")
+    await devicesRun(doc, env)
+    await doc.getElementById("open").click()
+    const at = (id) => doc.getElementById(id)
+    return {doc, at, there: () => ["code-question", "code-kept", "code-lost"].filter((id) => !at(id).hidden)}
+  }
+
+  test("once it is a week old, until it is answered, and again a week after another was made", async () => {
+    const account = await accountWithPasskey(world())
+    const {env} = account
+    const made = env.clock.now
+    env.clock.now = made + WEEK - 1
+    assert.deepEqual((await open(env)).there(), [])
+    env.clock.now = made + WEEK
+    assert.deepEqual((await open(env)).there(), ["code-question"])
+    for (const [key, says] of [["code-yes", "code-kept"], ["code-no", "code-lost"]]) {
+      const page = await open(env)
+      assert.deepEqual(page.there(), ["code-question"], "nobody answered yet")
+      page.at(key).click()
+      assert.deepEqual([page.there(), page.doc.activeElement], [[says], page.at(says)])
+      assert.deepEqual((await open(env)).there(), [], "it was answered")
+      assert.ok(!Array.from({length: env.storage.length}, (_, i) => env.storage.getItem(env.storage.key(i))).some((kept) => /yes|no\b|lost/.test(kept)), "what was answered is not kept")
+      const recovery = await Recovery.open(env, await here(env), account.code)
+      await recovery.addCode((await recovery.drawCode()).key)
+      assert.deepEqual((await open(env)).there(), [], "a code that was just saved is not asked after")
+      env.clock.now += WEEK
+    }
+  })
+
+  test("with the account this browser remembers, and as long as that", async () => {
+    const net = world({policy: null})
+    const {env, identifier} = await accountWithPasskey(net)
+    env.clock.now += WEEK
+    const asks = async () => (await open(env)).there().length === 1
+    const memory = remembered(env.storage)
+    ;(await open(env)).at("code-yes").click()
+    assert.deepEqual([env.storage.length, memory.account().identifier, await asks()], [1, identifier, false], "it is kept in the one thing there is")
+    memory.keep({identifier, key: identity.keys.passkey_1})
+    assert.equal(await asks(), false, "another sign-in of theirs leaves it")
+    memory.drop()
+    assert.equal(await asks(), true, "who says that they are somebody else takes it along")
+    ;(await open(env)).at("code-no").click()
+    memory.keep({identifier: `per_${"1".repeat(64)}`, key: identity.keys.passkey_2})
+    assert.equal(await asks(), true, "and so does somebody else's sign-in")
+  })
+
+  test("without typing it, and whoever lost it reads what is so and what they can do", () => {
+    const html = readFileSync(new URL("../src/devices.html", import.meta.url), "utf8")
+    assert.doesNotMatch(html, /<(input|textarea)/)
+    const lost = html.match(/<div id="code-lost" hidden>([\s\S]*?)<\/div>/)[1]
+    for (const says of ["It can't be made again,</strong> not with a passkey", "Add a passkey on a second device.", "Whoever finds it can open your account.", "a passkey can't stop them"]) assert.ok(lost.includes(says), says)
+  })
+})
+
 describe("a passkey removed elsewhere while a page holds it", () => {
   const shown = (doc) => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
   const REMOVED = "That passkey was removed. Use another one, or your recovery code."
@@ -4462,6 +4519,12 @@ describe("ways on", () => {
     const inPlace = (page) =>
       [...readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").matchAll(/<a [^>]*\bdata-in-place\b[^>]*>/g)].map(([tag]) => tag.match(/id="([^"]+)"/)[1])
     assert.deepEqual(["sign", "new", "recover"].map(inPlace), [["new-link", "recover-link", "start-again"], ["start-again"], ["have-link", "start-again"]])
+  })
+
+  test("where a recovery code is shown it is said where to keep it, and as it is made first that nobody can give another", () => {
+    const shown = (page) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(/<section id="show-code"[\s\S]*?<p class="code"/)[0]
+    assert.ok(shown("new").includes("Keep it somewhere that is not this computer. If you lose it, nobody can give you another.</p>"))
+    assert.ok(shown("recover").includes("Keep it somewhere that is not this computer.</p>"))
   })
 
   test("the finished and recovery-code pages link on, and promise no code that cannot be had", () => {
