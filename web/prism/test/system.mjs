@@ -212,12 +212,20 @@ async function run(keep, pictures) {
   const beside = await middle("dialog[open] .cyfr:nth-child(2) strong");
   await page.press(beside.x, beside.y);
   assert.deepEqual([await menus(), (await asked()).length], [[false, false], asksBefore]);
-  // Escape puts the menu away, and not the page.
+  // Nor does the second press of two that follow fast: the menu went from under it.
   await dots(0);
-  await call(() => document.querySelector("dialog[open] .manage summary").focus());
+  await sleep(450);
+  for (let nth = 0; nth < 2; nth++) await page.press(beside.x, beside.y);
+  await sleep(50);
+  assert.deepEqual([await menus(), (await asked()).length], [[false, false], asksBefore]);
+  // Escape puts the menu away, and not the page, and the keyboard is on the three dots that opened it.
+  await sleep(450);
+  await dots(0);
+  await call(() => document.querySelector("dialog[open] .manage[open] button").focus());
   for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await sleep(50);
   assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] h2").textContent), (await asked()).length], [[false, false], "Your CYFRs", asksBefore]);
+  assert.equal(await call(() => document.activeElement === document.querySelector("dialog[open] .manage summary")), true, "the keyboard is on the three dots");
   // While a menu stands open the list is not drawn anew under it: a press meant for Remove falls on Remove, whatever another CYFR comes to meanwhile.
   await dots(0);
   await says({ t: "close", token: "three", why: "replaced" });
@@ -231,7 +239,28 @@ async function run(keep, pictures) {
   await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
   assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting")), true);
   assert.equal((await asked()).length, asksBefore);
+  // A name that is being typed stays while another CYFR comes to stand otherwise, and whoever goes back has the list as it was told last.
+  await sleep(450);
+  await dots(0);
+  await sleep(450);
+  await press("Rename");
+  await page.waitFor(PAGE, "the name is asked", () => document.querySelector("dialog[open] h2").textContent === "Rename “Alice”");
+  await call(() => document.querySelector("dialog[open] input").select());
+  await page.type("Work");
   await says({ t: "close", token: "three-b", why: "replaced" });
+  await says({ t: "page", showing: { token: "three-e", seq: 3, home: null }, page: list });
+  await arms("three-e");
+  assert.deepEqual(await call(() => [document.querySelector("dialog[open] h2").textContent, document.querySelector("dialog[open] input").value, document.activeElement === document.querySelector("dialog[open] input")]), ["Rename “Alice”", "Work", true]);
+  await picture("homes-rename-typed");
+  // What was typed goes with it, which is said first: the second press closes it.
+  await press("Cancel");
+  await sleep(450);
+  await press("Cancel");
+  await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
+  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting")), false);
+  // The host heard that something was typed, under each page's token, and nothing else.
+  assert.deepEqual([...new Set((await asked()).slice(asksBefore).map(([, said]) => `${said.t} ${said.token}`))], ["typed three-b", "typed three-e"]);
+  await says({ t: "close", token: "three-e", why: "replaced" });
   // With large letters the window has half its width for them: each CYFR is still said by its name, and what it does stands under that.
   await page.devtools("Emulation.setDeviceMetricsOverride", { width: WINDOW.width / 2, height: WINDOW.height / 2, deviceScaleFactor: 4, mobile: false });
   await says({ t: "page", showing: { token: "three-c", seq: 3, home: null }, page: list });

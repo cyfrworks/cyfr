@@ -341,6 +341,11 @@ export class FakeElement {
     return this.parent;
   }
 
+  /** The first element under this one by tag. */
+  querySelector(tags: string): FakeElement | null {
+    return this.querySelectorAll(tags)[0] ?? null;
+  }
+
   /** Elements under this one by tag: `"input, select, button"`. */
   querySelectorAll(tags: string): FakeElement[] {
     const wanted = tags.split(",").map((tag) => tag.trim());
