@@ -744,23 +744,35 @@ impl Surface {
         self.aside.0.len()
     }
 
-    /// How many cards ask of their person now: each that is presented, or is
-    /// to be without their doing anything for it.
-    pub(crate) fn cards(&self) -> usize {
+    /// What asks of its person now: each that is presented, or is to be without
+    /// their doing anything for it. That something is at work keeps nobody
+    /// waiting.
+    fn asking(&self) -> impl Iterator<Item = &Item> {
         let shown = self.shown.iter().filter(|it| !it.is_carried());
         let shown = shown.map(|it| &it.item);
-        let asks = |item: &&Item| item.card().is_some() && !self.is_held(item);
-        shown.chain(&self.waiting).filter(asks).count()
+        let asks = |item: &&Item| !item.is_at_work() && !self.is_held(item);
+        shown.chain(&self.waiting).filter(asks)
     }
 
-    /// The same of what is no card. That something is at work keeps nobody
-    /// waiting.
+    /// How many cards do.
+    pub(crate) fn cards(&self) -> usize {
+        self.asking().filter(|it| it.card().is_some()).count()
+    }
+
+    /// How much does that is no card.
     pub(crate) fn pages(&self) -> usize {
-        let shown = self.shown.iter().filter(|it| !it.is_carried());
-        let shown = shown.map(|it| &it.item);
-        let asks =
-            |item: &&Item| item.card().is_none() && !item.is_at_work() && !self.is_held(item);
-        shown.chain(&self.waiting).filter(asks).count()
+        self.asking().filter(|it| it.card().is_none()).count()
+    }
+
+    /// Whose the cards are that ask, or where none does whatever else does. What
+    /// is the host's own is no home's.
+    pub(crate) fn askers(&self) -> Vec<Option<Home>> {
+        let asks_a_card = self.cards() > 0;
+        let asks = self
+            .asking()
+            .filter(|it| it.card().is_some() == asks_a_card);
+        let home = |it: &Item| it.place.as_ref().map(|place| place.home.clone());
+        asks.map(home).collect()
     }
 
     /// Whether it cannot be presented now: what says how something ended, while
@@ -789,19 +801,10 @@ impl Surface {
         is_card.then(own).flatten().or(Some(next))
     }
 
-    /// What is presented, or is next to be. What is held is neither,
-    /// and that something is at work keeps nobody waiting.
-    fn asks(&self) -> Option<&Item> {
-        let shown = self.shown.iter().filter(|it| !it.is_carried());
-        let shown = shown.map(|it| &it.item);
-        let asks = |item: &&Item| !item.is_at_work() && !self.is_held(item);
-        shown.chain(&self.waiting).find(asks)
-    }
-
     /// What is presented or about to be, which nothing opens over. Where the
     /// surface was given up that is nothing: nobody has it before them.
     pub fn busy(&self) -> Option<Busy> {
-        let item = self.asks().filter(|_| !self.is_unmade())?;
+        let item = self.asking().next().filter(|_| !self.is_unmade())?;
         Some(match item.subject {
             Subject::Card(_) => Busy::Card,
             Subject::Page { .. } => Busy::Form,
@@ -1443,7 +1446,7 @@ impl Surface {
     /// That something is at work is said only while nothing else is there to
     /// be shown, and ends for good as anything comes.
     fn gives_way(&mut self) -> Vec<Act> {
-        if self.asks().is_none() {
+        if self.asking().next().is_none() {
             return Vec::new();
         }
         let mut acts = Vec::new();

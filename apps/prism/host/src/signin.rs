@@ -874,42 +874,49 @@ impl SignIn {
         !self.begun.iter().any(|it| is_its(it) && signed.is_for(it))
     }
 
-    /// A link came back. One that is not of the open attempt, in its time and
-    /// for the key that was made for it, changes nothing. One for another
-    /// account than was asked for ends the attempt.
+    /// Whether `back` is the return of the open attempt, in its time and with
+    /// what was signed, if anything was, for the key that was made for it.
+    pub fn awaits(&self, back: &Return, now: Wall) -> bool {
+        let Phase::Waiting(pending, _) = &self.phase else {
+            return false;
+        };
+        let (attempt, is_for_it) = match back {
+            Return::Done {
+                attempt, signed, ..
+            } => (attempt, signed.is_for(pending)),
+            Return::None { attempt } => (attempt, true),
+            Return::LetIn(_) | Return::Grant { .. } => return false,
+        };
+        let open = &pending.attempt;
+        is_for_it && *attempt == open.id && now < open.expires_at
+    }
+
+    /// A link came back. One that the open attempt does not wait for changes
+    /// nothing. One for another account than was asked for ends the attempt.
     pub fn returned(&mut self, back: &Return, now: Wall) -> Vec<Act> {
+        if !self.awaits(back, now) {
+            return Vec::new();
+        }
         let Phase::Waiting(pending, _) = &self.phase else {
             return Vec::new();
         };
-        let is_open = |attempt: &AttemptId| {
-            *attempt == pending.attempt.id && now < pending.attempt.expires_at
+        let Return::Done {
+            account, signed, ..
+        } = back
+        else {
+            return self.ends(Step::Failed(Failure::NotAnswered), now);
         };
-        match back {
-            Return::Done {
-                attempt,
-                account,
-                signed,
-            } => {
-                if !is_open(attempt) || !signed.is_for(pending) {
-                    return Vec::new();
-                }
-                if pending.account.is_some_and(|it| it != *account) {
-                    return self.ends(Step::Failed(Failure::OtherAccount), now);
-                }
-                let pending = Pending {
-                    account: Some(*account),
-                    ..pending.clone()
-                };
-                let mut acts = self.asks_no_more();
-                acts.push(Act::Show(Step::SigningIn(None)));
-                acts.extend(self.reads(pending, Some(signed.clone()), None));
-                acts
-            }
-            Return::None { attempt } if is_open(attempt) => {
-                self.ends(Step::Failed(Failure::NotAnswered), now)
-            }
-            Return::None { .. } | Return::LetIn(_) | Return::Grant { .. } => Vec::new(),
+        if pending.account.is_some_and(|it| it != *account) {
+            return self.ends(Step::Failed(Failure::OtherAccount), now);
         }
+        let pending = Pending {
+            account: Some(*account),
+            ..pending.clone()
+        };
+        let mut acts = self.asks_no_more();
+        acts.push(Act::Show(Step::SigningIn(None)));
+        acts.extend(self.reads(pending, Some(signed.clone()), None));
+        acts
     }
 
     fn reads(&mut self, pending: Pending, signed: Option<Signed>, here: Option<Here>) -> Vec<Act> {

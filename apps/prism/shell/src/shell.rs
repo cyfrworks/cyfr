@@ -41,7 +41,7 @@ use crate::links::Early;
 use crate::rest::{copy, dialog, grants, open, pick, save};
 use crate::store::Store;
 use crate::update::Updates;
-use crate::{computer, menu, windows};
+use crate::{computer, menu, notice, windows};
 
 pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -136,6 +136,8 @@ pub struct Shell {
     channels: Mutex<BTreeMap<&'static str, (u64, Channel)>>,
     changed: Notify,
     quit: AtomicBool,
+    /// It ends for the one that is in its place now.
+    gives_way: AtomicBool,
 }
 
 /// The program `name` of this app's own, which lies beside this one and nowhere
@@ -210,6 +212,7 @@ impl Shell {
             channels: Mutex::default(),
             changed: Notify::new(),
             quit: AtomicBool::new(false),
+            gives_way: AtomicBool::new(false),
         }
     }
 
@@ -226,11 +229,11 @@ impl Shell {
         };
         let (app, address) = (self.app.clone(), address.to_owned());
         let opened = tauri::async_runtime::spawn(async move {
-            let link = sessions.open(&address).await;
-            app.state::<Self>().with(|homes, now| match link {
-                Some(link) => homes.returned(&link, now),
-                None => homes.not_returned(now),
-            });
+            let shell = app.state::<Self>();
+            match sessions.open(&address).await {
+                Some(link) => shell.returned(&link, true),
+                None => shell.with(Homes::not_returned),
+            }
         });
         self.holds(Some(opened));
         true
@@ -257,8 +260,19 @@ impl Shell {
         })));
     }
 
+    /// `link` came back. Whoever is behind it by a press counts as being here,
+    /// where the app waits for that link: a page may open any other.
+    pub(crate) fn returned(&self, link: &str, is_pressed: bool) {
+        let is_awaited = held(&self.homes).awaits(link, self.clock.now());
+        if is_pressed && is_awaited {
+            windows::comes_here(&self.app);
+        }
+        self.with(|homes, now| homes.returned(link, now));
+    }
+
     pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
         windows::clear(&self.app);
+        windows::starts(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -342,15 +356,20 @@ impl Shell {
     /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
+        notice::ends();
         #[cfg(target_os = "linux")]
         self.app.state::<crate::sandbox::Sandbox>().is_well();
         self.app.exit(code);
     }
 
-    /// Ends the program and starts the one that is in its place now.
-    pub(crate) fn restart(&self) {
-        self.quit.store(true, Ordering::Release);
-        self.app.request_restart();
+    /// Ends the program, for the one that is in its place now to begin.
+    pub(crate) fn give_way(&self) {
+        self.gives_way.store(true, Ordering::Release);
+        self.quit(0);
+    }
+
+    pub(crate) fn gives_way(&self) -> bool {
+        self.gives_way.load(Ordering::Acquire)
     }
 
     pub(crate) fn is_quit(&self) -> bool {
@@ -407,6 +426,9 @@ impl Shell {
             }
             Act::Unread(unread) => windows::marks(&self.app, unread),
             Act::Calls(what) => windows::calls(&self.app, what),
+            Act::Tells { place, title, says } => notice::gives(place, &title, &says),
+            Act::TellsNoMore { place } => notice::takes_back(place),
+            Act::Counts(count) => notice::counts(&self.app, count),
             Act::Prompt(face) => {
                 let app = self.app.clone();
                 let presence = self.presence.clone();
@@ -440,6 +462,7 @@ impl Shell {
             Act::Unask => self.holds(None),
             Act::Visit(home) => open::home(self, &home),
             Act::Guide => open::guide(self),
+            Act::Licences => open::licences(self),
             Act::Read(account) => self.network.read(&account),
             Act::Append(account, entry) => self.network.append(&account, &entry),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),

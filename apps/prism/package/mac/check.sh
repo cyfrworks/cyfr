@@ -9,9 +9,11 @@
 # Gatekeeper accepts both. Every program in the app is for Apple silicon, is
 # held to the hardened runtime, is given no entitlement, and runs on the oldest
 # macOS that tauri.conf.json names; and none names a path of the machine it was
-# compiled on. Where CYFR.provisionprofile lies beside this, the app holds that
-# file, which is of TEAM too, and its own program is given what goes with it
-# (passkeys.py) and no more. The app has this tree's version, trusts the key that
+# compiled on. They are the app's own and cyfr-dial beside it, which starts and
+# refuses what is no link. The list of everything of others in it is there.
+# Where CYFR.provisionprofile lies beside this, the app holds that file, which is
+# of TEAM too, and its own program alone is given what goes with it (passkeys.py)
+# and no more. The app has this tree's version, trusts the key that
 # scripts/release/app.py says for its updates, and opens. IMAGE.app.tar.gz
 # beside the image, which is what an update is, holds that very app.
 #
@@ -74,19 +76,19 @@ oldest=$(jq -r .bundle.macOS.minimumSystemVersion "$root/apps/prism/shell/tauri.
 [ "$(told LSMinimumSystemVersion)" = "$oldest" ] || refuse "the app asks for macOS $(told LSMinimumSystemVersion), and not $oldest"
 
 own=Contents/MacOS/$(told CFBundleExecutable)
-held=$app/Contents/embedded.provisionprofile
+embedded=$app/Contents/embedded.provisionprofile
 if [ -e "$profile" ]; then
-  cmp -s "$profile" "$held" || refuse "the app does not hold the profile that is here"
+  cmp -s "$profile" "$embedded" || refuse "the app does not hold the profile that is here"
   security cms -D -i "$profile" -o "$work/installed/profile.plist"
 else
-  [ ! -e "$held" ] || refuse "the app holds a profile, and none is here"
+  [ ! -e "$embedded" ] || refuse "the app holds a profile, and none is here"
 fi
 
-programs=0
+programs=()
 while IFS= read -r -d '' file; do
   [[ $(file -b "$file") == Mach-O* ]] || continue
-  programs=$((programs + 1))
   name=${file#"$app/"}
+  programs+=("$name")
   [ "$(lipo -archs "$file")" = arm64 ] || refuse "$name is not for Apple silicon alone"
   codesign --verify --strict -R "$signer" "$file" || refuse "$name is not signed by the team"
   ! LC_ALL=C grep -qa /Users/ "$file" || refuse "$name names a path of the machine it was compiled on"
@@ -103,7 +105,15 @@ while IFS= read -r -d '' file; do
     [ ! -s "$work/installed/given.plist" ] || refuse "$name is given entitlements: $(cat "$work/installed/given.plist")"
   fi
 done < <(find "$app" -type f -print0)
-[ "$programs" -ge 1 ] || refuse "the app holds no program"
+held=$(printf '%s\n' ${programs[@]+"${programs[@]}"} | sort | paste -sd ' ' -)
+[ "$held" = "Contents/MacOS/cyfr-dial Contents/MacOS/prism" ] || refuse "the app holds these programs: $held"
+for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do
+  grep -q "^$of.*: " "$app/Contents/Resources/licences.txt" || refuse "its licences do not name $of"
+done
+# It reads a line, and goes nowhere by this one.
+ended=0
+says=$(echo '{}' | "$app/Contents/MacOS/cyfr-dial" 2>"$work/installed/said") || ended=$?
+[ "$ended $says" = '2 {"refused":"link"}' ] || refuse "cyfr-dial ends with $ended and says: $says $(cat "$work/installed/said")"
 
 version=$("$root/scripts/release/version.sh")
 [ "$(told CFBundleShortVersionString)" = "$version" ] || refuse "the app is of $(told CFBundleShortVersionString), and the tree of $version"
@@ -121,4 +131,4 @@ done
 pkill -f "$program"
 with="asks for the passkey in the browser alone"
 [ ! -e "$profile" ] || with="asks for the passkey itself"
-echo "checked ${image##*/}: $version, $programs program(s), $with"
+echo "checked ${image##*/}: $version, $held, $with"

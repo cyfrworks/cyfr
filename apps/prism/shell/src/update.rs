@@ -12,6 +12,7 @@
 use std::fs;
 use std::io::{Error as IoError, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -126,7 +127,7 @@ impl Updates {
             let became = become_it(&app, &version).await;
             let shell = app.state::<Shell>();
             match became {
-                Ok(true) => shell.restart(),
+                Ok(true) => shell.give_way(),
                 Ok(false) => {}
                 Err(why) => shell.with(|homes, now| homes.not_updated(&why, now)),
             }
@@ -202,6 +203,25 @@ async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdate
         verified.install(bytes).map_err(not_installed)?;
     }
     Ok(goes_on)
+}
+
+/// Begins the program that is in this one's place now, as this one ends. Only a
+/// Mac comes here: on Windows the installer does it, and on Linux its person.
+///
+/// It comes before them, who have just asked for it. The framework's own way to
+/// start again has it begin behind whatever else is open, and one that began so
+/// macOS hands no press in its windows, until its person looks for it in the Dock.
+pub(crate) fn begins() {
+    let own = std::env::current_exe().unwrap_or_default();
+    // It is the bundle that the system opens, and this lies in its
+    // `Contents/MacOS`.
+    let Some(bundle) = own.ancestors().nth(3) else {
+        return;
+    };
+    let opened = Command::new("/usr/bin/open").arg("-n").arg(bundle).status();
+    if !opened.as_ref().is_ok_and(ExitStatus::success) {
+        eprintln!("the newer program did not begin: {opened:?}");
+    }
 }
 
 /// Where a package lies that the system is to install. It is this person's

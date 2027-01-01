@@ -42,6 +42,7 @@ updates:
       - /.github/actions/built-image
       - /.github/actions/candidate-image
       - /.github/actions/cargo-cache
+      - /.github/actions/cyfr-dial
       - /.github/actions/image-build
       - /.github/actions/locus-bins
       - /.github/actions/prism-web

@@ -200,6 +200,7 @@ impl Homes {
         if let Some(at) = self.at(home).filter(|_| state == State::SignedOut) {
             self.homes[at].owed.clear();
             self.homes[at].draft = None;
+            self.hushes(at, acts);
         }
     }
 

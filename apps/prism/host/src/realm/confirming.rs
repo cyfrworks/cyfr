@@ -26,7 +26,7 @@ use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request, fra
 use prima::link::is_private_host;
 
 use super::{Act, Homes};
-use crate::links::AttemptId;
+use crate::links::{AttemptId, Return};
 use crate::outside::{Now, Steady};
 use crate::passkeys::{Ask, Given, Ungiven};
 use crate::system::page::{LetsIn, Page, Passkey};
@@ -232,6 +232,16 @@ impl Homes {
         if self.asks.take().is_some() {
             self.has_unasked(acts);
         }
+    }
+
+    /// Whether `back` is the return of a request that is waited for here.
+    pub(super) fn awaits_confirmed(&self, back: &Return) -> bool {
+        let mut open = self.homes.iter().filter_map(|it| it.confirms.as_ref());
+        open.any(|it| match back {
+            Return::LetIn(answer) => answer.is_to(&it.request),
+            Return::None { attempt } => attempt.is(&it.request.challenge),
+            Return::Done { .. } | Return::Grant { .. } => false,
+        })
     }
 
     /// The home whose request this is, which is waited for no more.

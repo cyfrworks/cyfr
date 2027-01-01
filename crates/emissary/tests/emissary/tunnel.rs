@@ -14,7 +14,7 @@ use prima::identity::grammar::Home;
 use prima::link::{CONTROL_HOST, FromEndpoint, FromService, Path, PeerKey, PlainLink};
 use prima::testkit::{text, vectors};
 use prima::{AdmissionEntry, Ingress};
-use sanctum::testing::{FakeCustody, alice, carol, is_shown};
+use sanctum::testing::{FakeCustody, alice, carol, is_shown, nonce};
 use serde_json::json;
 
 use ::emissary::routes::{Admission, ROUTES};
@@ -321,9 +321,10 @@ async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_do
 #[tokio::test]
 async fn a_stranger_who_may_say_hello_is_shown_which_home_it_is() {
     let house = House::new();
-    let asks = |by: PeerKey, word: u8| {
+    let same = nonce();
+    let asks = |by: PeerKey| {
         let home = Home::parse(&AT_LINK).unwrap();
-        Question::new(home, Some(by), [word; 32], READS).unwrap()
+        Question::new(home, Some(by), same, READS).unwrap()
     };
     let shown = async |by: PeerKey, asked: &Question| {
         let reply = house.linked(by, Ask::get(&asked.target())).await;
@@ -335,18 +336,18 @@ async fn a_stranger_who_may_say_hello_is_shown_which_home_it_is() {
     };
     let none = refused("forbidden", "link_refused");
     assert_eq!(
-        shown(peer(1), &asks(peer(1), 1)).await.err(),
+        shown(peer(1), &asks(peer(1))).await.err(),
         Some(none.clone())
     );
     house.sanctum.mint_setup_token().await.unwrap();
     let cookie = house.set_up_through(peer(1)).await;
-    assert_eq!(shown(peer(2), &asks(peer(2), 2)).await.err(), Some(none));
+    assert_eq!(shown(peer(2), &asks(peer(2))).await.err(), Some(none));
     house.invites_as(&cookie).await;
-    let question = asks(peer(2), 3);
+    let question = asks(peer(2));
     let answer = shown(peer(2), &question).await.unwrap();
     let now = house.clock.now().0;
     assert_eq!(is_shown(&answer, &question, now), Ok(()));
-    let by_another = is_shown(&answer, &asks(peer(3), 3), now);
+    let by_another = is_shown(&answer, &asks(peer(3)), now);
     assert_eq!(by_another, Err(NotIts::AnotherQuestion));
 }
 
