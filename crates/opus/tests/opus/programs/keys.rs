@@ -347,6 +347,32 @@ async fn what_is_asked_once_goes_with_the_key_too() {
     assert_eq!(of.home.lists().await[0]["keys"], json!(["anthropic"]));
 }
 
+/// A question to the program asks no model anything, whatever the program does of it:
+/// that would spend what its person has there.
+#[tokio::test]
+async fn a_question_to_a_program_asks_no_model() {
+    for path in ["/v1/messages", "/v1/messages/count_tokens"] {
+        let of = Keyed::new(anywhere(), move |told| {
+            let id = &told["id"];
+            Some(match told["t"].as_str()? {
+                "status" => vec![request("r1", path, 2)],
+                "more" => vec![body("r1", b"{}"), more("r1", 100)],
+                "over" => vec![json!({ "t": "status", "id": "c", "program": "available",
+                    "version": "1.2.3", "offers": [], "account": "key" })],
+                "post" => vec![json!({ "t": "accepted", "id": id }), request("r1", path, 2)],
+                _ => return None,
+            })
+        })
+        .await;
+        let _ = (of.custody.clone()).answers_with(Ok(answers(200)), vec![b"{}".to_vec()]);
+        let me = of.home.asking().await;
+        let status = of.home.opus.programs().status(&me, "thinker").await;
+        assert!(matches!(status, Ok(BrainAnswer::Answered(_))), "{path}");
+        assert_eq!(of.why().await.as_deref(), Some("unfit"), "{path}");
+        assert!(!of.has_asked(), "{path}");
+    }
+}
+
 /// What is none of its provider's to be asked by a model's program, or where
 /// the key may not go, comes to nothing, and nobody is asked for it.
 #[tokio::test]

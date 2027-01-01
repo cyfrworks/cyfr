@@ -3601,7 +3601,8 @@
           "least": {
             "unanswered": {
               "program": "a",
-              "says": ""
+              "says": "",
+              "why": "signed_out"
             }
           },
           "most": {
@@ -3612,7 +3613,8 @@
                   "a",
                   1024
                 ]
-              }
+              },
+              "why": "failed"
             }
           }
         }
@@ -4450,7 +4452,8 @@
           "least": {
             "unanswered": {
               "program": "a",
-              "says": ""
+              "says": "",
+              "why": "signed_out"
             }
           },
           "most": {
@@ -4461,7 +4464,8 @@
                   "a",
                   1024
                 ]
-              }
+              },
+              "why": "failed"
             }
           }
         }

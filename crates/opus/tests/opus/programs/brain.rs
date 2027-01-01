@@ -1227,6 +1227,9 @@ async fn a_program_is_asked_its_models_its_status_and_to_forget() {
         panic!("it says how it stands");
     };
     assert!(status.updates && !status.installs);
+    // Neither prints anything of what the program said.
+    let printed = format!("{models:?} {status:?}");
+    assert_eq!(printed, "BrainModels BrainStatus");
     let forgot = programs.forgets(&op, "thinker", "session-1").await;
     assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
     assert_eq!(program.heard("forget")[0]["session"], "session-1");

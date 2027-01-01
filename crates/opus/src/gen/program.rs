@@ -1862,11 +1862,35 @@ pub mod program {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum UnansweredWhy {
+        #[serde(rename = "signed_out")]
+        SignedOut,
+        #[serde(rename = "missing")]
+        Missing,
+        #[serde(rename = "outdated")]
+        Outdated,
+        #[serde(rename = "blocked")]
+        Blocked,
+        #[serde(rename = "failed")]
+        Failed,
+    }
+    ::prima::name_only!(UnansweredWhy);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Unanswered {
         pub program: String,
         pub says: String,
+        pub why: UnansweredWhy,
     }
     ::prima::object_only!(Unanswered);
     impl ::std::fmt::Debug for Unanswered {

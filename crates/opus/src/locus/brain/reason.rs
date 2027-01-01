@@ -7,7 +7,7 @@
 //! head.
 
 /// What stands where words were cut.
-const CUT: &str = "…";
+pub(crate) const CUT: &str = "…";
 
 /// A driver's sentence of why something failed: `kind`, a colon, and the
 /// program's `words`, or `kind` alone where it said none.

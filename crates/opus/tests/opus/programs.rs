@@ -151,9 +151,8 @@ type Speaks = (Canceller, tokio::task::JoinHandle<Exit>);
 
 impl Tasks for Started {
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
-        // Whoever asks for a place waits for it, and may stop, and so it is with
-        // whoever has a program installed.
-        if matches!(name, "opus.place" | "opus.program_install") {
+        // Whoever asks for a place waits for it, and may stop.
+        if name == "opus.place" {
             tokio::spawn(work);
         } else {
             self.0.effect(name, work);
@@ -166,7 +165,10 @@ impl Tasks for Started {
 
     fn run(&self, name: &'static str, work: Work) {
         self.0.run(name, work);
-        if matches!(name, "opus.tools_program" | "opus.program_keys") {
+        if matches!(
+            name,
+            "opus.tools_program" | "opus.program_keys" | "opus.program_install"
+        ) {
             let (cancel, work) = self.0.take(name).expect("it was started now");
             let goes_on = tokio::spawn(work);
             self.1.lock().unwrap().push((cancel, goes_on));
@@ -186,8 +188,8 @@ struct Home {
     turns: Turns,
     clock: Clock,
     tasks: Arc<Inline>,
-    /// Each task that a server of tools was started by, or that passes on what
-    /// a program asks.
+    /// Each task that a server of tools was started by, that passes on what a
+    /// program asks, or that installs one.
     speaking: Arc<Mutex<Vec<Speaks>>>,
     who: Caller,
     me: PersonId,

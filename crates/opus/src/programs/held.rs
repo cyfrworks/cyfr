@@ -7,6 +7,7 @@
 //! outlives the opening, and nothing waits while it is locked.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -197,6 +198,12 @@ impl Live {
 
     pub(super) fn asked(&self) -> Option<Asked> {
         lock(&self.asked).clone()
+    }
+
+    /// Whether the program may be another once it came and once it went: somebody is at
+    /// its terminal, or it installs it.
+    fn changes_it(&self) -> bool {
+        self.way == Way::Terminal || self.apart
     }
 
     /// Whether its one process is used by whoever comes, and not by one who
@@ -406,6 +413,10 @@ struct Known {
     is_over: bool,
     owners: BTreeMap<String, Arc<Owner>>,
     live: BTreeMap<RunId, Arc<Live>>,
+    /// The sessions that install a program, by what the service knows that by, from
+    /// when they are written down until the service said that their process is gone:
+    /// what runs on there writes in the program's folder, whoever has given it up.
+    installing: BTreeMap<RunId, String>,
     /// How often something was done to each program that a process of it may
     /// not know of: whatever it keeps may be another since, whom it is signed
     /// in as among it.
@@ -427,6 +438,8 @@ pub(crate) struct Held {
     pub(super) owes: Notify,
     /// and whenever a folder's is.
     pub(super) folders: Notify,
+    /// Everybody who waits for an installation to be over is told whenever one is.
+    installed: Notify,
     /// Everybody who waits for that is told whenever a session comes to be at
     /// nothing.
     pub(super) idles: Arc<Notify>,
@@ -457,6 +470,7 @@ impl Default for Held {
             is_over: false,
             owners: BTreeMap::new(),
             live: BTreeMap::new(),
+            installing: BTreeMap::new(),
             marks: BTreeMap::new(),
             refused: BTreeMap::new(),
             erased: BTreeSet::new(),
@@ -467,6 +481,7 @@ impl Default for Held {
             known: Mutex::new(known),
             owes: Notify::new(),
             folders: Notify::new(),
+            installed: Notify::new(),
             idles: Arc::default(),
             talks: Talks::default(),
             rests: Rests::default(),
@@ -590,8 +605,12 @@ impl Held {
     /// The session `live` was written down. One that nobody wants any more is
     /// over.
     pub(super) fn begins(&self, live: Arc<Live>, is_wanted: &IsWanted) {
-        if live.way == Way::Terminal {
+        if live.changes_it() {
             self.marks(&live.server);
+        }
+        if live.apart {
+            let server = live.server.clone();
+            self.known().installing.insert(live.id, server);
         }
         self.known().live.insert(live.id, live.clone());
         if is_wanted.0.strong_count() == 0 {
@@ -609,8 +628,8 @@ impl Held {
     }
 
     /// Something was done to the program `server`: somebody came to a terminal
-    /// of it or left it, typed there or was shown something, or had it update
-    /// itself or forget a session.
+    /// of it or left it, typed there or was shown something, changed it, had its
+    /// folder emptied, or had it update itself or forget a session.
     pub(super) fn marks(&self, server: &str) {
         *self.known().marks.entry(server.to_owned()).or_default() += 1;
     }
@@ -676,11 +695,41 @@ impl Held {
     }
 
     /// Whether the program `server` is being installed, or brought up to date. An
-    /// opening of the home that is over left nothing that goes on.
+    /// opening of the home that is over left nothing that goes on: the service ends
+    /// what runs for one as it greets the next.
     pub(super) fn installs(&self, server: &str) -> bool {
+        self.known().installing.values().any(|it| it == server)
+    }
+
+    /// The sessions that installed a program and are over, whose process the service
+    /// was not heard to have ended.
+    pub(super) fn installed(&self) -> Vec<RunId> {
         let known = self.known();
-        let is_it = |live: &Arc<Live>| live.server == server && live.apart && live.over().is_none();
-        known.live.values().any(is_it)
+        let over = known.installing.keys().copied();
+        over.filter(|id| !known.live.contains_key(id)).collect()
+    }
+
+    /// The process of the session `id` is gone, or there never was one. True where it
+    /// installed a program.
+    pub(super) fn is_gone(&self, id: RunId) -> bool {
+        let installed = self.known().installing.remove(&id).is_some();
+        if installed {
+            self.installed.notify_waiters();
+        }
+        installed
+    }
+
+    /// Waits until the process of the session `id`, which installed a program, is gone.
+    pub(super) async fn until_gone(&self, id: RunId) {
+        loop {
+            let mut told = pin!(self.installed.notified());
+            // It is heard from here on.
+            told.as_mut().enable();
+            if !self.known().installing.contains_key(&id) {
+                return;
+            }
+            told.await;
+        }
     }
 
     /// The session that goes on of the program `server` under `key`.
@@ -697,7 +746,7 @@ impl Held {
         let live = self.known().live.remove(&id);
         self.resumes.forgets(id);
         if let Some(live) = live {
-            if live.way == Way::Terminal {
+            if live.changes_it() {
                 self.marks(&live.server);
             }
             live.finds(over);
