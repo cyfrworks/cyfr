@@ -351,7 +351,8 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "cfg(windows)",
             &[
                 "webview2-com",
-                "windows +Security_Credentials_UI +Win32_Security_Cryptography \
+                "windows +Data_Xml_Dom +Security_Credentials_UI \
+                 +UI_Notifications +Win32_Security_Cryptography \
                  +Win32_Storage_FileSystem \
                  +Win32_System_DataExchange +Win32_System_JobObjects \
                  +Win32_System_Memory \

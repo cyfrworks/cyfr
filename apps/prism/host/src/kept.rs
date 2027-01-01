@@ -140,6 +140,8 @@ pub struct Kept {
     /// The release the program ran as last: one that starts as a newer one
     /// says so once.
     pub release: Option<Version>,
+    /// Whether its person wants no notice of what is new, and no number of it.
+    pub hushed: bool,
     homes: Vec<KeptHome>,
 }
 
@@ -155,7 +157,7 @@ impl Kept {
         fields.only(
             "kept",
             &["v", "homes"],
-            &["account", "pending", "begun", "shown", "release"],
+            &["account", "pending", "begun", "shown", "release", "hushed"],
         )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
@@ -169,6 +171,7 @@ impl Kept {
                 .unwrap_or_default(),
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
             release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
+            hushed: fields.may("hushed", Value::as_bool)?.unwrap_or_default(),
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
@@ -203,6 +206,9 @@ impl Kept {
         }
         if let Some(release) = &self.release {
             members.insert("release".to_owned(), release.to_string().as_str().into());
+        }
+        if self.hushed {
+            members.insert("hushed".to_owned(), Value::Bool(true));
         }
         json::write(&Value::Object(members))
     }

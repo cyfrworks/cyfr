@@ -221,6 +221,39 @@ test("what somebody pressed on a page is answered there, though the page is told
   assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
 });
 
+test("a press on a notice of the host's leads to its thread: as the workspace opens, at once where it is open, and as its person is let in again", async () => {
+  const other = THREAD.replace("8798", "8799");
+  const open = (on: Awaited<ReturnType<typeof opened>>) => on.reading().findLast(({ stream }) => stream === "thread.events")?.args.thread;
+  const first = await opened(1200, {}, undefined, undefined, { page: "thread", thread: other });
+  assert.deepEqual([first.heading(), open(first)], ["Move the blog", other]);
+  // The host holds which page that is, as of any that its person goes to.
+  assert.equal(first.posted.findLast(({ t }) => t === "page")?.page, "thread");
+
+  const on = await opened(1200, {}, undefined, undefined, { page: "settings.usage" });
+  on.home("live", { page: "thread", thread: other });
+  await on.turns();
+  assert.deepEqual([on.heading(), open(on)], ["Move the blog", other]);
+  // There already, it stays as it is, with what is written in it.
+  const [shown, reads] = [on.body.classed("page")[0]?.children[0], on.reading().length];
+  on.home("live", { page: "thread", thread: other });
+  await on.turns();
+  assert.deepEqual([on.body.classed("page")[0]?.children[0] === shown, on.reading().length], [true, reads]);
+  // What is no text leads nowhere.
+  on.home("live", { page: "thread", thread: 7 });
+  // Nor does a later word of a page alone, or a thread of none.
+  on.home("live", { page: "files" });
+  on.home("live", { thread: THREAD });
+  await on.turns();
+  assert.equal(on.heading(), "Move the blog");
+
+  const out = await opened(1200);
+  out.home("signed_out");
+  out.home("signed_out", { page: "thread", thread: other });
+  out.home("live", { epoch: 2 });
+  await out.turns();
+  assert.deepEqual([out.heading(), open(out)], ["Move the blog", other]);
+});
+
 /** What `on` asked the home for, from its `from`-th message on, each once. */
 const asks = (on: Awaited<ReturnType<typeof opened>>, from = 0) => new Set(on.posted.slice(from).flatMap(({ t, op, args }) => (t === "op" && !["athanor.get", "shared_thread.everyone"].includes(op) ? [`${op} ${Object.keys(args).join()}`] : [])));
 const LOST = "This page may still show what was there before. Open it again to see what is there now.";

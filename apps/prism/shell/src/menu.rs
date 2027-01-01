@@ -19,7 +19,9 @@ use std::sync::Mutex;
 
 use prism_host::commands::MAIN;
 use prism_host::system::menu::{Choice, Entry, Waits};
-use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{
+    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tauri::{AppHandle, Manager as _, Wry};
 
 #[cfg_attr(target_os = "linux", path = "menu/gtk.rs")]
@@ -60,12 +62,18 @@ pub struct Waiting {
     choices: Mutex<Vec<Choice>>,
 }
 
-/// The menu by what it is called, and its entries, in the order of
-/// `Entry::ALL`.
+/// The menu by what it is called, and its entries: each that says what it leads
+/// to, and the one that has a tick.
 #[derive(Clone)]
 struct Made {
     head: Submenu<Wry>,
-    entries: [MenuItem<Wry>; Entry::ALL.len()],
+    entries: [(Entry, MenuItem<Wry>); 5],
+    tick: CheckMenuItem<Wry>,
+}
+
+/// Whether its person wants to be told of what is new.
+pub(crate) fn tells(app: &AppHandle) -> bool {
+    held(&app.state::<Waiting>().waits).is_told
 }
 
 /// Makes the menu. The one made last says what waits.
@@ -74,18 +82,26 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let waits = held(&waiting.waits).clone();
     let made = |entry: Entry| {
         let (label, live) = (entry.label(&waits), entry.is_live(&waits));
-        MenuItem::with_id(app, entry.id(), label, live, None::<&str>)
+        let item = MenuItem::with_id(app, entry.id(), label, live, None::<&str>)?;
+        tauri::Result::Ok((entry, item))
     };
-    let [security, homes, cards, update, sign_out] = Entry::ALL.map(made);
-    let entries = [security?, homes?, cards?, update?, sign_out?];
+    let entries = [
+        made(Entry::Security)?,
+        made(Entry::Homes)?,
+        made(Entry::Cards)?,
+        made(Entry::Update)?,
+        made(Entry::SignOut)?,
+    ];
+    let (id, label) = (Entry::Tells.id(), Entry::Tells.label(&waits));
+    let tick = CheckMenuItem::with_id(app, id, label, true, waits.is_told, None::<&str>)?;
     let (above, below) = (
         PredefinedMenuItem::separator(app)?,
         PredefinedMenuItem::separator(app)?,
     );
     let quit = MenuItem::with_id(app, QUIT, "Quit CYFR", true, Some("CmdOrCtrl+Q"))?;
-    let [security, homes, cards, update, sign_out] = &entries;
-    let own: [&dyn IsMenuItem<Wry>; 8] = [
-        security, homes, cards, update, &above, sign_out, &below, &quit,
+    let [security, homes, cards, update, sign_out] = entries.each_ref().map(|(_, it)| it);
+    let own: [&dyn IsMenuItem<Wry>; 9] = [
+        security, homes, cards, update, &tick, &above, sign_out, &below, &quit,
     ];
     // A Mac calls it by the program's own name, whatever it is called here.
     let head = Submenu::with_items(app, waits.head(), true, &own)?;
@@ -105,7 +121,11 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?)?;
-    *held(&waiting.made) = Some(Made { head, entries });
+    *held(&waiting.made) = Some(Made {
+        head,
+        entries,
+        tick,
+    });
     Ok(menu)
 }
 
@@ -133,13 +153,20 @@ pub(crate) fn says(app: &AppHandle, waits: Waits) {
     // It is changed by the thread the windows are of, which may be making a
     // menu meanwhile: that is not waited for with this one held.
     let made = held(&waiting.made).clone();
-    let Some(Made { head, entries }) = made else {
+    let Some(Made {
+        head,
+        entries,
+        tick,
+    }) = made
+    else {
         return;
     };
     if before.head() != waits.head() {
         at::names(app, &head, waits.head());
     }
-    for (entry, its) in Entry::ALL.into_iter().zip(entries) {
+    // A press on it ticks it by itself, whatever came of that.
+    let _ = tick.set_checked(waits.is_told);
+    for (entry, its) in entries {
         if entry.label(&before) != entry.label(&waits) {
             let _ = its.set_text(entry.label(&waits));
             let _ = its.set_enabled(entry.is_live(&waits));
