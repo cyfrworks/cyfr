@@ -391,14 +391,19 @@ func TestADomainsPortsAreEnvs(t *testing.T) {
 // either way.
 func TestTheSiteOfAProxyThatIsNoMoreGoes(t *testing.T) {
 	proxied := access.Head{Browser: access.BrowserProxy, Host: "cyfr.example.com", Publish: access.DefaultPublish}
-	own := nginxSiteNote + nginxSite(proxied)
+	own := siteFile(nginxSite(proxied))
+	const theirs = "nginx-site.conf, nginx's site for the address CYFR had, is still in CYFR's folder. Delete it once you no longer need it. Remove the copy in nginx's own folder yourself.\n"
 	for name, c := range map[string]struct {
 		held, said string
 		stays      bool
 	}{
-		"as cyfr wrote it": {own, "Removed nginx-site.conf, nginx's site for the address CYFR had. Remove the copy in nginx's own folder yourself.\n", false},
-		"changed":          {own + "# mine\n", "nginx-site.conf, nginx's site for the address CYFR had, is still in CYFR's folder. Delete it once you no longer need it. Remove the copy in nginx's own folder yourself.\n", true},
-		"none":             {"", "", false},
+		"as cyfr wrote it":          {own, "Removed nginx-site.conf, nginx's site for the address CYFR had. Remove the copy in nginx's own folder yourself.\n", false},
+		"a line added":              {own + "# mine\n", theirs, true},
+		"another name":              {strings.ReplaceAll(own, "cyfr.example.com", "mine.example.org"), theirs, true},
+		"another way to it":         {strings.ReplaceAll(own, access.DefaultPublish, "127.0.0.1:5001"), theirs, true},
+		"another port":              {strings.ReplaceAll(own, "listen 443", "listen 8443"), theirs, true},
+		"its first line taken away": {own[strings.Index(own, "\n")+1:], theirs, true},
+		"none":                      {"", "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			newAccessProject(t)
@@ -457,11 +462,11 @@ func TestTheSiteIsOfTheProxyThatIs(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	change(t, "first.example.com")
 	change(t, "second.example.com")
-	own := nginxSiteNote + site("second.example.com")
+	own := siteFile(site("second.example.com"))
 	if read(t, nginxSiteFile) != own {
 		t.Errorf("a second proxy left the site\n%s", read(t, nginxSiteFile))
 	}
-	for name, was := range map[string]string{"none": "", "of the address before": nginxSiteNote + site("first.example.com")} {
+	for name, was := range map[string]string{"none": "", "of the address before": siteFile(site("first.example.com"))} {
 		if was == "" {
 			s.lose(nginxSiteFile)
 		} else {
@@ -478,13 +483,18 @@ func TestTheSiteIsOfTheProxyThatIs(t *testing.T) {
 		t.Errorf("the same change again printed\n%s", out)
 	}
 	// A person's own, for the same address or another.
-	for _, name := range []string{"first.example.com", "second.example.com"} {
+	for i, name := range []string{"first.example.com", "second.example.com", "third.example.com", "second.example.com"} {
+		// A certificate of their own, or the name alone.
 		edited := strings.Replace(own, "second.example.com.pem", "mine.pem", 1)
+		if i > 1 {
+			edited = strings.ReplaceAll(own, "second.example.com", "mine.example.org")
+		}
 		s.edit(nginxSiteFile, edited)
 		if out := change(t, name); read(t, nginxSiteFile) != edited || !strings.Contains(out, site(name)) || !strings.Contains(out, nginxSiteFile+", so it stays as it is. Take from above what it lacks.") {
 			t.Errorf("a change to %s of a folder with an edited site printed\n%s\nand left\n%s", name, out, read(t, nginxSiteFile))
 		}
 	}
+	s.edit(nginxSiteFile, own+"# mine\n")
 	if out := resumed(t, s); strings.Contains(out, "proxy_pass") {
 		t.Errorf("of an edited site for the same address it printed\n%s", out)
 	}
@@ -711,7 +721,7 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 				t.Fatalf("cyfr access browser proxy: %v\n%s", err, out.String())
 			}
 			site := nginxSite(access.Head{Host: "cyfr.example.com:8443", Publish: access.DefaultPublish})
-			if !strings.Contains(out.String(), "\n\n"+site+"\n") || read(t, nginxSiteFile) != nginxSiteNote+site {
+			if !strings.Contains(out.String(), "\n\n"+site+"\n") || read(t, nginxSiteFile) != siteFile(site) {
 				t.Errorf("nginx's site was not printed and written:\n%s", out.String())
 			}
 			const question = "Once your proxy serves " + home + ", check it from here? (yes/no) [yes]: "

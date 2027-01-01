@@ -147,6 +147,59 @@ func TestCertificatesSomebodyChangedAreNotTakenAway(t *testing.T) {
 	}
 }
 
+// What a write came to is read from the file that is there, whatever the step that
+// failed: as it was, as it was to be, as somebody made it meanwhile, or not to be told.
+// One in its place that the disk did not confirm is that, and is a change all the same.
+func TestWhatAFailedWriteCameTo(t *testing.T) {
+	failed := errors.New("no such disk")
+	places := func(then func(to string) error) func(from, to string) error {
+		return func(from, to string) error {
+			return errors.Join(access.ReplaceFile(from, to), then(to), failed)
+		}
+	}
+	for name, c := range map[string]struct {
+		replaces func(from, to string) error
+		syncs    func(string) error
+		made     bool
+		left     string
+		is       func(err error) bool
+	}{
+		"nothing failed":            {nil, nil, true, "after\n", func(err error) bool { return err == nil }},
+		"not done":                  {func(string, string) error { return failed }, nil, false, "before\n", func(err error) bool { return errors.Is(err, failed) && !isThere(err) }},
+		"done, and failed":          {places(func(string) error { return nil }), nil, true, "after\n", func(err error) bool { return err == nil }},
+		"done, the disk unsure":     {nil, func(string) error { return failed }, true, "after\n", func(err error) bool { return isThere(err) && errors.As(err, new(unkept)) && errors.Is(err, failed) }},
+		"somebody's":                {places(func(to string) error { return os.WriteFile(to, []byte("theirs\n"), 0o600) }), nil, false, "theirs\n", func(err error) bool { return errors.Is(err, errAnother) }},
+		"no more a file that reads": {places(func(to string) error { return errors.Join(os.Remove(to), os.Mkdir(to, 0o700)) }), nil, false, "", func(err error) bool { return !isThere(err) && errors.As(err, new(unclear)) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.WriteFile(".env", []byte("before\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env, err := folderFile{name: ".env", linked: true}.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { replaceFile, syncDir = access.ReplaceFile, access.SyncDir })
+			if c.replaces != nil {
+				replaceFile = c.replaces
+			}
+			if c.syncs != nil {
+				syncDir = c.syncs
+			}
+			next := env
+			next.data = []byte("after\n")
+			change, err := next.replace(env)
+			if (change != nil) != c.made || !c.is(err) {
+				t.Errorf("it answered a change, %v, and %v", change != nil, err)
+			}
+			if c.left != "" && read(t, ".env") != c.left {
+				t.Errorf("the file is %q", read(t, ".env"))
+			}
+		})
+	}
+}
+
 // A change is undone also where it was made and what came after it failed; and one
 // that cannot be undone keeps no other from it.
 func TestAChangeIsNotedOnceItIsMade(t *testing.T) {

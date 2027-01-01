@@ -70,7 +70,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 	}
 	running, err := stackRuns(ctx, e, access.CyfrService)
 	if err != nil {
-		return fmt.Errorf("%w, so nothing was done", err)
+		return fmt.Errorf("%w, so nothing was done. Once `docker ps` answers, run `cyfr setup-link` again", err)
 	}
 	if running && !yes {
 		if !askTerminal() {

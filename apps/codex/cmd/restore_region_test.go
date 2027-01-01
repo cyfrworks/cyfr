@@ -176,7 +176,7 @@ func TestARestoreSettlesTheProxysSite(t *testing.T) {
 		}
 	}
 	site := func(name string) string {
-		return nginxSiteNote + nginxSite(access.Head{Host: name, Publish: access.DefaultPublish})
+		return siteFile(nginxSite(access.Head{Host: name, Publish: access.DefaultPublish}))
 	}
 	for name, c := range map[string]struct {
 		before string

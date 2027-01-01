@@ -156,8 +156,12 @@ func startedLocalFor(op, code string, payload map[string]string) access.Receipt 
 }
 
 // httpsOff is the tailnet_https_off payload of a machine joined with its
-// tailnet's HTTPS certificates off.
+// tailnet's HTTPS certificates off, and unservedHTTPSOff that of a CYFR that was
+// started on one.
 func httpsOff() map[string]string { return map[string]string{"name": "cyfr.tail1234.ts.net"} }
+func unservedHTTPSOff() map[string]string {
+	return map[string]string{"name": "cyfr.tail1234.ts.net", "started": "local"}
+}
 
 // receiptAnswered is a receipt as the engine's methods return it: with its
 // refusal as the error when it carries a code.

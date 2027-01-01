@@ -483,7 +483,7 @@ func TestStartedOnThisMachineOnlyExitsThree(t *testing.T) {
 		}
 		// Every start on this machine only exits 3 by its outcome, its own
 		// refusal's sentence printed: here the tailnet's HTTPS is off.
-		https := "Error: " + access.Refuse("tailnet_https_off", httpsOff()).Message() + "\n"
+		https := "Error: " + access.Refuse("tailnet_https_off", unservedHTTPSOff()).Message() + "\n"
 		if _, stderr, status := runAsCyfr(t, "https-off", s.project, "up"); status != exitStartedLocally || stderr != https {
 			t.Errorf("a start with the tailnet's HTTPS off made cyfr up exit %d, printing %q; want exit 3 and %q", status, stderr, https)
 		}
