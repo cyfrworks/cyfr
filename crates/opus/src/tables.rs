@@ -752,9 +752,16 @@ arca::statements! { OpusTables;
         faulted_at, fault_no, call_key);
     // From the revision its person changed it from, and from no other. What
     // it did as it was before is held against it no more.
-    SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
+    SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, account_no = account_no + 1, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
         where "name = :name AND revision = :seen";
     SET_FOLDER = update opus_programs set "folder_id = :folder_id" where "name = :name";
+    // Which that is nobody can say while somebody is at its terminal.
+    ACCOUNT = query "SELECT p.server_id || '/' || p.account_no AS account FROM own_opus_programs p
+        WHERE p.name = :name AND NOT EXISTS (
+            SELECT 1 FROM own_opus_sessions s
+            WHERE s.server_id = p.server_id AND s.way = 'terminal' AND s.state <> 'ended'
+        )";
+    ANOTHER_ACCOUNT = update opus_programs set "account_no = account_no + 1" where "server_id = :server_id";
     DROP_PROGRAM = delete opus_programs where "name = :name";
     // Its next session is of another version than the last ones were.
     NEXT_VERSION = update opus_programs set "epoch = epoch + 1"

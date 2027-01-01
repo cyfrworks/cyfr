@@ -18,7 +18,7 @@ use aqua_core::{
 use arca::{
     AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, SeatCheck, Value, WallTime, WriteTx,
 };
-use opus::{BrainBegan, Opus};
+use opus::{BrainBegan, Opus, Programs};
 use prima::digest::Digest;
 use prima::json;
 use prima::op::Replay;
@@ -35,7 +35,7 @@ use crate::aloud::{Aloud, OpenStep};
 use crate::brain;
 use crate::consumers::card::{Settled, outcome};
 use crate::consumers::standing::Changes;
-use crate::crew::Crew;
+use crate::crew::{Crew, thinks_with};
 use crate::engine::may_pass;
 use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
@@ -682,7 +682,7 @@ impl<'x> Turns<'_, '_, 'x> {
             began_after: self.rows.last_record()?,
         };
         // The fence lets the turn read the context its batch has to fit with.
-        self.add(&turn)?;
+        self.add(&turn, thinks_with(self.rows, &who.brain)?)?;
         let pending = asks.iter().map(|it| told(self.rows, it, beside));
         let pending = pending.collect::<Result<Vec<_>, _>>()?;
         let tools = brain::told(catalog, &turn.state.offered, beside.is_some());
@@ -1962,6 +1962,12 @@ impl<'x> Turns<'_, '_, 'x> {
         }
         self.save(&turn)?;
         if was_live && !turn.live {
+            if let Phase::Ended(EndReason::Failed(why)) = &turn.state.phase
+                && why.reason == brain::SIGNED_OUT.reason
+                && let Some(program) = &turn.brain_program
+            {
+                Programs::is_signed_out(self.rows, program)?;
+            }
             // What it said and put there stands from here on.
             self.rows.signal(LISTED.within(self.rows.scope()));
             if let Some(why) = unanswered::unexplained(&turn.state.phase) {
@@ -2222,7 +2228,8 @@ impl<'x> Turns<'_, '_, 'x> {
         Ok(())
     }
 
-    fn add(&self, turn: &TurnRow) -> Result<(), Refusal> {
+    /// Writes `turn` down, which `with` thinks for (`crew::thinks_with`).
+    fn add(&self, turn: &TurnRow, with: Option<String>) -> Result<(), Refusal> {
         let (id, thread, person) = (
             turn.id.to_string(),
             turn.thread.to_string(),
@@ -2230,7 +2237,7 @@ impl<'x> Turns<'_, '_, 'x> {
         );
         let (state, read) = (written(&turn.state)?, written(&turn.state.read_scopes)?);
         let (posts, crew) = (written(&turn.posts)?, written(&turn.crew)?);
-        let (with, missed) = (
+        let (began_with, missed) = (
             turn.began_with.as_ref().map(written).transpose()?,
             written(&turn.missed)?,
         );
@@ -2262,12 +2269,13 @@ impl<'x> Turns<'_, '_, 'x> {
             ("brain_unheard", integer(turn.unheard)),
             ("crew_revisions", Value::Text(&crew)),
             ("is_settled", integer(0)),
-            ("began_with", maybe(with.as_deref())),
+            ("began_with", maybe(began_with.as_deref())),
             ("brain_missed", Value::Text(&missed)),
             ("stopped_by", Value::Null),
             ("at", integer(turn.since)),
             ("record", integer(turn.record.0)),
             ("began_after", integer(turn.began_after.0)),
+            ("thinks_with", maybe(with.as_deref())),
         ];
         self.rows.run(ADD_TURN, row)?;
         self.lives(turn)

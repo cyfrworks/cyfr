@@ -19,6 +19,7 @@ use serde_json::json;
 
 use aqua::ops::{CrewHandlers, CrewSet, ThreadStopAnswer};
 
+use super::answered::answered;
 use super::assistant::{
     admitted, asked_on, fires, fires_unheard, hears, owes, schedule, workspace,
 };
@@ -497,6 +498,8 @@ async fn after_her_stop_only_her_yes_has_what_was_set_aside_go_on() {
             "Answered",
         ];
         assert_eq!(said(&home, thread).await, all);
+        // Nobody answered there, whatever the home says of it.
+        assert_eq!(answered(&home, "aqua").await, None);
         // It is over for good: each of the two is said to have ended, once.
         for _ in 0..2 {
             let owed = testing::work_ended(&home.sanctum).await.unwrap();
@@ -512,6 +515,7 @@ async fn after_her_stop_only_her_yes_has_what_was_set_aside_go_on() {
             told.contains(says_so) && !told.contains("is not finished"),
             "{told}"
         );
+        assert!(answered(&home, "aqua").await.is_some());
     }
 }
 

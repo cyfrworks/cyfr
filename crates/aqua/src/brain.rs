@@ -589,7 +589,7 @@ const PERHAPS_TOLD: Refusal = Refusal::new(
     Reason::new("program_uncertain"),
     "It isn't known whether the program got this.",
 );
-const SIGNED_OUT: Refusal = Refusal::new(
+pub(crate) const SIGNED_OUT: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("program_signed_out"),
     "Sign in to the program first.",

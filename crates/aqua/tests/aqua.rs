@@ -10,6 +10,8 @@
 
 #[path = "aqua/aloud.rs"]
 mod aloud;
+#[path = "aqua/answered.rs"]
+mod answered;
 #[path = "aqua/assistant.rs"]
 mod assistant;
 #[path = "aqua/canvas.rs"]

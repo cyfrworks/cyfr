@@ -72,6 +72,7 @@ pub const BEFORE_RIGHTS: &str = "
     ALTER TABLE opus_feeds DROP COLUMN defined;
     ALTER TABLE opus_feeds DROP COLUMN result_run;
     ALTER TABLE opus_sessions DROP COLUMN once;
+    ALTER TABLE opus_programs DROP COLUMN account_no;
     ALTER TABLE opus_schedules DROP COLUMN source_scopes;
     ALTER TABLE opus_feeds DROP COLUMN source_scopes;
     ALTER TABLE opus_tool_asks DROP COLUMN looks;

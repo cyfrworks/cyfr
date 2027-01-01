@@ -6,6 +6,7 @@
 //! goes on with it.
 
 use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
+use opus::Programs;
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal};
 
@@ -13,9 +14,9 @@ use crate::ops::crew::{Avatar, Brain, Member, Model, Release, Whole};
 use crate::ops::{CrewSetAnswer, CrewSetArgs};
 use crate::seed::{Faces, Shipped};
 use crate::tables::{
-    ADD_CREW, ADD_FACED_REVISION, ADD_REVISION, CREW, CREW_AT, CREW_HEAD, CREW_ONE, CREW_SHIPPED,
-    CrewRow, FACE_AT, FaceRow, HeadRow, LAST_REVISION, LISTED, Pinned, RevisionRow, SET_CREW,
-    integer, json, maybe,
+    ADD_CREW, ADD_FACED_REVISION, ADD_REVISION, AnsweredRow, CREW, CREW_AT, CREW_HEAD, CREW_ONE,
+    CREW_SHIPPED, CrewRow, FACE_AT, FaceRow, HeadRow, LAST_ANSWERED, LAST_REVISION, LISTED, Pinned,
+    RevisionRow, SET_CREW, integer, json, maybe,
 };
 
 /// The name of a person's Aqua itself among their crew.
@@ -160,6 +161,31 @@ fn default_brain() -> Brain {
         model: MODEL.to_owned(),
         reagent: REAGENT.to_owned(),
     })
+}
+
+/// What `brain` is now, to tell by whether what thought before was the same: the
+/// reagent and its model, or which of its accounts the program may be signed in to
+/// (`Programs::account`), whichever of its models it takes. None where there is no such
+/// program, or where nobody can say whose it is.
+pub(crate) fn thinks_with(
+    rows: &impl ScopedRead,
+    brain: &Brain,
+) -> Result<Option<String>, Refusal> {
+    match brain {
+        Brain::Model(it) => Ok(Some(json(&(&it.reagent, &it.model))?)),
+        Brain::Program(it) => Programs::account(rows, &it.name),
+    }
+}
+
+/// When `member` last answered with what it thinks with now.
+fn answered_at(rows: &impl ScopedRead, member: &Member) -> Result<Option<u64>, Refusal> {
+    let Some(with) = thinks_with(rows, &member.brain)? else {
+        return Ok(None);
+    };
+    let name = Some(member.name.as_str()).filter(|name| *name != SOUL);
+    let of = [("with", Value::Text(&with)), ("member", maybe(name))];
+    let last: Option<AnsweredRow> = rows.one(LAST_ANSWERED, of)?;
+    Ok(last.map(|last| last.0))
 }
 
 /// Who answers a turn: what it is told, what it may use and what it thinks
@@ -422,6 +448,7 @@ fn shown(rows: &impl ScopedRead, row: &CrewRow) -> Result<Member, Refusal> {
 /// One of the crew as they answer: what they are told, may use and think with.
 fn member(row: &CrewRow) -> Result<Member, Refusal> {
     Ok(Member {
+        answered_at: None,
         avatar: None,
         brain: said_brain(row)?.unwrap_or_else(default_brain),
         name: row.name.clone(),
@@ -451,6 +478,7 @@ impl Crew {
 /// A person's Aqua as it is before anything was written of it.
 fn unwritten() -> Member {
     Member {
+        answered_at: None,
         avatar: None,
         brain: default_brain(),
         name: SOUL.to_owned(),
@@ -685,6 +713,9 @@ impl Crew {
         members.truncate(room);
         for row in &members {
             listed.push(shown(rows, row)?);
+        }
+        for member in &mut listed {
+            member.answered_at = answered_at(rows, member)?;
         }
         let next = listed.last().filter(|_| more).map(|last| last.name.clone());
         Ok((listed, next))
