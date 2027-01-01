@@ -473,7 +473,8 @@ impl World {
             self.main = Some(window);
         } else {
             if window.is_seen && matches!(self.stands(), App::PutAway | App::Closed) {
-                self.wrongs.push("what asks stands there without its application");
+                self.wrongs
+                    .push("what asks stands there without its application");
             }
             self.asking = Some(window);
         }
@@ -543,7 +544,8 @@ impl World {
             }
             Does::Makes(label, press) => {
                 if press > 0 && self.brought >= press {
-                    self.wrongs.push("what a press leads to is brought before it is there");
+                    self.wrongs
+                        .push("what a press leads to is brought before it is there");
                 }
                 let (app, asks, came) = match label {
                     MAIN => (App::Gone, self.asked(), Came::Back),
