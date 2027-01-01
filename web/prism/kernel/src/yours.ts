@@ -288,10 +288,10 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     field.addEventListener("input", () => void Object.assign(pasted, { typed: field.value, isTheirs: true }));
     return (pasted.address = field);
   };
-  /** What is said to whoever comes in by an invitation, for as long as it is one that stands in `field`. */
+  /** What is said to whoever comes in by an invitation: for as long as it is one that stands in `field`, or that the CYFR is gone to with. */
   const comes = (field: HTMLInputElement): HTMLElement => {
-    const runs = el("p", { class: "hint" });
-    const looks = () => void (runs.hidden = (runs.textContent = /\/invite[/#]/.test(field.value) ? RUNS : "") === "");
+    const runs = el("p", { class: "runs" });
+    const looks = () => void (runs.hidden = (runs.textContent = going?.invited || /\/invite[/#]/.test(field.value) ? RUNS : "") === "");
     field.addEventListener("input", looks);
     looks();
     return runs;
@@ -345,7 +345,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       sent.value ||= byLink ? "cyfr://link/…" : home;
       const busy = el("button", { type: "button", class: "approve", "aria-busy": "true", "aria-label": "Adding" }, spin());
       sent.disabled = busy.disabled = true;
-      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), ...(going.invited ? [el("p", { class: "hint" }, RUNS)] : []), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua(), ...whom], below: [ways, ...out] });
+      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), comes(sent), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua(), ...whom], below: [ways, ...out] });
       return;
     }
     const link = address({ required: "", placeholder: "https://…", ...(said ? { "aria-invalid": "true" } : {}) }, "Link");

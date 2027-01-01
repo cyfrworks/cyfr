@@ -202,9 +202,9 @@ const OWN_LINK = `You get a link to open in the CYFR app on the new computer. ${
 /** The same, to whoever the home has not told whether it has a private link: no link is promised. */
 const OWN_LINK_MAYBE = `Where this CYFR has a private link, you get it here, to open in the CYFR app on the new computer. ${BY_IT("yours")} You confirm it there with your passkey.`;
 const THEIR_LINK = `When someone who is let in here has a new computer, and no other one left to add it from, you do it for them. You get a link to send them. ${BY_IT("theirs")}`;
-/** What that does not do, said before and with the link. */
 /** How one's own link gets to one's other computer. */
-const TO_YOURSELF = "Send it to yourself, in a message or an e-mail, and open it on the other computer within ten minutes. It lets nobody in without your passkey.";
+const TO_YOURSELF = "Send it to yourself, in a message or an e-mail, and open it on the other computer. It lets nobody in without your passkey.";
+/** What that does not do, said before and with the link. */
 const LETS_NOBODY_IN = "It lets nobody in by itself: they confirm with their own passkey on the new computer. While it works, their Security page says that an administrator made it.";
 /** What the forms have of the page they are in. */
 export interface Host {
@@ -770,13 +770,14 @@ export class Forms extends FormDialog {
     }, {}, "guard");
     const stands = el("p", {}, `A new computer of ${whose ?? "yours"} can ask to come in by this link ${until}, or until one has come.`);
     const row = el("div", { class: "row" }, stands, closes);
+    const sends = el("p", {}, TO_YOURSELF);
     void (whose === undefined
-      ? this.#comes(this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [TO_YOURSELF, row]))
+      ? this.#comes(this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [sends, row]))
       : this.#link("Send them this link", "They open it in the CYFR app on their new computer.", app, [row, LETS_NOBODY_IN]));
     // The page has the time: once that is up it says so by itself, and there is nothing left to call off.
     if (ends !== undefined) this.#lasts(ends, () => {
       stands.textContent = "The time you allowed for this is up.";
-      closes.hidden = true;
+      closes.hidden = sends.hidden = true;
     });
   }
 
