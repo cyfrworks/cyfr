@@ -26,6 +26,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
+import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { lock } from "./lock.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { readsPicture, sendsPicture } from "./picture.mjs";
@@ -100,6 +101,8 @@ async function slice() {
 
   // ── signing in to the app ───────────────────────────────────
   await desk.starts();
+  // Just installed, all of it and of the engine that it has from the system is read from the disk, which takes a slow Windows 12 s.
+  await until("the app's first window", async () => (await desk.shows()).includes(SAYS.signIn), OPEN_MS);
   await desk.sees(SAYS.signIn);
   await desk.picture("asks-to-sign-in");
   said("the app opens and asks its person to sign in");
