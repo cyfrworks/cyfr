@@ -102,9 +102,7 @@ pub fn main() {
             run(typed_into);
         }
         if name == FIRST {
-            run(|app| {
-                make_within(app, MAIN, FIRST_COMES);
-            });
+            run(|app| open_within(app, MAIN, FIRST_COMES));
         }
         let (_, tries) = TRIES.iter().find(|(its, _)| *its == name).expect("a try");
         run(*tries);
@@ -847,7 +845,17 @@ fn there_within<T: Send + 'static>(
 /// it hears. The application is before its person, as they start it: else what
 /// is on the screen already may lie over it and take the press.
 fn open(app: &AppHandle, label: &'static str) {
-    make_within(app, label, COMES);
+    open_within(app, label, COMES);
+}
+
+fn open_within(app: &AppHandle, label: &'static str, most: Duration) {
+    there_within(app, most, move |app| {
+        windows::make(app, label, u64::from(id()), Made).expect("it is made");
+        windows::arrange(app);
+        if let Some(main) = app.get_webview_window(label).filter(|_| label == MAIN) {
+            main.set_focus().expect("it comes to the front");
+        }
+    });
     until("its page", || {
         asks(app, label, "document.readyState").as_deref() == Some(r#""complete""#)
     });
@@ -857,16 +865,6 @@ fn open(app: &AppHandle, label: &'static str) {
         "globalThis.heard = [];
          for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, () => heard.push(kind), true)",
     );
-}
-
-fn make_within(app: &AppHandle, label: &'static str, most: Duration) {
-    there_within(app, most, move |app| {
-        windows::make(app, label, u64::from(id()), Made).expect("it is made");
-        windows::arrange(app);
-        if let Some(main) = app.get_webview_window(label).filter(|_| label == MAIN) {
-            main.set_focus().expect("it comes to the front");
-        }
-    });
 }
 
 /// Takes it away as the shell does, which arranges the windows as it is told
