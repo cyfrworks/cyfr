@@ -1,0 +1,8 @@
+name: The pull request's own job for the desktop app, tried
+on: { push: { branches: ["try/na-proof-own"] } }
+permissions: { contents: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  suites:
+    uses: ./.github/workflows/suites.yml
+    with: { suites: desktop, runner: ubuntu-latest }
