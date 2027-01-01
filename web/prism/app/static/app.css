@@ -444,14 +444,15 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 /* The cards that wait stand over the pages: as one comes or goes, only the threads have less or more room. */
 .host-waits { flex: none; margin: 0 var(--space-2) var(--space-2); }
 .glyph { display: inline-block; flex: none; width: 17px; height: 17px; vertical-align: middle; }
-/* The face of an Aqua or of one of the crew, beside the name of whose it is. Its frame ends its shoulders, and holds a dark one apart from a dark page. */
-.face { flex: none; box-sizing: border-box; width: 28px; height: 28px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 30%; background: var(--face-ground); }
-.face.large { width: 48px; height: 48px; }
+/* Aqua's eyes are as small as its logo has them, and are lost under 24 pixels: it is nowhere smaller, and stands over a line that is lower than it. */
+.glyph.aqua-face { width: 28px; height: 28px; margin-block: -6px; }
+/* The face of an Aqua or of one of the crew, beside the name of whose it is, as large as the frame is within. That ends its shoulders, and holds a dark one apart from a dark page. */
+.face { flex: none; box-sizing: content-box; width: 30px; height: 30px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 30%; background: var(--face-ground); }
+.face.large { width: 46px; height: 46px; }
 .face.retired { filter: grayscale(1); }
 /* In a line of a list or of a head it stands taller than the words and takes no more of the page than they do. */
-:is(.thread-link, .crew, .faced, .answering) > .face, .facing > .face { margin-block: -4px; }
-.crew > .face { width: 26px; height: 26px; }
-.thread-link > .face { margin-inline: -6px -3px; }
+:is(.thread-link, .faced, .answering) > .face, .facing > .face { margin-block: -6px; }
+.thread-link > .face { margin-inline: -7px -3px; }
 .crew:not([hidden]) { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: var(--space-3); }
 .faced { display: flex; align-items: center; gap: var(--space-2); }
 .faced > .picker { flex: 1; }
@@ -733,8 +734,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li[data-by=""][data-at]::before { content: attr(data-at); }
 .by[data-at]::after { content: " · " attr(data-at); font-weight: var(--weight-normal); }
 /* The face of who says it stands before their name and all that they say. */
-.said > li > .face { position: absolute; inset-block-start: 1px; inset-inline-start: 0; width: 38px; height: 38px; }
-.said > li:has(> .face) { min-height: 40px; padding-inline-start: 48px; }
+.said > li > .face { position: absolute; inset-block-start: 1px; inset-inline-start: 0; width: 40px; height: 40px; }
+.said > li:has(> .face) { min-height: 44px; padding-inline-start: 52px; }
 .said > li > .icon { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .said :is(p, ul, ol) { margin: 0 0 var(--space-2); }
 .said ul, .said ol { padding-inline-start: var(--space-5); }
@@ -814,7 +815,7 @@ figure { margin: var(--space-2) 0 0; }
 .pointing { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; }
 .waits, .readers { padding: 0 var(--space-2); font-size: 12px; }
 .readers { margin: 0; }
-.readers svg { width: 18px; height: 18px; }
+.readers .glyph:not(.aqua-face) { width: 18px; height: 18px; }
 .readers[data-alone="true"] { color: var(--accent-strong); }
 .waits button { min-height: 28px; font-size: 12px; }
 .pointing button { min-height: 28px; margin-inline-start: auto; border-color: transparent; background: transparent; font-size: 12px; }
@@ -1372,7 +1373,6 @@ select + .filled { margin-block-start: var(--space-2); }
   .tabs { grid-area: 2 / 1; display: grid; grid-template-columns: 1fr 1fr; border-block-end: 1px solid var(--border-default); }
   .tabs button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; border: 0; border-block-end: 2px solid transparent; border-radius: 0; background: transparent; color: var(--ink-secondary); }
   .tabs button[aria-pressed="true"] { border-block-end-color: var(--accent); color: var(--ink-primary); }
-  .tabs .aqua-face { width: 22px; height: 22px; }
   .talk { grid-area: 3 / 1; }
   .tools { grid-area: 4 / 1; }
   .board { grid-area: 3 / 1 / -1 / 2; }
