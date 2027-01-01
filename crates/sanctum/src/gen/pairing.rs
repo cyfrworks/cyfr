@@ -49,7 +49,7 @@ pub mod pairing {
             kernel_only: true,
             door: ::prima::op::Door::Sync,
             fresh: None,
-            replay: ::prima::op::Replay::Never,
+            replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             resource: None,

@@ -32,7 +32,8 @@ pub const CHALLENGE_BYTES: usize = 32;
 /// The most characters a fragment spans.
 pub const MAX_FRAGMENT_BYTES: usize = 32_768;
 
-const MAX_TITLE_BYTES: usize = 255;
+/// The most bytes that a title or a name on a request spans.
+const MAX_NAME_BYTES: usize = 255;
 
 /// What an account is asked to sign.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,8 +42,11 @@ pub struct Request {
     pub audience: Home,
     pub challenge: [u8; CHALLENGE_BYTES],
     pub expires_at: u64,
-    /// Where the account's pages send the answer, on the same home.
-    pub return_to: Address,
+    /// Where the account's pages send the answer, on the same home. None where a
+    /// device is let in: its answer goes to the app on that computer, by the
+    /// link that only the app opens, and the home hears it over the device's own
+    /// channel.
+    pub return_to: Option<Address>,
     pub purpose: Purpose,
 }
 
@@ -58,6 +62,24 @@ pub enum Purpose {
         /// What the pages call it. A record always has one.
         title: Option<String>,
     },
+    /// That one device is let in, which waits for its person at the home. A
+    /// passkey alone signs it: no device lets itself in, nor another by this.
+    LetIn(Box<LetIn>),
+}
+
+/// A device that waits, as its person is asked about it. Whoever signs sees all
+/// of it, and by the key's code which device it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LetIn {
+    /// Whose it is, and whose passkey is asked for.
+    pub account: Identifier,
+    /// The device's key, which the home heard it sign with.
+    pub kid: Digest,
+    /// What the device calls itself.
+    pub name: String,
+    /// What the person calls their athanor there, by which they know the home:
+    /// its address may be a link's, which nobody reads.
+    pub athanor: String,
 }
 
 impl std::fmt::Debug for Purpose {
@@ -65,6 +87,7 @@ impl std::fmt::Debug for Purpose {
         match self {
             Self::SignIn => f.write_str("a sign-in"),
             Self::Confirm { subject, .. } => write!(f, "a confirmation of {subject}"),
+            Self::LetIn(it) => write!(f, "that the device {} is let in", it.kid),
         }
     }
 }
@@ -74,6 +97,7 @@ impl Purpose {
         match self {
             Self::SignIn => "sign_in",
             Self::Confirm { .. } => "confirm",
+            Self::LetIn(_) => "let_in",
         }
     }
 }
@@ -87,36 +111,46 @@ impl Request {
             .ok_or(Invalid::MissingField("purpose"))?
             .as_text();
         let (own, optional): (&[&'static str], &[&'static str]) = match purpose {
-            Some("sign_in") => (&[], &[]),
-            Some("confirm") => (&["subject"], &["record", "title"]),
+            Some("sign_in") => (&["return"], &[]),
+            Some("confirm") => (&["return", "subject"], &["record", "title"]),
+            Some("let_in") => (&["account", "kid", "name", "athanor"], &[]),
             // A signature for a registry is no home's to ask for: the
             // account's own pages alone do.
             _ => return Err(Invalid::field("purpose")),
         };
-        let common = [
-            "protocol",
-            "purpose",
-            "audience",
-            "challenge",
-            "expires_at",
-            "return",
-        ];
+        let common = ["protocol", "purpose", "audience", "challenge", "expires_at"];
         fields.only(&[&common, own].concat(), optional)?;
         let audience = fields.need("audience", Home::read)?;
         let challenge = fields.need("challenge", bytes)?;
         let expires_at = fields.need("expires_at", time)?;
+        let digest = |value: &Value| Digest::parse(value.as_text()?).ok();
+        if purpose == Some("let_in") {
+            let name = |value: &Value| text(value, MAX_NAME_BYTES);
+            return Ok(Self {
+                audience,
+                challenge,
+                expires_at,
+                return_to: None,
+                purpose: Purpose::LetIn(Box::new(LetIn {
+                    account: fields.need("account", Identifier::read)?,
+                    kid: fields.need("kid", digest)?,
+                    name: fields.need("name", name)?,
+                    athanor: fields.need("athanor", name)?,
+                })),
+            });
+        }
         let return_to = fields.need("return", |value| {
             Address::read(value).filter(|address| address.home() == audience)
         })?;
-        let purpose = if own.is_empty() {
+        let purpose = if purpose == Some("sign_in") {
             Purpose::SignIn
         } else {
-            let subject = fields.need("subject", |value| Digest::parse(value.as_text()?).ok())?;
+            let subject = fields.need("subject", digest)?;
             let record = fields.may("record", |value| {
                 let record = Record::read(value).ok()?;
                 (record.digest() == subject).then(|| Box::new(record))
             })?;
-            let title = fields.may("title", |value| text(value, MAX_TITLE_BYTES))?;
+            let title = fields.may("title", |value| text(value, MAX_NAME_BYTES))?;
             if record.is_some() && title.is_none() {
                 return Err(Invalid::MissingField("title"));
             }
@@ -130,7 +164,7 @@ impl Request {
             audience,
             challenge,
             expires_at,
-            return_to,
+            return_to: Some(return_to),
             purpose,
         })
     }
@@ -142,20 +176,31 @@ impl Request {
             ("audience".to_owned(), self.audience.as_str().into()),
             ("challenge".to_owned(), encoded(&self.challenge)),
             ("expires_at".to_owned(), number(self.expires_at)),
-            ("return".to_owned(), self.return_to.as_str().into()),
         ]);
-        if let Purpose::Confirm {
-            subject,
-            record,
-            title,
-        } = &self.purpose
-        {
-            members.insert("subject".to_owned(), subject.to_string().as_str().into());
-            if let Some(record) = record {
-                members.insert("record".to_owned(), record.to_json());
+        let mut says = |name: &str, text: &str| members.insert(name.to_owned(), text.into());
+        if let Some(return_to) = &self.return_to {
+            says("return", return_to.as_str());
+        }
+        match &self.purpose {
+            Purpose::SignIn => {}
+            Purpose::Confirm {
+                subject,
+                record,
+                title,
+            } => {
+                says("subject", &subject.to_string());
+                if let Some(title) = title {
+                    says("title", title);
+                }
+                if let Some(record) = record {
+                    members.insert("record".to_owned(), record.to_json());
+                }
             }
-            if let Some(title) = title {
-                members.insert("title".to_owned(), title.as_str().into());
+            Purpose::LetIn(it) => {
+                says("account", &it.account.to_string());
+                says("kid", &it.kid.to_string());
+                says("name", &it.name);
+                says("athanor", &it.athanor);
             }
         }
         Value::Object(members)

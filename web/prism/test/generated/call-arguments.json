@@ -23,6 +23,7 @@
     "door.allow": {"additionalProperties":false,"properties":{"account":{"maxLength":255,"minLength":1,"type":"string"},"seen":{"maximum":9007199254740991,"minimum":0,"type":"integer"}},"required":["account","seen"],"type":"object"},
     "door.demote": {"additionalProperties":false,"properties":{"account":{"maxLength":255,"minLength":1,"type":"string"}},"required":["account"],"type":"object"},
     "door.deny": {"additionalProperties":false,"properties":{"account":{"maxLength":255,"minLength":1,"type":"string"}},"required":["account"],"type":"object"},
+    "door.expect": {"additionalProperties":false,"properties":{"account":{"maxLength":255,"minLength":1,"type":"string"},"open":{"type":"boolean"}},"required":["account","open"],"type":"object"},
     "door.list": {"additionalProperties":false,"properties":{"after":{"maxLength":255,"minLength":1,"type":"string"},"show":{"enum":["people","rules","invitations"],"type":"string"}},"required":["show"],"type":"object"},
     "door.promote": {"additionalProperties":false,"properties":{"account":{"maxLength":255,"minLength":1,"type":"string"}},"required":["account"],"type":"object"},
     "entry.activate": {"additionalProperties":false,"properties":{"changes":{"maxDocumentBytes":65536,"type":"object"},"entry":{"maxLength":200,"minLength":5,"type":"string"}},"required":["entry"],"type":"object"},

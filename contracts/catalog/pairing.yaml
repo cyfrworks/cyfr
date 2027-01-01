@@ -20,7 +20,7 @@ operations:
     caller: person
     scope: athanor
     kernel_only: true
-    replay: never
+    replay: safe
     reduces_authority: false
     recorded: true
     args:
