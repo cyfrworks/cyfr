@@ -4589,7 +4589,7 @@ describe("ways on", () => {
     for (const page of ["sign", "devices", "device", "publishing"]) {
       const ask = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
       assert.equal(ask.match(/recovery code/g).length, 1, page)
-      const at = ask.search(/<p[^>]*>Is your passkey on your phone or tablet\? Press <strong>Use your passkey<\/strong> and choose it, if your browser offers that\. You scan a QR code, and both need Bluetooth on\.<\/p>\n<p[^>]*>No passkey you can use here\? <a href="recover"[^>]*>Use your recovery code<\/a>, but only on a computer or phone of your own\. If this one isn't yours, wait with the code\.<\/p>/)
+      const at = ask.search(/<p[^>]*>Is your passkey on your phone or tablet\? Press <strong>Use your passkey<\/strong> and choose it, if your browser offers that\. You scan a QR code, and both need Bluetooth on\.<\/p>\n<p[^>]*>No passkey you can use here\? <a href="recover"[^>]*>Use your recovery code<\/a>, but only on a computer or phone of your own\. If this one isn't yours, don't type the code here\.<\/p>/)
       assert.ok(at > 0, page)
       const before = ask.slice(0, at)
       assert.match(before, /class="primary(?: wide)?"/, page)
