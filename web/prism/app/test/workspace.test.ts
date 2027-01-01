@@ -3643,3 +3643,19 @@ test("a notice of the thread that is open uncovers it where the list lies over i
   await leads();
   assert.equal((document.activeElement as unknown) === composer(on).words(), true);
 });
+
+test("what is said of a change that waits on another page goes with the session it was made in", async () => {
+  const on = await opened();
+  composer(on).type("half a thought");
+  const says = () => on.body.classed("trouble").filter(({ textContent }) => textContent.includes("It is kept at the top of Settings, Tool servers.")).length;
+  on.home("live", { refused: { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "Your CYFR is busy." } });
+  await on.turns();
+  assert.equal(says(), 1);
+  on.home("lost");
+  on.home("live");
+  await on.turns();
+  assert.equal(says(), 1, "it is the same session");
+  on.home("live", { epoch: 2 });
+  await on.turns();
+  assert.equal(says(), 0);
+});

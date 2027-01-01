@@ -38,6 +38,8 @@ const FORMS: Record<string, [place: Place, called: string]> = {
   "toolserver.update": SERVERS,
 };
 /** The place that a page is by the name a host has of it. */
+/** What is said on another page of a change that waits on the one that is `called` so. */
+const keptAt = (called: string): string => `Your change was not made. It is kept at the top of ${called}.`;
 const placeOf = (page: PageName): Place => {
   const section = SECTIONS.find((name) => page === `settings.${name}`);
   return section ? { page: "settings", section } : { page: page as "thread" | "entries" | "automation" | "files" };
@@ -110,7 +112,10 @@ export function workspace(transport: Transport): void {
       if (draft) drafts.restore(draft);
       // A call that nobody took up is of the session it was handed back in, and goes with it.
       if (handed && home.epoch !== session) {
-        if (first === FORMS[handed.op]?.[0]) first = { page: "thread" };
+        const [place, called = ""] = FORMS[handed.op] ?? [];
+        if (first === place) first = { page: "thread" };
+        // There is nothing at that page's top any more.
+        if (trouble.textContent === keptAt(called)) trouble.textContent = "";
         handed = undefined;
         shown?.handed?.();
       }
@@ -168,7 +173,7 @@ export function workspace(transport: Transport): void {
       else if (!isAt(place) && !isUsed) go(place, true);
       else {
         shown?.handed?.();
-        if (!isAt(place)) trouble.textContent = `Your change was not made. It is kept at the top of ${called}.`;
+        if (!isAt(place)) trouble.textContent = keptAt(called);
       }
     },
     sysState(isOpen, waiting) {
