@@ -1518,6 +1518,34 @@ fn each_question_has_its_own_answer() {
     assert_eq!(acts, goes_on(device.log.account()));
 }
 
+/// What comes back by a link for the attempt that the system asks for is taken
+/// as it is anywhere, and the system asks no more.
+#[test]
+fn a_return_while_the_system_asks_takes_its_question_away() {
+    let mut device = Device::new().with_passkeys();
+    let (pending, ask) = device.asks(Touch::First, 0);
+    let back = device.done(&pending);
+    let acts = device.sign_in.returned(&back, 1);
+    let [Act::Unask, rest @ ..] = &acts[..] else {
+        panic!("{acts:?}");
+    };
+    assert_eq!(rest, goes_on(device.log.account()));
+    let late = gives(&device.log, &ask);
+    assert_eq!(device.sign_in.given(&ask.challenge, late, 2), []);
+}
+
+/// The first answer came in time and the log did not: nobody is asked for what
+/// would be dropped, and they hear why.
+#[test]
+fn nobody_is_asked_once_more_after_the_attempt_is_over() {
+    let mut device = Device::new().with_passkeys();
+    let (_, ask) = device.asks(Touch::First, 0);
+    let came = gives(&device.log, &ask);
+    device.sign_in.given(&ask.challenge, came, ATTEMPT_MS - 1);
+    let held_up = Act::Show(Step::Failed(Failure::HeldUp));
+    assert_eq!(device.read(ATTEMPT_MS), [Act::Forget, held_up]);
+}
+
 /// Another account is asked for by the system's window too, which says whose it
 /// is.
 #[test]

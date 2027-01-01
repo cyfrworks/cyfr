@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use prism_host::passkeys::{Ask, Given, Passkeys, Ungiven};
+use prism_host::passkeys::{Ask, Given, Passkeys, ROOM_PX, Ungiven};
 use prism_host::prima::identity::web_authn::Assertion;
 use prism_host::prima::task::BoxFuture;
 
@@ -23,6 +23,7 @@ unsafe extern "C" {
         challenge_length: usize,
         by: *const u8,
         by_length: usize,
+        room: u32,
         answered: Answered,
     );
 }
@@ -56,6 +57,7 @@ fn asks(ask: &Ask) -> Prompt {
             challenge.len(),
             by.as_ptr(),
             by.len(),
+            ROOM_PX,
             answered,
         );
     })

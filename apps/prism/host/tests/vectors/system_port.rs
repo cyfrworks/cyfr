@@ -14,6 +14,7 @@ use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _, PresenceError};
 use prism_host::lock::{DeviceState, Keys};
 use prism_host::outside::{Clock as _, Steady};
+use prism_host::passkeys::ROOM_PX;
 use prism_host::sync::State;
 use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
@@ -373,6 +374,7 @@ fn a_host_counts_as_the_vector_says() {
         "address_chars": MAX_ADDRESS_CHARS,
         "listed": MAX_LISTED,
         "form_calls": MAX_FORM_CALLS,
+        "passkey_room_px": ROOM_PX,
     });
     assert_eq!(*limits, counts);
 

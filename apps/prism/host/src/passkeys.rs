@@ -14,6 +14,10 @@ use prima::identity::sign_in::PasskeyAnswer;
 use prima::identity::web_authn::Assertion;
 use prima::task::BoxFuture;
 
+/// How much of its page the host keeps free above the system's window, which
+/// names the site and no more: what a person is asked for stands there.
+pub const ROOM_PX: u32 = 170;
+
 /// One signature of a passkey's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {

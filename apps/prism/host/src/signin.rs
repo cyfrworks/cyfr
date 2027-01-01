@@ -900,7 +900,8 @@ impl SignIn {
                     account: Some(*account),
                     ..pending.clone()
                 };
-                let mut acts = vec![Act::Show(Step::SigningIn(None))];
+                let mut acts = self.asks_no_more();
+                acts.push(Act::Show(Step::SigningIn(None)));
                 acts.extend(self.reads(pending, Some(signed.clone()), None));
                 acts
             }
@@ -930,10 +931,15 @@ impl SignIn {
     /// account may be listed there by now, and is asked after. Any other is on
     /// no account, and goes. What the system asked for it is asked no more.
     fn ends(&mut self, shown: Step, now: Wall) -> Vec<Act> {
-        let asks = matches!(self.phase, Phase::Waiting(_, By::Passkey(..)));
-        let mut acts: Vec<_> = asks.then_some(Act::Unask).into_iter().collect();
+        let mut acts = self.asks_no_more();
         acts.extend(self.settles(shown, now));
         acts
+    }
+
+    /// What the system asks is over, where it asks.
+    fn asks_no_more(&self) -> Vec<Act> {
+        let asks = matches!(self.phase, Phase::Waiting(_, By::Passkey(..)));
+        asks.then_some(Act::Unask).into_iter().collect()
     }
 
     fn settles(&mut self, shown: Step, now: Wall) -> Vec<Act> {
