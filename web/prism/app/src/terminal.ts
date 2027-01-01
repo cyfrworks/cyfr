@@ -351,6 +351,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     if (text === "" || !screen || isOver || isEnded) return;
     isTheirs = true;
     typedAt = performance.now();
+    follow.comes();
     if (waits.length + text.length > MOST_TYPED) return void (notes.textContent = "That is too much to paste here.");
     waits += text;
     void sends();
@@ -389,7 +390,9 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     if (value === STANDS) return;
     field.value = STANDS;
     if (value === "") return types("\u007f");
-    const text = value.startsWith(STANDS) ? value.slice(STANDS.length) : value;
+    // What stands there is behind what was typed where the caret had come to be before it.
+    const isBehind = value.endsWith(STANDS) && field.selectionEnd < value.length;
+    const text = isBehind ? value.slice(0, -STANDS.length) : value.startsWith(STANDS) ? value.slice(STANDS.length) : value;
     if (text.includes("\n")) pastes(text);
     else types(text);
   }
@@ -410,7 +413,6 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     const text = screen?.key(event, isMac());
     if (text === undefined) return;
     takes();
-    follow.comes();
     types(text);
   });
   field.addEventListener("input", (event) => void ((event as InputEvent).isComposing || writes()));
@@ -486,9 +488,10 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
         reads("breaks");
       } else {
         isOver = field.disabled = true;
-        for (const key of keys.children) (key as HTMLButtonElement).disabled = true;
-        notes.textContent = `It ended${item.ended.reason ? `: ${item.ended.reason}` : ""}`;
+        notes.textContent = item.ended.reason || "It ended.";
         element.classList.add("over");
+        typing.remove();
+        field.removeAttribute("aria-describedby");
         asks.replaceChildren();
         if (document.activeElement === field || document.activeElement === document.body) leaves();
         changes();
@@ -513,7 +516,9 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     else screen.write(what);
   }
 
-  const element = el("div", { class: "terminal-view" }, el("div", { class: "typing" }, field, follow.element), el("div", { class: "acts" }, el("p", { class: "quiet leaves" }, words), keys), asks, notes, output.element, said);
+  /** What there is to know and to press for whoever types. */
+  const typing = el("div", { class: "acts" }, el("p", { class: "quiet leaves" }, words), keys);
+  const element = el("div", { class: "terminal-view" }, el("div", { class: "typing" }, field, follow.element), typing, asks, notes, output.element, said);
   /** Puts an empty screen there, once it was read how to keep one. */
   function opens(): void {
     if (!piece) return;
@@ -525,7 +530,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     try {
       piece = await import("./screen.ts");
     } catch {
-      if (!isEnded) notes.replaceChildren("The terminal could not be loaded. ", button("Try again", begins));
+      if (!isEnded) notes.replaceChildren("The terminal couldn’t be loaded. ", button("Try again", begins));
       return;
     }
     if (isEnded) return;

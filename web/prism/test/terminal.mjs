@@ -14,7 +14,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ILL, grok, login, opencode } from "../app/test/menus.ts";
+import { ENDLESS, ILL, grok, login, opencode } from "../app/test/menus.ts";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { click, proof, until } from "./browser.mjs";
 import { ENGINE, engine } from "./engines.mjs";
@@ -200,7 +200,13 @@ await proof(async (keep) => {
   const next = await page.call(APP, () => ({ isIn: document.querySelector(".typing").contains(document.activeElement), is: document.activeElement?.tagName }));
   assert.deepEqual(next, { isIn: false, is: "BUTTON" });
   assert.equal(typed.join(""), "\tab");
-  step("the program has Tab too while it has the keyboard, and Ctrl+M gives it back to the page, where Tab goes on");
+  // Back to the screen, and from there into it again, where nothing is typed but what its person types.
+  for (let nth = 0; nth < 3; nth++) await page.key("Shift+Tab");
+  await page.waitFor(APP, "the keyboard back", () => document.activeElement?.className === "types");
+  await page.type("in again");
+  await page.key("Shift+Tab");
+  await until("what was typed then", () => typed.join("") === "\tabin again\u001b[Z");
+  step("the program has Tab too while it has the keyboard, and Ctrl+M gives it back to the page, where Tab goes on and Shift+Tab leads back");
 
   // ── its size ────────────────────────────────────────────────
   const before = sizes.at(-1);
@@ -272,30 +278,61 @@ await proof(async (keep) => {
   await sees("the last", "!last of them");
   step("a program that writes markup, a link, a title, a sound, words for the clipboard and questions has letters on its own screen and nothing else");
 
-  // ── a flood ─────────────────────────────────────────────────
-  await page.call(APP, () => {
-    const frames = (globalThis.frames = { longest: 0, last: performance.now() });
-    const frame = (now) => {
-      [frames.longest, frames.last] = [Math.max(frames.longest, now - frames.last), now];
-      if (!frames.isOver) requestAnimationFrame(frame);
+  // ── a few bytes that ask for very much ──────────────────────
+  /** Counts from now on how long the page stands still at most, and says it in the end. */
+  const counts = async () => {
+    await page.call(APP, () => {
+      const frames = (globalThis.frames = { longest: 0, last: performance.now() });
+      const frame = (now) => {
+        [frames.longest, frames.last] = [Math.max(frames.longest, now - frames.last), now];
+        if (!frames.isOver) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+    return async () => {
+      const { longest } = await page.call(APP, () => Object.assign(globalThis.frames, { isOver: true }));
+      assert.ok(longest < 1_000, `the page stood still for ${Math.round(longest)} ms`);
+      return Math.round(longest);
     };
-    requestAnimationFrame(frame);
-  });
+  };
+  await presses(".screen");
+  await page.waitFor(APP, "the keyboard back", () => document.activeElement?.className === "types");
+  const few = await counts();
+  for (const over of ENDLESS) at.writes(over.repeat(100));
+  at.writes("\u001bc".repeat(50_000));
+  at.writes("still here");
+  await page.key("ArrowDown");
+  await until("a key meanwhile", () => typed.at(-1) === "\u001b[B");
+  await sees("what came after it", "still here");
+  await page.call(APP, click, "button", "Stop watching");
+  await page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent.startsWith("Watch the one opened")).click());
+  await sees("it once more", "still here");
+  step(`a number in it counts for no more than there is room for, and the page goes on meanwhile (at most ${await few()} ms apart), for whoever comes back too`);
+
+  // ── a flood ─────────────────────────────────────────────────
+  const much = await counts();
   const line = `\u001b[3${"1"}m${"flood ".repeat(12)}\u001b[0m\r\n`;
   for (let nth = 0; nth < 40; nth++) at.writes(line.repeat(5_000));
   at.writes("\r\nit is over\r\n");
   await sees("the end of the flood", "it is over");
-  const { longest } = await page.call(APP, () => Object.assign(globalThis.frames, { isOver: true }));
+  const longest = await much();
   const left = await see();
   assert.ok(left.past <= 2_000, `${left.past} rows are kept`);
-  assert.ok(longest < 1_000, `the page stood still for ${Math.round(longest)} ms`);
   await presses(".screen");
+  // A letter brings the end into sight, as any key does.
+  await page.call(APP, () => document.querySelector(".screen").scrollBy(0, -400));
+  await page.waitFor(APP, "the way back to the end", () => document.querySelector(".to-end").hidden === false);
+  await page.type("q");
+  await page.waitFor(APP, "the end in sight", () => {
+    const { scrollTop, scrollHeight, clientHeight } = document.querySelector(".screen");
+    return scrollTop >= scrollHeight - clientHeight - 2;
+  });
   await page.key("ArrowUp");
   await until("a key after it", () => typed.at(-1) === "\u001b[A");
   at.ends("It ended with status 0.");
-  await page.waitFor(APP, "its end", () => document.querySelector(".terminal-view > p.quiet[role]").textContent === "It ended: It ended with status 0.");
+  await page.waitFor(APP, "its end", () => document.querySelector(".terminal-view > p.quiet[role]").textContent === "It ended with status 0.");
   assert.ok((await see()).now.includes("it is over"), "what it wrote last stays");
-  step(`16 megabytes at once leave the last 2,000 rows, a page that is drawn meanwhile (at most ${Math.round(longest)} ms apart) and a program that still takes keys`);
+  step(`16 megabytes at once leave the last 2,000 rows, a page that is drawn meanwhile (at most ${longest} ms apart) and a program that still takes keys`);
 
   // ── what is pasted ──────────────────────────────────────────
   await page.call(APP, click, "button", "Stop watching");

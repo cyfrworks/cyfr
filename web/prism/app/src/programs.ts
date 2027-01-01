@@ -168,7 +168,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   // What was asked for and opens after that is shown nowhere.
   ends.push(() => (turn(), close()));
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
-  /** Ends a session of a program that is at no terminal, which was opened `at`. */
+  /** Ends a session of a program, which was opened `at`: one at a terminal too, without anybody watching it. */
   const ending = (program: string, session: string, at: string, again: () => unknown) => sure(`End the one opened ${at}`, async () => {
     if (await page.does(() => kernel.call("program.session", { program, act: { close: { session } } }))) again();
   });
@@ -319,9 +319,9 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         thinks && kept && installs(name, revision, again),
         thinks && kept && opens(name, "Sign in", { sign_in: revision }),
         way && way !== "mcp" && opens(name, "Open a terminal"),
-        ...sessions.map(({ session, way: used }) => {
+        ...sessions.flatMap(({ session, way: used }) => {
           const at = openedAt.get(session) ?? "";
-          return used === "terminal" ? button(`Watch the one opened ${at}`, () => watch(name, session, revision)) : ending(name, session, at, again);
+          return [used === "terminal" && button(`Watch the one opened ${at}`, () => watch(name, session, revision)), ending(name, session, at, again)];
         }),
         way === "mcp" && ended.length > 0 && button("What it wrote as it ended", () => wrote(name)),
         way && kept && button("Its folder", () => keeps(name)),

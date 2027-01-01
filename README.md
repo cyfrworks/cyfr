@@ -350,7 +350,7 @@ Set **Megabytes of a folder it keeps, or 0** for how much its folder keeps (0 fo
 
 Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your vault; Antigravity takes no vault key and uses **Sign in** alone. For those four, keep the key in your vault, where it need never be shown to code, then press **Add a key** under **Provider keys, which the program never sees**, pick the **Provider**, set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR attaches the key as each request leaves, so the program never has it.
 
-On the program's row under **Automation → Programs**, end a terminal session by pressing **Watch the one opened \<time\>** and then **Close this terminal** (**Stop watching** leaves the session open). End a brain or a tool server with **End the one opened \<time\>**. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
+On the program's row under **Automation → Programs**, end a session with **End the one opened \<time\>**. One at a terminal can be looked at first: **Watch the one opened \<time\>**, and then **Close this terminal** ends it, where **Stop watching** leaves it open. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
 
 ### Reagents
 

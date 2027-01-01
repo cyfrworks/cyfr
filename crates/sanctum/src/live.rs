@@ -23,7 +23,8 @@ use crate::deck;
 use crate::devices::{self, Connection};
 use crate::gate::{
     Basis, Caller, ENDED, Ended, Footing, Found, GoOn, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN,
-    Met, NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    MISDECLARED, Met, NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
+    Session,
 };
 use crate::people;
 use crate::rates::Counted;
@@ -327,7 +328,7 @@ fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
         named,
         stream,
         scope,
-        digest: met.once.then_some(met.digest),
+        digest: met.digest.filter(|_| met.once),
         idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
         admitted: false,
         refusal: None,
@@ -496,9 +497,11 @@ impl Judge for Live {
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         let (held, members) = (core.clone(), asked.0.clone());
-        let change = deck::Drawn::new().map(|drawn| deck::Change {
+        let digest = met.digest.ok_or(MISDECLARED);
+        let drawn = digest.and_then(|digest| Ok((digest, deck::Drawn::new()?)));
+        let change = drawn.map(|(digest, drawn)| deck::Change {
             decl,
-            digest: met.digest,
+            digest,
             basis: basis.clone(),
             session: met.caller.session().map(|session| session.id()),
             device: met.caller.device().map(|device| device.home().clone()),

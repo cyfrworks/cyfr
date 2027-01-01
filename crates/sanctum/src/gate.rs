@@ -458,7 +458,7 @@ pub(crate) const NOWHERE: Refusal = Refusal::new(
 /// A declaration says its rows are its caller's own, the home's or nobody's,
 /// and its arguments name a shared thread: nothing says whose seat would be
 /// read, so nothing is reached.
-const MISDECLARED: Refusal = Refusal::new(
+pub(crate) const MISDECLARED: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("scope_misdeclared"),
     "Something went wrong.",
@@ -497,8 +497,9 @@ pub(crate) enum Named {
 }
 
 /// A call or a subscription as the Gate met it: what is decided on, and
-/// what is written down of it. It holds the digest of what was asked, and
-/// its text for no longer than a change that defines something is made.
+/// what is written down of it. It holds the digest of what was asked where
+/// that is compared with another's, and its text for no longer than a change
+/// that defines something is made.
 #[derive(Clone)]
 pub(crate) struct Met {
     pub(crate) caller: Caller,
@@ -506,8 +507,9 @@ pub(crate) struct Met {
     /// None until its arguments have been read.
     pub(crate) reach: Option<Reach>,
     /// Of the arguments' canonical form: the same call is one of the same
-    /// name and digest.
-    pub(crate) digest: Digest,
+    /// name and digest. None of a call that holds no key and that nobody signs
+    /// for, which is compared with no other.
+    pub(crate) digest: Option<Digest>,
     /// None also of a call whose key is none (`KEY_UNREADABLE`).
     pub(crate) idem: Option<IdempotencyKey>,
     /// Whether its key is one call's: not for a call that may be made again
@@ -588,20 +590,20 @@ impl Met {
             idem: raw.idem.as_deref().and_then(IdempotencyKey::parse),
             confirmation: raw.confirmation,
             first_at: raw.first_at,
-            ..Self::of(caller, Named::Operation(name), &raw.args)
+            ..Self::of(caller, Named::Operation(name))
         }
     }
 
-    fn subscription(caller: &Caller, name: StreamName, subject: &RawSubject) -> Self {
-        Self::of(caller, Named::Stream(name), &subject.0)
+    fn subscription(caller: &Caller, name: StreamName) -> Self {
+        Self::of(caller, Named::Stream(name))
     }
 
-    fn of(caller: &Caller, named: Named, args: &RawValue) -> Self {
+    fn of(caller: &Caller, named: Named) -> Self {
         Self {
             caller: caller.clone(),
             named,
             reach: None,
-            digest: digest(args),
+            digest: None,
             idem: None,
             once: false,
             if_changed: None,
@@ -848,7 +850,8 @@ pub(crate) struct Admission {
     pub(crate) basis: Basis,
     pub(crate) named: OpName,
     pub(crate) actor: Actor,
-    pub(crate) digest: Digest,
+    /// As its call was met (`Met::digest`).
+    pub(crate) digest: Option<Digest>,
     pub(crate) key: Option<CallKey>,
     pub(crate) confirmation: Option<CardId>,
     /// Whether it was let in with no room for its row, though its catalog
@@ -1424,6 +1427,8 @@ impl Gate {
         let mut met = Met::call(caller, O::NAME, &raw);
         met.recorded = O::DECL.recorded;
         met.once = met.recorded && met.idem.is_some() && O::DECL.replay != Replay::Safe;
+        let is_compared = met.once || O::DECL.fresh.is_some();
+        met.digest = is_compared.then(|| digest(&raw.args));
         met.if_changed = O::IF_CHANGED;
         if met.recorded {
             met.tried = Tried::call(caller, O::DECL);
@@ -1664,7 +1669,7 @@ impl Gate {
         caller: &Caller,
         subject: RawSubject,
     ) -> Result<Grant<S>, Refusal> {
-        let mut met = Met::subscription(caller, S::NAME, &subject);
+        let mut met = Met::subscription(caller, S::NAME);
         let decided = self.decide_stream::<S>(&mut met, &subject).await;
         let decided = decided.map_err(GateRejection::from);
         // A stream waits for no card: its rejection is its refusal.
@@ -1770,7 +1775,7 @@ impl Gate {
         after: Option<Seq>,
     ) -> Result<Subscription, Refusal> {
         if self.catalog.stream(&name).is_none() {
-            let met = Met::subscription(caller, name, &subject);
+            let met = Met::subscription(caller, name);
             let refused = self.refuse_recorded::<Subscription>(&met, Err(NOT_HERE.into()));
             return refused.await.map_err(|why| why.refusal().clone());
         }

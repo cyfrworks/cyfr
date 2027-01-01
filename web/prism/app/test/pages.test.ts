@@ -2381,7 +2381,7 @@ test("what a program said last stays where it ended while nothing was read of it
     kernel.says("program.output", { ended: { reason: ended } }, 1);
     await onScreen();
     assert.equal(terminal.classed("screen")[0]?.textContent.trimEnd(), "$ make\nerror: no rule");
-    assert.ok(terminal.textContent.includes(`It ended: ${ended}`));
+    assert.ok(terminal.textContent.includes(ended) && !terminal.textContent.includes("It ended: "));
     view.end?.();
   }
 });
@@ -3303,13 +3303,15 @@ test("of several readings of a folder the last one is what is said of it, whoeve
   view.end?.();
 });
 
-test("what runs of a program at no terminal is ended from its row, and what a tool said as it crashed is shown", async () => {
+test("what runs of a program is ended from its row, at a terminal too without anybody watching it, and what a tool said as it crashed is shown", async () => {
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [{ session: "s1", way: "mcp", state: "open", opened_at: 1 }, { session: "s2", way: "terminal", state: "open", opened_at: 1 }], ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { closed: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
   const view = automation(on);
   const made = await shown(view);
   await twice(made, `End the one opened ${when(1)} (1 of 2)`);
-  assert.deepEqual(kernel.asked("program.session"), [{ program: "tools", act: { close: { session: "s1" } } }]);
+  await twice(made, `End the one opened ${when(1)} (2 of 2)`);
+  assert.deepEqual(kernel.asked("program.session"), ["s1", "s2"].map((session) => ({ program: "tools", act: { close: { session } } })));
+  assert.equal(kernel.reading.has("program.output"), false);
   assert.ok(made.button(`${WATCH} (2 of 2)`));
   assert.throws(() => made.button(`${WATCH} (1 of 2)`));
   made.button("What it wrote as it ended").click();

@@ -49,8 +49,8 @@ use crate::deck;
 use crate::events::StandingChange;
 use crate::gate::{
     Admission, Basis, Caller, Ended, Execution, Footing, Found, GoOn, Going,
-    IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall,
-    Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
+    IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, MISDECLARED, Met, NOT_KNOWN, Named, PersonCaller,
+    RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
 };
 use crate::live::Live;
 use crate::people::Freshness;
@@ -426,7 +426,7 @@ struct Raised {
 impl Raised {
     /// Whether it was raised for the very call `met`.
     fn is_for(&self, person: PersonId, met: &Met) -> bool {
-        self.person == person && self.named == met.named && self.digest == met.digest
+        self.person == person && self.named == met.named && Some(self.digest) == met.digest
     }
 }
 
@@ -488,7 +488,7 @@ impl Signatures {
             card,
             person,
             named: met.named.clone(),
-            digest: met.digest,
+            digest: met.digest.ok_or(MISDECLARED)?,
             preview,
             state: Signing::Open,
         });
@@ -525,7 +525,7 @@ struct Row {
     person: Option<PersonId>,
     actor: Option<Actor>,
     named: Named,
-    digest: Digest,
+    digest: Option<Digest>,
     idem: Option<String>,
     /// Whether the Gate let it through. Only such a call holds its key: one
     /// that waited for a card is made again under the same.

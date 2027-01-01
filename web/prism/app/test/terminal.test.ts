@@ -10,10 +10,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Terminal } from "@xterm/headless/lib-headless/xterm-headless.mjs";
+
 import { following } from "../src/following.ts";
+import { Held } from "../src/held.ts";
 import { type Drawing, type Pressed, type Row, Screen } from "../src/screen.ts";
 import { heard, terminal } from "../src/terminal.ts";
-import { ILL, grok, login, opencode } from "./menus.ts";
+import { ENDLESS, ILL, grok, login, opencode } from "./menus.ts";
 import { Page, page, scrolled } from "./page.ts";
 
 const moment = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -164,6 +167,71 @@ test("a letter that another face may draw is held to its place, and one that is 
   assert.deepEqual(draws().rows[0]?.pieces, [{ text: "│ ", as: "" }, { text: "❯", as: "narrow" }, { text: " ", as: "" }, { text: "你", as: "wide" }, { text: "好", as: "wide" }, { text: " ok é", as: "" }]);
 });
 
+test("a sign is as many letters wide as programs count it, so that what follows it in its row stands in its column", async () => {
+  const { made, writes, draws } = screen();
+  for (const [sign, width] of [["✅", 2], ["❌", 2], ["🎉", 2], ["⚡", 2], ["⭐", 2], ["字", 2], ["⚠", 1], ["●", 1], ["│", 1], ["é", 1]] as const) {
+    await writes(`\u001b[2J\u001b[H${sign}`);
+    assert.equal(draws().caret.column, width, sign);
+  }
+  made.end();
+});
+
+test("no number that a program sends counts for more than its screen has room for, whatever it asks by it", async () => {
+  const { made, writes } = screen();
+  let all = ENDLESS.map((over) => over.repeat(50)).join("");
+  // Each sequence there may be, by what begins it, what stands in the midst of it and what ends it.
+  for (const begins of ["", "?", ">", "=", "<"]) {
+    for (const midst of ["", " ", "!", "\"", "$", "'", "*"]) {
+      for (let ends = 0x40; ends < 0x7f; ends++) all += `x\u001b[${begins}2147483647${midst}${String.fromCharCode(ends)}`;
+    }
+  }
+  const began = performance.now();
+  await writes(all);
+  assert.ok(performance.now() - began < 5_000, `${Math.round(performance.now() - began)} ms`);
+  made.end();
+
+  // It does as much as there is room for, and not nothing.
+  const after = async (text: string) => {
+    const one = screen({ columns: 20, rows: 5 });
+    await one.writes(`\u001bcone\r\ntwo\r\nthree\r\nfour\r\nfive\u001b[2;2H${text}`);
+    const { rows, caret } = one.draws();
+    one.made.end();
+    return [rows.map(textOf), caret];
+  };
+  for (const [over, room] of [["b", 100], ["I", 20], ["Z", 20], ["L", 5], ["M", 5], ["S", 5], ["T", 5]] as const) {
+    const most = await after(`x\u001b[${room}${over}`);
+    for (const number of [`${room + 1}`, "2147483647", "9".repeat(5_000), `000${room * 7};3`]) assert.deepEqual(await after(`x\u001b[${number}${over}`), most, `${number.slice(0, 20)}${over}`);
+  }
+  assert.deepEqual(await after("x\u001b[2147483647M"), [["one", "", "", "", ""], { row: 1, column: 0 }]);
+});
+
+test("a number is held to that however its sequence is written and wherever it is cut, and what has none too large is left as it is", async () => {
+  const size = { columns: 20, rows: 5 };
+  const room: Record<string, number> = { b: 100, I: 20, Z: 20, L: 5, M: 5, S: 5, T: 5 };
+  const terminal = new Terminal({ cols: size.columns, rows: size.rows, allowProposedApi: true, logLevel: "off" });
+  const heard: [string, number][] = [];
+  for (const final of Object.keys(room)) terminal.parser.registerCsiHandler({ final }, ([number]) => (heard.push([final, number as number]), true));
+  // What a sequence may begin with, be cut by, go on through and end with, and what the library drops: bytes of no letter, and a mark of the order of bytes.
+  const parts = ["\u001b", "[", "\u001b[", [0xc2, 0x9b], [0xc2], [0x9b], "9", "99", "2147483647", "0", "4", ";", ":", "?", " ", "!", "\n", "\u0000", "\u007f", "\u0018", "\u001a", "\u001b]", "\u001bP", "\u001b_", "\u0007", "\u001b\\", [0xc2, 0x9c], [0xff], [0xe2, 0x82], [0xef, 0xbb, 0xbf], [0xed, 0xa0, 0x80], "é", "字", "🎉", "x", ...Object.keys(room)].map((part) => (typeof part === "string" ? [...Buffer.from(part)] : part));
+  let state = 7;
+  const next = (below: number) => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return (state >>> 16) % below;
+  };
+  const held = new Held();
+  for (let nth = 0; nth < 4_000; nth++) {
+    const bytes = Uint8Array.from(Array.from({ length: 40 }, () => parts[next(parts.length)] as number[]).flat());
+    terminal.write(held.held(bytes, size));
+  }
+  await new Promise<void>((resolve) => terminal.write("", resolve));
+  assert.ok(heard.length > 1_000, `${heard.length} were read`);
+  assert.deepEqual(heard.filter(([final, number]) => number > (room[final] as number)), []);
+  for (const [final, most] of Object.entries(room)) assert.ok(heard.some(([of, number]) => of === final && number === most), final);
+
+  const as = new TextEncoder().encode(`${login("claude-code")}\u001b[20I\u001b[5L\u001b[3;2147483647L\u001b[38;2;215;119;87m\u001b[?2026h\u001b[2026 b 2147483647b`);
+  assert.equal(new Held().held(as, size), as);
+});
+
 test("a flood and a screen that is cleared a thousand times leave the last of it", async () => {
   const { made, writes, draws } = screen();
   await writes(Array.from({ length: 1_000 }, (_, nth) => `\u001b[2J\u001b[Htime ${nth}`).join(""));
@@ -191,6 +259,8 @@ test("a key says to the program what a terminal says for it", async () => {
   assert.deepEqual(["Enter", "Escape", "Tab", "Backspace", "Delete", "PageUp", "F1", "F5", "F12"].map((key) => says(key)), ["\r", "\u001b", "\t", "\u007f", "\u001b[3~", "\u001b[5~", "\u001bOP", "\u001b[15~", "\u001b[24~"]);
   assert.deepEqual([says("Tab", { shiftKey: true }), says("ArrowLeft", { ctrlKey: true }), says("ArrowUp", { shiftKey: true }), says("Enter", { altKey: true })], ["\u001b[Z", "\u001b[1;5D", "\u001b[1;2A", "\u001b\r"]);
   assert.deepEqual([says("c", { ctrlKey: true }), says("D", { ctrlKey: true }), says("[", { ctrlKey: true }), says(" ", { ctrlKey: true })], ["\u0003", "\u0004", "\u001b", "\0"]);
+  // WebKit on Linux has no name for Tab where Shift is held.
+  assert.equal(says("Unidentified", { code: "Tab", shiftKey: true }), "\u001b[Z");
   // By its place where the keyboard writes other letters.
   assert.equal(says("с", { ctrlKey: true, code: "KeyC" }), "\u0003");
   // A letter is written into the field, by whatever way its person has. What pastes, and what is the system's, is none of the program's.
@@ -447,6 +517,36 @@ test("what is pressed goes to the program as it is pressed, Tab and Escape too, 
   field.deletes();
   await moment(100);
   assert.equal(typed.at(-1), "\u007f");
+  // Come back to by the keyboard, WebKit has the caret before what stands there.
+  typed.length = 0;
+  for (const text of ["i", " ", "a b"]) {
+    field.selects(0);
+    field.types(text);
+  }
+  field.types(" ");
+  await moment(100);
+  assert.equal(typed.join(""), "i a b ");
+  made.end();
+});
+
+test("whoever reads further up and types has the end in sight again, by a letter as by any key", async () => {
+  const { element, field, log, key, writes, made } = await terminalOf();
+  writes("x\r\n".repeat(100));
+  await moment(100);
+  let top = 0;
+  Object.assign(log, { clientHeight: 300 });
+  Object.defineProperty(log, "scrollHeight", { value: 2_000 });
+  Object.defineProperty(log, "scrollTop", { get: () => top, set: (to: number) => (top = Math.min(to, 1_700)) });
+  const pastes = () => field.dispatch("paste", { clipboardData: { getData: () => "code" } });
+  for (const types of [() => field.types("a"), () => key("ArrowUp"), pastes, () => element.button("↓").click()]) {
+    top = 900;
+    log.dispatch("wheel", { deltaY: -1 });
+    writes("more\r\n");
+    await moment(100);
+    assert.equal(top, 900);
+    types();
+    assert.equal(top, 1_700);
+  }
   made.end();
 });
 
@@ -618,15 +718,23 @@ test("an address is pressed in any of its rows, and come to by the keyboard once
 test("a terminal that ended says so beneath its screen, which stays, and takes nothing any more", async () => {
   const { element, log, field, writes, typed, key, stream, overs, made } = await terminalOf();
   made.comes();
+  const said = (of: Page) => of.classed("quiet").find((one) => one.getAttribute("role") === "status")?.textContent;
+  assert.match(element.textContent, /Your keys go to claude/);
   writes("done\r\n[It ended: all is well]");
   stream().item({ ended: { reason: "It ended with status 1." } }, "2");
   await moment(100);
   assert.match(log.textContent, /^done\n\[It ended: all is well\]/);
-  assert.ok(element.textContent.includes("It ended: It ended with status 1."));
+  assert.equal(said(element), "It ended with status 1.");
+  assert.doesNotMatch(element.textContent, /Your keys go to/);
+  assert.equal(element.classed("keys").length, 0);
   assert.deepEqual([made.isOver, overs(), field.disabled, document.activeElement as unknown], [true, 1, true, log]);
   key("Enter");
   await moment(50);
   assert.deepEqual(typed, []);
-  for (const button of (element.classed("keys")[0] as Page).tagged("button")) assert.equal(button.disabled, true);
   made.end();
+  // A home that does not say why says that it is over.
+  const other = await terminalOf();
+  other.stream().item({ ended: {} }, "1");
+  assert.equal(said(other.element), "It ended.");
+  other.made.end();
 });

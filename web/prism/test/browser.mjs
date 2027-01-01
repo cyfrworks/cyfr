@@ -318,11 +318,11 @@ async function driven(address, isOurs, finds, ends) {
         await sleep(40);
       }
     },
-    /** Presses the key `name`, as the browser calls it, with Control held where that is said before it. */
+    /** Presses the key `name`, as the browser calls it, with Control or Shift held where that is said before it. */
     async key(name) {
-      const key = name.replace(/^Control\+/, "");
+      const [, held, key] = /^(Control\+|Shift\+)?(.+)$/.exec(name);
       const code = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 }[key] ?? key.toUpperCase().charCodeAt(0);
-      const pressed = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code, modifiers: name === key ? 0 : 2 };
+      const pressed = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code, modifiers: { "Control+": 2, "Shift+": 8 }[held] ?? 0 };
       await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...pressed }, page);
       await send("Input.dispatchKeyEvent", { type: "keyUp", ...pressed }, page);
       await sleep(40);

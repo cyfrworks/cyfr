@@ -22,7 +22,7 @@ use sanctum::{Admitted, Amount, Event, Grant, Items, Repeat, Source};
 use super::held::Live;
 use super::output::{Told, ended_by};
 use super::rows::{self, Program, Session};
-use super::sessions::{Does, Enter, Wants, entering, over, settle};
+use super::sessions::{Does, Enter, SESSION_OVER, Wants, entering, over, settle, stands};
 use super::{NO_SESSION, Programs};
 use crate::Opus;
 use crate::core::session::{Over, State};
@@ -100,8 +100,16 @@ impl Programs<'_> {
         }
     }
 
-    /// Gives a program's terminal what its person typed there, or its size.
+    /// Gives a program's terminal what its person typed there, or its size. A key
+    /// that is pressed writes nothing, and waits for nobody who does.
     pub async fn input(&self, op: Admitted<ProgramInput>) -> Result<(), Refusal> {
+        // What goes on is known here, with whose it is. Of any other name nothing
+        // more is asked, and whoever sends one is told the same whether it ended, is
+        // somebody else's or never was.
+        let id = RunId::parse(&op.args().session).ok();
+        let live = id.and_then(|id| self.opus.held.live(id));
+        let live = live.filter(|live| live.person == op.person());
+        let live = live.ok_or(SESSION_OVER)?;
         let (typed, size) = match &op.args().input {
             Input::Base64(typed) => (b64::decode(typed).ok_or(NOT_TYPED)?, None),
             Input::Size(size) => {
@@ -112,16 +120,20 @@ impl Programs<'_> {
         if size.is_none() && !(1..=MAX_CHUNK_BYTES).contains(&typed.len()) {
             return Err(NOT_TYPED);
         }
-        let id = RunId::parse(&op.args().session).map_err(|_| NO_SESSION)?;
-        // It is counted before any row is asked for, and for a session that is
-        // theirs alone: any other is refused by what the rows say of it.
-        let (store, theirs) = (self.opus.sanctum.store(), op.person());
-        if let Some(live) = self.opus.held.live(id).filter(|it| it.person == theirs) {
-            live.typed.takes(|| store.now(), typed.len())?;
-        }
-        let of = terminal_of(op.args().program.clone());
-        let enter = entering(move |tx| op.enter(tx));
-        let live = self.opus.admits(id, None, enter, of).await?;
+        let store = self.opus.sanctum.store();
+        live.typed.takes(|| store.now(), typed.len())?;
+        let (opus, asked) = (self.opus.clone(), live.clone());
+        let goes_on = store.read(move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let of = terminal_of(op.args().program.clone());
+            stands(&rows, asked.id, None, of)?;
+            Ok::<_, Refusal>(opus.still_stands(tx, &asked)?.then(|| tx.now().0))
+        });
+        let Some(now) = goes_on.await? else {
+            self.opus.ends(&live, Over::RIGHT_ENDED).await;
+            return Err(over(live.over()));
+        };
+        live.uses(now);
         let reached = self.opus.gives_to(&live).await?;
         let _changes = size.is_none().then(|| self.opus.held.changes(&live.server));
         let given = match size {

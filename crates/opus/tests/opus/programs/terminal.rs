@@ -3,10 +3,16 @@
 
 //! A program at its terminal, from the moment it is opened to its end.
 
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use arca::Lane;
 use opus::testkit::locus::backends::message::Size;
 use opus::testkit::locus::backends::{Code, Operation};
 
 use super::*;
+use crate::support::Folder;
 
 /// A home with a shell, which is played as `echoes` does.
 async fn with_shell() -> Home {
@@ -153,7 +159,7 @@ async fn a_terminal_takes_so_much_in_a_minute() {
     let stranger = person(people().seated[1]);
     let typed = typing("shell", one, &piece);
     let no = home.gives_as(&stranger, &typed).await.unwrap_err();
-    assert_eq!(no.class(), Class::NotFound);
+    assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
     for _ in 0..PIECES {
         gives(one).await.unwrap();
     }
@@ -185,12 +191,14 @@ async fn what_is_no_input_and_what_is_no_session_is_refused() {
     home.creates(&other).await.unwrap();
     let nobodys = RunId::mint(1, [9; 10]);
     for (name, id) in [("other", session), ("shell", nobodys), ("none", session)] {
+        // Whether it ever was is said of none that does not go on.
+        let typed = if id == nobodys {
+            (Class::Conflict, "session_ended")
+        } else {
+            (Class::NotFound, "session_not_found")
+        };
         let no = home.types(name, id, "x").await.unwrap_err();
-        assert_eq!(
-            refused(&no),
-            (Class::NotFound, "session_not_found"),
-            "{name}"
-        );
+        assert_eq!(refused(&no), typed, "{name}");
         assert_eq!(
             home.closes(name, id).await.unwrap_err().class(),
             Class::NotFound
@@ -206,7 +214,7 @@ async fn what_is_no_input_and_what_is_no_session_is_refused() {
         ..home
     };
     let no = stranger.types("shell", session, "x").await.unwrap_err();
-    assert_eq!(no.class(), Class::NotFound);
+    assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
     assert!(stranger.lists().await.is_empty());
     assert_eq!(
         stranger
@@ -215,6 +223,84 @@ async fn what_is_no_input_and_what_is_no_session_is_refused() {
             .len(),
         0
     );
+}
+
+/// What `work` comes to where it waits for nothing at all.
+fn at_once<T>(work: impl Future<Output = T>) -> Option<T> {
+    let mut told = Context::from_waker(Waker::noop());
+    match pin!(work).poll(&mut told) {
+        Poll::Ready(done) => Some(done),
+        Poll::Pending => None,
+    }
+}
+
+/// A key that is pressed writes nothing: with somebody at the home's one writer
+/// it goes to the program all the same. Whoever names a session that is none of
+/// theirs that goes on is told so without a look at any row, or at what they
+/// brought, however many names they make up.
+#[tokio::test]
+async fn typing_waits_for_no_writer_and_a_name_of_no_session_for_nothing() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let home = Home::within(&folder, backends, at).await;
+    home.signs_for(&shell(), false).await;
+    let session = home.opens("shell").await.unwrap();
+    let (process, _) = home.backends.running().remove(0);
+    let ended = home.opens("shell").await.unwrap();
+    home.closes("shell", ended).await.unwrap();
+    let nobodys = |nth: u64| RunId::mint(nth, [9; 10]);
+    let over = (Class::Conflict, "session_ended");
+
+    // Once the Gate let a call in, its owner has it.
+    let input = async |session: RunId, base64: &str| {
+        let input = json!({ "base64": base64 });
+        let args = json!({ "program": "shell", "session": session, "input": input });
+        let call = home
+            .sanctum
+            .gate()
+            .admit::<ProgramInput>(&home.who, raw(&args));
+        call.await.unwrap()
+    };
+    let typed = input(session, "eA==").await;
+    assert!(at_once(ProgramHandlers::input(&*home.opus, typed)).is_none());
+    for session in [ended, nobodys(0)] {
+        let typed = input(session, "no base64").await;
+        let said = at_once(ProgramHandlers::input(&*home.opus, typed));
+        let why = said.expect("it waits for something").unwrap_err();
+        assert_eq!((why.class, why.reason.as_str()), over);
+    }
+
+    // So many refusals of an hour are written down, and the rest is counted.
+    for nth in 0..100 {
+        home.types("shell", nobodys(nth), "x").await.unwrap_err();
+    }
+    let (at_work, begun) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let store = home.sanctum.store().clone();
+    let busy = tokio::spawn(async move {
+        let holds = store.write(Lane::Control, move |_| {
+            let _ = at_work.send(());
+            let _ = released.recv();
+            Ok::<_, Refusal>(())
+        });
+        holds.await.unwrap();
+    });
+    begun.await.unwrap();
+    let meanwhile = async {
+        for _ in 0..100 {
+            home.types("shell", session, "x").await.unwrap();
+        }
+        for nth in 0..1_000 {
+            let no = home.types("shell", nobodys(nth), "x").await.unwrap_err();
+            assert_eq!(refused(&no), over);
+        }
+    };
+    let meanwhile = tokio::time::timeout(Duration::from_secs(60), meanwhile);
+    meanwhile.await.expect("a key waits for the writer");
+    assert_eq!(home.backends.told(&process).len(), 100);
+    drop(release);
+    busy.await.unwrap();
 }
 
 /// Two at once are two sessions of one program, which the service is told to
