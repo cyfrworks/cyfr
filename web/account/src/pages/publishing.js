@@ -20,7 +20,7 @@ import {Refusal, refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
 import {here, namedByPasskey, requestByPasskey, toldApart} from "./common.js"
 import {shownTime} from "../local_time.js"
-import {$, attempt, copyCode, keyRow, only, say, tell} from "../view.js"
+import {$, attempt, copiesCode, keyRow, only, say, tell} from "../view.js"
 
 /** What a person calls a namespace: an @name, or a publisher's domain. */
 const called = (namespace) => (namespace.includes(".") ? namespace : `@${namespace}`)
@@ -151,7 +151,7 @@ export async function run(doc, env) {
   // The key's text is on the page from here until it is saved or the page left.
   const forget = () => {
     $(doc, "key").textContent = ""
-    $(doc, "copy").onclick = null
+    copiesCode($(doc, "copy"))
   }
   const make = async () => {
     const name = label.value.trim()
@@ -161,8 +161,7 @@ export async function run(doc, env) {
     label.value = ""
     draw()
     $(doc, "key").textContent = key
-    $(doc, "copy").textContent = "Copy"
-    $(doc, "copy").onclick = () => copyCode($(doc, "copy"), key)
+    copiesCode($(doc, "copy"), key)
     only(doc, "made")
   }
   makeKey.addEventListener("click", () => act(makeKey, make))

@@ -39,7 +39,7 @@ import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
-import {$, attempt, focusOn, copyCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
+import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
 
 export class Recovery {
   /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
@@ -264,8 +264,7 @@ export async function run(doc, env) {
     drawCode(doc, $(doc, "code"), code)
     // Every code of an account begins with what names the account (`recovery_code.js`).
     $(doc, "old-code").textContent = `${old} Both begin alike, since that part names your account. Tell them apart by how they end.`
-    $(doc, "copy").textContent = "Copy"
-    $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
+    copiesCode($(doc, "copy"), code)
     afterSaved = () => change(key)
     only(doc, "show-code")
   }

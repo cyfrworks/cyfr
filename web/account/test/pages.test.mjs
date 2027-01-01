@@ -2043,6 +2043,40 @@ describe("the way back after a loss", () => {
     for (const ends of ["passkey", "device", "recovery code", "publishing key", "CYFR app", "usually within five minutes"]) assert.ok(asks.includes(ends), ends)
   })
 
+  test("Copied is said of a code only while that one is on the clipboard, however late the writing of another ends", async () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    const writes = []
+    Object.defineProperty(globalThis, "navigator", {configurable: true, value: {clipboard: {writeText: (text) => new Promise((ends, refuses) => writes.push({text, ends, refuses}))}}})
+    try {
+      const page = await opened()
+      const copy = page.at("copy")
+      const lands = async (nth, how = "ends") => {
+        writes[nth][how]()
+        await settled()
+        return copy.textContent
+      }
+      await presses(page.at, "add-code")
+      void copy.onclick()
+      page.at("saved").click()
+      await until(() => !page.at("account").hidden && !page.at("saved")["aria-disabled"])
+      await presses(page.at, "replace")
+      // The first is written while the second is on the page, and once more after that one was.
+      assert.equal(await lands(0), "Copy")
+      void copy.onclick()
+      assert.deepEqual([writes[1].text, await lands(1)], [page.code(), "Copied"])
+      const first = copy.onclick
+      await presses(page.at, "replace")
+      void first()
+      void copy.onclick()
+      assert.equal(await lands(3), "Copied")
+      assert.equal(await lands(2), "Copy", "the one before is on the clipboard by now")
+      void copy.onclick()
+      assert.equal(await lands(4, "refuses"), "Copy")
+    } finally {
+      Object.defineProperty(globalThis, "navigator", own)
+    }
+  })
+
   test("a new code begins as every code of the account does, and its page says how to tell it from the old one, and what becomes of that", async () => {
     for (const [id, old] of [["add-code", "Your old code keeps working."], ["replace", "Keep your old code until this page says that everything is replaced."]]) {
       const page = await opened()

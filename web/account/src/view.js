@@ -265,12 +265,28 @@ export function drawCode(doc, slot, code) {
   )
 }
 
-/** Write `code` to the clipboard and say so on `button`; a refused write leaves the button as it was. */
-export async function copyCode(button, code, clipboard = globalThis.navigator?.clipboard) {
-  try {
-    await clipboard.writeText(code)
-    button.textContent = "Copied"
-  } catch (_error) {
-    // The code stays on screen to copy by hand or print.
+// What each button copies that is on the page.
+const copies = new Map()
+
+/**
+ * Have `button` copy `code`, or nothing. It says "Copied" while that is what was
+ * written to the clipboard last. A write may end long after its press, when the
+ * button is for another code already: the clipboard has the old one then, and
+ * the button says so of none. A refused write leaves it as it was.
+ */
+export function copiesCode(button, code, clipboard = globalThis.navigator?.clipboard) {
+  button.textContent = "Copy"
+  button.onclick = null
+  copies.delete(button)
+  if (code === undefined) return
+  copies.set(button, code)
+  button.onclick = async () => {
+    try {
+      await clipboard.writeText(code)
+    } catch (_error) {
+      // The code stays on screen to copy by hand or print.
+      return
+    }
+    for (const [one, its] of copies) one.textContent = its === code ? "Copied" : "Copy"
   }
 }
