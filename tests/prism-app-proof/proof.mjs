@@ -105,7 +105,7 @@ async function signsOut(host, held) {
   await until("the home's window gone", async () => !(await desk.shows()).includes(host));
   await desk.picture("signed-out");
   await desk.opens("again");
-  await signsIn(held, SAYS.live(host), SAYS.ready);
+  await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
   if (desk.notices) await openAgain(desk);
   await desk.picture("signed-in-again");
   said("signed out with a home open, the app asks its person to sign in, which a start of it leads to, and is at that home again once they have");
@@ -162,24 +162,6 @@ async function slice() {
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
 
-  {
-    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-    await desk.presses("button", "home.test, your CYFRs"); await desk.sees("Add a CYFR…"); await desk.keys("Escape"); await wait(800);
-    const ways = {
-      async press() { await desk.hand("holds", "60"); await desk.presses("button", "home.test, your CYFRs"); },
-      async held() { await desk.hand("holds", "500"); await desk.presses("button", "home.test, your CYFRs"); await desk.hand("holds", "60"); },
-      async key() { await desk.keys("Return"); },
-      async rests() { await desk.hand("holds", "60"); await desk.presses("button", "home.test, your CYFRs"); await wait(3000); },
-    };
-    for (let n = 0; n < 44; n++) {
-      const way = Object.keys(ways)[n % 4];
-      await ways[way](); await wait(700);
-      console.log(`TRIAL ${Date.now()} ${way}`);
-      await desk.hand("travels", "92", "146"); await wait(150); await desk.hand("travels", "95", "147"); await wait(150);
-      await desk.keys("Escape"); await wait(500);
-    }
-    throw new Error("the trial is through");
-  }
   if (!desk.isThere) {
     await sendsPicture(desk, said);
     await opensAgain("home.test");
@@ -191,7 +173,7 @@ async function slice() {
 
   // ── what its Aqua thinks with ───────────────────────────────
   await stores(desk, "OpenAI", KEY, said);
-  said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, and one press closes what says so");
+  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored; one press closes what says so");
 
   // ── a turn, and its card ────────────────────────────────────
   await app.writes("Hello there");
@@ -217,6 +199,8 @@ async function slice() {
   await desk.sees(SAYS.another);
   await desk.picture("the-menu-at-the-name");
   await app.leavesMenu();
+  await app.comesToAll("home.test");
+  said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it");
   await app.adds("work.test", work.setup);
   assert.doesNotMatch(await desk.shows(), /Hello there|weather/, "nothing of the one home is at the other");
   await desk.picture("another-home");
@@ -253,9 +237,9 @@ async function slice() {
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
   said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
-  // By the desktop's notice of what its Aqua answered there, where it shows any, and by the menu elsewhere, which marks that home.
+  // By the desktop's notice of what its Aqua answered there, where it shows any.
   if (desk.notices) await answered(desk, "home.test", said);
-  else await app.goes("home.test", SAYS.hasNews("home.test"));
+  else await app.goes("home.test");
   await desk.sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();

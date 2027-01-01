@@ -197,6 +197,8 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     installs: (file) => root(`${system.installs} ${inside(file)} >/tmp/installed 2>&1 || { cat /tmp/installed >&2; exit 1; }`),
     sees: (what, of = "prism") => hand("sees", of, what),
     presses: (role, called, of = "prism") => hand("presses", of, role, called),
+    /** Has it pressed by no hand, as a screen reader has it. */
+    acts: (role, called) => hand("acts", "prism", role, called),
     types: (role, called, words) => hand("types", "prism", role, called, words),
     /** Answers the card that stands with `label`, once its end has been read. */
     async answers(label) {
@@ -245,8 +247,6 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await hand("writes", "lovelace");
       await desk.presses("button", "Authenticate", "polkit");
     },
-    /** Calls the system's own question off. */
-    callsOff: () => desk.presses("button", "Cancel", "polkit"),
     /** Whether the system asks them whether it is them. */
     isAsked: async () => (await hand("shows", "polkit")).includes("To sign what CYFR shows you"),
 

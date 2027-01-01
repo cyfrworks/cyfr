@@ -6,9 +6,14 @@
 // buttons stands here and nowhere else in the proof. Which of them are pressed,
 // and what is to come of it, is each step's.
 
+import assert from "node:assert/strict";
 import { basename } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { until } from "./waits.mjs";
+
+/** How long a press by a hand counts (`COUNTS` in `shell/src/presses.rs`), and a while more: one by none counts after that. */
+const SEEN_MS = 11_000;
 
 /** What a page or a card says by which it is known. */
 export const SAYS = {
@@ -25,10 +30,10 @@ export const SAYS = {
   first: "Add a CYFR",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
+  /** The page that lists them all. */
+  all: "Your CYFRs",
   /** What is at the head of the strip, by which its person goes to another. */
   named: (host) => `${host}, your CYFRs`,
-  /** Its line in that menu, while something there is new to them. */
-  hasNews: (host) => `${host} · New`,
   live: (host) => `Live · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Add a model key so your Aqua can reply",
@@ -39,14 +44,13 @@ export const SAYS = {
   use: "Use a credential",
   request: "Send a request",
   store: "Store this credential",
-  unanswered: "Your computer got no answer to whether it is you. Nothing was signed.",
   stored: "Stored",
   notDone: "That was not done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
   // Notices of what CYFR asks or says itself, which say no more than this.
   word: "CYFR has something to tell you.",
-  ready: "You’re in.",
+  signedInAgain: "You’re signed in.",
   // An update.
   update: "Update to CYFR ",
   notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
@@ -57,11 +61,6 @@ export const SAYS = {
 /** What their person does on the app's pages, with the hands of `desk`. */
 export function pages(desk) {
   const presses = (called) => desk.presses("button", called);
-  const pressesLine = async (called) => {
-    console.log(`TRIAL ${Date.now()} presses ${called}`);
-    await desk.presses("menu item", called);
-    console.log(`TRIAL ${Date.now()} pressed`);
-  };
   /** Types the link to a home where the page asks for it, which opens it once it has let this computer in. */
   async function adds(host, link) {
     await desk.types("entry", "Link", link);
@@ -94,22 +93,32 @@ export function pages(desk) {
       await until("the menu's end", async () => !(await desk.shows()).includes(SAYS.another));
       await desk.sees("your CYFRs");
     },
+    /** Has the name of the home at `host` pressed by no hand, a while after the last press by one, and comes to the list of them all, where no menu is. */
+    async comesToAll(host) {
+      await sleep(SEEN_MS);
+      await desk.acts("button", SAYS.named(host));
+      await desk.sees(SAYS.all);
+      assert.ok(!(await desk.shows()).includes(SAYS.another), "a menu came for a press that nobody saw");
+      await desk.picture("all-homes");
+      await presses("Close");
+      await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+    },
     /** Adds their first home, for which the app asks as they have none. */
     addsFirst: adds,
     /** Adds another, by the menu. */
     async adds(host, link) {
       await app.looksAtHomes();
-      await pressesLine(SAYS.another);
+      await desk.presses("menu item", SAYS.another);
       await adds(host, link);
     },
-    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu, which is called `line`. */
-    async opens(host, line = host) {
+    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu. */
+    async opens(host) {
       await app.looksAtHomes();
-      await pressesLine(line);
+      await desk.presses("menu item", host);
     },
     /** The same, until it is there. */
-    async goes(host, line) {
-      await app.opens(host, line);
+    async goes(host) {
+      await app.opens(host);
       await desk.sees(SAYS.live(host));
       await desk.sees(SAYS.named(host));
     },

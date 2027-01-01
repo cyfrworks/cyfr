@@ -159,7 +159,7 @@ fn a_device_that_waits_is_let_in_by_a_passkey_there() {
     app.called.clear();
     app.comes_back(&link_of(&signed(&request)));
     let called = std::mem::take(&mut app.called);
-    assert_eq!(called, [None, Some(Calls::Ready)], "they are there yet");
+    assert_eq!(called, [None, Some(Calls::LetIn)], "they are there yet");
     assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
     assert!(!app.homes.surface.is_open());
     // The link that is pressed once more changes nothing, and alarms nobody.
@@ -759,11 +759,11 @@ fn what_is_signed_is_signed() {
         (app, request)
     };
     let (mut app, request) = begun();
-    for account in [1, 2] {
-        let other = signed_as(FakeLog::new(account).account(), &request);
+    for person in [1, 2] {
+        let other = signed_as(FakeLog::new(person).account(), &request);
         app.comes_back(&link_of(&other));
-        assert!(!app.says_unasked(), "{account}");
-        assert_eq!(app.passkey(), json!({"signed": {}}), "{account}");
+        assert!(!app.says_unasked(), "{person}");
+        assert_eq!(app.passkey(), json!({"signed": {}}), "{person}");
     }
     locked(false, &mut app);
     // It is the one that the system gave, and not the page's after it.

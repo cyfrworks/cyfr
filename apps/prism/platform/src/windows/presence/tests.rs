@@ -8,8 +8,10 @@ use std::task::{Context, Waker};
 
 use prism_host::outside::SystemClock;
 use prism_host::testkit::wait_for;
+use windows::Win32::Foundation::LRESULT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, SetForegroundWindow, WINDOW_EX_STYLE, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, PostQuitMessage, RegisterClassW,
+    SetForegroundWindow, WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::w;
 
@@ -27,6 +29,91 @@ fn a_prompt_nobody_waits_for_any_more_is_taken_away() {
     }
     assert_eq!(taken.get(), 1);
     assert_eq!(wait_for(or_taken_away(ready(7), take_away)), 7);
+}
+
+/// Stands in for a prompt of Hello's: a window of that kind, which is there for
+/// as long as nobody tells it to close.
+#[expect(unsafe_code, reason = "a window has no safe way in")]
+fn stands_in() -> IAsyncOperation<Came> {
+    unsafe extern "system" fn hears(
+        window: HWND,
+        message: u32,
+        what: WPARAM,
+        more: LPARAM,
+    ) -> LRESULT {
+        if message == WM_DESTROY {
+            // SAFETY: it ends the loop of the thread that has the window.
+            unsafe { PostQuitMessage(0) };
+        }
+        // SAFETY: it is what Windows handed over.
+        unsafe { DefWindowProcW(window, message, what, more) }
+    }
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(hears),
+        lpszClassName: PROMPT,
+        ..WNDCLASSW::default()
+    };
+    // SAFETY: both of what it points to last as long as the program. One that
+    // is there already stays.
+    unsafe { RegisterClassW(&class) };
+    IAsyncOperation::spawn(|| {
+        let (plain, none) = (WINDOW_EX_STYLE::default(), None);
+        // SAFETY: nothing is handed on to it.
+        unsafe {
+            CreateWindowExW(
+                plain, PROMPT, None, WS_POPUP, 0, 0, 0, 0, none, None, None, None,
+            )
+        }?;
+        messages();
+        Ok(Came::Canceled)
+    })
+}
+
+/// Waits until `is_so`, and no longer than a prompt could take.
+fn until(what: &str, is_so: impl Fn() -> bool) {
+    let over = (0..200).any(|_| {
+        sleep(AGAIN);
+        is_so()
+    });
+    assert!(over, "never: {what}");
+}
+
+#[test]
+fn a_prompt_that_is_taken_back_closes_and_no_other_does() {
+    let is_over = |it: &IAsyncOperation<Came>| it.Status() != Ok(AsyncStatus::Started);
+    let before = stands_in();
+    until("the one before", || prompts().count() == 1);
+    let others = prompts().collect::<Vec<_>>();
+
+    // It is taken back while its window is still to come.
+    let asked = IAsyncOperation::spawn(|| {
+        sleep(4 * AGAIN);
+        stands_in().join()
+    });
+    takes_away(asked.clone(), others.clone());
+    until("the end of the one that is taken back", || is_over(&asked));
+    assert_eq!(asked.GetResults(), Ok(Came::Canceled));
+    assert!(!is_over(&before), "it is another's");
+
+    // One that is over takes none away that comes after it.
+    takes_away(asked, others.clone());
+    let after = stands_in();
+    until("the one after", || prompts().count() == 2);
+    sleep(4 * AGAIN);
+    assert!(!is_over(&after), "it was asked anew");
+
+    // Of two that came since it was asked, the first is its own.
+    let later = stands_in();
+    until("a later one", || prompts().count() == 3);
+    takes_away(after.clone(), others.clone());
+    until("the end of the one after", || is_over(&after));
+    sleep(4 * AGAIN);
+    assert!(!is_over(&later), "it is another's, or was asked anew");
+
+    takes_away(later.clone(), others);
+    until("the end of the later one", || is_over(&later));
+    takes_away(before.clone(), Vec::new());
+    until("the end of the one before", || is_over(&before));
 }
 
 /// Only what Windows calls verified is a person.

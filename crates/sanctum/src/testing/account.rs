@@ -247,6 +247,16 @@ impl Account {
         log
     }
 
+    /// The account's log with one more entry, in which its recovery key replaces
+    /// everything: it lists a passkey, and its device only where that `is_back`.
+    pub fn replaced(&self, is_back: bool) -> Vec<String> {
+        let mut change = self.recovery_of_all();
+        if let Change::Recover { keys, .. } = &mut change {
+            keys.truncate(1 + usize::from(is_back));
+        }
+        self.log_with([change])
+    }
+
     /// The same with one more, in which its recovery key recovers it and lists
     /// the very keys it had before.
     pub fn mended(&self) -> Vec<String> {

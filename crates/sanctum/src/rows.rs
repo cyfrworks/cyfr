@@ -337,6 +337,10 @@ pub(crate) struct LinkPeerRow {
     pub(crate) device: Option<Digest>,
     /// Whether a declared restore suspended it, with its device.
     pub(crate) suspended: bool,
+    /// Whether the computer whose installation it is was let in here, under this key
+    /// of its or another, and its person has not sent it away since
+    /// (`devices::end_places`).
+    pub(crate) was_let_in: bool,
     pub(crate) at: u64,
 }
 
