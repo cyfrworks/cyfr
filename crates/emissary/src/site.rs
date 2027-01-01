@@ -157,11 +157,9 @@ impl Site {
         // Whoever is at the computer itself comes to its own names with nothing
         // between. What a proxy passed on came from elsewhere, whatever name its
         // sender wrote.
-        let is_passed_on = || {
-            let mut said = [FORWARDED_FOR, FORWARDED_PROTO].iter();
-            said.any(|it| headers.contains_key(it))
-        };
-        if ingress == Ingress::Proxy && is_own_name(name) && is_passed_on() {
+        let is_passed_on =
+            headers.contains_key(FORWARDED_FOR) || headers.contains_key(FORWARDED_PROTO);
+        if ingress == Ingress::Proxy && is_own_name(name) && is_passed_on {
             return None;
         }
         // The proxy in front of the home, and the hosting daemon, remove
