@@ -121,6 +121,8 @@ await proof(async (keep) => {
   await sign();
   const going = await sees("the window, open again", (now) => now?.steps[0]?.[1] === "Installing…");
   assert.equal(going.title, "Set up Claude Code");
+  // The keyboard is at the step that goes on, and what comes next is after that.
+  await page.waitFor(APP, "the keyboard at the step that goes on", () => document.hasFocus() && document.activeElement.querySelector(":scope.step h3")?.textContent === "Install");
   // The window says it, and nothing of the kernel's lies over that.
   assert.equal(await page.call(KERNEL, (selector) => document.querySelector(selector) === null, FORM), true);
   await shoot("window-2-installing");

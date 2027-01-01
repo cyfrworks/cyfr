@@ -276,7 +276,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     const unsure = state === "unknown" && !isFree && !isAsked ? `${title} can’t say whether it is signed in. Your Aqua’s first answer shows it.` : "";
     // Free models answer without it: whoever has a provider of their own may sign in, and nobody has to.
     const isSigned = isDone && (!isFree || state === "signed_in" || state === "key");
-    second.draws(isSigned ? "done" : isThere && !isFree ? "now" : "later", isFree && !isSigned ? "Optional" : isThere && is && program ? says(is, program).word : "", isThere ? trouble || (came?.says ?? unsure) : "", isThere && (!isDone || isFree) ? (state === "unsaid" ? again : sign) : undefined);
+    second.draws(isSigned ? "done" : isThere && !isFree ? "now" : "later", isFree && !isSigned ? "Optional" : isThere && is && program ? says(is, program).word : "", isThere ? trouble || (came && !came.isDone ? came.says : unsure) : "", isThere && (!isDone || isFree) ? (state === "unsaid" ? again : sign) : undefined);
 
     // It is offered to the Aqua once it can answer, or nobody can tell but by asking.
     const isUsed = aqua !== undefined && "program" in aqua && aqua.program === program?.program;

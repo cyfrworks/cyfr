@@ -131,7 +131,7 @@ test("in every order of two looks, an act, what its person did at its terminal a
 });
 
 test("what came of the last act is said beside how a program stands, and never in its place", () => {
-  const not = (why: "failed" | "signed_out" | "unsupported") => cameOf({ program: "claude-code", why, says: "log in" });
+  const not = (why: "failed" | "signed_out" | "unsupported") => cameOf({ not_done: { program: "claude-code", why, says: "log in" } }, "Claude Code") as Came;
   // One that is ready is so after an update that came to nothing, whatever it was.
   for (const came of [not("failed"), not("signed_out"), not("unsupported"), { says: "Its terminal is open. End it first." }]) {
     const is = heard({ looks: 1 }, saw(1, ready), { acts: 2 }, { did: 2, came }, { looks: 3 }, saw(3, ready));
@@ -143,6 +143,16 @@ test("what came of the last act is said beside how a program stands, and never i
   for (const [state, why, next] of [["missing", "failed", "Install again"], ["missing", "unsupported", undefined], ["outdated", "failed", "Update"], ["outdated", "signed_out", "Sign in"], ["outdated", "unsupported", undefined], ["signed_out", "signed_out", "Sign in"]] as const) {
     assert.deepEqual(reads(heard({ looks: 1 }, saw(1, { state }), { acts: 2 }, { did: 2, came: not(why) }, { looks: 3 }, saw(3, { state }))).slice(1), [next, not(why).says], `${state}, ${why}`);
   }
+});
+
+test("an update that found nothing newer says so beside how the program stands, until it is looked at anew", () => {
+  const did = (did: "installed" | "updated" | "unchanged" | "unknown", was?: Stands["state"]) => cameOf({ done: { program: "claude-code", did } }, "Claude Code (work)", was);
+  for (const one of ["installed", "updated", "unknown"] as const) assert.equal(did(one), undefined);
+  const is = heard({ looks: 1 }, saw(1, ready), { acts: 2 }, { did: 2, came: did("unchanged", "signed_in") }, { looks: 3 }, saw(3, ready));
+  assert.deepEqual([reads(is), reads(after(after(is, { wanted: true }), { looks: 4 }))[2]], [["Ready · Max", undefined, "Claude Code (work) is up to date."], undefined]);
+  // One that is too old still is not said to be up to date, and is no failed install.
+  assert.equal(did("unchanged", "outdated")?.says, "No newer version of Claude Code (work) was found.");
+  assert.equal(nextOf({ state: "missing", isAsked: false, came: did("unchanged") }, program(), false)?.says, "Install");
 });
 
 test("a program is known at its revision, and of one that was emptied nothing is known any more", () => {

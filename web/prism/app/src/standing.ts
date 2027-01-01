@@ -47,9 +47,11 @@ export interface Stands {
   isInstallable?: boolean | undefined;
 }
 
-/** What an act came to that was not done. It is said beside how the program stands: that is as it was, or as it says by then. */
+/** What an act came to, where it was not done or changed nothing. It is said beside how the program stands: that is as it was, or as it says by then. */
 export interface Came {
   says: string;
+  /** It was done: nothing stands in the way. */
+  isDone?: true;
   /** What its person has to do first, where that is known: sign in to it, or do it by hand. */
   first?: "sign_in" | "by_hand" | undefined;
 }
@@ -66,7 +68,7 @@ export type Step =
   /** It is asked, and what came of that one: how it stood at a revision, or nothing where nobody could ask it. */
   | { looks: number }
   | { saw: number; as?: { revision: number; stands: Stands; at: number } | undefined }
-  /** Something is done with it that takes a while, and what came of that one where it was not done. */
+  /** Something is done with it that takes a while, and what came of that one where nothing else tells it. */
   | { acts: number }
   | { did: number; came?: Came | undefined }
   /** It may stand in another way since, by what was done here: somebody was at its terminal, or asks anew. Where it `isBare`, its folder was emptied. */
@@ -113,7 +115,8 @@ export function after(is: Course, step: Step): Course {
   const anew = { looks: undefined, models: undefined, isAnswered: undefined, crew: undefined, isOwed: true };
   // A list that was read before the last one says nothing new. At a later revision it is another program, whatever is done with the one before.
   if ("listed" in step) return step.listed > is.revision ? { ...is, ...anew, revision: step.listed, stands: undefined, came: undefined } : is;
-  if ("wanted" in step) return { ...is, isOwed: true };
+  // That it was up to date is of then.
+  if ("wanted" in step) return { ...is, isOwed: true, came: is.came?.isDone ? undefined : is.came };
   if ("changed" in step) return { ...is, ...anew, came: undefined, ...(step.isBare && { stands: undefined }) };
   if ("looks" in step) return { ...is, looks: step.looks, isOwed: false };
   if ("acts" in step) return { ...is, ...anew, acts: step.acts, came: undefined };
@@ -177,8 +180,10 @@ const NOT_DONE: Record<Extract<ProgramInstallAnswer, { not_done: unknown }>["not
 };
 /** What a program said, between marks as its own. */
 const itSaid = (says: string) => says && `It said: ${quoted(says, says.length)}`;
-/** What an install came to that was not done. */
-export function cameOf({ why, says }: Extract<ProgramInstallAnswer, { not_done: unknown }>["not_done"]): Came {
+/** What an install of the program called `title` came to, which stood as it `was` before. What it changed is seen by how the program stands. */
+export function cameOf(answer: ProgramInstallAnswer, title: string, was?: State): Came | undefined {
+  if ("done" in answer) return answer.done.did === "unchanged" ? { says: was === "outdated" ? `No newer version of ${title} was found.` : `${title} is up to date.`, isDone: true } : undefined;
+  const { why, says } = answer.not_done;
   const not = NOT_DONE[why];
   return { ...not, says: [not.says, itSaid(says)].filter(Boolean).join(" ") };
 }
@@ -220,13 +225,13 @@ export type Act = "install" | "update" | "sign_in" | "ask" | "aqua";
 const ACTS: Record<Act, string> = { install: "Install", update: "Update", sign_in: "Sign in", ask: "Refresh", aqua: "Ask Aqua" };
 /** What is to be done next about `program` as it stands. `isUsed` is whether the person's Aqua uses it: then one that cannot say whether it is signed in is asked something. */
 export function nextOf({ state, isInstallable, came }: Standing, program: Pick<Program, "command">, isUsed: boolean): { act: Act; says: string } | undefined {
-  const next = (act: Act, says = ACTS[act]) => ({ act, says });
+  const next = (act: Act, says: string | false | undefined = undefined) => ({ act, says: says || ACTS[act] });
   switch (state) {
     case "missing":
     case "outdated":
       if (came?.first === "sign_in") return next("sign_in");
       if (isInstallable === false || came?.first === "by_hand") return undefined;
-      return state === "outdated" ? next("update") : next("install", came && "Install again");
+      return state === "outdated" ? next("update") : next("install", came && !came.isDone && "Install again");
     case "signed_out":
       return next("sign_in");
     case "unknown":
