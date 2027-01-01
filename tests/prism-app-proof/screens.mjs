@@ -11,7 +11,6 @@
 import { until } from "../../web/prism/test/browser.mjs";
 import { run } from "../slice-proof/stack.mjs";
 
-/** An X server, with openbox for its windows and i3lock for its lock. */
 /**
  * The lockers of a desktop: how each is begun for a session, how it is asked to
  * lock, by what it says that it does, and what it wants before a password. The
@@ -37,6 +36,7 @@ const LOCKERS = {
   }),
 };
 
+/** An X server, with openbox for its windows and the locker that the desktop has. */
 export async function x11({ name, root, ada, text, hand, locker: kind }) {
   const session = await text(root("loginctl show-user ada --property Display --value"));
   await ada("--unit=windows", "openbox");
