@@ -1538,7 +1538,7 @@ test("a feed that brings nothing new says so in its row, since when and why, and
   const since = `Nothing new since ${when(1_000)}: `;
   for (const [came_to, pill, why] of [
     // Nobody watches a run of a feed: it ended as it asked, and an answer that comes later is in time for the next.
-    ["lapsed", "Waits for you", "its last run asked you something, and what you always allow holds for its next one."],
+    ["lapsed", "Asked you last time", "its last run asked you something, and what you always allow holds for its next one."],
     ["failed", "Not working", "its last run failed."],
     ["unfit", "Not working", "what it returned is not what “Holds to” takes."],
     ["gone", "Not working", "how its last run ended is not kept any more."],
