@@ -57,7 +57,7 @@ const NO_SUCH_TOOL: Refusal = Refusal::new(
 const MALFORMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("arguments_malformed"),
-    "The call's arguments do not read.",
+    "The call's arguments couldn't be read.",
 );
 const TOO_LONG: Refusal = Refusal::new(
     Class::InvalidArgument,

@@ -57,7 +57,8 @@ pub enum Notice {
 const UNSAID: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("witness_unread"),
-    "The home's rollback witness does not answer.",
+    "CYFR can't check right now that its data wasn't rolled back, so it does nothing that \
+     depends on it. Try again in a moment.",
 );
 
 /// How long after a witness did not answer it is asked again.

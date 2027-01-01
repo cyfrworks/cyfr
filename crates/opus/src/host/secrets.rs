@@ -72,7 +72,10 @@ impl Wanted {
         let (attached, named) = (its().next().is_some(), &self.asked.named);
         let (kind, message) = match self.callback {
             _ if attached => ("disclosure_refused", named.clone()),
-            Callback::OauthToken => ("denied", format!("No need of its is for {named}.")),
+            Callback::OauthToken => (
+                "denied",
+                format!("It doesn't ask for a credential named {named}."),
+            ),
             _ => ("secret_denied", named.clone()),
         };
         denied(live, kind)?;

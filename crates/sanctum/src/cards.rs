@@ -48,12 +48,12 @@ use crate::{Admitted, Core};
 const UNSIGNED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("signature_missing"),
-    "This is confirmed with a signature, and none came.",
+    "This needs your passkey, and it wasn't used.",
 );
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
-    "Sign in to this home to confirm this.",
+    "Sign in to this CYFR to confirm this.",
 );
 
 /// What a guarded call is about to do: one for each kind of line.
@@ -589,7 +589,7 @@ impl Allowed {
 const RAN_OUT: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("account_ran_out"),
-    "The account's sign-in ran out before this was sent. Try again.",
+    "The account's sign-in expired before this was sent. Try again.",
 );
 
 /// A credential as it was last entered or narrowed: one that was since is
@@ -1251,12 +1251,16 @@ impl At {
 /// sign for what they cannot see.
 pub(crate) fn unshowable(why: &Unconfirmable) -> Refusal {
     let message = match why {
-        Unconfirmable::TooLong(_) => "This is too long to be shown before it is confirmed.",
-        Unconfirmable::NotShown(_) => "This holds characters that cannot be shown.",
+        Unconfirmable::TooLong(_) => {
+            "This is too long to show on a card, so it can't be confirmed."
+        }
+        Unconfirmable::NotShown(_) => "This contains characters that can't be shown.",
         Unconfirmable::Invalid(_)
         | Unconfirmable::InvalidRpId
         | Unconfirmable::PreviewMismatch
-        | Unconfirmable::SecretInPreview => "This cannot be shown before it is confirmed.",
+        | Unconfirmable::SecretInPreview => {
+            "This can't be shown on a card, so it can't be confirmed."
+        }
     };
     Refusal::new(
         Class::InvalidArgument,
@@ -1922,7 +1926,7 @@ fn registry_asker<'x, O: Operation>(
     const NOT_ITS_PERSON: Refusal = Refusal::new(
         Class::Forbidden,
         Reason::new("registry_not_its_person"),
-        "Only its person can do this.",
+        "Only the person it belongs to can do this.",
     );
     let owner = call.enter(tx)?;
     let leave = call.goes_with();

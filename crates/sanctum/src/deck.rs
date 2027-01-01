@@ -156,7 +156,7 @@ const CHANGED: Refusal = Refusal::new(
 const NOT_HERE: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("verdict_not_allowed_here"),
-    "This cannot be answered so from here. Open CYFR to answer it.",
+    "You can't answer this from here. Open CYFR to answer it.",
 );
 const EACH_TIME: Refusal = Refusal::new(
     Class::Forbidden,
@@ -165,7 +165,7 @@ const EACH_TIME: Refusal = Refusal::new(
 );
 /// What is always allowed is allowed to a tool, and a version that nobody chose
 /// is none yet.
-const ONCE_CHOSEN: &str = "After you choose this version you can always allow it.";
+const ONCE_CHOSEN: &str = "You can always allow this once you use this version.";
 const NOT_CHOSEN: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("version_not_chosen"),
@@ -174,13 +174,13 @@ const NOT_CHOSEN: Refusal = Refusal::new(
 const NOT_SIGNED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("confirmation_not_signed"),
-    "This was not confirmed.",
+    "This wasn't confirmed.",
 );
 /// What a card said of the thing it is for is so no more.
 const OUTDATED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("confirmation_outdated"),
-    "What you signed for is no longer as you were shown, and nothing was changed. Look at it again.",
+    "This changed after you confirmed it, so nothing was done. Look at it again.",
 );
 const USED: Refusal = Refusal::new(
     Class::Conflict,
@@ -193,19 +193,19 @@ const USED: Refusal = Refusal::new(
 pub(crate) const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
-    "Sign in to this home to confirm this.",
+    "Sign in to this CYFR to confirm this.",
 )
 .at(Stage::Fresh);
 const REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
     prima::refusal::CARD_REFUSED,
-    "This was refused, so it was not done.",
+    "This was denied, so it wasn't done.",
 )
 .at(Stage::Fresh);
 const DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("line_denied"),
-    "This was not allowed.",
+    "This wasn't allowed.",
 );
 /// Why a call is not made that its person said nothing about: the card for it
 /// ran out, or none could be raised that whoever asks could have waited for.
@@ -213,13 +213,13 @@ pub const UNANSWERED: Reason = Reason::new("line_unanswered");
 const NOBODY_ANSWERED: Refusal = Refusal::new(
     Class::Timeout,
     UNANSWERED,
-    "Nobody answered the card for this, so it was not done, and it is not asked about again in \
-     this turn. Say what is left undone.",
+    "Nobody answered the card for this, so it wasn't done, and it won't be asked again in this \
+     turn. Say what is left undone.",
 );
 const ANOTHER: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("line_number_reused"),
-    "This call's number was used for another.",
+    "This request's number was already used for another one.",
 );
 pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
     Class::Forbidden,
@@ -229,22 +229,22 @@ pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
 const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
-    "No credential here fits this request.",
+    "None of your credentials fits this request.",
 );
 const PLACED_ELSEWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_placed_elsewhere"),
-    "That credential is sent another way.",
+    "That credential is sent in a different way.",
 );
 const FIELD_UNSAID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_field_unsaid"),
-    "A bundle holds several secrets. Say which of its fields the program is given.",
+    "A bundle holds several secrets. Choose which field the program gets.",
 );
 const NOT_FOR_SERVER: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_credential_elsewhere"),
-    "No credential of your vault that you can use is that one and may be sent to this address.",
+    "You have no such credential that may be sent to this address.",
 );
 const REGISTRY_CREDENTIAL_GONE: Refusal = Refusal::new(
     Class::SetupRequired,
@@ -255,7 +255,7 @@ const REGISTRY_CREDENTIAL_GONE: Refusal = Refusal::new(
 const NOT_FOR_REGISTRY: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("registry_credential_unfit"),
-    "Choose a credential you keep for registries, one that may be sent to this address with GET and HEAD.",
+    "Choose a registry login that may be sent to this address with GET and HEAD.",
 );
 const NO_TOOL: Refusal = Refusal::new(
     Class::NotFound,
@@ -265,12 +265,12 @@ const NO_TOOL: Refusal = Refusal::new(
 const NOT_ASKED_ABOUT: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("operation_not_asked_about"),
-    "This is nothing a turn's person is asked about.",
+    "This isn't something a card asks about.",
 );
 const UNDECLARED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("path_undeclared"),
-    "This path is not one its manifest names.",
+    "This entry isn't allowed to use that path.",
 );
 const ASKER_OVER: Refusal = Refusal::new(
     Class::Conflict,
@@ -280,18 +280,17 @@ const ASKER_OVER: Refusal = Refusal::new(
 const NO_ANSWER: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("answer_not_found"),
-    "There is no such standing answer.",
+    "This is no longer among what you always allow.",
 );
 pub(crate) const UNSHOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("line_not_shown"),
-    "This cannot be shown before it is allowed.",
+    "This can't be shown on a card, so it can't be allowed.",
 );
 const MORE_THAN_A_CARD: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("line_not_shown"),
-    "This is more than a card can show, so nobody was asked and nothing was done. Do less of it \
-     at once.",
+    "This is more than a card can show, so nobody was asked and nothing was done. Do less at once.",
 );
 
 /// The same of what so many people read that one card cannot name them all: a
@@ -301,8 +300,8 @@ fn too_many_read(all: usize) -> Refusal {
         class: Class::InvalidArgument,
         reason: Reason::new("audience_not_shown"),
         message: format!(
-            "{all} people read there, more than one card can name, so nobody was asked and \
-             nothing was done. Do it where fewer read."
+            "{all} people can read this thread, more than one card can name, so nobody was \
+             asked and nothing was done. Do it in a thread with fewer people."
         )
         .into(),
         stage: MORE_THAN_A_CARD.stage,
@@ -488,7 +487,7 @@ fn facts_of(facts: &[ShownFact]) -> Vec<CardFact<'_>> {
 fn longer() -> ShownFact {
     ShownFact {
         label: "More".to_owned(),
-        value: "It is longer than a message here holds. Read all of it in CYFR.".to_owned(),
+        value: "It is too long for a message here. Read all of it in CYFR.".to_owned(),
         untrusted: false,
         kind: FactKind::Plain,
     }
@@ -2712,7 +2711,7 @@ fn narrow(
     const NOT_BROADENED: Refusal = Refusal::new(
         Class::InvalidArgument,
         Reason::new("answer_not_for_any"),
-        "This answer is for the one who asked, and for nobody else.",
+        "This can only be allowed to the one that asked.",
     );
     let answer = own_answer(rows, athanor, id, now)?;
     let may_be = may_be_for_any(&answer);
@@ -3224,8 +3223,8 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
                 ..
             } if asked.is_none() => Refusal {
                 message: format!(
-                    "{} It needs one for {} at {}, sent as {placement}. Add one under Credentials \
-                     in Settings, or replace yours there.",
+                    "{} It needs one for {} at {}, sent as {placement}. Add one under Settings \
+                     → Credentials, or replace yours there.",
                     NO_CREDENTIAL.message,
                     to.method.word(),
                     channels::at(&to.host, destination.port),
@@ -3365,8 +3364,8 @@ fn answered(row: &CardRow) -> Refusal {
         (CardState::Settled | CardState::Spent, Some(verdict)) => {
             format!("This card was already answered: {}.", verdict.said()).into()
         }
-        (CardState::Withdrawn, _) => "This card was withdrawn.".into(),
-        (CardState::Expired, _) => "This card has expired.".into(),
+        (CardState::Withdrawn, _) => "This card is no longer needed.".into(),
+        (CardState::Expired, _) => "This card has timed out.".into(),
         (CardState::Open | CardState::Left | CardState::Settled | CardState::Spent, _) => {
             SETTLED.message
         }
@@ -3661,8 +3660,8 @@ pub(crate) fn is_for_registry(
     }
     if !goes_in(&kept, placement) {
         let message = format!(
-            "Choose a credential you keep for registries that is sent as {placement}. \
-             This one is sent another way."
+            "Choose a registry login that is sent as {placement}. This one is sent in a \
+             different way."
         );
         return Err(Refusal {
             message: message.into(),
@@ -3702,7 +3701,8 @@ pub(crate) const NOT_CONFIRMED: Refusal = Refusal::new(
 const ASKS_NOTHING: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_asks_nothing"),
-    "This credential's paths allow nothing that a program asks this provider. Choose another, or add one that does under Credentials in Settings.",
+    "This credential's paths allow nothing that a program asks this provider. Choose another, \
+     or add one that does under Settings → Credentials.",
 );
 
 /// Something a definition is given: the line its answer is to, the
@@ -3931,8 +3931,8 @@ fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
         _ => "Replace it",
     };
     let message = format!(
-        "This needs a credential that is sent as {placement}, and the one it has is not. \
-         {mends} under Credentials in Settings, sent so."
+        "This needs a credential that is sent as {placement}, and the one it has isn't. {mends} \
+         that way under Settings → Credentials."
     );
     Err(Refusal {
         message: message.into(),
@@ -4465,7 +4465,7 @@ pub(crate) fn channel(
     const ENDED: Refusal = Refusal::new(
         Class::Forbidden,
         Reason::new("channel_ended"),
-        "This chat is not paired.",
+        "This chat isn't connected.",
     );
     let carried = channels::carried(rows, standing, now)?.ok_or(ENDED)?;
     let token =

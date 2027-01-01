@@ -43,7 +43,7 @@ const MAX_SAID_CHARS: usize = 1_024;
 const SILENT: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("brain_silent"),
-    "The program did not answer in time.",
+    "The program didn't respond in time.",
 );
 
 /// What a person is told of a version that a program named.

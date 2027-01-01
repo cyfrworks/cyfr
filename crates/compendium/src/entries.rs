@@ -39,44 +39,44 @@ use crate::{builds, registry};
 pub(crate) const NO_VERSION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("version_missing"),
-    "This needs the version, as in r:local.weather:1.0.0.",
+    "This needs a version, as in r:local.weather:1.0.0.",
 );
 const NOT_ALL: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("version_not_wanted"),
-    "An entry is removed whole: name it without a version.",
+    "An entry is removed with all its versions. Name it without a version.",
 );
 const NOT_ANOTHER: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("fork_name_wrong"),
-    "Yours needs a name of its own, of the same kind and without a version.",
+    "Your copy needs its own name, of the same kind and without a version.",
 );
 const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_exists"),
-    "You already have an entry of that name.",
+    "You already have an entry with that name.",
 );
 
 const NOT_ONE_VERSION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("version_not_wanted"),
-    "An entry is switched off whole: name it without a version.",
+    "An entry is switched off with all its versions. Name it without a version.",
 );
 /// A scroll that was read for its person to be asked about is another by now.
 const CHANGED_MEANWHILE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_changed"),
-    "The entry changed meanwhile. Try again.",
+    "The entry changed in the meantime. Try again.",
 );
 
 /// What a run began with is there no more, though something of its name is.
 const MADE_ANEW: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_made_anew"),
-    "This version was removed and made again since it began to run.",
+    "This version was removed and created again since this run started.",
 );
 
-const NONE_FOUND: &str = "None found, and some settings could not be read";
+const NONE_FOUND: &str = "None found, but some settings couldn't be read";
 
 /// An entry's one version, as it was stored.
 #[derive(Debug, Clone, PartialEq)]
@@ -743,7 +743,7 @@ fn of_scroll(held: &Held, runs: &Runs) -> Vec<Fact> {
         }
     }
     if !runs.unread.is_empty() {
-        facts.extend(Fact::names("Settings CYFR cannot read", &runs.unread));
+        facts.extend(Fact::names("Settings CYFR can't read", &runs.unread));
     }
     facts
 }

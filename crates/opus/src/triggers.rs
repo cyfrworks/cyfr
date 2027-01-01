@@ -74,7 +74,7 @@ const MOST: u64 = 128;
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("trigger_limit"),
-    "You have as many schedules, webhooks and feeds as you may. End one first.",
+    "You have as many schedules, webhooks and feeds as you can have. End one first.",
 );
 const UNUSED: Refusal = Refusal::new(
     Class::NotFound,
@@ -84,12 +84,12 @@ const UNUSED: Refusal = Refusal::new(
 const OVER: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_over"),
-    "Its time has passed. Give it another first.",
+    "Its time has passed. Set another time first.",
 );
 const NO_FUNCTION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("function_unknown"),
-    "This reagent has no function of that name to call.",
+    "This reagent has no function with that name.",
 );
 
 /// What is found in the list of what is due.
@@ -488,7 +488,7 @@ pub(crate) fn given_back<'x>(
     const NOT_ACTING: Refusal = Refusal::new(
         Class::Conflict,
         Reason::new("trigger_not_acting"),
-        "This does not act for you just now.",
+        "This isn't active for you right now.",
     );
     let standings = opus.sanctum.standings();
     standings.reenable(tx, owner, id, None)?;

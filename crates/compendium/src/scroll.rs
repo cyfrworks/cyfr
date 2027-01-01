@@ -56,22 +56,22 @@ const RECORD: &str = ".cyfr-pack.json";
 const PATH_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("scroll_path_invalid"),
-    "A scroll has a file at a path no program could be given.",
+    "This scroll has a file with a path that programs can't use.",
 );
 const NAME_KEPT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("scroll_name_reserved"),
-    "A scroll has no file .cyfr-pack.json of its own: CYFR keeps that name.",
+    "A scroll can't have a file named .cyfr-pack.json: CYFR uses that name itself.",
 );
 const NO_PACK: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("scroll_empty"),
-    "A scroll holds a SKILL.md, a skills/ folder with one in it, or a plugin's manifest.",
+    "A scroll needs a SKILL.md, a skills/ folder with one in it, or a plugin's manifest.",
 );
 pub(crate) const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("scrolls_too_large"),
-    "Your scrolls would be more than a program can be given. Switch some off first.",
+    "That would be more scrolls than a program can use. Switch some off first.",
 );
 pub(crate) const NOT_CHANGED_HERE: Refusal = Refusal::new(
     Class::InvalidArgument,

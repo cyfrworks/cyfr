@@ -182,7 +182,7 @@ async fn an_argument_that_is_refused_is_named_with_what_it_may_be() {
         (
             with("canary", json!(1)),
             "arguments_malformed",
-            "The call's arguments do not read.",
+            "That request couldn't be read.",
         ),
     ] {
         let why = sanctum.gate().admit::<VaultPut>(&me, raw(args)).await;
@@ -1280,7 +1280,7 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
     let unavailable = Refusal::new(
         Class::Unavailable,
         prima::Reason::new("credentials_unavailable"),
-        "Credentials cannot be used just now.",
+        "Credentials can't be used right now. Try again in a moment.",
     );
     let teller = FakeCustody::default()
         .verifies(Ok(false))

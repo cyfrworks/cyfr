@@ -969,8 +969,8 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
                 ),
                 ("Scripts", "2"),
                 ("Scripts?", "hooks/pre.sh, skills/a/go.py"),
-                ("Settings CYFR cannot read", "1"),
-                ("Settings CYFR cannot read?", "skills/a/broken.json"),
+                ("Settings CYFR can't read", "1"),
+                ("Settings CYFR can't read?", "skills/a/broken.json"),
             ],
         ),
         (
@@ -1074,7 +1074,7 @@ async fn a_card_says_whose_a_version_is_and_whether_what_was_allowed_goes_on() {
 #[tokio::test]
 async fn a_card_says_no_more_of_a_scroll_than_was_read() {
     let servers = "Files that may start a tool server";
-    let untold = "None found, and some settings could not be read";
+    let untold = "None found, but some settings couldn't be read";
     let two = "tools:\n  - {type: mcp, value: a}\n  - {type: mcp, value: b}\n";
     let cases = [
         ("a.yaml", "a: &b mcp\ntype: *b\n", untold),
@@ -1107,7 +1107,7 @@ async fn a_card_says_no_more_of_a_scroll_than_was_read() {
             (Some(others), Some(others)),
             "{text}"
         );
-        assert_eq!(of("Settings CYFR cannot read?"), unread, "{text}");
+        assert_eq!(of("Settings CYFR can't read?"), unread, "{text}");
         let listed = (said == "1").then_some(path);
         assert_eq!(of(&format!("{servers}?")), listed, "{text}");
     }

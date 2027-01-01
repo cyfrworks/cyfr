@@ -38,7 +38,8 @@ const STAYS: &str = "It stays as it is until you have signed in.";
 pub(crate) const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("too_many_have_it"),
-    "More tool servers and programs have this credential than a card can name. Remove some, or give them another credential first.",
+    "More tool servers and programs use this credential than a card can name. Remove some, or \
+     give them another credential first.",
 );
 
 /// One detail of a credential: each thing that is so of it, as it is kept, and

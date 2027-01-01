@@ -50,17 +50,17 @@ const NOT_FOUND: Refusal = Refusal::new(
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("feed_changed"),
-    "The feed was changed, paused or resumed meanwhile. Look at it again.",
+    "The feed was changed, paused or resumed in the meantime. Look at it again.",
 );
 const UNSEEN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("feed_unseen"),
-    "A change says at which revision the feed was, and whether it was paused.",
+    "A change has to say which revision of the feed it is based on, and whether it was paused.",
 );
 const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("feed_exists"),
-    "You have a feed of that name. Change that one, or choose another name.",
+    "You already have a feed with that name. Change that one, or choose another name.",
 );
 
 /// The most results one look finds.
@@ -391,7 +391,7 @@ fn unbound(wrong: &Wrong, labels: &[(&str, &str)]) -> Refusal {
     const NOT_SET: Refusal = Refusal::new(
         Class::InvalidArgument,
         Reason::new("feed_invalid"),
-        "The feed was not set.",
+        "The feed wasn't set up.",
     );
     let at = wrong.at.strip_prefix('/').unwrap_or(&wrong.at);
     let (first, rest) = at.split_once('/').unwrap_or((at, ""));
@@ -407,12 +407,12 @@ fn unbound(wrong: &Wrong, labels: &[(&str, &str)]) -> Refusal {
     let shown = rest.chars().filter(|c| !c.is_control());
     let inside: String = shown.take(PLACE_CHARS).collect();
     let says = match (argument, wrong.why) {
-        ("name", Why::Name) => format!("{called} takes {NAMES}"),
+        ("name", Why::Name) => format!("{called} can have {NAMES}"),
         (_, why) if inside.is_empty() => format!("{called}: {}.", why.said().1),
         (_, why) => format!("{called}, at {inside}: {}.", why.said().1),
     };
     Refusal {
-        message: format!("The feed was not set. {says}").into(),
+        message: format!("The feed wasn't set up. {says}").into(),
         ..NOT_SET
     }
 }

@@ -53,9 +53,9 @@ use crate::threads::{self, Threads};
 use crate::unanswered::{self, Unexplained};
 
 /// What whoever asked is told where nothing can begin for it.
-const NOT_BEGUN: &str = "This is not answered yet: something it takes to begin could not be read \
-    here. What was asked is kept. Ask in another thread meanwhile, and if that does not help, tell \
-    whoever looks after this CYFR.";
+const NOT_BEGUN: &str = "This isn't answered yet: something it needs to start couldn't be read. \
+    Your message is kept. Ask in another thread for now, and if that doesn't help, tell an \
+    administrator of this CYFR.";
 
 /// What was said that a turn answers next: what it passes over, which has to
 /// wait, what it answers, and whether that may be.
@@ -149,19 +149,19 @@ const NOT_DECIDED: Refusal = Refusal::new(
 const LANDED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("step_landed"),
-    "This was done already.",
+    "This was already done.",
 );
 /// While the program was started on the session its turn had, it called
 /// another one the same.
 pub(crate) const SESSION_LOST: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_session_lost"),
-    "The program lost its place in this thread. Ask again, and it begins anew.",
+    "The program lost its place in this thread. Ask again, and it starts over.",
 );
 const NOT_CLEARED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_cleared_to_say"),
-    "This could not be cleared to be said there.",
+    "This isn't allowed to be said there.",
 );
 /// What would be said to people who could not read all it draws on is shown to
 /// its person whole, or they are not asked.
@@ -946,7 +946,7 @@ impl<'x> Turns<'_, '_, 'x> {
         let what = titles.join(" and ");
         let mut body = match outcome {
             Settlement::Unanswered => {
-                format!("Nobody answered in time, so {what} {was} not done.")
+                format!("Nobody answered the card in time, so {what} {was} not done.")
             }
             Settlement::Allowed | Settlement::Denied | Settlement::Gone => {
                 format!("{what} {was} not allowed, and {was} not done.")

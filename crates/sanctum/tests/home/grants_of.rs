@@ -127,7 +127,7 @@ fn not_signed() -> Refusal {
     Refusal::new(
         Class::Conflict,
         Reason::new("confirmation_not_signed"),
-        "This was not confirmed.",
+        "This wasn't confirmed.",
     )
 }
 
@@ -135,7 +135,7 @@ fn no_credential() -> Refusal {
     Refusal::new(
         Class::NotFound,
         Reason::new("no_credential_fits"),
-        "No credential here fits this request.",
+        "None of your credentials fits this request.",
     )
 }
 
@@ -143,7 +143,7 @@ fn not_for_server() -> Refusal {
     Refusal::new(
         Class::InvalidArgument,
         Reason::new("server_credential_elsewhere"),
-        "No credential of your vault that you can use is that one and may be sent to this address.",
+        "You have no such credential that may be sent to this address.",
     )
 }
 
@@ -2013,14 +2013,14 @@ async fn a_confirmation_that_was_late_has_expired_though_its_thing_is_removed() 
             refused.refusal().message.to_string()
         };
         if is_answered_first {
-            assert_eq!(answers(0).await, "This card has expired.");
+            assert_eq!(answers(0).await, "This card has timed out.");
         }
         let removed = two.within(two.him(), |tx, cards, me| {
             cards.removed(tx, me, Defined::ToolServer("docs"), "docs")
         });
         assert_eq!(removed.await, Ok(()));
         assert_eq!(stands().await, ("expired", 1), "{is_answered_first}");
-        assert_eq!(answers(1).await, "This card has expired.");
+        assert_eq!(answers(1).await, "This card has timed out.");
         assert_eq!(stands().await, ("expired", 1), "{is_answered_first}");
     }
 }

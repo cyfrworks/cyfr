@@ -67,22 +67,22 @@ pub enum Received {
 const NOT_TAKEN: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("delivery_refused"),
-    "Nothing here takes this delivery.",
+    "Nothing here accepts this delivery.",
 );
 const NOT_TEXT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("delivery_not_text"),
-    "A delivery's body is text in UTF-8.",
+    "A delivery's body has to be UTF-8 text.",
 );
 const UNNAMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("delivery_unnamed"),
-    "The header that tells this delivery from another is missing or too long.",
+    "The header with the delivery's ID is missing or too long.",
 );
 const NOT_HEADERS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("delivery_headers_invalid"),
-    "The signature and the delivery's own id are in two headers, each by its name.",
+    "The signature and the delivery's ID need two different headers.",
 );
 const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
@@ -92,17 +92,17 @@ const NOT_FOUND: Refusal = Refusal::new(
 const TAKES_NONE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("function_takes_no_delivery"),
-    "This function takes no webhook's delivery.",
+    "This function can't be started by a webhook.",
 );
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_changed"),
-    "This reagent is another than was looked at. Look at it again.",
+    "This reagent has changed since you looked at it. Look at it again.",
 );
 const TAKEN_BY_IT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("input_names_webhook"),
-    "The delivery itself is what the function is given as its webhook.",
+    "Leave out the input named webhook: the function gets the delivery itself there.",
 );
 
 /// The headers a function is given of a delivery (`wit/host.wit`).

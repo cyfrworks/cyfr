@@ -68,21 +68,21 @@ impl Why {
     /// The word for it, and the same for a person.
     pub(crate) const fn said(self) -> (&'static str, &'static str) {
         match self {
-            Self::Type => ("type", "it is of another kind than it has to be"),
+            Self::Type => ("type", "it is the wrong type"),
             Self::Null => ("null", "it is null"),
             Self::Max => ("max", "it is too long"),
-            Self::Enum => ("enum", "it is none of those there are"),
-            Self::Time => ("time", "it is no time"),
+            Self::Enum => ("enum", "it isn't one of the allowed values"),
+            Self::Time => ("time", "it isn't a time"),
             Self::UnknownField => ("unknown_field", "no field has that name"),
             Self::Required => ("required", "it is missing"),
             Self::UnknownType => ("unknown_type", "there is no such type"),
-            Self::UnknownKey => ("unknown_key", "nothing of that name belongs there"),
+            Self::UnknownKey => ("unknown_key", "there is no such field"),
             Self::Range => ("range", "it is too small or too large"),
-            Self::Name => ("name", "it is not a name it can have"),
+            Self::Name => ("name", "it isn't a valid name"),
             Self::Duplicate => ("duplicate", "it is there twice"),
             Self::Depth => ("depth", "it is nested too deeply"),
             Self::Text => ("text", "it is empty, too long or not plain text"),
-            Self::Reference => ("reference", "it names no reagent, or one at a version"),
+            Self::Reference => ("reference", "it isn't a reagent, or it has a version"),
             Self::Size => ("size", "it is too large"),
         }
     }

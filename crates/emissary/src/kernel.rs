@@ -62,7 +62,7 @@ pub(crate) const BUSY: Refusal = Refusal::new(
 pub(crate) const NOT_OFFERED: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("not_offered_here"),
-    "There is no such operation here.",
+    "This CYFR can't do that.",
 )
 .at(Stage::Known);
 

@@ -35,17 +35,17 @@ pub(crate) const TREE_BOUNDS: Bounds = Bounds {
 const VERSIONED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("source_versioned"),
-    "A source has no version of its own: name the entry without one.",
+    "A source has no version. Name the entry without one.",
 );
 const PATH_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("path_invalid"),
-    "A path stays below the source's own folder.",
+    "The path has to stay inside the source's own folder.",
 );
 const CONTENT_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("content_invalid"),
-    "The file's content is not base64.",
+    "The file's content isn't valid base64.",
 );
 pub(crate) const NO_FILE: Refusal = Refusal::new(
     Class::NotFound,
@@ -55,7 +55,7 @@ pub(crate) const NO_FILE: Refusal = Refusal::new(
 const CONTENT_MISSING: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("content_missing"),
-    "Say what the file is to hold, or that it is to be removed.",
+    "Give the file's content, or say that it is to be removed.",
 );
 
 /// A source tree, as its row has it.

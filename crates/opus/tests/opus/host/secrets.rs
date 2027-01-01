@@ -260,7 +260,7 @@ async fn an_outage_is_refused_until_a_yes_is_used_up() {
 #[tokio::test]
 async fn whatever_comes_to_nothing_after_a_yes_has_failed() {
     let refusal = |class, reason, message| Err(Refusal::new(class, Reason::new(reason), message));
-    let cut_off = || refusal(Class::Uncertain, "teller_lost", "Nobody can say.");
+    let cut_off = || refusal(Class::Uncertain, "teller_lost", "It isn't known.");
     let sends = json!({
         "ask_no": 1, "call_id": CALL_ONE, "connection": "bearer", "headers": [],
         "method": "GET", "purpose": "fetch", "url": "https://api.service.test/items",
@@ -271,8 +271,8 @@ async fn whatever_comes_to_nothing_after_a_yes_has_failed() {
         (Callback::AttachedFetch, sends.to_string()),
     );
     let again = "The account no longer allows this. Connect it again.";
-    let absent = "The credential has no such part, or needs one named.";
-    let unshown = "The credential is not shown to whoever asked for it.";
+    let absent = "This credential has no such field, or a field has to be named.";
+    let unshown = "What asked for this credential isn't allowed to read it.";
     for ((callback, args), answers_so, told) in [
         (
             &account,
@@ -288,7 +288,7 @@ async fn whatever_comes_to_nothing_after_a_yes_has_failed() {
         (
             &account,
             vec![cut_off(), cut_off()],
-            "The account's provider did not finish this. Connect the account again.",
+            "The provider didn't finish the sign-in. Connect the account again.",
         ),
         (
             &key,
@@ -718,7 +718,7 @@ async fn why_a_holder_failed_is_masked_as_what_it_returns_is() {
         let failed = fails(&shown.runner, &error);
         let told = shown.runner.call(Callback::Fail, &failed).await.ok();
         let (answered, kept) = if away {
-            ("It did not finish.", "It did not finish.")
+            ("It didn't finish.", "It didn't finish.")
         } else {
             (
                 "no [REDACTED]",

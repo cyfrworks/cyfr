@@ -109,7 +109,7 @@ fn not_sent_to(why: &str) -> Answer {
         "resolution" => "dns_error",
         _ => "private_ip_blocked",
     };
-    Answer::guest(kind, "That address is not one CYFR sends to.")
+    Answer::guest(kind, "CYFR doesn't send anything to that address.")
 }
 
 fn method_of(name: &str) -> Option<Method> {
@@ -162,7 +162,7 @@ fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Opti
         // No manifest has one there.
         Place::Path { .. } => return None,
     };
-    let message = format!("Its connection sets the {what} {name}, and the request may not.");
+    let message = format!("Its connection already sets the {what} {name}, so the request can't.");
     Some(Answer::guest(kind, &message))
 }
 
@@ -231,7 +231,7 @@ impl sanctum::Addresses for Dialed<'_> {
         const NOWHERE: Refusal = Refusal::new(
             Class::Unavailable,
             Reason::new("provider_unreached"),
-            "The account's provider could not be reached.",
+            "The account's provider couldn't be reached.",
         );
         Box::pin(async move {
             let judged = self.0.judged(host).await;
@@ -292,7 +292,10 @@ impl Opus {
             if rows::take(&live.rows, of.run, bucket, &limits, now_ms())? {
                 Answer::Ok(Value::Bool(true))
             } else {
-                Answer::guest("rate_limited", &format!("The rate for {bucket} is spent."))
+                Answer::guest(
+                    "rate_limited",
+                    &format!("Too many requests for {bucket}. Wait before the next one."),
+                )
             },
         )
     }
@@ -484,7 +487,7 @@ impl Opus {
                 return named(Answer::guest("credential_header_refused", message));
             }
             if net::is_framing_or_override(name) {
-                let message = format!("A request may not set the header {name}.");
+                let message = format!("A request can't set the header {name}.");
                 return named(Answer::guest("invalid_request", &message));
             }
         }
@@ -548,7 +551,7 @@ impl Opus {
             let reached = runnable.egress.allows(asked.scheme, asked.name(), method);
             if !reached || asked.scheme != "https" || !destination.covers(&target) {
                 denied(&live, "domain_blocked")?;
-                let message = "The credential is not sent there.";
+                let message = "This credential isn't sent there.";
                 return answered(Answer::guest("domain_blocked", message));
             }
             if let Some(why) = refused_at {
@@ -588,7 +591,7 @@ impl Opus {
             let allowed = once(tx, &at, &live, &runnable, looked, guarded)?;
             let bucket = format!("http:{}", runnable.entry);
             if !rows::take(&live.rows, at.run, &bucket, &runnable.limits, now_ms())? {
-                let message = format!("The rate for {bucket} is spent.");
+                let message = format!("Too many requests for {bucket}. Wait before the next one.");
                 return answered(Answer::guest("rate_limited", &message));
             }
             Ok(Admitted {

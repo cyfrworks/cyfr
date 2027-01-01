@@ -24,12 +24,12 @@ pub(crate) const NO_THREAD: Refusal = Refusal::new(
 const NO_RANDOM: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("random_unavailable"),
-    "That could not be done just now.",
+    "That couldn't be done right now. Try again in a moment.",
 );
 const NOT_RENAMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("daily_thread_keeps_its_name"),
-    "A day's thread is called by its day.",
+    "A day's thread has its day as its name. It can't be renamed.",
 );
 
 /// How many threads are listed at once.

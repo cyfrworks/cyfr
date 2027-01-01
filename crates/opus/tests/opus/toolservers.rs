@@ -2343,7 +2343,7 @@ async fn a_call_of_a_failing_server_has_it_asked_once_more_and_says_why_it_canno
     assert_eq!(refused.refusal().reason.as_str(), "tool_server_failing");
     assert_eq!(
         refused.refusal().message,
-        "The server says that it cannot answer now."
+        "The server says it can't respond right now."
     );
     assert_eq!(
         (refused.class(), home.sent().len()),

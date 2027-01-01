@@ -2151,7 +2151,7 @@ pub mod custody {
 const UNSCRIPTED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("credentials_unavailable"),
-    "Credentials cannot be used just now.",
+    "Credentials can't be used right now. Try again in a moment.",
 );
 
 impl FakeCustody {

@@ -63,12 +63,12 @@ pub struct ScheduleFired {
 const NO_TIME: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_unreadable"),
-    "A schedule is five fields: minute, hour, day, month and day of the week.",
+    "A schedule has five fields: minute, hour, day, month and day of the week.",
 );
 const NEVER: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_never"),
-    "There is no such time ahead.",
+    "That time never comes.",
 );
 
 const NOT_FOUND: Refusal = Refusal::new(
@@ -80,17 +80,18 @@ const NOT_FOUND: Refusal = Refusal::new(
 const OF_A_DAY: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("thread_of_a_day"),
-    "That thread is of one day alone. Name no thread, and each note is said under Today.",
+    "That thread is for one day only. Leave the thread out, and each note goes under Today.",
 );
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_changed"),
-    "The schedule was changed, paused or resumed meanwhile. Look at it again.",
+    "The schedule was changed, paused or resumed in the meantime. Look at it again.",
 );
 const UNSEEN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_unseen"),
-    "A change says which schedule it is of, at which revision that was, and whether it was paused.",
+    "A change has to say which schedule it is for, which revision it is based on, and whether \
+     it was paused.",
 );
 
 /// A schedule as its athanor's rows have it.

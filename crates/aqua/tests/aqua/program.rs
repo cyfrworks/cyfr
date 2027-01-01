@@ -181,8 +181,9 @@ async fn program_permission_is_denied_once_and_the_turn_can_finish() {
         }
         let read = home.read(me(), thread).await;
         assert!(
-            read.iter().any(|(_, text)| text
-                == "aqua: CYFR turned down the program’s request to run a command.")
+            read.iter().any(
+                |(_, text)| text == "aqua: CYFR denied the program’s request to run a command."
+            )
         );
         assert!(!read.iter().any(|(_, text)| text.contains("Private")));
         let replies = program.heard("reply");
@@ -297,8 +298,8 @@ async fn program_permission_notices_are_once_per_kind_across_a_turns_steps() {
     assert_eq!(
         notices,
         [
-            "aqua: CYFR turned down the program’s request to run a command.",
-            "aqua: CYFR turned down the program’s request to edit a file.",
+            "aqua: CYFR denied the program’s request to run a command.",
+            "aqua: CYFR denied the program’s request to edit a file.",
         ]
     );
     assert_eq!(read.last().unwrap().1, "Answered");

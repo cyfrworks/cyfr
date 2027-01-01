@@ -38,18 +38,20 @@ const PAGE: usize = 32;
 const NOT_AN_ADMINISTRATORS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("client_needs_administrator"),
-    "A client serves everyone here. Only an administrator adds one.",
+    "A client is for everyone here, so only an administrator can add one.",
 );
 
 const SHOWN_OR_NOT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("disclosure_unfit"),
-    "Code is always shown a bundle, it may be shown an API key, and it is shown nothing else.",
+    "Reagents and programs can always read a bundle, and an API key if you allow it. They can't \
+     read any other credential.",
 );
 const SENT_OR_NOT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("destination_unfit"),
-    "A bundle and a signing secret are sent nowhere. Everything else says where it may be sent.",
+    "A bundle and a signing secret are never sent anywhere. Any other credential needs an \
+     address it may be sent to.",
 );
 
 const AN_ACCOUNT: Refusal = Refusal::new(

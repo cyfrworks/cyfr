@@ -36,19 +36,19 @@ const ENCODED_END: &str = "?=";
 pub(crate) const NO_ANSWER: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_answer_unknown"),
-    "The server answered something CYFR does not read.",
+    "The server sent a response CYFR can't read.",
 );
 /// It answered in more bytes, however little is in them.
 pub(crate) const TOO_LARGE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_answer_too_large"),
-    "The server answered in more bytes than CYFR reads.",
+    "The server's response was too large.",
 );
 /// It answered in more values or more depth, in however few bytes.
 pub(crate) const TOO_MUCH: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_answer_too_long"),
-    "The server answered in more bytes than CYFR reads.",
+    "The server's response was too large.",
 );
 
 /// The most values of a message a server sends.

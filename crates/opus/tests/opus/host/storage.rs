@@ -371,8 +371,11 @@ async fn what_reads_bytes_that_do_not_come_has_failed_and_was_not_refused() {
         std::fs::create_dir(file).unwrap();
     };
     for (spoils, told) in [
-        (GONE, "What was stored could not be read."),
-        (UNREADABLE, "The home could not read that just now."),
+        (GONE, "What was stored couldn't be read."),
+        (
+            UNREADABLE,
+            "This CYFR couldn't read that right now. Try again in a moment.",
+        ),
     ] {
         let folder = Folder::new();
         let path = "data/one.txt";

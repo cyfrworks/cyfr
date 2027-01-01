@@ -90,7 +90,7 @@ pub(crate) struct Asked {
 const LOST: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("answer_lost"),
-    "What was asked may or may not have happened.",
+    "This may or may not have been done. Check before you try again.",
 );
 
 impl Handlers for Owners {

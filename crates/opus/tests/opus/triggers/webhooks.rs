@@ -405,7 +405,7 @@ async fn whoever_is_not_taken_is_told_nothing_of_why() {
     let away = Refusal::new(
         Class::Unavailable,
         prima::Reason::new("credentials_unavailable"),
-        "Credentials cannot be used just now.",
+        "Credentials can't be used right now. Try again in a moment.",
     );
     let _teller = custody.clone().verifies(Err(away));
     let (_, path) = creates(&home, None, noting()).await.unwrap();

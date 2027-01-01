@@ -34,12 +34,12 @@ pub(crate) const TINCTURE_BOUNDS: Bounds = Bounds {
 const NO_PAGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tincture_invalid"),
-    "The tincture does not hold the page it opens with.",
+    "The tincture is missing the page it opens with.",
 );
 const NOT_ITS_KIND: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("entry_kind_wrong"),
-    "The entry's files are not of its kind.",
+    "The entry's files don't match its kind.",
 );
 
 /// What an entry is made of, before anyone looked at it.

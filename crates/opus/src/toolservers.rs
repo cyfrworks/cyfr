@@ -61,88 +61,88 @@ use rows::{Ask, Definition, Server};
 const NAME_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_name_invalid"),
-    "A server is called by lowercase letters, digits and hyphens.",
+    "A server's name has lowercase letters, digits and hyphens.",
 );
 const PATTERN_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_tools_invalid"),
-    "Each tool is named whole, or by its beginning with a * behind it.",
+    "Write each tool's full name, or its beginning followed by a *.",
 );
 const HEADER_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_header_invalid"),
-    "The credential cannot be sent in that header, or as that is written.",
+    "The credential can't be sent in that header or in that form.",
 );
 const NAME_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("server_exists"),
-    "You have a server of this name already.",
+    "You already have a server with this name.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("server_limit"),
-    "You have as many servers as you may. Disconnect one first.",
+    "You have as many servers as you can have. Disconnect one first.",
 );
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("server_changed"),
-    "The server was changed meanwhile. Look at it again.",
+    "The server was changed in the meantime. Look at it again.",
 );
 const NO_SERVER: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("server_not_found"),
-    "You have no server of this name.",
+    "You have no server with this name.",
 );
 const NO_TOOL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("tool_not_offered"),
-    "The server offers no such tool, or not to you.",
+    "The server has no such tool, or you left that tool out.",
 );
 const TOOL_ELSEWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tool_without_server"),
-    "Say which server's tools you mean, and one of them or those after one.",
+    "Say which server you mean, and either one of its tools or the tools after one.",
 );
 const DECLARED_UNSAID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tool_declared_unsaid"),
-    "Look at the tool first, and say which declaration of it you mean.",
+    "Look at the tool first, and say which version of it you mean.",
 );
 const TOOL_CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("tool_changed"),
-    "The tool is no longer as its server declared it. Look at it again.",
+    "The server has changed this tool. Look at it again.",
 );
 const NOT_ASKED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_not_asked"),
-    "The server has not said yet what it offers. Try again shortly.",
+    "The server hasn't said what it offers yet. Try again shortly.",
 );
 const BUSY: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("tool_server_busy"),
-    "Several uses of this server are still under way. Wait for one to end.",
+    "This server is still busy with several requests. Wait for one to finish.",
 );
 const GREETED_IN_VAIN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_forgets"),
-    "The server does not know CYFR from one request to the next.",
+    "The server loses its session with CYFR between requests.",
 );
 const SESSION_OVER: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_session_over"),
-    "The server had ended its session with CYFR, and did not do this. Ask for it again.",
+    "The server had ended its session with CYFR, so this wasn't done. Ask for it again.",
 );
 const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("tool_use_uncertain"),
-    "The server may or may not have done this: its answer was lost.",
+    "The server may or may not have done this: its response was lost.",
 );
 /// It answered, with more than says anything here.
 const UNREAD: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("tool_use_unread"),
-    "The server may or may not have done this: it answered more than CYFR reads.",
+    "The server may or may not have done this: its response was too large to read.",
 );
 
 /// The most servers of one person: a list of them is one answer.
@@ -1004,17 +1004,17 @@ struct Found {
 /// Why a server is not used now, for whoever would use it.
 fn not_now(reason: Option<FailingFor>) -> Refusal {
     let message = match reason {
-        Some(FailingFor::Unreachable) => "Nothing answers at the server's address.",
-        Some(FailingFor::Troubled) => "The server says that it cannot answer now.",
-        Some(FailingFor::Credential) => "The server does not take the credential it is sent.",
-        Some(FailingFor::Address) => "The server is at an address CYFR does not send to.",
-        Some(FailingFor::Moved) => "The server sends whoever asks it to another address.",
-        Some(FailingFor::Unreadable) => "The server answers something CYFR does not read.",
-        Some(FailingFor::TooMany) => "The server offers more tools than CYFR keeps of one.",
-        Some(FailingFor::TooLong) => "The server's list of tools is longer than CYFR reads.",
-        Some(FailingFor::Starting) => "The program that the server is has not started yet.",
-        Some(FailingFor::Program) => "The program that the server is does not run.",
-        None => "The server does not answer as it should.",
+        Some(FailingFor::Unreachable) => "Nothing responds at the server's address.",
+        Some(FailingFor::Troubled) => "The server says it can't respond right now.",
+        Some(FailingFor::Credential) => "The server doesn't accept the credential.",
+        Some(FailingFor::Address) => "CYFR doesn't send anything to the server's address.",
+        Some(FailingFor::Moved) => "The server redirects to another address.",
+        Some(FailingFor::Unreadable) => "The server sends responses CYFR can't read.",
+        Some(FailingFor::TooMany) => "The server offers more tools than CYFR can keep.",
+        Some(FailingFor::TooLong) => "The server's list of tools is too long for CYFR.",
+        Some(FailingFor::Starting) => "The program behind this server hasn't started yet.",
+        Some(FailingFor::Program) => "The program behind this server isn't running.",
+        None => "The server gives unexpected responses.",
     };
     let reason = Reason::new("tool_server_failing");
     Refusal::new(Class::Unavailable, reason, message)

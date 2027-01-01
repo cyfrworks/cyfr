@@ -94,7 +94,7 @@ async fn a_card_nobody_answered_in_time_says_so_to_whoever_answers_it_late() {
     for verdict in [ChatVerdict::AllowOnce, ChatVerdict::Deny] {
         let press = forged(&shown, verdict);
         assert_eq!(chats.presses("77", press).await, Ok(()));
-        assert_eq!(chats.hears().await, said("This card has expired."));
+        assert_eq!(chats.hears().await, said("This card has timed out."));
     }
     assert!(!chats.waits(card).await);
     chats.hears_nothing().await;

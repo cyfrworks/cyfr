@@ -793,7 +793,7 @@ async fn a_driver_that_does_not_keep_to_the_wire_is_ended() {
         .await;
         let mut brain = of.asks().await;
         let (reason, _) = over(&mut brain).await;
-        assert_eq!(reason, "The program stopped before it was done.");
+        assert_eq!(reason, "The program stopped before it was finished.");
         assert!(of.custody.asked().is_empty());
     }
 }
@@ -809,7 +809,7 @@ async fn a_program_with_no_key_has_no_request_passed_on() {
     assert!(program.heard("start")[0].get("keys").is_none());
     let _ = brain.post(saying("p1", "Hello.")).await;
     let (reason, _) = over(&mut brain).await;
-    assert_eq!(reason, "The program stopped before it was done.");
+    assert_eq!(reason, "The program stopped before it was finished.");
 }
 
 /// The program's own words come in their order and whole, whatever goes on

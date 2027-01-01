@@ -15,7 +15,7 @@ use prima::locus::attested::{DrawnId, Vm};
 use super::brain::{COMMAND, going_on, hears, saying, starting, thinker};
 use super::*;
 
-const CHANGED: &str = "What it runs in could not be shown to be as it was left.";
+const CHANGED: &str = "CYFR couldn't verify that its folder is as it was left.";
 
 /// The machine `id` with the disk `n`, at so many checkpoints.
 fn vm(n: u8, checkpoint: u64, id: u8) -> Vm {

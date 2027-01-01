@@ -45,22 +45,23 @@ use crate::version::{Content, Provenance, TINCTURE_BOUNDS, Version, wit_files};
 const NEVER_LOCAL: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("local_stays_home"),
-    "What is called local never leaves this home and never comes from a registry.",
+    "An entry named local stays on this CYFR. It can't be published or come from a registry.",
 );
 const NOT_YOURS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_yours_to_publish"),
-    "Only a version you built or forked is yours to publish.",
+    "You can only publish a version you built or copied yourself.",
 );
 const NO_ADDRESS: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("registry_unreachable"),
-    "The registry could not be found. Check its address in Settings.",
+    "The registry couldn't be found. Check its address under Settings → Registries.",
 );
 const ADDRESS_REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("registry_address_refused"),
-    "This CYFR does not reach the registry's address. Check it, or ask whoever runs this CYFR which are allowed.",
+    "This CYFR can't connect to the registry's address. Check it, or ask an administrator which \
+     addresses are allowed.",
 );
 pub(super) const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::SetupRequired,
@@ -70,103 +71,110 @@ pub(super) const NO_CREDENTIAL: Refusal = Refusal::new(
 const REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("registry_refused"),
-    "The registry refused the credential you chose for it. Choose another in Settings.",
+    "The registry rejected the credential you chose for it. Choose another under Settings → \
+     Registries.",
 );
 const TAKEN_DOWN: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("registry_took_down"),
-    "The registry took this version down. Get another version of it.",
+    "The registry took this version down. Get another version.",
 );
 const NOT_THERE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("registry_has_none"),
-    "The registry has no such version.",
+    "The registry doesn't have this version.",
 );
 const BUSY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("registry_unavailable"),
-    "The registry gave no answer just now. Try again later.",
+    "The registry didn't respond. Try again later.",
 );
 const ANSWER_UNKNOWN: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("registry_answer_unknown"),
-    "The registry answered something CYFR does not read.",
+    "The registry sent a response CYFR can't read.",
 );
 const NOT_WHAT_IT_SAYS: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("registry_digest_wrong"),
-    "What the registry sent is not what it says it is.",
+    "What the registry sent doesn't match its fingerprint, so it wasn't stored.",
 );
 const UNSIGNED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("signature_missing"),
-    "Its namespace signs what it publishes, and this is not signed.",
+    "Everything in this namespace has to be signed, and this isn't.",
 );
 const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("version_published"),
-    "The registry has this version already, and it is not this one.",
+    "The registry already has a different one under this version number.",
 );
 
 const NOT_AS_SHOWN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("release_changed"),
-    "This is not what you were shown. Look at it again before you publish it.",
+    "This has changed since you looked at it. Look at it again before you publish it.",
 );
 const BUILD_VERSION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("version_not_published"),
-    "A version with + in it cannot be published. Build it under a plain version.",
+    "A version number with + in it can't be published. Build it with a plain version number.",
 );
 const BUNDLE_VERSION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("signature_version_refused"),
-    "The signature has to be a Sigstore bundle of version 0.3.",
+    "The signature has to be a Sigstore bundle, version 0.3.",
 );
 const KEEPS_NO_SIGNATURES: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("registry_keeps_no_signatures"),
-    "This registry keeps no signatures beside a release, so a signed one cannot be published there.",
+    "This registry doesn't store signatures, so a signed version can't be published there.",
 );
 const NOT_LET: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("publishing_refused"),
-    "The registry did not let this credential publish this here. A publishing key is for one namespace and may have been ended, or the registry blocked what is in it.",
+    "The registry didn't allow this credential to publish here. A publishing key is for one \
+     namespace and may have been revoked, or the registry blocked the content.",
 );
 const NOT_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("release_not_taken"),
-    "The registry took this version down. It is not public there, and takes nothing more.",
+    "The registry took this version down. It isn't public there, and nothing can be added to it.",
 );
 const GONE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("release_not_there"),
-    "The registry took this version and says now that it has none such. Its signature was not added.",
+    "The registry accepted this version, and now says it doesn't have it. Its signature wasn't \
+     added.",
 );
 const SIGNATURE_UNKNOWN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("signature_unknown"),
-    "The registry took this version, and it is public. No answer came about its signature, so whether that is beside it is not known. Publish it again to make sure.",
+    "This version is public. The registry didn't confirm its signature, so publish it again to \
+     make sure the signature is there.",
 );
 const RELEASE_UNKNOWN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("release_unknown"),
-    "The registry was handed this version and gave no clear answer, so whether it is public is not known. Look whether the registry has it before you publish it again.",
+    "The registry gave no clear answer, so this version may or may not be public. Check the \
+     registry before you publish it again.",
 );
 const UNASKED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("signature_unasked"),
-    "This namespace is held to no key here, so nobody could check a signature of it. Publish it without one, or hold the namespace to its key first.",
+    "You set no signing key for this namespace, so its signature can't be checked. Publish it \
+     without a signature, or set the key first.",
 );
 const SIGNATURES_FULL: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("signatures_full"),
-    "This version is public and has as many signatures as the registry keeps. This one was not added.",
+    "This version is public, and already has as many signatures as the registry allows. This \
+     one wasn't added.",
 );
 const SIGNATURE_NOT_PUBLISHED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("signature_not_published"),
-    "This version is public, but its signature is not beside it yet. Publish it again to finish.",
+    "This version is public, but its signature isn't there yet. Publish it again to finish.",
 );
 
 /// Where in a request a registry reads its credential.

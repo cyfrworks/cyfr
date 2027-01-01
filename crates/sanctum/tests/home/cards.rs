@@ -565,7 +565,7 @@ async fn an_answer_is_for_every_version_of_a_tool_but_one_that_nobody_chose() {
                     .all(|(label, ..)| *label != "Always allow covers")
             );
             let sentence = shown.sentence.unwrap();
-            let when = "After you choose this version you can always allow it.";
+            let when = "You can always allow this once you use this version.";
             assert!(sentence.ends_with(when), "{on}: {sentence}");
             let refused = at(Class::Forbidden, "version_not_chosen", Stage::Handler);
             assert_eq!(
@@ -819,7 +819,7 @@ async fn a_card_waits_five_minutes_whoever_asks() {
     home.clock.advance_ms(1);
     let args = json!({ "card": second, "revision": 0, "verdict": "allow_once" });
     let late = home.settle(&me, raw(args)).await.unwrap_err();
-    assert_eq!(late.refusal().message, "This card has expired.");
+    assert_eq!(late.refusal().message, "This card has timed out.");
     let waiting = home.waiting(&me).await;
     let waiting: Vec<_> = waiting.iter().map(|it| it.card).collect();
     assert_eq!(waiting, [left]);
@@ -1166,9 +1166,9 @@ async fn a_card_whose_time_is_over_has_expired_whatever_ends_it() {
                 ends.await.unwrap();
             }
             let (state, said) = if is_late {
-                (CardState::Expired, "This card has expired.")
+                (CardState::Expired, "This card has timed out.")
             } else {
-                (CardState::Withdrawn, "This card was withdrawn.")
+                (CardState::Withdrawn, "This card is no longer needed.")
             };
             let ended = tokio::time::timeout(std::time::Duration::from_secs(30), stream.next());
             let ended = ended.await.expect("its end is told").unwrap().data;
@@ -2930,7 +2930,10 @@ async fn a_card_of_a_run_that_ended_takes_no_answer() {
         let refused = home.says(&me, *card, verdict).await.unwrap_err();
         let refused = refused.refusal().clone();
         assert_eq!(refused.reason.as_str(), "card_settled", "{verdict}");
-        assert_eq!(refused.message, "This card was withdrawn.", "{verdict}");
+        assert_eq!(
+            refused.message, "This card is no longer needed.",
+            "{verdict}"
+        );
         assert_eq!(stands(*card).await, ("withdrawn", 1), "{verdict}");
     }
     assert_eq!(home.stands(&me).await, Vec::<Value>::new());

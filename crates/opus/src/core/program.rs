@@ -29,52 +29,59 @@ pub(crate) const PROGRAM: &str = "program";
 
 const NAME: Refusal = refused(
     "program_name",
-    "A program is called by lowercase letters, digits and -, and by a letter or a digit first and last.",
+    "A program's name has lowercase letters, digits and hyphens, and starts and ends with a \
+     letter or a digit.",
 );
 const NO_COMMAND: Refusal = refused("program_command", "A program needs a command.");
 const VAULT_IN_COMMAND: Refusal = refused(
     "program_command_credential",
-    "A command names no credential: whatever else the program starts can read it. Give it in the environment.",
+    "Don't put a credential in the command: anything the program starts could read it. Use an \
+     environment variable.",
 );
 const VARIABLE: Refusal = refused(
     "program_variable",
-    "A variable is called by capital letters, digits and _, and by no digit first.",
+    "A variable's name has capital letters, digits and _, and doesn't start with a digit.",
 );
 const VARIABLE_TAKEN: Refusal = refused(
     "program_variable_reserved",
-    "One of these variables is set for every program, and cannot be given.",
+    "CYFR sets one of these variables itself for every program, so it can't be given.",
 );
 const VARIABLE_TWICE: Refusal = refused("program_variable_twice", "Name each variable once.");
 const TEXT: Refusal = refused(
     "program_variable_text",
-    "Only NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG are given as a text. Give any other from your vault.",
+    "Only NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG can be plain text. Use a \
+     credential for any other.",
 );
 const KEYS_OF_A_BRAIN: Refusal = refused(
     "program_keys_way",
-    "A provider's key is for a program your Aqua thinks with. Give any other one from your vault, in its environment.",
+    "Provider keys are only for a program your Aqua uses. For any other program, put the \
+     credential in an environment variable.",
 );
 const NO_KEY_OF_ITS: Refusal = refused(
     "program_key_provider",
-    "The program does not ask that provider with a key CYFR attaches.",
+    "This program doesn't work with a key for that provider.",
 );
-const KEY_TWICE: Refusal = refused("program_key_twice", "Give one key for each provider.");
+const KEY_TWICE: Refusal = refused("program_key_twice", "Use one key for each provider.");
 const KEY_ADDRESS: Refusal = refused(
     "program_key_address",
-    "Name a provider's base address as https://host or https://host/path, with nothing after it, not even a slash.",
+    "Write a provider's address as https://host or https://host/path, with nothing after it, \
+     not even a slash.",
 );
 const KEY_NOWHERE: Refusal = refused(
     "program_key_address_refused",
-    "That provider's base address is one CYFR does not send to.",
+    "CYFR doesn't send anything to that provider's address.",
 );
 const KEY_VARIABLE: Refusal = refused(
     "program_key_variable",
-    "One of these variables says where the program asks its provider, or with what, which the key you gave it does.",
+    "One of these variables sets the provider's address or key, and the provider key you chose \
+     already does that. Leave the variable out.",
 );
 const HOSTS: Refusal = refused(
     "program_hosts",
-    "Name each host once and exactly: no wildcard, address, scheme or port. Without any it may reach every public one.",
+    "Write each host once, by its exact name, without a wildcard, IP address, https:// or port. \
+     Without any, the program can connect to every public host.",
 );
-const UNRUNNABLE: Refusal = refused("program_invalid", "A program cannot be run so.");
+const UNRUNNABLE: Refusal = refused("program_invalid", "A program can't be run like this.");
 
 const fn refused(reason: &'static str, sentence: &'static str) -> Refusal {
     Refusal::new(Class::InvalidArgument, Reason::new(reason), sentence)
@@ -389,9 +396,9 @@ impl Definition {
             .iter()
             .map(|name| {
                 format!(
-                    "The command has {name} in it, so its credential is on a command line, where \
-                     everything the program starts can read it. Have the program read its \
-                     environment instead."
+                    "The command contains {name}, which puts its credential on a command line, \
+                     where anything the program starts can read it. Let the program read the \
+                     environment variable itself."
                 )
             })
             .collect();
@@ -399,8 +406,8 @@ impl Definition {
         if let Some(form) = computes.filter(|_| !beside.is_empty()) {
             let form = form.trim();
             warnings.push(format!(
-                "The command has {form} in it, which can put the credential of any variable on a \
-                 command line, where everything the program starts can read it."
+                "The command contains {form}, which can put the credential of any variable on a \
+                 command line, where anything the program starts can read it."
             ));
         }
         warnings

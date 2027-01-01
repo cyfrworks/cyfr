@@ -180,7 +180,7 @@ async fn what_cannot_be_masked_ends_the_session() {
     home.teller().is_down(true);
     let mut screen = home.watches("shell", session, None).await.unwrap();
     home.types("shell", session, "ls").await.unwrap();
-    let ended = "ended: What it writes cannot be shown safely just now.";
+    let ended = "ended: Its output can't be shown safely right now.";
     assert_eq!(shows(&mut screen).await, ended);
 }
 
@@ -477,7 +477,7 @@ async fn a_program_does_not_start_with_an_account_that_is_not_renewed() {
     assert_eq!(home.were_shown(), []);
     let listed = &home.lists().await[0];
     assert_eq!(listed["sessions"], json!([]));
-    assert_eq!(listed["ended"][0]["reason"], "It could not be started.");
+    assert_eq!(listed["ended"][0]["reason"], "It couldn't be started.");
     home.teller().renews_until(Some(home.in_minutes(60)));
     home.opens("shell").await.unwrap();
     assert_eq!(home.were_shown(), [(2, secret(2))]);

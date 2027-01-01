@@ -43,7 +43,7 @@ const MOST_USERS: usize = 1_000;
 const ENDED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("share_ended"),
-    "This is shared no more. Share it again instead.",
+    "This is no longer shared. Share it again instead.",
 );
 
 pub(crate) const fn audience_of(named: &Named) -> Audience {

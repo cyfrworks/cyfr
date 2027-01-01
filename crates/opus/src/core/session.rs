@@ -212,50 +212,51 @@ impl Over {
         }
         let sentence = match &*self.0 {
             "closed" => "It was closed.",
-            "memory" => "It was ended for the memory it took.",
-            "stdin_timeout" => "It ended because the relay stopped taking input.",
+            "memory" => "It was stopped because it used too much memory.",
+            "stdin_timeout" => "It ended because it stopped accepting input.",
             "changed" => "The program was changed.",
             "removed" => "The program was removed.",
             "emptied" => "The program's folder was emptied.",
-            "restarted" => "What runs your programs started again.",
-            "reopened" => "This CYFR started again.",
-            "let_go" => "It was ended to make room for other work.",
-            "unreached" => "What runs your programs stopped answering.",
-            "right_ended" => "What opened this may act here no more.",
-            "idle" => "Nobody used it for a long time.",
-            "silent" => "The program said nothing for too long.",
-            "unshown" => "What it writes cannot be shown safely just now.",
-            "renewed" => "What it uses of your vault was renewed.",
-            "unready" => "The program did not answer.",
-            "unattested" => "What it runs in could not be shown to be as it was left.",
+            "restarted" => "The part of CYFR that runs programs was restarted.",
+            "reopened" => "CYFR was restarted.",
+            "let_go" => "It was closed to make room for other work.",
+            "unreached" => "The part of CYFR that runs programs stopped responding.",
+            "right_ended" => "What opened this is no longer allowed to act here.",
+            "idle" => "It wasn't used for a long time.",
+            "silent" => "The program was silent for too long.",
+            "unshown" => "Its output can't be shown safely right now.",
+            "renewed" => "A credential it uses was renewed.",
+            "unready" => "The program didn't respond.",
+            "unattested" => "CYFR couldn't verify that its folder is as it was left.",
             "busy" => "Too many programs that use a credential are open. Close one first.",
-            "refused:capacity" => "There was no room to run it.",
+            "refused:capacity" => "There wasn't enough room to run it.",
             "refused:home_over_cap" => "Its folder is full.",
-            "refused:program_failed" => "It ended badly too often. Change it to try again.",
+            "refused:program_failed" => "It crashed too often. Change it to try again.",
             "refused:definition" => {
-                "It may use a credential it was given no more. Confirm the program again."
+                "It is no longer allowed to use a credential it was given. Confirm the program \
+                 again."
             }
-            "refused:hosts_unresolved" => "None of the hosts it may reach was found.",
+            "refused:hosts_unresolved" => "None of the hosts it can connect to was found.",
             "driver:old_driver" | "driver:new_driver" => {
-                "What runs your programs is of another release than this CYFR."
+                "The part of CYFR that runs programs is on another release. Update CYFR again."
             }
-            "driver:outdated" => "The program is older than what can be used here. Update it.",
-            "driver:unsupported" => "The program, as it is installed, cannot be used here.",
-            "driver:unrunnable" => "The program could not be started.",
+            "driver:outdated" => "This version of the program is too old. Update it.",
+            "driver:unsupported" => "The program can't be used the way it is installed.",
+            "driver:unrunnable" => "The program couldn't be started.",
             "driver:unfit" => {
-                "The program does not take the model, the effort or the access it was given."
+                "The program doesn't support the model, effort or access chosen for it."
             }
             "driver:signed_in" => {
-                "The program is signed in, and uses that before the key you gave it. Sign it out at \
-                 its terminal, or take the key off it."
+                "The program is signed in and uses that instead of the key you gave it. Sign it \
+                 out in its terminal, or remove the key."
             }
-            "driver:too_many_tools" => "The program does not take this many tools.",
+            "driver:too_many_tools" => "The program doesn't support this many tools.",
             "driver:uncertain" => {
-                "The program did not say whether it still has what was said so far."
+                "The program didn't say whether it still remembers what was said before."
             }
-            "driver:asked" => "The program asked something that cannot be asked here.",
-            word if word.starts_with("refused:") => "It could not be started.",
-            word if word.starts_with("driver:") => "The program stopped before it was done.",
+            "driver:asked" => "The program asked for something that can't be answered here.",
+            word if word.starts_with("refused:") => "It couldn't be started.",
+            word if word.starts_with("driver:") => "The program stopped before it was finished.",
             _ => "It ended.",
         };
         sentence.into()

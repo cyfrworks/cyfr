@@ -1183,7 +1183,7 @@ async fn bytes_the_disk_cannot_read_say_read_and_not_save() {
     let unreadable = Refusal::new(
         Class::Unavailable,
         Reason::new("store_unavailable"),
-        "The home could not read that just now.",
+        "This CYFR couldn't read that right now. Try again in a moment.",
     );
     assert_eq!(blobs.read(&kept).await.unwrap_err(), unreadable);
     assert_eq!(blobs.piece(&kept, 0).await.unwrap_err(), unreadable);
@@ -1191,7 +1191,7 @@ async fn bytes_the_disk_cannot_read_say_read_and_not_save() {
     let unsaved = Refusal::new(
         Class::Unavailable,
         Reason::new("store_unavailable"),
-        "The home could not save that just now.",
+        "This CYFR couldn't save that right now. Try again in a moment.",
     );
     assert_eq!(
         blobs

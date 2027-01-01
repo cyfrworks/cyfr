@@ -24,7 +24,7 @@ use serde_json::value::{RawValue, to_raw_value};
 const NOT_SCRIPTED: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("not_offered_here"),
-    "There is no such operation here.",
+    "This CYFR can't do that.",
 );
 
 /// Answers each operation and stream as told, and remembers what was asked.

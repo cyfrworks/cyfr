@@ -139,7 +139,7 @@ async fn a_person_stores_as_much_as_the_home_lets_each() {
     let over = not_so(
         Class::Forbidden,
         "storage_quota_reached",
-        "There is no room left in this person's storage.",
+        "This person's storage is full. Delete what isn't needed, then try again.",
     );
     // A home that sets no ceiling has none.
     drop(blobs.charge(own, 1_000).await.unwrap());
@@ -576,7 +576,7 @@ async fn so_many_codes_are_written_to_a_bot_by_one_writer_in_a_minute() {
     let not_paired = not_so(
         Class::Unauthenticated,
         "not_paired",
-        "This chat is not paired with anyone here.",
+        "This chat isn't connected to anyone on this CYFR.",
     );
     // No code waits, and trying is counted all the same.
     for _ in 0..CODES {

@@ -151,7 +151,7 @@ pub struct Scripted(Arc<Mutex<Script>>);
 const UNSCRIPTED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("locus_unavailable"),
-    "Nothing can run just now.",
+    "Nothing can run right now. Try again in a moment.",
 );
 
 impl Scripted {

@@ -100,7 +100,7 @@ impl ToolCall {
         const UNREADABLE: Refusal = Refusal::new(
             Class::InvalidArgument,
             Reason::new("arguments_malformed"),
-            "The call's arguments do not read.",
+            "The call's arguments couldn't be read.",
         );
         let read = Document::parse(&self.args).map_err(|_| UNREADABLE)?;
         read.value().as_object().ok_or(UNREADABLE)?;
@@ -693,11 +693,13 @@ impl TurnState {
             return String::new();
         }
         let ended = match &self.phase {
-            Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool | Phase::AwaitCard => "Goes on.",
+            Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool | Phase::AwaitCard => {
+                "Still running."
+            }
             Phase::Ended(EndReason::Answered) => "Answered.",
-            Phase::Ended(EndReason::Stopped) => "Was stopped.",
-            Phase::Ended(EndReason::Waiting) => "Waits for its person.",
-            Phase::Ended(EndReason::Budget) => "Ran out of what it may spend.",
+            Phase::Ended(EndReason::Stopped) => "Stopped.",
+            Phase::Ended(EndReason::Waiting) => "Waiting for its person.",
+            Phase::Ended(EndReason::Budget) => "Reached its limit.",
             Phase::Ended(EndReason::Timeout) => "Ran out of time.",
             Phase::Ended(EndReason::Failed(why)) => &format!("Failed: {}", why.message),
         };

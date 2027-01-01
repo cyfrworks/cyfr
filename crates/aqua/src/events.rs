@@ -43,7 +43,7 @@ const PAGE: u64 = 100;
 const GAP: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("replay_gap"),
-    "More has happened here since than is sent again.",
+    "Too much has happened here since. Read the thread again.",
 );
 
 struct Events {

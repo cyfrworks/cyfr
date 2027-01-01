@@ -67,22 +67,22 @@ const COMPONENT: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
 const INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("reagent_invalid"),
-    "The reagent is not a WebAssembly component.",
+    "The reagent isn't a WebAssembly component.",
 );
 const FEATURE_REFUSED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("reagent_feature_refused"),
-    "The reagent uses a WebAssembly feature this runtime does not admit.",
+    "The reagent uses a WebAssembly feature that CYFR doesn't support.",
 );
 const IMPORT_REFUSED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("reagent_import_refused"),
-    "The reagent imports something CYFR does not offer a reagent.",
+    "The reagent imports something that CYFR doesn't provide.",
 );
 const WIT_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("wit_invalid"),
-    "The reagent's WIT does not read.",
+    "The reagent's WIT couldn't be read.",
 );
 const TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -550,11 +550,11 @@ fn functions(described: &Resolve, binary: &Resolve, world: WorldId) -> Result<Va
 fn mismatch(at: &str) -> Refusal {
     let shown: String = at.chars().filter(|c| !c.is_control()).take(120).collect();
     Refusal {
-        message: format!("The reagent's WIT does not describe it: {shown}.").into(),
+        message: format!("The reagent's WIT doesn't match it: {shown}.").into(),
         ..Refusal::new(
             Class::InvalidArgument,
             Reason::new("wit_mismatch"),
-            "The reagent's WIT does not describe it.",
+            "The reagent's WIT doesn't match it.",
         )
     }
 }

@@ -16,7 +16,7 @@ use super::keys::{Keyed, anywhere, request};
 use super::server::Told;
 use super::*;
 
-const UNATTESTED: &str = "What it runs in could not be shown to be as it was left.";
+const UNATTESTED: &str = "CYFR couldn't verify that its folder is as it was left.";
 /// Far less than a lease lasts, a program may be silent, or one ask waits.
 const SOON: Duration = Duration::from_secs(5);
 

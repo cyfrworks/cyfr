@@ -27,8 +27,8 @@ use crate::rows::{CORRUPT, Changes};
 const NOT_AN_ADDRESS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("default_not_an_address"),
-    "This default is an address: https:// and the name of a host, and a path if it needs one. It \
-     has no port and no question mark. A / at its end makes no difference.",
+    "This default has to be an address: https:// and the name of a host, and a path if it needs \
+     one, without a port or a question mark. A / at the end makes no difference.",
 );
 
 const DO_NOT_FIT: Reason = Reason::new("changes_do_not_fit");
@@ -617,8 +617,8 @@ impl Manifest {
     fn cannot_be(&self, names: &[&str]) -> Refusal {
         self.does_not_fit(
             names,
-            "cannot be run so. Change it again on its page under Entries, or save {} there to go \
-             back to what it ships with.",
+            "can't run with that. Change it again on its page under Entries, or save {} there \
+             to go back to its own defaults.",
         )
     }
 
@@ -627,9 +627,9 @@ impl Manifest {
     fn is_untold(&self, names: &[&str]) -> Refusal {
         self.does_not_fit(
             names,
-            "takes that for an address to send to, which you were not told when you changed it. \
-             Choose that version on its page under Entries, and it can be run. If a version is in \
-             use, saving the changes there again does the same.",
+            "uses it as an address to send to, which you weren't told when you changed it. \
+             Choose that version on its page under Entries to run it. If a version is in use, \
+             you can also save the changes there again.",
         )
     }
 
@@ -829,10 +829,7 @@ mod tests {
         assert_eq!(why.reason, DO_NOT_FIT);
         assert_eq!(
             why.message,
-            "You changed at of r:local.a, and version 1.0.0 takes that for an address to send to, \
-             which you were not told when you changed it. Choose that version on its page under \
-             Entries, and it can be run. If a version is in use, saving the changes there again \
-             does the same."
+            "You changed at of r:local.a, and version 1.0.0 uses it as an address to send to, which you weren't told when you changed it. Choose that version on its page under Entries to run it. If a version is in use, you can also save the changes there again."
         );
         assert_eq!(named.follows(&before), Ok(()));
         // And it can, by either.

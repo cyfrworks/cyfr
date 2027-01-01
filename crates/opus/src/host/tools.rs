@@ -71,11 +71,11 @@ impl Opus {
         let Tool { name, action, args } = tool;
         let until = tokio::time::Instant::now() + CALL_WITHIN;
         let Some(name) = OpName::parse(&format!("{name}.{action}")) else {
-            return Answer::guest("invalid_argument", "There is no operation of that name.");
+            return Answer::guest("invalid_argument", "There is no operation with that name.");
         };
         let raw = RawValue::from_string(json::write(&args)).ok();
         let Some(raw) = raw.filter(|_| args.as_object().is_some()) else {
-            let message = "An operation is called with its arguments by name.";
+            let message = "Give an operation its arguments by name.";
             return Answer::guest("invalid_argument", message);
         };
         let (at, declares, called) = (of.clone(), self.declares.clone(), name.clone());
@@ -86,12 +86,12 @@ impl Opus {
             }
             if !declares.tools(&live.runnable(&at)?).contains(&called) {
                 denied(&live, "tool_undeclared")?;
-                let message = format!("The manifest does not name {called}.");
+                let message = format!("The manifest doesn't name {called}.");
                 return answered(Answer::guest("tool_denied", &message));
             }
             let holder = at.run.to_string();
             if !rows::hold(&live.rows, live.run.root, Kind::ToolCalls, &holder)? {
-                let message = "The run calls as many tools as it may, or has called all it may.";
+                let message = "The run has used as many tools as it is allowed to.";
                 return answered(Answer::guest("resource_limit", message));
             }
             // From here on it may be done, whatever becomes of whoever asked.

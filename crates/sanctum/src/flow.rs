@@ -250,7 +250,7 @@ fn readers(
 const MOVED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("audience_changed"),
-    "Someone else reads there now. Look again before you say it.",
+    "Someone else can read this thread now. Look again before you send it.",
 );
 
 /// How a card and a standing answer name what they are about: the thread,

@@ -297,7 +297,7 @@ fn no_grant() -> Refusal {
     Refusal::new(
         Class::NotFound,
         prima::Reason::new("grant_not_found"),
-        "This sign-in is no longer waited for. Connect the account again.",
+        "This sign-in took too long or was cancelled. Connect the account again.",
     )
 }
 
@@ -1681,7 +1681,7 @@ impl Addresses for Away {
         const AWAY: Refusal = Refusal::new(
             Class::Unavailable,
             prima::Reason::new("provider_unreached"),
-            "The account's provider could not be reached.",
+            "The account's provider couldn't be reached.",
         );
         Box::pin(async { Err(AWAY) })
     }

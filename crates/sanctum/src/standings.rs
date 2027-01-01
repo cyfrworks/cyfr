@@ -42,17 +42,17 @@ pub(crate) const RESTORE: &str = "restore";
 const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("standing_not_found"),
-    "There is no such thing here that acts for you.",
+    "Nothing of yours has that ID.",
 );
 const NOT_SO: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("standing_not_moved"),
-    "This cannot be done to it as it stands.",
+    "This can't be done to it in its current state.",
 );
 const NOT_THEIRS_TO_GIVE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("standing_not_given_back"),
-    "This is not given back this way.",
+    "This can't be used again this way.",
 );
 const UNSIGNED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -62,22 +62,22 @@ const UNSIGNED: Refusal = Refusal::new(
 const MADE_BY_ITS_OWN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("standing_made_by_its_own_operation"),
-    "This is not made this way.",
+    "This can't be created this way.",
 );
 const NOT_ITS_PERSON: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("standing_not_its_person"),
-    "Only its person can do this.",
+    "Only the person it belongs to can do this.",
 );
 const TAKES_NOTHING_SIGNED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("standing_takes_nothing_signed"),
-    "Nothing signed is sent to this.",
+    "This doesn't take signed deliveries.",
 );
 pub(crate) const NO_SIGNING_SECRET: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("signing_credential_not_found"),
-    "There is no such signing secret in your vault.",
+    "You have no such signing secret under Settings → Credentials.",
 );
 
 /// A standing that is live in this transaction.

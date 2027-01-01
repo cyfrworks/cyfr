@@ -48,18 +48,18 @@ use crate::toolservers::ToolServers;
 const NAME_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_exists"),
-    "You have a program of this name already.",
+    "You already have a program with this name.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_limit"),
-    "You have as many programs as you may. Remove one first.",
+    "You have as many programs as you can have. Remove one first.",
 );
 
 const ANOTHER_FOLDER: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_folder_changed"),
-    "The program keeps another folder by now. Look at it again.",
+    "The program has a different folder by now. Look at it again.",
 );
 
 /// How long whoever looks at a folder waits for how full it is.

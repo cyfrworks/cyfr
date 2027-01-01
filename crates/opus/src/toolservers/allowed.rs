@@ -37,7 +37,7 @@ use crate::{Opus, RunEnd};
 const RUN_GONE: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("run_not_there"),
-    "The run that asked for this is not there any more.",
+    "The run that asked for this no longer exists.",
 );
 
 /// The answer that let a use go out was taken back, or used by another, while
@@ -45,8 +45,7 @@ const RUN_GONE: Refusal = Refusal::new(
 pub(super) const LEAVE_OVER: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("tool_leave_over"),
-    "This was not allowed any more as it was about to be done, and was not done. Ask for it \
-     again.",
+    "This was no longer allowed when it was about to be done, so it wasn't done. Ask for it again.",
 );
 
 /// What is decided of one use of a tool.

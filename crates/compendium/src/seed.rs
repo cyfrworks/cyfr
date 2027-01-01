@@ -54,7 +54,7 @@ pub(crate) const FETCHED: &str = "node_modules";
 const MISSING: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("seed_unreadable"),
-    "A shipped entry could not be read.",
+    "An entry that comes with CYFR couldn't be read.",
 );
 const TOO_LARGE: Refusal = crate::bundle::TOO_LARGE;
 /// A row was to take bytes that nobody had staged for it.

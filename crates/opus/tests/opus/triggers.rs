@@ -976,7 +976,7 @@ async fn a_feed_that_is_not_one_is_refused_where_it_is_wrong() {
         ),
         (
             with("entry", json!("t:local.weather-lookup")),
-            "“Reagent”: it names no reagent, or one at a version",
+            "“Reagent”: it isn't a reagent, or it has a version",
         ),
         (
             with(
@@ -992,7 +992,7 @@ async fn a_feed_that_is_not_one_is_refused_where_it_is_wrong() {
     ] {
         let refused = feeds(&home, args).await.unwrap_err();
         assert_eq!(refused.class(), Class::InvalidArgument);
-        let expected = format!("The feed was not set. {said}.");
+        let expected = format!("The feed wasn't set up. {said}.");
         assert_eq!(refused.refusal().message, expected);
     }
     assert_eq!(home.opus.schedules().next_due().await, Ok(None));
