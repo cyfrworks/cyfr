@@ -25,7 +25,8 @@ fn a_directory_is_named_once_and_read_back() {
             // What the file says of itself.
             "description",
         ],
-        &[],
+        // The home's own answer.
+        &["unsaid"],
     );
     assert_eq!(vectors.section("path"), PATH);
     assert_eq!(vectors.section("attribute"), ATTRIBUTE);

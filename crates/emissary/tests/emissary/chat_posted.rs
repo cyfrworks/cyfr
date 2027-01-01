@@ -91,6 +91,7 @@ impl Chats {
 /// `ask` as it comes from outside, through the proxy there.
 fn proxied(ask: Ask) -> Ask {
     ask.host("proxied.example")
+        .header("x-forwarded-proto", "https")
 }
 
 /// Before it posts anything, a platform asks with the token it was given

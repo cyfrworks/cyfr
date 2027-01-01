@@ -550,14 +550,6 @@ impl Cards {
         self.0.len() < before
     }
 
-    /// Lists the card of that id no more, whichever home's, and answers
-    /// whether one was listed.
-    fn take_card(&mut self, card: CardId) -> bool {
-        let before = self.0.len();
-        self.0.retain(|it| it.1 != card);
-        self.0.len() < before
-    }
-
     fn end(&mut self, home: &Home) {
         self.0.retain(|it| it.0 != *home);
     }
@@ -1116,22 +1108,22 @@ impl Surface {
         }
     }
 
-    /// What settling the presented card came to.
+    /// What settling the card `card` of `home` came to, which was presented.
     pub fn settled(
         &mut self,
+        home: &Home,
         card: CardId,
         came: Result<(), GateRejection>,
         now: Steady,
     ) -> Vec<Act> {
         let is_it = |shown: &mut Shown| {
-            shown.item.card().map(|it| it.id) == Some(card)
-                && matches!(shown.stage, Stage::Settling(_))
+            shown.item.is_card(home, card) && matches!(shown.stage, Stage::Settling(_))
         };
         let Some(mut shown) = self.shown.take_if(is_it) else {
             // It was taken down as its home went out of reach. Where the
             // home did not take the answer, the card is asked again.
             let again = came.is_err_and(|why| !is_over(&why));
-            return match again && self.answered.take_card(card) {
+            return match again && self.answered.take(home, card) {
                 true => self.advance(now),
                 false => Vec::new(),
             };

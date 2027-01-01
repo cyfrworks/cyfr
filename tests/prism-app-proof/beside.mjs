@@ -103,9 +103,15 @@ function hands([command, ...args]) {
 export async function begin(system, { accounts, packages, pictures, keeps }) {
   if (!process.env.CI) throw new Error("this proof changes the computer it runs on: it begins on a machine that is thrown away");
   const scratch = await mkdtemp(join(tmpdir(), "cyfr-desk-"));
-  const relay = { handed: [] };
-  relay.asked = new Promise((resolve) => (relay.asks = resolve));
-  relay.link = new Promise((resolve) => (relay.answers = resolve));
+  const relay = {
+    handed: [],
+    /** What the app asks by the next sign-in, and the link that answers it. */
+    begins() {
+      relay.asked = new Promise((resolve) => (relay.asks = resolve));
+      relay.link = new Promise((resolve) => (relay.answers = resolve));
+    },
+  };
+  relay.begins();
   const pagesOpen = new Map();
   /** What GitHub has, for `releases.mjs`, and what it was asked for. */
   const releases = { folder: join(scratch, "releases") };
@@ -227,6 +233,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       async comesBack(page) {
         // The page writes down nowhere what was signed, and has its browser go to the app with it.
         relay.answers(await until("the way back to the app", async () => page.went.find((address) => address.startsWith("run.cyfr.app:"))));
+        relay.begins();
         await system.handsOver?.(desk);
       },
       /** What was said on the way, for whoever looks into a failure. */

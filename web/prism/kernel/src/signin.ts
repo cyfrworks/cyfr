@@ -10,7 +10,7 @@ import { el } from "./dom.ts";
 import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
-import type { AccountFace, Failure, FromSurface, Holdup, HostPage, Submission } from "./wire/surface.ts";
+import type { AccountFace, Failure, FromSurface, Holdup, HostPage, Submission, Taken } from "./wire/surface.ts";
 import { moving, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
@@ -55,6 +55,22 @@ const NEWCOMER = "New to CYFR? You get your account there first: an @name of you
 const LINK_LATER = "Were you sent a link? Sign in first. You paste it on the next page.";
 /** The same where they pressed it, and it waits here for them. */
 const LINK_KEPT = "Your link is waiting. Sign in first, then you can add that CYFR.";
+/** How the account came to list this computer no more, by the title of the page that asks its person to sign in again. */
+const TAKEN: Record<Taken["how"], string> = {
+  replaced: "Your account’s keys were replaced",
+  removed: "This computer was taken off your account",
+};
+/** What to do where that was somebody else. Whoever replaced everything has all of the account, and nobody but who runs a CYFR can end that there. Whoever took one computer off has a key of it, which its recovery code ends. */
+const NOT_YOU: Record<Taken["how"], (accounts: string) => string> = {
+  replaced: () => "Was that not you? Then somebody else has your account. Tell whoever runs your CYFR to remove you there.",
+  removed: (accounts) => `Was that not you? Then somebody else can open your account. Use your recovery code at ${accounts} and press Replace everything.`,
+};
+/** When something was, as a sentence goes on with it: the year where it was another. */
+const when = (at: number): string => {
+  const day = new Date(at);
+  const year = day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" as const };
+  return `on ${day.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...year })} at ${day.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+};
 /** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
 const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
 
@@ -72,7 +88,7 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
         el("p", { class: "account" }, account(its.id, its.name)),
         el("div", { class: "beside" },
           goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } }),
-          guard.button("Forget this account", () => aside(mine, form, again, forget, "This app forgets its CYFRs and the key it signed in with. Nothing in them changes. They and your account list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Forget", "Keep"))),
+          guard.button("Forget this account", () => aside(mine, form, again, forget, "This app forgets its CYFRs and the key it signed in with. Nothing in them changes. Your CYFRs list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Forget", "Keep"))),
       ] : []),
       ...(others ? [
         el("p", {}, "The CYFRs of another account are kept on this computer too."),
@@ -81,8 +97,13 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
     ];
   };
   switch (page.step) {
-    case "start":
-      return void form.ask("Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, [...(page.account ? [] : [el("p", {}, NEWCOMER)]), ...(page.offered ? [el("p", {}, LINK_KEPT)] : page.account ? [] : [el("p", {}, LINK_LATER)]), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+    case "start": {
+      const [title, sentence, tells] = page.taken
+        ? ["Sign in again", `${TAKEN[page.taken.how]} ${when(page.taken.at)}. Sign in again on this computer.`, [NOT_YOU[page.taken.how](page.accounts)]] as const
+        : ["Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? [] : page.offered ? [NEWCOMER] : [NEWCOMER, LINK_LATER]] as const;
+      const says = [...tells, ...(page.offered ? [LINK_KEPT] : [])].map((says) => el("p", {}, says));
+      return void form.ask(title, sentence, [...says, ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+    }
     case "failed":
       return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
     case "waiting":
