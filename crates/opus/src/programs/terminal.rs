@@ -8,9 +8,9 @@
 //! It is theirs and no page's: whoever of theirs comes back to it reads on.
 //! What is typed is given to the program once. Where the service did not
 //! answer nobody knows whether it was, and it is given to it by nobody again.
-//! Opening one is what its person did, and is written down and counted among
-//! their calls. What they type there goes on with that and is neither: each
-//! terminal takes so much of it in a minute (`TYPED`).
+//! Opening one is written down and counted among its person's calls. What they
+//! type there may be a secret, and is neither: each terminal takes so much of
+//! it in a minute (`TYPED`).
 
 use std::sync::Arc;
 

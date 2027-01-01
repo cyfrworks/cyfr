@@ -481,10 +481,12 @@ operations:
       title: What it wrote of its errors
       labels: { program: Program }
 
-  # What a person types into a program's terminal, and how large it is. What
-  # they did is that they opened it, which program.session has a record of: this
-  # goes on with that, key by key, and has none. It is not among its person's
-  # calls of a minute either. Each terminal takes so much of it in a minute, in
+  # What a person types into a program's terminal, and how large it is. What is
+  # typed may be a secret, as at a sign-in, so it is written down nowhere: this
+  # is the one operation that does something and has no record. That the
+  # terminal was opened is on program.session's, and a refusal is recorded. It
+  # is not among its person's calls of a minute either. Each terminal takes so
+  # much of it in a minute, in
   # calls and in bytes, and refuses what is past that as rate_limited. What it
   # comes to is on program.output.
   program.input:

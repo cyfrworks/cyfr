@@ -107,10 +107,10 @@ const CARD_TYPE: &str = "prima::CardId";
 /// renaming it, refusing a device or letting it in.
 const BY_ARGUMENTS: [&str; 2] = ["channel.update", "vault.update"];
 
-/// Those that go on with what a call with a record began, and do it so often
-/// that a record of each would say nothing more: what a person types into the
-/// terminal they opened. Adding a name is a decision the pull request states.
-const GOES_ON: [&str; 1] = ["program.input"];
+/// What a person types into a program's terminal, as their password at its
+/// maker's: it may be a secret, and is written down nowhere. It is this one, and
+/// no kind of operation (SECURITY.md §1.3).
+const TYPED: &str = "program.input";
 
 /// Names of types that the generated Rust or TypeScript has of its own.
 const TAKEN_TYPES: [&str; 14] = [
@@ -179,15 +179,13 @@ const OF_OPERATIONS: [Rule<Operation>; 42] = [
         |_, op| SAID_ONCE.contains(&&*op.name) && op.replay != "never",
     ),
     (
-        "recorded: false is for a read, and for an operation that is listed as one that goes on \
-         with what is recorded",
-        |_, op| !op.recorded && !is_read(op) && !GOES_ON.contains(&&*op.name),
+        "recorded: false is for a read, and for program.input alone of what does something",
+        |_, op| !op.recorded && !is_read(op) && op.name != TYPED,
     ),
-    // What it did is known by no key, for want of a row that holds it.
+    // No row holds a key of it.
     (
-        "what does something and is not recorded would be done twice if it were asked again: it \
-         needs replay: never",
-        |_, op| !op.recorded && !is_read(op) && op.replay != "never",
+        "program.input would be typed twice if it were asked again: it needs replay: never",
+        |_, op| op.name == TYPED && op.replay != "never",
     ),
     // A person is told of each call what came of it, and only its owner knows
     // which answer says that nothing did.

@@ -647,11 +647,12 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
     answer(home.probe(&me, raw(json!({}))).await);
 }
 
-/// What goes on with something its caller started is none of their calls: it
-/// is let in as often as it comes, uses up none of them, and leaves no row,
-/// under a key or without. One that its owner refuses is written down.
+/// What is done and not recorded, as typing into a program, is none of its
+/// caller's calls: it is let in as often as it comes, uses up none of them, and
+/// leaves no row, under a key or without. One that its owner refuses is written
+/// down.
 #[tokio::test]
-async fn what_goes_on_with_a_call_is_neither_counted_nor_written_down() {
+async fn what_is_typed_is_neither_counted_nor_written_down() {
     let home = home();
     let me = home.alice().await;
     let gate = home.sanctum.gate();
@@ -663,8 +664,8 @@ async fn what_goes_on_with_a_call_is_neither_counted_nor_written_down() {
         ..raw(json!({}))
     };
     for _ in 0..CALLS {
-        answer(done::<GoOn>(gate, &me, raw(json!({}))).await);
-        answer(done::<GoOn>(gate, &me, keyed()).await);
+        answer(done::<Typing>(gate, &me, raw(json!({}))).await);
+        answer(done::<Typing>(gate, &me, keyed()).await);
     }
     assert_eq!(written().await, before);
     // All of what its effect may be done is left.
@@ -673,17 +674,17 @@ async fn what_goes_on_with_a_call_is_neither_counted_nor_written_down() {
     }
     let started = gate.admit::<Start>(&me, raw(json!({}))).await;
     assert_eq!(started.err().unwrap().class(), Class::RateLimited);
-    answer(done::<GoOn>(gate, &me, raw(json!({}))).await);
+    answer(done::<Typing>(gate, &me, raw(json!({}))).await);
 
     let before = written().await;
     let why = not_so(Class::Conflict, "session_ended", "It has ended.");
     let refuses = |_| -> BoxFuture<'static, Result<(), Refusal>> { Box::pin(async { Err(why) }) };
-    let refused = gate.answer::<GoOn>(&me, raw(json!({})), refuses, sanctum::unrepeatable);
+    let refused = gate.answer::<Typing>(&me, raw(json!({})), refuses, sanctum::unrepeatable);
     assert_eq!(refused.await.unwrap_err().class(), Class::Conflict);
     let last = testing::decided(&home.sanctum).await.pop().unwrap();
     assert_eq!(
         (last.named.as_str(), last.ended),
-        ("test.go_on", Some(Err(Class::Conflict)))
+        ("test.typing", Some(Err(Class::Conflict)))
     );
     assert_eq!(written().await, before + 1);
 }

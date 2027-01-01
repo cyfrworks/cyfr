@@ -122,6 +122,47 @@ async fn a_call_is_answered_again_for_thirty_days_and_is_another_after() {
     assert_eq!(ended, [&Some(Ok(()))]);
 }
 
+/// What is typed into a program may be a password. Where such a call is
+/// refused, by the Gate or by its owner, its row says who made it and why, and
+/// neither what it brought, nor a digest of that, nor how long it was.
+#[tokio::test]
+async fn nothing_of_what_was_typed_is_in_the_row_of_a_refusal() {
+    fn refuses<O: Operation<Answer = ()>>(
+        _: Admitted<O>,
+    ) -> BoxFuture<'static, Result<(), Refusal>> {
+        let why = Refusal::new(Class::Conflict, prima::Reason::new("over"), "It is over.");
+        Box::pin(async { Err(why) })
+    }
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    let brings = || raw(json!({ "said": "hunter2" }));
+    let refused = gate.answer::<Typing>(&me, brings(), refuses, sanctum::unrepeatable);
+    assert!(refused.await.is_err());
+    let unshaped = raw(json!({ "said": "hunter2", "more": true }));
+    assert!(gate.admit::<Typing>(&me, unshaped).await.is_err());
+    // Of any other call there is what says which it was.
+    let refused = gate.answer::<Probe>(&me, brings(), refuses, sanctum::unrepeatable);
+    assert!(refused.await.is_err());
+
+    let folder = closed(home).await;
+    let sql = "SELECT named, digest, bytes FROM sanctum_decisions WHERE named LIKE 'test.%' ORDER BY decision_id";
+    let rows = read_by_hand(&folder.0, sql).into_iter();
+    let rows: Vec<_> = rows
+        .map(|row| [0, 1, 2].map(|at| row[at].1.clone()))
+        .collect();
+    let text = r#"{"said":"hunter2"}"#;
+    let (nothing, probe) = (Digest::of(b""), Digest::of(text.as_bytes()));
+    assert_eq!(
+        rows,
+        [
+            ["test.typing", &nothing.to_string(), "0"],
+            ["test.typing", &nothing.to_string(), "0"],
+            ["test.probe", &probe.to_string(), &text.len().to_string()],
+        ]
+    );
+}
+
 /// A decision goes at its age whether or not its key is used again, and
 /// nothing of it is left in the file: neither the word its caller chose nor
 /// what its answer was read from. The younger ones stay as they were.

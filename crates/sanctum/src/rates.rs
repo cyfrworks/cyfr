@@ -11,10 +11,9 @@
 //! in the same words whoever they are and whatever they tried, and is told
 //! when to come again. A refused try is not counted.
 //!
-//! What goes on with something a caller began, as what they type into a
-//! terminal they opened, is no call among their others. What it is done to has
-//! an allowance of its own (`Allowance`), in the same windows, which whoever
-//! holds that keeps with it.
+//! What a person types into a program's terminal is no call among their
+//! others. The session has an allowance of its own for it (`Allowance`), in the
+//! same windows, which its owner keeps with it.
 
 use std::collections::HashMap;
 use std::net::IpAddr;

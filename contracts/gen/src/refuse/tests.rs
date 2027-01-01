@@ -193,10 +193,10 @@ const UNTOLD: &str =
 const UNASKED: &str = "it answers asked, and turn_card: none asks nobody";
 const UNPLACED: &str = "a thread's scope needs an argument that names the thread, \
      and a shared one's a required one";
-const UNRECORDED: &str = "recorded: false is for a read, and for an operation that is listed as \
-     one that goes on with what is recorded";
-const DONE_TWICE: &str = "what does something and is not recorded would be done twice if it were \
-     asked again: it needs replay: never";
+const UNRECORDED: &str =
+    "recorded: false is for a read, and for program.input alone of what does something";
+const TYPED_TWICE: &str =
+    "program.input would be typed twice if it were asked again: it needs replay: never";
 const SHOWN: &str = "a sealed secret is labelled or the resource: either is shown to a person";
 
 /// The one shape of a destination, as the schema has it.
@@ -543,11 +543,6 @@ fn of_operations() -> Vec<Planted> {
             "an unrecorded write",
             vec![op("recorded", json!(false)), op("replay", json!("never"))],
             UNRECORDED,
-        ),
-        (
-            "an unrecorded write that is asked again",
-            vec![op("recorded", json!(false)), op("replay", json!("safe"))],
-            DONE_TWICE,
         ),
         (
             "an unrecorded destruction",
@@ -1520,10 +1515,10 @@ fn what_a_home_says_once_is_never_asked_again() {
     }
 }
 
-/// What is typed into a terminal goes on with its opening, and nothing else
-/// that a program is asked does.
+/// What is typed into a program's terminal is the one thing that is done and
+/// not recorded, and nothing else that is asked of a program is.
 #[test]
-fn what_goes_on_with_what_is_recorded_is_not_recorded_itself() {
+fn what_is_typed_into_a_program_alone_is_done_and_not_recorded() {
     let typed = |name: &str, replay: &str| {
         let unrecorded = vec![
             op("effect", json!("execute")),
@@ -1535,9 +1530,11 @@ fn what_goes_on_with_what_is_recorded_is_not_recorded_itself() {
     };
     assert_eq!(typed("program.input", "never"), "");
     for replay in ["keyed", "safe"] {
-        assert_eq!(typed("program.input", replay), DONE_TWICE, "{replay}");
+        assert_eq!(typed("program.input", replay), TYPED_TWICE, "{replay}");
     }
-    assert_eq!(typed("program.session", "never"), UNRECORDED);
+    for other in ["program.session", "program.type", "program.inputs"] {
+        assert_eq!(typed(other, "never"), UNRECORDED, "{other}");
+    }
 }
 
 /// There is no way to give a type two others at once, so a secret in one is
@@ -1773,6 +1770,7 @@ fn every_rule_has_a_violation_planted() {
         "it says whom something is shared with: it needs the argument audience, and requires it",
     );
     operations.insert(PUBLISHES);
+    operations.insert(TYPED_TWICE);
     assert_eq!(
         operations,
         OF_OPERATIONS.iter().map(|(why, _)| *why).collect()

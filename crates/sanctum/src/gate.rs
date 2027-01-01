@@ -15,7 +15,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::op::{
-    Bound, Bounded, CameTo, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
+    Bound, Bounded, CameTo, Effect, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
     ScopeClass,
 };
 use prima::task::{BoxFuture, Canceller, Token};
@@ -505,10 +505,11 @@ pub(crate) struct Met {
     pub(crate) named: Named,
     /// None until its arguments have been read.
     pub(crate) reach: Option<Reach>,
-    /// Of the arguments as they came.
+    /// Of the arguments as they came. None where nothing of them is kept
+    /// (`call_of`).
     pub(crate) bytes: usize,
     /// Of the arguments' canonical form: the same call is one of the same
-    /// name and digest.
+    /// name and digest. Of nothing where nothing of them is kept.
     pub(crate) digest: Digest,
     /// None also of a call whose key is none (`KEY_UNREADABLE`).
     pub(crate) idem: Option<IdempotencyKey>,
@@ -518,8 +519,8 @@ pub(crate) struct Met {
     /// What it comes to as it changes something (`Operation::IF_CHANGED`).
     pub(crate) if_changed: Option<CameTo>,
     /// Whether an admitted call of it has a row: not of what its catalog
-    /// entry says is not recorded, a read or what goes on with a call that
-    /// has one.
+    /// entry says is not recorded, a read or what a person types into a
+    /// program.
     pub(crate) recorded: bool,
     /// Whether it only takes authority away, once that is known
     /// (`room::only_takes_away`).
@@ -538,8 +539,8 @@ pub(crate) struct Met {
     /// any other call.
     pub(crate) defining: Option<Arc<Members>>,
     /// What the call is counted as. None for one that is not counted here: a
-    /// subscription, and what is not written down. Of that, what does
-    /// something is counted by its owner, for what it is done to
+    /// subscription, and what is not written down. What is typed into a
+    /// program is counted by its owner, for the session it is typed into
     /// (`Allowance`).
     pub(crate) tried: Option<Tried>,
     pub(crate) alone: Alone,
@@ -591,6 +592,25 @@ impl Met {
             confirmation: raw.confirmation,
             first_at: raw.first_at,
             ..Self::of(caller, Named::Operation(name), &raw.args)
+        }
+    }
+
+    /// A call of `O`. What is done and not recorded may bring a secret, as what
+    /// is typed into a program: where such a call is refused and that is
+    /// written down, nothing is of what it brought. Whoever reads the digest of
+    /// a short secret can try until they have it, and its size helps them.
+    fn call_of<O: Operation>(caller: &Caller, raw: &RawCall) -> Self {
+        let met = Self {
+            recorded: O::DECL.recorded,
+            ..Self::call(caller, O::NAME, raw)
+        };
+        if met.recorded || O::DECL.effect == Effect::Read {
+            return met;
+        }
+        Self {
+            bytes: 0,
+            digest: Digest::of(b""),
+            ..met
         }
     }
 
@@ -1413,7 +1433,7 @@ impl Gate {
         caller: &Caller,
         raw: RawCall,
     ) -> Result<Admitted<O>, GateRejection> {
-        let met = Met::call(caller, O::NAME, &raw);
+        let met = Met::call_of::<O>(caller, &raw);
         match self.pass(caller, raw).await? {
             Passed::First(call) => Ok(call),
             // Nobody is here to say what the first was answered.
@@ -1426,8 +1446,7 @@ impl Gate {
         caller: &Caller,
         raw: RawCall,
     ) -> Result<Passed<O>, GateRejection> {
-        let mut met = Met::call(caller, O::NAME, &raw);
-        met.recorded = O::DECL.recorded;
+        let mut met = Met::call_of::<O>(caller, &raw);
         met.once = met.recorded && met.idem.is_some() && O::DECL.replay != Replay::Safe;
         met.if_changed = O::IF_CHANGED;
         if met.recorded {
@@ -1582,7 +1601,7 @@ impl Gate {
         first: impl FnOnce(Admitted<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
         repeat: impl FnOnce(Repeat<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
     ) -> Outcome {
-        let mut met = Met::call(caller, O::NAME, &raw);
+        let mut met = Met::call_of::<O>(caller, &raw);
         let mut call = match self.pass::<O>(caller, raw).await? {
             Passed::First(call) => call,
             // What it is answered is the first call's record, which has

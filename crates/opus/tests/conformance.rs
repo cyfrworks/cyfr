@@ -576,8 +576,8 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
             "webhook.create",
         ])
     );
-    // What is typed is no act of its own: it goes on with the terminal its
-    // person opened, so nothing holds a key of it, and nobody sends it again.
+    // What is typed may be a secret: it is written down nowhere, so nothing
+    // holds a key of it, and nobody sends it again.
     assert_eq!(
         named(&|decl| decl.replay == Replay::Never),
         these(&["program.input"])

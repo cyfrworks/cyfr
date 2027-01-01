@@ -811,7 +811,7 @@ $defs:
             (
                 "    replay: keyed\n",
                 "    replay: keyed\n    recorded: false\n",
-                "recorded: false is for a read, and for",
+                "recorded: false is for a read, and for program.input alone",
             ),
             // What the schema and the rules pass, and Rust cannot say.
             (

@@ -134,9 +134,8 @@ struct Start;
 /// Something its person signs for that only takes authority away, as
 /// removing a device is.
 struct Remove;
-/// What goes on with something that was started, as what is typed into a
-/// terminal does.
-struct GoOn;
+/// Something that is done and not recorded, as typing into a program is.
+struct Typing;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -235,8 +234,8 @@ impl Operation for Start {
     }
 }
 
-impl Operation for GoOn {
-    const NAME: OpName = OpName::declared("test.go_on");
+impl Operation for Typing {
+    const NAME: OpName = OpName::declared("test.typing");
     const DECL: &'static OpDecl = &{
         let mut decl = declared(Self::NAME, Effect::Execute, &[Plane::External], None);
         decl.replay = Replay::Never;
@@ -485,7 +484,7 @@ fn home_of_parts(
         clock: clock.clone(),
         catalog: catalog
             .with::<Probe>()
-            .with::<GoOn>()
+            .with::<Typing>()
             .with::<Start>()
             .with::<Remove>()
             .with::<places::Draw>()
