@@ -1167,7 +1167,7 @@ struct Admission {
 
 /// Makes `person` their athanor, and owes whoever puts something in every
 /// one of them the record of it.
-fn make_athanor(
+pub(crate) fn make_athanor(
     rows: &RowsMut<'_, '_>,
     person: PersonId,
     now: u64,
@@ -1235,7 +1235,9 @@ impl Arrival {
     /// is used up here. A rule that denies it lets it in by none of these.
     /// Whoever begins here is made their athanor in the same commit. A device
     /// that waits for someone the home knows opens nothing meanwhile: the token
-    /// it brought is unspent, and good wherever they bring it next.
+    /// it brought is unspent, and good wherever they bring it next. Nor does
+    /// anybody begin again by one whose things here were erased: which devices
+    /// they had removed went with the rest.
     pub(crate) fn lets_in(
         mut self,
         core: &Arc<Core>,
@@ -1248,11 +1250,14 @@ impl Arrival {
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let [person, athanor] = self.ids;
         let known = rows.person_of(&self.account)?;
-        if let Some(row) = &known
-            && rows.athanor_of(row.id)?.is_some()
-            && devices::key_of(&self.reading.state, &self.signer).is_some()
-            && !devices::stands(&rows, self.signer, row.id)?
-        {
+        let waits = match &known {
+            Some(row) => {
+                devices::key_of(&self.reading.state, &self.signer).is_some()
+                    && !devices::stands(&rows, self.signer, row.id)?
+            }
+            None => false,
+        };
+        if waits {
             self.setup = None;
         }
         if let Some(brought) = &self.setup {
@@ -1271,7 +1276,7 @@ impl Arrival {
                     return Err(REFUSED);
                 }
                 // What they kept here before was erased: they begin again.
-                let begins = rows.athanor_of(row.id)?.is_none();
+                let begins = !waits && rows.athanor_of(row.id)?.is_none();
                 if begins {
                     make_athanor(&rows, row.id, now, athanor)?;
                 }

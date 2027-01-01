@@ -1036,11 +1036,11 @@ impl Devices {
         })
     }
 
-    /// Takes the device's answer to what it was asked to sign. Whoever
-    /// begins here with it is let in as they would be at a browser, and
-    /// their device with them, on the word of its own key. The device of
-    /// someone the home knows waits for them, unless it is let in already:
-    /// then it has another certificate.
+    /// Takes the device's answer to what it was asked to sign. Whoever is
+    /// new here and begins with it is let in as they would be at a browser,
+    /// and their device with them, on the word of its own key. The device of
+    /// someone the home knows waits for them, also where they begin again,
+    /// unless it is let in already: then it has another certificate.
     ///
     /// A device a declared restore suspended waits for its person, whichever way
     /// it comes and whatever it brings. Until the account was read since the
