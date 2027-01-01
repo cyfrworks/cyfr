@@ -17,6 +17,7 @@ fn called(w: HWND) -> String {
     if w.is_invalid() { return "nobody".into(); }
     if w == at(&M) { return "MAIN".into(); }
     if w == at(&S) { return "ASKS".into(); }
+    if w == at(&H) { return "STANDS-BY".into(); }
     unsafe {
         let mut id = 0; GetWindowThreadProcessId(w, Some(&mut id));
         let mut t = [0u16; 100]; let n = GetWindowTextW(w, &mut t) as usize; let mut c = [0u16; 100]; let k = GetClassNameW(w, &mut c) as usize;
@@ -32,6 +33,7 @@ fn now() -> String {
         format!("front {} owned by {} | MAIN {} ASKS {}", called(f), called(owner), if IsWindowEnabled(at(&M)).as_bool() { "on" } else { "off" }, if IsWindowEnabled(at(&S)).as_bool() { "on" } else { "off" })
     }
 }
+static H: AtomicIsize = AtomicIsize::new(0);
 static ASKED: AtomicIsize = AtomicIsize::new(0);
 fn asks() {
     if ASKED.swap(1, SeqCst) == 1 { println!("pressed while it is asked"); return; }
@@ -50,7 +52,13 @@ fn asks() {
 extern "system" fn hears(w: HWND, m: u32, a: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
-            WM_COMMAND => { println!("pressed"); asks(); LRESULT(0) }
+            WM_COMMAND => { println!("pressed");
+                if kind("helper") && at(&H).is_invalid() {
+                    let more = if kind("tool") { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) };
+                    let it = CreateWindowExW(more, w!("STATIC"), w!(""), WS_POPUP | WS_VISIBLE, 0, 0, 0, 0, Some(at(&S)), None, None, None).unwrap();
+                    H.store(it.0 as isize, SeqCst); let _ = SetForegroundWindow(w); println!("one stands by: {}", now());
+                }
+                asks(); LRESULT(0) }
             WM_ENABLE | WM_ACTIVATE | WM_NCACTIVATE => { println!("{} hears {} {:#x}", if w == at(&M) { "MAIN" } else { "ASKS" }, match m { WM_ENABLE => "ENABLE", WM_ACTIVATE => "ACTIVATE", _ => "NCACTIVATE" }, a.0); DefWindowProcW(w, m, a, l) }
             _ => DefWindowProcW(w, m, a, l),
         }
