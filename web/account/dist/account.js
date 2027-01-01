@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 2708e13abf559539
+// Built from web/account/src by web/account/build.mjs: 3c400f84d145ca22
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "2708e13abf559539";
+  var BUILD = "3c400f84d145ca22";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -2447,6 +2447,7 @@
     Recovery: () => Recovery,
     run: () => run6
   });
+  var AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in.";
   var Recovery = class _Recovery {
     /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
     static async open(env2, place, text) {
@@ -2555,6 +2556,7 @@
     let recovery2 = null;
     let afterSaved = null;
     let unfinished = null;
+    let isReplaced = false;
     const retry = $(doc, "retry");
     const asksToReplace = (is) => {
       $(doc, "replace").hidden = is;
@@ -2566,7 +2568,9 @@
       $(doc, "no-keys").hidden = rows.length > 0;
       const { kind } = recovery2.landed ?? {};
       say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "");
-      say(doc, "added-note", kind === "add_key" ? "Your passkey is added. Your recovery code still works." : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "");
+      isReplaced || (isReplaced = kind === "recover");
+      const added = isReplaced ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
+      say(doc, "added-note", kind === "add_key" ? added : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "");
       asksToReplace(false);
       for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
       say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");

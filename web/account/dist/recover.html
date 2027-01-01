@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="build" content="2708e13abf559539">
+<meta name="build" content="3c400f84d145ca22">
 <title>Use your recovery code</title>
 <link rel="stylesheet" href="account.css">
 <script src="account.js" defer></script>
@@ -72,7 +72,10 @@
 <p class="hint">Replace everything if somebody else may have your recovery code, or a computer you are unsure of. You get a new code.</p>
 <div class="actions"><button type="button" class="danger" id="replace">Replace everything</button></div>
 <div id="replacing" hidden>
-<p id="replacing-text"><strong>Replace everything?</strong> This ends every passkey, device, recovery code and publishing key of your account. Every browser and CYFR app of yours is signed out, usually within five minutes. Nothing ends before you have saved the new code. Then add a passkey, and sign in again.</p>
+<div id="replacing-text">
+<p><strong>Replace everything?</strong> This ends every passkey, device, recovery code and publishing key of your account. Every browser and CYFR app of yours is signed out, usually within five minutes. Nothing ends before you have saved the new code. Then add a passkey and sign in again. Each CYFR asks for your new passkey once on each computer.</p>
+<p><strong>If you lost a computer, remove it in your CYFR first:</strong> then it stays out.</p>
+</div>
 <div class="actions">
 <button type="button" class="danger" id="replace-yes">Replace everything</button>
 <button type="button" id="replace-no">Keep everything</button>

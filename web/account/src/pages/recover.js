@@ -41,6 +41,9 @@ import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
 import {$, attempt, focusOn, copyCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
 
+/** What is left to do where everything was replaced and a passkey was added. A computer that was lost is removed then by whoever could not do it before, as where it was their only one. */
+const AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in."
+
 export class Recovery {
   /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
   static async open(env, place, text) {
@@ -162,6 +165,8 @@ export async function run(doc, env) {
   let afterSaved = null
   // The change of a code the person saved, until it is on the account or refused.
   let unfinished = null
+  // Everything was replaced on this page, so what comes after it is still to be done.
+  let isReplaced = false
   const retry = $(doc, "retry")
 
   /** Asks, in place of the button, whether everything is to be replaced, or has the button there again. */
@@ -176,7 +181,9 @@ export async function run(doc, env) {
     $(doc, "no-keys").hidden = rows.length > 0
     const {kind} = recovery.landed ?? {}
     say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "")
-    say(doc, "added-note", kind === "add_key" ? "Your passkey is added. Your recovery code still works." : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "")
+    isReplaced ||= kind === "recover"
+    const added = isReplaced ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works."
+    say(doc, "added-note", kind === "add_key" ? added : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "")
     asksToReplace(false)
     for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery.spoiled
     say(doc, "spoiled", recovery.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "")
