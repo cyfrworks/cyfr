@@ -35,13 +35,13 @@ compile_error!("the device key has no store on this system");
 pub use later::later;
 #[cfg(any(target_os = "macos", windows))]
 pub use system::hold;
-#[cfg(windows)]
-pub use system::page_ends;
 #[cfg(not(target_os = "linux"))]
 pub use system::presses;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, session_ends, shown};
+#[cfg(windows)]
+pub use system::{drawn, page_ends};
 
 /// What the program is given of the device it runs on.
 pub struct Platform {
