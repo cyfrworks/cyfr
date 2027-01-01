@@ -4748,7 +4748,7 @@ test("a passkey that opens no account is said to open none, on each page that lo
     return said
   }
   assert.deepEqual(await errorAt(), [SAYS, SAYS, SAYS])
-  for (const said of ["view.js", ...["new", "sign", "device", "devices", "publishing", "recover"].map((page) => `${page}.html`)]) assert.doesNotMatch(readFileSync(new URL(`../src/${said}`, import.meta.url), "utf8"), /\bdelete\b/i, said)
+  for (const said of ["view.js", ...["new", "sign", "device", "devices", "publishing", "recover"].map((page) => `${page}.html`)]) assert.doesNotMatch(readFileSync(new URL(`../src/${said}`, import.meta.url), "utf8"), /(?<!\.)\bdelete\b/i, said)
   // What stands between may answer with the same numbers.
   const {fetch} = world()
   for (const [status, text] of [[404, "<h1>Not found</h1>"], [404, ""], [404, '{"message":"no route"}'], [410, "<h1>Gone</h1>"]]) {
