@@ -743,11 +743,11 @@ async fn a_browser_that_came_by_tls_is_kept_to_it() {
         }
     }
     for (ingress, host, status) in [
-        // This machine, though somebody ends TLS on it, and a listener that
-        // believes nobody about how a request came.
-        (Ingress::Proxy, "home.localhost", 200),
-        (Ingress::Proxy, "127.0.0.1:4000", 200),
+        // A listener that believes nobody about how a request came.
         (Ingress::Loopback, "localhost", 200),
+        // This machine's own names, to which nobody comes through a proxy.
+        (Ingress::Proxy, "home.localhost", 421),
+        (Ingress::Proxy, "127.0.0.1:4000", 421),
         // No name of the home's there.
         (Ingress::HomeSocket, "proxied.example", 421),
         (Ingress::Proxy, "evil.example", 421),

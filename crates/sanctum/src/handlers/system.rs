@@ -132,7 +132,10 @@ impl Deck {
             }
             if let Some(change) = change {
                 let surface = Surface::of(&rows, grant.standing())?;
-                let Some(card) = rows.card(change.card)? else {
+                let card = rows.card(change.card)?;
+                // A card that is asked of another is none here, whatever becomes
+                // of it.
+                let Some(card) = card.filter(|row| deck::is_asked_of(row, &grant.found())) else {
                     return Ok(Look::Shown(None));
                 };
                 return Ok(Look::Shown(Some(Box::new(Event {
@@ -140,13 +143,16 @@ impl Deck {
                     data: deck::item(&core, &rows, now, &card, &change, surface)?,
                 }))));
             }
-            let last = rows.last_card_seq()?;
+            // Only what this reader is told counts for where they are: another's
+            // places lie anywhere between.
+            let through = grant.found().through;
+            let last = rows.last_card_told(through)?;
             let changes: Vec<_> = match after {
                 None => {
                     let waiting = rows.cards_waiting(athanor)?;
                     waiting.iter().map(CardEvent::of).collect()
                 }
-                Some(after) => rows.card_events_after(athanor, after)?,
+                Some(after) => rows.card_events_after((athanor, through), after)?,
             };
             // A full page is read on from its end, and anything less from
             // the last change there is.
@@ -356,10 +362,11 @@ impl SystemHandlers for Sanctum {
         let core = self.core.clone();
         Box::pin(self.core.store.read(move |tx| {
             let athanor = call.enter(tx)?.athanor();
-            let (rows, now) = (core.rows(tx), tx.now().0);
+            let (rows, now, found) = (core.rows(tx), tx.now().0, call.found());
             let named = Reference::parse(&call.args().reference);
             let asked = rows.cards_waiting(athanor)?.into_iter().find(|row| {
                 row.kind == CardKind::Fresh
+                    && deck::is_asked_of(row, &found)
                     && !deck::late(row, now)
                     && Some(Reference::of(&row.id.to_string())) == named
             });

@@ -103,7 +103,7 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 - **Machine requests.** Authenticated machine ingress requires no `Origin` header: external channel tokens (`channel.create`), signed webhooks, signed chat pushes, link control, and the device channel all omit it.
 - **Machine requests carrying an `Origin`.** If an `Origin` header is present on `/api/v2/call`, `/sync`, or the device channel, it must match this home's exact origin or the request is refused. Only one credential is evaluated per request: when a bearer channel token is presented, any session cookie is ignored so neither lends the other its rights ([SECURITY.md](../SECURITY.md) §8.1).
 
-Each door follows the credential presented: with a bearer token, the cookie is ignored. Sign-out is the `session.end` operation. It names the session it ends, which may be any of its caller's own, so that one asked for again ends no other; its response clears the cookie where that session was the cookie's.
+Each door follows the credential presented: with a bearer token, the cookie is ignored. Sign-out is the `session.end` operation. It ends the session it is asked in and no other, and names it, so that one asked for again with another's cookie ends nothing; its response clears the cookie. What signs out another place, `session.revoke` and `session.revoke_others`, leaves the cookie it is asked with.
 
 ### 3.3 Owned tables
 
@@ -143,6 +143,8 @@ The ingress tag comes strictly from the listener that accepted the connection, a
 | `HomeSocket`, `Proxy` | The last address in `X-Forwarded-For`, which the proxy or `cyfr-hostd` at the other end wrote itself. Where it wrote none that reads, whoever is at the other end of the connection: then everyone behind a proxy is one client |
 | `Tunnel` | The peer's tunnel key, which `cyfr-link` names |
 | `Loopback` | The address at the other end of the connection, whatever a header says |
+
+**A proxy leads to none of the machine's own names.** The `Proxy` listener is also the one that a home in a container is published by on its own machine, at `localhost` and `127.0.0.1`, which are what says that somebody is there ([sanctum.md](sanctum.md), freshness). Whoever is comes with nothing between. So at one of a computer's own names `Site::reached` refuses a request on that listener as another host's where it carries `X-Forwarded-For` or `X-Forwarded-Proto`, whatever they say: a proxy passes on the `Host` that somebody elsewhere wrote.
 
 An IPv4 address counts by itself, also when it is written as an IPv6 one, and an IPv6 address by the network of 64 bits it is in.
 

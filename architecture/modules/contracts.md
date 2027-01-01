@@ -157,7 +157,7 @@ These fields are the **authority fields**: changing any of them runs the fortres
 | `share` | `share.create`, `share.audience` |
 | `channel`, `pairing` | Every operation that pairs, creates an external token, or readmits |
 | `invitation` | `invitation.create` |
-| `session` | `session.end`, `session.lock` |
+| `session` | `session.end`, `session.lock`, `session.revoke`, `session.revoke_others` |
 
 `vault.put` and `share.create` are what a host's own secret and share pages submit from the system surface. The application may ask its host to open a page, but it never fills in or submits one ([prism.md](prism.md) §4.7).
 
@@ -277,7 +277,7 @@ All cross-language wire vectors live in `contracts/vectors/`, covering the ident
 | `host_bridge.json` | The `HostBridge` between the application and its host: envelopes, messages, answers, limits, and each refusal with its `prima::Refusal` class ([prism.md](prism.md) §3.1) | Rust (`prism-host`), TypeScript (the browser kernel, the application) |
 | `system_port.json` | The system port between the native host and the system document ([prism.md](prism.md) §3.2) | Rust (`prism-host`), TypeScript (the system document, `web/prism/kernel/src/surface.ts`) |
 | `app_packages.json` | What a release calls the packages of the native client, what `latest.json` calls each update, and names that are none ([prism.md](prism.md) §4.15) | Python (`scripts/release/app.py`), Rust (`prism-host`) |
-| `native_sign_in.json` | `cyfr-native-sign-in/v1` between the native host and the account pages ([prism.md](prism.md) §4.2) | Rust (`prism-host`), TypeScript (`web/account/`) |
+| `native_sign_in.json` | `cyfr-native-sign-in/v2` between the native host and the account pages ([prism.md](prism.md) §4.2) | Rust (`prism-host`), TypeScript (`web/account/`) |
 | `oauth_return.json` | The return of a provider grant: the prefixed `state`, the callback page, and the posted `{state, code}` ([prism.md](prism.md) §4.8) | Rust (Emissary, Sanctum, `prism-host`), TypeScript (the browser kernel) |
 | `canvas_scene.json` | One page with a node of every kind and its assets; change items, late pages, and what the reader has after each; presence | Rust (`canvas`), TypeScript (the application) |
 | `canvas_ops.json` | A document, a batch, a writer, and the result: applied, `changed`, or refused, with undo, keyed lists, `face`, `source`, and `made_from` | Rust (`canvas`), TypeScript (the application) |

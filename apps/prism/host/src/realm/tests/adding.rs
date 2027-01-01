@@ -4,10 +4,12 @@
 //! What a person meets who adds a home, is let in or is not, and comes back.
 
 use prima::device::login::Unnamed;
+use prima::device::shown_code;
 use prima::identity::Identifier;
 use prima::identity::grammar::Address;
 
 use super::*;
+use crate::by_link::{NoLink, Unled};
 use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
 use crate::signin::{Attempt, Called};
@@ -15,8 +17,30 @@ use crate::testkit::{Lets, note_of};
 
 const CAROL: &str = "https://carol.example";
 
+/// The link by which the account's pages hand back `entry`.
+fn link_of(attempt: AttemptId, account: &Identifier, entry: &prima::identity::Entry) -> String {
+    let signed = prima::json::object([
+        ("account", account.to_string().as_str().into()),
+        ("entry", entry.to_json()),
+    ]);
+    let signed = prima::identity::sign_in::fragment(&signed);
+    let attempt = attempt.encoded();
+    format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}")
+}
+
 fn account() -> Identifier {
     FakeLog::new(1).account()
+}
+
+/// A home that is kept, which let this device in.
+fn row(account: Identifier, home: &str, name: &str, client: Client) -> KeptHome {
+    KeptHome {
+        account,
+        home: origin(home),
+        by: None,
+        name: name.to_owned(),
+        client: Some(client),
+    }
 }
 
 impl App {
@@ -91,31 +115,34 @@ impl App {
     }
 
     /// The person begins on the page by `act`, and signs in to the account of
-    /// `log` in their browser, which puts the key there that is offered.
+    /// `log` in their browser, whose passkey signs for the key that is offered.
     fn signs_in(&mut self, act: &str, log: &mut FakeLog, handle: &str) {
+        log.passkey();
         self.submits(&json!({"page": "sign_in", "act": {act: {}}}));
         let id = self.homes.sign_in.attempt().unwrap();
         let attempt = Attempt { id, expires_at: 0 };
         let key = self.holder.create_pending(&attempt).unwrap();
-        log.add(key);
+        let entry = log.signs(key);
         // Whatever home reads that log knows both by it.
         for home in self.doors.values_mut() {
             home.meets(key);
         }
         let (account, now) = (log.account(), self.now());
-        let link = format!(
-            "run.cyfr.app:/account/done?attempt={}&account={account}&kid={}",
-            id.encoded(),
-            key.kid()
-        );
+        let link = link_of(id, &account, &entry);
         let mut acts = self.homes.returned(&link, now);
-        let directory = Directory::Answered {
+        let read = |log: &FakeLog| Directory::Answered {
             log: log.values(),
             handle: Called::Held(handle.to_owned()),
         };
-        acts.extend(self.homes.account_read(&account, &directory, now));
+        acts.extend(self.homes.account_read(&account, &read(log), now));
+        // The app is what writes it, and nothing did before.
+        let is_sent =
+            |act: &Act| matches!(act, Act::Append(to, it) if *to == account && **it == entry);
+        assert!(acts.iter().any(is_sent), "the app sends it");
+        assert!(!self.homes.is_signed_in());
+        log.takes(entry);
+        acts.extend(self.homes.account_read(&account, &read(log), now));
         self.done(acts);
-        self.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
         assert!(self.homes.is_signed_in());
     }
 
@@ -202,9 +229,7 @@ fn a_home_is_added_by_its_address_and_is_shown() {
         id: client,
         key: app.holder.key().kid(),
     };
-    app.homes
-        .kept
-        .put(account(), &origin("bob"), "bob", Some(client));
+    app.homes.kept.put(row(account(), "bob", "bob", client));
     app.adds("https://bob.example");
     assert_eq!(app.doors[origin("bob").as_str()].heard.len(), heard);
     assert_eq!(app.homes.shown(), None, "it goes on to that one");
@@ -236,7 +261,9 @@ fn a_home_whose_person_has_to_let_the_device_in_is_waited_for_and_opens_by_itsel
         let mut app = App::asks_to_add(Lets::Wait);
         app.adds(CAROL);
         assert!(app.homes.surface.is_open());
-        let waits = json!({"waits": {"says": "Let it in under Security."}});
+        // Its person finds this computer there by the code of its key.
+        let code = shown_code(&app.holder.key().kid());
+        let waits = json!({"waits": {"says": "Let it in under Security.", "code": code}});
         assert_eq!(app.row(CAROL)["note"], waits);
         let going = json!({"home": CAROL, "name": "carol.example", "note": waits});
         assert_eq!(app.shown["page"]["adding"], going);
@@ -451,7 +478,10 @@ fn a_home_that_nobody_vouches_for_is_told_so_and_stays_what_it_is() {
             !matches!(act, Act::Net { net: Net::Dial(_), home } if *home == origin("carol"))
         }));
         let socket = app.homes.homes[at].socket(Line::Device);
-        acts.extend(app.homes.untrusted(&origin("carol"), Some(socket), now));
+        acts.extend(
+            app.homes
+                .unmet(&origin("carol"), Some(socket), Unmet::Untrusted, now),
+        );
         app.done(acts);
     };
     untrusted(&mut app);
@@ -541,7 +571,7 @@ fn a_homes_own_words_stay_on_one_line_beside_the_hosts() {
             app.done(acts);
             let name = if refuses { "refused" } else { "waits" };
             let note = &app.row(bob.as_str())["note"];
-            assert_eq!(*note, json!({name: {"says": shown}}));
+            assert_eq!(note[name]["says"], json!(shown));
         }
     }
 }
@@ -596,17 +626,21 @@ fn a_list_that_ends_by_itself_goes_on_adding() {
 #[test]
 fn a_home_that_lets_the_device_go_is_told_of_and_may_be_asked_again() {
     let mut app = App::live();
-    app.hangs_up("alice", Close::StandingEnded);
+    app.is_put_out_by("alice");
     assert_eq!(
         app.shown["page"]["page"], "homes",
         "it was before its person"
     );
+    // Its person finds it there by the code of its key.
+    let code = shown_code(&app.holder.key().kid());
     assert_eq!(
         app.row(origin("alice").as_str())["note"],
-        json!({"ended": {}})
+        json!({"refused": {"says": "This CYFR lets nobody in.", "code": code}}),
+        "it is told why at once"
     );
     assert_eq!(app.row(origin("alice").as_str())["state"], "signed_out");
     assert_eq!(app.keeps(), [("alice".to_owned(), false)]);
+    app.doors.get_mut(origin("alice").as_str()).unwrap().lets = Lets::In;
     app.adds("alice.example");
     assert_eq!(
         app.keeps(),
@@ -615,7 +649,7 @@ fn a_home_that_lets_the_device_go_is_told_of_and_may_be_asked_again() {
     );
     // One that is not shown says so in the list alone.
     let mut app = App::live();
-    app.hangs_up("bob", Close::StandingEnded);
+    app.is_put_out_by("bob");
     assert!(!app.homes.surface.is_open());
 }
 
@@ -661,9 +695,9 @@ fn the_next_start_goes_to_every_home_and_shows_the_last() {
         id: app.doors[origin("bob").as_str()].client(),
         key: app.holder.key().kid(),
     };
-    kept.put(account(), &origin("bob"), "Bob’s", Some(client.clone()));
+    kept.put(row(account(), "bob", "Bob’s", client.clone()));
     // Somebody else's, who was signed in here before.
-    kept.put(bobs, &origin("alice"), "alice", Some(client));
+    kept.put(row(bobs, "alice", "alice", client));
     app.starts_again();
     let names: Vec<&str> = app.homes.homes.iter().map(|it| &*it.name).collect();
     assert_eq!(names, ["carol.example", "Bob’s"]);
@@ -777,7 +811,105 @@ fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
     app.carol().heard.clear();
     app.carol().lets = Lets::Wait;
     app.signs_in("another", &mut alices, "alice");
+    // The list says whose it is before anything of theirs is gone to, however
+    // long they take, and whatever wakes the device.
+    assert_eq!(app.shown["page"]["account"], face);
+    let row = json!({"home": CAROL, "name": "carol.example", "origin": CAROL, "waiting": 0, "shown": false});
+    assert_eq!(app.shown["page"]["homes"], json!([row]));
+    app.pass(60_000);
+    let now = app.now();
+    let acts = app.homes.wake(now);
+    app.done(acts);
+    assert_eq!(app.carol().heard, [""; 0]);
+    assert_eq!(app.homes.shown(), None);
+    // The window that was there is gone by now.
+    let acts = app.homes.main_gone(app.homes.generation, now);
+    app.done(acts);
+    app.submits(&json!({"page": "homes", "act": {"show": {"home": CAROL}}}));
+    assert_eq!(app.homes.shown(), Some(&origin("carol")));
     app.is_there_again();
+}
+
+/// A sign-in that this app did not ask for changes nothing, and its person is
+/// told of it: somebody else's link may have had them sign it.
+#[test]
+fn a_sign_in_that_nobody_here_asked_for_is_dropped_and_told() {
+    let mut log = FakeLog::new(1);
+    log.passkey();
+    let entry = log.signs(crate::keys::PublicKey([8; 32]));
+    let other = AttemptId::parse(&"A".repeat(43)).unwrap();
+    let link = link_of(other, &log.account(), &entry);
+    let unasked = json!({"page": "notice", "notice": "unasked", "accounts": "account.example"});
+    let mut app = App::asks_to_add(Lets::In);
+    let (before, now) = (app.homes.sign_in.account().cloned(), app.now());
+    let acts = app.homes.returned(&link, now);
+    app.done(acts);
+    assert_eq!(app.shown["page"], unasked);
+    assert_eq!(app.did(), [""; 0], "nothing is read, and nothing written");
+    app.closes();
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert!(app.homes.is_signed_in());
+    assert_eq!(app.homes.sign_in.account().cloned(), before);
+    // Nor does a start by such a link sign anybody in.
+    let mut app = App::signed_out();
+    let acts = app.homes.begin(Ok(Kept::default()), Some(&link), now);
+    app.done(acts);
+    assert!(!app.homes.is_signed_in());
+}
+
+/// The number of an attempt is no secret to whoever else uses this computer:
+/// they read it as the app opens its browser, and may have its person sign for
+/// a key of theirs under it. That is told whatever became of the attempt, and
+/// one's own return never is.
+#[test]
+fn a_strangers_key_is_told_under_an_attempt_of_ones_own_too() {
+    let mut log = FakeLog::new(1);
+    log.passkey();
+    let strangers = log.signs(crate::keys::PublicKey([8; 32]));
+    let press = |act: &str| json!({"page": "sign_in", "act": {act: {}}});
+    let is_told = |app: &mut App, link: &str| {
+        let now = app.now();
+        let acts = app.homes.returned(link, now);
+        app.done(acts);
+        let is_told = app.shown["page"]["notice"] == "unasked";
+        if is_told {
+            app.closes();
+        }
+        is_told
+    };
+    let mut app = App::signed_out();
+    app.submits(&press("start"));
+    let id = app.homes.sign_in.attempt().unwrap();
+    let key = app
+        .holder
+        .create_pending(&Attempt { id, expires_at: 0 })
+        .unwrap();
+    let theirs = link_of(id, &log.account(), &strangers);
+    let own = link_of(id, &log.account(), &log.signs(key));
+    assert!(is_told(&mut app, &theirs), "it is open");
+    assert_eq!(app.shown["page"]["step"], "waiting", "and goes on");
+    app.submits(&press("cancel"));
+    assert!(is_told(&mut app, &theirs), "it is over");
+    assert!(!is_told(&mut app, &own));
+    assert_eq!(app.shown["page"]["step"], "start");
+
+    // The same by a link that starts the app anew.
+    let kept = || Kept::read(written(&app).as_bytes());
+    for (link, is_its) in [(&theirs, false), (&own, true)] {
+        let mut again = App::signed_out();
+        let now = again.now();
+        let acts = again.homes.begin(kept(), Some(link), now);
+        again.done(acts);
+        let notice = (!is_its).then(|| json!("unasked"));
+        assert_eq!(again.shown["page"].get("notice"), notice.as_ref());
+        assert!(!again.homes.is_signed_in());
+    }
+
+    for _ in 0..16 {
+        app.submits(&press("start"));
+        app.submits(&press("cancel"));
+    }
+    assert!(is_told(&mut app, &theirs), "sixteen others began since");
 }
 
 #[test]
@@ -944,13 +1076,18 @@ fn a_home_is_renamed_and_removed_from_the_list() {
 /// The person has Carol's home by their first account, and signed out of
 /// that. Bob is signed in after them, with a home of his own, and out again.
 fn after_two() -> App {
+    after_two_of(&mut FakeLog::new(2))
+}
+
+/// The same, the second of them being the account of `bobs`.
+fn after_two_of(bobs: &mut FakeLog) -> App {
     let mut app = App::asks_to_add(Lets::In);
     app.homes.kept.account = app.homes.sign_in.account().cloned();
     app.adds(CAROL);
     let now = app.now();
     let acts = app.homes.sign_out(now);
     app.done(acts);
-    app.signs_in("another", &mut FakeLog::new(2), "bob");
+    app.signs_in("another", bobs, "bob");
     app.adds("https://bob.example");
     assert_eq!(app.homes.shown(), None, "the window before is going");
     let (gone, now) = (app.homes.generation, app.now());
@@ -985,6 +1122,9 @@ fn an_account_is_forgotten_with_all_that_is_kept_of_it_and_no_other_is() {
     assert_eq!(*app.kept.as_ref().unwrap(), Kept::default());
     let start = json!({"page": "sign_in", "step": "start", "accounts": "account.example"});
     assert_eq!(app.shown["page"], start);
+    // Nor is it there again with the next sign-in: when they began theirs.
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    assert_eq!(app.kept.as_ref().unwrap().begun.len(), 1);
 
     let mut app = after_two();
     app.submits(&json!({"page": "sign_in", "act": {"forget_others": {}}}));
@@ -993,6 +1133,10 @@ fn an_account_is_forgotten_with_all_that_is_kept_of_it_and_no_other_is() {
     assert_eq!(app.shown["page"]["account"]["name"], "bob");
     assert_eq!(app.shown["page"].get("others"), None);
     assert_eq!(app.holder.holds(), Holds::Own);
+    // A key that was made for them is named in their account's log.
+    assert!(!kept.contains("begun"), "{kept}");
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    assert_eq!(app.kept.as_ref().unwrap().begun.len(), 1);
 }
 
 #[test]
@@ -1037,9 +1181,8 @@ fn an_account_whose_key_cannot_be_deleted_is_forgotten_once_it_lists_that_no_mor
     let is_gone: fn(&FakeHolder) = FakeHolder::goes_away;
     let is_locked: fn(&FakeHolder) = |holder| holder.lock(true);
     for (stays, asked) in [(is_gone, 0), (is_locked, 1)] {
-        let mut app = after_two();
         let mut log = FakeLog::new(2);
-        log.add(app.holder.key());
+        let mut app = after_two_of(&mut log);
         let presses = |app: &mut App, log: &FakeLog| {
             app.did();
             stays(&app.holder);
@@ -1135,5 +1278,215 @@ fn no_home_is_told_of_another() {
                 "{at}: {other}"
             );
         }
+    }
+}
+
+// ----- By a private link.
+
+const LINK: &str = "cyfr://link/1/4000/tcAbc";
+/// Where it leads, by the word of `cyfr-dial`.
+const LINKED: &str = "http://h-abcdefghijkl2345.localhost:4000";
+
+impl App {
+    /// The list is open, and a home stands behind a link.
+    fn asks_to_add_by_a_link(lets: Lets) -> Self {
+        let mut app = Self::live();
+        let mut linked = FakeHome::new(Home::parse(LINKED).unwrap(), app.holder.key());
+        linked.lets = lets;
+        app.doors.insert(LINKED.to_owned(), linked);
+        app.app(&host(1, "homes"));
+        app.did();
+        app
+    }
+
+    /// `cyfr-dial` says where the last link leads.
+    fn is_led(&mut self, came: Result<&str, Unled>) -> ByLink {
+        let (number, by) = self.leads.take().expect("a link is asked for");
+        let (came, now) = (came.map(|it| Home::parse(it).unwrap()), self.now());
+        let acts = self.homes.led(number, came, now);
+        self.done(acts);
+        by
+    }
+
+    /// The application that was shown is gone. Answers whose is next.
+    fn goes_on(&mut self) -> String {
+        let (going, now) = (self.homes.generation, self.now());
+        let acts = self.homes.main_gone(going, now);
+        self.done(acts);
+        self.homes.shown().unwrap().as_str().to_owned()
+    }
+
+    /// The person opens the list by the program's menu.
+    fn lists(&mut self) {
+        let now = self.now();
+        let acts = self.homes.pressed(Entry::Homes, now);
+        self.done(acts);
+        self.did();
+    }
+
+    fn kept_by(&self, home: &str) -> Option<ByLink> {
+        let (kept, home) = (self.kept.as_ref()?, Home::parse(home).unwrap());
+        kept.by(&account(), &home).cloned()
+    }
+}
+
+#[test]
+fn a_home_is_added_by_its_link() {
+    let mut app = App::asks_to_add_by_a_link(Lets::In);
+    app.adds(&format!("{LINK}/invite#{}", "A".repeat(43)));
+    assert!(app.through.is_empty(), "nobody is gone to before it is led");
+    assert_eq!(app.shown["page"]["adding"], json!({"by_link": true}));
+    assert_eq!(app.keeps(), [], "nor is anything kept of it");
+    let by = app.is_led(Ok(LINKED));
+    assert_eq!(by.link.as_str(), LINK, "what lets a person in is no part");
+    // The network is told the way there, and the home what was left off.
+    let (to, through) = app.through.first().unwrap();
+    assert_eq!((to.as_str(), through), ("h-abcdefghijkl2345", &by));
+    let heard = &app.doors[LINKED].heard;
+    assert!(heard.iter().any(|it| it == "an invitation"), "{heard:?}");
+    assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
+    assert_eq!(app.kept_by(LINKED), Some(by.clone()));
+    assert_eq!(app.goes_on(), LINKED);
+
+    // What is kept reads back. A device that was locked goes by the same, and
+    // so does the next start: nobody is asked again where it leads.
+    let kept = app.homes.kept.clone();
+    assert_eq!(Kept::read(kept.write().as_bytes()), Ok(kept));
+    app.through.clear();
+    for state in [DeviceState::Locked, DeviceState::Unlocked] {
+        app.watch.set(state);
+        let now = app.now();
+        let acts = app.homes.device(state, now);
+        app.done(acts);
+    }
+    assert_eq!(app.left.last().unwrap(), "h-abcdefghijkl2345");
+    assert!(!app.through.is_empty());
+    assert!(app.through.iter().all(|(_, it)| *it == by) && app.leads.is_none());
+}
+
+#[test]
+fn a_link_that_leads_nowhere_says_why() {
+    let mut app = App::asks_to_add_by_a_link(Lets::In);
+    for (pasted, why) in [
+        ("cyfr://link/2/anything".to_owned(), "newer_link"),
+        (LINK.replace("tc", ""), "broken_link"),
+        (format!("{LINK}/setup#0f"), "broken_link"),
+    ] {
+        app.adds(&pasted);
+        assert!(app.leads.is_none(), "{pasted}");
+        assert_eq!(app.says_why(), format!("say \"{why}\""));
+    }
+    for (came, why) in [
+        (Err(Unled::No(NoLink::Newer)), "newer_link"),
+        (Err(Unled::No(NoLink::Broken)), "broken_link"),
+        (Err(Unled::Relay), "link_relay"),
+        (Err(Unled::NotStarted), "link_not_opened"),
+        // An address of another kind is none that a link leads to.
+        (Ok("http://localhost:4000"), "link_not_opened"),
+        (Ok("https://evil.example"), "link_not_opened"),
+    ] {
+        app.adds(LINK);
+        app.is_led(came);
+        assert_eq!(app.says_why(), format!("say \"{why}\""));
+        assert!(app.through.is_empty() && app.keeps().is_empty());
+    }
+}
+
+/// Where a link leads counts for the page that asked, and for no other.
+#[test]
+fn a_link_that_nobody_waits_for_any_more_leads_nowhere() {
+    let mut app = App::asks_to_add_by_a_link(Lets::In);
+    app.adds(LINK);
+    let (first, _) = app.leads.take().unwrap();
+    app.dismisses();
+    let (home, now) = (Home::parse(LINKED).unwrap(), app.now());
+    assert!(app.homes.led(first, Ok(home.clone()), now).is_empty());
+    app.lists();
+    app.adds(LINK);
+    assert!(app.homes.led(first, Ok(home), now).is_empty());
+    assert!(app.through.is_empty());
+    app.is_led(Ok(LINKED));
+    assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
+}
+
+#[test]
+fn a_home_that_is_here_keeps_its_key_by_another_link() {
+    let mut app = App::asks_to_add_by_a_link(Lets::In);
+    app.adds(LINK);
+    let by = app.is_led(Ok(LINKED));
+    app.goes_on();
+    app.through.clear();
+    app.lists();
+    let other = LINK.replace("tcAbc", "tcAbd");
+    app.adds(&other);
+    let asked = app.is_led(Ok(LINKED));
+    assert_ne!(asked.key, by.key, "where it leads is asked by a new key");
+    let kept = app.kept_by(LINKED).unwrap();
+    assert_eq!((kept.link.as_str(), &kept.key), (&*other, &by.key));
+    assert!(app.through.iter().all(|(_, it)| *it == kept) && !app.through.is_empty());
+    assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
+    assert_eq!(app.homes.shown().unwrap().as_str(), LINKED);
+}
+
+/// A row that is asked again is asked by what the page has of it, which is an
+/// address that no browser has a way to.
+#[test]
+fn a_row_by_a_link_is_asked_again() {
+    let mut app = App::asks_to_add_by_a_link(Lets::Wait);
+    app.adds(LINK);
+    let by = app.is_led(Ok(LINKED));
+    assert_eq!(app.keeps(), [("CYFR".to_owned(), false)]);
+    let code = shown_code(&app.holder.key().kid());
+    let going = json!({"home": LINKED, "name": "CYFR", "by_link": true,
+        "note": {"waits": {"says": "Let it in under Security.", "code": code}}});
+    assert_eq!(app.shown["page"]["adding"], going);
+    assert_eq!(app.row(LINKED)["by_link"], true);
+    assert!(app.row("https://alice.example").get("by_link").is_none());
+    app.through.clear();
+    app.doors.get_mut(LINKED).unwrap().lets = Lets::In;
+    app.adds(LINKED);
+    assert!(app.leads.is_none());
+    assert_eq!(app.through.first().unwrap().1, by);
+    assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
+}
+
+/// One that is not kept is still said to be reached by its link.
+#[test]
+fn a_home_by_a_link_that_lets_nobody_in_is_said_to_be_one() {
+    let mut app = App::asks_to_add_by_a_link(Lets::Nobody);
+    app.adds(LINK);
+    app.is_led(Ok(LINKED));
+    let (home, now) = (Home::parse(LINKED).unwrap(), app.now());
+    let socket = app.homes.homes[app.homes.at(&home).unwrap()].socket(Line::Device);
+    let why = Closed {
+        code: Close::Unproven.code(),
+        reason: String::new(),
+    };
+    let acts = app.homes.closed(&home, socket, Some(&why), now);
+    app.done(acts);
+    assert_eq!(
+        (app.came_of(), app.homes.at(&home)),
+        ("refused".to_owned(), None)
+    );
+    assert_eq!(app.shown["page"]["adding"]["by_link"], true);
+    assert_eq!(app.keeps(), []);
+}
+
+#[test]
+fn a_relay_that_is_not_reached_is_told_from_a_home_that_is_silent() {
+    for (why, says) in [(Some(Unmet::Unrelayed), "unrelayed"), (None, "unreached")] {
+        let mut app = App::asks_to_add_by_a_link(Lets::In);
+        app.adds(LINK);
+        let (number, _) = app.leads.take().unwrap();
+        let (linked, now) = (Home::parse(LINKED).unwrap(), app.now());
+        let acts = app.homes.led(number, Ok(linked.clone()), now);
+        let looks = |act: &Act| matches!(act, Act::Net { net: Net::Look, .. });
+        assert!(acts.iter().any(looks));
+        let acts = match why {
+            Some(why) => app.homes.unmet(&linked, None, why, now),
+            None => app.homes.looked(&linked, None, now),
+        };
+        app.done(acts);
+        assert_eq!(app.came_of(), says);
     }
 }

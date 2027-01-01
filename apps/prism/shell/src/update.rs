@@ -10,7 +10,7 @@
 //! the command that installs that very file.
 
 use std::fs;
-use std::io::{Error as IoError, ErrorKind};
+use std::io::{Error as IoError, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -19,6 +19,7 @@ use prism_host::update::{
     Installs, Listing, MAX_MANIFEST_BYTES, MAX_PAGE_BYTES, MAX_UPDATE_BYTES, NotUpdated, Update,
     command, manifest,
 };
+use prism_platform::own;
 use reqwest::Client;
 use semver::Version;
 use tauri::async_runtime::JoinHandle;
@@ -215,10 +216,10 @@ fn keep(app: &AppHandle, file: &str, bytes: &[u8]) -> std::io::Result<String> {
     let folder = folder(app).ok_or(ErrorKind::NotFound)?;
     match fs::remove_dir_all(&folder) {
         Err(why) if why.kind() != ErrorKind::NotFound => return Err(why),
-        _ => fs::create_dir_all(&folder)?,
+        _ => own::folder(&folder)?,
     }
     let at = folder.join(file);
-    fs::write(&at, bytes)?;
+    own::file(&at)?.write_all(bytes)?;
     Ok(at.to_str().ok_or(ErrorKind::InvalidFilename)?.to_owned())
 }
 

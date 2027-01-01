@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use prima::device::Id;
-use prima::identity::Identifier;
 use prima::identity::grammar::Home;
+use prima::identity::{self, Identifier};
 use prima::json::{Value, object};
 use prima::net::is_this_computer;
 use prima::op::{IdempotencyKey, Lane, Replay};
@@ -36,8 +36,9 @@ use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
+use crate::by_link::ByLink;
 use crate::catalog::{Catalog, Operation};
-use crate::channel::Channel;
+use crate::channel::{Channel, device_name};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::kept::Kept;
 use crate::keys::{Attended, CardFace, PresenceError};
@@ -47,7 +48,7 @@ use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
 use crate::refusals::{Fault, refused};
 use crate::saving::Saving;
-use crate::signin::{SignIn, Step, device_name};
+use crate::signin::{SignIn, Step};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
@@ -75,6 +76,12 @@ pub enum Act {
     Net {
         home: Home,
         net: Net,
+    },
+    /// Has `cyfr-dial` say where a link leads. `Homes::led` is told, by this
+    /// number.
+    Lead {
+        number: u64,
+        by: ByLink,
     },
     /// Makes the `main` WebView of this generation, for this home. Where it
     /// cannot be made, `Homes::main_failed` is told.
@@ -124,6 +131,9 @@ pub enum Act {
     Guide,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
+    /// Sends the entry to the account's directory, whatever that answers, and
+    /// then reads its log. `Homes::account_read` is told what came of that.
+    Append(Identifier, Box<identity::Entry>),
     /// Opens a provider's page, and says so by `Homes::replied`. Its return is
     /// `Homes::returned`'s.
     Provider {
@@ -362,6 +372,8 @@ enum Turn {
 
 struct Enrolled {
     home: Home,
+    /// By what it is reached, where no address leads to it.
+    by: Option<ByLink>,
     /// As the person named it.
     name: String,
     /// What there is to say of it beside how it is connected.
@@ -581,12 +593,14 @@ pub struct Homes {
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
     dismissed: bool,
+    /// Whether the homes that were kept wait for their person to open one.
+    unopened: bool,
     /// How many cards asked of the person, and how many pages, when that was
     /// last looked at.
     waited: (usize, usize),
     /// What they were called for last, while that is so.
     called: Option<Calls>,
-    /// What this device calls itself, to the account pages and to its homes.
+    /// What this device calls itself, to its homes.
     device: String,
     grants: Grants,
     main: Main,
@@ -596,6 +610,8 @@ pub struct Homes {
     /// assets.
     pieces: u64,
     opened: BTreeMap<u64, Opened>,
+    /// That its person leaves, which was held back.
+    leaving: Option<leaving::Held>,
     /// The newer release there is, and how far its person and the app are
     /// with it.
     newer: Option<Newer>,
@@ -668,6 +684,8 @@ impl Homes {
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
+            unopened: false,
+            leaving: None,
             waited: (0, 0),
             called: None,
             device: device_name(device),
@@ -757,13 +775,21 @@ impl Homes {
 
     // ----- The homes.
 
-    /// Adds a home, which calls this device `client` where it let it in
-    /// before. Nothing is dialed before `connect`.
-    pub fn enroll(&mut self, home: Home, name: &str, client: Option<Id>) -> Result<(), Unenrolled> {
+    /// Adds a home, which is reached `by` its link where no address leads to
+    /// it, and calls this device `client` where it let it in before. Nothing is
+    /// dialed before `connect`.
+    pub fn enroll(
+        &mut self,
+        home: Home,
+        by: Option<ByLink>,
+        name: &str,
+        client: Option<Id>,
+    ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
-        if !home.as_str().starts_with("https://") && !is_this_computer(home.host()) {
+        let is_sealed = home.as_str().starts_with("https://") || by.is_some();
+        if !is_sealed && !is_this_computer(home.host()) {
             return Err(Unenrolled::InTheClear);
         }
         if self.homes.len() >= MAX_LISTED {
@@ -776,6 +802,7 @@ impl Homes {
         sync.sub(CARDS_OWNER, Lane::System, cards());
         self.homes.push(Enrolled {
             home,
+            by,
             name: name.to_owned(),
             note: None,
             channel: Channel::new(client, self.draw.clone()),
@@ -1790,6 +1817,7 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
+        self.stays_by(number);
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
@@ -1977,10 +2005,17 @@ impl Homes {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
-            Submit::Homes(HomesAct::SignOut) => acts.extend(self.sign_out(now)),
+            Submit::Homes(HomesAct::SignOut) => {
+                // The list is there again where they stay.
+                if self.is_unsent() {
+                    self.show_rows(now, acts);
+                }
+                acts.extend(self.asks_to_sign_out(now));
+            }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
+            Submit::Leave { leaving } => self.leaves(leaving, now, acts),
         }
     }
 
@@ -2042,9 +2077,9 @@ impl Homes {
         text: Zeroizing<String>,
         now: Now,
     ) -> Vec<Act> {
-        self.on_surface(now, |surface| {
-            surface.respond(instance, command, text, now.steady)
-        })
+        let done = self.surface.respond(instance, command, text, now.steady);
+        self.goes_on_beside(&done);
+        self.on_surface(now, |_| done)
     }
 
     /// The surface of `instance` could not be made.
@@ -2057,12 +2092,18 @@ impl Homes {
     /// The person closes the window of the surface of `instance` itself.
     /// `system_gone` is told next.
     pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.dismissed(instance, now.steady))
+        let done = self.surface.dismissed(instance, now.steady);
+        self.closes_by_window(&done, now);
+        self.on_surface(now, |_| done)
     }
 
     /// The person is about to close it, and it stays: what they typed in it
-    /// goes with it, which its document says first. None where it goes.
+    /// goes with it, which its document says first, or they press yet what had
+    /// it come. None where it goes.
     pub fn system_leaves(&mut self, instance: u64, now: Now) -> Option<Vec<Act>> {
+        if !self.may_close(now) {
+            return Some(Vec::new());
+        }
         let told = self.surface.leaves(instance, now.steady)?;
         Some(self.on_surface(now, |_| told))
     }
@@ -2161,6 +2202,11 @@ impl Homes {
     fn switch(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if self.at(home).is_none() || self.shown() == Some(home) {
             return;
+        }
+        if std::mem::take(&mut self.unopened) {
+            for home in self.origins() {
+                acts.extend(self.connect(&home, None, now).unwrap_or_default());
+            }
         }
         if self.kept.shown.as_ref() != Some(home) {
             self.keeps(|kept| kept.shown = Some(home.clone()), acts);
@@ -2577,7 +2623,7 @@ impl Homes {
         match entry {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
-            Entry::SignOut => self.sign_out(now),
+            Entry::SignOut => self.asks_to_sign_out(now),
             Entry::Security => {
                 let mut acts = Vec::new();
                 if let Some(home) = self.shown().cloned() {
@@ -2845,12 +2891,14 @@ impl Homes {
         };
         // An attempt ends at a time by the wall.
         let sign_in = self.sign_in.due().map(|at| now.steady_at(at));
+        let leaves = self.leaves_at().map(|at| now.steady_at(at));
         homes
             .flatten()
             .chain(self.surface.due())
             .chain(broker)
             .chain(main)
             .chain(sign_in)
+            .chain(leaves)
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
@@ -2870,6 +2918,7 @@ impl Homes {
             self.tries_key(now, &mut acts);
         }
         self.keeps_again(now, &mut acts);
+        self.leaves_unanswered(now, &mut acts);
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
                 channel.tick(device, now.steady)
@@ -3013,6 +3062,7 @@ impl Realm {
 mod account;
 mod adding;
 mod door;
+mod leaving;
 #[cfg(test)]
 mod tests;
 mod update;

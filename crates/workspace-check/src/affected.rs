@@ -173,8 +173,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "web/prism/kernel/static/index.html",
         ],
     ),
-    // The account pages: their source and its build, the vectors their tests
-    // read, and what they say of a home.
+    // The account pages: their source and its build, the colours they have from
+    // Prism, the vectors their tests read, and what they say of a home.
     (
         "account",
         true,
@@ -182,6 +182,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "crates/sanctum/src/people.rs",
             "scripts/account.sh",
             "web/account/",
+            "web/prism/kernel/src/tokens.css",
         ],
     ),
     // What is shipped as seed, and what its reagents and its built tinctures
@@ -1054,6 +1055,11 @@ mod tests {
             (
                 "web/prism/kernel/src/shell.ts",
                 "desktop homes prism-kernel prism-rings update",
+            ),
+            // The account pages have their colours from it.
+            (
+                "web/prism/kernel/src/tokens.css",
+                "account desktop homes prism-kernel prism-rings update",
             ),
             (
                 "web/prism/kernel/src/gen/allow/thread.ts",
