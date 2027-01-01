@@ -11,7 +11,7 @@ import { Pictures, UNTYPED, fromBase64, picturedAs, textOf, toBase64 } from "./b
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
-import { Tiles, tileView } from "./tiles.ts";
+import { type TileView, Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, sayings, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, peek } from "../../shared/src/aqua.ts";
@@ -75,8 +75,9 @@ export interface Kept extends Stands {
   changed(change: { gone?: true; over?: boolean }): void;
 }
 
-/** One thing of a thread as it is drawn, and what ends with it. */
-interface Shown extends View {
+/** One thing of a thread as it is drawn. */
+interface Shown {
+  element: HTMLElement;
   item: Item;
   said?: Dated;
   /** Says anew whose it is: it is known by now, or they are called something else. */
@@ -94,6 +95,20 @@ interface DrawnFile {
   /** Its line goes: how far down its text its person was is kept, and had again once it stands in another. */
   keepsPlace(): void;
   takesPlace(): void;
+}
+/** The line of the thread that a tile stands in, as it is drawn now. */
+interface TileLine {
+  signs(author: Author): string;
+  called(name: string): void;
+  waits(is: boolean): void;
+}
+/** One tile of the thread, as it is drawn, in the line it stands in now. */
+interface DrawnTile {
+  view: TileView;
+  line: TileLine;
+  /** What it told the line it stood in. */
+  name?: string;
+  asks: boolean;
 }
 /** When a message was said, as the home has it: its day, and the way to show that with its time or its time alone. */
 interface Dated {
@@ -343,6 +358,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Lines go, and the same may be drawn anew: all of them do where the thread is read from its start. */
   function keepsPlace(): void {
     for (const file of filed.values()) file.keepsPlace();
+    if (said.contains(document.activeElement)) keyboard = document.activeElement as HTMLElement;
     // While the thread comes in again more lines go, as what an Aqua said is signed: where they read is known by then.
     if (follows || reads || said.clientHeight === 0) return;
     const last = [...shown.keys()].at(-1) ?? 0;
@@ -352,6 +368,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       if (bottom > edge) return void (reads = { place, below: from - edge, last });
     }
   }
+  /** What had the keyboard in a line that went. It has it again once it stands in another, as a question's field does, unless its person went on to something else meanwhile. */
+  let keyboard: HTMLElement | undefined;
   /** Has them at that line again as soon as it is there. Where it is gone, or ends before what they read of it, what stands in its place is at the edge. Once the thread is as long as it was and they are at its end, they follow it. */
   function takesPlace(): void {
     if (!reads || said.clientHeight === 0) return;
@@ -765,7 +783,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       if (now.get(place) === held) continue;
       held.element.remove();
       sizes.unobserve(held.element);
-      held.end?.();
     }
     for (const [place, { element }] of now) if (shown.get(place)?.element !== element) sizes.observe(element);
     shown = now;
@@ -786,6 +803,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         else said.insertBefore(element, next);
       }
       for (const file of filed.values()) file.takesPlace();
+      if (keyboard?.isConnected) {
+        if (document.activeElement === document.body) focuses(keyboard, { preventScroll: true });
+        keyboard = undefined;
+      }
       canvas?.spoke();
     }
     showHistory(state);
@@ -984,6 +1005,28 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
   }
 
+  /** Each tile of the thread: drawn once, for as long as the thread is open. */
+  const laid = new Map<string, DrawnTile>();
+  /** The tile as it is drawn already, where it is: as a file does, it comes into a line that is drawn anew with what its person picked and wrote, for as long as it asks them the same. */
+  function tileOf({ id, title, tile_kind, author }: PlacedTile, line: TileLine): TileView {
+    const was = laid.get(id);
+    if (was) {
+      was.line = line;
+      if (was.name !== undefined) line.called(was.name);
+      line.waits(was.asks);
+      return was.view;
+    }
+    const made: Omit<DrawnTile, "view"> & { view?: TileView } = { line, asks: false };
+    made.view = tileView(tiles as Tiles, id, {
+      aqua: (person) => made.line.signs({ aqua: person }),
+      called: (name) => made.line.called((made.name = name)),
+      waits: (is) => made.line.waits((made.asks = is)),
+      placed: { title, tile_kind, by: () => made.line.signs(author) },
+    });
+    laid.set(id, made as DrawnTile);
+    return made.view;
+  }
+
   /** A tile where it was put, as the home has it now. A tile is heard of in a thread that is known. */
   function drawTile(tile: PlacedTile, item: Item): Omit<Shown, "item"> {
     const element = el("li", { class: "tile" });
@@ -1002,7 +1045,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       asks = is;
       looks();
     };
-    const view = tileView(tiles as Tiles, tile.id, { aqua: (person) => signs(item, { aqua: person }), called, waits, placed: { title: tile.title, tile_kind: tile.tile_kind, by: () => signs(item, tile.author) } });
+    const view = tileOf(tile, { signs: (author) => signs(item, author), called, waits });
     element.append(view.element);
     const dated = () => element.setAttribute("title", when(tile.at));
     dated();
@@ -1011,7 +1054,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       looks();
     };
     people.says(element, named);
-    return { element, named, dated, end: () => view.end?.() };
+    return { element, named, dated };
   }
 
   /** How many its person sent from here that are not shown yet: more than one may wait for the home to be in reach. */

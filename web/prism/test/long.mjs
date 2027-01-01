@@ -6,7 +6,8 @@
 // the screen is. What it keeps: the end stays the end, and whoever reads
 // further up stays at the line they read, whatever comes and wherever they
 // go, also where the thread is read from its start because they fell behind;
-// what they selected stays selected; and every line is found.
+// what they selected stays selected; every line is found; and an answer that
+// they are writing there stays under their hands.
 //
 //   node build.mjs && node test/long.mjs                   this machine's Chrome
 //   ENGINE=firefox node test/long.mjs                      Playwright's Firefox
@@ -270,5 +271,24 @@ await proof(async (keep) => {
   await sleep(300);
   assert.deepEqual([await page.call(APP, end), await page.call(APP, isMore)], [{ at: true, seen: true }, false]);
   step("whoever has all of a thread before them is at its end, and follows it");
+
+  // ── an answer that is being written ─────────────────────────
+  home.say({ tile: { tile_kind: "question", title: "When?", asks: "one", choices: ["May", "June"] } }, SHORT);
+  await page.waitFor(APP, "what Aqua asks", () => document.querySelector(".said textarea") !== null);
+  await page.call(APP, () => {
+    document.querySelectorAll(".said .tile-choice input")[1].click();
+    document.querySelector(".said textarea").focus();
+  });
+  await page.type("The first day");
+  await page.call(APP, () => document.querySelector(".said textarea").setSelectionRange(9, 9));
+  const answer = () => {
+    const field = document.querySelector(".said textarea");
+    return [field.value, field.selectionStart, document.activeElement === field, [...document.querySelectorAll(".said .tile-choice input")].map(({ checked }) => checked)];
+  };
+  assert.deepEqual(await page.call(APP, answer), ["The first day", 9, true, [false, true]]);
+  await anew();
+  await page.type(" Mon");
+  assert.deepEqual(await page.call(APP, answer), ["The first Mon day", 13, true, [false, true]]);
+  step("an answer that is being written stays as it is where the thread is read from its start, with the keyboard at the same letter");
   console.log(`\n${passed} steps passed in ${ENGINE}`);
 });

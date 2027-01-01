@@ -2298,6 +2298,75 @@ test("a file that its person has open in a thread, or asked to see and waits for
   assert.equal(at.asked("message.attachment").length, 2, "and none is read twice");
 });
 
+/** The thread's Aqua asks when, and its person has begun to answer. `asks` has the home ask something else, or nothing any more. */
+async function begunToAnswer() {
+  forgetsCanvases();
+  const tile = { tile: fixtureId("til", 1), by: ME, key: "T1", revision: 1, holds: "0".repeat(16), tile_kind: "question", title: "When?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["May", "June"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const now: Json = { ...tile };
+  const at = await opened(1200, { "tile.list": () => ({ tiles: { tiles: [{ ...now }] } }) });
+  /** The home says the thread from its start, in the stream it was asked for last. */
+  const says = () => {
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: "1", data: { tile: { id: tile.tile, title: tile.title, tile_kind: tile.tile_kind, at: 1, author: { aqua: ME } } } });
+    return at.turns();
+  };
+  await says();
+  const log = at.body.classed("said")[0] as Page;
+  const answer = () => ({ words: log.tagged("textarea")[0]?.value, picked: log.tagged("input").map(({ checked }) => checked), line: log.tagged("li")[0]?.getAttribute("aria-label") });
+  (log.tagged("input")[1] as Page).checked = true;
+  const field = log.tagged("textarea")[0] as Page;
+  field.value = "The first Monday";
+  field.dispatch("input");
+  return {
+    at,
+    says,
+    answer,
+    field,
+    /** The page fell behind: what it read is dropped, and read anew. */
+    async anew(meanwhile = () => {}) {
+      await ends(at, THREAD, "gap");
+      assert.deepEqual(log.tagged("li"), []);
+      meanwhile();
+      await says();
+    },
+    /** Its Aqua asks something else, or nothing any more, and the home says that the thread's tiles changed. */
+    async asks(other: Json) {
+      Object.assign(now, other);
+      at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "tiles.changes")?.id, seq: String(now.revision), data: { item: { refresh: false, data: { id: THREAD, kind: "reset", revision: now.revision, at: "" } } } });
+      await at.turns();
+    },
+  };
+}
+
+test("an answer that its person has begun is there also where the home has the thread read anew, for as long as it is asked the same", async () => {
+  const { answer, anew, asks } = await begunToAnswer();
+  const begun = { words: "The first Monday", picked: [false, true], line: "Question: When?" };
+  assert.deepEqual(answer(), begun);
+  await anew();
+  assert.deepEqual(answer(), begun);
+  await asks({ revision: 2, question: "4f9a0c1d2e4b5a69", title: "Where?", choices: ["Here", "There"] });
+  await anew();
+  assert.deepEqual(answer(), { words: "", picked: [false, false], line: "Question: Where?" });
+  await asks({ revision: 3, waits: false, stands: "done" });
+  await anew();
+  assert.deepEqual(answer(), { words: undefined, picked: [], line: "Question: Where?" });
+});
+
+test("the field of an answer has the keyboard again once its thread is read anew, unless its person went on to something else", async () => {
+  const { at, field, anew, says } = await begunToAnswer();
+  /** A browser gives the keyboard to the page as what had it goes. */
+  const lets = () => void Object.assign(document, { activeElement: document.body });
+  field.focus();
+  await anew(lets);
+  assert.equal(document.activeElement as unknown, field);
+  const { words } = composer(at);
+  await anew(() => words().focus());
+  assert.equal(document.activeElement as unknown, words());
+  await says();
+  lets();
+  await anew();
+  assert.equal(document.activeElement as unknown, document.body, "and it is brought back to nothing that they left");
+});
+
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
   const { body, press, heading, asked } = await opened();
   const list = body.classed("threads")[0] as Page;
