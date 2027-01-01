@@ -653,6 +653,8 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                         // By which installation it would come through the link.
                         Some(FromDevice::Tunnel(key)) => {
                             let listed = devices.tunnel(&caller, key).await;
+                            // One that it has left for another is told nothing of
+                            // whose that is: it comes again, or has done so.
                             let Ok(is_its) = listed else {
                                 return Some(Close::TryAgain);
                             };

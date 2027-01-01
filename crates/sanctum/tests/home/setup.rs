@@ -1485,6 +1485,78 @@ async fn a_device_that_waited_twice_is_let_in_where_it_came_last() {
     assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
 }
 
+/// A device that is let in says too by which installation it would come, over any
+/// channel of its own. What one says that it has left for another is refused, and not
+/// for being somebody else's: the later one has said which is its. The same one told
+/// again changes nothing, and a later connection may say another, also one that began
+/// by a certificate.
+#[tokio::test]
+async fn an_older_channel_names_no_other_installation_than_a_later_one_did() {
+    let home = home_with(None, everyone(), &[]);
+    let me = home.alice().await;
+    let devices = home.sanctum.devices();
+    let stands = Reach::Standing(person_of(&me));
+    let older = home.lets_device_in(&alice()).await;
+    assert_eq!(devices.tunnel(&older.caller, peer(1)).await, Ok(true));
+    let (invitation, _) = invites(&home, &me).await;
+    let come = home.greets_through(peer(2), &alice(), None).await;
+    assert!(matches!(come, Ok(Greeted::LetIn(_))));
+    takes_back(&home, &me, &invitation).await;
+    for (by, told) in [(2, None), (1, Some("came_again"))] {
+        let told_late = devices.tunnel(&older.caller, peer(by)).await;
+        match told {
+            None => assert_eq!(told_late, Ok(true)),
+            Some(reason) => assert_eq!(why(told_late), (Class::Unavailable, reason.to_owned())),
+        }
+        assert_eq!(home.reach(&peer(2)).await, stands);
+        assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    }
+
+    let Ok(Greeted::LetIn(later)) = home.says_hello(&alice(), ORIGIN, None).await else {
+        panic!("it is let in")
+    };
+    assert_eq!(devices.tunnel(&later.caller, peer(3)).await, Ok(true));
+    let certificate = later.certificate.clone().expect("it was issued one");
+    let client = certificate.terms().client_id.clone();
+    let asked = devices.connect(ORIGIN, Ingress::Proxy, (&client, READS), *certificate);
+    let proving = asked.await.unwrap();
+    let proof = alice().device_proves(proving.challenge());
+    let last = devices.proven(proving, &proof).await.unwrap();
+    assert_eq!(devices.tunnel(&last.caller, peer(4)).await, Ok(true));
+    for caller in [&older.caller, &later.caller] {
+        assert_eq!(why(devices.tunnel(caller, peer(3)).await).1, "came_again");
+    }
+    assert_eq!(home.reach(&peer(4)).await, stands);
+    assert_eq!(home.reach(&peer(3)).await, Reach::Refused);
+}
+
+/// Nor does one that waited by the link as its person let it in at an address, and said
+/// there that it comes by another since. By the same one it is let in at both.
+#[tokio::test]
+async fn a_wait_that_ends_late_gives_back_no_installation() {
+    for is_same in [true, false] {
+        let home = home_with(None, everyone(), &[]);
+        let me = home.alice().await;
+        let (invitation, _) = invites(&home, &me).await;
+        let come = home.greets_through(peer(1), &alice(), None).await;
+        let Ok(Greeted::Waits(mut waits)) = come else {
+            panic!("it waits for her")
+        };
+        takes_back(&home, &me, &invitation).await;
+        let there = home.lets_device_in(&alice()).await;
+        let by = peer(if is_same { 1 } else { 2 });
+        let listed = home.sanctum.devices().tunnel(&there.caller, by).await;
+        assert_eq!(listed, Ok(true));
+        let settled = home.settled(&mut waits).await;
+        if is_same {
+            assert!(matches!(settled, Ok(Settled::LetIn(_))));
+        } else {
+            assert_eq!(why(settled).1, "came_again");
+        }
+        assert_eq!(home.reach(&by).await, Reach::Standing(person_of(&me)));
+    }
+}
+
 /// One that only waited as the home was restored is as new as it was: nobody had
 /// let it in, and nobody sent it away.
 #[tokio::test]

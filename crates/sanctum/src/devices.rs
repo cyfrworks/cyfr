@@ -188,17 +188,20 @@ pub struct Connection {
     key: [u8; 32],
     /// Where the device reached the home.
     home: Home,
+    /// The number of the connection, as it began (`Asking::nth`).
+    nth: u64,
     pub(crate) going: Arc<Going>,
 }
 
 impl Connection {
-    /// A connection of the device whose key is `key` at `home`, which ends by
+    /// The `nth` connection of a device, whose key is `key`, at `home`, which ends by
     /// itself at `until`.
-    pub(crate) fn of(key: [u8; 32], home: Home, until: WallTime) -> Self {
+    pub(crate) fn of(key: [u8; 32], (home, nth): (Home, u64), until: WallTime) -> Self {
         Self {
             kid: Key::Device { public: key }.kid(),
             key,
             home,
+            nth,
             going: Arc::new(Going::until(until)),
         }
     }
@@ -1005,6 +1008,8 @@ pub struct Proving {
     certificate: Option<Box<Certificate>>,
     home: Home,
     ingress: Ingress,
+    /// As it is in `Asking`.
+    nth: u64,
 }
 
 impl Proving {
@@ -1047,7 +1052,7 @@ fn connected(
     tx: &WriteTx<'_>,
     device: &DeviceRow,
     (certificate, is_new): (Certificate, bool),
-    (home, ingress): (&Home, Ingress),
+    (home, ingress, nth): (&Home, Ingress, u64),
 ) -> Result<LetIn, Refusal> {
     let person = core.rows(tx).person(device.person)?.ok_or(NOT_LET_IN)?;
     let key = key_of(&held_of(&person)?, &device.kid).ok_or(NOT_LET_IN)?;
@@ -1057,7 +1062,7 @@ fn connected(
         athanor: terms.athanor.clone(),
         expires_at: terms.expires_at,
     };
-    let connection = Connection::of(key, home.clone(), WallTime(terms.expires_at));
+    let connection = Connection::of(key, (home.clone(), nth), WallTime(terms.expires_at));
     core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
     core.connections.begin(tx, connection.clone());
     Ok(LetIn {
@@ -1158,6 +1163,13 @@ impl Devices {
         self.by.map(|(peer, _)| peer)
     }
 
+    /// The number of the connection that a device begins with what it says now. Through
+    /// the link it began as its socket was opened, and elsewhere it does now.
+    fn nth(&self) -> u64 {
+        let number = || self.core.link.number();
+        self.by.map_or_else(number, |(_, nth)| nth)
+    }
+
     /// Takes the hello of a device the home has no certificate of, and asks
     /// it to sign in at `origin`, where it reached the home. What it brings
     /// to be let in by, the home's setup token or an invitation's code, is
@@ -1170,10 +1182,6 @@ impl Devices {
         }
         let request = sign_in_at(&self.core, origin)?;
         let came = Came::to(&request.audience, self.peer(), hello.reads).ok_or(NOT_LET_IN)?;
-        // Through the link it came as its connection was opened, and elsewhere now.
-        let nth = self
-            .by
-            .map_or_else(|| self.core.link.number(), |(_, nth)| nth);
         let (invitation, setup) = match &hello.admission {
             Some(Admission::Invitation(code)) => (Some(known_by(code)), None),
             Some(Admission::Setup(token)) => {
@@ -1189,7 +1197,7 @@ impl Devices {
             invitation,
             setup,
             came,
-            nth,
+            nth: self.nth(),
             home: request.audience.clone(),
             request,
             ingress,
@@ -1252,7 +1260,7 @@ impl Devices {
             let (id, begins) = arrival.lets_in(&held, tx)?;
             let (rows, now) = (held.rows_mut(tx), tx.now());
             let person = rows.person(id)?.ok_or(NOT_LET_IN)?;
-            let at = (&asking.home, asking.ingress);
+            let at = (&asking.home, asking.ingress, asking.nth);
             // Whom the installation is kept for, if its device is not let in.
             let kept = match asking.came.peer() {
                 Some(peer) => link::kept_for(&rows, peer)?,
@@ -1311,7 +1319,10 @@ impl Devices {
                         rows.signal(DEVICES);
                     }
                     let was_let_in = match asking.came.peer() {
-                        Some(peer) => link::waits_at(&held, tx, peer, (&person, &device), waited)?,
+                        Some(peer) => {
+                            let device = (&device, asking.nth);
+                            link::waits_at(&held, tx, peer, &person, device, waited)?
+                        }
                         None => false,
                     };
                     let message = match asking.invitation {
@@ -1336,7 +1347,7 @@ impl Devices {
                 }
             };
             if let Some(peer) = asking.came.peer() {
-                link::came_through(&held, tx, peer, id, Some(device.kid))?;
+                link::came_through(&held, tx, peer, id, Some((device.kid, asking.nth)))?;
             }
             let let_in = connected(&held, tx, &device, (issued, true), at)?;
             Ok(Greeted::LetIn(Box::new(let_in)))
@@ -1390,10 +1401,9 @@ impl Devices {
                 None => certify(&core, &rows, &person, &mut device, &home, now.0)?,
             };
             if let Some(peer) = &peer {
-                core.link.waited(nth, &kid)?;
-                link::came_through(&core, tx, peer, of, Some(kid))?;
+                link::came_through(&core, tx, peer, of, Some((kid, nth)))?;
             }
-            let at = (&home, ingress);
+            let at = (&home, ingress, nth);
             let let_in = connected(&core, tx, &device, (issued, true), at)?;
             Ok::<_, Refusal>((Some(let_in), None))
         });
@@ -1497,6 +1507,7 @@ impl Devices {
             certificate,
             home,
             ingress,
+            nth: self.nth(),
         })
     }
 
@@ -1516,7 +1527,7 @@ impl Devices {
         // which its person takes away what fills it.
         let let_in = core.store.write(Lane::Control, move |tx| {
             let (device, certificate) = stood(&held, tx, &proving, &reading)?;
-            let at = (&proving.home, proving.ingress);
+            let at = (&proving.home, proving.ingress, proving.nth);
             connected(&held, tx, &device, certificate, at)
         });
         let_in.await
@@ -1661,7 +1672,8 @@ impl Devices {
     /// Lists `peer` as the installation by which the device of `caller` comes
     /// through the link, in the place of the one it had before, and says whether
     /// it is: one that is another device's, whoever's that is and however it
-    /// stands, stays so, and this one draws itself another.
+    /// stands, stays so, and this one draws itself another. What is heard of an older
+    /// connection after a later one has said another is refused.
     pub async fn tunnel(&self, caller: &PersonCaller, peer: PeerKey) -> Result<bool, Refusal> {
         let device = caller.device().ok_or(NOT_LET_IN)?.clone();
         let (core, person) = (self.core.clone(), caller.person());
@@ -1670,7 +1682,7 @@ impl Devices {
             if device.going.is_over(tx.now()) || !stands(&rows, device.kid, person)? {
                 return Err(NOT_LET_IN);
             }
-            Ok(link::comes_by(&core, tx, &peer, person, device.kid)?)
+            link::comes_by(&core, tx, &peer, person, (device.kid, device.nth))
         });
         listed.await
     }
