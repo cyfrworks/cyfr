@@ -8,5 +8,5 @@ jobs:
   suites:
     uses: ./.github/workflows/suites.yml
     with:
-      suites: workspace prism-native prism-rings stack consent desktop slice link compose teller card homes harness tooling
+      suites: workspace parts prism-native prism-rings stack consent desktop slice link compose teller card homes harness tooling
       runner: ubuntu-latest
