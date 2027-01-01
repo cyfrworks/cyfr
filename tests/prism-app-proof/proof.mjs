@@ -139,7 +139,7 @@ async function slice() {
   await desk.sees("You said: Hello there");
   await desk.picture("the-run-goes-on");
   // The application has the keyboard back as the card's window goes: what comes is before its person, and the title says of nothing that it is new.
-  assert.match(await desk.shows(), /^frame: CYFR$/m, "what its person reads counts as read");
+  assert.ok((await desk.shows()).split("\n").includes(`frame: ${SAYS.title}`), "what its person reads counts as read");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
   said("allowed once, the run goes on: the model was asked once, and its answer is in the thread, where it counts as read");

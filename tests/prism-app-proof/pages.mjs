@@ -10,6 +10,8 @@ import { basename } from "node:path";
 
 /** What a page or a card says by which it is known. */
 export const SAYS = {
+  /** The window's title, as long as nothing in it is new to its person. */
+  title: "CYFR",
   signIn: "Sign in to CYFR",
   browser: "Go on in your browser",
   who: "Is this you?",
