@@ -51,13 +51,13 @@ test("a link with its own # behind the page's, or written out behind it, is none
 
 test("an invitation and a plain link go to the app and to the clipboard, each by a press alone", async () => {
   for (const [role, title] of [["invite", "You've been invited to a CYFR"], ["", "Open this CYFR in the app"]]) {
-    const text = linkOf(role)
+    const link = vectors.links.find((link) => link.role === role).text
+    const text = behind(link)
     const page = opened(text)
     assert.deepEqual([page.section(), page.at("link-title").textContent, page.went, page.copied], [["link"], title, [], []])
     page.at("go").onclick()
     await page.at("copy").onclick()
-    assert.deepEqual([page.went, page.copied], [[appLink(text)], [`https://dir.test/open#${text}`]])
-    assert.equal(appLink(text), `run.cyfr.app:/open#${text}`)
+    assert.deepEqual([page.went, page.copied], [[link], [`https://dir.test/open#${text}`]])
     assert.equal(page.at("copied").textContent, "Copied.")
   }
 })

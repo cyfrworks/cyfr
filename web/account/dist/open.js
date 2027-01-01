@@ -47,7 +47,7 @@
     if (role === void 0) return "reaches";
     return role === "invite" && is32(code ?? "") ? "invitation" : "broken";
   }
-  var appLink = (text) => `run.cyfr.app:/open#${text}`;
+  var appLink = (text) => SCHEME + text.replace("/invite/", "/invite#");
 
   // attempts.js
   var LIFETIME_MS = 24 * 60 * 60 * 1e3;

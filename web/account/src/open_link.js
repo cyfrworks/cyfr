@@ -37,5 +37,5 @@ export function kindOf(text) {
   return role === "invite" && is32(code ?? "") ? "invitation" : "broken"
 }
 
-/** The link under the app's own scheme by which the system hands `text` to the app: no package claims `cyfr:`. */
-export const appLink = (text) => `run.cyfr.app:/open#${text}`
+/** The link that `text` stands for, which the system hands to the app: one that `reaches` or an `invitation`, whose code is behind a `#` there. */
+export const appLink = (text) => SCHEME + text.replace("/invite/", "/invite#")

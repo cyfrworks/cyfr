@@ -15,7 +15,7 @@
 // installs the app first comes back to it.
 //
 // A link that makes somebody a CYFR's first administrator goes no such way: it
-// is typed into the app where that CYFR was set up. The page takes none.
+// is pasted into the app where that CYFR was set up. The page takes none.
 
 import {appLink, kindOf} from "../open_link.js"
 import {$, only, say} from "../view.js"
