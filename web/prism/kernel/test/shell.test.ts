@@ -645,6 +645,29 @@ test("the application is told once that what its person signed for is done, and 
   }
 });
 
+test("a program that was added for a person's Aqua is told to the application that asked, which goes on with it: nothing of the kernel's lies over that", async () => {
+  const added = (args: Json) => ({ op: "program.create", args: { program: "claude-code", command: "cyfr-claude-code claude", folder: { kept: { megabytes: 5120 } }, ...args }, title: "Add this program" });
+  const ok = { ok: { created: { program: "claude-code", revision: 1 } } };
+  const notice = ["Add this program", "It was added."];
+  for (const [from, args, outcome, told, says] of [
+    ["app1", { way: "brain" }, ok, "claude-code", []],
+    // One of another use is done with that, and another application knows nothing of a window.
+    ["app1", { way: "terminal" }, ok, undefined, notice],
+    ["app2", { way: "brain" }, ok, undefined, notice],
+    ["app1", { way: "brain" }, { refusal: { class: "conflict", reason: "program_exists", message: "You have one of that name.", stage: "handler" } }, undefined, ["That wasn’t done", "You have one of that name."]],
+  ] as [string, Json, Json, string | undefined, string[]][]) {
+    const back = await comesBack({ ...added(args), from });
+    const app = application(back);
+    back.home.say({ t: "ret", id: back.calls()[0]?.id, ok: {} });
+    await settle();
+    back.home.say({ t: "ret", id: back.calls()[1]?.id, ...outcome });
+    for (let turn = 0; turn < 6; turn++) await settle();
+    const said = app.messages.filter(({ t }) => t === "home").map(({ program }) => program).filter(Boolean);
+    assert.deepEqual([said, back.said().filter(Boolean), back.status.textContent], [told ? [told] : [], says, ""], JSON.stringify([from, args]));
+    back.end();
+  }
+});
+
 test("while what was signed for is at work its word stands over the page and in the bar until it has ended: nothing closes it, nothing is begun meanwhile, and how it ended takes its place", async () => {
   const WORKS = ["Your CYFR is working on it…", "The result shows here."];
   const begins = async () => {

@@ -462,14 +462,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       void confirmations.signed(card, revision, signed).then(({ asked, title, from, outcome }) => {
         if (began !== session) return;
         works();
+        /** The program that was added for the application to go on with: its window says by itself that it is there, and no notice lies over that. */
+        const program = !("refusal" in outcome) && asked?.op === "program.create" && asked.args.way === "brain" && from === shown?.hash ? String(asked.args.program) : undefined;
         if ("refusal" in outcome) {
           // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
           if (asked && from !== undefined && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args, why: outcome.refusal.message } };
         } else if (asked) {
           // It is done, and may have changed what the application read as it was loaded meanwhile, whoever asked for it.
-          shown?.tell({ ...home(), signed: true });
+          shown?.tell({ ...home(), signed: true, ...(program !== undefined && { program }) });
         }
-        forms.done(asked, outcome, title);
+        if (program === undefined) forms.done(asked, outcome, title);
         forms.rests();
         hand();
         layer.raise();

@@ -1079,6 +1079,57 @@ select + .filled { margin-block-start: var(--space-2); }
 .file-preview pre { max-height: 24rem; }
 .back-link { justify-self: start; font-size: 13px; color: var(--ink-secondary); }
 
+/* What a person is led through, a step under the other: its number, which becomes a mark, on a line that leads on to the next. */
+.parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-8); min-width: 0; }
+.parts > :empty { display: none; }
+.steps[hidden] { display: none; }
+.parts:not(:has(> :not([hidden]))) { display: none; }
+.steps { display: grid; margin: 0; padding: 0; list-style: none; }
+.step { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 var(--space-3); padding-block-end: var(--space-6); }
+.step:last-child { padding-block-end: 0; }
+.step:not(:last-child)::before { content: ""; position: absolute; inset: 32px auto 4px 13px; width: 2px; border-radius: 1px; background: var(--border-default); }
+.step-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--action-bg); color: var(--action-ink); font-size: 14px; font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+.step[data-stands="done"] > .step-mark { background: var(--status-good-soft); color: var(--status-good); }
+.step[data-stands="later"] > .step-mark { background: var(--surface-inset); color: var(--ink-muted); }
+.step[data-stands="later"] :is(h2, h3) { color: var(--ink-muted); }
+.step-body { display: grid; align-content: start; gap: var(--space-2); min-width: 0; }
+.step-body > p { margin: 0; }
+.step-body > .acts:empty { display: none; }
+.step-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-height: 28px; padding-block-start: 3px; }
+.step-head > .quiet { font-size: 13px; }
+.page-actions > [role="status"] { align-self: center; }
+.choice { display: grid; grid-template-columns: repeat(2, minmax(0, 15rem)) auto; align-items: end; gap: var(--space-3); }
+.choice[hidden] { display: none; }
+.choice label { display: grid; gap: var(--space-1); color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.choice button { justify-self: start; }
+.connects, .connects > .rows + .rows { border-block-start: 1px solid var(--border-subtle); }
+.fold > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); padding-block: var(--space-2); cursor: pointer; list-style: none; }
+.fold > summary > .quiet { font-size: 13px; }
+.fold > summary::after, .advanced > summary::after { content: ""; align-self: center; width: 6px; height: 6px; margin: -3px 0 0 1px; border: solid currentColor; border-width: 0 1px 1px 0; rotate: 45deg; }
+:is(.fold, .advanced)[open] > summary::after { margin-block-start: 3px; rotate: 225deg; }
+.advanced > summary { display: flex; align-items: center; gap: var(--space-2); width: fit-content; min-height: 32px; color: var(--ink-secondary); font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
+.advanced[open] { display: grid; gap: var(--space-3); }
+.next-step:empty { display: none; }
+
+/* A window over the page, for what is done a step at a time. */
+.window { width: min(36rem, 100vw - 2 * var(--space-4)); max-height: calc(100dvh - 2 * var(--space-4)); padding: 0; overflow: hidden; border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-raised); color: var(--ink-primary); box-shadow: var(--overlay-shadow); }
+.window[open] { display: flex; flex-direction: column; }
+.window::backdrop { background: var(--surface-scrim); }
+.window:has(.session) { width: min(52rem, 100vw - 2 * var(--space-4)); }
+.window > header { display: grid; gap: var(--space-1); padding: var(--space-5) var(--space-6) var(--space-4); border-block-end: 1px solid var(--border-subtle); }
+.window > header h2 { font-size: 18px; }
+.window > header p, .window > footer p, .window-asks p { margin: 0; }
+.window .step-head { justify-content: space-between; }
+.window-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); min-height: 0; padding: var(--space-5) var(--space-6); overflow: auto; }
+.window-body[hidden] { display: none; }
+.window-asks { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--status-good-soft); }
+.window-asks[hidden] { display: none; }
+.window-asks > p { font-weight: var(--weight-semibold); }
+.window > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-6); border-block-start: 1px solid var(--border-subtle); }
+.window > footer > p { margin-inline-end: auto; font-size: 13px; }
+.session { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
+button.link:disabled { background: transparent; color: var(--ink-muted); text-decoration: none; }
+
 .settings { display: grid; grid-template-columns: 190px minmax(0, 1fr); min-height: 100%; }
 .settings > .sheet { border-inline-start: 1px solid var(--border-default); }
 /* The sections are no higher than the page that shows them, and scroll in that. */
@@ -1534,6 +1585,11 @@ select + .filled { margin-block-start: var(--space-2); }
   .setting-panels { grid-template-columns: minmax(0, 1fr); }
   .what { flex-basis: 9rem; }
   .row button { min-height: 44px; }
+  .choice { grid-template-columns: minmax(0, 1fr); }
+  /* In a hand a window rises from the foot, as wide as the screen. */
+  .window, .window:has(.session) { width: 100%; max-width: 100%; margin-block-end: 0; border-width: 1px 0 0; border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; }
+  .window > header, .window-body, .window > footer { padding-inline: var(--page-gutter); }
+  .window button:not(.link) { min-height: 44px; }
   .settings { display: flex; flex-direction: column; }
   .settings > .sheet { display: contents; }
   .settings :is(h1, .help, .sheet > .handed) { order: -2; }

@@ -3257,6 +3257,10 @@ test("a row says how its program stands by its own word, and has what is next as
     assert.deepEqual(kernel.asked("program.status"), [{ program: "claude-code" }]);
     view.end?.();
   }
+  // One that was changed elsewhere since this page read it speaks for what it is now.
+  const changed = await standing([knownOne()], stood({ is: "missing", revision: 4 }));
+  assert.deepEqual(standsIn(changed.made, "Claude Code"), ["Not installed", "Install", ""]);
+  changed.view.end?.();
   // One that did not answer says why, in its own words or its home's.
   for (const [answer, says] of [[{ unanswered: { program: "claude-code", says: "no such option" } }, "It said: “no such option”"], [refusal("program_no_room", "There is no room to run it just now.", "unavailable"), "There is no room to run it just now."]] as const) {
     const { made, view } = await standing([knownOne()], answer);
@@ -3326,6 +3330,7 @@ test("an installation that goes on is the home's to say: whoever comes back find
   // What was pressed stays where it was, and takes no second press.
   assert.deepEqual([standsIn(made, "Claude Code"), made.classed("next-step")[0]?.button("Install").disabled], [["Installing…", "Install", ""], true]);
   view.end?.();
+  await settle();
   // Nobody asks for a page that is left.
   const before = kernel.asked("program.status").length;
   t.mock.timers.tick(60_000);
@@ -3348,6 +3353,145 @@ test("where nothing runs programs the page says so once, at its top, and not in 
     assert.deepEqual([said(), ["Claude Code", "OpenAI Codex"].map((title) => standsIn(made, title)[0])], [[], ["Ready", "Ready"]]);
     view.end?.();
   }
+});
+
+/** The window that stands over `on`, where one does, and what its two steps say: how each stands, in words, what stands in its way, and its button. */
+const windowOn = (on: Page) => on.tagged("dialog")[0] as Page;
+const stepsIn = (on: Page) => windowOn(on).classed("step").map((step) => [step.getAttribute("data-stands"), step.classed("quiet")[0]?.textContent, step.classed("row-trouble")[0]?.textContent, step.classed("acts")[0]?.tagged("button")[0]?.textContent]);
+const turnsOf = async (count = 12) => { for (let turn = 0; turn < count; turn++) await settle(); };
+/** The page of a person who has no program yet, whose home adds, installs and signs in as one does. */
+async function setting(more: Json = {}, begins: Json[] = []) {
+  const held: { programs: Json[]; is: Json } = { programs: begins, is: { is: "missing" } };
+  const on = await standing([], (args: Json) => stood({ ...held.is, revision: 1 })(args), {
+    "program.list": () => ({ programs: { programs: held.programs } }),
+    "program.create": ({ program, command, folder }: Json) => {
+      held.programs = [...held.programs, knownOne({ program, command, folder, revision: 1 })];
+      return { created: { program, revision: 1 } };
+    },
+    "program.install": ({ program }: Json) => {
+      held.is = { is: "available", version: "2.1.358", account: { is: "signed_out" } };
+      return { done: { program, did: "installed", version: "2.1.358" } };
+    },
+    "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1", revision: 1 } } : { done: { session: "s1" } }),
+    "crew.set": { set: { revision: 2 } },
+    ...more,
+  });
+  const sets = async (title: string) => {
+    on.made.tagged("button").find((one) => one.getAttribute("aria-label") === `Set up ${title}`)?.click();
+    await turnsOf();
+  };
+  const press = async (label: string) => {
+    windowOn(on.made).button(label).click();
+    await turnsOf();
+  };
+  return { ...on, held, sets, press };
+}
+
+test("a program that CYFR knows is added, installed and signed in to in one window, and then the person's Aqua uses it", async () => {
+  let set: (() => void) | undefined;
+  const brain: { brain?: Json } = {};
+  const { made, kernel, gone, held, sets, press, view } = await setting({
+    "crew.inspect": () => ({ crew: { crew: { name: "aqua", revision: 4, retired: false, offered: false, text: "Be brief.", tools: ["note.add"], release: { revision: 7, brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } }, ...brain } } }),
+    "crew.set": (args: Json) => ((brain.brain = args.brain), { set: { revision: 5 } }),
+  });
+  await sets("Claude Code");
+  assert.deepEqual([windowOn(made).open, windowOn(made).tagged("h2")[0]?.textContent], [true, "Set up Claude Code"]);
+  assert.deepEqual(stepsIn(made), [["now", "", "", "Install"], ["later", "", "", undefined]]);
+  // An install takes as long as it does, and is pressed once.
+  const answer = kernel.answers["program.install"] as (args: Json) => Json;
+  kernel.answers["program.install"] = (args: Json) => new Promise((done) => (set = () => done(answer(args))));
+  await press("Install");
+  assert.deepEqual(kernel.asked("program.create"), [{ program: "claude-code", way: "brain", command: "cyfr-claude-code claude", folder: { kept: { megabytes: 5120 } } }]);
+  assert.deepEqual(kernel.asked("program.install"), [{ program: "claude-code", seen: 1 }]);
+  assert.deepEqual([stepsIn(made)[0], windowOn(made).button("Install").disabled], [["now", "Installing…", "", "Install"], true]);
+  set?.();
+  await turnsOf();
+  assert.deepEqual(stepsIn(made), [["done", "Version 2.1.358", "", undefined], ["now", "Needs sign-in", "", "Sign in"]]);
+
+  // The program's own sign-in, at the revision that is there, in the place of the steps.
+  await press("Sign in");
+  assert.deepEqual(kernel.asked("program.session"), [{ program: "claude-code", act: { open: { columns: 100, rows: 30, sign_in: 1 } } }]);
+  assert.deepEqual([windowOn(made).tagged("h2")[0]?.textContent, windowOn(made).classed("window-body").map(({ hidden }) => hidden)], ["Sign in to Claude Code", [true, false]]);
+  // Once it is done the login ends by itself. How the program stands is asked of the program, and the steps are back.
+  held.is = { is: "available", version: "2.1.358", account: { is: "signed_in", plan: "Max" } };
+  kernel.says("program.output", { ended: {} }, 1);
+  await turnsOf(20);
+  assert.deepEqual([windowOn(made).classed("window-body").map(({ hidden }) => hidden), stepsIn(made)[1]], [[false, true], ["done", "Ready · Max", "", undefined]]);
+
+  // It is offered to the Aqua, which keeps all else that was chosen of it.
+  assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Use Claude Code for your Aqua?");
+  await press("Use it");
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "aqua", seen: 4, text: "Be brief.", tools: ["note.add"], brain: { program: { name: "claude-code" } } }]);
+  assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Your Aqua uses Claude Code.");
+  await press("Ask Aqua");
+  assert.deepEqual([windowOn(made), gone], [undefined, [{ page: "thread" }]]);
+  view.end?.();
+});
+
+test("the window may be closed at any time: a sign-in ends with it, a terminal and an install go on", async () => {
+  const { made, kernel, held, sets, press, view } = await setting();
+  await sets("Claude Code");
+  let set: (() => void) | undefined;
+  kernel.answers["program.install"] = ({ program }: Json) => new Promise((done) => (set = () => ((held.is = { is: "available", account: { is: "signed_out" } }), done({ done: { program, did: "installed" } }))));
+  await press("Install");
+  await press("Close, finish later");
+  assert.deepEqual([windowOn(made), standsIn(made, "Claude Code")[0]], [undefined, "Installing…"]);
+  set?.();
+  await turnsOf();
+  assert.deepEqual(standsIn(made, "Claude Code"), ["Needs sign-in", "Sign in", ""]);
+  // From its row the window opens on that very step.
+  rowOf(made, "Claude Code").button("Sign in").click();
+  await turnsOf();
+  assert.equal(windowOn(made).tagged("h2")[0]?.textContent, "Sign in to Claude Code");
+  windowOn(made).close();
+  await turnsOf();
+  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => Object.keys(act)[0]), ["open", "close"]);
+  // Its own terminal is its person's, and stays.
+  rowOf(made, "Claude Code").button("Sign in").click();
+  await turnsOf();
+  await press("Close");
+  await press("Use its own terminal");
+  await press("Back to the steps");
+  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => Object.keys(act)[0]), ["open", "close", "open", "close", "open"]);
+  // It goes with its page.
+  view.end?.();
+  await turnsOf();
+  assert.equal(windowOn(made), undefined);
+});
+
+test("what stands in the way of a step is said at that step, and one that cannot say whether it is signed in is asked by the Aqua", async () => {
+  const own = knownOne({ program: "antigravity", way: "terminal", command: "bash" });
+  const { made, kernel, gone, held, sets, press, view } = await setting({}, [own]);
+  await sets("Antigravity");
+  kernel.answers["program.create"] = refusal("programs_full", "You have 32 programs. Remove one first.");
+  await press("Install");
+  assert.deepEqual(stepsIn(made)[0], ["now", "", "You have 32 programs. Remove one first.", "Install"]);
+  // Another program has its name: it is called by the next one that is free.
+  kernel.answers["program.create"] = ({ program, command, folder }: Json) => ((held.programs = [own, knownOne({ program, command, folder, revision: 1 })]), { created: { program, revision: 1 } });
+  kernel.answers["program.install"] = { not_done: { program: "antigravity-2", why: "failed", says: "no route" } };
+  await press("Install");
+  assert.equal(kernel.asked("program.create").at(-1)?.program, "antigravity-2");
+  assert.deepEqual([stepsIn(made)[0]?.[1], stepsIn(made)[0]?.[3]], ["Install failed", "Install again"]);
+  assert.match(stepsIn(made)[0]?.[2] ?? "", /It said: “no route”$/);
+  kernel.answers["program.install"] = ({ program }: Json) => ((held.is = { is: "available", account: { is: "unknown" } }), { done: { program, did: "installed" } });
+  await press("Install again");
+  assert.deepEqual(stepsIn(made)[1], ["now", "Sign-in unconfirmed", "Antigravity can’t say whether it is signed in. Your Aqua’s first answer shows it.", "Sign in"]);
+  assert.equal(windowOn(made).classed("window-asks")[0]?.hidden, false);
+  await press("Use an API key instead");
+  assert.deepEqual([windowOn(made), gone], [undefined, [{ page: "settings", section: "aqua", keys: true }]]);
+  view.end?.();
+});
+
+test("a program whose models are free is ready without a sign-in, and its window says so", async () => {
+  const { made, kernel, held, sets, press, view } = await setting();
+  kernel.answers["program.install"] = ({ program }: Json) => ((held.is = { is: "available", version: "2.6.6", account: { is: "unknown" } }), { done: { program, did: "installed" } });
+  await sets("OpenCode");
+  await press("Install");
+  const [, second] = windowOn(made).classed("step");
+  assert.match(second?.textContent ?? "", /^2Sign inOpenCode’s free models need no sign-in\. Sign in to use a provider of your own\.Sign in$/);
+  assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Use OpenCode for your Aqua?");
+  assert.ok(windowOn(made).button("Done"));
+  view.end?.();
 });
 
 test("a program for thinking is installed from its row, and what came of it is said", async () => {
@@ -3589,7 +3733,7 @@ test("a terminal that takes a while to open says so at once, and is opened once 
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.status": stood({ is: "available", account: { is: "signed_out" } }), "program.session": () => new Promise((resolve) => (opens = resolve)) });
   const view = programsPage(on);
   const made = await shown(view);
-  const says = (what = "Opening a terminal") => made.tagged("p").some(({ textContent }) => textContent === `${what}. The first one takes a few seconds.`);
+  const says = () => made.tagged("p").some(({ textContent }) => textContent === "Opening a terminal. The first one takes a few seconds.");
   const isOff = (label: string) => made.button(label).disabled;
   const pressed = made.button("Open terminal");
   assert.equal(says(), false);
@@ -3600,7 +3744,6 @@ test("a terminal that takes a while to open says so at once, and is opened once 
   await settle();
   assert.deepEqual([says(), isOff("Opening…")], [true, true]);
   made.button("Opening…").click();
-  made.button("Sign in").click();
   assert.equal(kernel.asked("program.session").length, 1);
   opens({ opened: { session: "s1" } });
   for (let turn = 0; turn < 3; turn++) await settle();
@@ -3613,8 +3756,6 @@ test("a terminal that takes a while to open says so at once, and is opened once 
   opens(Promise.reject(new Error("It can’t run now.")));
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual([says(), isOff("Open terminal")], [false, false]);
-  made.button("Sign in").click();
-  assert.deepEqual([says(), says("Opening a terminal to sign in at")], [false, true]);
   view.end?.();
 });
 

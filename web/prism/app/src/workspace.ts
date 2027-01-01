@@ -104,7 +104,7 @@ export function workspace(transport: Transport): void {
   /** Where *Threads* leads: back to that one, as long as its person sits there, and else to today's. */
   const back = (): Place => ({ page: "thread", ...(last !== undefined && threads.sits(last) && { thread: last }) });
   const kernel = new Kernel(transport, {
-    home(home, { bar, draft, page, thread, led, entry, signed, refused, restarted }) {
+    home(home, { bar, draft, page, thread, led, entry, signed, program, refused, restarted }) {
       if (bar !== undefined) {
         hasBar = bar;
         heads();
@@ -166,8 +166,10 @@ export function workspace(transport: Transport): void {
       }
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
+      if (program !== undefined) added = program;
       if (live && isOut && people.me) letIn(at ?? first);
       else if (signed || (live && (!wasLive || restarted))) rereads();
+      goesOn();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
@@ -295,6 +297,16 @@ export function workspace(transport: Transport): void {
     void threads.read();
   }
 
+  /** The program that was signed for on the page that is shown, or that is about to be. */
+  let added: string | undefined;
+  /** Has the page go on with the program that was added from there, once. */
+  function goesOn(): void {
+    if (added === undefined || !people.me || !shown) return;
+    const program = added;
+    added = undefined;
+    shown.added?.(program);
+  }
+
   function go(place: Place, focus = false): void {
     shown?.end?.();
     threadShown = threadHere = openedOn = broughtTo = undefined;
@@ -369,7 +381,7 @@ export function workspace(transport: Transport): void {
       case "files":
         return files(ground, place.path, place.puts);
       case "settings":
-        return settings(ground, place.section);
+        return settings(ground, place.section, place.keys);
     }
   }
 
@@ -570,6 +582,7 @@ export function workspace(transport: Transport): void {
     // Put out again while that was read, nothing is opened.
     if (isOut && !live) return;
     letIn(first);
+    goesOn();
     threads.follow();
     // What each of the crew wears is read once: until then, and where that fails, a face is by its name.
     void dressed(kernel).catch(() => {});

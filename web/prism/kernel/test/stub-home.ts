@@ -21,6 +21,7 @@ import { canonical } from "../src/jcs.ts";
 import { CallArgumentsError, callProblem } from "../../test/call-arguments.ts";
 import { messageSendHasWords } from "../../app/src/gen/message.ts";
 import { ME, OTHER_PERSON, reads } from "./stub-roster.ts";
+import { type StubProgram, StubPrograms } from "./stub-programs.ts";
 import { curve, open } from "./teller.ts";
 
 type Json = Record<string, any>;
@@ -40,6 +41,8 @@ export interface Options {
   crew?: string[];
   /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
   lent?: boolean;
+  /** Its person's programs, in place of the roster's one, each of which is installed, signed in to and asked as a home's are. */
+  programs?: StubProgram[];
   port?: number;
   accountPort?: number;
   /** Where the account's pages are, when they are on a site of their own: whoever opens the home there answers for them, with `signPage`. */
@@ -84,6 +87,8 @@ export interface StubHome {
   invite(): string;
   /** A device's one-time ticket, as its shell gets one over the device channel. */
   ticket(): string;
+  /** Its person's programs, where it was given any. */
+  programs: StubPrograms | undefined;
   /** Ends every session: each kernel is told, and no cookie is one any more. */
   signOut(): void;
   /** The home is out of reach, or back: every socket falls, and none is taken until it is. */
@@ -270,6 +275,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const attached = new Map<string, Json[]>();
   /** What each of the crew wears whose person chose it, and the revision that left them at. */
   const faces = new Map<string, { revision: number; avatar?: Json }>();
+  /** What the person's Aqua was set to use. */
+  let thinks: { revision: number; brain?: Json } | undefined;
+  let saidSeq = 0;
+  const programs = options.programs && new StubPrograms(options.programs, (session, said) => publish("program.output", ++saidSeq, said, session));
   /** The person's own threads, today's first. */
   const today = (): Json => ({ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() });
   const threads: Json[] = options.unused ? [] : [today()];
@@ -416,6 +425,17 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const { op, args } = frame;
     const bad = invalid(op, args);
     if (bad) return { refusal: bad };
+    if (programs && op === "program.create") {
+      const waits = fresh(frame, "Add this program", "It runs whatever it was written to do, with what you give it here.", [
+        fact("Called", args.program),
+        fact("Command", args.command),
+        fact("Can connect to", args.hosts?.join(", ") ?? "Every public host"),
+        fact("Folder", "kept" in args.folder ? `Kept, up to ${args.folder.kept.megabytes} megabytes` : "None kept"),
+      ]);
+      if (waits) return waits;
+    }
+    const ofPrograms = await programs?.answers(op, args);
+    if (ofPrograms) return ofPrograms;
     switch (op) {
       case "vault.intake":
         return { ok: { intake: { home: HOME, athanor: ATHANOR, kid: KID, public_key: intakeKey } } };
@@ -551,15 +571,24 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const listed = reads(op, args) as Json;
         const [one] = listed.crew.members;
         const wears = (name: string) => (faces.has(name) ? { avatar: faces.get(name)?.avatar, revision: faces.get(name)?.revision } : {});
+        if (programs) return { ok: { crew: { members: [{ ...one, name: "aqua", ...(thinks && { brain: thinks.brain }) }] } } };
         return { ok: options.crew ? { crew: { members: ["aqua", ...options.crew].map((name, nth) => ({ ...one, name, retired: nth === options.crew?.length, ...wears(name) })) } } : listed };
       }
       // A face that was chosen is kept, as a home keeps it: each choice is a revision.
       case "crew.inspect": {
+        if (programs && args.name === "aqua" && thinks) {
+          const { crew } = (reads(op, args) as Json).crew;
+          return { ok: { crew: { crew: { ...crew, revision: thinks.revision, brain: thinks.brain } } } };
+        }
         const { crew } = (reads(op, { name: "aqua" }) as Json).crew;
         const held = faces.get(args.name);
         return options.crew?.includes(args.name) ? { ok: { crew: { crew: { ...crew, name: args.name, text: `You are ${args.name}.`, revision: held?.revision ?? 1, ...(held?.avatar ? { avatar: held.avatar } : {}) } } } } : { ok: reads(op, args) };
       }
       case "crew.set": {
+        if (programs && args.name === "aqua") {
+          thinks = { revision: (thinks?.revision ?? 1) + 1, brain: args.brain };
+          return { ok: { set: { revision: thinks.revision } } };
+        }
         if (!options.crew?.includes(args.name)) return { ok: reads(op, args) };
         const revision = (faces.get(args.name)?.revision ?? 1) + 1;
         if (args.seen !== revision - 1) return { ok: { changed: { revision: revision - 1 } } };
@@ -697,10 +726,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
     "webhook.list": { webhooks: { webhooks: [] } },
   };
 
-  /** What is read where a key for another address is shared with the person: that key, and where their Aqua's model is asked. */
+  /** What is read where it matters which key fits: where the person's Aqua's model is asked, and the key that is shared with them, where one is. */
   function lent(op: string, args: Json): Json | undefined {
-    if (!options.lent) return undefined;
-    if (op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
+    if (!options.lent && !programs) return undefined;
+    if (options.lent && op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
     if (op !== "entry.inspect" || args.entry !== "r:local.openai" || args.file || args.webhook || args.functions) return undefined;
     return { entry: { ...(reads(op, args) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } };
   }
@@ -772,6 +801,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
             } else if (frame.stream === "canvas.presence") {
               deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
             }
+          } else if (frame.stream === "program.output" && programs) {
+            readings.add({ ...reading, of: frame.args.session });
           } else if (frame.stream === "thread.changes") {
             reading.credit = frame.credit ?? 0;
             readings.add(reading);
@@ -955,6 +986,7 @@ document.getElementById("sign").onclick = () => {
   accounts = options.accounts ?? `http://127.0.0.1:${await listen(account, options.accountPort ?? 0)}`;
 
   return {
+    programs,
     origin,
     accounts,
     signPage,

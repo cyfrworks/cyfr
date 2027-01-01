@@ -13,8 +13,9 @@ import { KNOWN, driverOf, knownOf, need } from "./known.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import { SIZE, type Watched, watched } from "./session.ts";
+import { type Opener, type Sets, setsUp } from "./setup.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
-import { type Step, addable, addsKnown, aquasProgram, away, isAquas, stand, standingsOf, titleOf } from "./standing.ts";
+import { type Step, addable, aquasProgram, away, isAquas, stand, standingsOf, titleOf } from "./standing.ts";
 import { type Choice, apart } from "../../shared/src/names.ts";
 
 /** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
@@ -274,8 +275,6 @@ export function programs(ground: Ground, page: Page): () => void {
     made.disabled = isOpening;
     return made;
   };
-  /** Opens its maker's own sign-in, and asks the program how it stands once that is over. */
-  const signs = (program: Program) => open(program.program, { sign_in: program.revision });
   const standings = standingsOf(kernel);
   /** What draws how each row's program stands. */
   const draws = new Map<string, () => void>();
@@ -288,14 +287,23 @@ export function programs(ground: Ground, page: Page): () => void {
   const unfolded = new Set<string>();
   /** The program that the person's Aqua uses. */
   let used: string | undefined;
+  /** The window that sets a program up, as long as it is open. */
+  let window: ReturnType<typeof setsUp> | undefined;
+  ends.push(() => window?.closes());
+  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => list.again(), keys: () => ground.go({ page: "settings", section: "aqua", keys: true }) }));
+  page.added = async (name) => {
+    await list.again();
+    const program = all.find(({ program }) => program === name);
+    if (program) sets({ program }, knownOf(program.command) && "install");
+  };
   /** What the one button of a row does. */
   const does = (program: Program, step: Step): unknown => {
     switch (step) {
       case "install":
       case "update":
-        return standings.install(program);
+        return sets({ program }, "install");
       case "sign_in":
-        return signs(program);
+        return sets({ program }, "sign_in");
       case "ask":
         return standings.again(program);
       case "aqua":
@@ -308,14 +316,14 @@ export function programs(ground: Ground, page: Page): () => void {
     const kept = "kept" in folder;
     const openedAt = new Map(apart(sessions.map(({ session, opened_at }) => [session, when(opened_at)]), [], (at) => at));
     return el("div", { class: "row-below" },
-      facts({ name, command, ...(way ? { used: WAYS.find(([of]) => of === way)?.[1] } : {}), ...(ended[0] ? { last_ended: ended[0].reason } : {}) }),
+      facts({ ...(name !== titleOf(program) && { Name: name }), Command: command, ...(ended[0] && { "Last ended": ended[0].reason }) }),
       el("div", { class: "acts" },
         ...sessions.map(({ session, way: used }) => {
           const at = openedAt.get(session) ?? "";
           return used === "terminal" ? button(`Watch the one opened ${at}`, () => watch(name, session, revision)) : ending(name, session, at, again);
         }),
         isAquas(program) && kept && button("Update", () => standings.install(program)),
-        isAquas(program) && kept && button("Sign in again", () => signs(program)),
+        isAquas(program) && kept && button("Sign in again", () => sets({ program }, "sign_in")),
         way === "mcp" && ended.length > 0 && button("Its last errors", () => wrote(name)),
         way && kept && button("Its folder", () => keeps(name)),
         way && hosts && button("Hosts it couldn’t reach", () => missed(name)),
@@ -333,7 +341,11 @@ export function programs(ground: Ground, page: Page): () => void {
       const [{ programs }, uses] = await Promise.all([kernel.call("program.list", {}), aquasProgram(ground).catch(() => undefined)]);
       all = programs.programs;
       used = uses;
-      return { items: all, shown: () => (offers(), asksAll()) };
+      return { items: all, shown() {
+        yours.hidden = all.length === 0;
+        offers();
+        asksAll();
+      } };
     },
     (program, again) => {
       const { program: name, command, way, sessions, revision, hosts } = program;
@@ -355,7 +367,7 @@ export function programs(ground: Ground, page: Page): () => void {
       shows();
       const made = row(
         title,
-        metadata(at ? at.state : way ? WAYS.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", at ? at.version : el("code", {}, command), name === used && "Your Aqua uses it", sessions.length > 0 && `${sessions.length} open`),
+        metadata(at ? at.state : way ? WAYS.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", at?.version, name === used && "Your Aqua uses it", sessions.length > 0 && `${sessions.length} open`),
         at?.next,
         way && way !== "mcp" && opens(name, "Open terminal"),
         folds,
@@ -366,17 +378,11 @@ export function programs(ground: Ground, page: Page): () => void {
     },
     "No programs yet.",
   );
+  /** Where there is none the page begins with those to add. */
+  const yours = part("Your programs", list.element);
   /** Each that CYFR knows and that is not there yet, with the one button that adds it. */
   const offered = el("div", { class: "rows" });
-  const offers = () => void offered.replaceChildren(...addable(all).map((known) => {
-    const sets = button("Set up", async () => {
-      sets.disabled = true;
-      await page.does(() => addsKnown(ground, known, all));
-      sets.disabled = false;
-      void list.again();
-    }, { "aria-label": `Set up ${known.title}` });
-    return row(known.title, need(known), sets);
-  }));
+  const offers = () => void offered.replaceChildren(...addable(all).map((known) => row(known.title, need(known), button("Set up", () => sets({ known, beside: all }), { "aria-label": `Set up ${known.title}` }))));
   const stored = new Stored(ground, page);
   ends.push(() => stored.end());
   /** The form of a program, filled in as it `is`, or with what was `filled` in before and handed back, and what is sent of it. */
@@ -474,7 +480,7 @@ export function programs(ground: Ground, page: Page): () => void {
   /** The form that adds a program, begun empty or `filled` in with what was handed back, for a program of that name. */
   const makes = (filled?: Written & { program: string }) => {
     const adding = asks(undefined, filled);
-    return page.form("program.create", [{ name: "program", like: "claude", value: filled?.program ?? "" }, { name: "way", kind: "choice", options: WAYS, value: filled?.way ?? "", typed: adding.tells("way") }, ...adding.fields], async (filled) => ({ ...(await adding.sent(filled)), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()), "Run your own command", undefined, { send: words("program.create").title, ended: ({ created }) => made(created) });
+    return page.form("program.create", [{ name: "program", like: "my-program", value: filled?.program ?? "" }, { name: "way", kind: "choice", options: WAYS, value: filled?.way ?? "", typed: adding.tells("way") }, ...adding.fields], async (filled) => ({ ...(await adding.sent(filled)), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()), "Run your own command", undefined, { send: words("program.create").title, ended: ({ created }) => made(created) });
   };
   /** The form that adds a program, as it stands now. */
   let adding = makes();
@@ -504,9 +510,12 @@ export function programs(ground: Ground, page: Page): () => void {
    */
   async function reopens(sent: Written & { program: string; seen?: number }, isWanted: () => boolean): Promise<string | undefined> {
     const { program, seen, ...filled } = sent;
+    // One that CYFR knows, as it is added by one press, goes back to the window that adds it.
+    const known = seen === undefined && filled.way === "brain" ? addable(all).find(({ command }) => command === filled.command) : undefined;
+    if (known && !filled.environment?.length && !filled.keys?.length) return void sets({ known, beside: all });
     const names = [...(filled.environment ?? []).flatMap(({ is }) => ("credential" in is ? [is.credential.entry] : [])), ...(filled.keys ?? []).map(({ entry }) => entry)];
     const isMine = chosen();
-    const [all, inspected] = await Promise.all([
+    const [held, inspected] = await Promise.all([
       listed(ground),
       seen === undefined ? undefined : kernel.call("program.inspect", { program }).catch((error: unknown) => (error instanceof Refused && error.refusal.class === "not_found" ? undefined : Promise.reject(error))),
     ]);
@@ -515,8 +524,8 @@ export function programs(ground: Ground, page: Page): () => void {
     const open = unleft();
     if (open) return open;
     if (!isMine()) return "Something else was opened in the meantime. Press Open it again.";
-    const called = calls(all);
-    const isHeld = names.every((entry) => all.some((one) => one.entry === entry));
+    const called = calls(held);
+    const isHeld = names.every((entry) => held.some((one) => one.entry === entry));
     const is = inspected && "program" in inspected ? inspected.program : undefined;
     if (seen !== undefined && inspected && !is) return "It couldn’t be read just now.";
     if (is) {
@@ -536,14 +545,14 @@ export function programs(ground: Ground, page: Page): () => void {
   }
   for (const op of ["program.create", "program.update"] as const) page.hands(op, ({ program }) => program, reopens);
 
-  async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
+  async function open(program: string): Promise<void> {
     if (opening.has(program)) return;
     opening.add(program);
-    starts.textContent = `Opening a terminal${as.sign_in === undefined ? "" : " to sign in at"}. The first one takes a few seconds.`;
+    starts.textContent = "Opening a terminal. The first one takes a few seconds.";
     // Its row is made anew, with everything there that opens one.
     void list.again();
     const isMine = turn();
-    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { ...SIZE, ...as } } }));
+    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: SIZE } }));
     opening.delete(program);
     if (opening.size === 0) starts.textContent = "";
     // Opened late it is there to be watched, in its row.
@@ -609,7 +618,7 @@ export function programs(ground: Ground, page: Page): () => void {
     owes();
   }
   page.actions(button("Refresh", () => (asksAll(true), list.again())));
-  page.add(nowhere.element, el("div", { id: "programs-list", class: "parts" }, part("Your programs", list.element, starts, changing, terminal), part("Add a program", offered, add)));
+  page.add(nowhere.element, el("div", { id: "programs-list", class: "parts" }, yours, starts, changing, terminal, part("Add a program", offered, add)));
   return () => {
     for (const end of ends) end();
   };

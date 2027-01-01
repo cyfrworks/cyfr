@@ -53,7 +53,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   };
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, led: more.led, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, led: more.led, entry: more.entry, signed: more.signed, program: more.program, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -218,6 +218,26 @@ test("what somebody pressed on a page is answered there, though the page is told
   answers({ pulled: { entry: "r:alice.weather:1.0.0", registry: at, digest: "", signed: false } });
   await on.turns();
   assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
+});
+
+test("whoever signed for a program on the account's page goes on with it where they were: its window is open again, and installs it, once", async () => {
+  for (const page of ["settings.programs"]) {
+    const program = { program: "claude-code", way: "brain", command: "cyfr-claude-code claude", revision: 1, folder: { kept: { megabytes: 5120 } }, environment: [], keys: [], sessions: [], ended: [] };
+    const on = await opened(1200, {
+      "program.list": { programs: { programs: [program] } },
+      "program.status": { status: { program: "claude-code", revision: 1, is: "missing", installs: true, updates: false } },
+      "program.install": () => new Promise(() => {}),
+    }, undefined, undefined, { page });
+    const window = () => on.body.tagged("dialog").map((made) => made.tagged("h2")[0]?.textContent);
+    assert.deepEqual(window(), [], page);
+    on.home("live", { signed: true, program: "claude-code" });
+    for (let turn = 0; turn < 12; turn++) await on.turns();
+    assert.deepEqual([window(), on.asked("program.install").length], [["Set up Claude Code"], 1], page);
+    // What the home says after that is of something else.
+    on.home("live", { signed: true });
+    for (let turn = 0; turn < 12; turn++) await on.turns();
+    assert.equal(on.asked("program.install").length, 1, page);
+  }
 });
 
 /** What on the page has the keyboard. */
@@ -468,9 +488,9 @@ test("a call that is handed back while its page is open is said there in place: 
   await on.turns();
   assert.deepEqual([line(on.body), typed.isConnected, typed.value], [SAID, true, "my-draft"]);
   // A newer one takes the line of the one before, in place too.
-  on.home("live", { refused: { ...back, op: "program.create", args: { program: "shell", way: "terminal", command: "bash", folder: { scratch: {} } } } });
+  on.home("live", { refused: { ...back, args: { ...back.args, title: "Builds" } } });
   await on.turns();
-  assert.deepEqual([line(on.body), typed.isConnected], [SAID.replace("Pushes", "shell"), true]);
+  assert.deepEqual([line(on.body), typed.isConnected], [SAID.replace("Pushes", "Builds"), true]);
 
   // On another page: whoever typed there stays there, and is told where it is kept.
   const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "Your CYFR is busy." };

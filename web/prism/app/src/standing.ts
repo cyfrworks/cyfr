@@ -122,7 +122,8 @@ export class Standings {
   /** How `program` stands by now, or nothing where no program runs here. */
   of({ program, revision, folder }: Program): Standing | undefined {
     const last = this.#said.get(program);
-    const kept = last?.revision === revision ? last.is : undefined;
+    // It may have been changed elsewhere since this page read it: what it says of itself is newer then.
+    const kept = last && last.revision >= revision ? last.is : undefined;
     const going = this.#going.get(program) ?? (!this.isAway && (!kept || last?.at === 0) ? "asking" : undefined);
     if (going === "asking" && kept?.state === "installing") return kept;
     if (going && "kept" in folder) return { ...(going === "asking" && kept && { ...kept, was: kept.state }), state: going };
@@ -130,12 +131,13 @@ export class Standings {
     return this.isAway ? undefined : kept;
   }
 
-  /** Has each of `programs` asked that nothing is known of, or all of them `anew`, in this order, and nobody else. */
+  /** Has each of `programs` asked that nothing is known of, or all of them `anew`, in this order, and nobody else. For a page that is left nobody is. */
   asks(programs: readonly Program[], anew = false): void {
+    if (this.#hears.size === 0) return;
     if (anew) for (const { program } of programs) this.#ages(program);
     const isOld = ({ program, revision }: Program) => {
       const last = this.#said.get(program);
-      return last?.revision !== revision || last.is.state === "installing" || Date.now() - last.at > KEPT_MS;
+      return !last || last.revision < revision || last.is.state === "installing" || Date.now() - last.at > KEPT_MS;
     };
     const waited = this.#queue.filter(({ done }) => done.length > 0);
     const isWaited = ({ program }: Program) => waited.some((one) => one.program.program === program);

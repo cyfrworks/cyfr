@@ -282,6 +282,8 @@ export class Page implements View {
   readonly ground: Ground;
   /** It shows more of the home than what it lists, and that is read only as the page is opened. */
   shows = false;
+  /** Goes on with the program of this name, which its person signed for here before the page was loaded anew. */
+  added?: (program: string) => void;
   /** Is told of each refusal of what this page asks for, first: one it takes up is said nowhere else. */
   refused?: (why: Refused) => boolean;
   readonly #actions = el("div", { class: "page-actions", hidden: "" });

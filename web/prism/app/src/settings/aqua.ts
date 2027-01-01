@@ -374,3 +374,10 @@ export function aqua(ground: Ground, page: Page): void {
   about.addEventListener("change", () => void memory.again());
   page.add(part("Crew", crew.element, rules.element, changing, add), part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
 }
+
+/** Has the person's Aqua use `brain`, with all else of it as it is. Resolves to whether it does: it may have been changed by somebody else just then. */
+export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain): Promise<boolean> {
+  const { revision, release, text, tools, avatar } = (await kernel.call("crew.inspect", { name: SOUL })).crew.crew;
+  const answer = await kernel.call("crew.set", { name: SOUL, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(avatar ? { avatar } : {}), brain });
+  return "set" in answer;
+}
