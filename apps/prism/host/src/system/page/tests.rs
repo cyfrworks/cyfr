@@ -44,6 +44,7 @@ fn a_change_of_the_homes() {
             state: Some(State::SignedOut),
             note: None,
             waiting: 2,
+            is_new: false,
             shown: true,
         }],
         account: None,
@@ -94,12 +95,14 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         name: Some("alice".into()),
     };
     let start = |account| SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         account,
         others: false,
         offered: false,
     };
     let beside = SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         account: None,
         others: true,

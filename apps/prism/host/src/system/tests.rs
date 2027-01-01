@@ -959,6 +959,7 @@ fn a_document_registers_once_and_without_a_token() {
 fn a_surface_is_made_only_once_the_last_is_gone() {
     let page = || {
         Page::SignIn(SignInPage::Start {
+            taken: None,
             accounts: "account.example".into(),
             account: None,
             others: false,
@@ -1145,6 +1146,7 @@ fn a_window_its_person_closes_is_a_way_out() {
     // A page closes, also one whose submission is being carried out.
     let start = || {
         Page::SignIn(SignInPage::Start {
+            taken: None,
             accounts: "account.example".into(),
             account: None,
             others: false,
@@ -1180,6 +1182,7 @@ fn a_window_its_person_closes_is_a_way_out() {
 fn a_page_that_is_closed_is_over() {
     let mut desk = Desk::new();
     desk.page(Page::SignIn(SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         account: None,
         others: false,
@@ -1588,6 +1591,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         state: Some(State::Live),
         note: None,
         waiting: 0,
+        is_new: false,
         shown: false,
     }];
     let mut desk = Desk::new();
@@ -1630,6 +1634,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
 fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         account: None,
         others: false,
@@ -1793,6 +1798,7 @@ fn what_is_at_work_gives_way_to_whatever_comes() {
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         account: None,
         others: false,
@@ -1841,6 +1847,7 @@ fn a_surface_that_was_there_first_is_made_again() {
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         account: None,
         others: false,

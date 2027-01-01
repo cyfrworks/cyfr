@@ -15,6 +15,7 @@ use serde::Serialize;
 use super::card::{AnsweredOn, Verdict};
 use super::form;
 use crate::outside::Wall;
+use crate::signin::Taken;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
@@ -67,9 +68,12 @@ pub enum Note {
     /// (`HomesAct::Confirm`), and says why it waits. There it is listed with
     /// `code`, which is the one of this device's key, as it is where it is let in
     /// no more.
+    /// `new_key` is that the home knew this device by another key before.
     Waits {
         says: String,
         code: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        new_key: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         passkey: Option<Passkey>,
     },
@@ -79,6 +83,9 @@ pub enum Note {
     },
     /// Nobody answers there. It is tried again.
     Unreached {},
+    /// Nobody answers by its link, and it has not let this device's key in: it may
+    /// be there, and not know this device. It is tried again.
+    Unplaced {},
     /// The service that its link goes through does not answer. It is tried
     /// again.
     Unrelayed {},
@@ -134,8 +141,22 @@ impl Note {
     pub(crate) fn is_no_answer(&self) -> bool {
         matches!(
             self,
-            Self::Unreached {} | Self::Unrelayed {} | Self::NotThisTime {}
+            Self::Unreached {} | Self::Unplaced {} | Self::Unrelayed {} | Self::NotThisTime {}
         )
+    }
+}
+
+/// How the account came to list this device no more, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TakenFace {
+    pub how: &'static str,
+    pub at: u64,
+}
+
+impl From<Taken> for TakenFace {
+    fn from(Taken { how, at }: Taken) -> Self {
+        let how = how.name();
+        Self { how, at }
     }
 }
 
@@ -157,6 +178,10 @@ pub struct HomeRow {
     pub note: Option<Note>,
     /// How many of its cards wait.
     pub waiting: usize,
+    /// Whether it has something new, which the application says of the home that
+    /// is shown itself.
+    #[serde(rename = "new", skip_serializing_if = "std::ops::Not::not")]
+    pub is_new: bool,
     /// Whether it is the one the application shows.
     pub shown: bool,
 }
@@ -193,8 +218,12 @@ pub enum SignInPage {
     /// at, `account` the one this app has, where it has one, and `others`
     /// whether homes are kept of any other. `offered` says that a link to a
     /// home was pressed, which is kept until its person is signed in.
+    /// `taken` is how that account came to list this device no more, until its
+    /// person has signed in again.
     Start {
         accounts: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        taken: Option<TakenFace>,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]

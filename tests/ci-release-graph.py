@@ -687,7 +687,7 @@ def check_candidate(suites, action):
         return f"suites.yml proves the hosting daemon by {proofs}, not each of {sorted(HOSTING_PROOFS)} once, on {HOSTS}"
     desktop = suites["jobs"]["desktop"]
     app = [{k: v for k, v in step.items() if k != "name"} for step in desktop["steps"] if str(step.get("name", "")).startswith("Test")]
-    if app != [DESKTOP_TEST] or {"defaults", "continue-on-error", "strategy"} & set(desktop):
+    if app != [DESKTOP_TEST] or {"defaults", "continue-on-error", "strategy"} & set(desktop) or desktop.get("if") != "contains(format(' {0} ', inputs.suites), ' desktop ')":
         return f"suites.yml's desktop tests the app by {app}, not by its windows' tries and its proof, each with a failure that counts"
     its = [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["update"]["steps"]]
     reason = len(its) < 2 or '--record "$RUNNER_TEMP/proved-against"' not in str(its[-2].get("run")) or step_differs(its[-1], PROVED_AGAINST)
@@ -3500,6 +3500,7 @@ CANDIDATE_MUTANTS = [
     ("the desktop app's test left out", on_suite("desktop", lambda j: app_test(j).update({"if": "false"}))),
     ("the desktop app's test in a shell that runs nothing", on_suite("desktop", lambda j: app_test(j).update({"shell": "true {0}"}))),
     ("the desktop's job in a shell that goes on after a failure", on_suite("desktop", lambda j: j.update({"defaults": {"run": {"shell": "bash {0}"}}}))),
+    ("the desktop's job passed over", on_suite("desktop", lambda j: j.update({"if": "false"}))),
     ("the desktop's job that may fail", on_suite("desktop", lambda j: j.update({"continue-on-error": True}))),
     ("the custody of a teller of its own", on_suite("custody", lambda j: step_of(j, lambda s: "proof.py" in str(s.get("run"))).update(
         run="python3 -I crates/teller/tests/custody-proof/proof.py --runs 1"))),

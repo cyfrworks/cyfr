@@ -34,6 +34,7 @@ use zeroize::Zeroizing;
 use self::account::Trial;
 use self::adding::Adding;
 use self::confirming::Confirming;
+use self::held_back::{HeldBack, Silence};
 use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -441,6 +442,8 @@ struct Enrolled {
     /// Where in the application its person is, as it last said, or where the
     /// host leads them.
     place: Option<Whereabouts>,
+    /// Whether they come to that by a notice, and its application was not told.
+    is_led: bool,
     /// What is new there, and how far its person was told of that.
     news: News,
     errands: BTreeMap<u64, (Errands, Call)>,
@@ -451,9 +454,10 @@ struct Enrolled {
     /// How long what is owed waits before it is made again, and until when.
     wait: Retry,
     due: Option<Steady>,
-    /// Since when it has not answered and until when nothing is said of that,
-    /// and what is said then.
-    unanswered: Option<(Steady, Note)>,
+    /// It has not answered, where it is there to.
+    silence: Option<Silence>,
+    /// What came of it since the account began to be read for that.
+    held_back: Vec<HeldBack>,
 }
 
 impl Enrolled {
@@ -483,6 +487,7 @@ impl Enrolled {
         self.session = None;
         self.over.clear();
         self.due = None;
+        self.news.session_over();
         for Owed { of, turn, .. } in &mut self.owed {
             (of.by, of.page) = (of.by.after(), None);
             if !matches!(turn, Turn::Lost) {
@@ -951,13 +956,15 @@ impl Homes {
             epoch: 0,
             draft: None,
             place: None,
+            is_led: false,
             news: News::default(),
             errands: BTreeMap::new(),
             owed: Vec::new(),
             over: BTreeMap::new(),
             wait: Retry::default(),
             due: None,
-            unanswered: None,
+            silence: None,
+            held_back: Vec::new(),
         });
         Ok(())
     }
@@ -2459,6 +2466,7 @@ impl Homes {
         };
         let mut acts = self.follow_lock(now);
         if self.stands == DeviceState::Unlocked {
+            self.sign_in.clears_keys();
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
         } else {
@@ -2504,8 +2512,12 @@ impl Homes {
     }
 
     /// Ends the realm there is, and has its WebView destroyed. The next is
-    /// made only when that is done.
+    /// made only when that is done. Whoever goes elsewhere did not come to answer
+    /// at a home that a notice led them to, however long its page took.
     fn leave(&mut self, next: Option<Home>, now: Now, acts: &mut Vec<Act>) {
+        for it in &mut self.homes {
+            it.is_led &= next.as_ref() == Some(&it.home);
+        }
         match std::mem::replace(&mut self.main, Main::None) {
             Main::None => {
                 if let Some(home) = next {
@@ -2729,12 +2741,14 @@ impl Homes {
             return Err(Fault::EpochOver);
         }
         realm.listens = true;
+        let led = std::mem::take(&mut self.homes[at].is_led);
         let enrolled = &self.homes[at];
         let says = says(enrolled, state);
         realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
         let first = Beside {
             draft: enrolled.draft.as_deref(),
             place: enrolled.place.as_ref(),
+            led,
             signed: false,
         };
         let first = realm.bridge.home(&says, first);
@@ -2823,6 +2837,7 @@ impl Homes {
             }
             FromApp::Page(place) => {
                 self.homes[at].place = Some(place);
+                self.homes[at].is_led = false;
                 Vec::new()
             }
             FromApp::Unread(unread) => {
@@ -3220,7 +3235,7 @@ impl Homes {
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
-            .chain(self.unanswered_is_due())
+            .chain(self.silence_is_due())
             .chain(self.confirming_is_due())
             .min()
     }
@@ -3389,6 +3404,7 @@ mod adding;
 mod choosing;
 mod confirming;
 mod door;
+mod held_back;
 mod leaving;
 mod news;
 #[cfg(test)]

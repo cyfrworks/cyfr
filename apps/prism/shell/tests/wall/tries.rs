@@ -227,12 +227,17 @@ fn no_window_to_pick_files(app: &AppHandle) {
 fn no_network(app: &AppHandle) {
     // A peer is asked for by its number, which finds it where no name is found.
     // Something else may have one of the two that the number stands for.
-    let both = || {
-        let listens = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+    let both = |port: u16| {
+        let listens = TcpListener::bind(("127.0.0.1", port)).ok()?;
         let hears = UdpSocket::bind(listens.local_addr().ok()?).ok()?;
         Some((listens, hears))
     };
-    let (listens, hears) = (0..50).find_map(|_| both()).expect("a port for both");
+    // The system's own choice first, and then numbers from all over the range:
+    // it hands them out one after the other, and a whole stretch of them may
+    // be kept from the other kind, as Windows keeps some.
+    let spread = (0..400_u16).map(|nth| 20_000 + nth * 101);
+    let mut tried = std::iter::repeat_n(0_u16, 8).chain(spread);
+    let (listens, hears) = tried.find_map(both).expect("a port for both");
     listens.set_nonblocking(true).expect("it need not wait");
     hears.set_nonblocking(true).expect("it need not wait");
     let port = listens.local_addr().expect("its address").port();

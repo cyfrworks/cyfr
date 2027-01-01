@@ -11,7 +11,7 @@ use prima::device::wire::Admission;
 use prima::identity::grammar::{Address, Home};
 use prima::websocket::Closed;
 
-use super::{Act, Enrolled, Homes, SignedOut};
+use super::{Act, Enrolled, HeldBack, Homes, SignedOut};
 use crate::channel::{self, Channel, Device, Door};
 use crate::outside::Now;
 use crate::sync::{Older, State};
@@ -165,6 +165,14 @@ impl Homes {
                         self.is_met(home, acts);
                     }
                     let is_refused = matches!(door, Door::Refused { .. });
+                    if is_in {
+                        self.homes[at].held_back.clear();
+                    } else if is_refused && self.looks_first(home, now, acts)
+                        || !self.homes[at].held_back.is_empty()
+                    {
+                        self.homes[at].held_back.push(HeldBack::Came(door));
+                        continue;
+                    }
                     self.came(home, door, now, acts);
                     if is_refused {
                         self.check_account(now, acts);
@@ -173,8 +181,12 @@ impl Homes {
                 }
                 channel::Out::Revoked => {
                     self.ends(home, State::SignedOut, now, acts);
-                    self.ended_by(home, now, acts);
-                    self.check_account(now, acts);
+                    if self.looks_first(home, now, acts) {
+                        self.homes[at].held_back.push(HeldBack::Ended);
+                    } else {
+                        self.ended_by(home, now, acts);
+                        self.check_account(now, acts);
+                    }
                     // It says hello once more: only then does the home say by
                     // what that was, and how the device comes back.
                     acts.extend(self.at_the_door(home, now, |channel, device| {
