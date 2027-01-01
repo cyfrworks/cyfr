@@ -60,3 +60,51 @@ pub fn ends_with_this(number: u32) -> io::Result<()> {
     // SAFETY: both are held for the call.
     Ok(unsafe { AssignProcessToJobObject(*job.0, *process) }?)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead as _, BufReader};
+    use std::process::{Command, Stdio};
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    const TIES: &str = "CYFR_TIES";
+    const THIS: &str = "system::tie::tests::what_is_tied_is_gone_once_who_tied_it_is_killed";
+
+    /// Whether a process of this number runs, by the system's own word.
+    fn runs(number: u32) -> bool {
+        let asks = format!("PID eq {number}");
+        let mut lists = Command::new("tasklist");
+        let lists = lists.args(["/NH", "/FI", &asks]);
+        let listed = lists.output().unwrap().stdout;
+        String::from_utf8_lossy(&listed).contains(&number.to_string())
+    }
+
+    /// This very test is who ties, in a process of its own.
+    #[test]
+    fn what_is_tied_is_gone_once_who_tied_it_is_killed() {
+        if std::env::var_os(TIES).is_some() {
+            let mut lasts = Command::new("ping");
+            let lasts = lasts.args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null());
+            let number = lasts.spawn().unwrap().id();
+            super::ends_with_this(number).unwrap();
+            println!("\ntied {number}");
+            sleep(Duration::from_secs(60));
+            return;
+        }
+        let mut who = Command::new(std::env::current_exe().unwrap());
+        who.args(["--exact", THIS, "--nocapture"]).env(TIES, "1");
+        let mut who = who.stdout(Stdio::piped()).spawn().unwrap();
+        let said = BufReader::new(who.stdout.take().unwrap()).lines();
+        let mut numbers = said.filter_map(|it| it.unwrap().strip_prefix("tied ")?.parse().ok());
+        let number: u32 = numbers.next().expect("it ties one");
+        assert!(runs(number));
+        who.kill().unwrap();
+        who.wait().unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while runs(number) {
+            assert!(Instant::now() < until, "it is there still");
+            sleep(Duration::from_millis(100));
+        }
+    }
+}
