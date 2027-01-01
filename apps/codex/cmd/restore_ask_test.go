@@ -43,7 +43,7 @@ func (r *restoreScenario) held() map[string]string {
 }
 
 // asks is how often out holds the question.
-func asks(out string) int { return strings.Count(out, "to go on: ") }
+func asks(out string) int { return strings.Count(out, "to continue: ") }
 
 // At a terminal a restore says which snapshot it puts back, that what this
 // CYFR holds is replaced and how to keep it, and asks for the name of
@@ -61,10 +61,10 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 			t.Fatalf("%q typed: the restore answered %v, want %q\n%s", typed, err, want, out)
 		}
 		for _, want := range []string{
-			"This puts back the snapshot of release 0.8.0 taken at ", "(" + r.dir + ").\n",
-			"It replaces everything this CYFR holds now: work made since that snapshot is gone.\n",
-			"To keep what it holds now, stop here and run cyfr backup first.",
-			"  Type " + r.folderName() + ", the name of CYFR's folder, to go on: ",
+			"This restores the backup of release 0.8.0 from ", "(" + r.dir + ").\n",
+			"It replaces everything in this CYFR: what was made since that backup is gone.\n",
+			"To keep what is in it now, stop here and run 'cyfr backup' first.",
+			"  Type " + r.folderName() + ", the name of CYFR's folder, to continue: ",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q typed: the question does not say %q:\n%s", typed, want, out)
@@ -85,7 +85,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 
 	askedOf(t, true, strings.NewReader(r.folderName()+"\n"))
 	out, err := r.restore(true)
-	if err != nil || asks(out) != 1 || !strings.Contains(out, "Declared restore "+testRestored) {
+	if err != nil || asks(out) != 1 || !strings.Contains(out, "Restored ("+testRestored) {
 		t.Fatalf("the name typed: %v, asked %d times:\n%s", err, asks(out), out)
 	}
 	if got := read(t, filepath.Join(r.project, databaseAt)); got != sqliteBytes {
@@ -100,8 +100,8 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, opening := range []string{"This puts back", "Restoring", "\nRestored"} {
-		if want := opening + " the snapshot of release 0.8.0 taken at " + localTime(at); !strings.Contains(out, want) {
+	for _, opening := range []string{"This restores", "Restoring", "\nRestored"} {
+		if want := opening + " the backup of release 0.8.0 from " + localTime(at); !strings.Contains(out, want) {
 			t.Errorf("the restore does not say %q:\n%s", want, out)
 		}
 	}
@@ -113,7 +113,7 @@ func TestRestoreWithNoTerminalIsUnasked(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	askedOf(t, false, noInput{t})
 	out, err := r.restore(true)
-	if err != nil || strings.Contains(out, "to go on") || strings.Contains(out, "It replaces everything") {
+	if err != nil || strings.Contains(out, "to continue") || strings.Contains(out, "It replaces everything") {
 		t.Errorf("the restore answered %v:\n%s", err, out)
 	}
 }
@@ -132,7 +132,7 @@ func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 	if err == nil || asks(out) != 1 || read(t, databaseAt) != migratedDatabase {
 		t.Errorf("the restore answered %v, asked %d times:\n%s", err, asks(out), out)
 	}
-	if !strings.HasPrefix(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.\n") {
+	if !strings.HasPrefix(out, "A restore of this backup was cut short. This one starts it over.\n") {
 		t.Errorf("the restore said:\n%s", out)
 	}
 	if strings.Contains(out, "cyfr backup") {
@@ -146,9 +146,9 @@ func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 // up only once it had asked.
 func TestAnotherSnapshotsBarRefusesTheRestore(t *testing.T) {
 	const other = "/elsewhere/backups/20200101T000000Z"
-	const want = "A cyfr restore of " + other + " was cut short (CYFR_RESTORE_INCOMPLETE is set in .cyfr/restore.env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore " + other + "' again, which puts every part of that snapshot back"
 	for _, late := range []bool{false, true} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+		want := "A cyfr restore of " + other + " was cut short (CYFR_RESTORE_INCOMPLETE is set in .cyfr/restore.env), so CYFR may be half restored, and no other backup can be restored over it. Nothing was changed. Run `" + restoreCommand(other) + "` again, which starts that restore over"
 		r.edit(databaseAt, migratedDatabase)
 		if err := os.MkdirAll(filepath.Dir(access.RestoreRecord), 0o700); err != nil {
 			t.Fatal(err)
@@ -197,11 +197,11 @@ func TestRestoreRefusesWhatItCanBeforeItAsks(t *testing.T) {
 		set  func(r *restoreScenario)
 		want string
 	}{
-		"the lock": {func(r *restoreScenario) { r.engine.holder = "update" }, "Another cyfr command holds CYFR's lock (`update`)"},
+		"the lock": {func(r *restoreScenario) { r.engine.holder = "update" }, "Another cyfr command is running (`update`)"},
 		"a .env refused": {func(r *restoreScenario) {
 			r.engine.headErr = access.Refuse("access_setting_invalid", map[string]string{"key": "CYFR_TAILNET_NODE_ID"})
 		}, "CYFR_TAILNET_NODE_ID"},
-		"no docker":              {func(r *restoreScenario) { r.t.Setenv("PATH", r.t.TempDir()) }, "needs docker on PATH"},
+		"no docker":              {func(r *restoreScenario) { r.t.Setenv("PATH", r.t.TempDir()) }, "needs the docker command, which was not found"},
 		"a Docker not answering": {func(r *restoreScenario) { r.engine.status = access.Status{Unobserved: errors.New("no daemon")} }, "no daemon"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -240,7 +240,7 @@ func TestRestoreInterruptedAtTheQuestionChangesNothing(t *testing.T) {
 // A restore ends on what its people do next; one that leaves the stack
 // stopped says how to start it after that.
 func TestARestoreEndsOnWhatAPersonDoesNext(t *testing.T) {
-	for start, last := range map[bool]string{true: afterRestore, false: afterRestore + "The stack is left stopped (--no-start); start it with 'cyfr up'.\n"} {
+	for start, last := range map[bool]string{true: afterRestore, false: afterRestore + "CYFR is left stopped (--no-start). Start it with 'cyfr up'.\n"} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 		out, err := r.restore(start)
 		if err != nil || !strings.HasSuffix(out, last) {

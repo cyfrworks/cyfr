@@ -196,7 +196,7 @@ func (e *Engine) stopAndVerify(ctx context.Context, services []string) stopped {
 			last = first
 		}
 		if !e.now().Before(end) {
-			return stopped{observed: last, why: "the reads did not agree that it had stopped within " + StopDeadline.String()}
+			return stopped{observed: last, why: "Docker did not confirm that it had stopped within " + StopDeadline.String()}
 		}
 	}
 }

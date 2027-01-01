@@ -122,7 +122,7 @@ func (e *Engine) heldBy(ctx context.Context, c networks) (string, error) {
 	}
 	slices.Sort(other)
 	// Its mark names the folder, or a container left where it has none yet.
-	where, folder := "stopped, which Docker names "+other[0], "its folder's full path"
+	where, folder := "stopped, which Docker calls "+other[0], "its folder's full path"
 	of := "label=" + labelProject + "=" + other[0]
 	at := ""
 	if marks, err := e.marks(ctx, other[0]); err == nil && len(marks) > 0 {
@@ -131,19 +131,19 @@ func (e *Engine) heldBy(ctx context.Context, c networks) (string, error) {
 		at = rows[0][0]
 	}
 	if at != "" && e.isOwn(at) {
-		return "Docker still holds a CYFR that was in this folder, as " + other[0] + ", and one computer holds one CYFR. If you moved that folder, a cyfr command acts on it with CYFR_FOLDER set to its new path. If you removed it, `docker compose -p " + other[0] + " down` takes away its containers and networks, and leaves its volumes", nil
+		return "Docker still has a CYFR that was in this folder, as " + other[0] + ", and one computer holds one CYFR. If you moved that folder, set CYFR_FOLDER to its new path. If you deleted it, `docker compose -p " + other[0] + " down` removes its containers and networks, and leaves its volumes", nil
 	}
 	if at != "" {
 		where, folder = "in "+at, at
 	}
-	return "this computer already has a CYFR, " + where + ", and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to " + folder, nil
+	return "this computer already has a CYFR, " + where + ", and one computer holds one CYFR. To use that one, set CYFR_FOLDER to " + folder, nil
 }
 
 // unasked is a docker call of heldBy's that failed: Docker could not be
 // asked, in its own words where it gave some. The calls carry nothing
 // secret, so their output is said.
 func unasked(res Result, err error) error {
-	return fmt.Errorf("Docker could not be asked whether this computer holds another CYFR (%s)", dockerSaid(res, err))
+	return fmt.Errorf("Docker could not say whether this computer has another CYFR (%s)", dockerSaid(res, err))
 }
 
 // dockerSaid is why a docker call that carries nothing secret failed, in

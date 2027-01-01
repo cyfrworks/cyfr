@@ -248,7 +248,7 @@ CYFR will be reached by your devices on Tailscale at https://cyfr-1.proof.ts.net
   Tailnet machine: cyfr.proof.ts.net → a new machine, cyfr-1.proof.ts.net
 The address changes, so:
 $changes
-Error: Nothing changed: there is no terminal to confirm the change on. Run it again with --yes to make the change, or at a terminal
+Error: Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking
 LOG
 expect pass "the complete preview of A to B" preview_holds "$scratch/preview" "$a" "$b"
 mutate_preview() {
@@ -263,23 +263,23 @@ mutate_preview '/  Tailnet machine:/d' no-machine "the tailnet machine's change 
 mutate_preview 's|a new machine, cyfr-1.proof.ts.net$|a new machine, cyfr-1.proof.ts.net (nB)|' node-id "the new node id shown"
 mutate_preview 's|by your devices on Tailscale|by anyone|' who "another audience shown"
 mutate_preview '/^  2\. /d' step "an address-change step dropped"
-mutate_preview '/^Accounts and their passkeys/a\  5. An extra step.' extra "a line added to the preview"
-mutate_preview '/^Accounts and their passkeys/d' accounts "the line on accounts dropped"
+mutate_preview '/^Accounts and their passkeys stay/a\  5. An extra step.' extra "a line added to the preview"
+mutate_preview '/^Accounts and their passkeys stay/d' accounts "the line on accounts dropped"
 # shellcheck disable=SC2016
 mutate_preview '$d' refusal "the refusal after it missing"
 # shellcheck disable=SC2016
 mutate_preview '$c\panic: failed while parsing --yes' panic "a failure naming --yes in place of the refusal"
 # shellcheck disable=SC2016
-mutate_preview '$s/, or at a terminal$//' cut "the refusal cut short"
+mutate_preview '$s/, or with --yes to make the change without asking$//' cut "the refusal cut short"
 # shellcheck disable=SC2016
 mutate_preview '$s/^Error: //' bare "the refusal not printed as the command's error"
 none_head='{"browser":"none","host":"localhost","port":4123,"profiles":[]}'
 cat >"$scratch/preview-proxy" <<LOG
 \$ cyfr access browser proxy --domain cyfr.example.com
-CYFR will be reached by whoever your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4124.
+CYFR will be reached by anyone your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4124.
 The address changes, so:
 $changes
-Error: Nothing changed: there is no terminal to confirm the change on. Run it again with --yes to make the change, or at a terminal
+Error: Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking
 LOG
 private=http://h-xeypbemm44chehc5.localhost:4123
 expect pass "the complete preview of none to proxy" preview_holds "$scratch/preview-proxy" "$none_head" "$proxy_head" "$private"
@@ -291,7 +291,7 @@ cat >"$scratch/preview-none" <<LOG
 CYFR will be reached from this computer at $private.
 The address changes, so:
 $changes
-Error: Nothing changed: there is no terminal to confirm the change on. Run it again with --yes to make the change, or at a terminal
+Error: Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking
 LOG
 expect pass "the complete preview of proxy to none, at the private address" preview_holds "$scratch/preview-none" "$proxy_head" "$none_head" "$private"
 sed 's|at http://h-xeypbemm44chehc5.localhost:4123\.$|at http://localhost:4123.|' "$scratch/preview-none" >"$scratch/preview-none-localhost"

@@ -73,7 +73,7 @@ func run(ctx context.Context, getenv func(string) string, regionFile string, std
 	logs := log.New(stderr, "cyfr-link: ", log.LstdFlags)
 	cfg, err := link.ConfigFromEnv(getenv)
 	if err != nil {
-		logs.Print(err)
+		logs.Printf(link.SaysNotStarted+"%v", err)
 		return 2
 	}
 	cfg.RegionFile = regionFile
@@ -84,10 +84,10 @@ func run(ctx context.Context, getenv func(string) string, regionFile string, std
 	var refused link.RegionRefusal
 	switch {
 	case errors.As(err, &refused):
-		logs.Print(err)
+		logs.Printf(link.SaysNotStarted+"%v", err)
 		return 2
 	case err != nil:
-		logs.Printf("cannot start: %v", err)
+		logs.Printf(link.SaysNotStarted+"%v", err)
 		return 1
 	}
 	defer svc.Close()
