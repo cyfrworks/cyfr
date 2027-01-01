@@ -1019,6 +1019,10 @@ func upSetUp(ctx context.Context, o initOptions, out io.Writer) error {
 		return err
 	}
 	if askTerminal() && neverBooted() {
+		// Before the lock, whose recovery may start the stack.
+		if err := ensureAppArmor(ctx, out, "cyfr up"); err != nil {
+			return err
+		}
 		_, unlock, _, err := openLockedBy(ctx, "up", out, wayIn{first: notBarred})
 		if err != nil {
 			return err
