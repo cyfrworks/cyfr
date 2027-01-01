@@ -151,7 +151,8 @@ export function pages(desk) {
     async begins(title) {
       await desk.presses("summary", "New thread");
       await desk.types("entry", "Title", title);
-      await presses("New thread");
+      // The fold is called as the key in it, and to Windows is one too.
+      await desk.keys("Return");
       await app.isIn(title);
     },
     /** Sees that the thread before them is `title`. */

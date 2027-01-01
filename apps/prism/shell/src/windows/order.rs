@@ -67,7 +67,8 @@ enum Does {
     Pressed,
     Hides,
     ShowsAgain,
-    Makes(&'static str),
+    /// For what came by the `press`th press, or by itself, which is 0.
+    Makes(&'static str, usize),
     Goes(&'static str),
     Calls,
     Brings {
@@ -127,6 +128,8 @@ struct World {
     line: Line<(bool, Does)>,
     keyboard: Keyboard,
     were_at_one: bool,
+    /// The last press by which the windows were brought.
+    brought: usize,
     is_closed: bool,
     waits: bool,
     now: Instant,
@@ -169,6 +172,7 @@ impl World {
             line: Line::new(),
             keyboard: Keyboard::In(MAIN),
             were_at_one: true,
+            brought: 0,
             is_closed: false,
             waits: false,
             now: Instant::now(),
@@ -288,7 +292,8 @@ impl World {
         let is_there = self.page.replace(page).is_some();
         self.is_read = false;
         if !is_there {
-            acts.push(Does::Makes(SYSTEM));
+            let press = if page == Page::Card { 0 } else { self.presses };
+            acts.push(Does::Makes(SYSTEM, press));
         }
     }
 
@@ -392,7 +397,7 @@ impl World {
             // The next has no page to end before its window is made.
             Event::PageEnds if !std::mem::replace(&mut self.has_ended, true) => {
                 self.comes(Does::Goes(MAIN));
-                self.comes(Does::Makes(MAIN));
+                self.comes(Does::Makes(MAIN, 0));
             }
             Event::Closes | Event::PutsAway | Event::PageEnds => {}
         }
@@ -467,6 +472,9 @@ impl World {
         if label == MAIN {
             self.main = Some(window);
         } else {
+            if window.is_seen && matches!(self.stands(), App::PutAway | App::Closed) {
+                self.wrongs.push("what asks stands there without its application");
+            }
             self.asking = Some(window);
         }
         if stands == Stands::Shown {
@@ -533,7 +541,10 @@ impl World {
                     self.stand(MAIN, sees.app, false);
                 }
             }
-            Does::Makes(label) => {
+            Does::Makes(label, press) => {
+                if press > 0 && self.brought >= press {
+                    self.wrongs.push("what a press leads to is brought before it is there");
+                }
                 let (app, asks, came) = match label {
                     MAIN => (App::Gone, self.asked(), Came::Back),
                     _ => (self.stands(), Asks::New, Came::Asked),
@@ -559,6 +570,7 @@ impl World {
                 }
             }
             Does::Brings { press } => {
+                self.brought = press;
                 let sees =
                     self.asks_the_table(self.stands(), self.asked(), Came::Pressed, self.has_front);
                 let Some(front) = sees.front else {
