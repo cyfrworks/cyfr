@@ -2780,6 +2780,40 @@ test("what a press does nothing to yet is marked so, by what it waits for, and n
   assert.deepEqual([...css.matchAll(/\[data-held~="(\w+)"\] \[data-waits="(\w+)"\]/g)].map(([, holds, waits]) => [holds, waits]), [["guard", "guard"], ["all", "all"]]);
 });
 
+test("a frame has the keyboard once its application has spoken and not before: what closes until then leaves it for then, and nobody is taken from where they went meanwhile", async () => {
+  const key = (kernel: { header: FakeElement }) => kernel.header.querySelectorAll("button").find((made) => made.textContent === "Security") as FakeElement;
+  /** A card comes and is settled elsewhere while the frame is there and its application has said nothing yet. */
+  const early = async () => {
+    const kernel = await document_();
+    kernel.home.greet("app1");
+    const page = globalThis.document as unknown as FakeDocument;
+    const frame = kernel.stage.elements[0] as FakeElement;
+    kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+    assert.equal(kernel.system.open, true);
+    kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 2, data: { ...line, state: "settled", verdict: "deny" } });
+    await until(() => !kernel.system.open);
+    // A browser gives the focus of a dialog that closed back to nothing first, and tells of the close after that.
+    page.activeElement = page.body;
+    kernel.system.dispatch("close");
+    return { kernel, page, frame };
+  };
+  const left = await early();
+  assert.notEqual(left.page.activeElement, left.frame, "a frame that may hold no document of its own yet is given nothing");
+  application(left.kernel).send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 2 });
+  await until(() => left.page.activeElement === left.frame);
+  left.kernel.end();
+
+  // Its person went to a key of the kernel's line while it loaded: they are there still.
+  const gone = await early();
+  const security = key(gone.kernel);
+  gone.page.activeElement = security;
+  const app = application(gone.kernel);
+  app.send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 2 });
+  await until(() => gone.kernel.home.sent.some(({ t, stream }) => t === "sub" && stream === "thread.events"));
+  assert.equal(gone.page.activeElement, security);
+  gone.kernel.end();
+});
+
 test("the question in the bar has the keys: Cancel has the focus as it comes, Escape is Cancel, and the application has the focus again however it ends", async () => {
   const kernel = await document_();
   kernel.home.greet();

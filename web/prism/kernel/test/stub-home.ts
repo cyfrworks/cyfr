@@ -86,6 +86,8 @@ export interface StubHome {
   storeAsset(bytes: Uint8Array): string;
   /** How long this home takes to answer a call from now on, as one far away does. */
   late: number;
+  /** How long this home takes to serve a file of the application's from now on: its frame stands that long with no document of its own. */
+  slow: number;
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a tile placed, a turn. A message carries `files`, each with its bytes in base64, which the home hands out as any it was sent. */
@@ -284,6 +286,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const sharedThreads: Json[] = [];
   let canvas: Json | undefined;
   let late = 0;
+  let slow = 0;
   /** The nodes there were before each revision that a hand made here. */
   const drawnBefore = new Map<number, Json[]>();
   const assets = new Map<string, Buffer>();
@@ -973,6 +976,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const app = `/_app/${manifest.app.hash}/`;
 
     if (request.method === "GET" && pathname.startsWith(app) && !pathname.includes("..")) {
+      if (slow) await new Promise((served) => setTimeout(served, slow));
       const policy = `sandbox allow-scripts; default-src 'none'; script-src ${origin}${app} 'wasm-unsafe-eval'; style-src ${origin}${app}; font-src ${origin}${app}; img-src blob: data:; worker-src blob:; ${lower}`;
       return file(response, `${options.dist}${pathname}`, { "content-security-policy": policy, "access-control-allow-origin": "*", "cache-control": "public, max-age=31536000, immutable" });
     }
@@ -1091,6 +1095,12 @@ document.getElementById("sign").onclick = () => {
     },
     set late(ms: number) {
       late = ms;
+    },
+    get slow() {
+      return slow;
+    },
+    set slow(ms: number) {
+      slow = ms;
     },
     storeAsset(bytes) {
       const blob = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
