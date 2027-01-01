@@ -499,7 +499,9 @@ fn a_sign_is_made_once_with_its_person_there() {
         late.spend(&record.unwrap(), now),
         Err(HolderError::Cancelled)
     );
-    assert_eq!(desk.settled(1, Ok(())), ["closed answered", "destroyed"]);
+    // A call of this app waits for it: it stands for what comes of that.
+    assert!(desk.settled(1, Ok(())).is_empty());
+    assert_eq!(desk.pass(CARRIED_MS), ["closed answered", "destroyed"]);
 }
 
 #[test]
@@ -1979,4 +1981,152 @@ fn a_document_that_is_made_anew_after_a_prompt_is_told_to_rest() {
         );
         assert_eq!(rests(&desk), is);
     }
+}
+
+/// A card of alice's that was signed for a call of this app, and her home has
+/// the signature.
+fn carried() -> Desk {
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    assert_eq!(desk.verdict("sign"), ["wait", "prompt"]);
+    assert_eq!(desk.attends(), ["signed", "settle Sign signed"]);
+    assert!(desk.settled(1, Ok(())).is_empty(), "it stands");
+    desk
+}
+
+/// What was signed for a call of this app stands until what came of the call
+/// is shown, which takes its place in the same window, and for a moment at the
+/// longest. It is answered: nothing is pressed on it, and it is in nobody's
+/// way.
+#[test]
+fn a_card_that_was_signed_stands_for_what_comes_of_it() {
+    let mut desk = carried();
+    assert!(desk.surface.shown.is_some() && !desk.surface.is_open());
+    assert_eq!(desk.surface.waiting(&home("alice")), 0);
+    assert_eq!(desk.surface.busy(), None);
+    assert_eq!(desk.surface.due(), Some(desk.now() + CARRIED_MS));
+    assert!(desk.verdict("cancel").is_empty());
+    assert!(desk.verdict("sign").is_empty());
+    let now = desk.now();
+    let alices = Some(place("alice"));
+    let (_, acts) = desk.surface.queue_page(alices, security(), now);
+    assert_eq!(desk.heard(acts), ["shown"], "and no window goes");
+    assert_eq!(desk.shown["page"]["page"], "form");
+    // Nothing came in its time.
+    let mut desk = carried();
+    assert!(desk.pass(CARRIED_MS - 1).is_empty());
+    assert_eq!(desk.pass(1), ["closed answered", "destroyed"]);
+    // Its home may say by the card itself that it has the signature, before
+    // the call that told it is answered.
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    desk.attends();
+    let over = json!({"revision": 1, "state": "settled", "verdict": "sign", "verdicts": []});
+    assert!(desk.card("alice", card_of(1, over)).is_empty());
+    assert!(desk.surface.shown.is_some());
+    assert!(desk.settled(1, Ok(())).is_empty());
+    assert_eq!(desk.pass(CARRIED_MS), ["closed answered", "destroyed"]);
+    // One that was refused closes as its home takes that, and so does one
+    // that no call of this app waits for.
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    assert_eq!(desk.verdict("cancel"), ["settle Cancel"]);
+    assert_eq!(desk.settled(1, Ok(())), ["closed answered", "destroyed"]);
+    let mut desk = Desk::new();
+    assert!(desk.card("alice", confirmation(1)).is_empty());
+    let now = desk.now();
+    let acts = desk.surface.resume(now);
+    assert_eq!(desk.heard(acts), ["shown"]);
+    desk.arm();
+    desk.verdict("sign");
+    desk.attends();
+    assert_eq!(desk.settled(1, Ok(())), ["closed answered", "destroyed"]);
+}
+
+/// What stands for what comes after it holds nothing back, and is asked
+/// nowhere again whatever ends it.
+#[test]
+fn what_stands_for_what_comes_after_it_is_over() {
+    // Its person closes the window, or says on the document that they are
+    // done with it.
+    let mut desk = carried();
+    assert!(desk.dismisses().is_empty());
+    assert!(desk.surface.shown.is_none());
+    assert!(desk.pass(60_000).is_empty(), "it is not asked again");
+    let mut desk = carried();
+    assert_eq!(desk.closed(), ["closed answered", "destroyed"]);
+    // The device locks: the signature is given, and the card stands its
+    // moment.
+    let mut desk = carried();
+    assert!(desk.locks().is_empty());
+    assert!(desk.surface.shown.is_some());
+    assert_eq!(desk.pass(CARRIED_MS), ["closed answered", "destroyed"]);
+    // Its home is out of reach, or the session is over: nothing comes of
+    // that home now, and nothing is said of a prompt, since none was cut
+    // short.
+    let mut desk = carried();
+    let gone = ["closed answered", "destroyed"];
+    assert_eq!(reach(&mut desk, "alice", false), gone);
+    assert!(reach(&mut desk, "alice", true).is_empty());
+    for again in [true, false] {
+        let mut desk = carried();
+        let now = desk.now();
+        let acts = desk.surface.over(&home("alice"), again, now);
+        assert_eq!(desk.heard(acts), gone);
+        assert!(desk.pass(60_000).is_empty());
+    }
+    // Another card is asked at once, in the same window.
+    let mut desk = carried();
+    assert_eq!(desk.card("bob", line(2)), ["shown"]);
+    assert_eq!(desk.shown["card"]["title"], "Card 2");
+    assert_eq!(desk.surface.waiting(&home("alice")), 0);
+    // The document ends by itself: the card is not shown in another.
+    let mut desk = carried();
+    assert!(desk.falls().is_empty());
+    assert!(desk.pass(60_000).is_empty());
+    assert!(desk.surface.shown.is_none());
+}
+
+/// A form that ended for a card which its home has yet to send stands until
+/// the card is here and takes its place, so that the window stays. Whoever
+/// asked for the form was told how it ended, and nothing is heard of it again.
+#[test]
+fn a_page_that_ended_for_a_card_stands_until_the_card_is_here() {
+    let yields = || {
+        let mut desk = Desk::new();
+        let page = desk.page(security());
+        let now = desk.now();
+        let acts = desk.surface.yields(page, now);
+        assert!(desk.heard(acts).is_empty(), "it stands");
+        desk
+    };
+    let mut desk = yields();
+    assert!(desk.surface.shown.is_some() && !desk.surface.is_open());
+    assert_eq!(desk.surface.busy(), None);
+    let now = desk.now();
+    let waits = Waits::default();
+    let acts = desk.surface.own(&home("alice"), card_id(1), waits, now);
+    assert!(acts.is_empty());
+    assert_eq!(desk.card("alice", confirmation(1)), ["shown"]);
+    assert!(desk.shown["card"].is_object());
+    // None came in its time.
+    let mut desk = yields();
+    assert!(desk.pass(CARRIED_MS - 1).is_empty());
+    assert_eq!(desk.pass(1), ["closed answered", "destroyed"]);
+    // Nothing is sent from it any more, but that its person is done with it.
+    let mut desk = yields();
+    let call = json!({"t": "call", "token": desk.token, "id": 1, "op": "vault.list", "args": {}});
+    assert!(desk.respond(call).is_empty());
+    assert_eq!(desk.closed(), ["closed answered", "destroyed"]);
+    let mut desk = yields();
+    assert!(desk.dismisses().is_empty());
+    // The card was here before the form ended: nothing stands.
+    let mut desk = Desk::new();
+    let page = desk.page(security());
+    assert!(desk.card("bob", line(1)).is_empty());
+    let now = desk.now();
+    let acts = desk.surface.yields(page, now);
+    assert_eq!(desk.heard(acts), ["shown"]);
+    assert!(desk.shown["card"].is_object());
 }

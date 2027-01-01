@@ -274,6 +274,9 @@ struct Of {
     by: By,
     /// The page that says how it stands, once there was one.
     page: Option<u64>,
+    /// When a page is to say that it is at work, where none says so yet and it
+    /// is not answered by then.
+    works: Option<Steady>,
     /// What the card was called that its person signed for it here.
     title: Option<String>,
     /// What the home said to it last, which was no answer.
@@ -319,6 +322,7 @@ impl From<By> for Of {
         Self {
             by,
             page: None,
+            works: None,
             title: None,
             said: None,
             may_be_done: false,
@@ -1256,18 +1260,37 @@ impl Homes {
     }
 
     /// Makes a call again as it was. That it is at work is said where its
-    /// person signed for it and nobody else is there to say so.
+    /// person signed for it and nobody else is there to say so, once it has
+    /// been at it for a moment: most are answered before.
     fn make_again(&mut self, home: &Home, mut of: Of, call: Call, now: Now, acts: &mut Vec<Act>) {
         let state = self.at(home).map(|at| self.homes[at].sync.state());
-        if let By::Form(form) = of.by
-            && of.page.is_none()
-            && of.title.is_some()
-            && state == Some(State::Live)
-        {
-            let works = Page::Works { later: false };
-            of.page = Some(self.follow_up(home, form, works, now, acts));
-        }
+        let is_signed = matches!(of.by, By::Form(_)) && of.title.is_some();
+        let says = is_signed && of.page.is_none() && state == Some(State::Live);
+        of.works = says.then_some(now.steady + system::CARRIED_MS);
         self.run(home, Errands::Again(of), call, now, acts);
+    }
+
+    /// Says of each call that has been at work for its moment that it is.
+    fn says_at_work(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let mut due = Vec::new();
+        for enrolled in &mut self.homes {
+            for (number, (errand, _)) in &mut enrolled.errands {
+                if let Errands::Again(of) = errand
+                    && let By::Form(form) = of.by
+                    && of.works.take_if(|at| now.steady >= *at).is_some()
+                {
+                    due.push((enrolled.home.clone(), *number, form));
+                }
+            }
+        }
+        for (home, number, form) in due {
+            let works = Page::Works { later: false };
+            let page = self.follow_up(&home, form, works, now, acts);
+            let errands = self.at(&home).map(|at| &mut self.homes[at].errands);
+            if let Some((Errands::Again(of), _)) = errands.and_then(|it| it.get_mut(&number)) {
+                of.page = Some(page);
+            }
+        }
     }
 
     /// What a call that was made again came to.
@@ -1291,7 +1314,7 @@ impl Homes {
                 let page = of.page;
                 self.hold(home, of, call, refusal, now, acts);
                 if let Some(page) = page {
-                    self.close_page(page, FormEnd::Signing, now, acts);
+                    self.gives_place(page, now, acts);
                 }
                 return;
             }
@@ -1596,7 +1619,7 @@ impl Homes {
                     // The form has ended: its card is asked next.
                     Err(refusal) if refusal.card().is_some() => {
                         self.hold(home, By::Form(form).into(), call, refusal, now, acts);
-                        return self.close_page(asked.page, FormEnd::Signing, now, acts);
+                        return self.gives_place(asked.page, now, acts);
                     }
                     answer => answer,
                 };
@@ -1621,7 +1644,17 @@ impl Homes {
             }
             Errands::Piece(asker) => self.took_piece(home, asker, answer, now, acts),
             Errands::Again(of) => {
+                // One that asks for another card has that take the place of
+                // the one that stands for it.
+                let asks = matches!(&answer, Err(refusal) if refusal.card().is_some());
+                let card = call.confirmation.filter(|_| !asks);
                 self.came_to(home, of, call, answer, now, acts);
+                // Whatever says what it came to waits to be shown by now, and
+                // takes the place of the card that stood for it.
+                if let Some(card) = card {
+                    let shown = self.surface.stands_no_more(home, card, now.steady);
+                    self.surfaced(shown, now, acts);
+                }
             }
         }
     }
@@ -1735,7 +1768,10 @@ impl Homes {
             return;
         };
         let at_work = |(errand, _): &mut (Errands, Call)| match errand {
-            Errands::Again(of) => of.page.take(),
+            Errands::Again(of) => {
+                of.works = None;
+                of.page.take()
+            }
             Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
         };
         let errands = self.homes[at].errands.values_mut();
@@ -1781,12 +1817,26 @@ impl Homes {
 
     /// The page closes, and whoever asked for it is told how it ended.
     fn close_page(&mut self, page: u64, end: FormEnd, now: Now, acts: &mut Vec<Act>) {
+        self.ends_page(page, end, now, acts);
+        let closed = self.surface.close(page, now.steady);
+        self.surfaced(closed, now, acts);
+    }
+
+    /// The page has ended for a card, which is asked in its place: whoever
+    /// asked for the page is told so, and it stands until the card is here.
+    fn gives_place(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
+        self.ends_page(page, FormEnd::Signing, now, acts);
+        let closed = self.surface.yields(page, now.steady);
+        self.surfaced(closed, now, acts);
+    }
+
+    /// The page is open no more, and whoever asked for it is told how it
+    /// ended.
+    fn ends_page(&mut self, page: u64, end: FormEnd, now: Now, acts: &mut Vec<Act>) {
         let opened = self.unopen(page, now, acts);
         if let Some(asker) = opened.and_then(|it| it.asker()) {
             self.reply(asker, &Reply::Form(end), acts);
         }
-        let closed = self.surface.close(page, now.steady);
-        self.surfaced(closed, now, acts);
     }
 
     // ----- The system surface.
@@ -2799,8 +2849,14 @@ impl Homes {
         };
         // An attempt ends at a time by the wall.
         let sign_in = self.sign_in.due().map(|at| now.steady_at(at));
+        let errands = self.homes.iter().flat_map(|it| it.errands.values());
+        let works = errands.filter_map(|(errand, _)| match errand {
+            Errands::Again(of) => of.works,
+            Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
+        });
         homes
             .flatten()
+            .chain(works)
             .chain(self.surface.due())
             .chain(broker)
             .chain(main)
@@ -2834,6 +2890,9 @@ impl Homes {
                 self.goes_on(&home, now, &mut acts);
             }
         }
+        // It is queued before the card closes that stood for it, so that the
+        // window stays.
+        self.says_at_work(now, &mut acts);
         acts.extend(self.on_surface(now, |surface| surface.tick(now.steady)));
         acts.extend(self.newer_again(now));
         if let Some(realm) = self.realm_mut() {

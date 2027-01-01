@@ -392,6 +392,115 @@ impl App {
     }
 }
 
+/// From a form to what came of what it sent there is one window: the form,
+/// the card that is signed for it, and the page that says how it ended. None
+/// is taken away and none is made between them, and nothing says that it is at
+/// work, which is over before anybody could read that.
+#[test]
+fn from_a_form_to_what_came_of_it_there_is_one_window() {
+    let mut home = Signing::new();
+    let mut app = App::stores(&mut home);
+    assert_eq!(app.seen, ["form", "card"]);
+    app.signs_it();
+    home.serves(&mut app);
+    assert!(app.is_stored(), "{}", app.shown);
+    assert_eq!(app.seen, ["form", "card", "form"]);
+    assert_eq!(app.windows, [1, 0], "none is made, and none taken away");
+    home.did_it_once();
+    app.closes();
+    assert_eq!(app.windows, [1, 1]);
+    // The same where the home shows its card only after it has answered, and
+    // where it does before.
+    for way in [Way::Unshown, Way::Late] {
+        let mut home = Signing::new();
+        home.way = way;
+        let mut app = App::stores(&mut home);
+        home.way = Way::Whole;
+        home.serves(&mut app);
+        app.signs_it();
+        home.serves(&mut app);
+        assert!(app.is_stored(), "{}", app.shown);
+        assert_eq!(app.seen, ["form", "card", "form"]);
+        assert_eq!(app.windows, [1, 0]);
+    }
+}
+
+/// Alice has signed for what she sent, and her home has the signature and
+/// takes its time for the rest: it says so by the card itself, and answers as
+/// it is served next.
+fn signed_and_at_it(home: &mut Signing) -> App {
+    let mut app = App::stores(home);
+    app.signs_it();
+    home.way = Way::Late;
+    home.serves(&mut app);
+    assert!(app.shown["card"].is_object(), "{}", app.shown);
+    assert!(!app.homes.surface.is_open(), "which asks nothing any more");
+    app
+}
+
+/// A home that takes its time is said to be at work once it has for a moment:
+/// in the window that the card stood in, where what came of it is said as
+/// well.
+#[test]
+fn what_takes_long_is_said_to_be_at_work_where_its_card_stood() {
+    let mut home = Signing::new();
+    let mut app = signed_and_at_it(&mut home);
+    app.pass(system::CARRIED_MS - 1);
+    assert!(app.shown["card"].is_object(), "{}", app.shown);
+    app.pass(1);
+    assert_eq!(app.shown["page"], json!({"page": "works"}));
+    home.serves(&mut app);
+    assert!(app.is_stored(), "{}", app.shown);
+    assert_eq!(app.seen, ["form", "card", "works", "form"]);
+    assert_eq!(app.windows, [1, 0]);
+    home.did_it_once();
+}
+
+/// Whoever closes the window of a card they signed is told all the same what
+/// it is at and how it ended, in a window of its own, and is not asked again.
+#[test]
+fn what_was_signed_for_is_said_after_its_window_was_closed() {
+    let mut home = Signing::new();
+    let mut app = signed_and_at_it(&mut home);
+    app.dismisses();
+    assert!(app.homes.surface.instance().is_none());
+    app.pass(system::CARRIED_MS);
+    assert_eq!(app.shown["page"], json!({"page": "works"}));
+    home.serves(&mut app);
+    assert!(app.is_stored(), "{}", app.shown);
+    assert_eq!(app.seen, ["form", "card", "works", "form"]);
+    assert_eq!(app.windows, [2, 0], "and that window stays for both");
+    home.did_it_once();
+}
+
+/// A lock takes nothing from a card that was signed: the call is made again
+/// once the device is back, and what came of it is said.
+#[test]
+fn a_lock_over_a_card_that_was_signed_loses_nothing() {
+    let mut home = Signing::new();
+    let mut app = signed_and_at_it(&mut home);
+    home.way = Way::Whole;
+    app.locks_for(60_000, 2);
+    home.serves(&mut app);
+    assert!(app.is_stored(), "{}", app.shown);
+    home.did_it_once();
+}
+
+/// What the application itself asked for and its person signed is the
+/// application's to show: the card goes as the call is answered, and no page
+/// of the host's follows it.
+#[test]
+fn a_card_of_the_applications_own_call_goes_as_that_is_answered() {
+    let mut home = Signing::new();
+    let mut app = App::creates(&mut home);
+    app.signs_it();
+    home.serves(&mut app);
+    assert!(!app.homes.surface.is_open());
+    assert_eq!(app.seen, ["card"]);
+    assert_eq!(app.windows, [1, 1]);
+    home.did_it_once();
+}
+
 /// The find: a card that comes back after a lock took its signature, and
 /// nothing was stored and nothing said.
 #[test]
