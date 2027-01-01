@@ -168,10 +168,10 @@ test("the inventory is served with the application, and lists every module and w
     wasm: [{ path: module, sha256: await digest(module), by: [worker] }],
     workers: [{ path: worker, sha256: await digest(worker), by: ["app/src/canvas/transcoder.ts"] }],
   });
-  // The module is in the piece that waits, whole, and nowhere a page reads as it opens.
+  // The module is in one piece of those that wait, whole, and nowhere a page reads as it opens.
   const held = (await readFile(at(`../${module}`))).toString("base64");
   const holds = (names: string[]) => Promise.all(names.map(async (name) => (await readFile(at(`../dist/${app.root}${name}`), "utf8")).includes(held)));
-  assert.deepEqual([await holds(app.first), await holds(app.waiting)], [app.first.map(() => false), [true]]);
+  assert.deepEqual([await holds(app.first), (await holds(app.waiting)).filter((is) => is).length], [app.first.map(() => false), 1]);
 });
 
 for (const [code, says] of [
@@ -208,7 +208,8 @@ describe("an application that bundles no module and no worker", () => {
   });
   after(() => Promise.all([...was].map(([path, text]) => writeFile(path, text))));
 
-  test("the control: it builds", async () => assert.ok((await planted("app/src/main.ts", "")).app.waiting_gzip_bytes < 200_000));
+  // What waits is what draws 3D, without the transcoder, and what the faces are drawn from.
+  test("the control: it builds", async () => assert.ok((await planted("app/src/main.ts", "")).app.waiting_gzip_bytes < 230_000));
 
   for (const [code, says] of [
     ['void WebAssembly.instantiate(new Uint8Array());', /app\/ names WebAssembly in app\/src\/[\w\/.-]+\.ts, and its inventory lists no module/],

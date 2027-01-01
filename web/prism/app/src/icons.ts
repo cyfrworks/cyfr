@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// PrismWeb.Drawings' round-stroke symbols, Aqua face, and working flask.
-// The artwork is fixed. Its colors follow the surrounding theme.
+// The page's own drawings: its round-stroke symbols and the bubbles of a
+// reply that is on its way. Their colours follow the theme.
 
-const SVG = "http://www.w3.org/2000/svg";
+import { drawing, shape } from "../../shared/src/aqua.ts";
 
 const PATHS = {
   threads: "M6.2 15.6C4.8 14.4 4 12.9 4 11.2C4 7.3 7.4 4.6 12 4.5C16.7 4.4 20.1 7.2 20 11.2C19.9 15.2 16.4 17.8 12.2 17.8C11.2 17.8 10.3 17.7 9.5 17.5L5.7 19.5M8.7 11.3H8.71M12 11.3H12.01M15.3 11.3H15.31",
@@ -31,16 +31,6 @@ const PATHS = {
 
 export type SymbolName = keyof typeof PATHS;
 
-function shape<Tag extends keyof SVGElementTagNameMap>(tag: Tag, attributes: Record<string, string>): SVGElementTagNameMap[Tag] {
-  const element = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
-  return element;
-}
-
-function drawing(viewBox: string, className: string): SVGSVGElement {
-  return shape("svg", { viewBox, class: className, "aria-hidden": "true", focusable: "false" });
-}
-
 export function symbol(name: SymbolName): SVGSVGElement {
   const svg = drawing("0 0 24 24", "glyph");
   svg.setAttribute("fill", "none");
@@ -52,79 +42,20 @@ export function symbol(name: SymbolName): SVGSVGElement {
   return svg;
 }
 
-/** Aqua's face, with the same grid and paths as PrismWeb.Drawings' aqua-face. */
-export function aquaFace(): SVGSVGElement {
-  const svg = drawing("36 30 122 122", "glyph aqua-face");
-  const hat = shape("g", { transform: "translate(-19 -5.5) scale(1.08)" });
-  hat.append(
-    shape("path", {
-      d: "M106.3 52.6C110.5 56.5 115.5 58.6 119.8 58.7C123.6 50.6 131 44.6 141.5 44C150.5 43.6 155 48.2 154.4 53.6C153.9 58 151.6 60 149.6 59.3C147.6 58.6 147.5 55.2 145.6 55C143.6 54.9 143 58 142.2 62C141.3 66 140 68.7 138 70.5C141.8 74 145 78 147 81.6C144.5 82.7 140.5 82 136.5 80.2C130.5 76.6 123.5 73.8 116 71.7C109.8 69.3 106.9 62 106.3 52.6Z",
-      fill: "var(--hat)",
-      stroke: "var(--hat-line)",
-      "stroke-width": "4",
-      "stroke-linejoin": "round",
-    }),
-    shape("path", {
-      d: "M119.8 58.7C127 61 133 65 138 70.5",
-      fill: "none",
-      stroke: "var(--hat-line)",
-      "stroke-width": "5.6",
-      "stroke-linecap": "round",
-    }),
-  );
+/** The bubbles that say a reply is on its way: the far one rises and pops, and another takes its place. */
+export function bubbles(): SVGSVGElement {
+  const svg = drawing("-10 -14 20 24", "bubbles");
+  // Each moves from its own place, so the place is that of what it is in.
+  const at = (x: number, y: number, inside: SVGElement) => {
+    const placed = shape("g", { transform: `translate(${x} ${y})` });
+    placed.append(inside);
+    return placed;
+  };
   svg.append(
-    shape("path", {
-      d: "M44 152C41 132 44 112 51 94C55 84.5 58 75 61.5 66.5C58.5 60.5 60.2 54.8 64.8 54.6C68.6 54.5 70.5 58 71.5 62C80 59.5 88 58.3 97 58.3C107 58.3 118 59.5 127 63C135 73 138.5 83 142.5 94C150 112 153 132 150 152Z",
-      fill: "var(--cap-fur)",
-      stroke: "var(--cap-line)",
-      "stroke-width": "6.5",
-      "stroke-linejoin": "round",
-    }),
-    shape("circle", { cx: "70", cy: "90", r: "5", fill: "var(--cap-line)" }),
-    shape("circle", { cx: "124.5", cy: "90", r: "5", fill: "var(--cap-line)" }),
-    shape("path", {
-      d: "M84 97C91 92.5 103.5 92.5 110.5 97C114.5 104 115.5 113 113.5 121C110 131 104 134.5 97.2 134.5C90.5 134.5 84.5 131 81 121C79 113 80 104 84 97Z",
-      fill: "var(--cap-snout)",
-    }),
-    shape("path", {
-      d: "M97.25 106V121M91.5 127L97.25 121.3L103 127",
-      fill: "none",
-      stroke: "var(--cap-line)",
-      "stroke-width": "5",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-    }),
-    hat,
-  );
-  return svg;
-}
-
-/** The brewing flask of the thread on screen. Its clip lives inside the drawing. */
-export function brew(): SVGSVGElement {
-  const svg = drawing("0 0 22 22", "brew");
-  const clip = shape("clipPath", { id: "brew-in" });
-  clip.append(shape("path", { d: "M8.8 5V10C8.8 10.9 4.7 16.9 3.9 18.3C3.1 19.7 3.8 20.8 5.4 20.8H16.6C18.2 20.8 18.9 19.7 18.1 18.3C17.3 16.9 13.2 10.9 13.2 10V5Z" }));
-
-  const filled = shape("g", { "clip-path": "url(#brew-in)" });
-  filled.append(shape("path", {
-    class: "brew-liquid",
-    d: "M-8 15.1C-2 14.5 5 15.5 11 15.1S24 14.6 30 15.1V32H-8Z",
-    fill: "var(--liquid-1)",
-  }));
-  const glass = shape("g", { class: "brew-glass" });
-  glass.append(filled, shape("path", {
-    d: "M8.8 6.2V10C8.8 10.9 4.7 16.9 3.9 18.3C3.1 19.7 3.8 20.8 5.4 20.8H16.6C18.2 20.8 18.9 19.7 18.1 18.3C17.3 16.9 13.2 10.9 13.2 10V6.2M7.2 6H14.8",
-    fill: "none",
-    stroke: "var(--water-line)",
-    "stroke-width": "1.8",
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
-  }));
-  svg.append(
-    clip,
-    shape("circle", { cx: "10.3", cy: "2.6", r: "1.35", fill: "var(--water-line)" }),
-    shape("circle", { cx: "12.2", cy: "-.3", r: "1", fill: "var(--water-line)" }),
-    glass,
+    at(-2, 4, shape("circle", { r: "3.85", fill: "none", stroke: "currentColor", "stroke-width": "1.9" })),
+    at(4.6, -2.2, shape("circle", { class: "bubble-near", r: "2.2", fill: "currentColor" })),
+    at(0.9, -6.6, shape("circle", { class: "bubble-far", r: "1.5", fill: "currentColor" })),
+    at(2.1, -13.6, shape("path", { class: "bubble-pops", d: "M-.33 -1.87L-.59 -3.35M1.65 -.95L2.94 -1.7M-1.87 -.33L-3.35 -.59", fill: "none", stroke: "currentColor", "stroke-width": "1.3", "stroke-linecap": "round" })),
   );
   return svg;
 }

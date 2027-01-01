@@ -14,7 +14,8 @@ import { canvasPort } from "./canvas/port.ts";
 import { Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
-import { aquaFace, brew, symbol } from "./icons.ts";
+import { aquaFace } from "../../shared/src/aqua.ts";
+import { bubbles, symbol } from "./icons.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Going, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
@@ -27,8 +28,10 @@ import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.t
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { TODAY, first } from "./first.ts";
+import { face } from "./faces.ts";
 import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
+import { SOUL } from "./settings/aqua.ts";
 import { UNSEATED } from "./stopped.ts";
 import { type Way, lent, unanswered } from "./unanswered.ts";
 
@@ -118,6 +121,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const mayBeCrews = () => named !== undefined && !isShared(named) && (is.listed ? is.listed.member !== undefined : is.day === undefined);
   /** Who said or placed `item`, of those that are not this page's person. Where one of the crew may have, that is nobody's before it is known whose. */
   const signs = ({ member, unsigned }: Item, author: Author | undefined) => (unsigned && mayBeCrews() && author && "aqua" in author ? "" : people.by(author, member));
+  /** Whose face stands beside that: nobody's, where it is not known whose it is. */
+  const faced = (item: Item, author: Author | undefined) => (signs(item, author) === "" ? undefined : people.faced(author, item.member));
   /** Who answers what was said here last. */
   const answered = () => thread.state.turn?.member ?? "Your Aqua";
   /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
@@ -157,13 +162,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     desk.asked = undefined;
     if (asked) ground.go({ page: "thread", thread: asked.thread });
   });
-  const flask = brew();
+  /** Who answers has their face there, with the bubbles, for as long as they are at it. */
+  const at = el("span", { class: "answering", hidden: "" });
+  const rises = bubbles();
+  let turnOf: string | undefined;
   const turnWords = el("span");
   /** The turn for which its row was read again. */
   let relisted: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("span");
-  const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
+  const turn = el("p", { class: "turn", role: "status", hidden: "" }, at, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
   /** Where what is too large for a message goes instead. */
   const larger = el("div", { class: "acts", hidden: "" });
@@ -595,7 +603,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
     turn.hidden = notice === "";
     turn.setAttribute("data-standing", waiting ? "waiting" : "");
-    flask.toggleAttribute("hidden", !thread.working || waiting);
+    at.hidden = !thread.working;
+    rises.toggleAttribute("hidden", waiting);
+    const of = state.turn?.member ?? SOUL;
+    if (thread.working && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
     composes();
     stop.hidden = !thread.working;
     tellNews();
@@ -647,8 +658,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
     const line = el("li", { class: cls }, by, ...what, ...files.map(({ element }) => element), hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
     let whole = when(at);
+    /** Whose face stands there. */
+    let wears: { of: string; face: Element } | undefined;
     const named = () => {
       const who = mine ? "You" : signs(item, author);
+      const of = mine ? undefined : faced(item, author);
+      if (of !== wears?.of) {
+        wears?.face.remove();
+        wears = of === undefined ? undefined : { of, face: face(of) };
+        if (wears) line.prepend(wears.face);
+      }
       if (by) by.textContent = who;
       else line.setAttribute("data-by", who);
       line.setAttribute("title", [who, whole].filter(Boolean).join(", "));
@@ -805,7 +824,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const heading = el("h1", {});
   // A shared one says under its title which it is, whatever it is titled: with whom it is, two people's or a group. Each has its line, and what is cut of either is in its hint.
   const kind = el("p", {});
-  const crew = el("p", { class: "quiet" });
+  const crew = el("p", { class: "quiet crew" });
   const helps = el("div", { class: "page-help" });
   let helped = "";
   function head(): void {
@@ -820,8 +839,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (of !== undefined) heading.removeAttribute("title");
     else heading.setAttribute("title", called);
     // With whom of the crew it is, whether or not that one is there still.
-    crew.textContent = is.listed?.member ?? "";
-    crew.hidden = crew.textContent === "";
+    const member = is.listed?.member;
+    crew.hidden = member === undefined;
+    if (member !== undefined) crew.replaceChildren(face(member, { retired: is.listed?.retired === true }), member);
     kind.hidden = isOut || (is.kind === undefined && is.with === undefined);
     if (kind.hidden) return;
     kind.setAttribute("class", isOfTwo(is) ? "quiet with pair" : "quiet with");
@@ -869,7 +889,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     ),
   );
   if (shared) body.setAttribute("aria-describedby", readers.id);
-  flask.setAttribute("hidden", "");
   panel.append(pin);
   keepBeside();
   keepMessages(true);
