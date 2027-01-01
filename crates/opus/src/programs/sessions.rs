@@ -122,6 +122,16 @@ pub(super) const BEING_INSTALLED: Refusal = Refusal::new(
     Reason::new("program_being_installed"),
     "The program is being installed.",
 );
+const TERMINAL_IS_OPEN: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_in_use"),
+    "Its terminal is open. End it first.",
+);
+const IT_ANSWERS: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_in_use"),
+    "An Aqua is answering with it. Try again when it’s done.",
+);
 pub(super) const KEEPS_NOTHING: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_keeps_no_folder"),
@@ -429,7 +439,7 @@ impl Opus {
                     settle(&opus.held, tx, &rows, live.id, ended)?;
                 }
             }
-            let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
+            let mut program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
             if let Does::Install(seen) | Does::SignIn(seen) = wants.does {
                 program.is_kept_as(seen)?;
             }
@@ -438,6 +448,11 @@ impl Opus {
             if opus.held.installs(&program.server) {
                 return Err(BEING_INSTALLED);
             }
+            let apart = matches!(wants.does, Does::Install(_));
+            if apart {
+                opus.is_cleared(tx, &rows, &program.server)?;
+                program = rows::program_of(&rows, &program.server)?.ok_or(NO_PROGRAM)?;
+            }
             has_room(&rows, &program, &wants)?;
             // Whoever looks after a program that ended badly is not held back.
             if let Some(wait) = program.faults.held_back_ms(tx.now().0)
@@ -445,21 +460,7 @@ impl Opus {
             {
                 return Err(held_back(program.faults, wait));
             }
-            let mut program = opus.lets_have(tx, &owner, program)?;
-            let apart = matches!(wants.does, Does::Install(_));
-            if apart {
-                // What a question still does there, its sign-in among it, would be in
-                // the way of what is installed. None begins after this, which
-                // `Held::installs` says from this commit on.
-                let its = |live: &Arc<Live>| live.once && live.server == program.server;
-                for asks in opus.held.all().into_iter().filter(its) {
-                    asks.finds(Over::CLOSED);
-                    if let Some(ended) = asks.over() {
-                        settle(&opus.held, tx, &rows, asks.id, ended)?;
-                    }
-                }
-                program = rows::program_of(&rows, &program.server)?.ok_or(NO_PROGRAM)?;
-            }
+            let program = opus.lets_have(tx, &owner, program)?;
             // A brain that runs under a key goes on with what was there.
             let goes_on = wants.way == Way::Brain && wants.key.is_some();
             let key = wants.key.unwrap_or_else(|| id.to_string());
@@ -511,8 +512,12 @@ impl Opus {
         });
         let live = Holds::new(live.await?, wanted);
         if live.apart {
-            // Nothing of it runs before they are gone.
-            self.held.until_unasked(&live.server).await;
+            // Nothing of it runs before they are gone, and it may be closed meanwhile.
+            tokio::select! {
+                biased;
+                () = live.ended.cancelled() => {}
+                () = self.held.until_alone(&live.server) => {}
+            }
         }
         match self.process(&live).await {
             Ok(_) => Ok(live),
@@ -526,6 +531,36 @@ impl Opus {
                 Err(why.into())
             }
         }
+    }
+
+    /// Ends whatever of the program `server` would be in the way of what is installed
+    /// in its folder: what rests, and each question to it, which may renew its sign-in
+    /// there. It is refused, and ends nothing, while somebody is at its terminal or a
+    /// turn has it, also where either is only being opened. None begins after this,
+    /// which `Held::installs` says from this commit on.
+    fn is_cleared(
+        &self,
+        tx: &WriteTx<'_>,
+        rows: &AthanorTx<'_, '_>,
+        server: &str,
+    ) -> Result<(), Refusal> {
+        let its = |live: &Arc<Live>| live.server == server && live.over().is_none();
+        let open: Vec<_> = self.held.all().into_iter().filter(its).collect();
+        self.held.rests.lets_all_go(server, |rest| {
+            let works = |live: &&Arc<Live>| !live.once && !rest.contains(&live.id);
+            let way = open.iter().find(works).map(|live| live.way)?;
+            Some(match way {
+                Way::Terminal => TERMINAL_IS_OPEN,
+                Way::Brain | Way::Mcp => IT_ANSWERS,
+            })
+        })?;
+        for live in open {
+            live.finds(Over::CLOSED);
+            if let Some(ended) = live.over() {
+                settle(&self.held, tx, rows, live.id, ended)?;
+            }
+        }
+        Ok(())
     }
 
     /// What the service calls the session's process. It is asked for until
@@ -840,9 +875,7 @@ fn has_room(rows: &AthanorTx<'_, '_>, program: &Program, wants: &Wants) -> Resul
     }
     let sessions = rows::sessions_of(rows, &program.server)?;
     let (over, open): (Vec<_>, Vec<_>) = sessions.iter().partition(|it| it.state == State::Ended);
-    // What installs it ends each question to it.
-    let installs = matches!(wants.does, Does::Install(_));
-    if open.iter().filter(|it| !(installs && it.once)).count() >= MAX_OPEN {
+    if open.len() >= MAX_OPEN {
         return Err(TOO_MANY);
     }
     if wants.does == Does::Ask {

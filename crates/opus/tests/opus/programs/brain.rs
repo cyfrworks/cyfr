@@ -1165,7 +1165,6 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
         ("nothing", true, 0),
         ("typing", false, 1),
         ("forgetting", false, 1),
-        ("updating", false, 1),
         ("nothing", true, 0),
         // What was typed before it began can do its work only now.
         ("showing", false, 1),
@@ -1181,7 +1180,6 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
                     let forgot = programs.forgets(&by, "thinker", "session-1").await;
                     assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
                 }
-                "updating" => assert!(programs.updates(&by, "thinker", 1).await.is_ok()),
                 "showing" => {
                     let mut shown = home.watches("thinker", terminal, None).await.unwrap();
                     assert!(shows(&mut shown).await.contains("hello"));

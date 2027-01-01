@@ -408,9 +408,9 @@ struct Known {
     is_over: bool,
     owners: BTreeMap<String, Arc<Owner>>,
     live: BTreeMap<RunId, Arc<Live>>,
-    /// The sessions that install a program or ask it a question, from when they are
-    /// written down until the service said that their process is gone: what runs on
-    /// there writes in the program's folder, whoever has given it up.
+    /// Every session, from when it is written down until the service said that its
+    /// process is gone: what runs on there writes in the program's folder, whoever has
+    /// given it up.
     there: BTreeMap<RunId, There>,
     /// How often something was done to each program that a process of it may
     /// not know of: whatever it keeps may be another since, whom it is signed
@@ -429,7 +429,7 @@ struct Known {
 /// What is at the folder of the program that the service knows by `server`.
 struct There {
     server: String,
-    /// Whether it installs the program, or else asks it.
+    /// Whether it installs the program, or else is a session of it.
     installs: bool,
 }
 
@@ -610,13 +610,11 @@ impl Held {
         if live.changes_it() {
             self.marks(&live.server);
         }
-        if live.apart || live.once {
-            let there = There {
-                server: live.server.clone(),
-                installs: live.apart,
-            };
-            self.known().there.insert(live.id, there);
-        }
+        let there = There {
+            server: live.server.clone(),
+            installs: live.apart,
+        };
+        self.known().there.insert(live.id, there);
         self.known().live.insert(live.id, live.clone());
         if is_wanted.0.strong_count() == 0 {
             self.lets_go_of(&live);
@@ -731,10 +729,10 @@ impl Held {
         self.until(|there| !there.contains_key(&id)).await;
     }
 
-    /// Waits until no process asks the program `server` a question any more.
-    pub(super) async fn until_unasked(&self, server: &str) {
-        let asks = |it: &There| !it.installs && it.server == server;
-        self.until(|there| !there.values().any(asks)).await;
+    /// Waits until nothing of the program `server` runs but what installs it.
+    pub(super) async fn until_alone(&self, server: &str) {
+        let is_its = |it: &There| !it.installs && it.server == server;
+        self.until(|there| !there.values().any(is_its)).await;
     }
 
     async fn until(&self, is_so: impl Fn(&BTreeMap<RunId, There>) -> bool) {

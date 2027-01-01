@@ -436,10 +436,11 @@ impl Programs<'_> {
 
     /// Runs the program's own updater, or its vendor's installer where it is
     /// missing, for the program as it was at the revision `seen`: in the folder
-    /// it keeps, and with nothing else of its person's. Whoever asks it something is
-    /// done with first, and nothing runs before their processes are gone. Those of it that rest are
-    /// ended, so that the next turn has what is there now. It is over once its process
-    /// is gone. One of class `uncertain` may have been done.
+    /// it keeps, and with nothing else of its person's. What rests of it and whoever
+    /// asks it something are done with first, and nothing runs before their processes
+    /// are gone: the next turn has what is there then. It is refused while somebody is
+    /// at its terminal or a turn has it, and over once its process is gone. One of class
+    /// `uncertain` may have been done.
     pub async fn updates(
         &self,
         by: &ProgramUser,
@@ -448,12 +449,9 @@ impl Programs<'_> {
     ) -> Result<BrainAnswer<BrainUpdated>, Refusal> {
         let program = self.opus.thinks(name, &by.enter).await?;
         program.is_kept_as(seen)?;
-        let server = program.server;
         let until = Instant::now() + within(&Command::Update(first()?));
         let event = self.does(by, name, Does::Install(seen), Command::Update, until);
-        let event = event.await;
-        self.opus.held.rests.clears(self.opus, &server, None).await;
-        answered(answer(event?, |event| match event {
+        answered(answer(event.await?, |event| match event {
             Event::Updated { did, .. } => Some(BrainUpdated::from(did)),
             _ => None,
         }))
@@ -470,7 +468,7 @@ impl Programs<'_> {
     ) -> Result<BrainAnswer<()>, Refusal> {
         let server = self.opus.thinks(name, &by.enter).await?.server;
         let rests = &self.opus.held.rests;
-        rests.clears(self.opus, &server, Some(session)).await;
+        rests.clears(self.opus, &server, session).await;
         let session = words::id(session).ok_or(UNFIT)?;
         let forget = |id| Command::Forget(Forget { id, session });
         let until = Instant::now() + Duration::from_millis(BEYOND_MS);
