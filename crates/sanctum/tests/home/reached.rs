@@ -5,6 +5,7 @@
 //! them, and who may knock at its link.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use prima::device::came::READS;
 use prima::device::whose::{MOST_MS, NONCE_BYTES, NotIts, Question};
@@ -17,7 +18,7 @@ use sanctum::ops::{
     PairingHandlers, PairingWaiting, SettingsHandlers, SettingsWays,
 };
 use sanctum::testing::{carol, home_key, is_shown, linked, nonce, vouched};
-use sanctum::{Greeted, Knock, Moved, Opened, Reach};
+use sanctum::{ANSWERS_WITHIN, Greeted, Knock, Moved, Opened, Reach};
 
 use super::door::{invites, takes_back};
 use super::sessions::{bob_and_device, device_of};
@@ -271,7 +272,7 @@ async fn a_device_says_by_which_installation_it_comes_through_the_link() {
                 "a" => Reach::Standing(her),
                 "b" => Reach::Standing(his),
                 // It may say hello, and hears that it was removed.
-                "b, removed" => Reach::Joining,
+                "b, removed" => Reach::Kept,
                 other => panic!("{other}"),
             };
             let key = PeerKey::parse(key).unwrap();
@@ -386,12 +387,16 @@ async fn a_computer_that_is_expected_knocks_once_and_waits_for_its_person() {
     expects(true).await;
     waits(home.greets_through(peer(1), &bob_and_device(), None).await);
     assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
-    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
     waits(home.greets_through(peer(1), &bob_and_device(), None).await);
-    // Nobody else comes by it, whatever they bring.
+    // Nobody else comes by it, whatever they bring, and that they are here as well
+    // is told to nobody who has not shown who they are.
     let (invitation, code) = invites(&home, &me).await;
     let invited = Some(Admission::Invitation(Secret::new(code)));
-    not_let_in(home.greets_through(peer(1), &alice(), invited).await);
+    let hers = home.greets_through(peer(1), &alice(), invited).await;
+    let why = hers.map(drop).unwrap_err();
+    assert_eq!(why.reason.as_str(), "installation_anothers");
+    not_let_in(home.greets_through(peer(1), &alice(), None).await);
     takes_back(&home, &me, &invitation).await;
     let here = home.greets_through(peer(1), &bob_and_device(), None).await;
     let Ok(Greeted::Waits(here)) = here else {
@@ -515,11 +520,28 @@ async fn whoever_runs_the_home_has_a_computer_knock_by_a_persons_name() {
     assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
     assert_eq!(link.expect(Some(his.clone())).await, Ok(expected(&his)));
     waits(home.greets_through(peer(2), &bob_and_device(), None).await);
+
+    // A name that both have as their accounts were last read is nobody's: each is
+    // told by their account, and by that one is meant.
+    let hers = alice().identifier;
+    home.directory.names(&his, "alice");
+    testing::reads_names(&home.sanctum).await;
+    for named in [None, Some("alice".to_owned())] {
+        let Ok(Knock::Whose(mut whose)) = link.expect(named).await else {
+            panic!("nobody is expected")
+        };
+        whose.sort();
+        let mut both = vec![hers.clone(), his.clone()];
+        both.sort();
+        assert_eq!(whose, both);
+    }
+    assert_eq!(link.expect(Some(hers.clone())).await, Ok(expected(&hers)));
 }
 
 /// Before the tunnel moves, whoever is connected is told where to, and the home
-/// says how many that is and who has to hear it otherwise. An installation stays
-/// its device's.
+/// says how many say that they have it and who has to hear it otherwise: also
+/// whose connection looks open and has nobody at its other end. An installation
+/// stays its device's.
 #[tokio::test]
 async fn devices_are_told_a_new_link_before_the_old_one_ends() {
     for has_address in [true, false] {
@@ -539,8 +561,8 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
         assert_eq!(link.moves("tcnew").await, Ok(None));
         let old = opens(&link, "tcold").await;
         let hers = home.lets_device_in(&alice()).await;
+        // His computer was switched off a moment ago.
         let his = home.lets_device_in(&bob_and_device()).await;
-        home.sanctum.devices().closed(&his.caller).await.unwrap();
         let another = home.adds_device(alice(), "alice-recovery");
         drop(home.waits(&another).await);
         let Caller::Person(device) = device_of(&hers) else {
@@ -549,15 +571,37 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
         let devices = home.sanctum.devices();
         assert_eq!(devices.tunnel(&device, peer(1)).await, Ok(true));
 
-        let mut changed = home.sanctum.ways().changed();
+        let ways = home.sanctum.ways();
+        let mut changed = ways.changed();
         changed.borrow_and_update();
         let moved = Moved {
             told: 1,
             later: usize::from(has_address),
             by_hand: usize::from(!has_address),
         };
+        // That they had the last one says nothing of this one, nor does it take
+        // anything back where she says so by a slower channel. His says no more.
+        let had = ways.told().await.unwrap().at;
+        devices.has_ways(&device, had);
+        devices.has_ways(&his.caller, had);
+        let says = async {
+            changed.changed().await.unwrap();
+            devices.has_ways(&device, ways.told().await.unwrap().at);
+            devices.has_ways(&device, had);
+            devices.has_ways(&his.caller, had);
+            // Nothing is to come but the end of the wait for his.
+            tokio::time::pause();
+            tokio::time::Instant::now()
+        };
+        let (told, began) = tokio::join!(link.moves("tcnew"), says);
+        assert_eq!(told, Ok(Some(moved)));
+        assert!(began.elapsed() > ANSWERS_WITHIN / 2);
+        // Once his connection is over nobody waits for it, and she said it before.
+        devices.closed(&his.caller).await.unwrap();
+        let began = tokio::time::Instant::now();
         assert_eq!(link.moves("tcnew").await, Ok(Some(moved)));
-        assert!(changed.has_changed().unwrap());
+        assert_eq!(began.elapsed(), Duration::ZERO);
+        tokio::time::resume();
         let told = async || home.sanctum.ways().told().await.unwrap().link;
         assert_eq!(told().await, Some(led("tcnew")));
         // One that is none moves nothing.
@@ -574,6 +618,78 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
         let _old = opens(&link, "tcold").await;
         assert_eq!(told().await, Some(led("tcold")));
     }
+}
+
+/// Who has the new link is counted by what they say of that one alone. So it makes no
+/// difference that one said so of another by a clock that ran a day ahead, or that it
+/// has come again as new since: its app had taken this CYFR off its list.
+#[tokio::test]
+async fn who_has_the_new_link_is_counted_though_a_clock_was_put_right() {
+    let home = home_with_ways(None);
+    home.alice().await;
+    let (link, ways) = (home.sanctum.link(), home.sanctum.ways());
+    let devices = home.sanctum.devices();
+    let before = home.lets_device_in(&alice()).await;
+    home.clock.advance_ms(25 * HOUR_MS);
+    let _channel = opens(&link, "tcold").await;
+    let ahead = ways.told().await.unwrap();
+    devices.has_ways(&before.caller, ahead.at);
+    devices.closed(&before.caller).await.unwrap();
+
+    home.clock.set_back_ms(25 * HOUR_MS);
+    let Ok(Greeted::LetIn(back)) = home.says_hello(&alice(), ORIGIN, None).await else {
+        panic!("it is let in")
+    };
+    let anew = ways.told().await.unwrap();
+    assert!(anew.at < ahead.at);
+    devices.has_ways(&back.caller, anew.at);
+    let mut changed = ways.changed();
+    changed.borrow_and_update();
+    let says = async {
+        changed.changed().await.unwrap();
+        let newest = ways.told().await.unwrap();
+        assert!(newest.is_news(&home_key(), Some(&anew), home.clock.now().0));
+        for at in [newest.at, ahead.at, anew.at] {
+            devices.has_ways(&back.caller, at);
+        }
+    };
+    let (moved, ()) = tokio::join!(link.moves("tcnew"), says);
+    let moved = moved.unwrap().unwrap();
+    assert_eq!((moved.told, moved.later, moved.by_hand), (1, 0, 0));
+}
+
+/// Of two control channels that are open at once the newest leads. Where that one
+/// closes first it is the other's link again, for whoever is handed one and for the
+/// devices that were told.
+#[tokio::test]
+async fn devices_and_whoever_is_handed_a_link_have_the_same_one() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let link = home.sanctum.link();
+    let told = async || home.sanctum.ways().told().await.unwrap().link;
+    let handed = async || {
+        let args = raw(json!({ "open": true }));
+        let expected = call!(home, &me, PairingExpect, PairingHandlers::expect, args);
+        answer(expected)["expected"]["links"]["app"].clone()
+    };
+    let mut changed = home.sanctum.ways().changed();
+    let first = opens(&link, "tcfirst").await;
+    let second = opens(&link, "tcsecond").await;
+    assert_eq!(told().await, Some(led("tcsecond")));
+    changed.borrow_and_update();
+    drop(second);
+    assert!(changed.has_changed().unwrap());
+    assert_eq!(told().await, Some(led("tcfirst")));
+    assert_eq!(handed().await, page("tcfirst"));
+    // One that closes behind another, and the last one, change nothing.
+    let second = opens(&link, "tcsecond").await;
+    assert_eq!(told().await, Some(led("tcsecond")));
+    changed.borrow_and_update();
+    drop(first);
+    drop(second);
+    assert!(!changed.has_changed().unwrap());
+    assert_eq!(told().await, Some(led("tcsecond")));
+    assert_eq!(handed().await, page("tcsecond"));
 }
 
 /// Has `him` expect another computer of his.
@@ -604,10 +720,17 @@ async fn a_computer_that_waits_already_leaves_the_door_to_the_next_one() {
         waits(home.greets_through(peer(1), &bob_and_device(), None).await);
         assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
     }
+    // Nor is one that waits at an address, and comes by the link as well.
     let another = home.adds_device(bob(), "bob-recovery");
+    drop(home.waits(&another).await);
     waits(home.greets_through(peer(2), &another, None).await);
-    assert_eq!(home.reach(&peer(3)).await, Reach::Refused);
-    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    assert_eq!(home.reach(&peer(3)).await, Reach::Joining);
+    let another = home.adds_device(another, "bob-recovery");
+    waits(home.greets_through(peer(3), &another, None).await);
+    assert_eq!(home.reach(&peer(4)).await, Reach::Refused);
+    for byte in 1..=3 {
+        assert_eq!(home.reach(&peer(byte)).await, Reach::Kept);
+    }
 }
 
 /// Whoever opened the door for somebody closes what they opened and nothing else,
@@ -662,10 +785,10 @@ async fn a_device_that_was_removed_lists_no_installation() {
     assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
 }
 
-/// A computer that was given a new key has the place it had, and is the one that
-/// was expected as it first comes. From then on it is one that waits.
+/// A computer that was given a new key has the place it had, and needs nobody to
+/// open a door for it: the one that is open is for another.
 #[tokio::test]
-async fn a_computer_that_waits_under_a_new_key_leaves_the_door_open_too() {
+async fn a_computer_that_comes_under_a_new_key_leaves_the_door_open_too() {
     let home = home_with_ways(None);
     let me = home.alice().await;
     let him = home.bob_comes(&me).await;
@@ -679,10 +802,10 @@ async fn a_computer_that_waits_under_a_new_key_leaves_the_door_open_too() {
     assert!(matches!(let_in, Ok(Greeted::LetIn(_))));
     home.removes_device(&him, &bob_and_device()).await;
     let anew = home.adds_device(bob_and_device(), "bob-recovery");
-    for reach in [Reach::Refused, Reach::Joining, Reach::Joining] {
-        expects_his(&home, &him).await;
+    expects_his(&home, &him).await;
+    for _ in 0..3 {
         waits(home.greets_through(peer(1), &anew, None).await);
-        assert_eq!(home.reach(&peer(2)).await, reach);
+        assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
     }
 }
 
@@ -698,6 +821,20 @@ async fn a_clock_that_is_put_back_keeps_no_door_open() {
     home.clock.set_back_ms(72 * HOUR_MS);
     assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
     not_let_in(home.greets_through(peer(1), &bob_and_device(), None).await);
+
+    // Nor again once its ten minutes were over, which he alone has looked at.
+    let read = async || {
+        let args = raw(json!({}));
+        let waiting = call!(home, &him, PairingWaiting, PairingHandlers::waiting, args);
+        answer(waiting)["waiting"]["expected"].clone()
+    };
+    expects_his(&home, &him).await;
+    assert!(read().await.is_object());
+    home.clock.advance_ms(10 * MINUTE_MS);
+    assert_eq!(read().await, Value::Null);
+    home.clock.set_back_ms(MINUTE_MS);
+    assert_eq!(read().await, Value::Null);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
 }
 
 /// Nobody is heard any more for somebody whose account is closed.
@@ -728,6 +865,34 @@ async fn nobody_knocks_for_somebody_who_was_removed() {
     let here = vec![alice().identifier];
     let by_server = home.sanctum.link().expect(Some(bob().identifier)).await;
     assert_eq!(by_server, Ok(Knock::Whose(here)));
+}
+
+/// A computer that the home had told before it was restored takes what it says
+/// afterwards, though it runs on a machine whose clock is behind.
+#[tokio::test]
+async fn ways_of_a_home_that_was_restored_by_a_slower_clock_are_news() {
+    let home = home_with_ways(Some(Folder::new()));
+    let set_back = home.clock.now().0;
+    home.clock.advance_ms(HOUR_MS);
+    home.alice().await;
+    drop(opens(&home.sanctum.link(), "tcfirst").await);
+    let had = home.sanctum.ways().told().await.unwrap();
+    let folder = restore::closed(home).await;
+    let id = restore::declared();
+    restore::declare(&folder.0, id);
+    restore::restores(&folder.0, id).await.unwrap();
+    let home = home_with_ways(Some(folder));
+    assert_eq!(home.clock.now().0, set_back);
+    let told = async || home.sanctum.ways().told().await.unwrap();
+    // The link that the snapshot has is none of this home's until its service
+    // says so.
+    let anew = told().await;
+    assert_eq!(anew.link, None);
+    assert!(anew.is_news(&home_key(), Some(&had), had.at));
+    drop(opens(&home.sanctum.link(), "tcsecond").await);
+    let linked = told().await;
+    assert_eq!(linked.link, Some(led("tcsecond")));
+    assert!(linked.is_news(&home_key(), Some(&anew), had.at));
 }
 
 /// What was told by a clock that was days ahead is taken by no device, and is told

@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: Codex CI (cyfr CLI)
+
+# The command line on each system it ships for: vetted, formatted and built,
+# its tests, and the release's GoReleaser rehearsed on its archives.
+# suites.yml's `codex` tests it on both architectures of Linux; what is here
+# is what that has no machine for.
+#
+# kernel-fortress.yml calls it for a pull request that changes the command
+# line or what its tests read (`codex` in crates/workspace-check/src/affected.rs),
+# and its verdict waits for it, so a pull request starts no other run of it.
+# release.yml calls it before it publishes.
+
+on:
+  push:
+    branches: [main]
+    # What starts the suite `codex` on a pull request.
+    paths:
+      - '.env.example'
+      - '.github/workflows/codex-ci.yml'
+      - 'README.md'
+      - 'apps/codex/**'
+      - 'apps/locus/keeper/internal/stage/confinement_linux.go'
+      - 'apps/locus/keeper/seccomp/container.json'
+      - 'contracts/**'
+      - 'crates/arca/src/**'
+      - 'crates/prima/**'
+      - 'docker-compose.yml'
+      - 'scripts/release/scaffold.sh'
+      - 'tests/ci-release-rehearsal.sh'
+      - 'web/prism/kernel/static/index.html'
+      - 'wit/**'
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  vet:
+    name: vet + build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/codex
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: gofmt
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          [ -z "$unformatted" ] || { printf 'gofmt would change:\n%s\n' "$unformatted" >&2; exit 1; }
+
+      - name: go build
+        run: go build ./...
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    # The Compose-requiring tests of cmd and the access engine bring real
+    # stacks up and down, and on this runner they take past five minutes.
+    # A passing job takes about 7 minutes, its go test step about 5 of
+    # them, so 20 leave the step go test's default 10 a package and the
+    # rest their time.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/codex
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: go test
+        # -race, as the Makefile's local invocation runs it. The total
+        # coverage goes to the job summary: it is reported, never a floor,
+        # so only a failing test fails the step. cmd, the longest package,
+        # takes about four minutes here with race and coverage on, well
+        # inside go test's default 10 a package.
+        run: |
+          go test ./... -race -coverprofile="$RUNNER_TEMP/cover.out"
+          echo "apps/codex coverage: $(go tool cover -func "$RUNNER_TEMP/cover.out" | tail -1)" >> "$GITHUB_STEP_SUMMARY"
+
+      # These tests ask real Docker Compose how it resolves the files the
+      # CLI writes or stages, and skip where `docker compose version` fails,
+      # as on the macOS runner. This runner has Compose, so a skip here, or
+      # a test that no longer runs, fails the step. The list is exactly the
+      # tests that call requireCompose (TestComposeTestsAreTheOnesCIRequires).
+      - name: go test (the Docker Compose tests ran and passed)
+        env:
+          COMPOSE_TESTS: TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker TestARetryCutShortKeepsTheBarInRealCompose TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred TestRestoreReadsTheConfigurationComposeThenRuns TestRestoreStagedReadSelectsAsTheEngine TestUpRecoversAnInterruptedSwitchThroughTheRealEngine TestAccessTailnetServesAClosedHomeAgainThroughTheRealEngine TestUpStartsOnThisMachineOnlyThroughTheRealEngine TestRestoreBarKeepsAMultilineValueWithAnEscapedQuoteWhole TestUpdateRefusesBeforeTheLockAndAnyRecovery
+        run: |
+          set -euo pipefail
+          docker compose version
+          go test ./cmd/ -race -count=1 -v -run "^(${COMPOSE_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/compose-tests.log"
+          for t in $COMPOSE_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/compose-tests.log" || { echo "::error::the Docker Compose test $t did not run and pass"; exit 1; }; done
+
+      # The access engine's tests that need Docker (a container holding the
+      # project's lock from another PID namespace) or Docker Compose (the
+      # stack's provenance and the materialized configuration, checked by
+      # the real compose), which skip without them. The list is exactly the
+      # engine's tests that call requireDocker or requireCompose
+      # (internal/access's TestDockerTestsAreTheOnesCIRequires).
+      - name: go test (the access engine's Docker tests ran and passed)
+        env:
+          ACCESS_DOCKER_TESTS: TestLockExcludesAHolderInAnotherPIDNamespace TestRealAnotherReleasesHomeIsToldWhatItWas TestRealComposeCallHoldsTheLock TestRealComposeCheckStackAcceptsAccessKeysThroughEnvFile TestRealComposeCheckStackRefusesAnOverrideSettingAHeadKey TestRealComposeDiagnosticsCarryNoEnvValue TestRealComposeProvenanceReadsNamesNotValues TestRealComposeRunsTheMaterializedConfiguration TestRealComposeSelectsTheStacksOwnProfiles TestEditEnvWritesALiteralDollarAndQuoteComposeReadsBack TestEditEnvWritesEveryKeyComposeReadsBack TestInterpolationReadsTheKelvinSignAsComposeDoes TestReadEnvValuesReadsAsRealComposeDoes TestRealComposeConversionDiagnosticCarriesNoEnvValue TestRealComposeDiagnosticNamesNoFileAnEnvValueNames TestRealComposeDiagnosticReadsNoTextInsideAQuotedValue TestRealComposeNoEnvSecretLeavesTheEngine TestRealComposeProxyOverlay TestRealComposeProxyTrustIsEnvsAlone TestRealComposeRepeatedBindingIsOneEntry
+        run: |
+          set -euo pipefail
+          docker compose version
+          go test ./internal/access/ -race -count=1 -v -run "^(${ACCESS_DOCKER_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/access-docker-tests.log"
+          for t in $ACCESS_DOCKER_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/access-docker-tests.log" || { echo "::error::the access engine's Docker test $t did not run and pass"; exit 1; }; done
+
+  test-windows:
+    # The CLI ships for Windows, where the access engine's lock is LockFileEx
+    # and its docker children run in a kill-on-close Job Object, the
+    # platform's own, and where cyfr update hands over to the program it
+    # installed as a child: the whole module vets and builds here, and the
+    # access package's tests and the handover run on the real calls.
+    name: vet + build + access and handover tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/codex
+    steps:
+      # The fixtures the tests read byte for byte stay as committed, with
+      # no line ends rewritten on checkout.
+      - name: Keep line ends as committed
+        working-directory: .
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go build
+        run: go build ./...
+
+      - name: go test (the access engine)
+        run: go test -race -count=1 ./internal/access/...
+
+      # The tests that run on Windows alone, against the real LockFileEx
+      # and Job Object: each must run and pass here, never skip. The list
+      # is exactly the Test functions of internal/access's *_windows_test.go
+      # (TestWindowsTestsAreTheOnesCIRequires).
+      - name: go test (the Windows lock and job tests ran and passed)
+        shell: bash
+        env:
+          WINDOWS_TESTS: TestAFileIsPlacedOverNoOther TestPrivateFilesAreMadeAndKeptPrivate TestReplaceFileWaitsOutAReader TestWindowsDeadlineTerminatesTheJob TestWindowsJobKillsDockerChildrenWithTheirHolder TestWindowsLockFileExFailsImmediately
+        run: |
+          set -euo pipefail
+          go test ./internal/access/ -race -count=1 -v -run "^(${WINDOWS_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/windows-tests.log"
+          for t in $WINDOWS_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/windows-tests.log" || { echo "::error::the Windows test $t did not run and pass"; exit 1; }; done
+
+      # cyfr update's handover where a running program cannot be replaced
+      # by exec: the installed program runs as a child holding the console,
+      # and its status is the update's. It must run and pass here.
+      - name: go test (the update's handover ran and passed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/ -race -count=1 -v -run '^TestUpdateHandsOverForReal$' 2>&1 | tee "$RUNNER_TEMP/handover-test.log"
+          grep -q -- "--- PASS: TestUpdateHandsOverForReal " "$RUNNER_TEMP/handover-test.log" || { echo "::error::the handover test did not run and pass"; exit 1; }
+
+      # A bounded step on Windows: its processes counted until none runs. It
+      # must run and pass here.
+      - name: go test (a bounded step's end ran and passed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/ -race -count=1 -v -run '^TestAJobsRunningProcessIsCountedAtEveryDepth$' 2>&1 | tee "$RUNNER_TEMP/bounded-test.log"
+          grep -q -- "--- PASS: TestAJobsRunningProcessIsCountedAtEveryDepth " "$RUNNER_TEMP/bounded-test.log" || { echo "::error::the bounded step's test did not run and pass"; exit 1; }
+
+      # cyfr restore's durable write, where a directory handle cannot be
+      # flushed: the rename is written through and the write answers no
+      # error. It must run and pass here.
+      - name: go test (the restore's durable write ran and passed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/ -race -count=1 -v -run '^TestAFolderFileIsReplacedOnEveryPlatform$' 2>&1 | tee "$RUNNER_TEMP/durable-test.log"
+          grep -q -- "--- PASS: TestAFolderFileIsReplacedOnEveryPlatform " "$RUNNER_TEMP/durable-test.log" || { echo "::error::the restore's durable write test did not run and pass"; exit 1; }
+
+      # cyfr up and update write the scaffold, and the update's snapshot
+      # reads it, through one os.Root of the project, which on Windows is
+      # the platform's handle-relative opens: a folder linked outside the
+      # project refuses, one linked inside is followed, and update's rollback
+      # removes nothing through the first. A test or case skips where no
+      # symbolic link can be made, so each must run and pass here and none
+      # may skip.
+      - name: go test (the scaffold's folder links ran and passed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          LINK_TESTS="TestWriteRefusesAFolderLinkedOutside TestWriteFollowsAFolderLinkThatStaysInside TestWriteRefusesALinkTheRootDoesNotFollow TestSnapshotReadsNoScaffoldFileThroughAFolderLinkedOutside TestTheFirstRunStopsOnAFolderLinkedOutside TestRollbackRemovesNoScaffoldFileThroughAFolderLinkedOutside"
+          go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${LINK_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/link-tests.log"
+          for t in $LINK_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/link-tests.log" || { echo "::error::the scaffold link test $t did not run and pass"; exit 1; }; done
+          if grep -- "--- SKIP: " "$RUNNER_TEMP/link-tests.log"; then echo "::error::a scaffold link test or case skipped"; exit 1; fi
+
+      # A backup and a restore on Windows: names with forward slashes in the
+      # scaffold and in a snapshot, every file back, and a snapshot and the copy
+      # a restore works from private by an access list of their own, the
+      # platform's. Each must run and pass here, and none may skip.
+      - name: go test (backup and restore on Windows ran and passed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BACKUP_TESTS="TestParseKeepsManagedSlashPathsOnEveryPlatform TestBackupAndRestoreOnEveryPlatform TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths TestSnapshotsArePrivateInAFolderOpenToAll TestARestoreOpensNoSettingToOthers TestARestoreKeepsWhoMayOpenAFile TestTheSwitchTakesItsCaddyfileBackInAPrivateFolder"
+          go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${BACKUP_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/backup-tests.log"
+          for t in $BACKUP_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/backup-tests.log" || { echo "::error::the Windows backup test $t did not run and pass"; exit 1; }; done
+          if grep -- "--- SKIP: " "$RUNNER_TEMP/backup-tests.log"; then echo "::error::a Windows backup test skipped"; exit 1; fi
+
+  test-macos:
+    # The CLI ships for macOS; this runs its checks on the platform's own
+    # filesystem, process and trust-store behavior.
+    name: vet + test (macOS)
+    runs-on: macos-latest
+    # The suite on this runner is long, not stuck: its go test step takes
+    # about 10 minutes, cmd's tests, which run one after another, about 9.5
+    # to 10 of them. go test's 20 minutes a package leaves cmd twice its
+    # slowest passing run, and the job's 25 leave the step that and the
+    # checkout, the toolchain and vet five minutes more.
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/codex
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -race -count=1 -timeout 20m ./...
+
+  release-rehearsal:
+    # GoReleaser's release on .goreleaser.yml with stand-ins for the scaffold
+    # and the manifest, publishing nothing (tests/ci-release-rehearsal.sh).
+    # The GoReleaser is release.yml's (tests/ci-release-graph.py holds it so).
+    name: The release's packaging rehearsed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: 'v2.20.4'
+          install-only: true
+
+      - name: Rehearse the release's packaging
+        run: bash tests/ci-release-rehearsal.sh

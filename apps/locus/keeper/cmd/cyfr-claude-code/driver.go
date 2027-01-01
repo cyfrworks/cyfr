@@ -6,7 +6,6 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,6 +97,11 @@ type driver struct {
 	message string
 	own     map[string]string
 	results int
+	// uses are the uses of CYFR's tools that were read and whose calls have not
+	// come yet, and calls the calls that came before their use was read, each to
+	// be shown by whether it was: both by Claude Code's own id of the use.
+	uses  map[string]bool
+	calls map[string]func(isRead bool) error
 	// errKind and errWords are of the errored message of the turn under way,
 	// and limit the limit Claude Code last said in it was reached.
 	errored  bool
@@ -119,6 +123,8 @@ func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Drive
 		waiting:    map[string]*question{},
 		replies:    map[string]string{},
 		own:        map[string]string{},
+		uses:       map[string]bool{},
+		calls:      map[string]func(bool) error{},
 	}
 }
 
@@ -443,8 +449,8 @@ func (d *driver) Line(line []byte) error {
 	return nil
 }
 
-// Begins is a question, and what a native turn of the session's writes: its
-// `init` first. A subagent's messages, and what Claude Code says beside its
+// Begins is a question, what another session wrote, and what a native turn of
+// the session's writes: its `init` first. A subagent's messages, and what Claude Code says beside its
 // turns, begin none.
 func (d *driver) Begins(line []byte) bool {
 	var r reply
@@ -460,6 +466,8 @@ func (d *driver) Begins(line []byte) bool {
 		return m.main()
 	case "result":
 		return true
+	case "user":
+		return m.IsReplay && m.Origin.another()
 	}
 	return r.T == "question"
 }
@@ -569,9 +577,17 @@ func (d *driver) sdkMessage(raw json.RawMessage) error {
 		}
 	case "assistant":
 		if m.main() {
-			return d.assistant(m)
+			if err := d.assistant(m); err != nil {
+				return err
+			}
 		}
+		return d.used(m)
 	case "user":
+		// A message to the session is said as the model is about to be given it,
+		// also in the middle of a turn.
+		if m.IsReplay {
+			return d.told(m.Origin)
+		}
 		if m.main() {
 			return d.toolResults(m.Message)
 		}
@@ -662,6 +678,43 @@ func (d *driver) messageID(id string) string {
 		return d.message
 	}
 	return "message-" + d.c.Boot
+}
+
+// told says that another session wrote to this one, where a message `from`
+// there is of one.
+func (d *driver) told(from origin) error {
+	if !from.another() {
+		return nil
+	}
+	return d.c.Written()
+}
+
+// used reads the uses of CYFR's tools in an assistant's message, a subagent's
+// too, and shows each call that came before its use did.
+func (d *driver) used(m sdkMessage) error {
+	var message struct {
+		Content []struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"content"`
+	}
+	_ = json.Unmarshal(m.Message, &message)
+	for _, block := range message.Content {
+		if block.Type != "tool_use" || d.server == "" || !strings.HasPrefix(block.Name, toolPrefix(d.server)) {
+			continue
+		}
+		show, came := d.calls[block.ID]
+		if !came {
+			d.uses[block.ID] = true
+			continue
+		}
+		delete(d.calls, block.ID)
+		if err := show(true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *driver) assistant(m sdkMessage) error {
@@ -781,11 +834,11 @@ func (d *driver) result(m sdkMessage) error {
 			answered = append(answered, id)
 		}
 	}
-	idle := brainwire.NewEvent("idle").Set("answered", answered).Set("stop", stop)
-	if o := m.Origin; o.Kind == "peer" {
-		idle.SetFrom(cmp.Or(o.Name, o.From), o.Body)
+	// Said once more, for a Claude Code that says it here alone.
+	if err := d.told(m.Origin); err != nil {
+		return err
 	}
-	return d.c.Emit(idle)
+	return d.c.Emit(brainwire.NewEvent("idle").Set("answered", answered).Set("stop", stop))
 }
 
 // failure is the type and the words of a turn that ended in error, by typed
@@ -826,7 +879,15 @@ func (d *driver) Listed() error {
 	return d.started()
 }
 
-func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, error) {
+// usedWithin is how long a call waits for its use to be read. A var, so a test
+// can shorten it.
+var usedWithin = 2 * time.Second
+
+// Called shows a call once its use was read. A call comes by a way of its own,
+// beside what Claude Code says, and may overtake that another session wrote,
+// which its use comes after. One whose use is not read in time, or that names
+// none, is shown as one that may follow from that.
+func (d *driver) Called(ask, use, name string, arguments json.RawMessage) (string, error) {
 	if !d.running() {
 		return "CYFR takes no call now.", nil
 	}
@@ -834,7 +895,38 @@ func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, er
 	if refusal != "" {
 		return refusal, nil
 	}
-	return "", d.c.Begun(func() error { return d.c.Emit(e) })
+	show := func(isRead bool) error {
+		return d.c.Begun(func() error {
+			if !isRead {
+				if err := d.c.Written(); err != nil {
+					return err
+				}
+			}
+			return d.c.Emit(e)
+		})
+	}
+	if use == "" || d.uses[use] {
+		delete(d.uses, use)
+		return "", show(use != "")
+	}
+	d.calls[use] = show
+	time.AfterFunc(usedWithin, func() {
+		select {
+		case d.inbox <- func() error { return d.unread(use) }:
+		case <-d.closed:
+		}
+	})
+	return "", nil
+}
+
+// unread shows the call of a use that was not read in time.
+func (d *driver) unread(use string) error {
+	show, waits := d.calls[use]
+	if !waits {
+		return nil
+	}
+	delete(d.calls, use)
+	return show(false)
 }
 
 // ---------------------------------------------------------------------------
@@ -856,6 +948,7 @@ func (d *driver) stop() {
 	d.h, d.starting, d.due = nil, nil, time.Time{}
 	d.server, d.listed, d.listing, d.session = "", false, nil, ""
 	d.own, d.posts, d.turning = map[string]string{}, map[string]string{}, false
+	d.uses, d.calls = map[string]bool{}, map[string]func(bool) error{}
 }
 
 // Ended is the bridge's own end, which leaves nothing of what it started.

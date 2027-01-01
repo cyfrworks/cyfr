@@ -89,9 +89,12 @@ pub(crate) struct At {
     pub(crate) ingress: Ingress,
     /// Where the device is, for its tries to be counted by.
     pub(crate) client: Client,
+    /// The number of the connection, drawn as it began (`sanctum::Link::begins`).
+    pub(crate) nth: u64,
     /// The installation it came through the link by.
     pub(crate) peer: Option<PeerKey>,
-    /// What ends the channel once that installation may hold it no more.
+    /// The socket it came through the link over, which ends once the installation
+    /// that holds it may hold it no more.
     pub(crate) tracked: Option<Tracked>,
     /// The installation is joining: it says hello, and connects under no
     /// certificate.
@@ -220,7 +223,8 @@ fn error_of(rejection: &GateRejection) -> json::Members {
 
 impl<W: AsyncWrite + Unpin> Channel<W> {
     fn devices(&self) -> sanctum::Devices {
-        let devices = self.home.sanctum.devices().at(self.at.client);
+        let devices = self.home.sanctum.devices();
+        let devices = devices.at(self.at.client).over(self.at.nth);
         match self.at.peer {
             Some(peer) => devices.through(peer),
             None => devices,
@@ -399,6 +403,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 | FromDevice::LetInAnswer(_)
                 | FromDevice::Proof(_)
                 | FromDevice::Tunnel(_)
+                | FromDevice::HasWays(_)
                 | FromDevice::Capabilities(_) => return Err(Some(Close::Unproven)),
             }
         }
@@ -654,12 +659,18 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                         // By which installation it would come through the link.
                         Some(FromDevice::Tunnel(key)) => {
                             let listed = devices.tunnel(&caller, key).await;
+                            // One that it has left for another is told nothing of
+                            // whose that is: it comes again, or has done so.
                             let Ok(is_its) = listed else {
                                 return Some(Close::TryAgain);
                             };
                             if self.says(&FromHome::Listed(is_its)).await.is_err() {
                                 return None;
                             }
+                            continue;
+                        }
+                        Some(FromDevice::HasWays(at)) => {
+                            devices.has_ways(&caller, at);
                             continue;
                         }
                         // What it can do is its own to say, and asks nothing.

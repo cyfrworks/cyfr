@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use arca::{Lane, ReserveState, StoreError, WriteTx};
-use prima::device::wire::is_name;
+use prima::device::wire::{Ways, is_name};
 use prima::{CardId, RestoreId};
 
 use crate::authority::StandingKind;
@@ -67,8 +67,15 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
     // No chat acts any more: whoever carries one lets go of it now.
     rows.signal(CHANNELS);
     rows.spend_setup(tx.now().0)?;
-    // What its devices were told since the snapshot is later than what is in it.
-    rows.drop_ways()?;
+    // Its devices are told anew how it is reached, and later than they were as the
+    // snapshot was taken: by a clock that is behind they would take no word of it.
+    if let Some(last) = rows.ways()? {
+        rows.put_ways(&Ways {
+            at: Ways::next_at(Some(last.at), tx.now().0),
+            addresses: Vec::new(),
+            link: None,
+        })?;
+    }
     let people = everyone(rows)?;
     let let_in = people.iter().filter(|person| person.admitted);
     let let_in: Vec<_> = let_in.map(|person| person.id).collect();

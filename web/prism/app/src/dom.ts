@@ -29,16 +29,16 @@ export function button(label: string, run: () => unknown, attributes: Record<str
   return made;
 }
 
-/** A button that is a picture: what it does is its name, and no text of the page's. */
+/** A button that is a picture: what it does is its name, and no text of the page's. It is called by its title alone: a label besides would have it said twice, since a title is handed on as what a key is described by wherever it is not its name. */
 export function icon(name: string, picture: SymbolName, run: () => unknown): HTMLButtonElement {
-  const made = button("", run, { class: "icon", "aria-label": name, title: name });
+  const made = button("", run, { class: "icon", title: name });
   made.append(symbol(picture));
   return made;
 }
 
 /** A copy affordance whose icon is drawn by the application stylesheet. */
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
-  button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
+  button("", run, { class: "icon copy", title: name });
 
 /** What gets the focus once the page has it, and what had it on the page as that was asked for. */
 let next: { element: HTMLElement; from: Element | null } | undefined;
@@ -61,6 +61,33 @@ export function focuses(element: HTMLElement | null | undefined, options?: Focus
   if (document.hasFocus()) return element.focus(options);
   next = { element, from: document.activeElement };
   addEventListener("focus", gets, { once: true });
+}
+
+/** What is said of something to whoever does not see it has an id of its own, by which that is described. */
+let worded = 0;
+
+/**
+ * Words that an assistive program says of something besides what it is called. They stand in `element`, which nobody sees and which belongs anywhere in
+ * the page of what they are said of. `of` has `made` described by `words` (`aria-describedby`), or by nothing more where there are none. The same words
+ * are kept once. No `aria-description` says them: the desktop app's engine on Linux hands that on to nobody (`test/told.json`). The same engine tells
+ * nobody of words that change while what they are said of has the focus: those are heard once its person comes back to it.
+ */
+export function sayings(): { element: HTMLElement; of(made: HTMLElement, words?: string | false): void } {
+  const element = el("div", { hidden: "" });
+  const kept = new Map<string, string>();
+  return {
+    element,
+    of(made, words) {
+      if (!words) return made.removeAttribute("aria-describedby");
+      let id = kept.get(words);
+      if (id === undefined) {
+        id = `said-${++worded}`;
+        kept.set(words, id);
+        element.append(el("span", { id }, words));
+      }
+      made.setAttribute("aria-describedby", id);
+    },
+  };
 }
 
 /** What on the page has the focus, or gets it once the page has it again. */

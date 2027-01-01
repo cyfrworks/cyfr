@@ -5,7 +5,7 @@
 // they share. There is one list and nothing to switch it by: a person has
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
-import { button, el, floating, focused, focuses } from "./dom.ts";
+import { button, el, floating, focused, focuses, sayings } from "./dom.ts";
 import { face } from "./faces.ts";
 import type { Thread, Unread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
@@ -156,20 +156,13 @@ export async function sharedChoices(ground: Ground, all = false): Promise<() => 
   return () => sharedThreads(threads, (person) => ground.people.name(person));
 }
 
-/** Marks `way`, a button to what is unread, or takes the mark away. Whoever does not see it is told in words, with what else is said `besides`. */
-function marks(way: HTMLElement, is: boolean, besides?: string): void {
-  way.querySelector(".news")?.remove();
-  if (is) way.append(el("span", { class: "news" }));
-  const says = [is && "Unread", besides].filter(Boolean).join(", ");
-  if (says) way.setAttribute("aria-description", says);
-  else way.removeAttribute("aria-description");
-}
-
 /** An edge of the list. */
 type Side = "above" | "below";
 
 export class Threads {
   readonly element = el("nav", { class: "threads", id: "thread-list", "aria-label": "Threads" });
+  /** What is said of a way to a thread to whoever does not see its mark. */
+  readonly #unseen = sayings();
   readonly #ground: Ground;
   /** Told that today's thread is known, or that the list is another. */
   readonly #changed: () => void;
@@ -183,6 +176,8 @@ export class Threads {
   #own: string[] = [];
   /** None before the home said which. */
   #sits: string[] | undefined;
+  /** When the list that says so was asked for. */
+  #sitsOf = 0;
   /** Those the home ended for the person, until it lists them again or lets them be read. */
   readonly #over = new Set<string>();
   /** Each asking of the home is one later than the one before. What an earlier one says of a thread counts for nothing once a later one has said it. */
@@ -201,11 +196,17 @@ export class Threads {
     void this.read();
   }, { class: "thread-history" });
   #here: string | undefined;
+  /** How often its person went to a page. */
+  #went = 0;
+  /** Empties the form that begins a thread. */
+  #empties = () => {};
   /** The day on which that was opened. */
   #since = 0;
   #focused: HTMLButtonElement | undefined;
   /** The buttons of the threads that are shown, by what each opens. */
   #links = new Map<string, HTMLButtonElement>();
+  /** The way to those further down, while there are any. */
+  #older: HTMLButtonElement | undefined;
   /** What tells that the list may not be as it was. */
   #changes: ReturnType<typeof reading> | undefined;
   /** It was told so, and the list was not begun to be read since. */
@@ -244,7 +245,7 @@ export class Threads {
     this.#ground = ground;
     this.#changed = changed;
     this.element.append(
-      this.#edges.above.way, this.#groups, this.#edges.below.way, this.#trouble, this.#again, this.#stopped, this.#begin(), this.#put,
+      this.#edges.above.way, this.#groups, this.#edges.below.way, this.#trouble, this.#again, this.#stopped, this.#begin(), this.#put, this.#unseen.element,
     );
     ground.people.says(this.element, () => this.#draw());
     this.#groups.append(this.#edges.above.element, this.#rows, this.#edges.below.element);
@@ -281,6 +282,14 @@ export class Threads {
     this.#ways.push(way);
   }
 
+  /** Marks `way`, a button to what is unread, or takes the mark away. Whoever does not see it is told in words, with what `besides` the button shows in no words of its own. */
+  #marks(way: HTMLElement, is: boolean, besides?: string): void {
+    way.querySelector(".news")?.remove();
+    if (is) way.append(el("span", { class: "news" }));
+    const words = [is && "unread", besides].filter(Boolean).join(", ");
+    this.#unseen.of(way, words.charAt(0).toUpperCase() + words.slice(1));
+  }
+
   /** Lists those that were put away, or those that are in use. */
   #turn(archived: boolean): void {
     if (archived !== this.#archived) [this.#own, this.#depth] = [[], 0];
@@ -303,8 +312,15 @@ export class Threads {
     return !this.#over.has(thread) && (!isShared(thread) || !this.#sits || this.#sits.includes(thread));
   }
 
-  /** Whether `thread` is the person's, once the home said so. */
-  has(thread: string): boolean | undefined {
+  /** What is asked from now on is asked later than this. */
+  get asking(): number {
+    return this.#asking + 1;
+  }
+
+  /** Whether `thread` is the person's, once the home said so: of one that is shared, by a list that was asked for `since` then. */
+  has(thread: string, since = 0): boolean | undefined {
+    // Somebody may have seated them there since the list was read.
+    if (isShared(thread) && this.#sitsOf < since) return undefined;
     if (!this.sits(thread) || (thread === this.#here && this.#answers === NONE_OF_THEIRS)) return false;
     return this.#said.has(thread) || undefined;
   }
@@ -486,7 +502,7 @@ export class Threads {
         this.#says(id, is, asked);
         this.#over.delete(id);
       }
-      this.#sits = [...sits.keys()];
+      [this.#sits, this.#sitsOf] = [[...sits.keys()], asked];
     }, "The threads you share could not be read.", () => this.#readShared());
   }
 
@@ -580,6 +596,7 @@ export class Threads {
   /** Shows which thread is open. */
   show(place: Place): void {
     const left = this.#here;
+    this.#went++;
     this.#here = place.page === "thread" ? (place.thread ?? "today") : undefined;
     this.#since = day();
     if (left !== undefined && left !== this.#here) this.#tell(left);
@@ -651,10 +668,17 @@ export class Threads {
     focuses(this.#focused);
   }
 
+  /** This computer is let in no more: nothing that was typed or chosen for a thread stays in the form. */
+  forgets(): void {
+    this.#empties();
+  }
+
   #draw(): void {
     const { go, people } = this.#ground;
-    // Whoever goes through the list by the keyboard stays at the thread they are at, whatever changes about it.
-    const [at] = [...this.#links].find(([, link]) => link === focused()) ?? [];
+    // Whoever goes through the list by the keyboard stays at what they are at, whatever changes about it.
+    const at = focused();
+    const [thread] = [...this.#links].find(([, link]) => link === at) ?? [];
+    const isOlder = at !== null && at === this.#older;
     this.#links = new Map();
     this.#focused = undefined;
     const today = this.today;
@@ -663,14 +687,12 @@ export class Threads {
       // A group says who sits there whatever it is titled, a name among it: only a pair nobody titled, which is called by the other one, says them once.
       const beside = seat !== undefined && (!pair || seat !== label) && `With ${seat}`;
       const current = (place.thread ?? "today") === this.#here || (place.thread === undefined && today !== undefined && today === this.#here);
-      const made = button(label, () => go(place), {
-        class: pair ? "thread-link pair" : "thread-link",
-        title: [label, beside, since].filter(Boolean).join(" · "),
-        "aria-current": current ? "page" : undefined,
-      });
-      made.replaceChildren(typeof picture === "string" ? symbol(picture) : face(picture.member, picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, beside), since !== "" && el("small", { class: "begun" }, since)));
+      const made = button(label, () => go(place), { class: pair ? "thread-link pair" : "thread-link", "aria-current": current ? "page" : undefined });
+      // The row is called by all that stands in it. Its whole title is at the title, which alone is cut short: at the row it would be said once more, as what the row is described by.
+      made.replaceChildren(typeof picture === "string" ? symbol(picture) : face(picture.member, picture), el("span", {}, el("span", { class: "thread-title", title: label }, label), beside && el("small", {}, beside), since !== "" && el("small", { class: "begun" }, since)));
       const thread = place.thread ?? today;
-      marks(made, thread !== undefined && this.#isNews(thread), [pair ? `With ${seat} alone` : beside, since].filter(Boolean).join(" · ") || undefined);
+      // Its picture alone shows that two people's is theirs.
+      this.#marks(made, thread !== undefined && this.#isNews(thread), pair ? "between the two of you" : undefined);
       if (current || this.#focused === undefined) this.#focused = made;
       this.#links.set(place.thread ?? "today", made);
       return made;
@@ -702,18 +724,18 @@ export class Threads {
     if (isShared(this.#here) && !sits.includes(this.#here as string)) sits.push(this.#here as string);
     const group = (title: string, buttons: HTMLElement[]) => buttons.length > 0 && el("section", { class: "thread-group" }, el("h2", {}, title), ...buttons);
     const of = (kind: Thread["kind"]) => own.filter((thread) => thread.kind === kind);
-    const more = this.#next !== undefined && button("Older", () => this.#readOn(), { class: "thread-history" });
+    const more = (this.#older = this.#next === undefined ? undefined : button("Older", () => this.#readOn(), { class: "thread-history" }));
     // What is unread in a thread that is not shown is said at the way to it: further down, or among the others.
     const hidden = [...this.#unread.values()].filter(({ thread }) => this.#isNews(thread) && thread !== today && !own.some(({ id }) => id === thread) && !sits.includes(thread));
-    if (more) marks(more, hidden.some(({ archived }) => archived === this.#archived));
+    if (more) this.#marks(more, hidden.some(({ archived }) => archived === this.#archived));
     const shows = this.#archived ? "Show those in use" : "Show those put away";
     this.#put.replaceChildren(symbol("stored"), shows);
     this.#put.setAttribute("title", shows);
-    marks(this.#put, hidden.some(({ archived }) => archived !== this.#archived));
+    this.#marks(this.#put, hidden.some(({ archived }) => archived !== this.#archived));
     const isAny = [...this.#unread.keys()].some((thread) => this.#isNews(thread));
     if (isAny !== this.#isAny) {
       this.#ground.kernel.unread((this.#isAny = isAny));
-      for (const way of this.#ways) marks(way, isAny);
+      for (const way of this.#ways) this.#marks(way, isAny);
     }
     const called = (id: string) => this.#said.get(id)?.title ?? "No title";
     const groups = [
@@ -728,7 +750,15 @@ export class Threads {
       ...(more ? [more] : []),
     );
     this.#looks();
-    if (at !== undefined) focuses(this.#links.get(at));
+    // Where that is gone they are at the one that is open. What came by Older stays in sight: nothing is scrolled to that.
+    if (isOlder) focuses(this.#older ?? this.#focused, { preventScroll: true });
+    else if (thread !== undefined) focuses(this.#links.get(thread) ?? this.#focused);
+  }
+
+  /** Made as something is pressed that begins a thread, it opens that once the home has answered: whoever went to a page meanwhile stays there, and has the thread in the list. */
+  opening(): (place: Place & { page: "thread" }) => void {
+    const went = this.#went;
+    return (place) => void (this.#went === went && this.#ground.go(place));
   }
 
   /** The thread its person has with `whom`, which begins where they have none yet. */
@@ -775,9 +805,18 @@ export class Threads {
     };
     kind.addEventListener("change", shows);
     const trouble = el("p", { class: "trouble", role: "alert" });
+    /** How often something was typed or chosen here, and how often it was all taken away. */
+    let [edits, emptied] = [0, 0];
     const begin = button("New thread", async () => {
       const called = title.value.trim();
       trouble.textContent = "";
+      // The form stays theirs while the home answers: what they type for the next one is not this one's.
+      const [edited, was, opens] = [edits, emptied, this.opening()];
+      const open = (thread: string, fresh?: true) => {
+        if (edits !== edited) return;
+        empties();
+        opens({ page: "thread", thread, begun: true, ...(fresh && { fresh }) });
+      };
       const [whom, member] = [one.read(), crew.read()];
       const chosen = kind.value === "pair" ? one : kind.value === "crew" ? crew : undefined;
       const wants = chosen ? (chosen.wants() ?? (chosen.read() === undefined ? "Choose who it is with first." : undefined)) : kind.value === "shared" ? several.wants() : undefined;
@@ -801,27 +840,35 @@ export class Threads {
         await this.read();
         return open(created.thread, true);
       } catch (error) {
-        trouble.textContent = why(error, "That thread could not be begun.");
+        // Of what was taken away since, as this computer was let in no more, nothing is said.
+        if (emptied === was) trouble.textContent = why(error, "That thread could not be begun.");
       } finally {
         begin.disabled = false;
       }
     });
     begin.classList.add("primary");
+    title.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!event.repeat) begin.click();
+    });
     const folded = floating(el("details", { class: "form new-thread" },
       el("summary", { title: "Begin a thread" }, symbol("plus"), "Begin a thread"),
       el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, crewField, oneField, severalField, trouble, begin),
     ));
     offersPeople(this.#ground, others, folded);
     folded.addEventListener("toggle", () => void (folded.open && members.again(() => crewChoices(this.#ground))));
-    function open(thread: string, fresh?: true): void {
+    for (const edited of ["input", "change"]) folded.addEventListener(edited, () => void edits++);
+    const empties = (this.#empties = () => {
       folded.open = false;
-      title.value = "";
+      edits++;
+      emptied++;
+      title.value = trouble.textContent = "";
       crew.clear();
       faces();
       one.clear();
       several.clear();
-      go({ page: "thread", thread, ...(fresh && { fresh }) });
-    }
+    });
     return folded;
   }
 }

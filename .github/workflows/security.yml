@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: Security
+
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'contracts/**'
+      - 'crates/**'
+      - 'enterprise/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'web/**'
+      - '.env.example'
+      - '.env.*.example'
+      - 'trivy-secret.yaml'
+      - 'Dockerfile*'
+      - 'docker-compose.yml'
+      - '.github/actions/**'
+      - '.github/workflows/security.yml'
+      - '.trivyignore.yaml'
+      - 'seed/entries/**'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'contracts/**'
+      - 'crates/**'
+      - 'enterprise/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'web/**'
+      - '.env.example'
+      - '.env.*.example'
+      - 'trivy-secret.yaml'
+      - 'Dockerfile*'
+      - 'docker-compose.yml'
+      - '.github/actions/**'
+      - '.github/workflows/security.yml'
+      - '.trivyignore.yaml'
+      - 'seed/entries/**'
+  schedule:
+    # Weekly on Monday at 08:00 UTC
+    - cron: '0 8 * * 1'
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go-audit:
+    name: Go Vulnerability Check (${{ matrix.tree }})
+    # govulncheck looks at the code as it is built for the machine it runs on,
+    # and amd64 is what most people run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every Go tree in the repository, each scanned under the Go version
+        # its own go.mod names.
+        tree: [apps/codex, apps/locus/keeper, enterprise]
+    defaults:
+      run:
+        working-directory: ${{ matrix.tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ matrix.tree }}/go.mod
+          cache-dependency-path: ${{ matrix.tree }}/go.sum
+
+      - name: Install govulncheck
+        # Pinned like every other tool in CI.
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+
+      - name: Run govulncheck
+        # Every nonzero exit fails: a finding (3), a scanner panic and any
+        # other tool failure alike, since a scan that did not complete is not
+        # clean coverage.
+        run: bash "$GITHUB_WORKSPACE/scripts/security-scan.sh" govulncheck ./...
+
+  workspace-advisories:
+    name: Rust workspace advisories
+    # Each week, and for every release and every candidate of one, whose run
+    # (release.yml) is a tag's or is started by hand. One that is published
+    # reddens no pull request: what else cargo deny holds the workspace to,
+    # fast-product.yml checks on each.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust release rust-toolchain.toml names
+        uses: ./.github/actions/rust
+
+      - name: Cache cargo-deny
+        id: cargo-deny-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: ${{ runner.os }}-cargo-deny-0.22.3
+
+      - name: Install cargo-deny
+        # Pinned like every other tool in CI.
+        if: steps.cargo-deny-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-deny --version 0.22.3 --locked
+
+      - name: Check workspace dependencies against RustSec
+        run: cargo deny --locked check advisories
+
+      # Of a lockfile of its own, by its own deny.toml.
+      - name: Check the native client's dependencies against RustSec
+        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories
+
+  security-scan-harness:
+    name: Security Scan Wrapper Tests
+    # On arm64, as each job below it, since no processor matters to them: fewer
+    # jobs wait for a machine of that kind.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run security scan regression tests
+        run: bash tests/security-scan-test.sh
+
+  installer-verify:
+    name: Installer Verification Tests
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run install.sh verification tests
+        run: sh tests/install-verify-test.sh
+
+  repo-scan:
+    name: Trivy (secrets + IaC misconfig)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Scan committed secrets and container configuration.
+      - name: Secret scan (enforced)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          scan-type: fs
+          scanners: secret
+          format: table
+          exit-code: '1'
+
+      - name: Misconfiguration scan (enforced)
+        # A HIGH or CRITICAL configuration finding fails, apart from the
+        # path-scoped, dated exceptions under `misconfigurations:` in
+        # .trivyignore.yaml.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          scan-type: fs
+          scanners: misconfig
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          trivyignores: .trivyignore.yaml
+
+  npm-audit:
+    name: npm Audit (shipped tincture lockfiles)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Audit every shipped lockfile
+        # A build of the seed's tinctures installs from their lockfiles. A HIGH
+        # or CRITICAL advisory in a runtime dependency fails. A shipped
+        # version is never edited: a finding is fixed in a new tincture
+        # version. Finding no lockfile fails too, so a moved tree is not
+        # read as a clean one.
+        run: |
+          mapfile -t locks < <(find seed/entries -name package-lock.json -not -path '*/node_modules/*' | sort)
+          if [ "${#locks[@]}" -eq 0 ]; then
+            echo "no package-lock.json under seed/entries" >&2
+            exit 1
+          fi
+          status=0
+          for lock in "${locks[@]}"; do
+            dir=$(dirname "$lock")
+            echo "::group::$dir"
+            (cd "$dir" && bash "$GITHUB_WORKSPACE/scripts/security-scan.sh" npm audit --omit=dev --audit-level=high) || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"

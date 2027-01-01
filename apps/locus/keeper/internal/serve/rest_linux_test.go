@@ -50,8 +50,10 @@ func TestAProgramThatWaitsGivesItsPlaceToAnotherPersonsStart(t *testing.T) {
 	if f.ended() {
 		t.Fatal("the VM ended with its program still in it")
 	}
-	k.releaseNow(t, id)
-	if m := k.next(t); m["type"] != "placed" || m["id"] != "p-b" {
+	// The room is given on before the release of who had it is said.
+	ms := int64(0)
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
+	if m := k.expectEach(t, "released", "placed")["placed"]; m["id"] != "p-b" {
 		t.Fatalf("the other person's start was answered %v", m)
 	}
 	if !f.ended() {

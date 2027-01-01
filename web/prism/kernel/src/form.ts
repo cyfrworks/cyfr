@@ -124,9 +124,20 @@ export class FormDialog {
     return open !== undefined && [...open.typed].some((field) => open.form.contains(field) && field.value !== "");
   }
 
+  /** Whether its person is at a field of the open form: what they left in one stands there without them. */
+  get isAtField(): boolean {
+    const fields = this.#open?.form.querySelectorAll<HTMLElement>("input, select, textarea") ?? [];
+    return [...fields].some((field) => field === document.activeElement);
+  }
+
   /** Whether it stands there that what they typed goes with the form at the next press. */
   #isTold(): boolean {
     return this.status.textContent?.endsWith(GOES) === true;
+  }
+
+  /** What stands in `field` its person typed in the page that this one takes the place of. */
+  typed(field: HTMLInputElement): void {
+    this.#open?.typed.add(field);
   }
 
   /** Whether what its person typed would go with the form now, and they are not told so. */
@@ -189,10 +200,12 @@ export class FormDialog {
     this.#shown();
   }
 
-  /** Which page of the desktop app's own stands there, for how it is laid out: none, for any other form. */
-  #faces(face: string | undefined): void {
-    if (face) this.dialog.setAttribute("data-face", face);
-    else this.dialog.removeAttribute("data-face");
+  /** Which page of the desktop app's own stands there, for how it is laid out: none, for any other form. And whether the system asks over it, in a window of its own. */
+  #faces(face: string | undefined, under = false): void {
+    for (const [name, is] of [["data-face", face], ["data-under", under ? "" : undefined]] as const) {
+      if (is === undefined) this.dialog.removeAttribute(name);
+      else this.dialog.setAttribute(name, is);
+    }
   }
 
   /** What was signed for is at work no longer, and nothing is said of how it ended. */
@@ -221,9 +234,9 @@ export class FormDialog {
    * keyboard too, and is one that is looked at before anything is typed in it where it says so (`reads`): the dialog
    * has the focus then, and no field.
    */
-  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close", face, above = [], below = [], reads = false }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean; face?: string; above?: HTMLElement[]; below?: HTMLElement[]; reads?: boolean } = {}): Promise<Filled> {
+  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close", face, under = false, above = [], below = [], reads = false }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean; face?: string; under?: boolean; above?: HTMLElement[]; below?: HTMLElement[]; reads?: boolean } = {}): Promise<Filled> {
     this.end("closed", false);
-    this.#faces(face);
+    this.#faces(face, under);
     this.#left = false;
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;

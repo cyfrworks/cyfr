@@ -124,7 +124,13 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         }
         "sanctum_athanors" | "sanctum_shared_threads" => raised(&mut row, "security_rev"),
         "sanctum_door" if row["kind"] == "invitation" => return None,
-        "sanctum_answers" | "sanctum_ways" => return None,
+        "sanctum_answers" => return None,
+        // It leads nowhere, and that is later than what it said before.
+        "sanctum_ways" => {
+            raised(&mut row, "at");
+            set(&mut row, "addresses", "[]");
+            set(&mut row, "link", "NULL");
+        }
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
             // One that was let in waits to be let back in, and one that only
@@ -870,16 +876,17 @@ async fn an_administrator_with_nothing_suspended_is_shown_who_else_is_let_in() {
 
     by_hand(
         &folder.0,
-        "INSERT INTO sanctum_people SELECT 'usr_01a09fee-045b-770b-b745-a62792bb8798', \
-         'per_else', 0, 'admitted', 1, '{}', 0, 0, 0, NULL; \
-         INSERT INTO sanctum_athanors SELECT 'ath_01a09fee-045b-770b-b745-a62792bb8798', \
-         'usr_01a09fee-045b-770b-b745-a62792bb8798', 'Athanor', 'live', 1, NULL; \
-         INSERT INTO sanctum_people SELECT 'usr_01a09fee-045b-770b-b745-a62792bb8799', \
-         'per_nameless', 0, 'admitted', 1, '{}', 0, 0, 0, NULL; \
-         INSERT INTO sanctum_athanors SELECT 'ath_01a09fee-045b-770b-b745-a62792bb8799', \
-         'usr_01a09fee-045b-770b-b745-a62792bb8799', 'Athanor', 'live', 1, NULL; \
-         INSERT INTO sanctum_names \
-         VALUES ('usr_01a09fee-045b-770b-b745-a62792bb8798', 'mira', 1, 1)",
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('usr_01a09fee-045b-770b-b745-a62792bb8798', 'per_else', 0, 'admitted', 1,
+                    '{}', 0, 0),
+                   ('usr_01a09fee-045b-770b-b745-a62792bb8799', 'per_nameless', 0, 'admitted', 1,
+                    '{}', 0, 0);
+         INSERT INTO sanctum_athanors (athanor_id, person_id, name, state, security_rev)
+            SELECT 'ath' || substr(person_id, 4), person_id, 'Athanor', 'live', 1
+            FROM sanctum_people WHERE account IN ('per_else', 'per_nameless');
+         INSERT INTO sanctum_names
+            VALUES ('usr_01a09fee-045b-770b-b745-a62792bb8798', 'mira', 1, 1)",
     );
     declare(&folder.0, declared());
     let restored = restores(&folder.0, declared()).await;

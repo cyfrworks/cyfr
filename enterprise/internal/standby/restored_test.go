@@ -4,6 +4,7 @@
 package standby
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -457,6 +458,33 @@ func TestAStandbyThatEndsWhileItIsLookedAtIsNotSpokenOfAgain(t *testing.T) {
 	if left := lettersIn(bucket); len(left) > 0 {
 		t.Errorf("there is %v", left)
 	}
+}
+
+// A list is of no one moment: it may have some of what the other node was taking away, and lack that the
+// standby is over, which goes last. Nothing is said again by that. Where something is there still and that
+// is not, nobody has said it.
+func TestHalfOfWhatWasTakenAwayIsNoWordThatAStandbyGoesOn(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	row := a.stand(home)
+	key := saidAt + row.ID + "/"
+	asks := bytes.Clone(bucket.Get(key + importKey))
+	if err := a.clear(home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+	b.stops() // It would take away what is said again.
+	row = a.stand(home)
+	for _, half := range [][]string{{appoint}, {appoint, bundle, current}, {importKey, witness}} {
+		if err := a.clears(row, half); err != nil {
+			t.Error(err)
+		}
+		if left := lettersIn(bucket); len(left) > 0 {
+			t.Errorf("by %v there is %v", half, left)
+		}
+	}
+	bucket.Put(key+importKey, asks)
+	eventually(t, "the node that asks still is told", func() bool { return bucket.Get(key+dismiss) != nil }, a)
 }
 
 // The node that has the home is lost, and the one that stands by for it was put back, or was not.

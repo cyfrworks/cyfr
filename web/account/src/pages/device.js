@@ -22,7 +22,9 @@
 //
 // Anybody can write a link here, with a key of their own in it, and whoever
 // follows it lets that key into their account. So the page says who alone is to
-// go on: whoever pressed *Sign in* in the app just now.
+// go on: whoever is signing in to the app there, which brought them. It names no
+// button, since several of the app's lead here, and nothing that brings others: an
+// invitation by a letter leads to the app, and the app here.
 //
 // What was signed is as good as the account's key to whoever sent the link. It
 // goes to the app by the browser alone: it stands in no text, no address and no
@@ -30,7 +32,9 @@
 // browser shows where it leads. Where no app takes the link a browser does
 // nothing with it, but for one: Chrome on Linux asks to open `xdg-open` then,
 // which may hand the link to another browser, and that one shows it. With the
-// app there it asks to open CYFR. So the page says which of the two is meant.
+// app there it asks to open CYFR, and a Chromium that is a Snap or a Flatpak
+// `xdg-open` all the same. So the page says what its person is to go by
+// (`browser_asks.js`): whether they have the app.
 //
 // The app takes an answer until the request's time ends. From then on the page
 // asks for nothing and hands over nothing (`sign_in_over`). The time is by this
@@ -46,7 +50,7 @@ import {refuse} from "../encoding.js"
 import {asked, doneLink, noneLink, readRequest} from "../native_sign_in.js"
 import {answer, parseFragment} from "../sign_in.js"
 import {remembered} from "../remembered.js"
-import {accountSaid, deviceAdded, endsAt, here, namedByPasskey, shownName} from "./common.js"
+import {accountSaid, deviceAdded, endsForApp, here, namedByPasskey, shownName} from "./common.js"
 import {$, attempt, focusOn, only, say, saidOnWays, words} from "../view.js"
 
 /** How long the page waits for an account's name. From then on it shows the end of its identifier alone, and the name once that is there. */
@@ -117,13 +121,13 @@ export async function signedFor(env, place, request, own, {asks = () => {}, name
 export async function run(doc, env) {
   let request
   let place
-  /** Ends at `section`, with the way back to the app. */
-  const ends = (section, link) => endsAt(doc, env, "device", section, link)
+  let app = null
   try {
     request = await readDevice(env.location.hash.slice(1), env.now())
-    if (isOver(request, env.now())) return ends("over", noneLink(request))
+    app = endsForApp(doc, env, "device", {expiresAt: request.expiresAt, none: noneLink(request)})
     place = await here(env)
   } catch (error) {
+    if (app?.isOver()) return
     say(doc, "refused-text", words(error))
     only(doc, "refused")
     return
@@ -150,6 +154,7 @@ export async function run(doc, env) {
     return shows()
   }
   await shows()
+  if (app.isOver()) return
   only(doc, "ask")
 
   $(doc, "other").addEventListener("click", async () => {
@@ -159,9 +164,8 @@ export async function run(doc, env) {
     focusOn($(doc, "ask-title"))
   })
   const use = $(doc, "use-passkey")
-  use.addEventListener("click", async () => {
-    let end = null
-    await attempt(doc, use, "ask-error", async () => {
+  use.addEventListener("click", () =>
+    attempt(doc, use, "ask-error", async () => {
       try {
         const signed = await signedFor(env, place, request, own, {
           asks: (what) => say(doc, "touch", what),
@@ -170,9 +174,11 @@ export async function run(doc, env) {
             memory.keep(account)
           }
         })
-        end = ["signed", doneLink(request, signed)]
+        memory.keep(own)
+        app.hands(doneLink(request, signed))
       } catch (error) {
-        if (error.reason === "sign_in_over") return void (end = ["over", noneLink(request)])
+        // Nobody is asked to try again once it is over, whatever became of the passkey.
+        if (app.isOver()) return
         // What this browser remembers opens nothing any more.
         if (own && ["unknown_passkey", "not_found", "gone"].includes(error.reason)) await forgets()
         else await shows()
@@ -181,8 +187,5 @@ export async function run(doc, env) {
         say(doc, "touch", "")
       }
     })
-    if (end === null) return
-    ends(...end)
-    if (end[0] === "signed") env.navigate(end[1])
-  })
+  )
 }

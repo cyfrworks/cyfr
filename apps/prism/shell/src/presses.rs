@@ -26,10 +26,14 @@ thread_local! {
     /// The last one and when it was, until something comes for it. It is the
     /// thread's that the windows are of.
     static LAST: Cell<Option<(Instant, Press)>> = const { Cell::new(None) };
+    /// When the last one was, in the page or in a menu of CYFR's, whatever it
+    /// counted for.
+    static SEEN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// The person pressed. A key that is held down says so again and again.
+/// The person pressed.
 fn is_one(press: Press) {
+    SEEN.set(Some(Instant::now()));
     #[cfg(not(target_os = "linux"))]
     if CLOSED.get().is_some_and(|at| at.elapsed() < CLOSING) {
         return;
@@ -52,7 +56,9 @@ thread_local! {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn closed_a_menu() {
     LAST.take();
-    CLOSED.set(Some(Instant::now()));
+    let now = Some(Instant::now());
+    CLOSED.set(now);
+    SEEN.set(now);
 }
 
 /// What the person pressed a moment ago, where nothing came for it yet. What
@@ -66,6 +72,14 @@ fn still_counts<One>(last: Option<(Instant, One)>) -> Option<One> {
         .map(|(_, one)| one)
 }
 
+/// Whether the person pressed here no longer ago than one counts, whatever came for
+/// it: a page that is slow asks late for that, and for each of two at once. Somebody
+/// for whom an assistive program presses did not press here, and no system says of
+/// that what a page cannot say as well.
+pub(crate) fn was_one_lately() -> bool {
+    SEEN.get().is_some_and(|at| at.elapsed() < COUNTS)
+}
+
 /// Sees what is pressed in `window` from now, and nothing that was before.
 #[cfg(target_os = "linux")]
 pub(crate) fn sees(window: &tauri::WebviewWindow) -> tauri::Result<()> {
@@ -75,26 +89,62 @@ pub(crate) fn sees(window: &tauri::WebviewWindow) -> tauri::Result<()> {
 
     LAST.take();
     window.with_webview(|webview| {
-        // WebKit has GTK hand out a key once more that a page made nothing of,
-        // whenever that page is done with it: it is the same press, with the
-        // time it had.
-        let newest = Cell::new(None::<u32>);
+        prism_platform::sees_keys();
+        let were = Cell::new([None; MAY_WAIT]);
         webview.inner().connect_event(move |_, event| {
-            let presses = match event.event_type() {
+            let is_press = match event.event_type() {
                 EventType::ButtonPress => event.button() == Some(1),
                 EventType::TouchBegin => true,
-                EventType::KeyPress => PRESSING.iter().any(|it| event.keyval() == Some(**it)),
+                EventType::KeyPress => {
+                    PRESSING.iter().any(|it| event.keyval() == Some(**it))
+                        && goes_down(event, &were)
+                }
                 _ => false,
             };
-            let at = event.time();
-            let is_new = |before: u32| at.wrapping_sub(before).cast_signed() > 0;
-            if presses && newest.get().is_none_or(is_new) {
-                newest.set(Some(at));
+            if is_press {
                 is_one(event.clone());
             }
             Propagation::Proceed
         });
     })
+}
+
+/// How many presses a page may not have answered yet and each is still known.
+#[cfg(target_os = "linux")]
+const MAY_WAIT: usize = 16;
+
+/// Whether `event` is of a key that goes down, and neither of one that is held
+/// nor one that was here before: WebKit has GTK hand out a key once more that a
+/// page made nothing of, whenever that page is done with it.
+///
+/// An X server says so itself. For Wayland GDK repeats a key that is held, with
+/// the time at which that went down, so each time is one press: of those that
+/// `were` it is none. Where neither is known it counts, as of a program that types
+/// for its person and gives no time.
+#[cfg(target_os = "linux")]
+fn goes_down(event: &gtk::gdk::Event, were: &Cell<[Option<(u32, u16)>; MAY_WAIT]>) -> bool {
+    use gtk::glib::prelude::ObjectExt as _;
+
+    let Some(place) = event.keycode() else {
+        return false;
+    };
+    let time = event.time();
+    // What GDK calls a keyboard whose server it asks for all it has to say.
+    let is_told = |it: gtk::gdk::Device| it.type_().name() == "GdkX11DeviceXI2";
+    if event.device().is_some_and(is_told) {
+        return prism_platform::went_down(time, place);
+    }
+    if time == 0 {
+        return true;
+    }
+    let (this, mut all) = (Some((time, place)), were.get());
+    let is_new = !all.contains(&this);
+    if is_new {
+        all.rotate_right(1);
+        all[0] = this;
+        were.set(all);
+    }
+    is_new
 }
 
 /// The space and the enter keys, by what GDK calls each.
@@ -128,5 +178,18 @@ mod tests {
         assert_eq!(still_counts(Some((now, 7))), Some(7));
         let before = now.checked_sub(COUNTS).expect("the clock began before");
         assert_eq!(still_counts(Some((before, 7))), None);
+    }
+
+    /// What a page asks for late, as for the second of two presses, is for somebody
+    /// who pressed by hand all the same.
+    #[test]
+    #[cfg(not(target_os = "linux"))]
+    fn one_that_had_its_menu_was_lately_still() {
+        assert!(!was_one_lately());
+        is_one(());
+        assert!(takes().is_some() && takes().is_none() && was_one_lately());
+        SEEN.take();
+        closed_a_menu();
+        assert!(was_one_lately());
     }
 }

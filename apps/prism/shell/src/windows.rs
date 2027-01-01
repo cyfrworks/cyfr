@@ -62,13 +62,20 @@ static WAS_HANDED_ON: AtomicBool = AtomicBool::new(false);
 /// itself: the one made in its place does not come up by itself either.
 static WAS_PUT_AWAY: AtomicBool = AtomicBool::new(false);
 
+/// Whether a window of CYFR's has had the keyboard since the program was started.
+static WAS_HERE: AtomicBool = AtomicBool::new(false);
+
 /// Whether something is there that the person has not seen, by the word of the
 /// application.
 static IS_UNREAD: AtomicBool = AtomicBool::new(false);
 
 /// Whether the application's window stands without its page, until its person
-/// comes to it (`leaves`).
+/// comes to CYFR (`leaves`).
 static IS_LEFT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the application's window is about to go (`lets_go`). It is there yet, and
+/// nothing may be made to belong to it, or wait behind it.
+static IS_GOING: AtomicBool = AtomicBool::new(false);
 
 /// What it says meanwhile.
 #[cfg(target_os = "linux")]
@@ -205,6 +212,7 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
     if has {
         let came = std::mem::replace(&mut *keyboard, Keyboard::In(label));
         drop(keyboard);
+        WAS_HERE.store(true, Ordering::Release);
         attends(app, true);
         crate::notice::asks_no_more();
         // It came to the application while CYFR asks, by a press on that
@@ -222,9 +230,8 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
                 let _ = asking.set_focus();
             }
         }
-        if label == MAIN {
-            left_goes(app);
-        }
+        #[cfg(target_os = "linux")]
+        left_goes(app);
     } else if *keyboard == Keyboard::In(label) {
         *keyboard = Keyboard::Left(label);
         // What its person pressed before they left is for nothing that comes
@@ -298,36 +305,53 @@ fn waits(app: &AppHandle) -> bool {
 /// Its person is here: what waited is shown.
 #[cfg(target_os = "linux")]
 fn shows(app: &AppHandle, asking: &tauri::WebviewWindow) {
-    use gtk::prelude::{GtkWindowExt as _, WidgetExt as _};
+    use gtk::prelude::WidgetExt as _;
     if waits(app)
         && let Ok(window) = asking.gtk_window()
     {
-        // It would go with the window it belongs to, before it is there.
-        if IS_LEFT.load(Ordering::Acquire) {
-            window.set_transient_for(None::<&gtk::Window>);
-        }
         window.show_all();
         names(app);
     }
 }
 
-/// The application's window goes that stood without its page.
+/// The application's window goes that stood without its page. Its person may have
+/// come to it by a press, and hold the button down in it yet: that it is let go
+/// of is told to that window alone. Without it the next press, on what CYFR asks,
+/// would count as one of a second button, which no page takes for a press.
+#[cfg(target_os = "linux")]
 fn left_goes(app: &AppHandle) {
-    if IS_LEFT.load(Ordering::Acquire)
-        && let Some(main) = app.get_webview_window(MAIN)
-    {
+    use gtk::glib::{ControlFlow, timeout_add_local};
+    let Some(main) = staying(app).filter(|_| IS_LEFT.load(Ordering::Acquire)) else {
+        return;
+    };
+    lets_go(app, MAIN);
+    timeout_add_local(HOLDS, move || {
+        if crate::press::is_held(&main) {
+            return ControlFlow::Continue;
+        }
         let _ = main.destroy();
-    }
+        ControlFlow::Break
+    });
 }
+
+/// How often it is asked whether they hold it still. The press comes with the
+/// keyboard, and is there by the first time.
+#[cfg(target_os = "linux")]
+const HOLDS: Duration = Duration::from_millis(50);
 
 /// Has a window go. The application's stays where it would take another in its
 /// place that comes before its person: its page ends at once, with all that was
-/// on it, and the window goes as they come to it.
-pub(crate) fn goes(window: &tauri::Window) -> tauri::Result<()> {
+/// on it, and the window goes as they come to CYFR.
+pub fn goes(window: &tauri::Window) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     if window.label() == MAIN && is_held_back(window.app_handle()) {
         return leaves(window);
     }
+    destroys(window)
+}
+
+fn destroys(window: &tauri::Window) -> tauri::Result<()> {
+    lets_go(window.app_handle(), window.label());
     window.destroy()
 }
 
@@ -522,12 +546,18 @@ pub fn make<R: Resource>(
     // Where CYFR is not the program in front, a window of its own opens
     // without the focus, and the system is asked to call for its person's
     // attention. One that stands for a window that was put away is put away.
-    let is_away = label == MAIN && WAS_PUT_AWAY.swap(false, Ordering::AcqRel);
+    // So is one that is held back with no other to wait behind, unless it is among
+    // the first of a program that nobody pressed for.
+    let over = staying(app).filter(|_| label == SYSTEM);
+    let is_behind = over.is_some() && is_held_back(app);
+    let is_late = !is_behind && is_held_back(app) && WAS_HERE.load(Ordering::Acquire);
+    let stands_for_one = label == MAIN && WAS_PUT_AWAY.swap(false, Ordering::AcqRel);
+    let is_away = is_late || stands_for_one;
     let calls = is_away || keyboard(app) == Keyboard::Elsewhere;
     window = window.focused(!calls);
-    let is_behind = label == SYSTEM && app.get_webview_window(MAIN).is_some() && is_held_back(app);
     window = window.visible(!is_behind);
     if label == MAIN {
+        IS_GOING.store(false, Ordering::Release);
         IS_LEFT.store(false, Ordering::Release);
         IS_UNREAD.store(false, Ordering::Release);
         window = window.title(title(app));
@@ -541,7 +571,7 @@ pub fn make<R: Resource>(
             .inner_size(520.0, 640.0)
             .prevent_overflow_with_margin(tauri::LogicalSize::new(0.0, FRAME))
             .resizable(false);
-        if let Some(main) = app.get_webview_window(MAIN) {
+        if let Some(main) = over {
             window = window.parent(&main)?;
         }
     } else {
@@ -554,6 +584,12 @@ pub fn make<R: Resource>(
             .prevent_overflow();
     }
     let window = window.center().build()?;
+    // In this same turn: on Wayland it has the front with its first picture.
+    #[cfg(target_os = "linux")]
+    if is_away && let Ok(window) = window.gtk_window() {
+        use gtk::prelude::GtkWindowExt as _;
+        window.iconify();
+    }
     window.resources_table().add(made);
     // Its page has the keyboard as soon as its person comes to the window, and
     // takes their first press. The framework sees to that where a window is
@@ -569,8 +605,8 @@ pub fn make<R: Resource>(
             focused(&its, label, *has);
         }
     });
-    // Where none is seen, no menu comes up at the name, and the program's own
-    // leads to the same.
+    // Where none is seen, the list of homes comes in the place of the menu at the
+    // name.
     if label == MAIN
         && let Err(why) = presses::sees(&window)
     {
@@ -586,8 +622,9 @@ pub fn make<R: Resource>(
     });
     if is_told.is_err() {
         // None stays open whose engine does as a page says.
-        let _ = window.destroy();
+        let _ = destroys(&window.as_ref().window());
     } else if is_away {
+        #[cfg(not(target_os = "linux"))]
         let _ = window.minimize();
     } else if is_behind {
         #[cfg(target_os = "linux")]
@@ -771,7 +808,7 @@ pub(crate) fn is_pressed(press: Option<&str>) -> bool {
 /// Brings the app before its person, who pressed for it elsewhere: what the
 /// host asks, where it asks, and the application otherwise. No system is made
 /// to where nobody did.
-pub(crate) fn front(app: &AppHandle, press: Option<String>) {
+pub fn front(app: &AppHandle, press: Option<String>) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         let is_there = |label: &&str| *label == MAIN || press.is_some() || !waits(&app);
@@ -793,9 +830,6 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
             if let Ok(window) = window.gtk_window() {
                 crate::press::front(&window, press.as_deref());
             }
-            if press.is_some() && window.label() == SYSTEM {
-                left_goes(&app);
-            }
         }
         #[cfg(not(target_os = "linux"))]
         let _ = window.unminimize();
@@ -810,19 +844,63 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
     });
 }
 
-/// The window of `label` is about to go. Where it is the one that asks, the
-/// application takes presses again before that: Windows puts another program's
-/// window in front as one goes that was over a disabled window, and the next
-/// press would be that program's.
-pub fn lets_go(app: &AppHandle, label: &str) {
+/// The application's window, where there is one and it is not about to go.
+fn staying(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    app.get_webview_window(MAIN)
+        .filter(|_| !IS_GOING.load(Ordering::Acquire))
+}
+
+/// The window of `label` is about to go.
+///
+/// Where it is the application's, what CYFR asks stands by itself from now, and
+/// is seen where it waited behind that. Else nothing would be left of CYFR to
+/// come to: Windows, a Mac, and GNOME on Wayland each take a window away with the
+/// one it belongs to, and only Windows says so.
+///
+/// Where it is the one that asks, the application takes presses again before
+/// that: Windows puts another program's window in front as one goes that was over
+/// a disabled window, and the next press would be that program's.
+pub(crate) fn lets_go(app: &AppHandle, label: &str) {
+    if label == MAIN {
+        IS_GOING.store(true, Ordering::Release);
+        if let Some(asking) = app.get_webview_window(SYSTEM) {
+            stands_alone(&asking);
+        }
+    }
     #[cfg(windows)]
     if label == SYSTEM
         && let Some(main) = app.get_webview_window(MAIN)
     {
         let _ = main.set_enabled(true);
     }
-    #[cfg(not(windows))]
-    let _ = (app, label);
+}
+
+/// The window that asks belongs to the application's no more.
+fn stands_alone(asking: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::GtkWindowExt as _;
+        shows(asking.app_handle(), asking);
+        if let Ok(window) = asking.gtk_window() {
+            window.set_modal(false);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(window) = asking.ns_window() {
+        prism_platform::stands_alone(window);
+    }
+    // One that another owned is not in the taskbar.
+    #[cfg(windows)]
+    if let Ok(window) = asking.hwnd() {
+        prism_platform::stands_alone(window);
+        let _ = asking.set_skip_taskbar(false);
+    }
+    // It went out of sight with the application's as that was put away, and no
+    // start would bring it back. It is put away itself from now.
+    #[cfg(not(target_os = "linux"))]
+    if let (Ok(false), Ok(false)) = (asking.is_visible(), asking.is_minimized()) {
+        let _ = asking.minimize();
+    }
 }
 
 /// While the host asks, the application takes no pointer and no key, for just as
@@ -838,7 +916,7 @@ pub fn arrange(app: &AppHandle) {
     names(app);
     crate::notice::arranged(app);
     let system = app.get_webview_window(SYSTEM);
-    let main = app.get_webview_window(MAIN);
+    let main = staying(app);
     #[cfg(windows)]
     let _ = hold(app, system.is_some());
     #[cfg(target_os = "macos")]
@@ -847,7 +925,7 @@ pub fn arrange(app: &AppHandle) {
     if let Some(asking) = system.as_ref().and_then(|it| it.gtk_window().ok()) {
         use gtk::prelude::GtkWindowExt as _;
         popups::close(&asking);
-        asking.set_modal(true);
+        asking.set_modal(main.is_some());
     }
     let Some(main) = main else {
         #[cfg(target_os = "linux")]

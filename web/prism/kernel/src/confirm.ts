@@ -284,6 +284,11 @@ export class Confirmations implements Home {
     this.#leave(url);
   }
 
+  /** Opens the page of its person's devices at their account, in a tab of its own. */
+  devices(): void {
+    open(new URL("/account/devices", this.#pages), "_blank", "noopener");
+  }
+
   /** Keeps a link's word in this tab, however often its page is loaded, until its door is handed it. Where the tab keeps nothing, this page alone has it. */
   keep(link: Link): void {
     try {

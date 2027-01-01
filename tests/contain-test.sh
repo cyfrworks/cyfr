@@ -50,14 +50,22 @@ until_true() {
     sleep 0.1
   done
 }
-# A process that exists and has not exited; a zombie has exited.
+# A process that exists and has not exited; a zombie has exited, once the
+# thread that is one is the last of it.
 alive() {
-  local s
+  local s IFS=$' \t\n'
   read -r s 2>/dev/null <"/proc/$1/stat" || return 1
   s=${s##*) }
-  case $s in Z*|X*) return 1 ;; esac
+  case $s in Z*) set -- $s; [ "${18}" -gt 1 ] ;; X*) return 1 ;; esac
 }
 dead() { ! alive "$1"; }
+# How many processes of session $1 have not exited. pgrep has the others too,
+# for as long as whoever they fell to has not reaped them.
+left_in() {
+  local p n=0
+  for p in $(pgrep -s "$1"); do if alive "$p"; then n=$((n + 1)); fi; done
+  echo "$n"
+}
 # Ends a process this shell started, and reaps it so Bash does not
 # announce its death.
 kill_child() { kill -KILL "$1" 2>/dev/null || :; wait "$1" 2>/dev/null || :; }
@@ -69,12 +77,12 @@ pid_of() {
 sid_of() { ps -o sid= -p "$1" | tr -d ' '; }
 watchdogs_of() { pgrep -f "__contain_watchdog .* $1\$" || :; }
 no_watchdog_of() { [ -z "$(watchdogs_of "$1")" ]; }
-session_empty() { ! pgrep -s "$1" >/dev/null; }
+session_empty() { [ "$(left_in "$1")" = 0 ]; }
 
 # Writes the calling shell $S/$1.sh from standard input, behind a prelude
-# that records its pid and sources the library.
+# that records its pid, sources the library and can count what is left.
 caller() {
-  { printf '%s\n' 'set -eu' 'echo $$ > "$S/'"$1"'.caller"' '. "$LIB"'; cat; } >"$S/$1.sh"
+  { printf '%s\n' 'set -eu' 'echo $$ > "$S/'"$1"'.caller"' '. "$LIB"'; declare -f alive left_in; cat; } >"$S/$1.sh"
 }
 clean_env=(env -u HEAVY_CHECK_HELD -u CONTAIN_REGISTRY -u CONTAIN_CLOSE_FDS -u CONTAIN_HOLD_FDS)
 run() { "${clean_env[@]}" bash "$S/$1.sh"; }
@@ -137,7 +145,7 @@ contain_start -g 3 bash -c '
   wait'
 t=$SECONDS
 st=0; contain_wait "$CONTAIN_PID" 2 3 || st=$?
-echo "$st $((SECONDS - t)) $(pgrep -s "$CONTAIN_PID" | wc -l | tr -d ' ')" > "$S/c3.result"
+echo "$st $((SECONDS - t)) $(left_in "$CONTAIN_PID")" > "$S/c3.result"
 EOF
 run_bg c3
 leader=$(pid_of c3.leader); child=$(pid_of c3.child)
@@ -643,6 +651,40 @@ until_true 10 test -e "$S/c25.stopped" || fail 'contain_stop did not return'
 dead "$leader" || fail 'the session outlived contain_stop'
 until_true 10 dead "$watchdog" || fail 'the named watchdog outlived its stopped session'
 touch "$S/c25.end"
+wait "$bg"
+
+# --- 26: a process whose first thread has ended -------------------------------
+begin '26 a process whose first thread has ended is stopped, and not taken for gone'
+# Linux calls it a zombie by that thread. So is every program of many threads
+# for a moment as it ends, while it holds its locks and its memory still.
+cat >"$S/c26.py" <<'EOF'
+import ctypes, os, signal, sys, threading, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+def goes_on():
+    while True:
+        with open(sys.argv[1], "a") as beats:
+            beats.write(".")
+        time.sleep(0.05)
+threading.Thread(target=goes_on).start()
+with open(sys.argv[2], "w") as own:
+    own.write(str(os.getpid()))
+ctypes.CDLL(None).pthread_exit(None)
+EOF
+caller c26 <<'EOF'
+contain_start -g 1 bash -c 'python3 -I "$S/c26.py" "$S/c26.beats" "$S/c26.pid" & wait'
+until [ -s "$S/c26.pid" ] && grep -q "^State:.Z" "/proc/$(cat "$S/c26.pid")/status"; do sleep 0.1; done
+t=$SECONDS
+st=0; contain_stop "$CONTAIN_PID" 1 || st=$?
+beats=$(wc -c <"$S/c26.beats")
+sleep 0.5
+echo "$st $((SECONDS - t)) $(($(wc -c <"$S/c26.beats") - beats))" > "$S/c26.result"
+EOF
+run_bg c26
+until_true 30 test -s "$S/c26.result" || fail 'contain_stop did not return'
+read -r st took beats <"$S/c26.result"
+[ "$st" = 0 ] || fail "contain_stop returned $st"
+[ "$took" -le $((1 + 15 + 1)) ] || fail "it returned after ${took}s"
+[ "$beats" = 0 ] || fail 'the process went on after contain_stop said that it was gone'
 wait "$bg"
 
 echo 'contain tests passed'

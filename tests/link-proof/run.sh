@@ -74,13 +74,20 @@
 #                by themselves, and the connection that had gone by the relay
 #                goes on or is closed, and does not stall
 #   changed      cyfr access link rotate: the computer that is connected hears the
-#                new link before the old one ends, and the command says how many
-#                did and how many were off; the old link leads nowhere, and by the
+#                new link before the old one ends and says that it has it, and the
+#                command says how many do and how many were off, the one among them
+#                that stopped a moment before and that the home still has a channel
+#                of; the old link leads nowhere, and by the
 #                new one each computer is let in as it was, by the same name of the
 #                home and the same key of its own, and nobody has to answer for it
 #   direct       the routers changed for ones that keep a port, as most at home
 #                do: a direct path opens between the two houses, and a
 #                connection by it goes on while the relay is gone
+#   replaced     alice replaces everything of her account: what her computer had
+#                open ends, the key that it had is refused, and by the one it
+#                has since it says
+#                hello at the same installation, with no door open, and comes in
+#                by her new passkey
 #   kept         once the stand-in's map offers a second region, which a
 #                start that chooses its region takes and whose node the
 #                link would then name, the link service started again, and
@@ -722,18 +729,27 @@ both_used
 step "changed: whoever is connected hears the new link first, each computer stays let in by it, and the old one leads nowhere"
 does "$NEAR" bob follow >"$WORK/follow.out" &
 follows=$!
+does "$FAR" alice follow >"$WORK/stops.out" 2>&1 &
+stops=$!
 is_following() { grep -q follows "$WORK/follow.out" || ! kill -0 "$follows" 2>/dev/null; }
 await "bob's device to stand and hear how the home is reached" 60 is_following
+is_standing() { grep -q follows "$WORK/stops.out" || ! kill -0 "$stops" 2>/dev/null; }
+await "alice's device to stand and hear it" 60 is_standing
+kill -0 "$stops" 2>/dev/null || fail "alice's device does not stand: $(tail -n 5 "$WORK/stops.out")"
+# Her computer stops as if it was switched off, and its channel is not closed.
+docker pause "$FAR" >/dev/null || fail "alice's computer was not stopped"
 cyfr_cli access link rotate --yes </dev/null >"$WORK/rotate.log" 2>&1 || fail "cyfr access link rotate failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/rotate.log" | tail -n 30)"
 another_link() { local now; now="$(held_link)" && [ -n "$now" ] && [ "$now" != "$link" ]; }
 await "cyfrd to hold another link" 90 another_link
 link="$(held_link)"
+docker unpause "$FAR" >/dev/null || fail "alice's computer did not go on"
+wait "$stops" || true
 wait "$follows" || fail "bob's device was told no new link"
 [ "$(json "$(tail -n 1 "$WORK/follow.out")" link)" = "$link" ] || fail "bob's device was told another link than the one the home has now"
 for says in "1 computer has the new link." "1 computer was off and has no other way to CYFR: open the new link in the CYFR app there."; do
   grep -qxF -- "$says" "$WORK/rotate.log" || fail "cyfr access link rotate does not say: $says"
 done
-ok "bob's device, which was connected, heard the new link before the old one ended, and the command says so, and that alice's was off"
+ok "bob's device, which was connected, has the new link before the old one ended, and the command says so, and that alice's, which stopped a moment before, was off"
 both unlisted
 was="$HOSTPORT"
 tunnel_host "$link"
@@ -758,6 +774,24 @@ docker network disconnect "${RUN}-street_street" "$standin" || fail "the relay w
 ask "$FAR" held name=alice goes=on
 docker network connect --ip "$RELAY" "${RUN}-street_street" "$standin" || fail "the relay was not put back"
 ask "$FAR" reaches name=alice within=60
+
+# `$1`'s person, at the computer `$2`, replaces everything of their account.
+replaces() {
+  local out
+  its_own "$2" "$1"
+  out="$(person replace "who=$1" "stand_in=http://127.0.0.1:$DIR_PORT" "computer.container=$2" "computer.installation=$1" \
+    "computer.key=$(cat "$WORK/$1.key")" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "$1 did not replace everything"
+  ok "$1 replaced everything of their account, and their computer's old key is refused"
+  ask "$2" removed "name=$1"
+  out="$(person anew "who=$1" "computer.container=$2" "computer.installation=$1" \
+    "computer.key=$(cat "$WORK/$1.key")" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "$1's computer does not come in by its new key"
+  [ -n "$(json "$out" device)" ] || fail "$1's computer answered $out"
+  ok "$1's computer is let in by its new key, with $1's new passkey, and nobody had to open the door"
+  ask "$2" reaches "name=$1" within=30
+}
+
+step "replaced: alice replaced everything of her account, and her only computer keeps its place at the link"
+replaces alice "$FAR"
 
 step "kept: with a second region on offer, the link service started again, then made again, keeps its region and its link"
 : >"$WORK/relay/next"

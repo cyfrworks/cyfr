@@ -13,13 +13,14 @@
 # The systems' own tools make them, and not Tauri's bundler: into every package
 # it lays a library, compiled elsewhere, for a scheme that this app has off.
 # Neither package is signed: whoever fetches one holds it to the release's
-# checksums.txt.
+# checksums.txt, and that to its signature.
 #
 # It needs appstream, desktop-file-utils, dpkg-dev, jq, libgdk-pixbuf2.0-bin,
 # rpm and what apps/prism/webview-packages.txt names, on the oldest Ubuntu the
 # app is for: what the program is linked with is asked for in the versions that
 # are there.
-# It compiles nothing, and packs no file that a desktop would not read.
+# It compiles nothing, and packs no file that a desktop would not read. What has
+# the app's name in it says @APP@ for that, or is called without it.
 set -euo pipefail
 
 [ "$#" -eq 5 ] || { echo "usage: $0 PROGRAM DIAL LICENCES DEB RPM" >&2; exit 64; }
@@ -28,6 +29,7 @@ deb=$(realpath -m "$4") rpm=$(realpath -m "$5")
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 prism=$(cd "$here/../.." && pwd)
 version=$("$prism/../../scripts/release/version.sh")
+app=$(jq -er .identifier "$prism/shell/tauri.conf.json")
 # To both systems what follows a hyphen is later than nothing, and what follows
 # a tilde earlier: 0.5.0~alpha.1 comes before 0.5.0.
 ordered=${version/-/\~}
@@ -47,44 +49,48 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$(dirname "$deb")" "$(dirname "$rpm")"
 
 tree=$work/tree
+# names FILE PLACE [MODE]: lays FILE at PLACE, with the app's name in it
+names() { sed "s/@APP@/$app/g" "$1" | install -D -m "${3:-644}" /dev/stdin "$2"; }
 install -D -m 755 "$program" "$tree/usr/bin/prism"
 install -D -m 755 "$dial" "$tree/usr/bin/cyfr-dial"
 # Not where a system keeps what it has to read of a package: one that leaves that
 # out would leave the app's own menu with nothing to open.
 install -D -m 644 "$licences" "$tree/usr/share/cyfr/licences.txt"
-install -D -m 644 "$here/run.cyfr.app.desktop" "$tree/usr/share/applications/run.cyfr.app.desktop"
-jq -r '"MimeType=" + (.plugins["deep-link"].desktop.schemes | map("x-scheme-handler/" + . + ";") | add)' \
-  "$here/../links.json" >>"$tree/usr/share/applications/run.cyfr.app.desktop"
+entry=$tree/usr/share/applications/$app.desktop
+names "$here/app.desktop" "$entry"
+"$here/../links.sh" |
+  jq -r '"MimeType=" + (.plugins["deep-link"].desktop.schemes | map("x-scheme-handler/" + . + ";") | add)' >>"$entry"
 for size in 16 32 48 64 128 256 512; do
-  icon=$tree/usr/share/icons/hicolor/${size}x$size/apps/run.cyfr.app.png
+  icon=$tree/usr/share/icons/hicolor/${size}x$size/apps/$app.png
   mkdir -p "$(dirname "$icon")"
   gdk-pixbuf-thumbnailer --size "$size" "$prism/shell/icons/icon.png" "$icon"
 done
-install -D -m 644 "$prism/platform/src/linux/run.cyfr.app.policy" "$tree/usr/share/polkit-1/actions/run.cyfr.app.policy"
+names "$prism/platform/src/linux/sign.policy" "$tree/usr/share/polkit-1/actions/$app.policy"
 
 # What a software centre says of the app once it is installed. These lines alone
 # are under CC0: whoever gathers them for a centre copies them.
 [ "$ordered" = "$version" ] && kind=stable || kind=development
-mkdir -p "$tree/usr/share/metainfo"
-cat >"$tree/usr/share/metainfo/run.cyfr.app.metainfo.xml" <<METAINFO
+told=$tree/usr/share/metainfo/$app.metainfo.xml
+mkdir -p "$(dirname "$told")"
+cat >"$told" <<METAINFO
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>run.cyfr.app</id>
+  <id>$app</id>
   <name>CYFR</name>
   <summary>$summary</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
-  <developer id="run.cyfr">
+  <developer id="${app%.*}">
     <name>CYFR Works Inc.</name>
   </developer>
   <description>
     <p>$description</p>
   </description>
   <categories>
-$(sed -n 's/^Categories=//p' "$here/run.cyfr.app.desktop" | tr ';' '\n' | sed '/^$/d; s|.*|    <category>&</category>|')
+$(sed -n 's/^Categories=//p' "$entry" | tr ';' '\n' | sed '/^$/d; s|.*|    <category>&</category>|')
   </categories>
-  <launchable type="desktop-id">run.cyfr.app.desktop</launchable>
-  <icon type="stock">run.cyfr.app</icon>
+  <launchable type="desktop-id">$app.desktop</launchable>
+  <icon type="stock">$app</icon>
   <url type="homepage">https://cyfr.run</url>
   <url type="bugtracker">https://github.com/cyfrworks/cyfr/issues</url>
   <url type="vcs-browser">https://github.com/cyfrworks/cyfr</url>
@@ -94,8 +100,8 @@ $(sed -n 's/^Categories=//p' "$here/run.cyfr.app.desktop" | tr ';' '\n' | sed '/
   </releases>
 </component>
 METAINFO
-desktop-file-validate "$tree/usr/share/applications/run.cyfr.app.desktop" >&2
-appstreamcli validate --no-net "$tree/usr/share/metainfo/run.cyfr.app.metainfo.xml" >&2
+desktop-file-validate "$entry" >&2
+appstreamcli validate --no-net "$told" >&2
 for script in "$here/postinst" "$here/prerm"; do sh -n "$script"; done
 
 cat >"$work/cyfr.spec" <<SPEC
@@ -122,7 +128,7 @@ rpmbuild -bb --quiet --define "_topdir $work/rpm" --define "_rpmdir $work/made" 
   --define '__os_install_post %{nil}' --define 'debug_package %{nil}' --define '_build_id_links none' "$work/cyfr.spec" >&2
 
 # Ubuntu keeps from a program without a profile what the sandbox needs.
-install -D -m 644 "$here/apparmor" "$tree/etc/apparmor.d/run.cyfr.app"
+names "$here/apparmor" "$tree/etc/apparmor.d/$app"
 mkdir -p "$work/source/debian" "$tree/DEBIAN"
 printf 'Source: cyfr\n\nPackage: cyfr\nArchitecture: any\n' >"$work/source/debian/control"
 links=$(cd "$work/source" && dpkg-shlibdeps -O "$tree/usr/bin/prism")
@@ -139,7 +145,7 @@ Depends: ${links#shlibs:Depends=}$(printf ', %s' "${beside[@]}" polkitd)
 Description: $summary
 $(sed 's/^/ /' <<<"$description")
 CONTROL
-install -m 755 "$here/postinst" "$here/prerm" "$tree/DEBIAN/"
+for script in postinst prerm; do names "$here/$script" "$tree/DEBIAN/$script" 755; done
 
 dpkg-deb --root-owner-group --build "$tree" "$deb" >&2
 mv "$work/made/made.rpm" "$rpm"

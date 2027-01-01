@@ -157,10 +157,12 @@ quarters_free() {
 }
 host_free() { until_true 30 quarters_free; }
 registries() { find "$TMPDIR" -maxdepth 1 -name 'contain-registry.*' | wc -l | tr -d ' '; }
-# A check killed outright, or one whose survivors outlived KILL, leaves
-# its registry file and its holder record, which stays until its run is
-# finished (its pid, group and watchdog gone) and its quarter's next holder
-# replaces it; nothing else.
+# A check killed outright while it runs, or one whose survivors outlived
+# KILL, leaves its registry file and its holder record, which stays until
+# its run is finished (its pid, group and watchdog gone) and its quarter's
+# next holder replaces it; nothing else. One killed while it waits leaves
+# its ticket, which the next check's scan removes: a case that kills one so
+# has a later check.
 run_finished() {
   local line pid group watchdog
   line=$(head -n 1 "$1")
@@ -1390,6 +1392,26 @@ t_survivor() {
   [ ! -e "$scratch/lock.quarter1.holder" ] || fail "a finished run left its record: $(cat "$scratch/lock.quarter1.holder")"
   wait "$v" || :
 }
+# One whose first thread has ended lives on in the others, though Linux
+# calls it a zombie by that one.
+t_survivor_threads() {
+  local v s=0
+  survivor_stub
+  python3 -I -c '
+import ctypes, sys, threading, time
+def goes_on():
+    time.sleep(4)
+    open(sys.argv[1], "w").close()
+threading.Thread(target=goes_on).start()
+ctypes.CDLL(None).pthread_exit(None)' "$scratch/survivor.ended" & v=$!
+  echo "$v" > "$scratch/survivor.pid"
+  until_true 10 grep -q '^State:.Z' "/proc/$v/status" || fail 'its first thread did not end'
+  STUB_SURVIVOR=$v "${clean[@]}" bash "$scratch/stub/heavy-check.sh" -- true >"$scratch/out" 2>"$scratch/err" || s=$?
+  [ "$s" = 1 ] || fail "a clean exit with a survivor exited $s"
+  [ -e "$scratch/survivor.ended" ] || fail 'the host was handed on while a thread of the survivor ran'
+  has_line "^==> heavy-check: outlived KILL: $v; waiting up to 60s" "$scratch/err" || fail 'did not name the survivor'
+  wait "$v" || :
+}
 t_survivor_remains() {
   local v s=0
   survivor_stub
@@ -1680,7 +1702,10 @@ t_await_reused() {
   reused
   "${hc[@]}" -- sleep 120 >>"$scratch/task" 2>&1 &
   p=$!; started+=("$p")
-  until_true 10 has_line "^_START=$p\$" "$scratch/task" || fail 'the producer did not start'
+  # It is killed once it runs. One killed while it waits leaves its ticket
+  # for the next check's scan, and no check comes after this one.
+  until_true 10 has_line "^_START=$p\$" "$scratch/task" && until_true 10 has_line '^==> heavy-check: running' "$scratch/task" ||
+    fail 'the producer did not start'
   kill -KILL "$p"; wait "$p" 2>/dev/null || :
   [ "$(AWAIT_POLL_SECONDS=1 AWAIT_PID=$p await "$scratch/task" '' 60)" = 3 ] || fail "a reused file's old 0 answered a run that died"
   host_free || fail "the killed producer's command kept the host"
@@ -1773,7 +1798,7 @@ cases=(
   all_or_none stopped_take admission_stopped ticket_order admission_two_stopped stopped_holder
   waiters_skipped run_record record_watchdog environment status queued_repeat
   hold hold_frame stage_side_by_side term int hup usr1 quarter_stop term_queued int_queued hup_queued
-  refusals leftover sigkill nested_session registry_nested survivor survivor_remains killed_record record_line record_always record_whole record_grammar
+  refusals leftover sigkill nested_session registry_nested survivor survivor_threads survivor_remains killed_record record_line record_always record_whole record_grammar
   record_before_quarter
   placed_containers
   await_result await_died await_line await_nested await_bare await_reused await_explicit

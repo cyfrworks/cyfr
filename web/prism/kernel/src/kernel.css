@@ -96,6 +96,7 @@ button.approve:disabled:not([aria-busy]) { border-color: var(--border-default); 
 :is(input, select, textarea):focus-visible { outline: 2px solid transparent; outline-offset: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
 input[aria-invalid="true"]:focus-visible { border-color: var(--status-bad); }
 .status { min-height: 1.45em; margin: 8px 0 0; }
+.answers button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .answers .status { flex-basis: 100%; margin: 0; }
 /* While it says nothing it has no room and leaves no gap among the answers, and is there for whoever hears it speak. */
 .answers .status:empty { position: absolute; min-height: 0; }
@@ -111,6 +112,14 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 .surface .answers { background: var(--surface-ground); }
 /* What is signed for stands in a box of its own, raised from the ground. */
 .surface dialog :is(dl, pre) { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
+/* The system dims what lies behind its own window, and covers all but the top of it. So the words that say what it asks for have the strongest ink there is, by night too, and large letters, and nothing stands between them. */
+.surface dialog[data-under] { --surface-ground: Canvas; color-scheme: light; }
+[data-under] :is(h2, p, dt, dd) { margin-block: 0; color: CanvasText; font-weight: var(--weight-semibold); }
+[data-under] :is(p, dt, dd) { font-size: 1.15rem; }
+[data-under] h2 { margin-block-end: 6px; font-size: 1.3rem; font-weight: var(--weight-bold); }
+[data-under] p { margin-block-end: 12px; }
+.surface dialog dl.asked { margin: 0 0 4px; padding: 0; border: 0; background: none; }
+.asked .address { word-break: break-all; }
 /* While the computer asks whether its person is there, and while the CYFR is waited for, something moves over the answers, and moves none of them. */
 [data-goes-on] .answers::before { content: ""; position: absolute; inset: -2px 0 auto; height: 3px; background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat 0 0 / 38% 100%, var(--status-good-soft); animation: slides 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
 @keyframes slides { from { background-position: -60% 0, 0 0; } to { background-position: 160% 0, 0 0; } }
@@ -177,7 +186,8 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .bust { display: grid; place-items: end center; width: 72px; height: 72px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 20px; background: var(--surface-raised); }
 .bust svg { display: block; width: 74px; height: 74px; }
 /* As whom a page is, said before anything else on it. */
-.whom { margin: 0 0 6px; color: var(--ink-muted); font-size: 0.87rem; }
+.whom, .hint { margin: 0 0 6px; color: var(--ink-muted); font-size: 0.87rem; }
+.hint { margin: 14px 0 0; }
 /* What says that the app goes on by itself. */
 .goes-on { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--ink-secondary); }
 .medal { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 20px; }
