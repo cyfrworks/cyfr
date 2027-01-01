@@ -195,6 +195,10 @@ const UNTOLD: &str =
 const UNASKED: &str = "it answers asked, and turn_card: none asks nobody";
 const UNPLACED: &str = "a thread's scope needs an argument that names the thread, \
      and a shared one's a required one";
+const UNRECORDED: &str =
+    "recorded: false is for a read, and for program.input alone of what does something";
+const TYPED_TWICE: &str =
+    "program.input would be typed twice if it were asked again: it needs replay: never";
 const SHOWN: &str = "a sealed secret is labelled or the resource: either is shown to a person";
 
 /// The one shape of a destination, as the schema has it.
@@ -539,16 +543,17 @@ fn of_operations() -> Vec<Planted> {
         ),
         (
             "an unrecorded write",
-            vec![op("recorded", json!(false))],
-            "recorded: false is for a read alone",
+            vec![op("recorded", json!(false)), op("replay", json!("never"))],
+            UNRECORDED,
         ),
         (
             "an unrecorded destruction",
             vec![
                 op("recorded", json!(false)),
+                op("replay", json!("never")),
                 op("effect", json!("destructive")),
             ],
-            "recorded: false is for a read alone",
+            UNRECORDED,
         ),
         (
             "a read that reduces authority",
@@ -1545,6 +1550,28 @@ fn what_a_home_says_once_is_never_asked_again() {
     }
 }
 
+/// What is typed into a program's terminal is the one thing that is done and
+/// not recorded, and nothing else that is asked of a program is.
+#[test]
+fn what_is_typed_into_a_program_alone_is_done_and_not_recorded() {
+    let typed = |name: &str, replay: &str| {
+        let unrecorded = vec![
+            op("effect", json!("execute")),
+            op("recorded", json!(false)),
+            op("replay", json!(replay)),
+        ];
+        let refused = named("program", "opus", name, unrecorded);
+        said_of(&refused, name).join("; ")
+    };
+    assert_eq!(typed("program.input", "never"), "");
+    for replay in ["keyed", "safe"] {
+        assert_eq!(typed("program.input", replay), TYPED_TWICE, "{replay}");
+    }
+    for other in ["program.session", "program.type", "program.inputs"] {
+        assert_eq!(typed(other, "never"), UNRECORDED, "{other}");
+    }
+}
+
 /// There is no way to give a type two others at once, so a secret in one is
 /// in no type at all: what a contract may be written in is closed.
 #[test]
@@ -1778,6 +1805,7 @@ fn every_rule_has_a_violation_planted() {
         "it says whom something is shared with: it needs the argument audience, and requires it",
     );
     operations.insert(PUBLISHES);
+    operations.insert(TYPED_TWICE);
     operations.insert(SHOWS_A_CODE);
     assert_eq!(
         operations,
@@ -2122,6 +2150,10 @@ fn a_type_that_is_not_closed_and_bounded_is_refused() {
             text(json!({ "x-rust": "prima::EntryId" })),
             "\"examples\" is a required property",
         ),
+        (
+            text(json!({ "contentEncoding": "base64" })),
+            "\"base64url\" was expected",
+        ),
         (json!({ "type": "null" }), "\"null\" is not one of"),
         (
             json!({ "type": ["string", "null"], "maxLength": 9 }),
@@ -2308,6 +2340,14 @@ fn a_family_is_its_owners_and_its_names_are_its_own() {
                 json!(["msg_01a09fee-045b-770b-b745-a62792bb8798"]),
             )],
             "an example is not written as its type is",
+        ),
+        (
+            "an example that is not written in the encoding",
+            vec![title(json!({
+                "type": "string", "maxLength": 4, "contentEncoding": "base64url",
+                "examples": ["a+b"]
+            }))],
+            "an example is not written in base64url",
         ),
         (
             "a type of an operation's own name",

@@ -15,6 +15,16 @@ use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
 
 pub(crate) struct Settled(pub(crate) Engine);
 
+/// How a card was settled, as the turn that waits at it is told.
+pub(crate) fn outcome(settled: &CardSettled) -> Settlement {
+    match settled.answer() {
+        CardAnswer::AsksAgain if settled.allowed => Settlement::Allowed,
+        CardAnswer::AsksAgain => Settlement::Gone,
+        CardAnswer::No => Settlement::Denied,
+        CardAnswer::Nobody => Settlement::Unanswered,
+    }
+}
+
 impl Consumer for Settled {
     type Domain = AquaTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
@@ -33,14 +43,8 @@ impl Consumer for Settled {
             // Their yes is as old as the place of the record that says it,
             // however late this hears of it.
             let said_yes = settled.allowed.then(|| record.seq());
-            let outcome = match settled.answer() {
-                CardAnswer::AsksAgain if settled.allowed => Settlement::Allowed,
-                CardAnswer::AsksAgain => Settlement::Gone,
-                CardAnswer::No => Settlement::Denied,
-                CardAnswer::Nobody => Settlement::Unanswered,
-            };
             let turns = engine.turns(tx, &rows);
-            let next = turns.card_settled(settled.card, outcome, said_yes)?;
+            let next = turns.card_settled(settled.card, outcome(&settled), said_yes)?;
             engine.starts_after(tx, next.into_iter().collect());
         }
         Ok(Reaction::Done)

@@ -3,12 +3,13 @@
 
 // What the proofs drive a browser by, against one that fails as it opens:
 // whoever asked for it is told, and nothing of it is left. Nor is anything
-// left of one whose proof is killed. And that no proof clicks on nothing.
+// left of one whose proof is killed. On Linux it hears nothing of the
+// machine's network. And no proof clicks on nothing.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -32,31 +33,49 @@ server.on("upgrade", (request, socket) => {
 server.listen(0, "127.0.0.1", () => writeFileSync(profile + "/DevToolsActivePort", server.address().port + "\\n"));
 `;
 
+/** Has `browser` be one whose program is `program`, for `run`. What it writes goes into `own` of the folder, where nobody else's does. */
+async function stoodIn(program: string, run: (browser: () => Promise<unknown>, folder: string, own: string) => Promise<void>) {
+  const folder = await mkdtemp(join(tmpdir(), "prism-fake-browser-"));
+  const own = join(folder, "own");
+  const { TMPDIR } = process.env;
+  try {
+    process.env.TMPDIR = own;
+    await mkdir(own);
+    process.env.CHROME = join(folder, "chrome");
+    await writeFile(process.env.CHROME, program, { mode: 0o755 });
+    // Read anew, with the browser it is to start.
+    const { browser } = await import(`${DRIVER}?${folder}`);
+    await run(browser, folder, own);
+  } finally {
+    delete process.env.CHROME;
+    if (TMPDIR === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = TMPDIR;
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 for (const [how, end, why] of [
   ["drops its connection", "socket.destroy()", /connection is gone/],
   ["ends", "process.exit(1)", /connection is gone|ended as it started/],
 ] as const) {
-  test(`a browser that ${how} at its first request is said to, and leaves nothing`, { timeout: 10_000 }, async () => {
-    const folder = await mkdtemp(join(tmpdir(), "prism-fake-browser-"));
-    const { TMPDIR } = process.env;
-    try {
-      // What it writes goes where nobody else's does.
-      process.env.TMPDIR = join(folder, "own");
-      await mkdir(process.env.TMPDIR);
-      process.env.CHROME = join(folder, "chrome");
-      await writeFile(process.env.CHROME, FAKE.replace("END", end), { mode: 0o755 });
-      // Read anew, with the browser it is to start.
-      const { browser } = await import(`${DRIVER}?${end}`);
+  test(`a browser that ${how} at its first request is said to, and leaves nothing`, { timeout: 10_000 }, () =>
+    stoodIn(FAKE.replace("END", end), async (browser, _, own) => {
       await assert.rejects(browser(), why);
-      assert.deepEqual(await readdir(process.env.TMPDIR), []);
-    } finally {
-      delete process.env.CHROME;
-      if (TMPDIR === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = TMPDIR;
-      await rm(folder, { recursive: true, force: true });
-    }
-  });
+      assert.deepEqual(await readdir(own), []);
+    }));
 }
+
+test("a browser on Linux hears nothing of the machine's network interfaces, and is reached all the same", { skip: process.platform !== "linux", timeout: 10_000 }, () => {
+  assert.notDeepEqual(networkInterfaces(), {}, "the control: whoever starts it hears of them");
+  const tells = `let heard = "nothing";
+try { heard = Object.keys(require("node:os").networkInterfaces()).join(); } catch {}
+require("node:fs").writeFileSync(__dirname + "/heard", heard);
+`;
+  return stoodIn(FAKE.replace("END", "socket.destroy()") + tells, async (browser, folder) => {
+    await assert.rejects(browser(), /connection is gone/);
+    assert.equal(await readFile(join(folder, "heard"), "utf8"), "nothing");
+  });
+});
 
 // A display, as far as the browser on it knows.
 const DISPLAY = `#!${process.execPath}

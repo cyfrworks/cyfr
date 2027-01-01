@@ -62,39 +62,47 @@ fn made(acts: &[Act]) -> Option<u64> {
 /// word that they quit, and before the shell has carried out what comes of it.
 #[test]
 fn nothing_is_signed_once_the_program_ends() {
-    for (is_their_word, is_signed_before) in
-        [(true, false), (true, true), (false, false), (false, true)]
-    {
-        let mut app = App::live();
-        app.writes("half a");
-        app.card("alice", &confirmation("alice", 1));
-        app.takes_up();
-        app.verdict("sign");
-        app.did();
-        if is_their_word {
-            assert_eq!(app.quits(), ["say \"unsent\""]);
-            app.pass(READS_MS);
+    type Ends = fn(&mut Homes, Now) -> Vec<Act>;
+    let ends: [(Ends, Option<&str>); 3] = [
+        (Homes::quits, Some("quit")),
+        (|homes, now| homes.gives_way(true, now), Some("give way")),
+        (Homes::signs_no_more, None),
+    ];
+    for (ends, by_their_word) in ends {
+        for is_signed_before in [false, true] {
+            let mut app = App::live();
+            app.writes("half a");
+            app.card("alice", &confirmation("alice", 1));
+            app.takes_up();
+            app.verdict("sign");
+            app.did();
+            if by_their_word.is_some() {
+                let now = app.now();
+                let acts = ends(&mut app.homes, now);
+                app.done(acts);
+                assert_eq!(app.did(), ["say \"unsent\""]);
+                app.pass(READS_MS);
+            }
+            if is_signed_before {
+                app.attends();
+            }
+            let now = app.now();
+            let acts = ends(&mut app.homes, now);
+            if !is_signed_before {
+                app.attends();
+            }
+            app.done(acts);
+            let did = app.did();
+            if let Some(word) = by_their_word {
+                assert_eq!(did.last().map(String::as_str), Some(word));
+            }
+            assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
+            let settles = app.sent["alice"]
+                .iter()
+                .filter(|it| it["op"] == "system.settle");
+            let signed = settles.filter(|it| it["args"]["signed"].is_string());
+            assert_eq!(signed.count(), usize::from(is_signed_before));
         }
-        if is_signed_before {
-            app.attends();
-        }
-        let now = app.now();
-        let acts = match is_their_word {
-            true => app.homes.quits(now),
-            false => app.homes.signs_no_more(now),
-        };
-        if !is_signed_before {
-            app.attends();
-        }
-        app.done(acts);
-        let did = app.did();
-        assert_eq!(did.iter().any(|it| it == "quit"), is_their_word);
-        assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
-        let settles = app.sent["alice"]
-            .iter()
-            .filter(|it| it["op"] == "system.settle");
-        let signed = settles.filter(|it| it["args"]["signed"].is_string());
-        assert_eq!(signed.count(), usize::from(is_signed_before));
     }
 }
 
@@ -133,6 +141,68 @@ fn whoever_quits_with_something_not_sent_is_told_first_and_leaves_at_the_next_pr
     app.quits();
     app.submits(&json!({"page": "unsent"}));
     assert_eq!(app.did(), ["quit"]);
+}
+
+/// The system let no window of the app's come before them, so they know of nothing
+/// yet, however long it stood there.
+#[test]
+fn a_press_counts_only_once_what_goes_was_before_them() {
+    let comes_not = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.came_not(now);
+        app.done(acts);
+        app.did();
+    };
+    for leaves in [App::quits, App::signs_out] {
+        let mut app = App::live();
+        app.writes("half a");
+        for _ in 0..3 {
+            assert!(leaves(&mut app).is_empty());
+            app.pass(5_000);
+            comes_not(&mut app);
+            app.pass(5_000);
+        }
+        // This press has it before them, and the next is a word of theirs.
+        assert!(leaves(&mut app).is_empty());
+        app.pass(READS_MS - 1);
+        assert!(leaves(&mut app).is_empty());
+        app.pass(READS_MS);
+        assert!(!leaves(&mut app).is_empty());
+
+        // Whoever saw it and went knows of it.
+        let mut app = App::live();
+        app.writes("half a");
+        leaves(&mut app);
+        let now = app.now();
+        app.homes.is_come(true, now);
+        app.homes.attended(false);
+        app.pass(READS_MS);
+        assert!(!leaves(&mut app).is_empty());
+
+        // Or they come to it by themselves.
+        let mut app = App::live();
+        app.writes("half a");
+        leaves(&mut app);
+        comes_not(&mut app);
+        let now = app.now();
+        assert!(app.homes.is_come(true, now).is_empty());
+        app.pass(READS_MS);
+        assert!(!leaves(&mut app).is_empty());
+    }
+    // One that cannot say it keeps nobody.
+    let mut app = App::live();
+    app.writes("half a");
+    let quits = |app: &mut App| {
+        let now = app.now();
+        app.homes.quits(now)
+    };
+    assert!(made(&quits(&mut app)).is_some());
+    app.clock.pass(3_000);
+    comes_not(&mut app);
+    assert!(matches!(
+        quits(&mut app)[..],
+        [.., Act::Quit { failed: false }]
+    ));
 }
 
 /// A newer app lies in this one's place, and its person starts it: it begins at

@@ -180,6 +180,7 @@
                 "$repeat": [
                   [
                     {
+                      "answered_at": 9007199254740991,
                       "avatar": {
                         "glow": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                         "palette": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

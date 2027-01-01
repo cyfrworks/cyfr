@@ -45,8 +45,8 @@ export type Link = { kind: "setup"; token: string } | { kind: "invite"; code: st
 /** The changes a form of the kernel's asks for by what its person filled in there, which is kept nowhere else. Any other is one press beside what it changes. */
 export const FILLED: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "share.create", "vault.authorize", "vault.put"]);
 
-/** The operations the home answers once only (`replay: never`): never sent twice. */
-export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "session.unlock", "vault.authorize"]);
+/** The operations the home does once for each time it is asked (`replay: never`): never sent twice. */
+export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "program.input", "session.unlock", "vault.authorize"]);
 
 /**
  * The origin of the account's pages a kernel document names as its directory,

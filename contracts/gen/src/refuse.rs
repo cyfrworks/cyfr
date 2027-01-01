@@ -107,6 +107,11 @@ const CARD_TYPE: &str = "prima::CardId";
 /// renaming it, refusing a device or letting it in.
 const BY_ARGUMENTS: [&str; 2] = ["channel.update", "vault.update"];
 
+/// What a person types into a program's terminal, as their password at its
+/// maker's: it may be a secret, and is written down nowhere. It is this one, and
+/// no kind of operation (SECURITY.md §1.3).
+const TYPED: &str = "program.input";
+
 /// Names of types that the generated Rust or TypeScript has of its own.
 const TAKEN_TYPES: [&str; 14] = [
     "Array",
@@ -135,7 +140,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 42] = [
+const OF_OPERATIONS: [Rule<Operation>; 43] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -173,9 +178,15 @@ const OF_OPERATIONS: [Rule<Operation>; 42] = [
         "its answer holds a secret that is said once: it needs replay: never",
         |_, op| SAID_ONCE.contains(&&*op.name) && op.replay != "never",
     ),
-    ("recorded: false is for a read alone", |_, op| {
-        !op.recorded && !is_read(op)
-    }),
+    (
+        "recorded: false is for a read, and for program.input alone of what does something",
+        |_, op| !op.recorded && !is_read(op) && op.name != TYPED,
+    ),
+    // No row holds a key of it.
+    (
+        "program.input would be typed twice if it were asked again: it needs replay: never",
+        |_, op| op.name == TYPED && op.replay != "never",
+    ),
     // A person is told of each call what came of it, and only its owner knows
     // which answer says that nothing did.
     (
@@ -974,6 +985,7 @@ fn of_type(kind: &Type) -> Vec<&'static str> {
             min,
             max,
             rust,
+            is_base64url,
             examples,
         } => {
             let within = |text: &String| (*min..=*max).contains(&(text.chars().count() as u64));
@@ -990,6 +1002,10 @@ fn of_type(kind: &Type) -> Vec<&'static str> {
                 (
                     !examples.iter().all(is_one),
                     "an example is not written as its type is",
+                ),
+                (
+                    *is_base64url && !examples.iter().all(|it| written::is_base64url(it)),
+                    "an example is not written in base64url",
                 ),
             ])
         }

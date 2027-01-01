@@ -40,6 +40,37 @@ func windowHideNoMore() {
   MainActor.assumeIsolated { waitsNoMore() }
 }
 
+/// How the program's windows stand with the Dock that are on their way there, are
+/// there or come from there, by their addresses. AppKit says of one that goes that it
+/// is not there yet, and of one that comes back that it is so no more.
+@MainActor private var inDock: [UInt: Bool] = [:]
+
+@MainActor private let hearsOfTheDock: Void = {
+  func hears(_ name: Notification.Name, _ then: @escaping @MainActor @Sendable (UInt) -> Void) {
+    NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { told in
+      let window = told.object as? NSWindow
+      MainActor.assumeIsolated { if let window { then(address(window)) } }
+    }
+  }
+  hears(NSWindow.willMiniaturizeNotification) { inDock[$0] = false }
+  hears(NSWindow.didMiniaturizeNotification) { inDock[$0] = true }
+  hears(NSWindow.didDeminiaturizeNotification) { inDock[$0] = nil }
+  hears(NSWindow.willCloseNotification) { inDock[$0] = nil }
+}()
+
+/// Whether the program's window at the address `window` is in the Dock or goes there,
+/// which is 1, or is on its way back, which is 2. It is called on the main thread, and
+/// before the first window.
+@_cdecl("prism_window_in_dock")
+func windowInDock(_ window: UInt) -> UInt8 {
+  MainActor.assumeIsolated {
+    _ = hearsOfTheDock
+    guard let isThere = inDock[window] else { return 0 }
+    let its = NSApplication.shared.windows.first { address($0) == window }
+    return isThere && its?.isMiniaturized == false ? 2 : 1
+  }
+}
+
 /// Has the program be the one in front. A window of its that is on its way out of
 /// the Dock has the keyboard only then. It is called on the main thread, as its
 /// person presses for it.

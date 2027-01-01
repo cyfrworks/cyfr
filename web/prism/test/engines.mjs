@@ -26,6 +26,7 @@ async function playwright(engine) {
       await page.mouse.wheel(0, by);
     },
     type: (text) => page.keyboard.type(text, { delay: 40 }),
+    key: (name) => page.keyboard.press(name),
     resize: (width, height) => page.setViewportSize({ width, height }),
     close: () => launched.close(),
   };

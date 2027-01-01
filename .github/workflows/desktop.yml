@@ -8,7 +8,7 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: never
   FOR_RELEASE: ${{ inputs.release || false }}
-  KEPT_DAYS: ${{ inputs.release && 30 || 1 }}
+  KEPT_DAYS: ${{ inputs.release && github.event_name == 'push' && 30 || 1 }}
   A_TEST: ${{ !inputs.release && '-test' || '' }}
 jobs:
   web:
@@ -219,18 +219,6 @@ jobs:
         path: program.tar
         if-no-files-found: error
         retention-days: ${{ env.KEPT_DAYS }}
-    - name: Compile an installer that says it is of an older version
-      env:
-        DIAL: dial
-        LICENCES: licences.txt
-      run: apps/prism/package/tauri.sh bundle --bundles nsis --config '{"version":"0.0.1"}'
-    - name: Set that installer aside with the run
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: older-windows-${{ matrix.architecture }}
-        path: apps/prism/target/release/bundle/nsis/*.exe
-        if-no-files-found: error
-        retention-days: ${{ env.KEPT_DAYS }}
     - name: Compile one whose application was taken over, and one of an older version
       env:
         DIAL: dial
@@ -340,7 +328,7 @@ jobs:
         if-no-files-found: error
         retention-days: ${{ env.KEPT_DAYS }}
   windows-proof:
-    name: The installer, proved on Windows (${{ matrix.architecture }}, ${{ matrix.n }})
+    name: The installer, proved on Windows (${{ matrix.architecture }}, ${{ matrix.machine }})
     needs:
     - web
     - windows-sign
@@ -353,9 +341,10 @@ jobs:
         architecture: ${{ fromJSON(needs.web.outputs.windows) }}
         machine:
         - windows-11-arm
-        n:
-        - 1
-        - 2
+        - windows-2025
+        exclude:
+        - architecture: arm64
+          machine: windows-2025
     defaults:
       run:
         shell: bash
@@ -400,7 +389,7 @@ jobs:
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: pictures-windows-${{ matrix.architecture }}-${{ matrix.n }}
+        name: pictures-windows-${{ matrix.architecture }}-${{ matrix.machine }}
         path: pictures
         retention-days: ${{ env.KEPT_DAYS }}
 'on':

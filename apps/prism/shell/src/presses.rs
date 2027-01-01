@@ -77,8 +77,7 @@ fn still_counts<One>(last: Option<(Instant, One)>) -> Option<One> {
 /// for whom an assistive program presses did not press here, and no system says of
 /// that what a page cannot say as well.
 pub(crate) fn was_one_lately() -> bool {
-    SEEN.get()
-        .is_some_and(|at| at.elapsed() < Duration::from_millis(900))
+    SEEN.get().is_some_and(|at| at.elapsed() < COUNTS)
 }
 
 /// Sees what is pressed in `window` from now, and nothing that was before.

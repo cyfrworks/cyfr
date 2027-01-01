@@ -18,12 +18,14 @@ use prima::seal::sealed_len;
 use prima::task::BoxFuture;
 use prima::teller::MAX_FORM_BYTES;
 use prima::{Class, GuestCase, Reason, Refusal, RunId, ScopeSet, b64};
-use sanctum::cards::{LineKind, StorageAction};
+use sanctum::cards::{Fact, LineKind, StorageAction, WRITE_NOT_SHOWN};
+use sanctum::writes::Writes;
 
 use super::shown::Stopped;
 use super::{Gone, Guarded, Halt, Live, Looked, Of, Step, answered, denied, once, unread};
 use crate::core::storage::{Act, covering, path_of, unnamed};
 use crate::core::{Asked, Line, Standing, standing};
+use crate::files::asks::{Brings, Was};
 use crate::files::{KEEPS_CHANGING, TRIES};
 use crate::locus::calls::{Stored, read_storage};
 use crate::locus::host::Answer;
@@ -207,6 +209,11 @@ pub(crate) trait Tree: Send + Sync {
         most: u64,
     ) -> BoxFuture<'a, Result<Found, Refusal>>;
 
+    /// What is at `path`, to be shown to its person beside what takes its place.
+    /// It is no act of the run's: that is told nothing of it, and has read nothing
+    /// by it.
+    fn was<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<Was, Refusal>>;
+
     /// The names directly in `folder`, each folder's with its slash.
     fn list<'a>(
         &'a self,
@@ -241,6 +248,17 @@ fn named(act: Act, path: &str, contents: Option<&[u8]>, was: Option<Digest>) -> 
         named += &format!("\n{was}");
     }
     Digest::of(named.as_bytes())
+}
+
+impl Guarded {
+    /// The same, with what it would leave in a file for its person to read.
+    fn showing(mut self, (leaves, facts): (Writes, Vec<Fact>)) -> Self {
+        if let LineKind::Storage { writes, .. } = &mut self.kind {
+            *writes = Some(leaves);
+            self.facts = facts;
+        }
+        self
+    }
 }
 
 /// Its person lets something be written, which is not stored yet. Nothing of
@@ -404,7 +422,14 @@ impl Opus {
                 Ok(room) => room,
                 Err(why) => return self.not_brought(of, &why, Came::Nowhere).await,
             };
-            if let Err(stopped) = self.may_be_put(&of, stored).await {
+            let may_be_put = match self.may_be_put(&of, stored).await {
+                Err(Stopped::Failed(why)) if why == WRITE_NOT_SHOWN => match &path {
+                    Some(path) => self.asks_showing(&of, stored, (&by, path)).await,
+                    None => continue,
+                },
+                decided => decided,
+            };
+            if let Err(stopped) = may_be_put {
                 return stopped.answer(stored.ask_no);
             }
             // It was answered since it was found to need no decision.
@@ -414,7 +439,7 @@ impl Opus {
                 Err(NotBrought { why, .. }) if why == KEEPS_CHANGING => continue,
                 Err(NotBrought { why, came }) => return self.not_brought(of, &why, came).await,
             };
-            match self.puts(&of, stored, Some(puts)).await {
+            match self.puts(&of, stored, (Some(puts), None)).await {
                 Ok(()) => {
                     let done = if act == Act::Append {
                         "appended"
@@ -428,6 +453,8 @@ impl Opus {
                     ]));
                 }
                 Err(Stopped::Undone(why)) if why == KEEPS_CHANGING => {}
+                // Its person took back meanwhile what they had allowed.
+                Err(Stopped::Failed(why)) if why == WRITE_NOT_SHOWN => {}
                 Err(stopped) => {
                     return self.stopped(of, stored.ask_no, stopped, Came::Begun).await;
                 }
@@ -440,15 +467,54 @@ impl Opus {
     /// stand. Its person is asked where they have to be, and nothing is kept
     /// of it where it may.
     async fn may_be_put(&self, of: &Of, stored: &Arc<Stored>) -> Result<(), Stopped> {
-        match self.puts(of, stored, None).await {
+        match self.puts(of, stored, (None, None)).await {
             Err(Stopped::Undone(why)) if why == NOTHING_BROUGHT => Ok(()),
             decided => decided,
         }
     }
 
+    /// The same of a write that nobody allowed: its person is asked with what it
+    /// would leave before them. What is there is read for that card and for nothing
+    /// else. The run is told none of it, and so not that the file is another each
+    /// time either: the card says that.
+    async fn asks_showing(
+        &self,
+        of: &Of,
+        stored: &Arc<Stored>,
+        (by, path): (&By, &str),
+    ) -> Result<(), Stopped> {
+        let given = stored.contents.as_deref().unwrap_or_default();
+        let mut tries = 0..TRIES;
+        loop {
+            let is_last = tries.next().is_none();
+            let brings = match is_last {
+                _ if stored.act == Act::Append => Brings::added(given),
+                true => Brings::over(given, &Was::CHANGING),
+                false => {
+                    let was = self.tree.was(by, path).await;
+                    Brings::over(given, &was.map_err(Stopped::Failed)?)
+                }
+            };
+            let asked = self.puts(of, stored, (None, Some(Arc::new(brings))));
+            match asked.await {
+                Err(Stopped::Undone(why)) if why == NOTHING_BROUGHT => return Ok(()),
+                // Another is there by now, which is to be read.
+                Err(Stopped::Undone(why)) if why == KEEPS_CHANGING && !is_last => {}
+                decided => return decided,
+            }
+        }
+    }
+
     /// Has what was brought put in its place, in the transaction that decides
-    /// that it may be. Without any it comes to `NOTHING_BROUGHT` where it may.
-    async fn puts(&self, of: &Of, stored: &Arc<Stored>, puts: Option<Puts>) -> Result<(), Stopped> {
+    /// that it may be. Without any it comes to `NOTHING_BROUGHT` where it may. Where
+    /// its person is to be asked first, they are with what `brings` shows, held
+    /// against the very file that is there, and without that nobody is (`WRITE_NOT_SHOWN`).
+    async fn puts(
+        &self,
+        of: &Of,
+        stored: &Arc<Stored>,
+        (puts, brings): (Option<Puts>, Option<Arc<Brings>>),
+    ) -> Result<(), Stopped> {
         let (at, asked, tree) = (of.clone(), stored.clone(), self.tree.clone());
         let puts = Arc::new(Mutex::new(puts));
         let decided = move |tx: &WriteTx<'_>, looked: &Looked| {
@@ -456,6 +522,13 @@ impl Opus {
             let runnable = live.runnable(&at)?;
             let (path, guarded) = Self::question(&live, &runnable, &asked, &*tree)?;
             let read = Self::still(&live, &asked, (&path, guarded.digest), &*tree)?;
+            let guarded = match &brings {
+                Some(brings) => {
+                    let stands = tree.stands(&live.rows, &path).map_err(Halt::Undone)?;
+                    guarded.showing(brings.beside(stands).map_err(Halt::Undone)?)
+                }
+                None => guarded,
+            };
             // Its permission carries nothing, and is used here.
             drop(once(tx, &at, &live, &runnable, looked, guarded)?);
             let puts = puts.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -716,6 +789,7 @@ impl Opus {
                 path: path.clone(),
                 action: asked(act),
                 declared,
+                writes: None,
             },
             facts: Vec::new(),
             written: vec![stored.path.clone()],

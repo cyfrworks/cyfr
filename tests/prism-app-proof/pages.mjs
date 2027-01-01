@@ -46,7 +46,7 @@ export const SAYS = {
   use: "Use a credential",
   request: "Send a request",
   store: "Store this credential",
-  unanswered: "Your computer got no answer to whether it is you. Nothing was signed.",
+  unanswered: "Your computer got no answer from you, so nothing was signed.",
   stored: "Stored",
   notDone: "That wasn’t done",
   // What a home says that did not do in time what was asked of it.
@@ -152,7 +152,8 @@ export function pages(desk) {
     async begins(title) {
       await desk.presses("summary", "New thread");
       await desk.types("entry", "Title", title);
-      await presses("New thread");
+      // The fold is called as the key in it, and to Windows is one too.
+      await desk.keys("Return");
       await app.isIn(title);
     },
     /** Sees that the thread before them is `title`. */

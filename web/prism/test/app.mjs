@@ -203,8 +203,11 @@ await proof(async (keep) => {
         seen: note && [...note.querySelectorAll("strong, li")].every((one) => reaches(one.getBoundingClientRect())),
       };
     }, outer);
-    // Its key is there once it is read, which is the last that moves the thread.
-    await page.waitFor(APP, "the tile inside", () => document.querySelector(".said > li:last-child .tile-kind")?.textContent.startsWith("Note · T"));
+    // Its key is there once it is read, which is the last that changes the thread's height. The thread goes to its end for that in the next frame: whatever a script scrolls before then is taken back.
+    await page.waitFor(APP, "the tile inside, with the thread at its end", () => {
+      const said = document.querySelector(".said");
+      return said.querySelector("li:last-child .tile-kind")?.textContent.startsWith("Note · T") && said.scrollHeight - said.scrollTop - said.clientHeight < 2;
+    });
     // A key goes to the frame that its person last pressed in. The first press after a window became another size may not reach it.
     const head = await page.call(APP, (outer) => {
       const made = document.querySelector(`.said [data-tile="${outer}"] h3`);

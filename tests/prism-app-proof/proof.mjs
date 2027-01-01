@@ -195,22 +195,6 @@ async function slice() {
 
   // ── another home, and what is of each ───────────────────────
   await app.writes(HELD);
-  const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  await app.looksAtHomes();
-  await app.leavesMenu();
-  const until_ = performance.now() + 11 * 60_000;
-  let [n, missed] = [0, 0];
-  for (; performance.now() < until_ && missed < 5; n++) {
-    await desk.acts("button", SAYS.named("home.test"));
-    await rest(600);
-    await desk.keys("Return");
-    let is = false;
-    for (let i = 0; i < 16 && !is; i++) { is = (await desk.shows()).includes(SAYS.another); if (!is) await rest(200); }
-    if (!is) { missed++; console.log(`== ${n}: NOTHING came by Return`); await desk.picture(`missed-${n}`); await desk.opensLicences().catch(() => {}); continue; }
-    await app.leavesMenu();
-  }
-  console.log(`== missed ${missed} of ${n}`);
-  process.exit(0);
   // By the keys alone: once the menu is closed, its person is back at the name.
   await app.looksAtHomes();
   await app.leavesMenu();

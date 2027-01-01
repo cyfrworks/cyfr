@@ -13,6 +13,7 @@ use crate::Platform;
 use crate::sealed::Files;
 
 mod active;
+mod alone;
 mod clipboard;
 mod drawn;
 mod ended;
@@ -30,6 +31,7 @@ mod tie;
 mod zone;
 
 pub use active::{changes_front, is_in_front, page_hears};
+pub(crate) use alone::alone;
 pub use clipboard::copy;
 pub use drawn::drawn;
 pub use ended::page_ends;

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use prima::task::{Canceller, Token};
 use prima::teller::SessionOwner;
 use prima::{AthanorId, Generation, RunId};
+use sanctum::Allowance;
 use tokio::sync::{MappedMutexGuard, MutexGuard, Notify, OnceCell};
 
 use super::brain::{Asking, Rests};
@@ -23,6 +24,7 @@ use super::output::{Tail, Written};
 use super::packs::Given;
 use super::resume::Resumes;
 use super::server::{Slot, Talks};
+use super::terminal::TYPED;
 use crate::Opus;
 use crate::core::session::Over;
 use crate::locus::LocusClient;
@@ -123,6 +125,8 @@ pub(crate) struct Live {
     reader: tokio::sync::Mutex<Option<Written>>,
     /// The end of it, for everyone who reads a terminal.
     pub(super) tail: Tail,
+    /// How much its person may type there.
+    pub(super) typed: Allowance,
     /// What of it is for whoever has the session, where its requests to those
     /// providers are read from among it.
     pub(super) kept: Option<Kept>,
@@ -188,6 +192,7 @@ impl Live {
             right: new.right,
             reader: tokio::sync::Mutex::new(None),
             tail: Tail::default(),
+            typed: Allowance::new(TYPED),
         }
     }
 

@@ -1091,6 +1091,42 @@ async fn what_rests_is_gone_before_a_program_is_installed() {
     next.unwrap();
 }
 
+/// A session that is over is there still until its process is gone: an installer waits
+/// for that of a terminal that was left just before, and of a brain that rested, where
+/// nobody asked the program anything.
+#[tokio::test]
+async fn an_installer_waits_for_what_is_only_just_ending() {
+    for is_terminal in [true, false] {
+        let (home, program) = Home::with_brain().await;
+        let _speaks = home.speaks();
+        let home = Arc::new(home);
+        let closes = if is_terminal {
+            let terminal = home.opens("thinker").await.unwrap();
+            let closes = home.backends.holds_until(Operation::Close);
+            home.closes("thinker", terminal).await.unwrap();
+            closes
+        } else {
+            let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+            brain.post(saying("p", "Hi.")).await.unwrap();
+            hears(&mut brain).await;
+            hears(&mut brain).await;
+            brain.rest().await;
+            home.backends.holds_until(Operation::Close)
+        };
+        let installs = {
+            let home = home.clone();
+            tokio::spawn(async move { home.installs("thinker", 1).await })
+        };
+        home.backends.until_heard(Operation::Close).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let installers = || program.starts().iter().filter(|it| it.apart).count();
+        assert_eq!(installers(), 0, "terminal: {is_terminal}");
+        closes();
+        installs.await.unwrap().unwrap();
+        assert_eq!(installers(), 1, "terminal: {is_terminal}");
+    }
+}
+
 /// Whoever calls an installation off that waits for a question to be gone is heard at
 /// once.
 #[tokio::test]

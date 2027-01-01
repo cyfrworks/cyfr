@@ -24,15 +24,16 @@ impl Asking for Allow {
         _tx: &WriteTx<'x>,
         admission: &Admission,
     ) -> Result<Confirmed<'x>, Refusal> {
+        let asked = admission.digest.ok_or(NOT_SIGNED)?;
         let (person, digest) = match &self.signatures {
             // Where nobody signs, every change is one its caller confirmed.
-            None => (admission.basis.found.person, admission.digest),
+            None => (admission.basis.found.person, asked),
             Some(signatures) => signatures.spend(admission.confirmation).ok_or(NOT_SIGNED)?,
         };
         Ok(Confirmed {
             person,
             digest,
-            call: (admission.named.clone(), admission.digest),
+            call: (admission.named.clone(), asked),
             resource: None,
             details: BTreeMap::new(),
             stood: None,
