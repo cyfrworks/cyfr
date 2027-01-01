@@ -438,6 +438,44 @@ async fn a_use_that_waits_for_a_place_is_told_what_was_refused_meanwhile() {
     home.is_asked(&by, call()).await;
 }
 
+/// A use of a run waits for a place at the teller, let on by what its person always
+/// allows. Meanwhile they take that back, and say no to the same as it is asked for
+/// beside it, which is told that; and then they always allow it again. What was begun
+/// before the no is under it, whoever was told of it, and what begins then is not.
+#[tokio::test]
+async fn a_use_that_was_begun_before_a_no_is_under_it() {
+    const PLACES: usize = 1;
+    let mut worker = Worker::serve();
+    let (mut home, who, _) = Home::with_get(&worker.runtime).await;
+    home.has_shipped().await;
+    home.opus = Arc::new(with_places(&home.opus, PLACES, PLACES));
+    let (_, by, _runner) = home.has_run(&mut worker).await;
+    let call = |with: i64| get(json!({ "a": with }), None);
+    let always = async |with| {
+        let card = home.is_asked(&by, call(with)).await;
+        settles(&home.sanctum, &who, card, "allow_always").await;
+    };
+    always(2).await;
+    let held = home.holds(&who, "github").await;
+    let (before, looks) = (home.sent().len(), Cell::new(0));
+    let waits = || looks.replace(looks.get() + 1) > 1_000;
+    let no = (Class::Forbidden, "line_denied".to_owned());
+    let refused = async || {
+        home.forgets(&who, "tool").await;
+        let card = home.is_asked(&by, call(1)).await;
+        settles(&home.sanctum, &who, card, "deny").await;
+        assert_eq!(home.is_refused(&by, call(1)).await, no);
+        always(3).await;
+        drop(held);
+    };
+    let came = home.meanwhile((&by, call(1)), waits, refused).await;
+    assert_eq!(why(came), no);
+    assert_eq!(home.sent().len(), before);
+    // It had its number, though it never left.
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    home.is_done(&by, call(1)).await;
+}
+
 /// A turn says which declaration it read. One that does not, and one that
 /// read another, is refused, and nobody is asked about it.
 #[tokio::test]

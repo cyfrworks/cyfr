@@ -8,6 +8,7 @@
 
 use prima::{CardId, Refusal};
 
+use crate::rows::CardRow;
 use crate::{DENIED_BY_PERSON, Sanctum, UNANSWERED, WAITS_MS, deck};
 
 /// One thing that happens.
@@ -105,6 +106,8 @@ pub struct After {
     pub came: Option<Came>,
     /// Whether a card of the step waits for its person.
     pub waits: bool,
+    /// Whether their yes to one use of it is there and not used.
+    pub is_yes_left: bool,
 }
 
 /// What was said last of the step.
@@ -148,6 +151,11 @@ impl Stands {
         self.always == [true; 2]
     }
 
+    /// Whether nobody else is there to hear it: nobody is asked about that.
+    fn is_unheard(&self) -> bool {
+        self.kind.is_heard && self.others == 0
+    }
+
     /// Whether `event` can happen now, and is not as if nothing had.
     fn may(&self, event: Event) -> bool {
         match event {
@@ -155,12 +163,12 @@ impl Stands {
             Event::AllowsOnce | Event::Denies | Event::AllowsAlways => {
                 matches!(self.word, Word::Asked(_))
             }
-            Event::LetsFirst => !self.always[0],
-            Event::LetsSecond => !self.always[1],
+            Event::LetsFirst => !self.always[0] && !self.is_unheard(),
+            Event::LetsSecond => !self.always[1] && !self.is_unheard(),
             Event::TakesBack => self.always != Self::first(self.kind).always,
             Event::TimePasses => matches!(self.word, Word::Asked(_) | Word::Yes(_)),
             Event::Joins => self.was_tried && self.kind.is_heard && self.others < MOST_OTHERS,
-            Event::Leaves => self.was_tried && self.kind.is_heard && self.others > 1,
+            Event::Leaves => self.was_tried && self.kind.is_heard && self.others > 0,
         }
     }
 
@@ -222,6 +230,7 @@ impl Stands {
         After {
             came,
             waits: matches!(self.word, Word::Asked(_)),
+            is_yes_left: matches!(self.word, Word::Yes(_)),
         }
     }
 
@@ -238,7 +247,8 @@ impl Stands {
             }
             return why;
         }
-        if self.is_always_allowed() || self.word == Word::Yes(self.audience) {
+        let is_allowed = self.is_always_allowed() || self.word == Word::Yes(self.audience);
+        if is_allowed || self.is_unheard() {
             self.word = Word::None;
             return Came::Done;
         }
@@ -273,28 +283,32 @@ pub fn orders(kind: Kind, length: usize) -> Vec<Vec<(Event, After)>> {
     all.into_iter().map(|(_, order)| order).collect()
 }
 
-/// Whether one of `cards`, all that a step was asked on, waits for its person now.
+/// What is so of a step that was asked on `cards`, the last of them last, after
+/// something that `came` of it.
 ///
 /// # Panics
 ///
-/// Where more than the last one does: whoever asks a second time about a step has
+/// Where more than the last one waits: whoever asks a second time about a step has
 /// taken the first card away.
-pub async fn waits(sanctum: &Sanctum, cards: &[CardId]) -> bool {
+pub async fn after(sanctum: &Sanctum, came: Option<Came>, cards: &[CardId]) -> After {
     let (core, all) = (sanctum.core.clone(), cards.to_vec());
     let read = sanctum.core.store.read(move |tx| {
         let (rows, now) = (core.rows(tx), tx.now().0);
-        let mut waiting = Vec::new();
-        for card in all {
-            let row = rows.card(card)?.expect("the card is kept");
-            if deck::waits(&row) && !deck::late(&row, now) {
-                waiting.push(card);
-            }
-        }
-        Ok::<_, Refusal>(waiting)
+        let rows = all.into_iter().map(|card| rows.card(card));
+        let rows = rows.collect::<Result<Option<Vec<_>>, _>>()?;
+        let waits = |row: &CardRow| deck::waits(row) && !deck::late(row, now);
+        let stands = |row: &CardRow| (waits(row), deck::allows_once(row, now));
+        let rows = rows.expect("each card is kept");
+        Ok::<_, Refusal>(rows.iter().map(stands).collect::<Vec<_>>())
     });
-    let waiting = read.await.expect("the cards are read");
-    assert!(waiting.is_empty() || Some(&waiting[..]) == cards.last_chunk::<1>().map(|it| &it[..]));
-    !waiting.is_empty()
+    let mut stands = read.await.expect("the cards are read");
+    let (waits, is_yes_left) = stands.pop().unwrap_or_default();
+    assert!(!stands.iter().any(|(waits, _)| *waits), "two cards wait");
+    After {
+        came,
+        waits,
+        is_yes_left,
+    }
 }
 
 /// Has each event of `order` happen by `goes`, and says where it did not go as it is

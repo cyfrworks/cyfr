@@ -1978,20 +1978,21 @@ mod of_the_homes_own {
     /// As many files as `plan` has letters wait for her each on its own card,
     /// another question goes on beside them, and she stops that. Each letter is
     /// what she says of one file, in that order or from the last one on: once
-    /// (`y`), always (`a`), no (`n`), or nothing in its time (`-`). What she always
+    /// (`y`), always (`a`), no (`n`), or nothing in its time (`-`). Each may be asked
+    /// for `twice` in the one answer, which is no other step. What she always
     /// allows is her answer to each card that waits by then, and she is asked none
     /// of those. The files she said yes to are written, each once, and no other,
     /// however late it is heard: by
     /// `mode` she stops at the end, after the first or at the beginning, and what
     /// she said is heard one by one, one by one with the work of it done between,
     /// all at the end, or the first alone before that work.
-    async fn is_as_she_said(plan: &str, backwards: bool, mode: u8) {
+    async fn is_as_she_said(plan: &str, backwards: bool, mode: u8, twice: bool) {
         let n = plan.len();
-        let calls: Vec<_> = (0..n)
-            .map(|nth| {
-                let file =
-                    json!({ "path": format!("notes/{nth}.md"), "content": { "text": "Milk" } });
-                json!({ "tool-call": { "id": format!("c{nth}"), "name": "file-write",
+        let calls: Vec<_> = (0..if twice { 2 * n } else { n })
+            .map(|at| {
+                let path = format!("notes/{}.md", at % n);
+                let file = json!({ "path": path, "content": { "text": "Milk" } });
+                json!({ "tool-call": { "id": format!("c{at}"), "name": "file-write",
                     "arguments": file.to_string() } })
             })
             .collect();
@@ -2084,7 +2085,7 @@ mod of_the_homes_own {
             in_time(home.carry()).await;
         }
         yes.sort();
-        let what = format!("{plan} {backwards} {mode}");
+        let what = format!("{plan} {backwards} {mode} {twice}");
         assert_eq!(home.files_written(), yes, "{what}");
         let mut events = home.events(&me, thread, None).await.unwrap();
         let read = waiting(&mut events).await;
@@ -2100,43 +2101,107 @@ mod of_the_homes_own {
     async fn each_file_is_as_she_said_of_it_in_whatever_order_that_is_heard() {
         for plan in ["an", "na", "a-", "nya-"] {
             for (backwards, mode) in [(false, 1), (true, 2), (false, 3), (true, 4), (false, 0)] {
-                is_as_she_said(plan, backwards, mode).await;
+                is_as_she_said(plan, backwards, mode, backwards).await;
             }
         }
     }
 
-    /// Her Aqua asks to write the same file twice at once. She is asked once, and
-    /// her answer is the one answer to both: it is written once, or not at all.
+    /// Her Aqua asks to write the same file twice in one answer. That is one step,
+    /// whether she is asked about it or always allows it already: the file is written
+    /// once, or not at all, and the brain is told the same of both.
     #[tokio::test]
-    async fn the_same_file_asked_for_twice_at_once_is_written_once_at_most() {
-        for (verdict, written) in [("allow_once", &["notes/list.md"][..]), ("deny", &[])] {
+    async fn the_same_file_asked_for_twice_in_one_answer_is_written_once_at_most() {
+        for (stands, verdict, written) in [
+            (false, "allow_once", &["notes/list.md"][..]),
+            (false, "allow_always", &["notes/list.md"]),
+            (false, "deny", &[]),
+            (true, "", &["notes/first.md", "notes/list.md"]),
+        ] {
             let call = |id: &str| {
                 let file = json!({ "path": "notes/list.md", "content": { "text": "Milk" } });
                 json!({ "tool-call": { "id": id, "name": "file-write", "arguments": file.to_string() } })
             };
             let both = json!([call("c1"), call("c2")]);
-            let script = Scripted::default()
+            let script = if stands {
+                let first = Scripted::default().then(writes_a_file("notes/first.md"));
+                first.then(ended(&says("First.")))
+            } else {
+                Scripted::default()
+            };
+            let script = script
                 .then(ended(&super::super::turns::model(&both)))
                 .then(ended(&says("That is that.")));
             let (home, _teller) = live(script);
             let (me, _) = signs_in(&home, &alice()).await;
             writes_files(&home, &me).await;
+            if stands {
+                say(&home, &me, "Write the first").await;
+                home.carry().await;
+                settles_as(&home.sanctum, &home.aqua, &me, "allow_always").await;
+                home.carry().await;
+            }
             let thread = say(&home, &me, "Write the list").await;
             home.carry().await;
-            settles_as(&home.sanctum, &home.aqua, &me, verdict).await;
-            home.carry().await;
+            if !stands {
+                settles_as(&home.sanctum, &home.aqua, &me, verdict).await;
+                home.carry().await;
+            }
             assert!(card_of(&home.sanctum, &me).await.is_none(), "{verdict}");
             assert_eq!(home.files_written(), written, "{verdict}");
             assert_eq!(last(&home, &me, thread).await, "Answered", "{verdict}");
-            let told = prima::json::write(&home.runs.started()[1].input);
-            let second = "it is done once at most";
-            assert!(told.contains(second), "{told}");
-            let first = if verdict == "deny" {
+            let told = prima::json::write(&home.runs.started().last().unwrap().input);
+            let says = if verdict == "deny" {
                 "said no to this"
             } else {
-                "written"
+                r#"{\"written\":"#
             };
-            assert!(told.contains(first), "{told}");
+            assert_eq!(told.matches(says).count(), 2, "{told}");
+        }
+    }
+
+    /// Her Aqua asks to write the same bytes in two wordings, and she says yes while the
+    /// answer of the second is on its way. To her files both are one write, on one
+    /// card: her yes is for it, it is written once, and nothing waits at a card that is
+    /// answered.
+    #[tokio::test]
+    async fn the_same_bytes_in_two_wordings_are_one_write_however_quick_her_yes_is() {
+        for is_quick in [true, false] {
+            let call = |id: &str, content: serde_json::Value| {
+                let file = json!({ "path": "notes/list.md", "content": content });
+                json!({ "tool-call": { "id": id, "name": "file-write", "arguments": file.to_string() } })
+            };
+            let both = json!([
+                call("c1", json!({ "text": "Milk" })),
+                call("c2", json!({ "base64": "TWlsaw==" })),
+            ]);
+            let script = Scripted::default()
+                .then(ended(&super::super::turns::model(&both)))
+                .then(ended(&says("Written.")));
+            let (home, _teller) = live(script);
+            let (me, _) = signs_in(&home, &alice()).await;
+            writes_files(&home, &me).await;
+            if is_quick {
+                let (sanctum, aqua, her) = (home.sanctum.clone(), home.aqua.clone(), me.clone());
+                home.before_the_answer(Box::new(|| Box::pin(async {})));
+                home.before_the_answer(Box::new(move || {
+                    Box::pin(async move { allows(&sanctum, &aqua, &her).await })
+                }));
+            }
+            let thread = say(&home, &me, "Write the list").await;
+            home.carry().await;
+            if !is_quick {
+                settles_as(&home.sanctum, &home.aqua, &me, "allow_once").await;
+                home.carry().await;
+            }
+            assert_eq!(home.files_written(), ["notes/list.md"], "{is_quick}");
+            assert!(card_of(&home.sanctum, &me).await.is_none(), "{is_quick}");
+            assert_eq!(last(&home, &me, thread).await, "Answered", "{is_quick}");
+            let told = prima::json::write(&home.runs.started().last().unwrap().input);
+            assert_eq!(
+                told.matches(r#"{\"written\":"#).count(),
+                2,
+                "{is_quick}: {told}"
+            );
         }
     }
 

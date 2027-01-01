@@ -95,10 +95,11 @@ impl fmt::Debug for ToolCall {
 }
 
 impl ToolCall {
-    /// Whether both ask for the same to the letter.
+    /// Whether both ask for the very same, however it is written down.
     fn asks_the_same_as(&self, other: &Self) -> bool {
         let same = self.document().ok().zip(other.document().ok());
-        self.operation == other.operation && same.is_some_and(|(one, other)| one == other)
+        let same = same.is_some_and(|(one, other)| one.value() == other.value());
+        self.operation == other.operation && same
     }
 
     /// Its arguments, if they are an object as a call's are.
@@ -226,9 +227,9 @@ impl Transcript {
         made.map_or_else(String::new, |call| to_model(&call.operation))
     }
 
-    /// The calls of the last answer that asked for any, each with whether
-    /// what it came to is here.
-    fn last_calls(&self) -> impl Iterator<Item = (&ToolCall, bool)> {
+    /// The calls of the last answer that asked for any, each with what it came to,
+    /// if that is here.
+    fn last_calls(&self) -> impl Iterator<Item = (&ToolCall, Option<&ToolOutcome>)> {
         let at = self.0.iter().rposition(
             |message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()),
         );
@@ -240,9 +241,10 @@ impl Transcript {
             | Message::Tool { .. } => (&[][..], &[][..]),
         });
         asked.iter().map(move |call| {
-            let came = after
-                .iter()
-                .any(|message| matches!(message, Message::Tool { call: of, .. } if *of == call.id));
+            let came = after.iter().find_map(|message| match message {
+                Message::Tool { call: of, outcome } if *of == call.id => Some(outcome),
+                _ => None,
+            });
             (call, came)
         })
     }
@@ -345,6 +347,15 @@ pub struct HeldWrite {
     pub widening: Widening,
 }
 
+/// A call that asks the same as another of its answer. That one is done, and this one
+/// comes to what that does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Second {
+    pub call: CallId,
+    pub of: CallId,
+}
+
 /// Everything `step` needs to know of a turn.
 ///
 /// One that begins is `Idle`, and its transcript what was said before.
@@ -367,6 +378,9 @@ pub struct TurnState {
     /// The calls that are out. Of a turn that ended at a card, those that
     /// wait at one.
     pub pending: Vec<PendingCall>,
+    /// The calls of the last answer that are one step with another of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seconds: Vec<Second>,
     pub held: Option<HeldWrite>,
     pub budget: TurnBudget,
     /// The transcript prefix from before the messages this turn answers.
@@ -507,6 +521,12 @@ pub enum TurnEvent {
     CardRaised {
         call: CallId,
         card: CardId,
+        read: ScopeSet,
+    },
+    /// The same of a card that was raised for another call of the same answer, `of`.
+    CardShared {
+        call: CallId,
+        of: CallId,
         read: ScopeSet,
     },
     /// Of a card this turn waits at, or of one it ended at: that is kept beside
@@ -657,12 +677,6 @@ const UNANSWERED: Refusal = Refusal::new(
     "Your person did not answer the card for this in time, so it was not done. That is not a no. \
      Tell them what is left undone, and do not ask again by yourself.",
 );
-const ASKED_TWICE: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("asked_twice"),
-    "You asked for the same twice at once. Your person is asked once, and it is done once at \
-     most: what came of it is told with the other call.",
-);
 const HELD_ALREADY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("write_already_held"),
@@ -697,11 +711,9 @@ impl TurnState {
         out.any(|it| it.call.id == *call && it.card == Some(card) && it.settled.is_none())
     }
 
-    /// Whether another call than `call` waits at `card`: both ask the same, and
-    /// that one is what the answer is for.
-    pub fn is_asked_already(&self, call: &CallId, card: CardId) -> bool {
-        let mut out = self.pending.iter();
-        out.any(|it| it.call.id != *call && it.card == Some(card))
+    /// Whether `call` is one step with another, and so is none of its own.
+    fn is_second(&self, call: &CallId) -> bool {
+        self.seconds.iter().any(|it| it.call == *call)
     }
 
     /// Whether all that it does is wait for its person: nothing else of it is
@@ -786,6 +798,7 @@ impl TurnState {
             TurnEvent::BrainDone(end) if self.answering => self.asked_all(end),
             TurnEvent::ToolResult { call, result, read } => self.result(&call, result, &read),
             TurnEvent::CardRaised { call, card, read } => self.raised(&call, card, &read),
+            TurnEvent::CardShared { call, of, read } => self.shares(&call, of, &read),
             TurnEvent::CardSettled { call, outcome } => self.hears(&call, outcome),
             TurnEvent::WriteHeld { call, widening } => self.holds(&call, widening),
             TurnEvent::Recovered(steps) => self.recovered(steps),
@@ -806,6 +819,9 @@ impl TurnState {
         self.phase = Phase::Ended(why.clone());
         let waits = why == EndReason::Waiting;
         self.pending.retain(|it| waits && it.card.is_some());
+        let pending = &self.pending;
+        let waits = |call: &CallId| pending.iter().any(|it| it.call.id == *call);
+        self.seconds.retain(|it| waits(&it.of));
         self.held = None;
         self.saying = Delta::default();
         self.answering = false;
@@ -924,6 +940,13 @@ impl TurnState {
             return Vec::new();
         }
         self.budget.tool_calls = left;
+        // The very same is done once, whatever stands for it.
+        let first = calls.iter().find(|it| it.asks_the_same_as(&call));
+        if let Some(of) = first.map(|it| it.id.clone()) {
+            calls.push(call.clone());
+            self.is_with(call.id, of);
+            return Vec::new();
+        }
         calls.push(call.clone());
         match self.decision(&call) {
             Ok(decision) => {
@@ -936,13 +959,39 @@ impl TurnState {
             }
             // What cannot be done is told with what the others came to.
             Err(why) => {
-                self.transcript.0.push(Message::Tool {
-                    call: call.id,
-                    outcome: ToolOutcome::Refused(why),
-                });
+                self.comes_to(call.id, ToolOutcome::Refused(why));
                 Vec::new()
             }
         }
+    }
+
+    /// Has the brain know what `call` came to, and with it each that is one step with
+    /// it.
+    fn comes_to(&mut self, call: CallId, outcome: ToolOutcome) {
+        let all = std::mem::take(&mut self.seconds).into_iter();
+        let (same, others): (Vec<_>, Vec<_>) = all.partition(|it| it.of == call);
+        self.seconds = others;
+        for call in std::iter::once(call).chain(same.into_iter().map(|it| it.call)) {
+            self.transcript.0.push(Message::Tool {
+                call,
+                outcome: outcome.clone(),
+            });
+        }
+    }
+
+    /// `call` is one step with `of`, another of its answer: that one is done, and this
+    /// one comes to what that does, or did already.
+    fn is_with(&mut self, call: CallId, of: CallId) {
+        let came = self.transcript.last_calls().find(|(it, _)| it.id == of);
+        if let Some(outcome) = came.and_then(|(_, came)| came.cloned()) {
+            return self.comes_to(call, outcome);
+        }
+        for it in &mut self.seconds {
+            if it.of == call {
+                it.of = of.clone();
+            }
+        }
+        self.seconds.push(Second { call, of });
     }
 
     fn answered(&mut self, end: BrainEnd) -> Vec<Decision> {
@@ -988,10 +1037,7 @@ impl TurnState {
             self.held = None;
         }
         self.read_scopes.absorb(read);
-        self.transcript.0.push(Message::Tool {
-            call: call.clone(),
-            outcome,
-        });
+        self.comes_to(call.clone(), outcome);
         self.goes_on()
     }
 
@@ -1000,34 +1046,30 @@ impl TurnState {
     /// of it, the turn has read what the card was raised from before anything
     /// else: it holds that whether they say yes, say no or never answer, and
     /// where nothing waits for a card any more.
-    ///
-    /// One question has one answer, and is carried out once: a call that asks the
-    /// same as the one that waits is told so, and is not made.
     fn raised(&mut self, call: &CallId, card: CardId, read: &ScopeSet) -> Vec<Decision> {
         self.read_scopes.absorb(read);
-        if self.is_asked_already(call, card) {
-            return self.result(call, ToolOutcome::Refused(ASKED_TWICE), &ScopeSet::new());
-        }
         let Some(waiting) = self.pending.iter_mut().find(|it| it.call.id == *call) else {
             return Vec::new();
         };
         waiting.card = Some(card);
-        let asked = waiting.call.clone();
-        let (same, out) = std::mem::take(&mut self.pending)
-            .into_iter()
-            .partition(|it| it.card.is_none() && it.call.asks_the_same_as(&asked));
-        self.pending = out;
-        for it in same {
-            self.transcript.0.push(Message::Tool {
-                call: it.call.id,
-                outcome: ToolOutcome::Refused(ASKED_TWICE),
-            });
-        }
         if !self.watched {
             return self.end(EndReason::Waiting);
         }
         self.phase = Phase::AwaitCard;
         vec![Decision::Wait(WaitFor::Card(card))]
+    }
+
+    /// The call came to the card of `of`, whatever its words are: to whoever does it
+    /// both are the same. It is no step of its own, also where that card was answered
+    /// before this was heard.
+    fn shares(&mut self, call: &CallId, of: CallId, read: &ScopeSet) -> Vec<Decision> {
+        self.read_scopes.absorb(read);
+        let Some(at) = self.pending.iter().position(|it| it.call.id == *call) else {
+            return Vec::new();
+        };
+        self.pending.remove(at);
+        self.is_with(call.clone(), of);
+        self.goes_on()
     }
 
     /// A card was settled: what waited at it is tried again as it was, and
@@ -1105,7 +1147,7 @@ impl TurnState {
         let left: Vec<ToolCall> = self
             .transcript
             .last_calls()
-            .filter(|(_, came)| !came)
+            .filter(|(call, came)| came.is_none() && !self.is_second(&call.id))
             .map(|(call, _)| call.clone())
             .collect();
         let mut again = Vec::new();
@@ -1131,10 +1173,7 @@ impl TurnState {
                     });
                     again.push(decision);
                 }
-                Err(why) => self.transcript.0.push(Message::Tool {
-                    call: asked.id,
-                    outcome: ToolOutcome::Refused(why),
-                }),
+                Err(why) => self.comes_to(asked.id, ToolOutcome::Refused(why)),
             }
         }
         again.extend(self.goes_on());
@@ -1150,10 +1189,8 @@ impl TurnState {
                 self.pending.push(it);
                 continue;
             };
-            self.transcript.0.push(Message::Tool {
-                call: it.call.id,
-                outcome: ToolOutcome::Refused(outcome.refusal().unwrap_or(DROPPED)),
-            });
+            let why = outcome.refusal().unwrap_or(DROPPED);
+            self.comes_to(it.call.id, ToolOutcome::Refused(why));
         }
         self.end(match self.pending[..] {
             [] => EndReason::Answered,

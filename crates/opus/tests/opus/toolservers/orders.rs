@@ -7,7 +7,7 @@
 use prima::CardId;
 use sanctum::testing::athanor_kept;
 use sanctum::testing::orders::{
-    After, Came, Event, Kind, PASSES_MS, all_hold, follows, orders, waits,
+    After, Came, Event, Kind, PASSES_MS, after, all_hold, follows, orders,
 };
 
 use super::*;
@@ -84,10 +84,7 @@ impl Uses<'_> {
                 panic!("it is one thing, and nobody reads it")
             }
         }
-        After {
-            came,
-            waits: waits(&self.home.sanctum, &self.cards).await,
-        }
+        after(&self.home.sanctum, came, &self.cards).await
     }
 }
 

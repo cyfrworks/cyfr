@@ -960,3 +960,38 @@ async fn what_waits_for_her_brings_all_that_its_turn_had_read() {
         assert!(read.contains(&ScopeId::Shared(thread)), "{read:?}");
     }
 }
+
+/// Her Aqua says the same aloud twice in one answer. Whoever else sits there reads
+/// it once, whether she is asked about it or always allows it already.
+#[tokio::test]
+async fn what_is_said_aloud_twice_in_one_answer_is_read_once() {
+    for stands in [false, true] {
+        let call = |id: &str| {
+            json!({ "tool-call": { "id": id, "name": "say_aloud",
+                "arguments": r#"{"body":"One notice."}"# } })
+        };
+        let both = super::turns::model(&json!([call("c1"), call("c2")]));
+        let script = if stands {
+            let first = Scripted::default().then(ended(&says_aloud()));
+            first.then(ended(&says("Greeted.")))
+        } else {
+            Scripted::default()
+        };
+        let script = script.then(ended(&both)).then(ended(&says("Done.")));
+        let seated = seated(script).await;
+        if stands {
+            seated.asks("Greet them").await;
+            seated.answers("allow_always").await;
+            seated.home.carry().await;
+        }
+        seated.asks("Send one notice").await;
+        if !stands {
+            seated.answers("allow_once").await;
+            seated.home.carry().await;
+        }
+        let expected = ["aqua: Hello, all.", "aqua: One notice."];
+        let expected = &expected[usize::from(!stands)..];
+        assert_eq!(seated.read().await, expected);
+        assert!(seated.card().await.is_none());
+    }
+}

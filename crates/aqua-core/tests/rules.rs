@@ -143,6 +143,7 @@ fn idle() -> TurnState {
         offered: ToolList(offered.map(str::to_owned).to_vec()),
         read_scopes: scope(1),
         pending: vec![],
+        seconds: Vec::new(),
         held: None,
         budget: TurnBudget {
             brain_calls: 4,
@@ -983,34 +984,151 @@ fn a_turn_that_is_set_aside_goes_on_with_all_that_waited_for_its_person() {
     }
 }
 
-/// An answer that asks for the same twice is one question and one answer. The
-/// first waits for it, and the other is told that it is done once at most,
-/// whether its step was still to be made or came to the same card.
+/// An answer that asks for the very same twice is one step, whatever stands for it:
+/// the first is made, and the other comes to what that does.
 #[test]
-fn the_same_asked_twice_at_once_is_one_question() {
-    let twice = |second: ToolCall| {
-        let calls = [call("c1"), second].map(TurnEvent::BrainToolCall);
-        after(asked(), calls.into_iter().chain([asked_all()])).0
-    };
-    let same = ToolCall {
-        id: id("c2"),
+fn the_same_asked_twice_in_one_answer_is_one_step() {
+    let worded = |id_of: &str, args: &str| ToolCall {
+        id: id(id_of),
+        args: args.to_owned(),
         ..call("c1")
     };
-    let (by_its_words, _) = step(&twice(same), raised("c1", 1));
-    let (by_its_card, _) = after(twice(call("c2")), [raised("c1", 1), raised("c2", 1)]);
-    for state in [by_its_words, by_its_card] {
-        assert_eq!(refusals(&state), [("c2", "asked_twice")]);
-        assert!(state.only_waits() && state.pending.len() == 1);
-        let (_, decided) = step(&state, settled("c1", Settlement::Allowed));
-        assert_eq!(decided, [Decision::CallTool(call("c1"))]);
-        let (state, decided) = step(&state, settled("c1", Settlement::Denied));
+    let first = worded("c1", r#"{"a":1,"b":2}"#);
+    let same = worded("c2", r#"{ "b": 2, "a": 1 }"#);
+    let asks = |calls: &[&ToolCall]| {
+        let calls = calls
+            .iter()
+            .map(|it| TurnEvent::BrainToolCall((*it).clone()));
+        after(asked(), calls.chain([asked_all()]))
+    };
+    let (state, decided) = asks(&[&first, &same]);
+    assert_eq!(decided, [Decision::CallTool(first.clone())]);
+    assert_eq!(state.pending.len(), 1);
+    let outcomes = |state: &TurnState| {
+        let told = state.transcript.0.iter();
+        let told = told.filter_map(|message| match message {
+            Message::Tool { call, outcome } => Some((call.0.clone(), outcome.clone())),
+            _ => None,
+        });
+        told.collect::<Vec<_>>()
+    };
+    // Done, or not known.
+    for outcome in [
+        ToolOutcome::of(Value::Text("so".to_owned())),
+        ToolOutcome::Uncertain,
+    ] {
+        let came = TurnEvent::ToolResult {
+            call: id("c1"),
+            result: outcome.clone(),
+            read: scope(1),
+        };
+        let (over, decided) = step(&state, came);
         assert!(matches!(decided[..], [Decision::CallBrain(_)]));
-        let both = [("c2", "asked_twice"), ("c1", "denied_by_person")];
+        let both = ["c1", "c2"].map(|it| (it.to_owned(), outcome.clone()));
+        assert_eq!(outcomes(&over), both);
+    }
+    // At a card, also once the turn was set aside there.
+    let (waits, _) = step(&state, raised("c1", 1));
+    assert!(waits.only_waits() && refusals(&waits).is_empty());
+    let (ended, _) = step(&waits, TurnEvent::SetAside);
+    let (ended, _) = step(&ended, settled("c1", Settlement::Denied));
+    let (denied, _) = step(&waits, settled("c1", Settlement::Denied));
+    let (taken_up, _) = step(&idle_again(ended.clone()), TurnEvent::TakenUp);
+    let (left, _) = step(&idle_again(ended), TurnEvent::LeftUndone);
+    for state in [denied, taken_up, left] {
+        let both = [("c1", "denied_by_person"), ("c2", "denied_by_person")];
         assert_eq!(refusals(&state), both);
     }
-    // Two that ask for different things are two questions.
-    let (state, _) = step(&twice(call("c2")), raised("c1", 1));
-    assert_eq!((refusals(&state), state.pending.len()), (vec![], 2));
+    let (_, decided) = step(&waits, settled("c1", Settlement::Allowed));
+    assert_eq!(decided, [Decision::CallTool(first.clone())]);
+    // What cannot be done is refused to both, and the next answer is another.
+    let none = ToolCall {
+        operation: "no.such".to_owned(),
+        ..first.clone()
+    };
+    let twin = ToolCall {
+        id: id("c2"),
+        ..none.clone()
+    };
+    let (state, _) = asks(&[&none, &twin]);
+    assert_eq!(refusals(&state).len(), 2);
+    let (_, decided) = step(&state, TurnEvent::BrainToolCall(first.clone()));
+    assert_eq!(decided, [Decision::CallTool(first.clone())]);
+    // Two that ask for different things are two, and so are the same in two answers.
+    let other = worded("c2", r#"{"a":1,"b":3}"#);
+    assert_eq!(asks(&[&first, &other]).0.pending.len(), 2);
+}
+
+/// Two calls that are worded otherwise come to one card: that says that they are one
+/// step. The second comes to what the first does, whether that waits still, is being
+/// made since its person said yes, or is done.
+#[test]
+fn two_calls_that_come_to_one_card_are_one_step() {
+    let calls = [call("c1"), call("c2")].map(TurnEvent::BrainToolCall);
+    let (state, _) = after(asked(), calls.into_iter().chain([asked_all()]));
+    let shared = || TurnEvent::CardShared {
+        call: id("c2"),
+        of: id("c1"),
+        read: scope(2),
+    };
+    let first = || {
+        [
+            raised("c1", 1),
+            settled("c1", Settlement::Allowed),
+            came("c1", scope(1)),
+        ]
+    };
+    for before in 1..=3 {
+        let [raised, settled, came] = first();
+        let mut events = vec![raised, settled, came];
+        events.insert(before, shared());
+        let (over, decided) = after(state.clone(), events);
+        let made = decided
+            .iter()
+            .filter(|it| matches!(it, Decision::CallTool(_)));
+        assert_eq!(made.count(), 1, "{before}");
+        assert!(
+            matches!(decided.last(), Some(Decision::CallBrain(_))),
+            "{before}"
+        );
+        assert!(
+            over.pending.is_empty() && over.seconds.is_empty(),
+            "{before}"
+        );
+        let told = over
+            .transcript
+            .0
+            .iter()
+            .filter_map(|message| match message {
+                Message::Tool { outcome, .. } => Some(outcome),
+                _ => None,
+            });
+        let told: Vec<_> = told.collect();
+        assert!(told.len() == 2 && told[0] == told[1], "{before}");
+        assert!(
+            over.read_scopes
+                .contains(&scope(2).iter().next().copied().unwrap())
+        );
+    }
+    // What is the same as the second in its words goes with it.
+    let calls = [call("c1"), call("c2")];
+    let third = ToolCall {
+        id: id("c3"),
+        ..call("c2")
+    };
+    let calls = calls
+        .into_iter()
+        .chain([third])
+        .map(TurnEvent::BrainToolCall);
+    let (state, _) = after(
+        asked(),
+        calls.chain([asked_all(), raised("c1", 1), shared()]),
+    );
+    assert!(state.only_waits() && state.pending.len() == 1);
+    let (state, _) = step(&state, settled("c1", Settlement::Unanswered));
+    let each = ["c1", "c2", "c3"].map(|it| (it, "unanswered_by_person"));
+    assert_eq!(refusals(&state).len(), 3);
+    assert!(each.iter().all(|it| refusals(&state).contains(it)));
 }
 
 /// `ended`, as it is taken up again.

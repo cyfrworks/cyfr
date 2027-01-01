@@ -64,6 +64,9 @@ enum Leave {
 pub(super) struct Using {
     pub(super) op: Arc<Admitted<ToolserverCall>>,
     pub(super) tool: Declared,
+    /// How often a run had been told a no to the same as this was first looked at. What
+    /// it was told since was of a use that this is not later than.
+    began: OnceLock<u64>,
     /// The number of the answer it used, once it did.
     used: Arc<OnceLock<u64>>,
 }
@@ -94,8 +97,12 @@ impl From<StoreError> for Looked {
 
 impl Using {
     pub(super) fn new(op: Arc<Admitted<ToolserverCall>>, tool: Declared) -> Self {
-        let used = Arc::default();
-        Self { op, tool, used }
+        Self {
+            op,
+            tool,
+            began: OnceLock::new(),
+            used: Arc::default(),
+        }
     }
 
     /// Whether it may go to `server` as things are. Its person is asked where
@@ -183,12 +190,18 @@ impl Using {
         let arguments = args.arguments.value();
         let digest = tools::use_of(&args.server, &self.tool, arguments);
         // Each use of a run is a step of its own, though it is of the same: what it
-        // was refused, and told so, is over, and is held against none after it. A
-        // turn asks the same once.
+        // was refused, and told so, is over, and is held against none that begins after
+        // it. A turn asks the same once.
         let question = match &run {
             None => digest,
             Some(run) => {
-                let refused = crate::rows::refusals(rows, run.id, digest)?;
+                let refused = match self.began.get() {
+                    Some(refused) => *refused,
+                    None => {
+                        let refused = crate::rows::refusals(rows, run.id, digest)?;
+                        *self.began.get_or_init(|| refused)
+                    }
+                };
                 Digest::of(format!("{digest}\n{refused}").as_bytes())
             }
         };

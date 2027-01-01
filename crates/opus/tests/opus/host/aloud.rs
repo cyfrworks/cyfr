@@ -195,6 +195,29 @@ async fn a_no_stays_a_no_for_whoever_reads_there_by_then() {
     assert_eq!(speaks.times(), 0);
 }
 
+/// Whoever else read there left while she was asked. Nobody has to be asked about it
+/// any more: it is said as it is looked at next, and its card is gone, so that nobody
+/// says no to what is done.
+#[tokio::test]
+async fn what_nobody_else_reads_any_more_is_said_and_its_card_is_gone() {
+    let (home, mut worker, browser) = live().await;
+    let (run, _runner) = watched(&home, &mut worker, &browser).await;
+    let [other, _] = others(&home).await;
+    sits(&home.sanctum, studio(), &[home.me, other]).await;
+    let speaks = Speaks::of(&home);
+    let leaves = async {
+        let card = speaks.asked(run, None).await;
+        sanctum::testing::unseat(&home.sanctum, studio(), other).await;
+        // Another run that ends has each look again.
+        let (next, _runner) = scheduled(&home, &mut worker).await;
+        home.stop(next).await;
+        card
+    };
+    let (said, card) = tokio::join!(speaks.says(run, 1), leaves);
+    assert_eq!((said, speaks.times()), (Ok(Spoken::Said(1)), 1));
+    assert_eq!(card_state(&home.sanctum, card).await, "withdrawn");
+}
+
 #[tokio::test]
 async fn a_run_nobody_watches_says_nothing_and_leaves_the_question() {
     let (home, mut worker, browser) = live().await;

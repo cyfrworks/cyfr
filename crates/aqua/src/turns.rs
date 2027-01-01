@@ -658,6 +658,7 @@ impl<'x> Turns<'_, '_, 'x> {
                 offered: brain::offered(catalog, &who.tools, beside.is_some()),
                 read_scopes: ScopeSet::from_iter([self.rows.scope()]),
                 pending: Vec::new(),
+                seconds: Vec::new(),
                 held: None,
                 budget: brain::BUDGET,
                 transcript: Transcript::default(),
@@ -1898,14 +1899,13 @@ impl<'x> Turns<'_, '_, 'x> {
         let from = landed.map(|of| of.seq);
         let mut waiting: VecDeque<_> = events.into_iter().map(|event| (event, from)).collect();
         while let Some((event, from)) = waiting.pop_front() {
+            let event = self.shared(turn.id, event)?;
             let raised = match &event {
                 TurnEvent::CardRaised { call, card, .. } => Some((call.clone(), *card)),
                 _ => None,
             };
             let mut early = None;
-            if let (Some((call, card)), Some(seq)) = (&raised, from)
-                && !turn.state.is_asked_already(call, *card)
-            {
+            if let (Some((_, card)), Some(seq)) = (&raised, from) {
                 self.note_card(turn.id, seq, *card)?;
                 early = self.settled_before(*card)?;
             }
@@ -1914,9 +1914,6 @@ impl<'x> Turns<'_, '_, 'x> {
             }
             let (state, decided) = step(&turn.state, event);
             turn.state = state;
-            if raised.is_some() {
-                self.drops_unasked(&turn)?;
-            }
             let card = raised.as_ref().map(|(_, card)| *card);
             for decision in decided {
                 waiting.extend(self.commit(&turn, decision, card)?);
@@ -1935,16 +1932,22 @@ impl<'x> Turns<'_, '_, 'x> {
         self.finish(turn, was_live)
     }
 
-    /// Lets go of the steps of `turn` that are to make a call it has no more: the
-    /// same is asked for by another.
-    fn drops_unasked(&self, turn: &TurnRow) -> Result<(), Refusal> {
-        for step in self.undone(turn.id)? {
-            let is_out = |call: &String| turn.state.pending.iter().any(|it| it.call.id.0 == *call);
-            if step.call.as_ref().is_some_and(|call| !is_out(call)) {
-                self.settle(turn.id, step.seq, "dropped")?;
-            }
-        }
-        Ok(())
+    /// `event` as it is where it says that a call of `turn` came to a card which
+    /// another call of it came to before: whoever is to do both says by that that they
+    /// are the same, and that one is the first, whatever became of it by now.
+    fn shared(&self, turn: TurnId, event: TurnEvent) -> Result<TurnEvent, Refusal> {
+        let TurnEvent::CardRaised { call, card, read } = event else {
+            return Ok(event);
+        };
+        let id = card.to_string();
+        let asked: Option<StepRow> = self.rows.one(STEP_OF_CARD, [("card", Value::Text(&id))])?;
+        let first = asked
+            .filter(|step| step.turn == turn)
+            .and_then(|it| it.call);
+        Ok(match first.map(CallId).filter(|of| *of != call) {
+            Some(of) => TurnEvent::CardShared { call, of, read },
+            None => TurnEvent::CardRaised { call, card, read },
+        })
     }
 
     /// Writes `turn` as it is now, and lets go of all it had if it ended.

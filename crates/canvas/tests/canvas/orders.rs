@@ -7,7 +7,7 @@
 use prima::{CardId, PersonId, ScopeId, SharedThreadId, ThreadRef};
 use sanctum::ops::{SystemAnswers, SystemForget, SystemHandlers};
 use sanctum::testing::orders::{
-    After, Came, Event, Kind, MOST_OTHERS, OTHERS, PASSES_MS, all_hold, follows, orders, waits,
+    After, Came, Event, Kind, MOST_OTHERS, OTHERS, PASSES_MS, after, all_hold, follows, orders,
 };
 use sanctum::testing::{known, people, person, sits};
 use sanctum::{Caller, unrepeatable};
@@ -125,10 +125,7 @@ impl Draws<'_> {
                 self.sits().await;
             }
         }
-        After {
-            came,
-            waits: waits(&self.home.sanctum, &self.cards).await,
-        }
+        after(&self.home.sanctum, came, &self.cards).await
     }
 }
 
@@ -140,7 +137,7 @@ async fn a_canvas_is_drawn_on_as_was_last_said_of_it() {
         is_of_a_run: false,
     };
     let all = orders(kind, 4);
-    assert_eq!(all.len(), 91);
+    assert_eq!(all.len(), 92);
     let others = people().seated;
     let callers = others.map(person);
     let mut wrong = Vec::new();

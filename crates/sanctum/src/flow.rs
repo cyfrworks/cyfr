@@ -180,6 +180,8 @@ impl Speaking for Live {
         let readers = readers(rows, thread, &said.read_scopes)?;
         let sources = wider(&said.read_scopes, thread, &readers);
         if sources.is_empty() {
+            card.map(|card| deck::done_unasked(rows, card, now))
+                .transpose()?;
             return Ok(Heard::Clear);
         }
 

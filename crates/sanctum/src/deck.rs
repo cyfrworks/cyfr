@@ -674,10 +674,24 @@ pub(crate) fn refused_by(row: &CardRow, now: u64) -> Option<Refusal> {
 /// allows. So that is the answer to the card where it waits still, and a yes to
 /// one use that is on it is used: nobody says no by then to what was done, and
 /// nothing is left to do it once more by.
-pub(crate) fn done_by_always(rows: &RowsMut<'_, '_>, mut row: CardRow) -> Kept<()> {
+pub(crate) fn done_by_always(rows: &RowsMut<'_, '_>, row: CardRow) -> Kept<()> {
     if waits(&row) {
         return answered_by_always(rows, row, None);
     }
+    used(rows, row)
+}
+
+/// The same where nobody has to be asked about it any more: where it waits still, that
+/// is gone, and no answer to it is made up.
+pub(crate) fn done_unasked(rows: &RowsMut<'_, '_>, row: CardRow, now: u64) -> Kept<()> {
+    if waits(&row) {
+        return gone(rows, row, now);
+    }
+    used(rows, row)
+}
+
+/// Uses a yes to one use that is on `row`, whether or not it was still in time.
+fn used(rows: &RowsMut<'_, '_>, mut row: CardRow) -> Kept<()> {
     if is_unspent(&row) {
         row.state = CardState::Spent;
         keep(rows, &mut row)?;
@@ -2767,7 +2781,7 @@ fn drops(
 }
 
 /// Takes back the standing answer `id`: the next such call asks again. What
-/// was allowed once of the same and is not used yet goes with it.
+/// was allowed once of anything that it covers and is not used yet goes with it.
 pub(crate) fn forget(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
@@ -2782,7 +2796,7 @@ pub(crate) fn forget(
             Some(thread) => row.thread == Some(thread),
             None => {
                 let mut lines = row.line.iter().flat_map(|line| line.split(BESIDE));
-                lines.any(|line| line == answer.line)
+                lines.any(|line| covering_lines(line).contains(&answer.line))
             }
         };
         line && (answer.caller.is_none() || row.tool == answer.caller)

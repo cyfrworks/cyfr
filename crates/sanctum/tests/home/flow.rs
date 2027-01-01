@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use arca::testkit::seated;
 use prima::flow::Widening;
 use prima::{Revision, ScopeId, ScopeSet, SharedThreadId};
-use sanctum::testing::orders::waits;
+use sanctum::testing::orders::after;
 use sanctum::testing::{RefuseGate, athanor_of, closes, known, people, person, sits};
 use sanctum::{Clearance, Said};
 
@@ -427,7 +427,7 @@ async fn a_card_for_those_who_read_there_before_is_gone_once_it_is_asked_anew() 
     let first = asked(1).await;
     sits(sanctum, at.0, &[me, bea, cy]).await;
     let second = asked(2).await;
-    assert!(waits(sanctum, &[first, second]).await);
+    assert!(after(sanctum, None, &[first, second]).await.waits);
 
     let told = home.records(sanctum::CARD_SETTLED, 0);
     let told: Vec<_> = told.iter().map(|it| &it.said).collect();
