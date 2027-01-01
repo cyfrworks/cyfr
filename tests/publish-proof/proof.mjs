@@ -68,7 +68,7 @@ async function fills(form, values) {
   }
 }
 /** The key of `within` that says `label`. */
-const keyOf = (within, label) => within.locator("button").filter({ hasText: exactly(label) }).first();
+const keyOf = (within, label) => within.locator("button:visible").filter({ hasText: exactly(label) }).first();
 /** Presses it. */
 const presses = (within, label) => keyOf(within, label).click();
 /** How long the kernel keeps a page that is only read from being closed, in milliseconds. */
