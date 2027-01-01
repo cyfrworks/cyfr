@@ -56,10 +56,12 @@ pub fn changes_front(window: HWND, tells: impl Fn() + 'static) -> io::Result<()>
     TELLS.with_borrow_mut(|all| all.insert(key, Rc::new(tells)));
     // SAFETY: the window is this thread's, and `hears` is there for as long as
     // the program is.
-    match unsafe { SetWindowSubclass(window, Some(hears), THIS, 0) }.as_bool() {
-        true => Ok(()),
-        false => Err(io::Error::last_os_error()),
+    if unsafe { SetWindowSubclass(window, Some(hears), THIS, 0) }.as_bool() {
+        return Ok(());
     }
+    let why = io::Error::last_os_error();
+    TELLS.with_borrow_mut(|all| all.remove(&key));
+    Err(why)
 }
 
 #[expect(unsafe_code, reason = "Win32 is C, and calls it by its own rules")]

@@ -348,8 +348,9 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
         crate::notice::asks_no_more();
         // It came to the application while CYFR asks, by a press on that
         // window or as another program's went: it is CYFR's already, and
-        // goes on to the window that asks.
+        // goes on to the window that asks, where that is not about to go.
         if label == MAIN
+            && !ASKS_NO_MORE.load(Ordering::Acquire)
             && let Some(asking) = app.get_webview_window(SYSTEM)
         {
             shows(turn, &asking);
@@ -396,16 +397,19 @@ const TAKES_BACK: Duration = Duration::from_millis(100);
 /// The engine says whether its page in the window of `label` `has` the keyboard. As a
 /// screen reader presses, the page lets go of it for a moment, and now and then it is
 /// left in a window of the engine's own, from where no key comes to the page. So the
-/// page is given it back, where Windows says that its window is in front.
+/// page is given it back, where Windows says that its window is in front. That takes no
+/// key from a menu of that window, which has them all for as long as it is open.
 #[cfg(windows)]
 fn page_focused(turn: &Turn<'_>, label: &'static str, has: bool) {
-    static SAID: AtomicUsize = AtomicUsize::new(0);
-    let nth = SAID.fetch_add(1, Ordering::AcqRel) + 1;
+    /// How often each of the two engines said something.
+    static SAID: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    let said = &SAID[usize::from(label == SYSTEM)];
+    let nth = said.fetch_add(1, Ordering::AcqRel) + 1;
     if has {
         return;
     }
     turns::later(turn.app(), Instant::now() + TAKES_BACK, move |turn| {
-        if SAID.load(Ordering::Acquire) == nth
+        if said.load(Ordering::Acquire) == nth
             && is_at(turn.app(), label)
             && let Some(window) = turn.app().get_webview_window(label)
         {
