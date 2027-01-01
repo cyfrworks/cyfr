@@ -685,13 +685,19 @@ jobs:
           sha256sum package/*.exe | tee -a "$GITHUB_STEP_SUMMARY"
 
   windows-proof:
-    name: The installer, proved on Windows (${{ matrix.architecture }})
+    name: The installer, proved on Windows (${{ matrix.architecture }}, ${{ matrix.machine }})
     needs: [web, windows-sign, homes]
-    runs-on: *windows-machine
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: *windows
+      matrix:
+        architecture: ${{ fromJSON(needs.web.outputs.windows) }}
+        # A Windows 11 has its person sign by Windows Hello, and takes the
+        # installer of either processor. A Server has no Hello, and is the one
+        # machine of x64's own.
+        machine: [windows-11-arm, windows-2025]
+        exclude: [{ architecture: arm64, machine: windows-2025 }]
     defaults: *bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -720,7 +726,7 @@ jobs:
       - name: Set out the homes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: homes-${{ matrix.architecture == 'arm64' && 'arm64' || 'amd64' }}
+          name: homes-${{ matrix.machine == 'windows-11-arm' && 'arm64' || 'amd64' }}
           path: homes
 
       - name: Set up what the proof is driven by
@@ -738,7 +744,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pictures-windows-${{ matrix.architecture }}
+          name: pictures-windows-${{ matrix.architecture }}-${{ matrix.machine }}
           path: pictures
           retention-days: ${{ env.KEPT_DAYS }}
 
