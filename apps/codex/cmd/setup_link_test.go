@@ -97,9 +97,9 @@ func TestAFirstUpThatMakesNoSetupLinkStartsNothing(t *testing.T) {
 // computer, and the browser's beside it: a proxy that is set may serve nothing
 // yet. Any later start says the start and Prism's addresses alone.
 func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
-	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testLinkLine + scenarioKeys
-	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
-	const proxy = "CYFR_BROWSER=proxy\nCYFR_HOST=cyfr.example.com\nCYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PROXY_PUBLISH=127.0.0.1:4001\nCYFR_TRUSTED_PROXY_HOPS=1\nCYFR_PORT=4123\n" + testLinkLine + scenarioKeys
+	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testHomeLine + scenarioKeys
+	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testHomeLine + scenarioKeys
+	const proxy = "CYFR_BROWSER=proxy\nCYFR_HOST=cyfr.example.com\nCYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PROXY_PUBLISH=127.0.0.1:4001\nCYFR_TRUSTED_PROXY_HOPS=1\nCYFR_PORT=4123\n" + testHomeLine + scenarioKeys
 	overSSH(t)
 	for _, c := range []struct {
 		name, env     string
@@ -311,7 +311,7 @@ func TestTheSetupLinkCommand(t *testing.T) {
 // the start's own sentence and exit status. Whoever is here over SSH is told
 // how to bring that address to their own computer.
 func TestASetupLinkOfACYFROnThisMachineAloneOpensHere(t *testing.T) {
-	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
+	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testHomeLine + scenarioKeys
 	refusal := access.Refuse("tailnet_node_mismatch", mismatch()).Message()
 	here := "http://localhost:4000/setup#" + madeToken + " on this computer to "
 	runs := map[string]func(s *updateScenario, out *bytes.Buffer) error{
@@ -407,7 +407,7 @@ func TestTheFirstSetupLinkIsOneLineOfTheOutput(t *testing.T) {
 // A link at an address this computer alone answers at is said over SSH with
 // what brings it to the person's own; one at a browser address opens anywhere.
 func TestASetupLinkOverSSH(t *testing.T) {
-	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
+	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + testHomeLine + scenarioKeys
 	const tunnel = "http://localhost:4000 answers on this machine alone. On your own computer, run this and leave it open, with the name you reached this machine by:\n" + sshLine + "\n"
 	saved := machine.remote
 	t.Cleanup(func() { machine.remote = saved })

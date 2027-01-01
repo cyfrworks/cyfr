@@ -248,6 +248,23 @@ func presses(_ name: String, _ role: String, _ called: String) throws {
   press(found)
 }
 
+/// An entry of a menu of the app's, which is at the top of the screen and in no window.
+func chooses(_ menu: String, _ entry: String) throws {
+  func held(_ of: AXUIElement?, _ called: String) -> AXUIElement? {
+    let children: [AXUIElement] = of.flatMap { value($0, "AXChildren") } ?? []
+    return children.first { value($0, "AXTitle") == called }
+  }
+  func opened() -> AXUIElement? {
+    held(app().first.flatMap { value(AXUIElementCreateApplication($0), "AXMenuBar") }, menu)
+  }
+  press(try until("the menu \"\(menu)\"") { opened().flatMap(frame).map { CGPoint(x: $0.midX, y: $0.midY) } })
+  let found = try until("\"\(entry)\" in the menu \"\(menu)\"") {
+    let its: [AXUIElement] = opened().flatMap { value($0, "AXChildren") } ?? []
+    return held(its.first, entry).flatMap(frame).map { CGPoint(x: $0.midX, y: $0.midY) }
+  }
+  press(found)
+}
+
 // ── the screen, from outside ──────────────────────────────────
 
 /// What a Mac's own screen is furnished with: none of it is anybody's window.
@@ -356,6 +373,7 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
         .post(tap: .cghidEventTap)
       usleep(20_000)
     }
+  case "chooses": try chooses(rest[0], rest[1])
   case "writes": try writes(rest[0])
   case "keys": try presses(rest)
   case "goes": programs(rest[0]).first.flatMap(NSRunningApplication.init(processIdentifier:))?.activate()

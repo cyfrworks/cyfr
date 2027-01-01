@@ -5,14 +5,17 @@
 # docker-compose.override.yml, over a copy of docker-compose.yml as a release
 # lays it down. cyfrd, teller and link keep every setting docker-compose.yml
 # gives them (user, seccomp profile, read-only root, socket volumes, state
-# volume and link network). This adds:
+# volume). This adds:
 #
 #   - the image built from Dockerfile for cyfrd, teller and link;
 #   - extra_hosts so cyfrd reaches the run's local directory stand-in at
 #     dir.test without touching cyfr.run;
-#   - standin (`link-proof relay`) on the internal link network answering as
-#     tailcat.dev and relay.link-proof.test under its own CA, which link trusts
-#     alone through SSL_CERT_FILE and SSL_CERT_DIR;
+#   - the link's network as the server's house, whose way out is the router's
+#     address (street.yml beside this file): Docker has none there itself
+#     (inhibit_ipv4), so nothing of the run goes anywhere else;
+#   - extra_hosts by which link finds tailcat.dev and the relay on the street,
+#     and the authority it trusts there alone, through SSL_CERT_FILE and
+#     SSL_CERT_DIR;
 #   - an idle helper container in place of Locus and its guard carrying GNU
 #     tar/sync/stat so `cyfr up`, `cyfr backup` and `cyfr restore` manage
 #     data/ without needing the full Locus image or AppArmor profile.
@@ -28,35 +31,14 @@ services:
   link:
     image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
     pull_policy: never
+    extra_hosts:
+      - "tailcat.dev:${PROOF_RELAY:?set PROOF_RELAY}"
+      - "relay.link-proof.test:${PROOF_RELAY}"
     environment:
       - SSL_CERT_FILE=/run/link-proof/ca.pem
       - SSL_CERT_DIR=/run/link-proof
     volumes:
       - ./relay/ca.pem:/run/link-proof/ca.pem:ro
-  standin:
-    profiles: ["link"]
-    image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
-    pull_policy: never
-    user: "0:0"
-    entrypoint:
-      - /link-proof
-      - relay
-      - --out
-      - /relay
-      - --names
-      - tailcat.dev,relay.link-proof.test
-      - --region
-      - "974"
-      - --next
-      - "975"
-    volumes:
-      - ./bin/link-proof:/link-proof:ro
-      - ./relay:/relay
-    networks:
-      link:
-        aliases:
-          - tailcat.dev
-          - relay.link-proof.test
   locus-guard:
     image: ${PROOF_LOCUS_IMAGE:?set PROOF_LOCUS_IMAGE}
     pull_policy: never
@@ -82,4 +64,9 @@ services:
       - no-new-privileges:true
 networks:
   link:
-    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+    ipam:
+      config:
+        - subnet: ${PROOF_HOUSES:?set PROOF_HOUSES}.64/26
+          gateway: ${PROOF_HOUSES}.65

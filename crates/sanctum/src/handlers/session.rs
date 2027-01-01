@@ -7,7 +7,9 @@
 use arca::{EitherRead, Lane, ReadTx};
 use prima::confirm::Detail;
 use prima::device::unlock::{Unlock, challenged, read_lock};
+use prima::identity::grammar::Home;
 use prima::json::{self, Document, Value, object};
+use prima::link::is_private_host;
 use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::words::time;
@@ -122,14 +124,20 @@ fn there(
 }
 
 /// Where `session` is, as its person knows it: with the device that opened it,
-/// by the name they let that in by, or in a browser, and at which address.
+/// by the name they let that in by, or in a browser, and at which address. The
+/// name the home has by its link says nothing to anybody.
 fn placed(rows: &Rows<'_, '_>, session: &SessionRow) -> Kept<String> {
     let device = session.device.map(|kid| rows.device(&kid)).transpose()?;
     let by = match device.flatten() {
         Some(device) => quoted(&device.name),
         None => "A browser".to_owned(),
     };
-    Ok(format!("{by} at {}", session.address))
+    let at = Home::parse(&session.address);
+    Ok(if at.is_some_and(|home| is_private_host(home.host())) {
+        format!("{by} by the private link")
+    } else {
+        format!("{by} at {}", session.address)
+    })
 }
 
 /// What a card calls the place that a call of `decl` signs out.

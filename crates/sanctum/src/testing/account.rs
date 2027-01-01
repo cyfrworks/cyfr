@@ -318,7 +318,16 @@ impl Account {
 
     /// The same, signed at `origin`.
     pub fn passkey_signs_at(&self, asked: &str, origin: &str) -> String {
-        let request = request(asked);
+        fragment(&self.passkey_answers_at(&request(asked), origin).to_json())
+    }
+
+    /// What its passkey answers `request` with, on the account's own pages.
+    pub fn passkey_answers(&self, request: &Request) -> PasskeyAnswer {
+        self.passkey_answers_at(request, DIRECTORY)
+    }
+
+    /// The same, used at `origin`.
+    pub fn passkey_answers_at(&self, request: &Request, origin: &str) -> PasskeyAnswer {
         let challenge = b64::encode_url(request.digest().as_bytes());
         let client_data = format!(
             r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"{origin}","crossOrigin":false}}"#
@@ -331,7 +340,7 @@ impl Account {
         let client = Digest::of(client_data.as_bytes());
         let message = [authenticator_data.as_slice(), client.as_bytes()].concat();
         let signature: p256::ecdsa::Signature = self.passkey.sign(&message);
-        let answer = PasskeyAnswer {
+        PasskeyAnswer {
             challenge: request.challenge,
             identifier: Identifier::parse(&self.identifier).unwrap(),
             credential_id: self.credential_id.clone(),
@@ -340,8 +349,7 @@ impl Account {
                 client_data: client_data.into_bytes(),
                 signature: signature.to_der().as_bytes().to_vec(),
             },
-        };
-        fragment(&answer.to_json())
+        }
     }
 
     /// What the account's own device answers `asked` with.

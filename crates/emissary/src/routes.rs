@@ -7,6 +7,7 @@
 //! together.
 
 use hyper::Method;
+use prima::device::whose;
 use prima::{AdmissionEntry, Ingress};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -156,7 +157,7 @@ const fn door(verb: Verb, path: &'static str, door: Door) -> Route {
     }
 }
 
-pub static ROUTES: [Route; 22] = [
+pub static ROUTES: [Route; 23] = [
     entry(Verb::Get, "/", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/login", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/setup", AdmissionEntry::ShellAssets),
@@ -166,6 +167,7 @@ pub static ROUTES: [Route; 22] = [
     entry(Verb::Post, "/auth/sign-in", AdmissionEntry::SignIn),
     entry(Verb::Post, "/auth/setup", AdmissionEntry::Setup),
     entry(Verb::Post, "/auth/invite", AdmissionEntry::Invite),
+    entry(Verb::Get, whose::PATH, AdmissionEntry::HomeProof),
     entry(
         Verb::Post,
         "/auth/device/complete",

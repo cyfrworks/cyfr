@@ -76,7 +76,7 @@ impl AnsweredOn {
 const REQUIRED: [&str; 7] = [
     "card", "revision", "kind", "state", "title", "facts", "verdicts",
 ];
-const OPTIONAL: [&str; 10] = [
+const OPTIONAL: [&str; 11] = [
     "sentence",
     "deadline",
     "asked_at",
@@ -87,6 +87,7 @@ const OPTIONAL: [&str; 10] = [
     "link",
     "line",
     "payload",
+    "device",
 ];
 
 const LINES: [&str; 8] = [
@@ -165,10 +166,15 @@ impl Card {
             whole: Raw::of(value),
         };
         // No schema says so, and a home writes no other: what is signed is
-        // there with `sign` among the verdicts and at no other time, and an
-        // ask that waits says exactly what would be done.
+        // there with `sign` among the verdicts and at no other time, a device is
+        // on news alone, where it may be put away, and an ask that waits says
+        // exactly what would be done.
         if card.signing.is_some() != card.verdicts.contains(&Verdict::Sign) {
             return Err(Unfit("signing"));
+        }
+        let device = fields.may("device", |it| text(it, 71))?;
+        if device.is_some() && !card.verdicts.contains(&Verdict::Dismiss) {
+            return Err(Unfit("device"));
         }
         if kind == Kind::Ask && !card.is_over() && fields.get("payload").is_none() {
             return Err(Unfit("payload"));
@@ -185,6 +191,13 @@ impl Card {
     /// answer is not asked.
     pub fn waits(&self) -> bool {
         !self.is_over() && !self.verdicts.is_empty()
+    }
+
+    /// The device that news is of, which its person may have removed from
+    /// there.
+    pub fn device(&self) -> Option<String> {
+        let device = self.whole.value();
+        device.get("device")?.as_text().map(str::to_owned)
     }
 
     /// Whether it is answered by a signature.
@@ -241,6 +254,8 @@ mod tests {
             ("sentence", "a".repeat(401).into()),
             ("link", "a".repeat(513).into()),
             ("payload", "a".repeat(6_145).into()),
+            ("device", "a".repeat(72).into()),
+            ("device", "a".into()),
             ("line", "door".into()),
             ("deadline", (-1).into()),
             ("verdict", "yes".into()),
@@ -257,7 +272,7 @@ mod tests {
         }
         assert_eq!(changed("html", "<b>".into()), Some(Unfit("card")));
         // An answer of another kind of card is none of this one's.
-        for kind in ["line", "ask", "fresh_confirmation", "restore_checklist"] {
+        for kind in ["line", "ask", "fresh_confirmation", "news"] {
             let mut card = shown.clone();
             (card["kind"], card["payload"]) = (kind.into(), "{}".into());
             for verdict in [Verdict::Deny, Verdict::Cancel, Verdict::Dismiss] {

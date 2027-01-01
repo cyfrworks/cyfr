@@ -34,7 +34,7 @@
     "macOS": { "minimumSystemVersion": "14.0" },
     "windows": {
       "allowDowngrades": false,
-      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "webviewInstallMode": { "type": "skip" },
       "timestampUrl": "http://timestamp.acs.microsoft.com",
       "tsp": true,
       "nsis": {

@@ -133,6 +133,8 @@ pub struct Shell {
     channels: Mutex<BTreeMap<&'static str, (u64, Channel)>>,
     changed: Notify,
     quit: AtomicBool,
+    /// It ends for the one that is in its place now.
+    gives_way: AtomicBool,
 }
 
 /// The program `name` of this app's own, which lies beside this one and nowhere
@@ -204,6 +206,7 @@ impl Shell {
             channels: Mutex::default(),
             changed: Notify::new(),
             quit: AtomicBool::new(false),
+            gives_way: AtomicBool::new(false),
         }
     }
 
@@ -322,10 +325,14 @@ impl Shell {
         self.app.exit(code);
     }
 
-    /// Ends the program and starts the one that is in its place now.
-    pub(crate) fn restart(&self) {
-        self.quit.store(true, Ordering::Release);
-        self.app.request_restart();
+    /// Ends the program, for the one that is in its place now to begin.
+    pub(crate) fn give_way(&self) {
+        self.gives_way.store(true, Ordering::Release);
+        self.quit(0);
+    }
+
+    pub(crate) fn gives_way(&self) -> bool {
+        self.gives_way.load(Ordering::Acquire)
     }
 
     pub(crate) fn is_quit(&self) -> bool {
@@ -348,7 +355,7 @@ impl Shell {
     fn carry(&self, act: Act) {
         match act {
             Act::Net { home, net } => net.carry(&home, &self.network),
-            Act::Lead { number, by } => self.network.leads(number, &by),
+            Act::Lead { number, link, key } => self.network.leads(number, &link, &key),
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
@@ -413,6 +420,7 @@ impl Shell {
             Act::Open(address) => open::address(self, &address.0),
             Act::Visit(home) => open::home(self, &home),
             Act::Guide => open::guide(self),
+            Act::Licences => open::licences(self),
             Act::Read(account) => self.network.read(&account),
             Act::Append(account, entry) => self.network.append(&account, &entry),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),

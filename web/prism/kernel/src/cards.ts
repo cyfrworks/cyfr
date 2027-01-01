@@ -13,6 +13,8 @@ import type { Outcome } from "./outcome.ts";
 export interface Answers {
   /** Sends the person's answer to the home. */
   settle(card: Card, verdict: Verdict): Promise<Outcome>;
+  /** Has the device removed that `card` tells of, which its person signs for. */
+  removes(card: Card): Promise<Outcome>;
   /** Takes the person to sign `card` with their account's key, or says why it cannot be signed here. */
   sign(card: Card): string | undefined;
   /** Whether `card` is asked in the place of one its person signed. */
@@ -54,6 +56,7 @@ export class SystemLayer {
         this.#aside.add(card);
         this.#draw();
       },
+      removes: (card) => void this.#removes(card),
     });
     ({ dialog: this.dialog, notice: this.notice, whose: this.whose } = this.#asked);
   }
@@ -138,6 +141,13 @@ export class SystemLayer {
     if (!anew && shown?.card === first.card && shown.revision === first.revision) return;
     // One whose call waits in this very tab is not set aside: its person has just asked for it here, and Cancel takes them back to what they asked it from.
     this.#asked.show(first, { again: this.#answers.isAgain(first), aside: !this.#answers.own(first), filled: this.#answers.isFilled(first) });
+  }
+
+  /** Asks for the device that `card` tells of to be removed. The card to sign comes before it, and it goes once the device is gone. */
+  async #removes(card: Card): Promise<void> {
+    const outcome = await this.#answers.removes(card);
+    if (this.#asked.card !== card) return;
+    this.#asked.says("refusal" in outcome && outcome.refusal.class !== "confirmation_required" ? outcome.refusal.message : "");
   }
 
   async #answer(card: Card, verdict: Verdict): Promise<void> {

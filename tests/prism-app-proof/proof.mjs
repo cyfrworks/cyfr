@@ -78,6 +78,12 @@ async function opensAgain(host) {
   await desk.sees(SAYS.live(host));
 }
 
+/** Whose each part of the app is. */
+async function opensLicences() {
+  await desk.opensLicences();
+  said("the app's menu opens the list of everything of others in its package, as the system opens a text");
+}
+
 async function slice() {
   // ── somebody with an account ────────────────────────────────
   await desk.browses(`https://${ACCOUNTS}/account/new`);
@@ -128,6 +134,7 @@ async function slice() {
     await sendsPicture(desk, said);
     await opensAgain("home.test");
     await readsPicture(desk, said);
+    await opensLicences();
     return said("what its person signs for is not shown here: this machine cannot ask whether they are there");
   }
 
@@ -224,6 +231,8 @@ async function slice() {
   said("closed and opened again, the app asks nobody to sign in, and is at the home it was at");
   await app.goes("home.test");
   await readsPicture(desk, said);
+
+  await opensLicences();
 
   for (const each of [home, work]) await each.rested();
   said("each home's teller ended by nothing but its own rest");

@@ -22,7 +22,7 @@ const ANSWERED: [&str; 15] = [
     "channel.update",
     "invitation.create",
     "message.send",
-    "pairing.settle",
+    "pairing.refuse",
     "run.start",
     "system.settle",
     "thread.stop",

@@ -80,6 +80,7 @@ aqua = { path = "crates/aqua" }
 aqua-core = { path = "crates/aqua-core" }
 aqua-memory = { path = "crates/aqua-memory" }
 arca = { path = "crates/arca" }
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bridge-discord = { path = "crates/bridges/discord" }
 bridge-slack = { path = "crates/bridges/slack" }
