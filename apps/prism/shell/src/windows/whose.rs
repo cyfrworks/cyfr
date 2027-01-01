@@ -85,13 +85,11 @@ impl Keyboard {
     /// Who has it `now`, with the windows as `place` has them.
     pub(super) fn found(self, place: impl Fn(&'static str) -> Place, now: Instant) -> Self {
         let is = match self {
-            Self::In(label) | Self::Left(label) => match (place(label), self) {
+            Self::In(label) | Self::Left(label) => match place(label) {
                 // It had it as it went, however it went.
-                (Place::Gone, _) => Self::Ours,
-                // Linux says later than the keyboard that a window is back.
-                (Place::Away, Self::In(_)) if cfg!(target_os = "linux") => self,
-                (Place::Away, _) => Self::Elsewhere,
-                (Place::There | Place::Goes, _) => self,
+                Place::Gone => Self::Ours,
+                Place::Away => Self::Elsewhere,
+                Place::There | Place::Goes => self,
             },
             Self::Elsewhere | Self::Ours | Self::Coming(_) => self,
         };

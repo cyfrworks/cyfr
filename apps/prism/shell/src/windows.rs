@@ -386,6 +386,8 @@ fn place(app: &AppHandle, label: &'static str) -> Place {
         None => Place::Gone,
         Some(_) if goes.load(Ordering::Acquire) => Place::Goes,
         Some(_) if if is_asking { waits(app) } else { is_closed() } => Place::Away,
+        // Linux says later than the keyboard that a window is back.
+        Some(_) if cfg!(target_os = "linux") && is_at(app, label) => Place::There,
         Some(window) if is_put_away(&window) || over.as_ref().is_some_and(is_put_away) => {
             Place::Away
         }
