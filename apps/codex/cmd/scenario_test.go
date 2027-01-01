@@ -103,7 +103,10 @@ if [ "$1" = compose ]; then
   sub="$1"
   shift
   case "$sub" in
-    exec) answer rpc ;;
+    exec)
+      # What is told by standard input is kept, a line for each call.
+      case "$*" in *" link-moves "*) IFS= read -r told; printf '%s\n' "$told" >> "$d/told" ;; esac
+      answer rpc ;;
     stop) answer "stop-${1:-all}" ;;
     up) case "$*" in *--no-deps*) answer up-no-deps ;; *) answer up ;; esac ;;
     ps) case "$*" in *--format*) answer stack ;; *) answer ps ;; esac ;;

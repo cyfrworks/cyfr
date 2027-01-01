@@ -4,11 +4,12 @@
 //! `cyfr-device-proof/v1` (`prima::device::proof`) from the device's side.
 //!
 //! A home holds a proof to the challenge it issued. A device holds the
-//! challenge to what it knows: that it is of the home it is connected to,
-//! and asks for this very key. Whether it is answered in its time is the
+//! challenge to what it knows: that it is of the home it is connected to, names
+//! how the device came there, and asks for this very key. Whether it is answered in its time is the
 //! home's to say, by the home's clock.
 
 use prima::device::Signer;
+use prima::device::came::Came;
 use prima::device::proof::{Challenge, Proof};
 use prima::identity::grammar::Home;
 
@@ -29,11 +30,10 @@ impl Signer for Made {
 }
 
 impl ProofRequest {
-    /// `challenge`, where it is of `home`, which sent it, to the device of
-    /// `key`.
-    pub fn of(challenge: Challenge, home: &Home, key: &PublicKey) -> Option<Self> {
-        let binding = challenge.binding();
-        let is_its = binding.home == *home && binding.device_key == key.0;
+    /// `challenge`, where it is of `home`, which sent it, to the device of `key`
+    /// that `came` there so.
+    pub fn of(challenge: Challenge, (home, came): (&Home, &Came), key: &PublicKey) -> Option<Self> {
+        let is_its = challenge.is_for(home, came) && challenge.binding().device_key == key.0;
         is_its.then_some(Self(challenge))
     }
 
@@ -65,7 +65,7 @@ mod tests {
     /// from its challenge and that key's seed.
     #[test]
     fn the_vectors_proofs() {
-        for (file, expected) in [("device_cert", 2), ("device_unlock", 2)] {
+        for (file, expected) in [("device_cert", 4), ("device_unlock", 2)] {
             let vectors = vectors(file);
             let keys = vectors.section("keys");
             let seed = prima::b64::decode_url(text(&keys["device_1"]["seed"])).unwrap();
@@ -76,7 +76,9 @@ mod tests {
                 challenge.as_object_mut().unwrap().remove("sig").unwrap();
                 let home = Home::parse(text(&challenge["home"])).unwrap();
                 let challenge = Challenge::read(&value(&challenge)).unwrap();
-                let request = ProofRequest::of(challenge, &home, &holder.key()).unwrap();
+                let came = challenge.came().copied();
+                let came = came.unwrap_or_else(|| Came::to(&home, None, 1).unwrap());
+                let request = ProofRequest::of(challenge, (&home, &came), &holder.key()).unwrap();
                 let signature = holder.sign_unattended(Unattended::Proof(&request)).unwrap();
                 let same = request.answer(&signature).to_json() == value(proof);
                 assert_eq!(same, !name.starts_with("by_another"), "{name}");
@@ -97,13 +99,15 @@ mod tests {
                 .unwrap(),
         );
         let home = Home::parse("https://alice.example").unwrap();
-        let of = |home: &Home, key: &PublicKey| {
+        let of = |home: &Home, reads: u64, key: &PublicKey| {
             let challenge = Challenge::read(&value(connect)).unwrap();
-            ProofRequest::of(challenge, home, key).map(|it| it.0.purpose())
+            let came = Came::to(home, None, reads).unwrap();
+            ProofRequest::of(challenge, (home, &came), key).map(|it| it.0.purpose())
         };
-        assert_eq!(of(&home, &key), Some("connect"));
+        assert_eq!(of(&home, 1, &key), Some("connect"));
         let other = Home::parse("https://bob.example").unwrap();
-        assert_eq!(of(&other, &key), None);
-        assert_eq!(of(&home, &PublicKey([7; 32])), None);
+        assert_eq!(of(&other, 1, &key), None);
+        assert_eq!(of(&home, 2, &key), None, "it came otherwise");
+        assert_eq!(of(&home, 1, &PublicKey([7; 32])), None);
     }
 }

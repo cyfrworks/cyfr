@@ -47,6 +47,7 @@ allow = [
     "teller",
     # Its own (teller.md §2).
     "aes-gcm",
+    "aws-lc-rs",
     "getrandom",
     "hkdf",
     "hmac",
@@ -67,7 +68,6 @@ allow = [
     "aes",
     "atomic-waker",
     "autocfg",
-    "aws-lc-rs",
     "aws-lc-sys",
     "base16ct",
     "base64",

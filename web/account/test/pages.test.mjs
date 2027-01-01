@@ -28,6 +28,7 @@ import {account as called} from "../../prism/shared/src/names.ts"
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../../../contracts/vectors/${name}`, import.meta.url), "utf8"))
 const signIn = read("sign_in.json")
+const nativeSignIn = read("native_sign_in.json")
 const identity = read("identity.json")
 
 // The fragment the CYFR app opens /account/device with for the vectors' key `device`.
@@ -412,6 +413,17 @@ describe("/account/sign", () => {
       assert.deepEqual([page.shown(), page.went, passkey.asked.length], [["over"], [], during ? 1 : 0])
       assert.ok(page.doc.getElementById("opens").hidden)
     }
+  })
+
+  test("asks for no passkey for a request to let a computer in that ends later than any the app opens it with", async () => {
+    const {request} = signIn.requests.let_in
+    const {attempt_ms, clock_ms} = nativeSignIn.limits
+    const text = signIn.fragments.requests.let_in
+    const last = request.expires_at - attempt_ms - clock_ms
+    assert.deepEqual((await lettingIn(text, undefined, last)).shown(), ["ask"])
+    const late = await lettingIn(text, undefined, last - 1)
+    assert.deepEqual([late.shown(), late.went], [["refused"], []])
+    assert.match(late.doc.getElementById("refused-text").textContent, /^The CYFR app did not just make this link\./)
   })
 
   test("lets a computer in on no other page, and says what went wrong with a passkey", async () => {

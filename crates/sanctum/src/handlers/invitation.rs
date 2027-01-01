@@ -8,11 +8,12 @@ use prima::Refusal;
 use prima::task::BoxFuture;
 
 use crate::door::{Invited, invite, uninvite};
+use crate::ops::invitation::Links;
 use crate::ops::{
     InvitationCreate, InvitationCreateAnswer, InvitationHandlers, InvitationRevoke,
     InvitationRevokeAnswer,
 };
-use crate::{Admitted, Sanctum};
+use crate::{Admitted, Sanctum, ways};
 
 impl InvitationHandlers for Sanctum {
     fn create(
@@ -27,10 +28,20 @@ impl InvitationHandlers for Sanctum {
                 code,
                 expires_at,
             } = invite(&core, tx, call.person(), &call.args().label)?;
+            let ways::Links {
+                app,
+                browser,
+                network,
+            } = core.links(&core.rows(tx), Some(&code))?;
             Ok(InvitationCreateAnswer::Invited {
                 code,
                 expires_at,
                 invitation: id,
+                links: Links {
+                    app,
+                    browser,
+                    network,
+                },
             })
         }))
     }

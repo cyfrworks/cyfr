@@ -53,6 +53,7 @@ mod testing;
 pub mod testkit;
 mod transfer;
 mod verify;
+mod vouch;
 mod websocket;
 mod wire;
 

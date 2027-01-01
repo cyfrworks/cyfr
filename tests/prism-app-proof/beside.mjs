@@ -24,10 +24,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { theirs, until } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
 import { GITHUB } from "../slice-proof/stack.mjs";
 import { machine } from "./machine.mjs";
 import { SAYS } from "./pages.mjs";
+import { HAND_MS, byHand, noted, until } from "./waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
@@ -85,7 +86,7 @@ function hands([command, ...args]) {
       return did;
     });
     done = comes.catch(() => {});
-    return comes;
+    return noted(byHand(does), HAND_MS, comes);
   }
   return { hand, rests: () => child.stdin.end() };
 }
@@ -175,7 +176,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         await desk.presses("button", label);
       },
       shows: () => hand("shows", "prism"),
-      /** How wide and how high what is called so is drawn. */
+      /** Where what is called so begins, and how wide and how high it is drawn. */
       measures: (role, called) => hand("measures", "prism", role, called),
       /** Puts a file into their own folder, and says where it is. */
       async saves(called, bytes) {
@@ -186,17 +187,19 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       /** Keys pressed, wherever they go. */
       keys: (...names) => hand("keys", ...names),
       /** Has a browser of theirs go to `address`. */
-      browses: (address) => until("the browser", () => fetch(`http://${DEVTOOLS}/json/new?${encodeURIComponent(address)}`, { method: "PUT" }).then(({ ok }) => ok, () => false)),
+      browses: (address) => until("the browser", () => fetch(`http://${DEVTOOLS}/json/new?${encodeURIComponent(address)}`, { method: "PUT" }).then(({ ok }) => ok, () => false), OPEN_MS),
       /** How many connections stand between this computer and `host`. */
       sockets: async (host) => homes.count(host),
       /** The windows that have come to be on the screen so far, by whose each is and what it is called. */
       windows: () => hand("windows"),
+      /** Whose window is in front, and whose lies where they pressed last. */
+      before: () => hand("before"),
       /** Of each page's process of the app's, what does not hold it. */
       walls: () => hand("unheld"),
       picture: (called) => system.pictured(hand, join(pictures, `${String(++pictured).padStart(2, "0")}-${called}.png`)),
       /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
       async tab(where, credentials = []) {
-        const page = await until("the browser's page", () => theirs(DEVTOOLS, where).catch(() => undefined));
+        const page = await until("the browser's page", () => theirs(DEVTOOLS, where).catch(() => undefined), OPEN_MS);
         pagesOpen.set(page, where);
         await page.devtools("WebAuthn.enable");
         const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };

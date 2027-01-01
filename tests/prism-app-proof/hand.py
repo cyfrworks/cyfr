@@ -17,10 +17,12 @@
 #   ["presses", PROGRAM, ROLE, NAME]         presses what is called NAME, or with … at its
 #                                            end what is called so and goes on
 #   ["types", PROGRAM, ROLE, NAME, TEXT]     presses it and types TEXT
-#   ["measures", PROGRAM, ROLE, NAME]        how wide and how high what is called NAME is
+#   ["measures", PROGRAM, ROLE, NAME]        where what is called NAME begins, and how wide and how high it is
 #   ["scrolls", PROGRAM]                     turns the wheel over its dialog, to its end
 #   ["keys", KEY…]                           presses keys, wherever they go
 #   ["writes", TEXT]                         types TEXT, wherever it goes
+#   ["before"]                               whose window is in front, and whose lies where
+#                                            the mouse is, each with what it is called
 import array
 import ctypes
 import json
@@ -148,6 +150,32 @@ class X11:
 
     def writes(self, text):
         self.does("type", "--delay", "20", text)
+
+    def before(self):
+        def asked(*what):
+            return subprocess.run(what, capture_output=True, text=True).stdout.strip()
+
+        def told(what, *of):
+            return {name: int(is_) for name, is_ in (line.split("=") for line in asked("xdotool", what, "--shell", *of).split())}
+
+        def whose(window):
+            # Not every program says which process a window is of.
+            process = window and asked("xdotool", "getwindowpid", window)
+            program = "somebody" if window else "nobody"
+            if process:
+                with open(f"/proc/{process}/comm") as name:
+                    program = name.read().strip()
+            return f"{program}: {window and asked('xdotool', 'getwindowname', window)}"
+
+        def holds(window, x, y):
+            its = told("getwindowgeometry", window)
+            return its["X"] <= x < its["X"] + its["WIDTH"] and its["Y"] <= y < its["Y"] + its["HEIGHT"]
+
+        mouse = told("getmouselocation")
+        # The last of them is the one on top.
+        windows = asked("xprop", "-root", "_NET_CLIENT_LIST_STACKING").partition("#")[2].replace(",", " ").split()
+        under = next((it for it in reversed(windows) if holds(it, mouse["X"], mouse["Y"])), "")
+        return {"front": whose(asked("xdotool", "getactivewindow")), "under": whose(under)}
 
 
 def american():
@@ -292,6 +320,14 @@ class Wayland:
         for letter in text:
             self.types(letter)
 
+    def before(self):
+        # A window fills its workspace here, so the one in front is the one under the mouse too.
+        all_there = [self.asked("get_tree")]
+        for it in all_there:
+            all_there += it["nodes"] + it["floating_nodes"]
+        front = next((f"{it['app_id']}: {it['name']}" for it in all_there if it.get("focused") and it.get("pid")), "nobody: nothing")
+        return {"front": front, "under": front}
+
 
 screen = Wayland() if "WAYLAND_DISPLAY" in os.environ else X11()
 
@@ -345,6 +381,8 @@ def does(what, *rest):
         return screen.keys(*rest)
     if what == "writes":
         return screen.writes(*rest)
+    if what == "before":
+        return screen.before()
     name, *rest = rest
     if what == "shows":
         return "\n".join(f"{role}: {text}" for _, role, text in lines(name) if text)
@@ -360,7 +398,7 @@ def does(what, *rest):
         def look():
             of = next((it for it, is_, text in lines(name) if (is_, text) == (role, called)), None)
             box = of and of.get_extents(Atspi.CoordType.WINDOW)
-            return box and (box.width, box.height)
+            return box and (box.x, box.y, box.width, box.height)
 
         return until(f"the {role} {called!r} of {name}", look)
     elif what == "scrolls":

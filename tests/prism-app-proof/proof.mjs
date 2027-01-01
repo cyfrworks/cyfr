@@ -26,13 +26,15 @@ import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { lock } from "./lock.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { readsPicture, sendsPicture } from "./picture.mjs";
 import { stores } from "./stores.mjs";
 import { update } from "./update.mjs";
+import { nearest, until } from "./waits.mjs";
 import { wall } from "./wall.mjs";
+import { watched } from "./whose.mjs";
 
 /** The name of the account pages, which the app is built with. */
 const ACCOUNTS = "cyfr.run";
@@ -49,7 +51,11 @@ const began = performance.now();
 const said = (what) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${what}`);
 
 const { begin } = await import({ linux: "./linux.mjs", darwin: "./mac.mjs", win32: "./windows.mjs" }[process.platform]);
-const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken, older], pictures, keeps: process.argv.includes("--keep"), screen: process.argv.includes("--wayland") ? "wayland" : "x11" });
+const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken, older], pictures, keeps: process.argv.includes("--keep"), screen: process.argv.includes("--wayland") ? "wayland" : "x11" }).catch((why) => {
+  console.error(why);
+  console.error("==> look first at the proof or its machine: it had not come as far as the app");
+  process.exit(1);
+});
 said("the desktop is there, with its homes and the account pages");
 
 /** The account page at `path`, and no other whose path begins so. */
@@ -61,6 +67,8 @@ async function pressed(page, where, id) {
 }
 
 const app = pages(desk);
+/** Says whose it is where the proof stops. */
+const whose = watched(desk, ["home.test", "work.test", ACCOUNTS]);
 /** Whether the app has a window before its person that is called `title`. */
 const isCalled = async (title) => (await desk.shows()).split("\n").includes(`frame: ${title}`);
 
@@ -69,6 +77,12 @@ async function opensAgain(host) {
   await desk.closes();
   await desk.opens();
   await desk.sees(SAYS.live(host));
+}
+
+/** Whose each part of the app is. */
+async function opensLicences() {
+  await desk.opensLicences();
+  said("the app's menu opens the list of everything of others in its package, as the system opens a text");
 }
 
 async function slice() {
@@ -93,6 +107,8 @@ async function slice() {
 
   // ── signing in to the app ───────────────────────────────────
   await desk.starts();
+  // Just installed, all of it and of the engine that it has from the system is read from the disk, which takes a slow Windows 12 s.
+  await until("the app's first window", async () => (await desk.shows()).includes(SAYS.signIn), OPEN_MS);
   await desk.sees(SAYS.signIn);
   await desk.picture("asks-to-sign-in");
   said("the app opens and asks its person to sign in");
@@ -117,10 +133,43 @@ async function slice() {
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
 
+  {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const CASE = process.env.CASE;
+    const began = performance.now();
+    const says = async (when) => { const t = await desk.trace(); console.log(`TRACE ${((performance.now() - began) / 1000).toFixed(1)} ${when}: ${/the keyboard is at [^|]*/.exec(t)?.[0]}| ${/prism \d+ active \w+/.exec(t)?.[0]} | ${/windows \[.*/.exec(t)?.[0]}`); };
+    const fields = async () => (await desk.shows()).split("\n").filter((line) => /^(entry|password text): (Name|Secret|Hosts)/.test(line)).join(" // ");
+    const leaves = {
+      none: async () => {},
+      kill: async () => { await opensLicences(); },
+      quit: async () => { await desk.raw("goes", "prism"); await desk.raw("chooses", "CYFR", "Licences"); await desk.sees("licences", "TextEdit"); await desk.keys("cmd+q"); },
+      close: async () => { await desk.raw("goes", "prism"); await desk.raw("chooses", "CYFR", "Licences"); await desk.sees("licences", "TextEdit"); await desk.keys("cmd+w"); await wait(800); },
+      click: async () => { await desk.raw("goes", "prism"); await desk.raw("chooses", "CYFR", "Licences"); await desk.sees("licences", "TextEdit"); },
+    };
+    for (let n = 1; n < 5; n++) {
+      try {
+        await leaves[CASE]();
+        for (const ms of [0, 300, 1500]) { await wait(ms); await says(`${CASE} ${n} left ${ms}`); }
+        await app.looksAtSettings(); await says("pressed Settings"); await wait(400); await says("400 later");
+        if (!(await desk.shows()).includes("button: Add a credential")) { console.log("TRACE no such button, Settings once more"); await app.looksAtSettings(); }
+        await desk.presses("button", "Add a credential");
+        for (const ms of [0, 200, 600]) { await wait(ms); await says(`pressed Add, ${ms}`); }
+        await desk.sees("Hosts it may be sent to"); await says("the form is there");
+        await desk.types("entry", "Name", "Kept one"); await says("typed a name"); console.log(`TRACE fields: ${await fields()}`);
+        await desk.types("password text", "Secret", "secret-two"); await says("typed a secret"); console.log(`TRACE fields: ${await fields()}`);
+        await desk.picture(`${CASE}-${n}`);
+        await app.cancels().catch(() => {}); await wait(900); if ((await desk.shows()).includes("Hosts it may be sent to")) await desk.presses("button", "Cancel"); await wait(900);
+        await desk.presses("button", "Today").catch(() => {});
+      } catch (why) { console.log(`TRACE ${CASE} ${n} failed: ${String(why).slice(0, 160)}`); await desk.picture(`${CASE}-${n}-failed`); }
+      await desk.runs("pkill", ["-x", "TextEdit"], { check: false });
+    }
+    throw new Error("the experiment is over");
+  }
   if (!desk.isThere) {
     await sendsPicture(desk, said);
     await opensAgain("home.test");
     await readsPicture(desk, said);
+    await opensLicences();
     return said("what its person signs for is not shown here: this machine cannot ask whether they are there");
   }
 
@@ -188,7 +237,19 @@ async function slice() {
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
   said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
-  await app.goes("home.test");
+  if (desk.notices) {
+    // What its Aqua answered there is told by the desktop, and of no home but that.
+    const its = async () => (await desk.notices.told()).gives.filter(({ title }) => title === "home.test");
+    const [notice] = await until("a notice of the answer", async () => ((all) => all.length > 0 && all)(await its()));
+    assert.deepEqual([notice.text, (await desk.notices.told()).icon], [SAYS.answered, 1]);
+    await desk.notices.presses(notice);
+    await desk.sees(SAYS.live("home.test"));
+    await until("nothing new any more", async () => (await desk.notices.told()).icon === 0);
+    const { takes } = await desk.notices.told();
+    assert.deepEqual([(await its()).length, takes.filter((it) => it === notice.number).length], [1, 1]);
+    await desk.picture("come-by-a-notice");
+    said("the desktop tells of a new message at that home, and not what it says; a press on that leads to it, and once it is seen nothing is new");
+  } else await app.goes("home.test");
   await desk.sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();
@@ -218,6 +279,8 @@ async function slice() {
   await app.goes("home.test");
   await readsPicture(desk, said);
 
+  await opensLicences();
+
   for (const each of [home, work]) await each.rested();
   said("each home's teller ended by nothing but its own rest");
 }
@@ -236,13 +299,17 @@ try {
   await desk.closes();
   await update(desk, { packaged, older }, HOMES, said);
   said("done");
+  console.log(`          nearest to what was given for it: ${nearest()}`);
 } catch (why) {
   process.exitCode = 1;
+  // Before anything else is asked of the computer, which may have windows of its own come.
+  const first = await whose();
   console.error(why);
   await desk.picture("failed").catch(() => {});
   console.error(await desk.shows().catch(String));
   console.error(await desk.log());
   for (const each of [home, work]) console.error(await each.report("teller", {}).catch(String));
+  console.error(first);
 } finally {
   await ends(process.exitCode);
 }

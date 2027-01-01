@@ -9,7 +9,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 import * as beside from "./beside.mjs";
 
@@ -53,6 +53,8 @@ const MAC = {
     await writeFile(own, await password(), { mode: 0o600 });
     const isRunning = async () => (await run("pgrep", ["-x", "prism"], { check: false })).code === 0;
     return {
+      isRunning,
+      trace: () => hand("trace"), raw: hand, runs: run,
       /** Installs the app from its image, over the one that is there. */
       async installs(file) {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
@@ -93,6 +95,14 @@ const MAC = {
       },
       /** Whether the system asks them whether it is them. */
       isAsked: async () => (await hand("screen")).some((window) => ASKS.test(window)),
+      /** They open the list of licences from the app's menu, in what their Mac opens a text with, and close that. */
+      async opensLicences() {
+        await hand("goes", "prism");
+        await hand("chooses", "CYFR", "Licences");
+        await desk.sees("licences", "TextEdit");
+        await desk.picture("licences");
+        await run("pkill", ["-x", "TextEdit"]);
+      },
       /** The system locks the screen, as by the key for it. */
       async locks() {
         await hand("locks");

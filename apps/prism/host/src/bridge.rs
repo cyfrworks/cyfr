@@ -126,6 +126,16 @@ pub struct Whereabouts {
     pub thread: Option<ThreadRef>,
 }
 
+impl Whereabouts {
+    /// The page of this thread.
+    pub const fn in_thread(thread: ThreadRef) -> Self {
+        Self {
+            page: PageName("thread"),
+            thread: Some(thread),
+        }
+    }
+}
+
 /// What the application asks of the host itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostAct {
@@ -467,7 +477,8 @@ impl Bridge {
     /// first word alone carries what the host held for the application: a
     /// draft, and the page its person was on.
     /// `signed` is said of any word: something was changed at the home by its
-    /// person, and not by the application.
+    /// person, and not by the application. So is a place with a thread, which
+    /// that person is led to by the host.
     pub fn home(&self, home: &HomeSays<'_>, beside: Beside<'_>) -> Payload {
         let mut said = json!({"t": "home", "home": {
             "origin": home.origin,

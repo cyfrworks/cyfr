@@ -26,6 +26,8 @@ mod socket;
 mod support;
 #[path = "jobs/verify.rs"]
 mod verify;
+#[path = "jobs/vouching.rs"]
+mod vouching;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;

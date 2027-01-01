@@ -7,20 +7,21 @@
 use std::net::IpAddr;
 
 use prima::confirm::Reference;
+use prima::device::came::READS;
 use prima::teller::CredentialKind;
 use prima::{EntryId, Reason, SessionId, ShareId, SharedThreadId};
 use sanctum::Client;
 use sanctum::ops::{
     AthanorErase, AthanorGet, ChannelCreate, ChannelList, ChannelRevoke, ChannelUpdate,
-    DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorList, DoorPromote, InvitationCreate,
-    InvitationHandlers, InvitationRevoke, PairingHandlers, PairingReadmit, PairingRemove,
-    PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock, SessionRevoke,
-    SessionRevokeOthers, SessionUnlock, SessionWhose, SettingsGet, SettingsHandlers,
-    SettingsUpdate, ShareAudience, ShareCreate, ShareList, ShareRevoke, SharedThreadAdd,
-    SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers, SharedThreadList,
-    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
-    SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultIntake,
-    VaultList, VaultProviders, VaultRevoke, VaultUpdate,
+    DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorExpect, DoorList, DoorPromote,
+    InvitationCreate, InvitationHandlers, InvitationRevoke, PairingExpect, PairingHandlers,
+    PairingRefuse, PairingRemove, PairingWaiting, SessionEnd, SessionList, SessionLock,
+    SessionRevoke, SessionRevokeOthers, SessionUnlock, SessionWhose, SettingsGet, SettingsHandlers,
+    SettingsUpdate, SettingsWays, ShareAudience, ShareCreate, ShareList, ShareRevoke,
+    SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
+    SharedThreadList, SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
+    SystemAnswers, SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize,
+    VaultIntake, VaultList, VaultProviders, VaultRevoke, VaultUpdate,
 };
 
 use super::*;
@@ -232,13 +233,14 @@ async fn every_operation(
         DoorAllow: json!({ "account": "a", "seen": 0 }),
         DoorDemote: json!({ "account": "a" }),
         DoorDeny: json!({ "account": "a" }),
+        DoorExpect: json!({ "account": "a", "open": true }),
         DoorList: json!({ "show": "people" }),
         DoorPromote: json!({ "account": "a" }),
         InvitationCreate: json!({ "label": "a" }),
         InvitationRevoke: json!({ "invitation": "a" }),
-        PairingReadmit: json!({ "device": "a" }),
+        PairingExpect: json!({ "open": true }),
+        PairingRefuse: json!({ "device": "a" }),
         PairingRemove: json!({ "device": "a" }),
-        PairingSettle: json!({ "device": "a", "verdict": "refuse" }),
         PairingWaiting: json!({}),
         SessionEnd: json!({ "session": SessionId::mint(1, [1; 10]) }),
         SessionList: json!({}),
@@ -249,6 +251,7 @@ async fn every_operation(
         SessionWhose: json!({}),
         SettingsGet: json!({}),
         SettingsUpdate: json!({ "caps": {}, "revision": 0 }),
+        SettingsWays: json!({}),
         ShareAudience: json!({ "share": share, "audience": { "person": person } }),
         ShareCreate: json!({ "subject": entry, "audience": { "person": person } }),
         ShareList: json!({}),
@@ -690,7 +693,7 @@ async fn a_device_that_calls_too_often_keeps_nobody_from_removing_it() {
     let home = home_in_a_file();
     let me = home.alice().await;
     let alice = alice();
-    let let_in = home.lets_device_in(&me, &alice).await;
+    let let_in = home.lets_device_in(&alice).await;
     let device = sessions::device_of(&let_in);
     let left = home.at_a_minute();
     for _ in 0..CALLS {
@@ -808,23 +811,22 @@ impl Both {
 
     async fn refuses(&self, device: &str) -> Outcome {
         let (first, again) = (self.home.sanctum.clone(), self.home.sanctum.clone());
-        let args = json!({ "device": device, "verdict": "refuse" });
+        let args = json!({ "device": device });
         let gate = self.home.sanctum.gate();
-        gate.answer::<PairingSettle>(
+        gate.answer::<PairingRefuse>(
             &self.me,
             raw(args),
-            move |call| Box::pin(async move { PairingHandlers::settle(&*first, call).await }),
+            move |call| Box::pin(async move { PairingHandlers::refuse(&*first, call).await }),
             move |call| {
-                Box::pin(async move { PairingHandlers::settle_repeat(&*again, call).await })
+                Box::pin(async move { PairingHandlers::refuse_repeat(&*again, call).await })
             },
         )
         .await
     }
 
     /// What Alice is refused with as she asks to take away from what
-    /// `chat`, `device` and `entry` name: each of the calls whose arguments
-    /// decide.
-    async fn taking_from(&self, chat: StandingId, device: &str, entry: &str) -> Vec<Refusal> {
+    /// `chat` and `entry` name: each of the calls whose arguments decide.
+    async fn taking_from(&self, chat: StandingId, entry: &str) -> Vec<Refusal> {
         let mut narrower = a_key("a", "api_key", KEY, 1)["destination"].take();
         narrower["paths"] = json!(["/v1/chat"]);
         vec![
@@ -836,7 +838,6 @@ impl Both {
                 self.updates(json!({ "channel": chat, "allow_once": false }))
                     .await,
             ),
-            refusal(self.refuses(device).await),
             refusal(
                 self.home
                     .update(&self.me, json!({ "entry": entry, "destination": narrower }))
@@ -847,8 +848,8 @@ impl Both {
 }
 
 /// A call that takes nothing away is counted, whatever it says: one that
-/// names another's chat or device or none there is, and one that would
-/// leave its caller's own as it is. Whoever called as often as they may is
+/// names another's chat or none there is, and one that would leave its
+/// caller's own as it is. Whoever called as often as they may is
 /// refused each of those, and still pauses a chat of theirs that acts,
 /// takes back that it may allow once, and refuses a device of theirs that
 /// waits.
@@ -856,9 +857,8 @@ impl Both {
 async fn a_call_that_takes_nothing_away_is_counted_whatever_it_says() {
     let both = both().await;
     let (home, me) = (&both.home, &both.me);
-    let ([mine, his], [my_device, his_device]) = (both.chats, both.devices.clone());
+    let ([mine, his], [my_device, _]) = (both.chats, both.devices.clone());
     let nobodys = StandingId::mint(1, [9; 10]);
-    let no_device = prima::digest::Digest::of(b"no device").to_string();
     let left = home.at_a_minute();
     for _ in 0..CALLS {
         answer(home.probe(me, raw(json!({}))).await);
@@ -872,9 +872,6 @@ async fn a_call_that_takes_nothing_away_is_counted_whatever_it_says() {
         ] {
             assert_eq!(refusal(both.updates(takes.clone()).await), late, "{takes}");
         }
-    }
-    for device in [&no_device, &his_device] {
-        assert_eq!(refusal(both.refuses(device).await), late, "{device}");
     }
 
     // What is hers to take from is taken from at once.
@@ -897,7 +894,6 @@ async fn a_call_that_takes_nothing_away_is_counted_whatever_it_says() {
     for again in [takes_back, pauses, neither] {
         assert_eq!(refusal(both.updates(again.clone()).await), late, "{again}");
     }
-    assert_eq!(refusal(both.refuses(&my_device).await), late);
 }
 
 /// A chat that is paused already and may allow once has that taken back by a
@@ -972,20 +968,22 @@ async fn what_is_anothers_to_take_from_is_refused_as_what_never_was_however_the_
     let no_device = prima::digest::Digest::of(b"no device").to_string();
     let no_entry = "ent_01a09fee-045b-770b-b745-a62792bb8790";
     let asked = async || {
-        let never_was = both.taking_from(nobodys, &no_device, no_entry).await;
-        let anothers = both.taking_from(his, &his_device, HIS_KEY).await;
+        let never_was = both.taking_from(nobodys, no_entry).await;
+        let anothers = both.taking_from(his, HIS_KEY).await;
         assert_eq!(never_was, anothers);
+        let no_device = refusal(both.refuses(&no_device).await);
+        assert_eq!(no_device, refusal(both.refuses(&his_device).await));
         never_was
     };
 
     let with_room = asked().await;
     let said = |why: &Refusal| (why.class, why.stage);
-    let not_found = vec![(Class::NotFound, Stage::Handler); 4];
+    let not_found = vec![(Class::NotFound, Stage::Handler); 3];
     assert_eq!(with_room.iter().map(said).collect::<Vec<_>>(), not_found);
 
     home.has_room(false);
     let no_room = Refusal::from(arca::StoreError::Depleted).at(Stage::Room);
-    assert_eq!(asked().await, vec![no_room; 4]);
+    assert_eq!(asked().await, vec![no_room; 3]);
     home.has_room(true);
 
     home.directory.reachable(false);
@@ -993,7 +991,7 @@ async fn what_is_anothers_to_take_from_is_refused_as_what_never_was_however_the_
     testing::follow_all(&home.sanctum).await;
     let unread = asked().await;
     let reasons: Vec<_> = unread.iter().map(|why| why.reason.as_str()).collect();
-    assert_eq!(reasons, ["directory_unread"; 4]);
+    assert_eq!(reasons, ["directory_unread"; 3]);
 }
 
 /// A device's tries are counted by where it is, before its account is
@@ -1002,8 +1000,8 @@ async fn what_is_anothers_to_take_from_is_refused_as_what_never_was_however_the_
 #[tokio::test]
 async fn so_often_a_device_tries_to_be_let_in_from_one_place_in_a_minute() {
     let home = sessions::home_of_both();
-    let me = home.alice().await;
-    let let_in = home.lets_device_in(&me, &alice()).await;
+    home.alice().await;
+    let let_in = home.lets_device_in(&alice()).await;
     let (client, certificate) = (let_in.standing.client_id.clone(), let_in.certificate);
     let certificate = *certificate.expect("it was issued one");
     let left = home.at_a_minute();
@@ -1013,12 +1011,14 @@ async fn so_often_a_device_tries_to_be_let_in_from_one_place_in_a_minute() {
         let devices = devices(from);
         let hello = alice().device_hello("Laptop", None);
         let asking = devices.hello(ORIGIN, Ingress::Loopback, hello).unwrap();
-        let answer = sessions::bob_and_device().device_answers(asking.request());
+        let answer = sessions::bob_and_device().device_answers(asking.request(), None);
         devices.answer(asking, &answer).await.map(drop)
     };
     let renews = async |from: Client| {
         let devices = devices(from);
-        let asked = devices.renew(ORIGIN, Ingress::Loopback, &client).await;
+        let asked = devices
+            .renew(ORIGIN, Ingress::Loopback, (&client, READS))
+            .await;
         asked.map(drop)
     };
     for place in [from(1), through(1)] {
@@ -1032,7 +1032,12 @@ async fn so_often_a_device_tries_to_be_let_in_from_one_place_in_a_minute() {
         assert_eq!(forged(place).await, Err(too_often(left)));
         assert_eq!(renews(place).await, Err(too_often(left)));
         let connects = devices(place);
-        let connects = connects.connect(ORIGIN, Ingress::Loopback, &client, certificate.clone());
+        let connects = connects.connect(
+            ORIGIN,
+            Ingress::Loopback,
+            (&client, READS),
+            certificate.clone(),
+        );
         assert_eq!(connects.await.map(drop), Err(too_often(left)));
         assert_eq!(home.directory.asked(), [] as [String; 0]);
     }
@@ -1044,7 +1049,7 @@ async fn so_often_a_device_tries_to_be_let_in_from_one_place_in_a_minute() {
     // of its own: whoever is where it is spent none of them.
     let again = async || {
         let devices = devices(from(1));
-        devices.again(&let_in.caller, None).await.map(drop)
+        devices.again(&let_in.caller, None, READS).await.map(drop)
     };
     for _ in 0..DEVICE_TRIES {
         assert_eq!(again().await, Ok(()));

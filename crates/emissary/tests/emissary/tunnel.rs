@@ -5,11 +5,16 @@
 //! link service's control channel, and what it passes on for each
 //! installation, as far as that installation reaches.
 
+use std::sync::LazyLock;
+
+use prima::device::came::READS;
+use prima::device::whose::{Answer, NotIts, Question};
 use prima::device::wire::Close;
-use prima::link::{FromEndpoint, FromService, Path, PeerKey};
+use prima::identity::grammar::Home;
+use prima::link::{CONTROL_HOST, FromEndpoint, FromService, Path, PeerKey, PlainLink};
 use prima::testkit::{text, vectors};
 use prima::{AdmissionEntry, Ingress};
-use sanctum::testing::{FakeCustody, alice, carol};
+use sanctum::testing::{FakeCustody, alice, carol, is_shown, nonce};
 use serde_json::json;
 
 use ::emissary::routes::{Admission, ROUTES};
@@ -18,7 +23,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use crate::support::{Ask, Heard, House, Kernel, LINK_SECRET, LINKED, Reply, peer};
 
-const AT_LINK: &str = "http://h-xeypbemm44chehc5.localhost:4000";
+static AT_LINK: LazyLock<String> = LazyLock::new(sanctum::testing::linked);
 
 fn refused(class: &str, reason: &str) -> (String, String) {
     (class.to_owned(), reason.to_owned())
@@ -27,7 +32,7 @@ fn refused(class: &str, reason: &str) -> (String, String) {
 /// What the link service asks to open its control channel with.
 fn control() -> Ask {
     Kernel::asks_at("/link/control")
-        .host(LINKED)
+        .host(CONTROL_HOST)
         .header("x-cyfr-link-secret", LINK_SECRET)
         .header("sec-websocket-protocol", "cyfr-link-control/v1")
 }
@@ -53,7 +58,7 @@ impl House {
     /// `peer`, and answers the cookie it keeps there.
     async fn set_up_through(&self, peer: PeerKey) -> String {
         let token = self.sanctum.mint_setup_token().await.unwrap();
-        let at = |ask: Ask| self.linked(peer, ask.header("origin", AT_LINK));
+        let at = |ask: Ask| self.linked(peer, ask.header("origin", &AT_LINK));
         let asked = at(Ask::post("/auth/setup", &json!({}))).await;
         assert_eq!(asked.status, 200, "{asked:?}");
         let asked = asked.json()["request"].as_str().unwrap().to_owned();
@@ -102,19 +107,19 @@ async fn the_link_service_opens_its_channel_by_the_links_secret_and_as_no_peer()
     let key = peer(1).to_string();
     for ask in [
         Kernel::asks_at("/link/control")
-            .host(LINKED)
+            .host(CONTROL_HOST)
             .header("sec-websocket-protocol", "cyfr-link-control/v1"),
         control().header("x-cyfr-link-secret", LINK_SECRET),
         control().header("x-cyfr-link-peer", &key),
         Kernel::asks_at("/link/control")
-            .host(LINKED)
+            .host(CONTROL_HOST)
             .header("x-cyfr-link-secret", &LINK_SECRET.replace('0', "1"))
             .header("sec-websocket-protocol", "cyfr-link-control/v1"),
         Kernel::asks_at("/link/control")
-            .host(LINKED)
+            .host(CONTROL_HOST)
             .header("x-cyfr-link-secret", LINK_SECRET),
         Kernel::asks_at("/link/control")
-            .host(LINKED)
+            .host(CONTROL_HOST)
             .header("x-cyfr-link-secret", LINK_SECRET)
             .header("sec-websocket-protocol", "cyfr-link-control/v2"),
     ] {
@@ -146,7 +151,7 @@ async fn the_control_channel_says_who_is_let_in_and_who_is_to_be_dropped() {
     assert_eq!(link.link(), None);
     house.sanctum.mint_setup_token().await.unwrap();
     channel.says_text(&said("link")).await;
-    let Some(FromService::Link(linked)) = FromService::read(&said("link")) else {
+    let Some(FromService::Link { port, address }) = FromService::read(&said("link")) else {
         panic!("a link")
     };
     // Nobody is set up, and the home has a token to be set up by: whoever
@@ -159,7 +164,9 @@ async fn the_control_channel_says_who_is_let_in_and_who_is_to_be_dropped() {
         answers(&mut channel).await,
         FromEndpoint::Answer { key, admit: true }
     );
-    assert_eq!(link.link(), Some(linked));
+    // The home writes its link of where the tunnel is, with its own key.
+    let linked = PlainLink::of(port, &address, sanctum::testing::home_key());
+    assert_eq!(link.link(), linked);
 
     // Once someone is, a key the home does not list is refused, and one
     // the service reports is dropped.
@@ -216,14 +223,14 @@ async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_do
     house.sanctum.mint_setup_token().await.unwrap();
     // What names no peer, or two, is nobody's.
     for ask in [
-        Ask::get("/setup").host(LINKED),
+        Ask::get("/setup").host(&LINKED),
         Ask::get("/setup")
             .through(peer(1))
             .header("x-cyfr-link-peer", &key),
         Ask::get("/setup")
-            .host(LINKED)
+            .host(&LINKED)
             .header("x-cyfr-link-peer", "nodekey:1"),
-        Ask::get("/no/such/page").host(LINKED),
+        Ask::get("/no/such/page").host(&LINKED),
     ] {
         let unnamed = house.asks(Ingress::Tunnel, ask).await;
         assert_eq!(unnamed.status, 400);
@@ -257,7 +264,7 @@ async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_do
     // Whoever sets the home up through a peer has it listed as theirs, and
     // reaches all of the home by it. Every other peer reaches nothing.
     let cookie = house.set_up_through(peer(1)).await;
-    let at = |ask: Ask| ask.header("origin", AT_LINK).header("cookie", &cookie);
+    let at = |ask: Ask| ask.header("origin", &AT_LINK).header("cookie", &cookie);
     let stopped = Ask::post(
         "/api/v2/call/thread.stop",
         &json!({ "thread": crate::support::THREAD }),
@@ -308,6 +315,42 @@ async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_do
     assert_eq!(house.linked(peer(1), Ask::get("/login")).await.status, 200);
 }
 
+/// Whoever may say a device's hello is shown first which home this is, by the
+/// tunnel key that they came by and nobody else's. Whoever may not is shown
+/// nothing.
+#[tokio::test]
+async fn a_stranger_who_may_say_hello_is_shown_which_home_it_is() {
+    let house = House::new();
+    let same = nonce();
+    let asks = |by: PeerKey| {
+        let home = Home::parse(&AT_LINK).unwrap();
+        Question::new(home, Some(by), same, READS).unwrap()
+    };
+    let shown = async |by: PeerKey, asked: &Question| {
+        let reply = house.linked(by, Ask::get(&asked.target())).await;
+        let answer = (reply.status == 200).then(|| {
+            let said = prima::json::read(&reply.body).unwrap();
+            Answer::read(&said).unwrap()
+        });
+        answer.ok_or_else(|| reply.why())
+    };
+    let none = refused("forbidden", "link_refused");
+    assert_eq!(
+        shown(peer(1), &asks(peer(1))).await.err(),
+        Some(none.clone())
+    );
+    house.sanctum.mint_setup_token().await.unwrap();
+    let cookie = house.set_up_through(peer(1)).await;
+    assert_eq!(shown(peer(2), &asks(peer(2))).await.err(), Some(none));
+    house.invites_as(&cookie).await;
+    let question = asks(peer(2));
+    let answer = shown(peer(2), &question).await.unwrap();
+    let now = house.clock.now().0;
+    assert_eq!(is_shown(&answer, &question, now), Ok(()));
+    let by_another = is_shown(&answer, &asks(peer(3)), now);
+    assert_eq!(by_another, Err(NotIts::AnotherQuestion));
+}
+
 #[tokio::test]
 async fn what_a_peer_holds_ends_once_the_home_lists_it_no_more() {
     let house = House::new();
@@ -325,7 +368,7 @@ async fn what_a_peer_holds_ends_once_the_home_lists_it_no_more() {
         .await
         .unwrap();
     control
-        .says(&json!({ "type": "link", "text": "cyfr://link/1" }))
+        .says(&json!({ "type": "link", "port": 4000, "address": "tc1" }))
         .await;
     goes.hears_nothing().await;
 
@@ -345,7 +388,7 @@ async fn each_installation_is_counted_by_itself_and_none_with_whoever_is_at_home
     // A stranger's installation asks to set the home up as often as anyone
     // may in a minute.
     let asks = |by: PeerKey| {
-        let ask = Ask::post("/auth/setup", &json!({})).header("origin", AT_LINK);
+        let ask = Ask::post("/auth/setup", &json!({})).header("origin", &AT_LINK);
         house.linked(by, ask)
     };
     for _ in 0..30 {
@@ -374,7 +417,7 @@ async fn an_invitation_that_is_used_up_ends_what_a_stranger_held_by_it() {
         .await
         .unwrap();
     control
-        .says(&json!({ "type": "link", "text": "cyfr://link/1" }))
+        .says(&json!({ "type": "link", "port": 4000, "address": "tc1" }))
         .await;
     // A stranger's device has its channel open, and has said nothing yet.
     let channel = Kernel::asks_at("/device/websocket").through(peer(2));
@@ -405,7 +448,7 @@ async fn a_peer_is_let_go_whatever_else_its_channels_carry_meanwhile() {
             .await
             .unwrap();
         control
-            .says(&json!({ "type": "link", "text": "cyfr://link/1" }))
+            .says(&json!({ "type": "link", "port": 4000, "address": "tc1" }))
             .await;
         let channel = Kernel::asks_at("/device/websocket").through(peer(2));
         let mut joining = Kernel::opens(&house, Ingress::Tunnel, channel)

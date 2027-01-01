@@ -1,30 +1,92 @@
-name: The desktop app's proof on a Mac, tried
-on: { push: { branches: ["try/na-proof-mac*"] } }
-permissions: { contents: read, actions: read }
-concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+name: Desktop app
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  FOR_RELEASE: ${{ inputs.release || false }}
+  KEPT_DAYS: ${{ inputs.release && 30 || 1 }}
+  A_TEST: ${{ !inputs.release && '-test' || '' }}
 jobs:
   proof:
+    name: ${{ matrix.case }}
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: homes-arm64, path: homes, run-id: 53103232912, github-token: "${{ github.token }}" }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: packages, path: packages, run-id: 53109377929, github-token: "${{ github.token }}" }
-      - run: |
-          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund & a=$!
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q qemu 2>&1 | tail -1 & b=$!
-          wait $a; wait $b
-      - run: PROOF_MACHINE=$PWD/homes/machine perl -e 'alarm 1200; exec @ARGV' node tests/prism-app-proof/proof.mjs packages/ours.dmg packages pictures --keep
-      - if: always()
-        run: |
-          sleep 5; mkdir -p pictures/reports; cp ~/Library/Logs/DiagnosticReports/* pictures/reports/ 2>/dev/null; sudo cp /Library/Logs/DiagnosticReports/* pictures/reports/ 2>/dev/null; sudo chmod -R a+r pictures/reports; ls -la pictures/reports
-          log show --last 6m --predicate 'process == "prism" OR (eventMessage CONTAINS "prism" AND process == "launchd")' --style compact 2>/dev/null | grep -v "CFNetwork\|network\|boringssl" | tail -150 > pictures/reports/prism.log || true
-      - if: always()
-        run: cp -R "${TMPDIR:-/tmp}"/cyfr-machine-* pictures/ 2>/dev/null; rm -f pictures/cyfr-machine-*/root; rm -rf pictures/cyfr-machine-*/tls; ls -R pictures | head -40
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with: { name: pictures, path: pictures }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Set up Node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 26
+        package-manager-cache: false
+    - name: Set out the app that nobody signed
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: unsigned-macos-arm64
+        path: unsigned
+        run-id: '53123559136'
+        github-token: ${{ github.token }}
+    - name: Pack it as packages.sh does
+      run: 'set -euo pipefail
+
+        mkdir -p package app
+
+        tar -xf unsigned/CYFR.app.tar -C app
+
+        hdiutil create -quiet -volname CYFR -srcfolder app -format UDZO package/ours.dmg
+
+        tar --no-mac-metadata --no-xattrs -czf package/ours.app.tar.gz -C app CYFR.app
+
+        ls -la package beside 2>/dev/null || ls -la package
+
+        '
+    - name: Set out the two that were made for the proof
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: beside-macos-arm64-test
+        path: beside
+        run-id: '53123559136'
+        github-token: ${{ github.token }}
+    - name: Set out the homes
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: homes-arm64
+        path: homes
+        run-id: '53123559136'
+        github-token: ${{ github.token }}
+    - name: Set up what the proof is driven by
+      run: 'set -euo pipefail
+
+        npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+
+        tests/prism-app-proof/machine/emulator.sh
+
+        '
+    - name: Test it as its person uses it
+      env:
+        PROOF_MACHINE: homes/machine
+      run: node tests/prism-app-proof/proof.mjs package/*.dmg beside pictures
+    - name: Set the pictures aside
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: pictures-${{ matrix.case }}
+        path: pictures
+    strategy:
+      fail-fast: false
+      matrix:
+        case:
+        - none
+        - kill
+        - quit
+        - close
+        - click
+    env:
+      CASE: ${{ matrix.case }}
+'on':
+  push:
+    branches:
+    - try/na-proof-mac*

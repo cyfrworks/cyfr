@@ -6,6 +6,8 @@
 //! are other homes is the host's to know. The platform draws it, and it is no
 //! page of the system surface: whatever that has to ask comes in its place.
 
+use prima::link::is_private_host;
+
 use super::{Act, Enrolled, Homes};
 use crate::bridge::{FormEnd, Reply};
 use crate::outside::Now;
@@ -56,13 +58,14 @@ impl Homes {
         if is_alone {
             return it.name.clone();
         }
-        let key = it.home.host().strip_suffix(PRIVATE);
-        let key = key.filter(|_| it.by.is_some());
+        let shown = it.routes.shown();
+        let key = shown.host().strip_suffix(PRIVATE);
+        let key = key.filter(|_| is_private_host(shown.host()));
         let end = key.and_then(|key| key.get(key.len().checked_sub(4)?..));
         let apart = match end {
             Some(end) => format!("private link …{end}"),
             None => {
-                let (_, address) = it.home.as_str().split_once("://").unwrap_or_default();
+                let (_, address) = shown.as_str().split_once("://").unwrap_or_default();
                 address.to_owned()
             }
         };
@@ -76,6 +79,7 @@ impl Homes {
             aside: self.surface.aside(),
             elsewhere: self.shown().map_or(0, beside),
             newer: self.update_waits().cloned(),
+            is_told: self.gives_notices(),
         }
     }
 

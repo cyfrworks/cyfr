@@ -27,6 +27,36 @@ operations:
     words:
       title: Settings
 
+  # Which ways are on is decided on the server (`cyfr access`), and only read
+  # here: whoever had an administrator's session could otherwise open the home
+  # to everybody.
+  settings.ways:
+    summary: How this CYFR is reached.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      ways:
+        type: object
+        additionalProperties: false
+        required: [app]
+        properties:
+          # Whether the app reaches it by the private link, which this does not
+          # tell.
+          app: { type: boolean }
+          # Its address, where a browser opens it: from anywhere, or from the
+          # operator's own network alone.
+          browser: { type: string, minLength: 1, maxLength: 2048 }
+          network: { type: string, minLength: 1, maxLength: 2048 }
+    words:
+      title: How this CYFR is reached
+
   # The caps as they are to be from now on, whole: one that is left out is
   # not capped. `revision` is the one the caller read, so that two people's
   # changes are not laid over each other.

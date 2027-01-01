@@ -270,7 +270,7 @@ const LINK_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef01234
 
 /// The tunnel's listener at `socket`, as a description has it.
 fn tunnelled(socket: &Path) -> Value {
-    json!({ "socket": socket, "hosts": ["home.link.example"], "secret": LINK_SECRET })
+    json!({ "socket": socket, "secret": LINK_SECRET })
 }
 
 /// The status line of the answer to `GET <path>` for `host`.

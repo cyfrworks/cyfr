@@ -14,8 +14,9 @@ use prima::websocket::Closed;
 use super::{Act, Enrolled, Homes, SignedOut};
 use crate::channel::{self, Channel, Device, Door};
 use crate::outside::Now;
-use crate::sync::State;
+use crate::sync::{Older, State};
 use crate::transport::{Line, Net, Socket, Unmet};
+use crate::whose::Met;
 
 impl Enrolled {
     /// The last socket of `line` that was dialed.
@@ -73,9 +74,10 @@ impl Homes {
             return Vec::new();
         };
         let enrolled = &mut self.homes[at];
+        let at_home = enrolled.routes.by().home();
         let device = Device {
             keys: &self.keys,
-            home: &enrolled.home,
+            home: &at_home,
             account: account.identifier,
             directory: self.sign_in.directory(),
             name: &self.device,
@@ -93,11 +95,17 @@ impl Homes {
             let Some(at) = self.at(home) else {
                 return;
             };
-            let enrolled = &mut self.homes[at];
-            if let (channel::Out::Look | channel::Out::Dial, Some(by)) = (&out, &enrolled.by) {
-                let (home, net) = (home.clone(), Net::Through(by.clone()));
-                acts.push(Act::Net { home, net });
+            match &out {
+                channel::Out::Look => {
+                    self.goes_there(home, now, acts);
+                    self.homes[at].routes.looks();
+                }
+                // It is dialed by the way that its page was read by.
+                channel::Out::Dial if self.homes[at].routes.goes_on() => {}
+                channel::Out::Dial => self.goes_there(home, now, acts),
+                _ => {}
             }
+            let enrolled = &mut self.homes[at];
             let net = match out {
                 channel::Out::Look => Net::Look,
                 channel::Out::Dial => enrolled.dials(Line::Device, &mut self.last),
@@ -110,12 +118,37 @@ impl Homes {
                     Net::Redeem { number, ticket }
                 }
                 channel::Out::Leave => Net::Leave,
+                channel::Out::Knows(key) => Net::Knows(key),
                 channel::Out::Unlocked => {
                     let out = enrolled.sync.start(now.steady);
                     self.synced(home, out, now, acts);
                     continue;
                 }
+                channel::Out::Stands => {
+                    self.is_met(home, acts);
+                    continue;
+                }
+                channel::Out::Ways(ways) => {
+                    self.told_ways(home, *ways, now, acts);
+                    continue;
+                }
+                channel::Out::Confirm(request) => {
+                    self.opens_to_confirm(home, *request, now, acts);
+                    continue;
+                }
+                channel::Out::Listed(is_its) => {
+                    self.listed_as(home, is_its, acts);
+                    continue;
+                }
                 channel::Out::Door(door) => {
+                    if let Door::Elsewhere(_) = door {
+                        enrolled.routes.misses();
+                    }
+                    // Nothing is said of one way while another may lead there.
+                    let has_more = enrolled.routes.has_more(now.wall) && !enrolled.channel.brings();
+                    if door.is_of_one_way() && has_more {
+                        continue;
+                    }
                     // It lets the device in: its session is on its way.
                     let is_in = matches!(door, Door::Admitted(_));
                     if is_in && enrolled.sync.state() == State::SignedOut {
@@ -127,6 +160,9 @@ impl Homes {
                         Door::NoHome | Door::OtherDirectory | Door::Refused { .. } | Door::Waits(_)
                     ) {
                         self.ends(home, State::SignedOut, now, acts);
+                    }
+                    if let Door::Waits(_) = door {
+                        self.is_met(home, acts);
                     }
                     let is_refused = matches!(door, Door::Refused { .. });
                     self.came(home, door, now, acts);
@@ -154,7 +190,7 @@ impl Homes {
 
     /// The home's session is over, its connection with it, and it stands as
     /// `state`.
-    fn ends(&mut self, home: &Home, state: State, now: Now, acts: &mut Vec<Act>) {
+    pub(super) fn ends(&mut self, home: &Home, state: State, now: Now, acts: &mut Vec<Act>) {
         self.session_over(home, state != State::SignedOut, now, acts);
         acts.extend(self.with(home, now, |sync| sync.stop(state)));
         // Whoever is signed in there next may be another: nothing that was
@@ -164,6 +200,7 @@ impl Homes {
         if let Some(at) = self.at(home).filter(|_| state == State::SignedOut) {
             self.homes[at].owed.clear();
             self.homes[at].draft = None;
+            self.hushes(at, acts);
         }
     }
 
@@ -194,6 +231,7 @@ impl Homes {
         }
         self.ends(home, State::Lost, now, acts);
         let out = self.homes[at].channel.rest();
+        self.homes[at].routes.begins_anew();
         self.passed(home, out, now, acts);
     }
 
@@ -204,14 +242,14 @@ impl Homes {
         last == Some(socket)
     }
 
-    /// A socket is open.
-    pub fn opened(&mut self, home: &Home, socket: Socket, now: Now) -> Vec<Act> {
+    /// A socket is open, and was come by so.
+    pub fn opened(&mut self, home: &Home, socket: Socket, met: Met, now: Now) -> Vec<Act> {
         if !self.is_last(home, socket) {
             return Vec::new();
         }
         match socket.line {
             Line::Device => self.at_the_door(home, now, |channel, device| {
-                channel.opened(device, now.steady)
+                channel.opened(met, device, now.steady)
             }),
             Line::Sync => self.with(home, now, |sync| sync.opened(now.steady)),
         }
@@ -280,10 +318,16 @@ impl Homes {
             Line::Device => self.unmet(home, None, why, now),
             Line::Sync => {
                 let mut acts = self.with(home, now, |sync| sync.closed(now.steady));
-                if why == Unmet::Untrusted {
-                    let door = channel::Out::Door(Door::Untrusted);
-                    acts.extend(self.at_the_door(home, now, |_, _| vec![door]));
-                }
+                // Nobody was told anything there either. That it is silent is told
+                // by the channel.
+                let door = match why {
+                    Unmet::Untrusted => Door::Untrusted,
+                    Unmet::NoHome | Unmet::Another => Door::Another,
+                    Unmet::TooOld => Door::TooOld(Older::Home),
+                    Unmet::Unrelayed => return acts,
+                };
+                let door = vec![channel::Out::Door(door)];
+                acts.extend(self.at_the_door(home, now, |_, _| door));
                 acts
             }
         }

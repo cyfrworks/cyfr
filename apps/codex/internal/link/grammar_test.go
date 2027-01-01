@@ -25,7 +25,8 @@ func TestLinkVectors(t *testing.T) {
 			t.Errorf("%s: refused: %v", row.Why, err)
 			continue
 		}
-		if l.Port != row.Port || string(l.Tailcat) != row.Tailcat || string(l.Role) != row.Role || l.Secret != row.Secret {
+		if l.Port != row.Port || string(l.Tailcat) != row.Tailcat || string(l.Role) != row.Role || l.Secret != row.Secret ||
+			l.Home.String() != row.HomeKey || l.Home.Address(l.Port) != row.Home {
 			t.Errorf("%s: read as %+v", row.Why, l)
 		}
 		ci, err := tailcat.ParseAddr(l.Tailcat)
@@ -60,7 +61,7 @@ func TestLinkVectors(t *testing.T) {
 // refused text is no message from the endpoint.
 func TestControlVectors(t *testing.T) {
 	v := readVectors(t)
-	if v.Control.Path != ControlPath || v.Control.Protocol != ControlProtocol ||
+	if v.Control.Path != ControlPath || v.Control.Host != ControlHost || v.Control.Protocol != ControlProtocol ||
 		http.CanonicalHeaderKey(v.Control.SecretHeader) != SecretHeader ||
 		http.CanonicalHeaderKey(v.Control.PeerHeader) != PeerHeader ||
 		http.CanonicalHeaderKey(v.Control.ConnectionsHeader) != ConnectionsHeader {

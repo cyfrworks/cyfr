@@ -14,7 +14,7 @@ import { appendFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { until } from "../../web/prism/test/browser.mjs";
+import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 import * as beside from "./beside.mjs";
 
@@ -69,6 +69,7 @@ const WINDOWS = {
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
     const isRunning = async () => (await text(run("tasklist", ["/fi", "imagename eq prism.exe", "/nh"]))).includes("prism.exe");
     const its = {
+      isRunning,
       /** What stands behind the lock can be read there as ever. */
       isReadLocked: true,
       /** Installs the app by its installer, over the one that is there. */
@@ -105,6 +106,14 @@ const WINDOWS = {
         await desk.types("entry", "File name:", file);
         await desk.picture("a-file-is-picked");
         await desk.keys("Return");
+      },
+      /** They open the list of licences from the app's menu, in what their Windows opens a text with, and close that. */
+      async opensLicences() {
+        await desk.presses("menu item", "CYFR");
+        await desk.presses("menu item", "Licences");
+        await desk.sees("licences.txt", "notepad");
+        await desk.picture("licences");
+        await run("taskkill", ["/f", "/im", "notepad.exe"]);
       },
       /** Windows locks the session, as by the key for it. */
       async locks() {

@@ -45,31 +45,34 @@ export function canonical(value) {
 }
 
 /**
- * What an account's sign page sends back for `asked`, the fragment a home sent
- * its browser there with: the passkey's assertion, made at the directory's own
- * origin (`cyfr-identity/v2`; WebAuthn §7.2).
+ * What the passkey of `account` answers `request`, which a home made: its
+ * assertion, made at the directory's own origin (`cyfr-identity/v2`; WebAuthn
+ * §7.2).
  */
-export function passkeySigns(account, asked) {
-  const document = Buffer.from(asked, "base64url");
-  const { challenge, return: returns } = JSON.parse(document);
-  if (!challenge || !returns) throw new Error("what is to be signed is no request of a home's");
+export function passkeyAnswers(account, request) {
   const { passkey, identifier, directory } = account;
   const { origin, hostname } = new URL(directory);
-  const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: b64(sha256(document)), origin, crossOrigin: false }));
+  const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: b64(sha256(Buffer.from(canonical(request)))), origin, crossOrigin: false }));
   // The relying party's hash, the user present and verified, and a counter.
   const authenticatorData = Buffer.concat([sha256(hostname), Buffer.from([0x05, 0, 0, 0, 1])]);
   const point = Buffer.from(passkey.public, "base64url");
   const jwk = { kty: "EC", crv: "P-256", d: passkey.private, x: b64(point.subarray(1, 33)), y: b64(point.subarray(33)) };
   const key = createPrivateKey({ key: jwk, format: "jwk" });
-  const answer = {
+  return {
     authenticator_data: b64(authenticatorData),
-    challenge,
+    challenge: request.challenge,
     client_data: b64(clientData),
     credential_id: passkey.credential_id,
     identifier,
     signature: b64(sign("sha256", Buffer.concat([authenticatorData, sha256(clientData)]), key)),
   };
-  return b64(canonical(answer));
+}
+
+/** What an account's sign page sends back for `asked`, the fragment a home sent its browser there with. */
+export function passkeySigns(account, asked) {
+  const request = JSON.parse(Buffer.from(asked, "base64url"));
+  if (!request.challenge || !request.return) throw new Error("what is to be signed is no request of a home's");
+  return b64(canonical(passkeyAnswers(account, request)));
 }
 
 /** One credential of an authenticator, as Chromium's virtual one is given it, for a browser that signs with the same passkey. */

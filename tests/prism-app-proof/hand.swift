@@ -17,6 +17,8 @@
 //   ["types", "a file's text", FILE]
 //                  types what FILE holds, and Return
 //   ["unheld"]     of each page's process of the app's, whether nothing holds it
+//   ["before"]     whose window is in front, and whose lies where the mouse is,
+//                  each with what it is called
 
 import AppKit
 import ApplicationServices
@@ -184,7 +186,28 @@ func mouse(_ kind: CGEventType, _ at: CGPoint) {
   usleep(60_000)
 }
 
+var pressedLast = CGPoint.zero
+func traces() -> String {
+  var out: [String] = []
+  let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], 0) as? [[String: Any]] ?? []
+  let under = windows.filter { CGRect(dictionaryRepresentation: $0["kCGWindowBounds"] as! CFDictionary)!.contains(pressedLast) }
+  out.append("at \(Int(pressedLast.x)),\(Int(pressedLast.y)) lie " + under.map { "\($0["kCGWindowOwnerName"] ?? "?")/\($0["kCGWindowOwnerPID"] ?? "?")/layer \($0["kCGWindowLayer"] ?? "?")/\($0["kCGWindowName"] ?? "")" }.joined(separator: ", "))
+  let focused: AXUIElement? = value(AXUIElementCreateSystemWide(), "AXFocusedApplication")
+  var pid: pid_t = 0
+  if let focused { AXUIElementGetPid(focused, &pid) }
+  out.append("the keyboard is at \(pid) \(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "?")")
+  for program in app() {
+    let its = NSRunningApplication(processIdentifier: program)
+    let front: Bool = value(AXUIElementCreateApplication(program), "AXFrontmost") ?? false
+    let all: [AXUIElement] = value(AXUIElementCreateApplication(program), "AXWindows") ?? []
+    let said = all.map { "\(value($0, "AXTitle") as String? ?? "") main \(value($0, "AXMain") as Bool? ?? false) focused \(value($0, "AXFocused") as Bool? ?? false)" }
+    out.append("prism \(program) active \(its?.isActive ?? false) policy \(its?.activationPolicy.rawValue ?? -1) launched \(its?.isFinishedLaunching ?? false) front \(front) windows [\(said.joined(separator: "; "))]")
+  }
+  return out.joined(separator: " || ")
+}
+
 func press(_ at: CGPoint) {
+  pressedLast = at
   mouse(.mouseMoved, at)
   usleep(100_000)
   mouse(.leftMouseDown, at)
@@ -246,6 +269,23 @@ func presses(_ name: String, _ role: String, _ called: String) throws {
   press(found)
 }
 
+/// An entry of a menu of the app's, which is at the top of the screen and in no window.
+func chooses(_ menu: String, _ entry: String) throws {
+  func held(_ of: AXUIElement?, _ called: String) -> AXUIElement? {
+    let children: [AXUIElement] = of.flatMap { value($0, "AXChildren") } ?? []
+    return children.first { value($0, "AXTitle") == called }
+  }
+  func opened() -> AXUIElement? {
+    held(app().first.flatMap { value(AXUIElementCreateApplication($0), "AXMenuBar") }, menu)
+  }
+  press(try until("the menu \"\(menu)\"") { opened().flatMap(frame).map { CGPoint(x: $0.midX, y: $0.midY) } })
+  let found = try until("\"\(entry)\" in the menu \"\(menu)\"") {
+    let its: [AXUIElement] = opened().flatMap { value($0, "AXChildren") } ?? []
+    return held(its.first, entry).flatMap(frame).map { CGPoint(x: $0.midX, y: $0.midY) }
+  }
+  press(found)
+}
+
 // ── the screen, from outside ──────────────────────────────────
 
 /// What a Mac's own screen is furnished with: none of it is anybody's window.
@@ -262,6 +302,26 @@ func onScreen() -> [(number: Int, whose: String)] {
     else { return nil }
     return (number, "\(owner): \($0["kCGWindowName"] as? String ?? "")")
   }
+}
+
+/// Whose the keyboard is, and the first window where the mouse is.
+func before() -> [String: String] {
+  let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? []
+  let ours = app()
+  func whose(_ window: [String: Any]?) -> String {
+    guard let window, let owner = window["kCGWindowOwnerPID"] as? pid_t else { return "nobody: nothing" }
+    return "\(ours.contains(owner) ? "prism" : window["kCGWindowOwnerName"] as? String ?? "?"): \(window["kCGWindowName"] as? String ?? "")"
+  }
+  let windows = listed.filter { !furniture.contains($0["kCGWindowOwnerName"] as? String ?? "") }
+  let mouse = CGEvent(source: nil)?.location ?? .zero
+  let under = windows.first {
+    ($0["kCGWindowBounds"] as! CFDictionary?).flatMap(CGRect.init(dictionaryRepresentation:))?.contains(mouse) ?? false
+  }
+  var keyboard: pid_t = 0
+  if let focused: AXUIElement = value(AXUIElementCreateSystemWide(), "AXFocusedApplication") { AXUIElementGetPid(focused, &keyboard) }
+  let front = windows.first { $0["kCGWindowOwnerPID"] as? pid_t == keyboard }
+  let name = NSRunningApplication(processIdentifier: keyboard)?.localizedName ?? "nobody"
+  return ["front": front.map(whose) ?? "\(ours.contains(keyboard) ? "prism" : name): no window", "under": whose(under)]
 }
 
 /// Every window that came to be there, however short.
@@ -325,7 +385,7 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
     try writes(rest[3])
   case "measures":
     let box = try until("the \(rest[1]) \"\(rest[2])\" of \(rest[0])") { things(rest[0]).first { $0.role == rest[1] && $0.text == rest[2] }?.box }
-    return [box.width, box.height]
+    return [box.minX, box.minY, box.width, box.height]
   case "scrolls":
     let at = try until("a dialog of \(rest[0])") { things(rest[0]).first { $0.role == "dialog" }?.middle }
     mouse(.mouseMoved, at)
@@ -334,10 +394,13 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
         .post(tap: .cghidEventTap)
       usleep(20_000)
     }
+  case "chooses": try chooses(rest[0], rest[1])
   case "writes": try writes(rest[0])
   case "keys": try presses(rest)
   case "goes": programs(rest[0]).first.flatMap(NSRunningApplication.init(processIdentifier:))?.activate()
   case "windows": return watch.names
+  case "trace": return traces()
+  case "before": return before()
   case "screen": return onScreen().map(\.whose)
   case "locked": return isLocked()
   case "locks":

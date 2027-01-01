@@ -221,6 +221,39 @@ test("what somebody pressed on a page is answered there, though the page is told
   assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
 });
 
+test("a press on a notice of the host's leads to its thread: as the workspace opens, at once where it is open, and as its person is let in again", async () => {
+  const other = THREAD.replace("8798", "8799");
+  const open = (on: Awaited<ReturnType<typeof opened>>) => on.reading().findLast(({ stream }) => stream === "thread.events")?.args.thread;
+  const first = await opened(1200, {}, undefined, undefined, { page: "thread", thread: other });
+  assert.deepEqual([first.heading(), open(first)], ["Move the blog", other]);
+  // The host holds which page that is, as of any that its person goes to.
+  assert.equal(first.posted.findLast(({ t }) => t === "page")?.page, "thread");
+
+  const on = await opened(1200, {}, undefined, undefined, { page: "settings.usage" });
+  on.home("live", { page: "thread", thread: other });
+  await on.turns();
+  assert.deepEqual([on.heading(), open(on)], ["Move the blog", other]);
+  // There already, it stays as it is, with what is written in it.
+  const [shown, reads] = [on.body.classed("page")[0]?.children[0], on.reading().length];
+  on.home("live", { page: "thread", thread: other });
+  await on.turns();
+  assert.deepEqual([on.body.classed("page")[0]?.children[0] === shown, on.reading().length], [true, reads]);
+  // What is no text leads nowhere.
+  on.home("live", { page: "thread", thread: 7 });
+  // Nor does a later word of a page alone, or a thread of none.
+  on.home("live", { page: "files" });
+  on.home("live", { thread: THREAD });
+  await on.turns();
+  assert.equal(on.heading(), "Move the blog");
+
+  const out = await opened(1200);
+  out.home("signed_out");
+  out.home("signed_out", { page: "thread", thread: other });
+  out.home("live", { epoch: 2 });
+  await out.turns();
+  assert.deepEqual([out.heading(), open(out)], ["Move the blog", other]);
+});
+
 /** What `on` asked the home for, from its `from`-th message on, each once. */
 const asks = (on: Awaited<ReturnType<typeof opened>>, from = 0) => new Set(on.posted.slice(from).flatMap(({ t, op, args }) => (t === "op" && !["athanor.get", "shared_thread.everyone"].includes(op) ? [`${op} ${Object.keys(args).join()}`] : [])));
 const LOST = "This page may still show what was there before. Open it again to see what is there now.";
@@ -2235,6 +2268,36 @@ test("whoever is brought back to a thread is in it, and at today's where they si
   assert.deepEqual([gone.heading(), gone.body.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)], ["Today", []]);
 });
 
+test("a file that its person has open in a thread, or asked to see and waits for, is there also where the home has the thread read anew meanwhile, and one that is put away stays so", async () => {
+  const comes = [later<unknown>(), later<unknown>()];
+  const at = await opened(1200, { "message.attachment": ({ index }: Json) => comes[index]?.promise });
+  const files = [{ name: "a.csv", media_type: "text/csv", size: 5 }, { name: "b.txt", media_type: "text/plain", size: 5 }];
+  /** The home says the thread from its start, in the stream it was asked for last. */
+  const says = () => {
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: "1", data: { message: { id: fixtureId("msg", 1), at: 1, author: { person: ME }, body: "Both.", attachments: files } } });
+    return at.turns();
+  };
+  /** The page fell behind: what it read is dropped, and read anew. */
+  const anew = async () => {
+    await ends(at, THREAD, "gap");
+    assert.deepEqual(at.body.tagged("figure"), []);
+    await says();
+  };
+  const shows = () => at.body.tagged("figure").map((made) => [made.tagged("pre")[0]?.textContent, ...made.tagged("button").map(({ textContent }) => textContent)]);
+  await says();
+  const [first, second] = at.body.tagged("figure") as [Page, Page];
+  await at.press("Show", first);
+  await at.press("Show", second);
+  await anew();
+  for (const [index, words] of ["a,b\n1", "hello"].entries()) comes[index]?.resolve({ piece: { ...files[index], base64: Buffer.from(words).toString("base64") } });
+  await at.turns();
+  assert.deepEqual(shows(), [["a,b\n1", "Save", "Hide"], ["hello", "Save", "Hide"]]);
+  await at.press("Hide", at.body.tagged("figure")[1]);
+  await anew();
+  assert.deepEqual(shows(), [["a,b\n1", "Save", "Hide"], [undefined, "Save", "Show"]]);
+  assert.equal(at.asked("message.attachment").length, 2, "and none is read twice");
+});
+
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
   const { body, press, heading, asked } = await opened();
   const list = body.classed("threads")[0] as Page;
@@ -3460,6 +3523,6 @@ test("a browser is offered for every home but one that only its private link lea
   const { names } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/link.json", import.meta.url), "utf8")) as { names: { address: string }[] };
   assert.ok(names.length > 0);
   for (const { address } of names) assert.equal(isBrowsed(address), false, address);
-  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-xeypbemm44chehc5.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
+  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-hm66mhqsq43xng7g77b4uinxcp.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
   assert.equal(isBrowsed(""), false, "before the host has said it");
 });
