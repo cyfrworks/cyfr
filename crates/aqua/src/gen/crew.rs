@@ -292,6 +292,12 @@ pub mod crew {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub title: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub tools: Option<Vec<String>>,
     }
     ::prima::object_only!(CrewSetArgs);
@@ -328,6 +334,9 @@ pub mod crew {
             )?;
             if let Some(value) = &self.text {
                 ::prima::op::check_text("text", value, 0, 16384)?;
+            }
+            if let Some(value) = &self.title {
+                ::prima::op::check_text("title", value, 1, 64)?;
             }
             if let Some(value) = &self.tools {
                 ::prima::op::check_len("tools", value.len(), 0, 48)?;
@@ -386,6 +395,7 @@ pub mod crew {
                 ("retired", "Retired"),
                 ("seen", "Changed from version"),
                 ("text", "Instructions"),
+                ("title", "Name"),
                 ("tools", "May use"),
             ],
             whether: &[],
@@ -558,6 +568,7 @@ pub mod crew {
         pub retired: bool,
         pub revision: u64,
         pub text: String,
+        pub title: String,
         pub tools: Vec<String>,
     }
     ::prima::object_only!(Member);
@@ -588,6 +599,7 @@ pub mod crew {
                 9007199254740991,
             )?;
             ::prima::op::check_text("text", &self.text, 0, 16384)?;
+            ::prima::op::check_text("title", &self.title, 1, 64)?;
             ::prima::op::check_len("tools", self.tools.len(), 0, 48)?;
             ::prima::op::check_each(
                 "tools",
@@ -742,6 +754,12 @@ pub mod crew {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub title: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub tools: Option<Vec<String>>,
     }
     ::prima::object_only!(Whole);
@@ -768,6 +786,9 @@ pub mod crew {
             )?;
             if let Some(value) = &self.text {
                 ::prima::op::check_text("text", value, 0, 16384)?;
+            }
+            if let Some(value) = &self.title {
+                ::prima::op::check_text("title", value, 1, 64)?;
             }
             if let Some(value) = &self.tools {
                 ::prima::op::check_len("tools", value.len(), 0, 48)?;
