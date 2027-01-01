@@ -35,7 +35,7 @@ async function reagents({ kernel }: Ground, called: (found: Found) => string | u
 
 /** Those that are used, to choose from for every form of a page: one that was switched off starts nothing. */
 export function usedReagents(ground: Ground): Choices {
-  const used = new Choices("You use no reagent. Choose a version of one under Entries first.");
+  const used = new Choices("You have no reagent in use. Choose a version of one under Entries first.");
   void used.offer(() => reagents(ground, ({ entry, active }) => active && entry));
   return used;
 }
@@ -115,18 +115,18 @@ function versioned(used: Choices, is: string, none: (entry?: string) => string, 
  */
 export const reagentAt = (ground: Ground, is = "") => (): Control => {
   const { kernel } = ground;
-  const held = new Choices("You have no reagent that asks a model. Get one under Entries first.");
+  const held = new Choices("You have no reagent for models. Get one under Entries first.");
   /** The one it is, by its name alone. */
   const began = is.split(":").slice(0, 2).join(":");
   /** Those that are asked by a version that is named alone, and why. */
   const named = new Map<string, string>();
   const stands = (entry: string, active: string | undefined, isModel: boolean) => {
     if (active === undefined) named.set(entry, `${entry} is switched off.`);
-    else if (!isModel) named.set(entry, `The version of ${entry} that is in use asks no model.`);
+    else if (!isModel) named.set(entry, `The version of ${entry} in use isn’t for models.`);
     else named.delete(entry);
   };
   let isAnew = false;
-  const unread = el("span", { class: "unread", hidden: "" }, el("span", { role: "status" }, "Its versions could not be read."), button("Try again", () => read()));
+  const unread = el("span", { class: "unread", hidden: "" }, el("span", { role: "status" }, "Its versions couldn’t be read."), button("Try again", () => read()));
   const looking = el("small", { role: "status", hidden: "" }, "Looking for others…");
   const inspects = async (entry: string) => {
     const found = await kernel.call("entry.inspect", { entry }).catch(() => undefined);
@@ -215,7 +215,7 @@ export const reagentAt = (ground: Ground, is = "") => (): Control => {
     wants() {
       const of = isAnew && version.value === "" ? entry.read() : undefined;
       const why = of !== undefined && named.get(of);
-      return why ? `${why} Choose which of its versions is asked.` : undefined;
+      return why ? `${why} Choose one of its versions.` : undefined;
     },
     read: () => (isAnew ? [entry.read(), version.value].filter(Boolean).join(":") : is) || undefined,
     clear: begins,
@@ -242,7 +242,7 @@ async function receiving(kernel: Ground["kernel"], entry: string, digest: string
   const names = new Set<string>();
   for (let from: number | undefined; ; ) {
     const answer = await kernel.call("entry.inspect", { entry, webhook: "none", ...(from ? { from } : {}) });
-    if (!("webhook" in answer)) throw new Missing(`${entry} could not be read.`);
+    if (!("webhook" in answer)) throw new Missing(`${entry} couldn’t be read.`);
     const { is, others, digest: of, fills, next } = answer.webhook;
     // Nothing starts of one that is switched off.
     if (is === "unused") return { names: new Set(), fills };
@@ -260,19 +260,19 @@ const READS = 4;
 async function functionsOf(kernel: Ground["kernel"], entry: string, receives: boolean): Promise<Pick<Looked, "functions" | "fills" | "digest"> & { version: string }> {
   for (let read = 0; read < READS; read++) {
     const answer = await kernel.call("entry.inspect", { entry, functions: true });
-    if (!("functions" in answer)) throw new Missing(`${entry} could not be read.`);
+    if (!("functions" in answer)) throw new Missing(`${entry} couldn’t be read.`);
     const { version, digest, document } = answer.functions;
     const hook = receives ? await receiving(kernel, entry, digest) : undefined;
     if (receives && !hook) continue;
     const { functions = [] } = document as { functions?: Described[] };
     return { version, digest, functions: functions.filter(({ name, json }) => json && (!hook || hook.names.has(name))), fills: hook?.fills };
   }
-  throw new Missing(`${entry} is another each time it is read.`);
+  throw new Missing(`${entry} keeps changing. Try again in a moment.`);
 }
 
 async function look({ kernel }: Ground, entry: string, receives = false): Promise<Looked> {
   const [whole, { version, digest, functions, fills }] = await Promise.all([kernel.call("entry.inspect", { entry }), functionsOf(kernel, entry, receives)]);
-  if (!("entry" in whole)) throw new Missing(`${entry} could not be read.`);
+  if (!("entry" in whole)) throw new Missing(`${entry} couldn’t be read.`);
   const { active, versions, described } = whole.entry;
   // What another version shows is no hint for this one.
   const { examples = {} } = (described?.version === version ? described.manifest : {}) as { examples?: Looked["examples"] };
@@ -325,12 +325,12 @@ export const target = (ground: Ground, { used, receives, pins, optional, shown, 
       if (pins && found) pinned(found.versions, found.active, found.version);
       else offers(found?.versions ?? []);
       const isThere = found?.functions.some((one) => one.name === kept);
-      const none = !found ? "This could not be read" : found.functions.length > 0 ? "Choose one" : receives ? "It has none that takes a webhook's delivery" : "It has none to start";
-      says(called, [["", none], ...(isThere ? [] : keeps.map(([of]): Choice => [of, `${of}, which ${isAnew ? "this version does not have" : "is not there any more"}`])), ...(found?.functions ?? []).map((one): Choice => [one.name, one.name])], kept);
+      const none = !found ? "This couldn’t be read" : found.functions.length > 0 ? "Choose one" : receives ? "It has no function for a webhook’s delivery" : "It has no function to start";
+      says(called, [["", none], ...(isThere ? [] : keeps.map(([of]): Choice => [of, `${of}, which ${isAnew ? "this version doesn’t have" : "is no longer there"}`])), ...(found?.functions ?? []).map((one): Choice => [one.name, one.name])], kept);
       fill();
     };
     /** What no version is called: one that has to be chosen is, once the versions were read. */
-    const none = (of?: string) => (!pins ? IN_USE : of === undefined ? "Choose a reagent first" : unread.hidden ? "Loading…" : "This could not be read");
+    const none = (of?: string) => (!pins ? IN_USE : of === undefined ? "Choose a reagent first" : unread.hidden ? "Loading…" : "This couldn’t be read");
     const { entry, version, offers, pins: pinned, clear: begins } = versioned(used, is?.entry ?? "", none, { optional, chose(isAnother) {
       isAnew = true;
       if (!isAnother) return void read();
@@ -352,17 +352,17 @@ export const target = (ground: Ground, { used, receives, pins, optional, shown, 
     const chosen = (): Reagent | undefined => {
       const of = entry.read();
       // What was handed back is no reading of the home's: while what it is given does not stand in the form, it is not sent.
-      if (is && !isAnew && !filled && shown) throw new Missing(`What ${is.function} is given could not be read, so it is not shown here and is not sent. Try again in a moment.`);
+      if (is && !isAnew && !filled && shown) throw new Missing(`What ${is.function} takes couldn’t be read, so nothing is sent. Try again in a moment.`);
       if (is && !isAnew && (!filled || filled.isUntouched())) return is;
       if (of === undefined) return undefined;
-      if (called.value === "") throw new Missing("Which function of the reagent it starts is missing.");
+      if (called.value === "") throw new Missing("Choose the function it starts.");
       if (looked && !filled) throw new Missing(`This version has no ${called.value}. Choose another function, or another version.`);
-      if (!filled || !looked) throw new Missing(`What ${called.value} is given is still being read, or could not be. Choose the reagent again.`);
+      if (!filled || !looked) throw new Missing(`What ${called.value} takes is still loading, or couldn’t be read. Choose the reagent again.`);
       const input = filled.read();
       const at = version.value;
       return { entry: at ? `${of}:${at}` : of, function: called.value, input };
     };
-    return { element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version, pins && el("small", {}, "It stays with this version, also once you use another.")), labelled(receives ? "Function that takes the delivery" : "Function", called), unread, args), read: chosen, clear };
+    return { element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version, pins && el("small", {}, "It stays with this version, even when you use another.")), labelled(receives ? "Function for the delivery" : "Function", called), unread, args), read: chosen, clear };
   },
 });
 
@@ -378,7 +378,7 @@ function local(at: number): string {
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 /** How often something starts, by what a person picks. */
 type Often = "" | "day" | "weekdays" | "week" | "hour" | "once" | "cron";
-const OFTEN: [Often, string][] = [["", "Choose one"], ["day", "Every day"], ["weekdays", "Monday to Friday"], ["week", "Every week"], ["hour", "Every hour"], ["once", "Once"], ["cron", "By a cron line"]];
+const OFTEN: [Often, string][] = [["", "Choose one"], ["day", "Every day"], ["weekdays", "Monday to Friday"], ["week", "Every week"], ["hour", "Every hour"], ["once", "Once"], ["cron", "Cron line"]];
 
 /** What a person fills in of a time. */
 interface Told {
@@ -430,7 +430,7 @@ export const timed = (is?: When): Field => ({
     const once = part("On the day and at the time", el("input", { type: "datetime-local" }));
     const line = part("Minute, hour, day, month and weekday", el("input", { type: "text", placeholder: "0 8 * * 1-5", autocomplete: "off" }));
     const was = is && "cron" in is ? is.cron.zone : zone();
-    const clocks = part("By the clock of", el("select", {}, ...[...new Set([was, zone()])].map((of) => el("option", { value: String(of) }, of === zone() ? `${clock(of)}, this screen's` : clock(of)))));
+    const clocks = part("Time zone", el("select", {}, ...[...new Set([was, zone()])].map((of) => el("option", { value: String(of) }, of === zone() ? `${clock(of)}, this device’s` : clock(of)))));
     const parts: [HTMLElement, Often[]][] = [[day, ["week"]], [time, ["day", "weekdays", "week"]], [minute, ["hour"]], [once, ["once"]], [line, ["cron"]]];
     const shows = () => {
       for (const [control, of] of parts) control.hidden = !of.includes(which.value as Often);
@@ -457,7 +457,7 @@ export const timed = (is?: When): Field => ({
       const cron = (expression: string): When => ({ cron: { expression, zone: Number(clocks.value) } });
       const at = (days: string) => {
         const [hour, minute] = time.value.split(":").map(Number);
-        if (hour === undefined || minute === undefined || Number.isNaN(hour + minute)) throw new Missing("The time it starts at is missing.");
+        if (hour === undefined || minute === undefined || Number.isNaN(hour + minute)) throw new Missing("Enter the time it starts.");
         return cron(`${minute} ${hour} * * ${days}`);
       };
       switch (which.value as Often) {
@@ -469,18 +469,18 @@ export const timed = (is?: When): Field => ({
           return at(day.value);
         case "hour": {
           const of = Number(minute.value);
-          if (minute.value === "" || !Number.isInteger(of) || of < 0 || of > 59) throw new Missing("The minute it starts at is one of 0 to 59.");
+          if (minute.value === "" || !Number.isInteger(of) || of < 0 || of > 59) throw new Missing("The minute is a number from 0 to 59.");
           return cron(`${of} * * * *`);
         }
         case "once": {
           const of = Date.parse(once.value);
-          if (Number.isNaN(of)) throw new Missing("The day and the time it starts at are missing.");
+          if (Number.isNaN(of)) throw new Missing("Enter the day and the time it starts.");
           // An hour that the clocks pass over is no time, and is read as another.
-          if (local(of) !== once.value.slice(0, 16)) throw new Missing("There is no such time on that day: the clocks are put forward then. Choose another.");
+          if (local(of) !== once.value.slice(0, 16)) throw new Missing("That time doesn’t exist on that day: the clocks go forward then. Choose another.");
           return { at: of };
         }
         case "cron":
-          if (line.value.trim() === "") throw new Missing("The cron line is missing.");
+          if (line.value.trim() === "") throw new Missing("Enter the cron line.");
           return cron(line.value.trim());
         default:
           return undefined;

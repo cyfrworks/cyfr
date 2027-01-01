@@ -235,11 +235,11 @@ impl Homes {
 fn unsent(leaving: Leaving) -> GateRejection {
     let message = match leaving {
         Leaving::Quit => {
-            "You wrote something in a thread that is not sent yet. Quit once more, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. Quit once more, and it is lost."
         }
         Leaving::SignOut => {
-            "You wrote something in a thread that is not sent yet. \
-             Sign out once more, or leave this open for a minute, and it is gone."
+            "You wrote something in a thread that isn’t sent yet. \
+             Sign out once more, or leave this open for a minute, and it is lost."
         }
     };
     refused(Class::Conflict, "unsent", message)

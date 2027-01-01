@@ -40,13 +40,13 @@ const FORM: &str = "application/x-www-form-urlencoded";
 const NOT_A_FORM: Refusal = surface(
     Class::InvalidArgument,
     "form_unreadable",
-    "The form does not read.",
+    "The form couldn't be read.",
 );
 
 const NO_QUESTION: Refusal = surface(
     Class::InvalidArgument,
     "question_unreadable",
-    "This does not ask which CYFR this is.",
+    "This request doesn't ask which CYFR this is.",
 );
 
 /// What a door is asked: for what to sign, or with what was signed and what

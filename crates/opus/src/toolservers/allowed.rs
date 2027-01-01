@@ -19,7 +19,7 @@
 use std::sync::{Arc, OnceLock};
 
 use arca::{AthanorGrant, Lane, ScopedRead, StoreError, Tx as _, WriteTx};
-use prima::json;
+use prima::words::in_words;
 use prima::{CardId, Class, Reason, Refusal};
 use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
@@ -37,7 +37,7 @@ use crate::{Opus, RunEnd};
 const RUN_GONE: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("run_not_there"),
-    "The run that asked for this is not there any more.",
+    "The run that asked for this no longer exists.",
 );
 
 /// The answer that let a use go out was taken back, or used by another, while
@@ -45,8 +45,7 @@ const RUN_GONE: Refusal = Refusal::new(
 pub(super) const LEAVE_OVER: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("tool_leave_over"),
-    "This was not allowed any more as it was about to be done, and was not done. Ask for it \
-     again.",
+    "This was no longer allowed when it was about to be done, so it wasn't done. Ask for it again.",
 );
 
 /// What is decided of one use of a tool.
@@ -182,7 +181,7 @@ impl Using {
                 tool: args.tool.clone(),
             },
             // Beside its server and its tool, which are Sanctum's to show.
-            facts: Fact::whole("With", &json::write(arguments)),
+            facts: Fact::whole("Input", &in_words(arguments)),
             until,
         };
         let unwatched = run.filter(|run| !run.origin.is_watched());

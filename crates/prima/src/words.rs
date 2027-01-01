@@ -4,9 +4,11 @@
 //! What somebody wrote, as it is shown beside words of this home's: nothing in
 //! it that nobody sees, and on one line. The pages have the same rules
 //! (`web/prism/shared/src/names.ts`), and `contracts/vectors/names.json` holds
-//! both to them.
+//! both to them. A number of things and a value of JSON are said in words here
+//! too, as every card says them.
 
 use crate::identity::grammar::is_shown;
+use crate::json::{self, Value};
 
 /// What nobody sees in a text, or what turns it around, beside the control
 /// characters: Unicode's format characters (`Cf`), what a screen draws nothing
@@ -117,6 +119,55 @@ pub fn is_line(text: &str) -> bool {
     is_shown(text) && !text.contains(['\u{2028}', '\u{2029}'])
 }
 
+/// So many of `one` thing: `1 byte`, `2 bytes`.
+pub fn counted(many: u64, one: &str) -> String {
+    let s = if many == 1 { "" } else { "s" };
+    format!("{many} {one}{s}")
+}
+
+/// `value` as a person reads it, whole: each member by its name with what it is,
+/// and every text between quotes, so that nobody's words read as another part of
+/// it. No two values are said alike.
+pub fn in_words(value: &Value) -> String {
+    match value.as_object() {
+        Some(held) if held.iter().next().is_some() => members(value),
+        _ => worded(value),
+    }
+}
+
+/// The name of a member as it stands before what the member is: between quotes
+/// where it would not be told from what is around it.
+pub fn named(name: &str) -> String {
+    let is_plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
+    if !name.is_empty() && name.bytes().all(is_plain) {
+        name.to_owned()
+    } else {
+        json::write(&name.into())
+    }
+}
+
+fn members(held: &Value) -> String {
+    let named = |(name, value): (&str, &Value)| format!("{}: {}", named(name), worded(value));
+    let held = held.as_object().into_iter().flat_map(|it| it.iter());
+    held.map(named).collect::<Vec<_>>().join(", ")
+}
+
+/// The same within another, where what holds others stands in brackets.
+fn worded(value: &Value) -> String {
+    match value {
+        Value::Null => "nothing".to_owned(),
+        Value::Bool(yes) => if *yes { "yes" } else { "no" }.to_owned(),
+        Value::Integer(_) | Value::Float(_) | Value::Text(_) => json::write(value),
+        Value::List(items) if items.is_empty() => "no items".to_owned(),
+        Value::List(items) => {
+            let items: Vec<_> = items.iter().map(worded).collect();
+            format!("({})", items.join(", "))
+        }
+        Value::Object(held) if held.iter().next().is_none() => "no fields".to_owned(),
+        Value::Object(_) => format!("({})", members(value)),
+    }
+}
+
 /// A title or a name that somebody wrote, as it is shown: on one line, with one
 /// space where there is any, and without what nobody sees. None where nothing
 /// is left.
@@ -220,6 +271,43 @@ pub fn time(at_ms: u64) -> String {
 mod tests {
     use super::*;
     use crate::testkit::{own_vectors, text};
+
+    /// Every one is said whole, and none as another: a text that reads like a
+    /// number, a yes or a part of something else is between quotes.
+    #[test]
+    fn a_value_is_said_in_words_and_no_two_alike() {
+        let said = [
+            (
+                r#"{"url":"https://a.example","n":3}"#,
+                "n: 3, url: \"https://a.example\"",
+            ),
+            (
+                r#"{"a":{"b":[1,"1",true]},"c d":null}"#,
+                "a: (b: (1, \"1\", yes)), \"c d\": nothing",
+            ),
+            (r#"{"a":"x, b: 2"}"#, "a: \"x, b: 2\""),
+            (r#"{"a":"x","b":2}"#, "a: \"x\", b: 2"),
+            ("{}", "no fields"),
+            ("[]", "no items"),
+            ("[{}]", "(no fields)"),
+            ("null", "nothing"),
+            (r#""nothing""#, "\"nothing\""),
+            ("false", "no"),
+            (r#""no""#, "\"no\""),
+            (r#""a\nb""#, "\"a\\nb\""),
+        ];
+        for (value, words) in said {
+            assert_eq!(in_words(&json::read(value.as_bytes()).unwrap()), words);
+        }
+        let all: std::collections::BTreeSet<_> = said.iter().map(|(_, words)| words).collect();
+        assert_eq!(all.len(), said.len());
+        let counts = [(0, "0 bytes"), (1, "1 byte"), (2, "2 bytes")];
+        assert!(
+            counts
+                .iter()
+                .all(|(many, says)| counted(*many, "byte") == *says)
+        );
+    }
 
     #[test]
     fn what_nobody_sees_is_what_the_pages_take_out() {

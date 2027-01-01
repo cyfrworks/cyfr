@@ -8,8 +8,8 @@ use arca::{
     AthanorRead, AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead,
     ScopedTx, Tx, Value, WallTime, WriteTx,
 };
-use prima::json;
 use prima::op::Operation;
+use prima::words::in_words;
 use prima::{Class, Reason, Refusal, Revision, RunId, ScopeSet, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
@@ -63,12 +63,12 @@ pub struct ScheduleFired {
 const NO_TIME: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_unreadable"),
-    "A schedule is five fields: minute, hour, day, month and day of the week.",
+    "A schedule has five fields: minute, hour, day, month and day of the week.",
 );
 const NEVER: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_never"),
-    "There is no such time ahead.",
+    "That time never comes.",
 );
 
 const NOT_FOUND: Refusal = Refusal::new(
@@ -80,17 +80,18 @@ const NOT_FOUND: Refusal = Refusal::new(
 const OF_A_DAY: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("thread_of_a_day"),
-    "That thread is of one day alone. Name no thread, and each note is said under Today.",
+    "That thread is for one day only. Leave the thread out, and each note goes under Today.",
 );
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_changed"),
-    "The schedule was changed, paused or resumed meanwhile. Look at it again.",
+    "The schedule was changed, paused or resumed in the meantime. Look at it again.",
 );
 const UNSEEN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_unseen"),
-    "A change says which schedule it is of, at which revision that was, and whether it was paused.",
+    "A change has to say which schedule it is for, which revision it is based on, and whether \
+     it was paused.",
 );
 
 /// A schedule as its athanor's rows have it.
@@ -134,7 +135,7 @@ impl Schedule {
         let of = self.itself();
         let set = (&self.title, &self.when, &self.starts);
         let starts = triggers::named(opus, rows, &self.starts);
-        triggers::ending(of, &self.title, &starts, set)
+        triggers::ending(of, ("Name", &self.title), &starts, set)
     }
 
     /// The same before it is paused in `tx`.
@@ -145,7 +146,7 @@ impl Schedule {
         rows: &AthanorRead<'_, '_>,
     ) -> Result<About, Refusal> {
         let starts = triggers::named(opus, rows, &self.starts);
-        let mut facts = Fact::whole("Called", &self.title);
+        let mut facts = Fact::whole("Name", &self.title);
         facts.extend(Fact::whole("Starts", &starts));
         triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
@@ -232,11 +233,11 @@ pub(crate) fn said(when: &When) -> String {
 /// All that a schedule called `title` does, as a card shows it: what it starts
 /// is `named` so.
 fn does(title: &str, when: &When, (starts, named): (&Starts, &str)) -> Vec<Fact> {
-    let mut facts = Fact::whole("Called", title);
+    let mut facts = Fact::whole("Name", title);
     facts.push(Fact::written("When", said(when)));
     facts.extend(Fact::whole("Starts", named));
     facts.extend(match starts {
-        Starts::Reagent(reagent) => Fact::whole("With", &json::write(reagent.input.value())),
+        Starts::Reagent(reagent) => Fact::whole("Input", &in_words(reagent.input.value())),
         Starts::Thread(note) => Fact::whole("Says", &note.note),
     });
     facts
@@ -280,13 +281,17 @@ fn setting(
     };
     let mut facts = Vec::new();
     if let Some((before, state)) = before {
-        facts.extend(Fact::whole("Changes", &before.title));
-        facts.extend(Fact::whole("Starts now", &named(&before.starts)));
-        facts.push(Fact::written("Runs now", said(&before.when)));
+        facts.extend(Fact::whole("Changes the schedule", &before.title));
+        facts.extend(Fact::whole("Until now: starts", &named(&before.starts)));
+        facts.push(Fact::written("Until now: when", said(&before.when)));
         match state {
             ScheduleState::Active => {}
-            ScheduleState::Paused => facts.push(Fact::said("Is now", "Paused, and stays so")),
-            ScheduleState::Over => facts.push(Fact::said("Is now", "Over")),
+            ScheduleState::Paused => {
+                facts.push(Fact::said("Until now: state", "Paused, and stays paused"))
+            }
+            ScheduleState::Over => {
+                facts.push(Fact::said("Until now: state", "Over: its time had passed"))
+            }
         }
     }
     facts.extend(does(

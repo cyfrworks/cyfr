@@ -145,12 +145,12 @@ echo "  nor where the system allows no sandbox"
 mv /usr/bin/bwrap /usr/bin/elsewhere
 printf '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n' >/usr/bin/bwrap
 chmod 0755 /usr/bin/bwrap
-refuses 'This system does not allow one: setting up uid map: Permission denied.'
+refuses 'This system doesn’t allow one: setting up uid map: Permission denied.'
 mv /usr/bin/elsewhere /usr/bin/bwrap
 
 echo "  nor where the engine leaves it out and says nothing"
 printf '[Application]\nname=org.example.App\n' >/.flatpak-info
-refuses 'The web engine does not use one here.'
+refuses 'The web engine doesn’t use one here.'
 rm /.flatpak-info
 
 echo "  nor beside one that only looks as if it had ended: its first thread has, and another goes on"
@@ -167,7 +167,7 @@ until_so app >/dev/null
 grep -qx 'Threads:[[:space:]]*2' "/proc/$(page)/status" || fails "nothing of it goes on"
 until_so eval '! app >/dev/null'
 # What says why outlives the app.
-until_so grep -qF 'The web engine does not use one here.' "$said"
+until_so grep -qF 'The web engine doesn’t use one here.' "$said"
 alone
 closes
 echo "proved"

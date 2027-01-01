@@ -70,7 +70,7 @@ export const operations = {
       "labels": {
         "share": "Share"
       },
-      "sentence": "They use it no more, and what they always allowed with it is gone. A request that was sent already may still be answered.",
+      "sentence": "They can no longer use it, and what they always allowed with it is cleared. A request that was already sent may still be answered.",
       "title": "Stop sharing"
     }
   }

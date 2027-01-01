@@ -15,6 +15,7 @@ use crate::by_link::ByLink;
 use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::{AttemptId, SCHEME};
+use crate::oauth::Handed;
 use crate::outside::{Clock as _, Millis};
 use crate::passkeys::Ungiven;
 use crate::routes::Route;
@@ -960,7 +961,7 @@ fn a_card_of_a_home_that_is_out_of_reach_stands_in_nobodys_way() {
     // Its person goes on with their other home, and with the list of them.
     app.told.clear();
     app.app(&host(1, "homes"));
-    assert_eq!(app.offers()[..2], ["* alice", "bob · 1 waiting"]);
+    assert_eq!(app.offers()[..2], ["* alice", "bob · 1 card waiting"]);
     app.chooses(Some(Choice::All));
     assert_eq!(app.shown["page"]["page"], "homes");
     assert_eq!(app.shown["page"]["homes"][1]["waiting"], 1);
@@ -3937,18 +3938,39 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     // again.
     let state = GrantState::parse(&format!("n.{DRAWN}")).unwrap();
     let now = app.now();
-    let acts = app.homes.handed_in(&origin("alice"), &state, false, now);
+    let acts = app
+        .homes
+        .handed_in(&origin("alice"), &state, Handed::Refused, now);
     app.done(acts);
     assert_eq!(app.shown["page"], not_finished);
     app.closes();
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
     // The home took it, and the application reads its accounts again.
     app.told();
-    let acts = app.homes.handed_in(&origin("alice"), &state, true, now);
+    let acts = app
+        .homes
+        .handed_in(&origin("alice"), &state, Handed::Taken, now);
     app.done(acts);
     let told = app.told();
     assert_eq!((told.len(), &told[0]["signed"]), (1, &json!(true)));
     assert!(!app.homes.surface.is_open());
+    // Nobody knows whether the home took it: its person is told so, the
+    // application reads its accounts again, and the code is not brought twice.
+    let mut app = begun();
+    assert_eq!(returns(&mut app), ["redeem alice.example"]);
+    app.told();
+    let acts = app
+        .homes
+        .handed_in(&origin("alice"), &state, Handed::Unknown, now);
+    app.done(acts);
+    // That something stands over the application is told it too.
+    let told = app.told();
+    let again = told.iter().filter(|it| it["signed"] == true).count();
+    assert_eq!(again, 1, "{told:?}");
+    let not_confirmed = json!({"page": "notice", "notice": "not_confirmed"});
+    assert_eq!(app.shown["page"], not_confirmed);
+    app.closes();
+    assert!(returns(&mut app).is_empty() && !app.homes.surface.is_open());
     let mut app = begun();
     app.reconnects("alice", ACT, 2);
     assert!(returns(&mut app).is_empty());

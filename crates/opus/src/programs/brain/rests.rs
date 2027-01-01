@@ -11,7 +11,7 @@
 //! time, for somebody else's sake. Whether it is, and its end, are one step
 //! while all of them are locked, as is each change of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::{pending, poll_fn};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
@@ -131,6 +131,34 @@ impl Rests {
         true
     }
 
+    /// Ends each of the program `server` that rests, whether or not it is at
+    /// something by itself, unless `may_not` says why nothing of it is to be ended,
+    /// by which of its sessions rest. None of them is gone on with in between.
+    pub(in crate::programs) fn lets_all_go<E>(
+        &self,
+        server: &str,
+        may_not: impl FnOnce(&BTreeSet<RunId>) -> Option<E>,
+    ) -> Result<(), E> {
+        let mut all = lock(&self.all);
+        let its = all.iter().filter(|((of, _), _)| of == server);
+        if let Some(why) = may_not(&its.map(|(_, it)| it.rest.live.id).collect()) {
+            return Err(why);
+        }
+        all.retain(|(of, _), kept| {
+            let stays = of != server;
+            if !stays {
+                // Whoever listens to it stops, and it ends with that.
+                match kept.idle_since() {
+                    Some(_) => kept.rest.live.finds_heard_out(Over::CLOSED),
+                    None => kept.rest.live.finds(Over::CLOSED),
+                }
+                kept.rest.takes.cancel();
+            }
+            stays
+        });
+        Ok(())
+    }
+
     /// Does `what` with the sessions of the program `server` that are at
     /// nothing. None of them comes to be at anything before that is done.
     pub(in crate::programs) fn with_idle<T>(
@@ -158,14 +186,13 @@ impl Rests {
         is_idle && since.is_none()
     }
 
-    /// Ends those of the program `server` that rest: every one, or that on
-    /// its session `named`.
-    pub(super) async fn clears(&self, opus: &Opus, server: &str, named: Option<&str>) {
+    /// Ends that of the program `server` which rests on its session `named`.
+    pub(super) async fn clears(&self, opus: &Opus, server: &str, named: &str) {
         let threads: Vec<_> = {
             let all = lock(&self.all);
-            let its = all.iter().filter(|((of, _), it)| {
-                of == server && (named.is_none() || it.rest.named.as_deref() == named)
-            });
+            let its = all
+                .iter()
+                .filter(|((of, _), it)| of == server && it.rest.named.as_deref() == Some(named));
             its.map(|((_, thread), _)| *thread).collect()
         };
         for thread in threads {

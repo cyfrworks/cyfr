@@ -84,21 +84,21 @@ impl fmt::Display for Unfollowed {
         match self {
             Self::Changed(version) => write!(
                 f,
-                "this release ships {version} with other bytes than the home has of it: what \
-                 changed is a version of its own"
+                "this release ships {version} with other bytes than this CYFR has of it: what \
+                 changed needs a version of its own"
             ),
             Self::GaveUp {
                 consumer,
                 athanor,
                 why,
             } => {
-                write!(f, "{consumer} could not bring this release to {athanor}")?;
+                write!(f, "{consumer} couldn't bring this release to {athanor}")?;
                 match why {
                     Some(why) => write!(f, ": {}: {why}", why.reason.as_str()),
                     None => Ok(()),
                 }
             }
-            Self::Failed(why) => write!(f, "this release cannot be followed: {why}"),
+            Self::Failed(why) => write!(f, "this release can't be followed: {why}"),
         }
     }
 }

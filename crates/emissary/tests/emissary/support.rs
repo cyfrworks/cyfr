@@ -181,6 +181,7 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         recorded: true,
         resource: None,
         labels: &[],
+        worded: &[],
         as_written: &[],
         whether: &[],
         summary: "",

@@ -39,7 +39,7 @@ operations:
     comes_to: { started: begun }
     words:
       title: Run
-      labels: { entry: Reagent, function: Function, input: With }
+      labels: { entry: Reagent, function: Function, input: Input }
 
   # It and every run it started end. What it had asked for by then may have
   # happened, and run.get says what of it is not known.
@@ -83,7 +83,7 @@ operations:
       labels: { run: Run }
 
   run.get:
-    summary: How a run stands, and what it returned.
+    summary: The state of a run, and what it returned.
     effect: read
     planes: [external, turn]
     turn_card: none
@@ -128,7 +128,7 @@ operations:
       labels: { run: Run }
 
   run.list:
-    summary: Your runs, the last one started first.
+    summary: Your runs, the newest first.
     effect: read
     planes: [external, turn]
     turn_card: none
@@ -162,7 +162,7 @@ operations:
           next: { $ref: "#/$defs/RunId" }
     words:
       title: Your runs
-      labels: { before: Before, named: Reagent, open: Still going }
+      labels: { before: Before, named: Reagent, open: Still running }
 
 streams:
   # What it said and each state it was in, in order, until it ended.

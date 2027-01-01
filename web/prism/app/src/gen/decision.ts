@@ -38,7 +38,7 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {},
-      "title": "Decisions"
+      "title": "Activity"
     }
   }
 } as const;

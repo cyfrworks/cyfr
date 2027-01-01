@@ -20,11 +20,11 @@ export interface RegistryDefaultsArgs {
 export type RegistryDefaultsAnswer = { changed: Changed } | { defaults: Defaults };
 export type RegistryDefaultsRefusal = "namespace_invalid" | "registry_address_invalid" | "registry_in_use" | "registry_named_twice" | "registry_not_chosen" | "signer_invalid";
 
-/** Which registries you use, and what holds where you chose none. */
+/** Which registries you use, and which ones apply where you chose none. */
 export type RegistryInspectArgs = Record<string, never>;
 export type RegistryInspectAnswer = { registries: Standing };
 
-/** Have everyone here who chooses no other use this registry. */
+/** Make everyone here who chose no other registry use this one. */
 export interface RegistryOfferArgs {
   address: Address;
 }
@@ -116,7 +116,7 @@ export const operations = {
         "address": "Address",
         "entry": "Credential"
       },
-      "sentence": "What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.",
+      "sentence": "What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and every namespace without a registry of its own comes from it. If you use this one already, its credential is replaced, or removed if you choose none.",
       "title": "Use a registry"
     }
   },
@@ -143,7 +143,7 @@ export const operations = {
       "labels": {
         "address": "Address"
       },
-      "sentence": "What people here get and search for goes to this address, unless they choose another. The first is asked whenever they open Entries.",
+      "sentence": "What people here get and search for goes to this address, unless they choose another. The first one is asked whenever they open Entries.",
       "title": "Offer a registry to everyone"
     }
   },

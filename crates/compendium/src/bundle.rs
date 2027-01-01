@@ -22,7 +22,7 @@ pub(crate) type Files = BTreeMap<String, Vec<u8>>;
 const INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("archive_invalid"),
-    "The archive is not one CYFR reads.",
+    "CYFR can't read this archive.",
 );
 pub(crate) const TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,

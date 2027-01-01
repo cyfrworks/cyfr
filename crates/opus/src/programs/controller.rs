@@ -31,7 +31,7 @@ use prima::{AthanorId, Class, Refusal, RunId};
 use super::environment::LEASE_MS;
 use super::held::{Owner, lock};
 use super::rows::{self, Attached};
-use super::sessions::Enter;
+use super::sessions::{Enter, PROGRAMS_CHANGED};
 use super::{BROKEN, UNANSWERED};
 use crate::Opus;
 use crate::core::program::PROGRAM;
@@ -420,7 +420,9 @@ impl Opus {
             if open.as_ref().is_ok_and(|open| !open.contains(&live.id)) {
                 self.held.ended(live.id, Over::REMOVED);
             } else if let Some(over) = live.over().cloned() {
-                self.ends(&live, over).await;
+                // One that cannot be written down waits for the next round, as all
+                // does that is still owed after this one.
+                self.writes_end(&live, over).await;
             }
         }
     }
@@ -432,13 +434,25 @@ impl Opus {
     async fn closes(&self, unreached: &mut BTreeMap<Option<String>, RunId>) {
         let store = self.sanctum.store();
         let opening = store.generation().get();
+        // Their ends were written down before this looks for what is owed.
+        let leaving = self.held.leaving();
         let owed = store.read(|tx| rows::closes_owed(&tx.home::<OpusTables>()));
         let mut by_locus: BTreeMap<Option<String>, Ends> = BTreeMap::new();
         let mut of_locus = |at: At, owes: &dyn Fn(&mut Ends)| {
             let ends = by_locus.entry(at.node().map(str::to_owned));
             owes(ends.or_insert_with(|| Ends::at(at)));
         };
-        for of in owed.await.unwrap_or_default() {
+        let owed = owed.await;
+        for id in leaving {
+            // None was ever asked for, or its rows are gone with its athanor.
+            if owed
+                .as_ref()
+                .is_ok_and(|owed| owed.iter().all(|of| of.id != id))
+            {
+                self.is_closed(id).await;
+            }
+        }
+        for of in owed.unwrap_or_default() {
             match self.closed_at(&of, opening) {
                 Closed::At(at) => of_locus(at, &|ends| ends.owed.push(of.clone())),
                 Closed::Already => self.is_closed(of.id).await,
@@ -492,8 +506,15 @@ impl Opus {
     }
 
     async fn is_closed(&self, id: RunId) {
+        // Nothing of it writes anywhere any more, whether or not that can be
+        // written down.
+        let installed = self.held.is_gone(id);
         let told = self.sanctum.store().write(Lane::Control, move |tx| {
-            rows::closed(&tx.home::<OpusTables>(), id)
+            let home = tx.home::<OpusTables>();
+            if installed {
+                home.signal(PROGRAMS_CHANGED);
+            }
+            rows::closed(&home, id)
         });
         // One that is not written down is closed again.
         drop(told.await);
