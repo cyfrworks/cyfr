@@ -303,6 +303,20 @@ func tellMoved(ctx context.Context, e stackEngine, head access.Head, to tailcat.
 	return told, json.Unmarshal([]byte(text), &told)
 }
 
+// tellNew has the running CYFR at head tell its devices where its tunnel is once
+// it starts with the tunnel key keyText.
+func tellNew(ctx context.Context, e stackEngine, head access.Head, keyText string) (linkTold, error) {
+	old, err := endpointLink(ctx, e, head)
+	if err != nil {
+		return linkTold{}, err
+	}
+	to, err := old.Moved(keyText)
+	if err != nil {
+		return linkTold{}, err
+	}
+	return tellMoved(ctx, e, head, to)
+}
+
 // rotateCause names `cyfr access link rotate` in the hold it takes and the
 // receipt recovery writes for it.
 const rotateCause = "access link rotate"
@@ -311,10 +325,10 @@ const rotateCause = "access link rotate"
 // the first run (cyfr up) mints one (link.Mint), shown with what it changes and, once
 // confirmed, written to .env under the lock through the engine's editor
 // (CYFR_LINK_KEY). A stack that runs is
-// held before the write (Hold) and started again after it, which recreates
-// cyfr and the link service, the two that read the key; a rotate
-// interrupted between the two leaves that start to the next command's
-// recovery. It ends on the new link once the link is on and CYFR runs.
+// held before the write (Hold), tells its devices the new link after it
+// and is started again, which recreates cyfr and the link service, the two
+// that read the key; a rotate interrupted between the two leaves that start
+// to the next command's recovery. It ends on the new link once the link is on and CYFR runs.
 func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) error {
 	key, err := link.Mint()
 	if err != nil {
@@ -370,30 +384,8 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		return engineFailure(err)
 	}
 	running := stackRuns(ctx, e, endpointService, "link")
-	// Whoever is connected hears of the new link before the old one ends. What
-	// keeps them from it keeps nobody from a new key: the old one may be in
-	// somebody else's hands.
-	var old link.Link
-	var says string
-	if running && head.Link() {
-		var told linkTold
-		old, err = endpointLink(ctx, e, head)
-		if err == nil {
-			var to tailcat.Addr
-			if to, err = old.Moved(key); err == nil {
-				told, err = tellMoved(ctx, e, head, to)
-			}
-		}
-		if says = told.says(head.PublicURL); err != nil {
-			says = fmt.Sprintf("No computer could be told the new link (%v): open it in the CYFR app on every one that comes by it.", err)
-		}
-	}
 	if running {
 		if err := e.Hold(rotateCause); err != nil {
-			// The old link goes on, and whoever was told otherwise hears so.
-			if old.Tailcat != "" {
-				_, _ = tellMoved(ctx, e, head, old.Tailcat)
-			}
 			return fmt.Errorf("cyfr access link rotate could not record that it starts CYFR again (%v). Nothing was changed.", engineFailure(err))
 		}
 	}
@@ -404,6 +396,17 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		}
 		fmt.Fprintf(out, "Done. CYFR's link is new. CYFR is not running, so no computer was told: open the new link in the CYFR app on every one that comes by it. `cyfr up` starts CYFR and prints the link.\n")
 		return nil
+	}
+	// Whoever is connected hears of the new link before the old one ends, and not
+	// before the key it is of is kept: a link that nothing leads to would be all
+	// they have. What keeps them from it keeps nobody from a new key: the old one
+	// may be in somebody else's hands.
+	var says string
+	if written == nil && head.Link() {
+		told, err := tellNew(ctx, e, head, key)
+		if says = told.says(head.PublicURL); err != nil {
+			says = fmt.Sprintf("No computer could be told the new link (%v): open it in the CYFR app on every one that comes by it.", err)
+		}
 	}
 	// The start closes the hold whatever it answers.
 	started := answerFailure(e.Start(context.WithoutCancel(ctx), rotateCause))

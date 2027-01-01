@@ -508,10 +508,10 @@ func TestAccessLinkShow(t *testing.T) {
 
 // `cyfr access link rotate` mints a new tunnel key, as the first run does, and
 // writes it to .env under the lock, after what the change says of itself
-// (rotateSays). A running CYFR tells its devices first where its tunnel is about
-// to be, by standard input, is held before the write and started again after
-// it, which closes the hold, and how many were told and the new link are
-// printed; a stopped one is left stopped.
+// (rotateSays). A running CYFR is held before the write. Once the key is kept it
+// tells its devices where its tunnel is about to be, by standard input, and is
+// started again, which closes the hold, and how many were told and the new link
+// are printed; a stopped one is left stopped.
 func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	s := linkScenario(t, "CYFR_LINK_KEY=privkey:"+strings.Repeat("1", 64)+",psk:"+strings.Repeat("2", 64)+"\n")
 	l := serverLink(t)
@@ -546,8 +546,8 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	log := s.log()
 	tell := slices.IndexFunc(log, func(line string) bool { return strings.Contains(line, " admin link-moves ") })
 	hold, start := slices.Index(log, "ENGINE hold "+rotateCause), slices.Index(log, "ENGINE start "+rotateCause)
-	if tell < 0 || hold < tell || start < hold {
-		t.Errorf("rotate did not tell the devices, then hold the running stack, then start it:\n%s", strings.Join(log, "\n"))
+	if hold < 0 || tell < hold || start < tell {
+		t.Errorf("rotate did not hold the running stack, then tell the devices, then start it:\n%s", strings.Join(log, "\n"))
 	}
 	if tell >= 0 && strings.Contains(log[tell], "tc") {
 		t.Errorf("the address is an argument: %s", log[tell])
@@ -585,8 +585,9 @@ func (s *updateScenario) told() string {
 }
 
 // A rotate whose devices cannot be told is made all the same and says so, since
-// the old key may be in somebody else's hands; one that cannot record its start
-// changes nothing and tells them the link they have.
+// the old key may be in somebody else's hands. One that cannot record its start
+// or keep the key tells them nothing: they would be left with a link that nothing
+// leads to.
 func TestARotateThatTellsNobody(t *testing.T) {
 	running := access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	for name, answer := range map[string]string{
@@ -606,16 +607,30 @@ func TestARotateThatTellsNobody(t *testing.T) {
 			}
 		})
 	}
-	s, l := linkScenario(t, ""), serverLink(t)
-	s.answer("rpc.out", linkText(l)+toldMarker+`{"told":1,"later":0,"by_hand":0}`+"\n")
-	s.engine.status, s.engine.holdErr = running, errors.New("no room")
-	before := read(t, ".env")
-	err := runLink(t.Context(), "rotate", true, "", &strings.Builder{})
-	if err == nil || !strings.HasSuffix(err.Error(), "Nothing was changed.") || read(t, ".env") != before {
-		t.Errorf("a rotate that cannot be held answered %v", err)
-	}
-	if told := strings.Split(s.told(), "\n"); len(told) != 3 || told[0] == string(l.Tailcat) || told[1] != string(l.Tailcat) {
-		t.Errorf("its devices were told %q", told)
+	for name, fails := range map[string]func(*testing.T, *updateScenario){
+		"no hold": func(_ *testing.T, s *updateScenario) { s.engine.holdErr = errors.New("no room") },
+		"no key kept": func(t *testing.T, _ *updateScenario) {
+			// What .env is written by has its name taken.
+			if err := os.Chmod(".", 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(".", 0o700) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, l := linkScenario(t, ""), serverLink(t)
+			s.answer("rpc.out", linkText(l)+toldMarker+`{"told":1,"later":0,"by_hand":0}`+"\n")
+			s.engine.status = running
+			before := read(t, ".env")
+			fails(t, s)
+			err := runLink(t.Context(), "rotate", true, "", &strings.Builder{})
+			if err == nil || !strings.Contains(strings.ToLower(err.Error()), "nothing was changed") || read(t, ".env") != before {
+				t.Errorf("the rotate answered %v", err)
+			}
+			if told := s.told(); told != "" {
+				t.Errorf("its devices were told %q", told)
+			}
+		})
 	}
 }
 
