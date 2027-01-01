@@ -9,6 +9,7 @@ use super::*;
 const SHARED: &str = "sth_01a09fee-045b-770b-b745-a62792bb8798";
 const OTHER: &str = "sth_01a09fee-045b-770b-b745-a62792bb8799";
 const MIRA: &str = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+const BEN: &str = "usr_01a09fee-045b-770b-b745-a62792bb8791";
 /// Her id less one: the page after it begins with her.
 const BEFORE_MIRA: &str = "usr_01a09fee-045b-770b-b745-a62792bb878f";
 
@@ -16,6 +17,12 @@ const BEFORE_MIRA: &str = "usr_01a09fee-045b-770b-b745-a62792bb878f";
 fn message(author: &str, whose: &str) -> Json {
     json!({"message": {"id": "msg_01a09fee-045b-770b-b745-a62792bb8798",
         "author": {author: whose}, "body": "the words", "at": 1}})
+}
+
+/// A tile of Mira's, or of her Aqua's, as it has that.
+fn tile(author: &str) -> Json {
+    json!({"tile": {"id": "til_01a09fee-045b-770b-b745-a62792bb8798",
+        "author": {author: MIRA}, "tile_kind": "note", "title": "the words", "at": 1}})
 }
 
 fn row(thread: &str, seq: u64) -> Json {
@@ -157,10 +164,6 @@ fn a_person_is_told_who_wrote_and_never_what() {
 
 #[test]
 fn each_author_has_a_sentence_of_the_apps_own() {
-    let tile = |author: &str| {
-        json!({"tile": {"id": "til_01a09fee-045b-770b-b745-a62792bb8798",
-        "author": {author: MIRA}, "tile_kind": "note", "title": "the words", "at": 1}})
-    };
     let named = json!({"person": MIRA, "name": "mira"});
     let nameless = json!({"person": MIRA});
     for (item, person, says) in [
@@ -703,4 +706,106 @@ fn a_person_turns_it_off_and_it_stays_so() {
     assert_eq!((app.icon, app.given), (1, 1));
     app.mira_writes("bob", 9);
     assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
+}
+
+#[test]
+fn nobody_is_told_of_a_home_as_they_leave_it() {
+    for removed in [false, true] {
+        let mut app = App::elsewhere();
+        app.is_new("bob", &[row(SHARED, 7)]);
+        assert_eq!(app.given, 0, "who it was is not known yet");
+        let now = app.now();
+        let acts = if removed {
+            app.homes.remove(&origin("bob"), now)
+        } else {
+            app.homes.sign_out(now)
+        };
+        app.done(acts);
+        assert_eq!(app.given, 0, "removed: {removed}");
+    }
+}
+
+#[test]
+fn what_a_session_did_not_say_is_told_in_the_next() {
+    let mut app = App::elsewhere();
+    app.is_new("bob", &[row(SHARED, 7)]);
+    app.reconnects("bob", ACT, 2);
+    assert_eq!(app.given, 0);
+    app.mira_writes("bob", 7);
+    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
+}
+
+#[test]
+fn whoever_is_named_did_the_last_of_it() {
+    let mut app = App::elsewhere();
+    app.is_new("bob", &[row(SHARED, 7)]);
+    app.says_last("bob", 7, &message("person", MIRA));
+    // That is seen elsewhere, and another writes before her name is known.
+    app.is_new("bob", &[]);
+    app.is_new("bob", &[row(SHARED, 8)]);
+    app.says_name("bob", &json!({"person": MIRA, "name": "mira"}));
+    assert_eq!(app.given, 0, "the last is not hers");
+    assert_eq!(app.stream("bob", "thread.events")["cursor"], json!(7));
+    app.says_last("bob", 8, &message("person", BEN));
+    app.says_name("bob", &json!({"person": BEN, "name": "ben"}));
+    assert_eq!(app.notice(), ["bob", "@ben sent a message."]);
+    app.waits(60_000);
+    assert_eq!(app.given, 1);
+}
+
+#[test]
+fn whoever_writes_on_and_on_holds_nothing_up() {
+    let mut app = App::elsewhere();
+    app.is_new("bob", &[row(SHARED, 7)]);
+    for seq in 8..11 {
+        app.says_last("bob", seq - 1, &message("person", MIRA));
+        app.waits(1_000);
+        app.is_new("bob", &[row(SHARED, seq)]);
+        app.says_name("bob", &json!({"person": MIRA, "name": "mira"}));
+        assert_eq!(app.given, 0, "{seq}");
+    }
+    // What is known of the one before says nothing of the last.
+    app.says_last("bob", 10, &tile("person"));
+    app.waits(1_000);
+    app.is_new("bob", &[row(SHARED, 11)]);
+    app.waits(1_000);
+    assert_eq!(app.notice(), ["bob", "New message."]);
+}
+
+#[test]
+fn a_home_tells_again_once_its_catalog_fits() {
+    let mut app = App::elsewhere();
+    app.loses("bob");
+    let acts = app.homes.wake(app.now());
+    app.done(acts);
+    app.says(
+        "bob",
+        &json!({"t": "ready", "activation": ACT, "session_id": session(1),
+            "session_expires": 1, "app": "", "catalog": Digest::of(b"other").to_string(),
+            "release": "1.0.0"}),
+    );
+    assert_eq!(app.homes.homes[1].sync.state(), State::Mismatch);
+    app.sent.get_mut("bob").unwrap().clear();
+    // Opened again by the release that fits, in the session that there was.
+    app.finds("bob", OTHER_ACT, 1);
+    assert_eq!(app.homes.homes[1].sync.state(), State::Live);
+    app.mira_writes("bob", 7);
+    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
+}
+
+#[test]
+fn what_is_new_is_read_again_after_a_gap() {
+    let mut app = App::elsewhere();
+    app.waits(1_000);
+    app.changes("bob");
+    let id = app.stream("bob", "thread.changes")["id"].clone();
+    app.says("bob", &json!({"t": "end", "id": id, "reason": "gap"}));
+    app.waits(1_000);
+    app.changes("bob");
+    // What is on its way still is of before that, and is answered first.
+    let unread = |rows: &[Json]| json!({"ok": {"unread": {"threads": rows, "more": false}}});
+    app.answers("bob", "thread.unread", &unread(&[]));
+    app.answers("bob", "thread.unread", &unread(&[row(THREAD, 1)]));
+    assert_eq!((app.icon, app.given), (1, 1));
+    assert!(!app.has_asked("bob", "thread.unread"));
 }

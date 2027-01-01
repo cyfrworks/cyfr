@@ -25,6 +25,7 @@ use prima::{PersonId, ThreadRef};
 use super::{Act, Calls, Enrolled, Errands, Homes};
 use crate::bridge::{Beside, Whereabouts};
 use crate::outside::{Millis, Now, Steady};
+use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::sync::{self, Owner, Reading};
 use crate::wire::Raw;
@@ -161,6 +162,12 @@ pub(super) struct News {
 }
 
 impl News {
+    /// The session is over, and what was asked in it with that: nobody is told
+    /// of what is not known yet.
+    pub(super) fn session_over(&mut self) {
+        (self.reading, self.asks) = (None, None);
+    }
+
     /// The threads with something that their person was not told of.
     fn untold(&self) -> Vec<Place> {
         let is_new = |(thread, seq): &(&ThreadRef, &u64)| {
@@ -262,8 +269,8 @@ impl Homes {
             .stream(CHANGES)
             .map_or(Lane::Bulk, |it| it.lane);
         let enrolled = &mut self.homes[at];
-        // What was asked in the session before is over with it.
-        (enrolled.news.reading, enrolled.news.asks) = (None, None);
+        // What is being read goes on, and what is new by now is read after it.
+        enrolled.news.asks = None;
         let mut out = enrolled.sync.unsub(CHANGES_OWNER);
         out.extend(enrolled.sync.unsub(LAST_OWNER));
         let reading = Reading {
@@ -289,10 +296,16 @@ impl Homes {
         self.reads_news(home, now, acts);
     }
 
-    /// What tells of it ended. It begins again where the home only lost its
-    /// place, and otherwise with the next session.
+    /// What tells of it ended. It begins again where the session goes on: the
+    /// home only lost its place, or is on another catalog for now. Otherwise it
+    /// does with the next one.
     pub(super) fn news_ended(&mut self, home: &Home, reason: &str, now: Now, acts: &mut Vec<Act>) {
-        if matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED) {
+        let goes_on = [
+            sync::GAP,
+            sync::ACTIVATION_CHANGED,
+            Fault::CatalogMismatch.reason(),
+        ];
+        if goes_on.contains(&reason) {
             self.follows_news(home, now, acts);
         }
     }
@@ -389,7 +402,7 @@ impl Homes {
             [(thread @ ThreadRef::Own(_), _)] => {
                 self.told_of(at, Some(thread), &Told::Answer, now, acts);
             }
-            [(thread, seq)] => self.asks_who(home, thread, seq, now, acts),
+            [it] => self.asks_who(home, it, now.steady + WHO_MS, now, acts),
             _ => self.told_of(at, None, &Told::Several(new.len()), now, acts),
         }
     }
@@ -403,12 +416,13 @@ impl Homes {
         realm.map_or_else(Vec::new, |it| it.reads.values().copied().collect())
     }
 
-    /// Reads the last thing of `thread`, of which its author alone is kept.
+    /// Reads the last thing of a thread, of which its author alone is kept. It is
+    /// waited for `until` then.
     fn asks_who(
         &mut self,
         home: &Home,
-        thread: ThreadRef,
-        seq: u64,
+        (thread, seq): Place,
+        until: Steady,
         now: Now,
         acts: &mut Vec<Act>,
     ) {
@@ -420,7 +434,7 @@ impl Homes {
         enrolled.news.asks = Some(Asks {
             thread,
             seq,
-            until: now.steady + WHO_MS,
+            until,
             last: None,
         });
         let reading = Reading {
@@ -482,19 +496,32 @@ impl Homes {
     }
 
     /// All is known that is to be had of who did it, and it is told, unless it
-    /// was seen meanwhile.
+    /// was seen meanwhile. Where another thing came there by then it is asked who
+    /// did that, in what is left of the time: whoever is named did the last.
     fn knows_who(&mut self, home: &Home, name: Option<Name>, now: Now, acts: &mut Vec<Act>) {
         let Some(at) = self.at(home) else {
             return;
         };
         let news = &mut self.homes[at].news;
-        let Some(Asks { thread, last, .. }) = news.asks.take() else {
+        let Some(asked) = news.asks.take() else {
             return;
         };
-        let told = last.map_or(Told::Wrote as fn(_) -> _, |it| it.told)(name);
-        let is_new = news.untold().iter().any(|(it, _)| *it == thread);
+        let thread = asked.thread;
+        let new = news.untold().into_iter().find(|(it, _)| *it == thread);
         let is_seen = self.before_them(home).contains(&thread);
-        if is_new && !is_seen && self.gives_notices() && self.stands.is_open() {
+        if let Some(new) = new
+            && !is_seen
+            && self.gives_notices()
+            && self.stands.is_open()
+        {
+            let is_last = new.1 == asked.seq;
+            if !is_last && now.steady < asked.until {
+                return self.asks_who(home, new, asked.until, now, acts);
+            }
+            let told = match asked.last.filter(|_| is_last) {
+                Some(last) => (last.told)(name),
+                None => Told::Wrote(None),
+            };
             self.told_of(at, Some(thread), &told, now, acts);
         }
         // Another may have come meanwhile.

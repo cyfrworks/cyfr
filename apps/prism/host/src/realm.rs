@@ -480,6 +480,7 @@ impl Enrolled {
         self.session = None;
         self.over.clear();
         self.due = None;
+        self.news.session_over();
         for Owed { of, turn, .. } in &mut self.owed {
             (of.by, of.page) = (of.by.after(), None);
             if !matches!(turn, Turn::Lost) {
