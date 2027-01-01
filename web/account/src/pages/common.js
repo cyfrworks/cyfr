@@ -200,16 +200,20 @@ export function removing(env, place, session, kid) {
   return async () => {
     const retry = kept !== null
     if (!retry) {
-      const read = await place.directory.read(session.identifier)
-      const lists = (own) => read.state.keys.some((key) => key.kid === own)
-      if (!lists(session.passkey.kid)) refuse("unknown_passkey")
-      if (!lists(kid)) return read
+      const read = await stillListed(place, session)
+      if (!read.state.keys.some((key) => key.kid === kid)) return read
       kept = await signedByPasskey(env, session, next(read.state, "remove_key", {kid}, {at: env.now(), signer: session.passkey.kid}))
     }
     const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
     kept = null
     return read
   }
+}
+
+/** The log of the session's account as it is now, which must still list the passkey in use: throws `unknown_passkey`. */
+export async function stillListed(place, {identifier, passkey}) {
+  const read = await place.directory.read(identifier)
+  return read.state.keys.some(({kid}) => kid === passkey.kid) ? read : refuse("unknown_passkey")
 }
 
 /** A key's short code, by which people tell two keys apart: the first 16 hex digits of its kid, in groups of four. */

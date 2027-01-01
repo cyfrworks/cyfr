@@ -39,7 +39,7 @@ import {appendOnce, here, listedPasskeys, listing, newPasskey, shownName} from "
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
-import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
+import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, showRows, stillWaits, tell} from "../view.js"
 
 export class Recovery {
   /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
@@ -61,9 +61,10 @@ export class Recovery {
     Object.assign(this, read)
   }
 
-  /** What a person calls the account (`shownName`), asked once. */
+  /** What a person calls the account (`shownName`), asked until the registry says it: it is its identifier meanwhile, which keeps nobody from their account. */
   async name() {
-    return (this.called ??= await shownName(this.place, this.identifier))
+    this.called ??= await shownName(this.place, this.identifier).catch(() => null)
+    return this.called ?? this.identifier
   }
 
   /**
@@ -182,8 +183,8 @@ export async function run(doc, env) {
 
   const draw = () => {
     const rows = listing(recovery).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
-    $(doc, "keys").replaceChildren(...rows)
     $(doc, "no-keys").hidden = rows.length > 0
+    showRows(doc, rows)
     const {kind} = recovery.landed ?? {}
     say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "")
     say(doc, "added-note", kind === "add_key" ? "Your passkey is added. Your recovery code still works." : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "")
