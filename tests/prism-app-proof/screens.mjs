@@ -8,6 +8,9 @@
 // a script of the system's, and `hand` is `hand.py`. What an entry `has` is the
 // desk's own.
 
+import assert from "node:assert/strict";
+
+import { SAYS } from "./pages.mjs";
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 
@@ -37,7 +40,7 @@ const LOCKERS = {
 };
 
 /** An X server, with openbox for its windows and the locker that the desktop has. */
-export async function x11({ name, root, ada, text, hand, locker: kind }) {
+export async function x11({ name, root, ada, text, hand, notices, locker: kind }) {
   const session = await text(root("loginctl show-user ada --property Display --value"));
   await ada("--unit=windows", "openbox");
   const locker = LOCKERS[kind](session, { root, ada, text, hand });
@@ -53,8 +56,18 @@ export async function x11({ name, root, ada, text, hand, locker: kind }) {
       const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync"], { check: false });
       return went.code === 0;
     }),
-    /** Chrome hands on no press where the desktop is X11's, so the app is not in front as its link comes: they go there, as by a desktop's list of windows. */
-    comesBack: () => screen.activates(),
+    /**
+     * Chrome hands on no press where the desktop is X11's, so the app is not in
+     * front as its link comes, and its person hears from the desktop that it is
+     * ready, beside the `before` notices there were. They go there, as by a
+     * desktop's list of windows, and the notice goes.
+     */
+    async comesBack(before) {
+      const ready = await until("a notice that the app is ready", async () => (await notices.told()).gives[before]);
+      assert.deepEqual([ready.title, ready.text], ["CYFR", SAYS.ready]);
+      await screen.activates();
+      await until("that notice gone", async () => (await notices.told()).takes.includes(ready.number));
+    },
     has: {
       /** They open it in a menu, which says when they pressed, by the clock of the desktop's. */
       async opens() {

@@ -43,6 +43,8 @@ async function imageOf(...of) {
     await new Promise((resolve) => setTimeout(resolve, 20_000));
   }
 }
+/** Where the desktop's stand-in for what shows notices writes what it is told (`notices.py`). */
+const NOTICES = "/tmp/notices";
 /** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, the locker of its own, and how it is told of an authority, of a package and of the version it has. */
 const SYSTEMS = {
   ".deb": {
@@ -176,9 +178,24 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
   // Where a browser saves files, as a desktop has it.
   await ada("--pipe", "--wait", "sh", "-c", `mkdir -p ~/Downloads ~/.config && echo 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >~/.config/user-dirs.dirs`);
   let desk;
-  const screen = await screens[kind]({ name, root, ada, text, hand, locker: system.locker });
+  await ada("--unit=notices", "python3", "/notices.py", NOTICES);
+  const notices = {
+    /** What the desktop was told: each notice that came, the numbers of those that were taken back, and the number at the app's icon. */
+    async told() {
+      const all = (await text(root(`cat ${NOTICES}`))).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      return {
+        gives: all.flatMap(({ gives }) => (gives ? [{ number: gives[0], title: gives[1], text: gives[2] }] : [])),
+        takes: all.flatMap(({ takes }) => takes ?? []),
+        icon: all.findLast((it) => "icon" in it)?.icon ?? 0,
+      };
+    },
+    presses: ({ number }) => ada("--pipe", "--wait", "busctl", "--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "test.Presses", "Press", "u", `${number}`),
+  };
+  await until("what shows notices", async () => (await text(root(`test -e ${NOTICES} && echo there || true`))) === "there");
+  const screen = await screens[kind]({ name, root, ada, text, hand, notices, locker: system.locker });
   desk = {
     releases,
+    notices,
     /** Which version the system says is installed. What follows a hyphen in a release's stands behind a tilde there. */
     version: async () => (await text(root(system.version))).replace("~", "-"),
     /** The app tells them by which command the system installs what it fetched. They run that very one, say yes to what it asks, and open the app again. */
@@ -304,8 +321,9 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     signsIn: (where, credentials) => desk.tab(where, credentials),
     /** The browser came in front with its page. It asks whether to open the app, and they say yes. */
     async comesBack() {
+      const { gives } = await notices.told();
       await desk.presses("button", "Open CYFR", "Google Chrome");
-      await screen.comesBack?.();
+      await screen.comesBack?.(gives.length);
     },
     isRunning,
     /** Whose window is in front, and whose lies where they pressed last. */

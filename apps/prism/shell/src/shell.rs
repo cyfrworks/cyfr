@@ -40,7 +40,7 @@ use crate::links::Early;
 use crate::rest::{copy, dialog, grants, open, pick, save};
 use crate::store::Store;
 use crate::update::Updates;
-use crate::{computer, menu, windows};
+use crate::{computer, menu, notice, windows};
 
 pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -223,11 +223,11 @@ impl Shell {
         };
         let (app, address) = (self.app.clone(), address.to_owned());
         let opened = tauri::async_runtime::spawn(async move {
-            let link = sessions.open(&address).await;
-            app.state::<Self>().with(|homes, now| match link {
-                Some(link) => homes.returned(&link, now),
-                None => homes.not_returned(now),
-            });
+            let shell = app.state::<Self>();
+            match sessions.open(&address).await {
+                Some(link) => shell.returned(&link, true),
+                None => shell.with(Homes::not_returned),
+            }
         });
         if let Some(before) = held(&self.session).replace(opened) {
             before.abort();
@@ -235,8 +235,19 @@ impl Shell {
         true
     }
 
+    /// `link` came back. Whoever is behind it by a press counts as being here,
+    /// where the app waits for that link: a page may open any other.
+    pub(crate) fn returned(&self, link: &str, is_pressed: bool) {
+        let is_awaited = held(&self.homes).awaits(link, self.clock.now());
+        if is_pressed && is_awaited {
+            windows::comes_here(&self.app);
+        }
+        self.with(|homes, now| homes.returned(link, now));
+    }
+
     pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
         windows::clear(&self.app);
+        windows::starts(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -320,6 +331,7 @@ impl Shell {
     /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
+        notice::ends();
         #[cfg(target_os = "linux")]
         self.app.state::<crate::sandbox::Sandbox>().is_well();
         self.app.exit(code);
@@ -389,6 +401,9 @@ impl Shell {
             }
             Act::Unread(unread) => windows::marks(&self.app, unread),
             Act::Calls(what) => windows::calls(&self.app, what),
+            Act::Tells { place, title, says } => notice::gives(place, &title, &says),
+            Act::TellsNoMore { place } => notice::takes_back(place),
+            Act::Counts(count) => notice::counts(&self.app, count),
             Act::Prompt(face) => {
                 let app = self.app.clone();
                 let presence = self.presence.clone();
