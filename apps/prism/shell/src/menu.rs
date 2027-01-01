@@ -9,49 +9,86 @@
 //! pastes too: no key does that there but by a menu that says so. On the
 //! other systems it stands in the application's window, and the host's own
 //! window has none.
+//!
+//! The menu at the name of the home that is shown is a second one (`at`). It
+//! comes up under the name, and goes as anything of the host's own comes. It has
+//! the keyboard and the pointer of all there is on the screen while it is open,
+//! so it opens for what its person pressed, and for no word of a page.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use prism_host::system::menu::Entry;
+use prism_host::commands::MAIN;
+use prism_host::system::menu::{Choice, Entry, Waits};
 use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager as _, Wry};
 
-use crate::Shell;
+#[cfg_attr(target_os = "linux", path = "menu/gtk.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "menu/native.rs")]
+pub mod at;
+
+use crate::presses::{self, Press};
 use crate::shell::held;
+use crate::{Shell, windows};
 
 const QUIT: &str = "quit";
 
-/// How many cards were set aside, as the menu says it, and the entry that
-/// says so in the menu there is now.
-#[derive(Default)]
-pub struct Waiting {
-    aside: AtomicUsize,
-    entry: Mutex<Option<MenuItem<Wry>>>,
+/// Where the menu at the name has its corner, from that of the page: under the
+/// name, which stands at the top of the application's strip in every window.
+const UNDER_THE_NAME: (i32, i32) = (8, 50);
+
+/// The press that the menu at the name may come up for: of a person who is at
+/// the application, and pressed there a moment ago. The next one takes another.
+fn pressed_for(app: &AppHandle) -> Option<Press> {
+    presses::takes().filter(|_| windows::is_at(app, MAIN))
 }
 
-/// Makes the menu. The one made last says how many cards wait.
+/// The person chose a line of the menu at the name, or it is gone.
+fn chose(app: &AppHandle, choice: Option<Choice>) {
+    if let Some(shell) = app.try_state::<Shell>() {
+        shell.with(|homes, now| homes.chose(choice, now));
+    }
+}
+
+/// What waits, as the menu says it, and the menu there is now.
+#[derive(Default)]
+pub struct Waiting {
+    waits: Mutex<Waits>,
+    made: Mutex<Option<Made>>,
+    /// What the lines of the menu at the name lead to, in their order.
+    #[cfg(not(target_os = "linux"))]
+    choices: Mutex<Vec<Choice>>,
+}
+
+/// The menu by what it is called, and its entries, in the order of
+/// `Entry::ALL`.
+#[derive(Clone)]
+struct Made {
+    head: Submenu<Wry>,
+    entries: [MenuItem<Wry>; Entry::ALL.len()],
+}
+
+/// Makes the menu. The one made last says what waits.
 pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let waiting = app.state::<Waiting>();
-    let aside = waiting.aside.load(Ordering::Acquire);
+    let waits = held(&waiting.waits).clone();
     let made = |entry: Entry| {
-        let (label, live) = (entry.label(aside), entry.is_live(aside));
+        let (label, live) = (entry.label(&waits), entry.is_live(&waits));
         MenuItem::with_id(app, entry.id(), label, live, None::<&str>)
     };
-    let [security, homes, cards, sign_out] = [
-        made(Entry::Security)?,
-        made(Entry::Homes)?,
-        made(Entry::Cards)?,
-        made(Entry::SignOut)?,
-    ];
+    let [security, homes, cards, update, sign_out] = Entry::ALL.map(made);
+    let entries = [security?, homes?, cards?, update?, sign_out?];
     let (above, below) = (
         PredefinedMenuItem::separator(app)?,
         PredefinedMenuItem::separator(app)?,
     );
     let quit = MenuItem::with_id(app, QUIT, "Quit CYFR", true, Some("CmdOrCtrl+Q"))?;
-    let own: [&dyn IsMenuItem<Wry>; 7] =
-        [&security, &homes, &cards, &above, &sign_out, &below, &quit];
-    let menu = Menu::with_items(app, &[&Submenu::with_items(app, "CYFR", true, &own)?])?;
+    let [security, homes, cards, update, sign_out] = &entries;
+    let own: [&dyn IsMenuItem<Wry>; 8] = [
+        security, homes, cards, update, &above, sign_out, &below, &quit,
+    ];
+    // A Mac calls it by the program's own name, whatever it is called here.
+    let head = Submenu::with_items(app, waits.head(), true, &own)?;
+    let menu = Menu::with_items(app, &[&head])?;
     #[cfg(target_os = "macos")]
     menu.append(&Submenu::with_items(
         app,
@@ -67,12 +104,16 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?)?;
-    *held(&waiting.entry) = Some(cards);
+    *held(&waiting.made) = Some(Made { head, entries });
     Ok(menu)
 }
 
 /// An entry was pressed.
 pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
+    #[cfg(not(target_os = "linux"))]
+    if let Some(choice) = at::line(app, event.id().as_ref()) {
+        return chose(app, Some(choice));
+    }
     let shell = app.state::<Shell>();
     match Entry::of(event.id().as_ref()) {
         Some(entry) => shell.with(|homes, now| homes.pressed(entry, now)),
@@ -81,18 +122,26 @@ pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
     }
 }
 
-/// Says in the menu how many cards wait that were set aside, where that is
-/// another number than it says.
-pub(crate) fn counts(app: &AppHandle, aside: usize) {
+/// Says in the menu what waits, where that is another than it says.
+pub(crate) fn says(app: &AppHandle, waits: Waits) {
     let waiting = app.state::<Waiting>();
-    if waiting.aside.swap(aside, Ordering::AcqRel) == aside {
+    let before = std::mem::replace(&mut *held(&waiting.waits), waits.clone());
+    if before == waits {
         return;
     }
-    // The entry is changed by the thread the windows are of, which may be
-    // making a menu meanwhile: it is not waited for with the entry held.
-    let entry = held(&waiting.entry).clone();
-    if let Some(entry) = entry {
-        let _ = entry.set_text(Entry::Cards.label(aside));
-        let _ = entry.set_enabled(Entry::Cards.is_live(aside));
+    // It is changed by the thread the windows are of, which may be making a
+    // menu meanwhile: that is not waited for with this one held.
+    let made = held(&waiting.made).clone();
+    let Some(Made { head, entries }) = made else {
+        return;
+    };
+    if before.head() != waits.head() {
+        at::names(app, &head, waits.head());
+    }
+    for (entry, its) in Entry::ALL.into_iter().zip(entries) {
+        if entry.label(&before) != entry.label(&waits) {
+            let _ = its.set_text(entry.label(&waits));
+            let _ = its.set_enabled(entry.is_live(&waits));
+        }
     }
 }

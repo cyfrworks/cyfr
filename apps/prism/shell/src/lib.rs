@@ -24,6 +24,7 @@ mod notice;
 mod popups;
 #[cfg(target_os = "linux")]
 mod press;
+mod presses;
 mod refuse;
 mod rest;
 #[cfg(target_os = "linux")]
@@ -99,6 +100,8 @@ pub fn run() {
                 store,
                 account,
             ));
+            #[cfg(target_os = "macos")]
+            windows::hears_the_dock(app.handle());
             app.state::<Shell>().begin(kept);
             if let Some(by) = installs {
                 update::watch(app.handle().clone(), by);
