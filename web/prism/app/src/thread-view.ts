@@ -481,6 +481,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     part.replaceChildren(...makes());
   }
 
+  /** Takes a file off what is being written. Its button goes with it, so whoever pressed that has the keyboard at the file that stands in its place, or at the last, and at their message where none is left. */
+  function takesOff(file: Attachment, nth: number): void {
+    write({ files: desk.draft.files.filter((held) => held !== file) });
+    const left = desk.draft.files.length;
+    focuses(left === 0 ? body : (chosen.children[Math.min(nth, left - 1)] as HTMLElement));
+  }
+
   /** Shows what lies on the thread's desk: what is being written, and what did not go. */
   function composes(): void {
     const { draft: { text, aside: alone, files: carried, pointing: to }, going, last, picking, isOver } = desk;
@@ -497,7 +504,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     redraws(chosen, [picking !== undefined, ...carried], () => {
       // Two files may have one name: each is known by where it lies.
       const names = apart(carried.map(({ name }, nth) => [String(nth).padStart(6, "0"), name]));
-      return [...carried.map((file, nth) => button(`${names[nth]?.[1]} ×`, () => write({ files: desk.draft.files.filter((held) => held !== file) }), { "aria-label": `Take ${names[nth]?.[1]} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "It waits for the files you choose."), button("Without them", () => desk.without())] : [])];
+      return [...carried.map((file, nth) => button(`${names[nth]?.[1]} ×`, () => takesOff(file, nth), { "aria-label": `Take ${names[nth]?.[1]} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "It waits for the files you choose."), button("Without them", () => desk.without())] : [])];
     });
     // What goes with the words is said above them, with the way to leave it out.
     const many = to?.nodes.length ?? 0;
@@ -505,7 +512,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     redraws(points, [many], () => (many === 0 ? [] : [
       symbol("canvas"), el("div", {}, el("strong", {}, "Pointing"), ` · ${many === 1 ? "1 Canvas item" : `${many} Canvas items`}`),
       // It stays picked out.
-      button("Leave it out", () => write({ pointing: undefined }), { "aria-label": "Leave it out of the next message" }),
+      button("Leave it out", () => (write({ pointing: undefined }), focuses(body)), { "aria-label": "Leave it out of the next message" }),
     ]));
     if (attached !== many > 0) canvas?.attached((attached = many > 0));
     const late = lateOf(going);

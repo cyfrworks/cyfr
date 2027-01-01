@@ -242,6 +242,7 @@ test("in a person's own thread nothing offers to ask an Aqua, and what is picked
   assert.equal(points.hidden, false);
   points.button("Leave it out").click();
   assert.equal(points.hidden, true);
+  assert.equal((document.activeElement as unknown as Page).getAttribute("aria-label"), "Message");
   await says(made, "Never mind.");
   row().click();
   await says(made, "What does this do?");

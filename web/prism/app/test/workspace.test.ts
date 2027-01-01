@@ -2297,6 +2297,20 @@ test("a file that its person has open in a thread, or asked to see and waits for
   assert.equal(at.asked("message.attachment").length, 2, "and none is read twice");
 });
 
+test("whoever takes a file off what they write has the keyboard at the one that is left, and at their message once none is", async () => {
+  const file = (name: string) => ({ name, media: "text/plain", size: 2, bytes: new Uint8Array([104, 105]).buffer });
+  for (const [first, other] of [["a.txt", "b.txt"], ["b.txt", "a.txt"]] as const) {
+    const at = await opened(1200, { pick: { picked: [file("a.txt"), file("b.txt")] } });
+    await at.press("Attach files");
+    const takes = async (name: string) => {
+      at.body.button(`Take ${name} off`).focus();
+      await at.press(`Take ${name} off`);
+      return (document.activeElement as unknown as Page).getAttribute("aria-label");
+    };
+    assert.deepEqual([await takes(first), await takes(other)], [`Take ${other} off`, "Message"]);
+  }
+});
+
 test("a file is shown and put away again by one button, which keeps the keyboard, also while the file is read", async () => {
   const file = { name: "a.txt", media_type: "text/plain", size: 5 };
   const piece = later<unknown>();
