@@ -7,6 +7,7 @@
 // how all stands in one page (`homes`), and which of these it is follows
 // from that. What a press does is the host's to decide, as of every page.
 
+import { placeOf } from "../../shared/src/address.ts";
 import { aquaFace, drawing, shape } from "../../shared/src/aqua.ts";
 import { account, quoted } from "../../shared/src/names.ts";
 import { tile } from "../../shared/src/tile.ts";
@@ -214,8 +215,8 @@ export function tiled(name: string, origin: string, drawn = false): HTMLElement 
   return made;
 }
 
-/** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody. Where it is stands in no `span`, as with `trouble`. */
-const named = (name: string, origin: string, byLink?: true) => [tiled(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("small", { class: "host" }, byLink ? "Private link" : hostOf(origin))]))];
+/** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody but by its end, which tells it from the next, here and on the page where its person lets this computer in. Where it is stands in no `span`, as with `trouble`. */
+const named = (name: string, origin: string, byLink?: true) => [tiled(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("small", { class: "host" }, byLink ? placeOf(origin) : hostOf(origin))]))];
 
 /**
  * Draws the page of a person's CYFRs in `form`, for the presentation `mine`, and answers what is typed where a link
@@ -262,14 +263,14 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
 
   // It has this computer wait for its person: the page waits with it, and the host opens that CYFR once it is let in.
   if (going && waits === "waits") {
-    const { home = "", name = "", by_link: byLink } = going;
+    const { home = "", name = "", origin = home, by_link: byLink } = going;
     // The code is of this computer's own key, and what the account's page names it by: its person compares the two before they use their passkey.
     const [, , code] = noted(going.note as Note);
     // While the account's page is open nothing more is to be pressed here, unless it was put away.
     const opened = "waits" in (going.note as Note) && "opened" in ((going.note as { waits: { passkey?: object } }).waits.passkey ?? {});
     const confirm = opened ? key("Open the page again", { confirm: { home } }, "quiet wide") : key("Confirm with your passkey", { confirm: { home } }, "approve wide");
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
-    const chip = el("div", { class: "chip", role: "status" }, ...named(name, home, byLink), spin("Waiting"));
+    const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), spin("Waiting"));
     void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
     return kept;
   }

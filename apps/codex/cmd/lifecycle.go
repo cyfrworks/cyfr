@@ -640,6 +640,15 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 		return err
 	}
 
+	// Asked before the images are pulled, while whoever typed the command is
+	// there: what starts, and so what is pulled, goes by the answer.
+	if err := askFirstWay(ctx, out, !o.noPull); err != nil {
+		return err
+	}
+	if fileExists(".env") {
+		sel = existingSelection(".env")
+	}
+
 	if !o.noPull {
 		images := imagesFromCompose("docker-compose.yml", sel.profiles)
 		if len(images) == 0 {
@@ -1046,7 +1055,8 @@ var upCmd = &cobra.Command{
 // refused as cyfr update refuses it (updater.readSchema), the keys .env lacks added
 // (ensureEnvFileKeys), with --force the deploy files laid down again
 // (refetchDeployFiles), the .gitignore laid down where a person removed it
-// (layGitignore), then the start, which pulls the images it needs and
+// (layGitignore), how it is reached asked where it never started
+// (askFirstWay), then the start, which pulls the images it needs and
 // this machine lacks unless --no-pull says not to.
 func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	// A .env every start refuses is refused before anything is written,
@@ -1087,6 +1097,9 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	if err := layGitignore(); err != nil {
 		return err
 	}
+	if err := askFirstWay(ctx, out, !o.noPull); err != nil {
+		return err
+	}
 	return runUp(ctx, out, !o.noPull)
 }
 
@@ -1125,15 +1138,15 @@ func ownFolder(ctx context.Context, out io.Writer) error {
 }
 
 // runUp is cyfr up's start of the CYFR in the working directory. A first
-// start, no one set up yet, says the setup link in a browser (setupNext),
-// after CYFR's addresses. A start with the link on looks for that link a few
-// seconds and prints it before them. With pull, under the lock and before
+// start, no one set up yet, says the setup link in the CYFR app, where the
+// private link is on, and in a browser (setupNext), after CYFR's addresses, and
+// waits for the private link as a change of it does. Any other start with the
+// link on looks for it a few seconds and prints it before them. With pull, under the lock and before
 // anything starts, it pulls the images the head starts and this machine lacks
 // (warmPull), each said, which the start would otherwise pull inside compose
 // without a word; with every one there it reaches no network, and a pull that
-// fails, of an image no service builds, ends it before the start. At a
-// terminal a first start with no browser address last asks whether the person
-// wants another way in (askWayIn). A CYFR whose Locus does not come up
+// fails, of an image no service builds, ends it before the start. A CYFR
+// whose Locus does not come up
 // (awaitLocus) is said to run, and what can run in it, with its addresses and
 // its setup link, and ends as withoutLocus.
 func runUp(ctx context.Context, out io.Writer, pull bool) error {
@@ -1238,7 +1251,12 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		} else if local := (startedLocally{}); errors.As(startErr, &local) {
 			warnLocusWall(context.WithoutCancel(ctx), e, out)
 		}
-		sayUnusedSetup(out, words, startErr)
+		app := ""
+		if local := (startedLocally{}); errors.As(startErr, &local) {
+			// The private link leads to a CYFR whose tailnet does not serve it.
+			app = startedLink(ctx, e, head, out)
+		}
+		sayUnusedSetup(out, words, app, startErr)
 		return startErr
 	}
 	// Why Locus is down is the command's failure, its last words.
@@ -1250,14 +1268,7 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		fmt.Fprintln(out, "CYFR is running.")
 		warnLocusWall(context.WithoutCancel(ctx), e, out)
 	}
-	// The link, where it is on, read under the lock from the stack this
-	// started: one that is not ready in its time is said, never a failed
-	// start, and an interrupt ends the wait at once, the stack left as started.
-	if head.Link() {
-		l, err := readyLink(ctx, e, head, linkGrace, io.Discard)
-		fmt.Fprintln(out)
-		sayLink(out, l, err)
-	}
+	app := startedLink(ctx, e, head, out)
 	release()
 	// Then CYFR's addresses, the private one only on this machine's own
 	// terminal, since over SSH it opens nothing where the person sits.
@@ -1272,22 +1283,30 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, strings.Join(where, "\n"))
 	}
-	if !firstStart {
-		return failed
+	if firstStart {
+		fmt.Fprintln(out, "\n"+setupNext(out, head, words, app))
 	}
-	fmt.Fprintln(out, "\n"+setupNext(out, head, words))
-	// Last, where there is no other way in yet, the question of one, whose
-	// command takes the lock itself. Where Locus is down that comes first.
-	if failed != nil || words.Browser != "" || !askTerminal() {
-		return failed
+	return failed
+}
+
+// startedLink is what a start of the CYFR at head, which runs, says of its
+// private link, read under the lock from the stack it started; "" where the
+// link is off. At a first start it answers how the CYFR app sets up the first
+// person by it (setupInApp), for what is said of that; at any other it prints
+// the link. One that is not ready in its time is said, never a failed start,
+// and an interrupt ends the wait at once, the stack left as started.
+func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Writer) string {
+	switch {
+	case !head.Link():
+		return ""
+	case setupMinted != "":
+		l, err := readyLink(ctx, e, head, linkWait, out)
+		return setupInApp(l, err, "set up its first person")
 	}
+	l, err := readyLink(ctx, e, head, linkGrace, io.Discard)
 	fmt.Fprintln(out)
-	// The start is done, so its exit status is cyfr up's, whatever comes of
-	// the answer: a way that was not added is said, and no failure.
-	if err := askWayIn(ctx, out, pull); err != nil {
-		sayWayNotAdded(context.WithoutCancel(ctx), e, head, err, out)
-	}
-	return nil
+	sayLink(out, l, err)
+	return ""
 }
 
 // withBootFatal is a failed start with the refusal a boot of the stack

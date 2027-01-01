@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/tailscale/tailcat"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
 
@@ -117,6 +118,17 @@ func (l Link) Moved(keyText string) (tailcat.Addr, error) {
 	ci.ServerPublic = tailcat.NodePublic{NodePublic: node.Public()}
 	ci.ServerDiscoPublic = tailcat.DiscoPublicForNode(node)
 	ci.PresharedKey = tailcat.PresharedKey(psk)
+	return ci.Addr(), nil
+}
+
+// Through is the tailcat address that the server at l has once its link service
+// started again on region, by the key it has.
+func (l Link) Through(region *tailcfg.DERPRegion) (tailcat.Addr, error) {
+	ci, err := tailcat.ParseAddr(l.Tailcat)
+	if err != nil {
+		return "", refuse("its address does not read")
+	}
+	ci.Region = []*tailcfg.DERPRegion{region.Clone()}
 	return ci.Addr(), nil
 }
 

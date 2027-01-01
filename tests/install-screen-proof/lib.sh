@@ -708,8 +708,8 @@ YAML
 # at every boot. Their counters say whether anything tried.
 #
 # Nor does anything learn an address of tailcat.dev, where a link service
-# fetches its relays at every start: a CYFR's link is off until somebody turns
-# it on, and nobody does here. The same unit drops every DNS question for that name sent to
+# fetches its relays at every start: a CYFR's link is off until somebody chooses
+# it, and nobody does here. The same unit drops every DNS question for that name sent to
 # port 53, UDP or TCP, over IPv4 or IPv6, so neither family's address, nor
 # one the name answers with later, is ever learnt. Those rules count the
 # questions for the name, of which there are none.
