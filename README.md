@@ -15,7 +15,7 @@ CYFR is a workspace for working with AI, on a machine of your own. You talk ther
   <img src="https://img.shields.io/badge/status-alpha-orange" alt="Status: alpha" />
 </p>
 
-CYFR works end to end and is tested hard, but it is still in alpha. Between releases a change of the database can mean starting over with a new one, behaviour changes without a compatibility layer, and there is no support promise. Read the release notes before you update.
+CYFR works end to end and is tested hard, but it is still in alpha. A newer release may not be able to use the database of your CYFR: you then stay on the release you have, or start over and lose everything in it, also what everyone you invited has there, their private threads and files too. Behaviour changes without a compatibility layer, and there is no support promise. Read the release notes before you update.
 
 ## Prompts aren't permissions
 
@@ -577,6 +577,8 @@ It stops CYFR, copies it into `backups/<UTC time>/` in CYFR's folder, and starts
 - the programs' folders, with their sign-ins;
 - `.env`, `docker-compose.yml`, the release's other files, `Caddyfile`, `.env.locus`, any Compose override file (`compose.override.yml`, `compose.override.yaml`, `docker-compose.override.yml`, or `docker-compose.override.yaml`) if there is one, and the file of certificates that `CYFR_CERTIFICATE_ROOTS` names. If `docker-compose.yml`, `Caddyfile`, `.env.locus`, or the override file is a link, the backup keeps the file it points to: a restore writes through a link that is already there and leaves the link in place, or creates a plain file if there is none.
 
+**A backup leads back, not to a newer release.** A restore puts your CYFR back as it was, on the release the backup was made on. To go to a newer release, use [`cyfr update`](#updating).
+
 A database without its keys opens no credential, so the two always go together. Anyone who has a backup has your CYFR, its keys, and its local settings: keep backups private, as you keep CYFR, and keep one on another machine too. No command removes a backup: delete the old ones yourself.
 
 **Is a backup lost or stolen?** Run `cyfr access link rotate`: until then, anyone who has it can pose as your CYFR at its [private link](#reaching-it-from-other-devices). That protects nothing else in the backup: revoke its credentials at the services that gave them to you.
@@ -607,7 +609,12 @@ It updates the `cyfr` command to the newest release, then your CYFR to the same 
 
 At the switch, `cyfr update` removes settings declared by the old release's verified `.env.example` and omitted by the new one. It lists the names it removes and keeps the original `.env` in the backup. If you save `.env` during the update, nothing is switched and CYFR starts again as it was; run `cyfr update` again. Use the old release's `cyfr` to restore a backup with settings the new release does not know. An unknown `CYFR_*` name with no verified retirement still causes a refusal.
 
-A release runs only on a database with its own layout. If the new release has a different layout, `cyfr update` says so and refuses before anything stops. `docker-compose.yml` and `Caddyfile` are replaced by the release's; yours are in the backup. If the new release does not start, the command says how to restore the backup.
+`docker-compose.yml` and `Caddyfile` are replaced by the release's; yours are in the backup. If the new release does not start, the command says how to restore the backup.
+
+**If the new release cannot use the database of your CYFR,** `cyfr update` says so and refuses before anything stops. Your CYFR works as it did, and can stay on its release. Starting over on the new one deletes everything in your CYFR: what is yours, and what everyone you invited has in it, their private threads and files too. Before you start over:
+
+- Everyone can download their own files, on their **Files** page. Threads cannot be downloaded.
+- Move `backups/` out of CYFR's folder, or your backups are deleted with it. A backup leads back to the release it was made on, not to the new one.
 
 ### Uninstalling
 
