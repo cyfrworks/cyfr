@@ -699,19 +699,22 @@ export class Forms extends FormDialog {
     void this.ask("That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))], undefined, { next: accounts ? ["Open “Your devices”", () => this.home.devices()] : undefined });
   }
 
-  /** Has `over` happen once `ends` has come, where the page that stands there now does still, and gives what looks whether it has. It is looked at again and again, since no clock of a page's goes on while the computer sleeps. */
+  /** Has `over` happen once `ends` has come, where the page that stands there now does still, and gives what looks whether it has. It is looked at again and again, and as the window comes back: no clock of a page's goes on while the computer sleeps. */
   #lasts(ends: number, over: () => void): () => boolean {
     const form = this.open;
+    const done = new AbortController();
     const looks = () => {
       const is = Date.now() >= ends;
       if (!is && this.open === form) return false;
       clearInterval(every);
+      done.abort();
       if (is && this.open === form) over();
       return is;
     };
     const every = setInterval(looks, 1_000);
     // A page that nobody closes holds nothing up by waiting.
     (every as { unref?(): void }).unref?.();
+    for (const back of ["focus", "visibilitychange", "pageshow"]) addEventListener(back, looks, { signal: done.signal });
     looks();
     return looks;
   }

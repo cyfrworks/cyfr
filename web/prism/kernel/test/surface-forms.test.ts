@@ -645,6 +645,13 @@ test("an invitation that runs out while its page stands says so, by itself and w
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: until - day });
   const shows = () => opened("security", { more: { done: { op: "invitation.create", args: { label: "Sam" }, ok: { invited: { code, links: { browser: `${alice.origin}/invite#${code}` }, expires_at: until } } } } });
   const over = /^This invitation has expiredIts link lets nobody in any more\.CloseInvite someone$/;
+  // The window comes back before any clock of the page's goes on.
+  const back = await shows();
+  t.mock.timers.setTime(until);
+  back.document.tell("focus");
+  assert.match(back.form().textContent, /This invitation has expired/);
+  t.mock.timers.setTime(until - day);
+
   const { form, press, answered } = await shows();
   const says = () => form().textContent.slice(form().textContent.indexOf("This invitation"));
   assert.match(form().textContent, /Send them this link.*It works until Jan 7, 2027, 9:30.AM\./);
