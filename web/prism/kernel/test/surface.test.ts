@@ -1362,3 +1362,15 @@ test("whoever calls off a new name for a CYFR, or keeps it, has the link they we
     assert.equal(link().value, "https://new.example");
   }
 });
+
+test("from a page that is looked at first, Tab goes to the first of what can be pressed, and backwards to the last", () => {
+  for (const [shiftKey, at] of [[false, 0], [true, -1]] as const) {
+    const { form, document, wait } = listing();
+    wait(GUARD_MS);
+    assert.ok(document.activeElement === form());
+    const keys = form().all.filter((made) => ["input", "button", "summary"].includes(made.tagName) && !made.disabled);
+    const inSight = keys.filter((made) => made.tagName === "summary" || !made.parent?.parent || made.parent.parent.tagName !== "details");
+    form().dispatch("keydown", { key: "Tab", shiftKey });
+    assert.ok(document.activeElement === inSight.at(at));
+  }
+});
