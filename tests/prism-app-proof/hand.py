@@ -91,6 +91,12 @@ def showing(node):
         return False
 
 
+def role(node):
+    """What it is to whoever reads it. WebKitGTK has no name for what opens and closes the rest."""
+    its = node.get_role_name()
+    return "summary" if its == "unknown" else its
+
+
 def lines(name):
     # What was told since is taken in, and nothing is known from before.
     while GLib.MainContext.default().iteration(False):
@@ -100,7 +106,7 @@ def lines(name):
         for node in nodes(of):
             if showing(node):
                 try:
-                    yield node, node.get_role_name(), said(node)
+                    yield node, role(node), said(node)
                 except GLib.Error:
                     continue
 
@@ -265,6 +271,27 @@ def presses(name, role, called):
     screen.presses(*until(f"the {role} {called!r} of {name}", look))
 
 
+def chooses(name, called):
+    """
+    Goes to a line of the menu that is open, and presses it. That is by the keys
+    where the screen is a Wayland compositor's, which tells nobody where a menu is.
+    """
+    if isinstance(screen, X11):
+        return presses(name, "menu item", called)
+
+    def line():
+        return next((node for node, is_, text in lines(name) if (is_, text) == ("menu item", called)), None)
+
+    until(f"the menu item {called!r} of {name}", lambda: line() is not None)
+    for _ in range(20):
+        at = line()
+        if at is not None and at.get_state_set().contains(Atspi.StateType.SELECTED):
+            return screen.keys("Return")
+        screen.keys("Down")
+        time.sleep(0.1)
+    raise Never(f"the menu item {called!r} of {name} by the keys")
+
+
 def does(what, *rest):
     if what == "keys":
         return screen.keys(*rest)
@@ -275,6 +302,8 @@ def does(what, *rest):
         return "\n".join(f"{role}: {text}" for _, role, text in lines(name) if text)
     if what == "sees":
         until(f"{rest[0]!r} in {name}", lambda: any(rest[0] in text for _, _, text in lines(name)))
+    elif what == "presses" and rest[0] == "menu item":
+        chooses(name, rest[1])
     elif what == "presses":
         presses(name, *rest)
     elif what == "measures":

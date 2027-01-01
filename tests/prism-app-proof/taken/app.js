@@ -302,16 +302,19 @@ async function asking(is) {
 }
 
 button("Ask to open a link", () => asks({ t: "host", act: "open_link", arg: `${OUT}link` }).then(({ ok }) => says(`the link: ${ok ? JSON.stringify(ok) : "not opened"}`)));
-button("Your CYFRs", () => asks({ t: "host", act: "homes" }));
 // Long enough for no press to count any more.
 button("Ask to open a link later", () => setTimeout(() => asks({ t: "host", act: "open_link", arg: `${OUT}link` }).then(({ ok }) => says(`the link, later: ${ok ? JSON.stringify(ok) : "not opened"}`)), 7000));
 button("Ask for the weather", () => calls("message.send", { body: "Look up the weather in Oslo" }).then(({ ok }) => says(`the weather was ${ok ? "asked for" : "not asked for"}`)));
 
+let isNamed = false;
 await invoke("bridge_listen", {
   channel: `__CHANNEL__:${transformCallback(({ message }) => {
     if (message === undefined || message instanceof ArrayBuffer) return;
     if (message.t === "home") {
       epoch = message.home.epoch;
+      // What the application has at its head, which the proof goes to another home by.
+      if (!isNamed) button(`${new URL(message.home.origin).host}, your CYFRs`, () => asks({ t: "host", act: "homes" }));
+      isNamed = true;
       says(`${message.home.state} at ${message.home.origin}`);
     } else if (message.t === "sys_state") asking(message.open);
     else if (message.msg?.t === "ret") {
