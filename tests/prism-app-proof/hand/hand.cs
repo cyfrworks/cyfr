@@ -11,6 +11,8 @@
 //                  it is and what it is called
 //   ["locked"]     whether Windows says that the session is locked
 //   ["locks"]      locks it, as the key for it does
+//   ["writes", TEXT]
+//                  types TEXT, wherever it goes
 //   ["picture", FILE]
 //                  has a picture of the screen in FILE
 //   ["unheld"]     of each page's process of the app's, what does not hold it
@@ -374,6 +376,7 @@ static class Hand
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
             case "keys": Keys(rest); break;
+            case "writes": Writes(rest[0]); break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
             case "before": return Before();

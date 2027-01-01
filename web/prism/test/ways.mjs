@@ -112,7 +112,7 @@ await proof(async (keep) => {
   /** Presses a key of the application's with the keyboard on it, as a press leaves it, and says yes to the host. */
   const opens = async (label) => {
     await page.call(APP, (label) => {
-      const key = [...document.querySelectorAll("button")].find((made) => (made.getAttribute("aria-label") ?? made.textContent) === label);
+      const key = [...document.querySelectorAll("button")].find((made) => (made.getAttribute("aria-label") ?? (made.textContent || made.title)) === label);
       key.focus();
       key.click();
     }, label);
@@ -151,7 +151,7 @@ await proof(async (keep) => {
   assert.deepEqual(await box(), { value: "See my expenses too.", caret: 19, typed: true }, "and so after the window was put away");
   // The host's own question is put away with its Cancel: the same.
   await page.call(APP, () => {
-    const key = document.querySelector('.composer button[aria-label="Attach files"]');
+    const key = document.querySelector('.composer button[title="Attach files"]');
     key.focus();
     key.click();
   });
@@ -228,8 +228,8 @@ await proof(async (keep) => {
     lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Add a key", "Open Your Aqua"]],
   });
   const UNANSWERED = {
-    runs: ["Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again.", "Add a credential"],
-    guest: ["Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.", "Add a credential"],
+    runs: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add one from the model’s provider, then ask again.", "Add a credential"],
+    guest: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.", "Add a credential"],
     lent: [`Your Aqua could not answer. ${LENT} Then ask again.`, "Open Your Aqua"],
   };
   /** A CYFR in which nothing was said yet and no key is there, as `who` meets it: what stands first, and what the first thing they say comes to. */

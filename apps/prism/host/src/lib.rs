@@ -30,6 +30,7 @@ pub mod links;
 pub mod lock;
 pub mod oauth;
 pub mod outside;
+pub mod passkeys;
 pub mod proof;
 pub mod realm;
 pub mod refusals;

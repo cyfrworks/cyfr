@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 
 import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
 import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
+import { hears, shown } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import * as screens from "./screens.mjs";
 import { HAND_MS, byHand, noted, until } from "./waits.mjs";
@@ -43,8 +44,6 @@ async function imageOf(...of) {
     await new Promise((resolve) => setTimeout(resolve, 20_000));
   }
 }
-/** Where the desktop's stand-in for what shows notices writes what it is told (`notices.py`). */
-const NOTICES = "/tmp/notices";
 /** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, the locker of its own, and how it is told of an authority, of a package and of the version it has. */
 const SYSTEMS = {
   ".deb": {
@@ -178,24 +177,10 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
   // Where a browser saves files, as a desktop has it.
   await ada("--pipe", "--wait", "sh", "-c", `mkdir -p ~/Downloads ~/.config && echo 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >~/.config/user-dirs.dirs`);
   let desk;
-  await ada("--unit=notices", "python3", "/notices.py", NOTICES);
-  const notices = {
-    /** What the desktop was told: each notice that came, the numbers of those that were taken back, and the number at the app's icon. */
-    async told() {
-      const all = (await text(root(`cat ${NOTICES}`))).split("\n").filter(Boolean).map((line) => JSON.parse(line));
-      return {
-        gives: all.flatMap(({ gives }) => (gives ? [{ number: gives[0], title: gives[1], text: gives[2] }] : [])),
-        takes: all.flatMap(({ takes }) => takes ?? []),
-        icon: all.findLast((it) => "icon" in it)?.icon ?? 0,
-      };
-    },
-    presses: ({ number }) => ada("--pipe", "--wait", "busctl", "--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "test.Presses", "Press", "u", `${number}`),
-  };
-  await until("what shows notices", async () => (await text(root(`test -e ${NOTICES} && echo there || true`))) === "there");
-  const screen = await screens[kind]({ name, root, ada, text, hand, notices, locker: system.locker });
+  const screen = await screens[kind]({ name, root, ada, text, hand, locker: system.locker });
+  const notices = await shown({ root, ada, text });
   desk = {
     releases,
-    notices,
     /** Which version the system says is installed. What follows a hyphen in a release's stands behind a tilde there. */
     version: async () => (await text(root(system.version))).replace("~", "-"),
     /** The app tells them by which command the system installs what it fetched. They run that very one, say yes to what it asks, and open the app again. */
@@ -234,6 +219,8 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.picture("a-file-is-picked");
       await desk.presses("button", "Open");
     },
+    /** Types `text`, wherever it goes. */
+    writes: (text) => hand("writes", text),
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
     /** Nobody's press starts it, so it takes the keyboard from no other program: they go to its window themselves, unless the screen is locked. */
@@ -258,6 +245,8 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await hand("writes", "lovelace");
       await desk.presses("button", "Authenticate", "polkit");
     },
+    /** Calls the system's own question off. */
+    callsOff: () => desk.presses("button", "Cancel", "polkit"),
     /** Whether the system asks them whether it is them. */
     isAsked: async () => (await hand("shows", "polkit")).includes("To sign what CYFR shows you"),
 
@@ -319,12 +308,18 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     },
     /** The page that the app had the system's browser open. */
     signsIn: (where, credentials) => desk.tab(where, credentials),
-    /** The browser came in front with its page. It asks whether to open the app, and they say yes. */
-    async comesBack() {
-      const { gives } = await notices.told();
+    /** The browser came in front with its page. It asks whether to open the app, and they say yes. Where it hands on no press the app is not in front: the desktop has what `tells` them, and they go there. */
+    async comesBack(_, tells) {
       await desk.presses("button", "Open CYFR", "Google Chrome");
-      await screen.comesBack?.(gives.length);
+      if (screen.isHandedOn) return;
+      await hears(desk, tells);
+      await screen.activates();
     },
+    isHandedOn: screen.isHandedOn,
+    notices,
+    /** They go to a program's window, as by a desktop's list of windows. */
+    goesToApp: () => screen.activates(),
+    goesToBrowser: () => screen.activates("google-chrome"),
     isRunning,
     /** Whose window is in front, and whose lies where they pressed last. */
     before: () => hand("before"),

@@ -82,6 +82,10 @@ const TRIES: &[Try] = &[
         "a window that goes under its menu leaves the keyboard where it is",
         nothing_taken_after_a_menu,
     ),
+    (
+        "what CYFR asks stays as the application's window goes",
+        what_is_asked_stays,
+    ),
     #[cfg(not(target_os = "linux"))]
     ("no day of a page's lies over what CYFR asks", no_day),
     #[cfg(windows)]
@@ -219,12 +223,17 @@ fn no_window_to_pick_files(app: &AppHandle) {
 fn no_network(app: &AppHandle) {
     // A peer is asked for by its number, which finds it where no name is found.
     // Something else may have one of the two that the number stands for.
-    let both = || {
-        let listens = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+    let both = |port: u16| {
+        let listens = TcpListener::bind(("127.0.0.1", port)).ok()?;
         let hears = UdpSocket::bind(listens.local_addr().ok()?).ok()?;
         Some((listens, hears))
     };
-    let (listens, hears) = (0..50).find_map(|_| both()).expect("a port for both");
+    // The system's own choice first, and then numbers from all over the range:
+    // it hands them out one after the other, and a whole stretch of them may
+    // be kept from the other kind, as Windows keeps some.
+    let spread = (0..400_u16).map(|nth| 20_000 + nth * 101);
+    let mut tried = std::iter::repeat_n(0_u16, 8).chain(spread);
+    let (listens, hears) = tried.find_map(both).expect("a port for both");
     listens.set_nonblocking(true).expect("it need not wait");
     hears.set_nonblocking(true).expect("it need not wait");
     let port = listens.local_addr().expect("its address").port();
@@ -938,6 +947,45 @@ fn alone_over(app: &AppHandle, before: &BTreeSet<String>, long: Duration) {
     until("the screen as it was", || since(before).is_empty());
 }
 
+/// Whether it was there before the application's window went, or comes with that.
+/// Nothing else would be left of CYFR for its person to come to.
+fn what_is_asked_stays(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    let application = on_screen(id());
+    open(app, SYSTEM);
+    let asks = since(&application);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    // This desktop leaves it there whatever it is. GNOME's takes what is modal.
+    #[cfg(target_os = "linux")]
+    assert!(!there(app, |app| {
+        use gtk::prelude::GtkWindowExt as _;
+        goes(app, MAIN);
+        let asking = app.get_webview_window(SYSTEM).expect("it is open");
+        asking.gtk_window().expect("it is GTK's").is_modal()
+    }));
+    #[cfg(not(target_os = "linux"))]
+    there(app, |app| goes(app, MAIN));
+    until("it is gone", || app.get_webview_window(MAIN).is_none());
+    sleep(NEVER);
+    assert_eq!(since(&nothing), asks);
+    press(app, SYSTEM);
+    until("the press", || heard(app, SYSTEM) == r#"["pointerdown"]"#);
+    close(app, SYSTEM);
+
+    open(app, MAIN);
+    let application = on_screen(id());
+    there(app, |app| {
+        goes(app, MAIN);
+        windows::make(app, SYSTEM, u64::from(id()), Made).expect("it is made");
+        windows::arrange(app);
+    });
+    until("it is gone", || app.get_webview_window(MAIN).is_none());
+    until("what is asked", || since(&application).len() == 1);
+    sleep(NEVER);
+    assert_eq!(since(&nothing).len(), 1);
+}
+
 #[cfg(windows)]
 fn no_window_without_a_page(app: &AppHandle) {
     open(app, MAIN);
@@ -1041,12 +1089,13 @@ fn makes(app: &AppHandle, label: &'static str, comes: bool, most: Duration) {
 /// Takes it away as the shell does, which arranges the windows as it is told
 /// that one is gone (`run`).
 fn close(app: &AppHandle, label: &'static str) {
-    there(app, move |app| {
-        let window = app.get_webview_window(label).expect("it is open");
-        windows::lets_go(app, label);
-        window.destroy().expect("it goes");
-    });
+    there(app, move |app| goes(app, label));
     until("it is gone", || app.get_webview_window(label).is_none());
+}
+
+fn goes(app: &AppHandle, label: &str) {
+    let window = app.get_webview_window(label).expect("it is open");
+    windows::goes(&window.as_ref().window()).expect("it goes");
 }
 
 /// What the expression `script` comes to in the page of `label`, if anything.

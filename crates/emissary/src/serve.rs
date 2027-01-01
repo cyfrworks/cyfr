@@ -291,7 +291,7 @@ pub(crate) async fn request<C: AsyncConn>(
     let reached = reached.await;
     // Said with whatever is answered, a refusal too. Of a name that is not
     // the home's it says nothing.
-    let keeps_to_tls = reached.as_ref().is_some_and(Reached::keeps_to_tls);
+    let keeps_to_tls = reached.as_ref().is_ok_and(Reached::keeps_to_tls);
     let (request, left) = io::arriving(request);
     let answered = route::<C>((home, chat), (ingress, peer), (found, reached), request).await;
     let mut answered = answered.unwrap_or_else(|why| {
@@ -317,7 +317,7 @@ pub(crate) async fn request<C: AsyncConn>(
 async fn route<C: AsyncConn>(
     (home, chat): (&Arc<Home>, &Gateway),
     (ingress, peer): (Ingress, Peer),
-    (found, reached): (Found<'_>, Option<Reached>),
+    (found, reached): (Found<'_>, Result<Reached, Refusal>),
     request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
     let headers = request.headers();
@@ -330,10 +330,14 @@ async fn route<C: AsyncConn>(
     if is_framed(headers) && !own_frames {
         return Err(IN_A_FRAME.into());
     }
-    let Some(reached) = reached else {
-        let mut elsewhere = refused(&ANOTHER_HOST.into());
-        *elsewhere.status_mut() = StatusCode::MISDIRECTED_REQUEST;
-        return Ok(elsewhere);
+    let reached = match reached {
+        Ok(reached) => reached,
+        Err(why) if why == ANOTHER_HOST => {
+            let mut elsewhere = refused(&ANOTHER_HOST.into());
+            *elsewhere.status_mut() = StatusCode::MISDIRECTED_REQUEST;
+            return Ok(elsewhere);
+        }
+        Err(why) => return Err(why.into()),
     };
     let is_control = is_control(&found);
     // Whatever the link service passed on is its peer's, and is held to how

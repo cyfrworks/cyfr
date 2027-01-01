@@ -11,7 +11,7 @@ import { type View, button, el, focuses, sure } from "./dom.ts";
 import type { FileAcceptAnswer, FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { Choices, type Ground, type Listing, Page, Rows, bytes, part, picker, pickers, pill, row, when } from "./parts.ts";
+import { Choices, type Ground, type Listing, Page, Rows, SAVED, bytes, part, picker, pickers, pill, row, when } from "./parts.ts";
 import { nothingYet } from "./nothing.ts";
 import type { Puts } from "./places.ts";
 import { SHOWN, there } from "./there.ts";
@@ -20,6 +20,11 @@ import { seated, sharedChoices } from "./threads.ts";
 import { type Choice, quoted } from "../../shared/src/names.ts";
 
 /** Where a person's files begin. */
+/** Saves the file at `path` on its person's computer, and says what came of it as far as it is known (`SAVED`). */
+async function saves(page: Page, { kernel, bar }: Ground, path: string): Promise<void> {
+  if (await page.does(() => kernel.download({ kind: "file", path }))) page.feedback(SAVED(bar));
+}
+
 export const ROOT = "data/";
 /** How many files that are in one place are each said by name. */
 const NAMED = 3;
@@ -92,7 +97,7 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
         called,
         el("div", { class: "metadata numeric" }, el("div", {}, bytes(size)), el("div", {}, when(written_at)), isLook && el("div", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
         button("Show", () => go({ page: "files", path })),
-        button("Download", () => page.does(() => kernel.download({ kind: "file", path }))),
+        button("Download", () => saves(page, ground, path)),
         // Without it a person's Prism would look another way everywhere: that is chosen where they chose it.
         isLook ? button("Change in Settings", () => go({ page: "settings", section: "appearance" })) : page.act("file.delete", { path, seen: revision }, again),
       );
@@ -325,7 +330,7 @@ function file(ground: Ground, path: string): View {
   };
   page.actions(
     button("Its folder", () => go({ page: "files", path: parentOf(path) }), { class: "back-link" }),
-    button("Download", () => page.does(() => kernel.download({ kind: "file", path })), { class: "primary" }),
+    button("Download", () => saves(page, ground, path), { class: "primary" }),
   );
   if (path === APPEARANCE_PATH) page.add(el("p", { class: "quiet" }, "This keeps your theme and thread view, as you chose them in Settings. Removed or renamed, it is not found the next time Prism looks, and Prism goes back to CYFR Classic and the Studio view."));
   page.add(shown);

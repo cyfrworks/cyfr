@@ -368,6 +368,9 @@ pub struct HomeSays<'a> {
 pub struct Beside<'a> {
     pub draft: Option<&'a str>,
     pub place: Option<&'a Whereabouts>,
+    /// Whether its person comes to that place by a notice of what somebody wrote
+    /// there.
+    pub led: bool,
     pub signed: bool,
 }
 
@@ -495,6 +498,9 @@ impl Bridge {
             if let Some(thread) = thread {
                 said["thread"] = thread.to_string().into();
             }
+        }
+        if beside.led {
+            said["led"] = true.into();
         }
         if beside.signed {
             said["signed"] = true.into();
