@@ -310,10 +310,11 @@ impl State {
         self.knocking.remove(peer);
     }
 
-    /// Whether a computer of anybody's is expected at `now`.
-    fn expects(&mut self, now: u64) -> bool {
+    /// The accounts a computer of which is expected at `now`, each by whose word. What
+    /// is over by then is so for good, though the clock is put back.
+    fn expected(&mut self, now: u64) -> &BTreeMap<(String, By), Expected> {
         self.expected.retain(|_, expected| expected.holds(now));
-        !self.expected.is_empty()
+        &self.expected
     }
 
     /// How many sockets have a seat that `is_one`.
@@ -372,9 +373,8 @@ impl Roster {
         let now = tx.now().0;
         let mut openings = Vec::new();
         if by != By::You {
-            let state = self.state();
-            let theirs = state.expected.get(&(account.to_owned(), by));
-            if let Some(expected) = theirs.filter(|it| it.holds(now)) {
+            let mut state = self.state();
+            if let Some(expected) = state.expected(now).get(&(account.to_owned(), by)) {
                 return Ok(*expected);
             }
             let all = state.openings.get(account).into_iter().flatten().copied();
@@ -428,10 +428,10 @@ impl Roster {
     /// That a computer of `account`'s is expected at `now`, if one is, and of
     /// several who said so by whose word for longest.
     pub(crate) fn expected(&self, account: &str, now: u64) -> Option<Expected> {
-        let state = self.state();
-        let all = state.expected.iter().filter(|((of, _), _)| of == account);
-        let all = all.map(|(_, expected)| *expected);
-        all.filter(|expected| expected.holds(now))
+        let mut state = self.state();
+        let all = state.expected(now).iter();
+        let all = all.filter(|((of, _), _)| of == account);
+        all.map(|(_, expected)| *expected)
             .max_by_key(|expected| expected.until)
     }
 
@@ -727,7 +727,7 @@ impl Link {
     async fn reaches(&self, peers: Vec<PeerKey>) -> Result<Vec<(PeerKey, Reach)>, Refusal> {
         let peers: Vec<_> = {
             let mut state = self.state();
-            let expects = state.expects(self.core.store.now().0);
+            let expects = !state.expected(self.core.store.now().0).is_empty();
             let open = |peer: PeerKey| (peer, expects || state.waits(&peer));
             peers.into_iter().map(open).collect()
         };

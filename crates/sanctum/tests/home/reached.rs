@@ -781,6 +781,20 @@ async fn a_clock_that_is_put_back_keeps_no_door_open() {
     home.clock.set_back_ms(72 * HOUR_MS);
     assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
     not_let_in(home.greets_through(peer(1), &bob_and_device(), None).await);
+
+    // Nor again once its ten minutes were over, which he alone has looked at.
+    let read = async || {
+        let args = raw(json!({}));
+        let waiting = call!(home, &him, PairingWaiting, PairingHandlers::waiting, args);
+        answer(waiting)["waiting"]["expected"].clone()
+    };
+    expects_his(&home, &him).await;
+    assert!(read().await.is_object());
+    home.clock.advance_ms(10 * MINUTE_MS);
+    assert_eq!(read().await, Value::Null);
+    home.clock.set_back_ms(MINUTE_MS);
+    assert_eq!(read().await, Value::Null);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
 }
 
 /// Nobody is heard any more for somebody whose account is closed.
