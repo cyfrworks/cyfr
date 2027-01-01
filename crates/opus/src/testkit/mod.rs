@@ -213,7 +213,7 @@ impl Scripted {
         op: Admitted<RunStart>,
     ) -> Result<RunId, Refusal> {
         let script = self.clone();
-        let started = store.write(Lane::Normal, move |tx| {
+        let started = crate::runs::insists(store, move |tx| {
             let grant = op.enter(tx)?;
             script.starts(tx.athanor(&grant).scope(), op.read_scopes(tx)?, &op)
         });

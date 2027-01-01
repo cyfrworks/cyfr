@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use arca::{
     AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, OutboxRecord, Reaction, RecordKind,
-    ScopedRead, ScopedTx, WriteTx,
+    ScopedRead, ScopedTx, Store, WriteTx,
 };
 use compendium::{Moved, Runnable};
 use prima::digest::Digest;
@@ -804,6 +804,26 @@ pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
     Ok(ended.len() > WRITTEN_AT_ONCE)
 }
 
+/// What `f` does in a transaction of the writer, which does it again where that
+/// ran past its time: it was undone, and a machine that stood still for a moment
+/// is no reason why a run cannot be. Whoever asked for the run is told that once,
+/// and the same by the same key for good.
+pub(crate) async fn insists<T: Send + 'static>(
+    store: &Store,
+    f: impl Fn(&WriteTx<'_>) -> Result<T, Refusal> + Send + Sync + 'static,
+) -> Result<T, Refusal> {
+    let f = Arc::new(f);
+    let mut times = 1;
+    loop {
+        let f = f.clone();
+        match store.write(Lane::Normal, move |tx| f(tx)).await {
+            Err(why) if arca::ran_over(&why) && times < TIMES => times += 1,
+            done => return done,
+        }
+        tokio::time::sleep(AGAIN_AFTER).await;
+    }
+}
+
 /// Whether a refusal says the home could not decide, and not that it
 /// decided against.
 pub(crate) fn undecided(why: &Refusal) -> bool {
@@ -815,32 +835,11 @@ pub(crate) fn undecided(why: &Refusal) -> bool {
 }
 
 impl Opus {
-    /// What `f` does in a transaction of the writer, which does it again where
-    /// that ran past its time: it was undone, and a machine that stood still for
-    /// a moment is no reason why a run cannot be. Whoever asked for the run is
-    /// told that once, and the same by the same key for good.
-    async fn insists<T: Send + 'static>(
-        &self,
-        f: impl Fn(&WriteTx<'_>) -> Result<T, Refusal> + Send + Sync + 'static,
-    ) -> Result<T, Refusal> {
-        let f = Arc::new(f);
-        let mut times = 1;
-        loop {
-            let f = f.clone();
-            let done = self.sanctum.store().write(Lane::Normal, move |tx| f(tx));
-            match done.await {
-                Err(why) if arca::ran_over(&why) && times < TIMES => times += 1,
-                done => return done,
-            }
-            tokio::time::sleep(AGAIN_AFTER).await;
-        }
-    }
-
     /// Admits a run in one transaction, and starts it once that commits.
     async fn admit(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal> {
         self.loci.run_somewhere()?;
         let opus = self.clone();
-        let begun = self.insists(move |tx| {
+        let begun = insists(self.sanctum.store(), move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let (args, drew_on) = (op.args(), op.read_scopes(tx)?);
             // Whether it is run at all says something of the entry.
@@ -947,8 +946,9 @@ impl Opus {
         };
         // Whoever waits for it is told it ended, as of any other end.
         let sanctum = self.sanctum.clone();
-        let ended =
-            self.insists(move |tx| settle_anywhere(&sanctum, tx, id, &end, Ending::GONE).map(drop));
+        let ended = insists(self.sanctum.store(), move |tx| {
+            settle_anywhere(&sanctum, tx, id, &end, Ending::GONE).map(drop)
+        });
         ended.await
     }
 
@@ -1034,7 +1034,7 @@ impl Opus {
         let runtime = locus.runtime().await.map_err(failed)?;
         let deadline = over_by(timeout_ms(&runnable).map_err(failed)?);
         // Whatever it was for may have ended meanwhile, and it with that.
-        let given_out = self.insists(move |tx| {
+        let given_out = insists(self.sanctum.store(), move |tx| {
             let home = tx.home::<OpusTables>();
             let live = rows::live(&home, id)?;
             let goes = live.is_some_and(|live| !live.ended);
