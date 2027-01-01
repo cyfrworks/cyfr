@@ -36,14 +36,22 @@ WHO = 'Zoë O\'Hara, "Søn" & 1/2%'
 
 
 def made(days, who=WHO):
-    """A certificate that ends in so many days, with its key beside it, as PEM."""
+    """A certificate that ends in so many days, with its key beside it, as PEM.
+    `openssl ca` makes it: in OpenSSL 3.0, which Ubuntu 24.04 has, nothing else can
+    be told both dates."""
     with tempfile.TemporaryDirectory() as folder:
-        conf, key, one = (pathlib.Path(folder, name) for name in ("conf", "key", "one"))
+        conf, key, asks, one, index, serial = (pathlib.Path(folder, name) for name in ("conf", "key", "asks", "one", "index", "serial"))
+        index.touch()
+        serial.write_text(f"01{os.urandom(15).hex()}\n")
         said = re.sub(r"([\\\\\"'#$])", r"\\\1", who)
-        conf.write_text(f"[req]\ndistinguished_name=of\nprompt=no\nutf8=yes\nstring_mask=utf8only\n[of]\nCN=Developer ID Application: {said} (ABCDE12345)\nOU=ABCDE12345\nO={said}\nC=US\n")
+        conf.write_text(f"[req]\ndistinguished_name=of\nprompt=no\nutf8=yes\nstring_mask=utf8only\n[of]\nCN=Developer ID Application: {said} (ABCDE12345)\nOU=ABCDE12345\nO={said}\nC=US\n"
+                        f"[ca]\ndefault_ca=it\n[it]\ndatabase={index}\nserial={serial}\nnew_certs_dir={folder}\ndefault_md=sha256\npolicy=any\nx509_extensions=has\n"
+                        "[any]\ncommonName=supplied\n[has]\nbasicConstraints=critical,CA:TRUE\n")
         ends = (NOW + datetime.timedelta(days=days)).strftime("%Y%m%d%H%M%SZ")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-config", conf,
-                        "-keyout", key, "-out", one, "-not_before", "20200101000000Z", "-not_after", ends], check=True, capture_output=True)
+        for does in (["req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", key, "-out", asks],
+                     ["ca", "-batch", "-selfsign", "-preserveDN", "-notext", "-keyfile", key, "-in", asks, "-out", one,
+                      "-startdate", "20200101000000Z", "-enddate", ends]):
+            subprocess.run(["openssl", *does, "-config", conf], check=True, capture_output=True)
         return one.read_bytes(), key.read_bytes()
 
 
