@@ -294,17 +294,20 @@ test("what its person is done with stands, and takes nothing more, until the hos
   await settle();
   assert.equal(form().open, false);
 
-  // A sign-in that is under way is called off, which the host takes only then: it is said once it does, and again where it held that back.
-  says({ t: "page", showing: { token: "who", seq: 2, home: null }, page: { page: "sign_in", step: "confirm_account", account: alice.account } });
+  // A sign-in that is under way is called off, by nobody before it could be read, and again where the host held that back.
+  says({ t: "page", showing: { token: "who", seq: 2, home: null }, page: { page: "sign_in", step: "waiting", accounts: "cyfr.run" } });
   form().dispatch("cancel");
-  // A browser closes a dialog whatever its page says of it.
-  form().close();
   await settle();
   assert.deepEqual([answered.length, form().open], [1, true]);
   wait(GUARD_MS);
   says({ t: "arm", token: "who" });
-  says({ t: "arm", token: "who" });
+  form().dispatch("cancel");
+  // A browser closes a dialog whatever its page says of it.
+  form().close();
+  await settle();
   const off = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } }, token: "who" };
+  assert.deepEqual([answered.slice(1), form().open], [[off], true]);
+  says({ t: "arm", token: "who" });
   assert.deepEqual([answered.slice(1), form().open], [[off, off], true]);
   says({ t: "close", token: "who", why: "answered" });
   await settle();
@@ -356,24 +359,30 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.deepEqual([keys, sent], [["Close", "Sign in"], of("start").get("start")]);
   // A page of no home has no home's line.
   assert.equal((form().elements[0] as FakeElement).hidden, true);
-  const [waits, only, off] = await step({ step: "waiting", accounts: "cyfr.run", name: "Laptop", code: "96aa d24e a69f 89ca" }, "Cancel");
-  assert.match(waits, /The page is in your browser, at cyfr\.run, perhaps in front of this window\. If the name or the code is not the same there, press Cancel\..*Laptop.*96aa d24e a69f 89ca/);
-  // Nothing tells the app that its person called it off in the browser: the page says what to do then.
+  const [waits, only, off] = await step({ step: "waiting", accounts: "cyfr.run" }, "Cancel");
+  // Nothing tells the app that its browser shows no page, or that its person closed it: this one says what to do then.
   // How long there is is said while there is time, by the number the host counts with.
   const { limits } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/native_sign_in.json", import.meta.url), "utf8"));
   assert.equal(limits.attempt_ms, 10 * 60_000);
-  assert.match(waits, /89caFinish there within ten minutes\. Called it off in the browser\? Press Cancel here too\./);
+  assert.match(waits, /The page is in your browser, at cyfr\.run, perhaps in front of this window\.Finish there within ten minutes\. No page there\? Press Cancel and sign in again\./);
   assert.match((await step({ step: "failed", why: "expired" }, "Try again"))[0], /That took longer than ten minutes\. Try again\./);
   assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
-  const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
-  assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);
-  // What stands in brackets behind the name is said here, in one sentence.
-  assert.match(who, /This computer is on the account below\. If that is yours, this app uses it from now on\./);
-  assert.match(who, /\(…593fabb5\)“…593fabb5” is the end of this account’s ID\. Its @name can change, the ID never does\./);
-  assert.deepEqual(yes, of("confirm_account").get("confirm"));
-  const [nameless] = await step({ step: "confirm_account", account: { id: alice.account.id } }, "This is me");
-  assert.ok(nameless.includes("(…593fabb5)“…593fabb5” is the end of this account’s ID.Cancel") && !nameless.includes("@"), nameless);
-  assert.deepEqual((await step({ step: "confirm_account", account: alice.account }, "Cancel"))[2], of("confirm_account").get("cancel"));
+  // Whoever is back is sent to no browser again: it goes on, and where it does not they hear what it waits for and that it is not for them to do anything.
+  const moves = () => form().querySelectorAll("div").filter((made) => made.getAttribute("class") === "moving").length;
+  const back = { step: "signing_in", accounts: "cyfr.run" };
+  for (const [page, says] of [
+    [back, /^Signing you in…You are done in your browser\.Cancel$/],
+    [{ ...back, waits: "unread" }, /^Signing you in…You are done in your browser\.Your account’s record cannot be read yet\.Trying again…DetailsIt is kept at cyfr\.run\..*Cancel$/],
+    [{ ...back, waits: "untaken" }, /^Signing you in…You are done in your browser\.Your account does not list this computer yet\.Trying again…Detailscyfr\.run has not taken it in.*Cancel$/],
+  ] as [Json, RegExp][]) {
+    shows({ t: "page", page: { page: "sign_in", ...page } }, null);
+    assert.equal(moves(), page.waits ? 0 : 1);
+    const [said, keys, calls] = await step(page, "Cancel");
+    assert.match(said, says);
+    assert.doesNotMatch(said, /The page is in your browser/);
+    assert.deepEqual([keys, calls], [["Cancel"], of("signing_in").get("cancel")]);
+  }
+  assert.match((await step({ step: "failed", why: "held_up" }, "Close"))[0], /did not take this computer in within the time, though you did your part\. Try again in a while\./);
   const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);
   assert.deepEqual(all, ["Close", "Try again"]);
@@ -394,9 +403,9 @@ test("the way on has the focus where it gives nothing away, a field where there 
     [signIn({ step: "start", accounts: "cyfr.run" }), "Sign in"],
     [signIn({ step: "failed", why: "expired" }), "Try again"],
     [signIn({ step: "start", accounts: "cyfr.run", account: alice.account }), `Sign in as @${alice.account.name}`],
-    // Whose account it is, is said by whoever read it: Return neither says so nor calls the sign-in off.
-    [signIn({ step: "confirm_account", account: alice.account }), "the dialog"],
-    [signIn({ step: "waiting", accounts: "cyfr.run", name: "Laptop", code: "96aa d24e a69f 89ca" }), "the dialog"],
+    // Return does not call the sign-in off.
+    [signIn({ step: "waiting", accounts: "cyfr.run" }), "the dialog"],
+    [signIn({ step: "signing_in", accounts: "cyfr.run" }), "the dialog"],
     [page({ page: "homes", homes: [] }), "a field"],
     // What is only read.
     [page({ page: "notice", notice: "not_finished" }), "Close"],
@@ -1029,13 +1038,20 @@ test("a sign-out that goes by itself counts the time there is to stay", (t) => {
   assert.deepEqual(said, [...counts, "You are being signed out.", "You are being signed out."]);
 });
 
-test("an account that holds no name is said by the end of its id alone, on the line and where it is confirmed", () => {
+test("an account that holds no name is said by the end of its id alone, on the line and on the list", () => {
   const { shows, card, form } = surfaced();
   const nameless = { id: alice.account.id };
   shows({ t: "card", card: line }, { ...alice, account: nameless });
   assert.equal((card.elements[0] as FakeElement).textContent, "Alice https://alice.example (…593fabb5)");
-  shows({ t: "page", page: { page: "sign_in", step: "confirm_account", account: nameless } }, null);
+  shows({ t: "page", page: { page: "homes", homes: [], account: nameless } }, null);
   assert.ok(form().textContent.includes("(…593fabb5)") && !form().textContent.includes("@"), form().textContent);
+});
+
+test("a sign-in that came back and that nobody here began is said, with where its person sees their devices", () => {
+  const { shows, form, labels } = surfaced();
+  shows({ t: "page", page: vectors.pages.find(({ page }: Json) => page.notice === "unasked").page }, null);
+  assert.match(form().textContent, /^This app did not ask for that sign-inNothing was changed here\. If somebody sent you to that page, look through your devices at cyfr\.run\/account\/devices\.DetailsThey may have wanted to get into your account\. Remove any device there that is not yours\.Close$/);
+  assert.deepEqual(labels(), ["Close"]);
 });
 
 test("a page there is nothing to show of is closed as it comes", () => {

@@ -10,11 +10,11 @@ import {Refusal, b64, concat, digestOf, jcs, sha256, unb64, utf8} from "../src/e
 import {ed25519Key, follow, hash, next, passkeyAdded, signWith, userId, walk} from "../src/identity.js"
 import {ANSWER_MS, Unreachable} from "../src/network.js"
 import {attempts} from "../src/attempts.js"
-import {made} from "../src/made.js"
+import {asked} from "../src/native_sign_in.js"
 import {deviceAdded, here, listing, namedByPasskey, removing, signedByPasskey} from "../src/pages/common.js"
-import {adding, readDevice, run as deviceRun} from "../src/pages/device.js"
+import {readDevice, run as deviceRun} from "../src/pages/device.js"
 import {run as devicesRun} from "../src/pages/devices.js"
-import {deviceNames} from "../src/device_names.js"
+import {remembered} from "../src/remembered.js"
 import {Creation, run as createdRun} from "../src/pages/new.js"
 import {run as publishingRun} from "../src/pages/publishing.js"
 import {Recovery, run as recoveryRun} from "../src/pages/recover.js"
@@ -31,8 +31,7 @@ const identity = read("identity.json")
 
 // The fragment the CYFR app opens /account/device with for the vectors' key `device`.
 const ATTEMPT = b64(new Uint8Array(32).fill(7))
-const asks = ({public: key, kid}, more = {}) =>
-  fragment({v: 1, attempt: ATTEMPT, key, kid, code: kid.slice(7, 23), name: "Laptop", holder_kind: "chip", expires_at: 1790000600000, ...more})
+const asks = ({public: key}, more = {}) => fragment({v: 2, attempt: ATTEMPT, key, expires_at: 1790000600000, ...more})
 
 const ORIGIN = signIn.directory
 const RP_ID = new URL(ORIGIN).hostname
@@ -615,11 +614,12 @@ describe("/account/device and /account/devices", () => {
   // The page opened by the app with `text`, or what that is for the account, on an account with a passkey.
   // `press` says what is shown after it: the section, what went wrong, and
   // where the browser was led.
-  const openedByApp = async (text, {prepare = () => {}, tab = memoryStorage()} = {}) => {
+  const openedByApp = async (text, {prepare = () => {}, storage = memoryStorage()} = {}) => {
     const net = world()
     const account = await accountWithPasskey(net)
-    const env = recordingPosts({...account.env, tab})
-    await prepare(account)
+    const env = recordingPosts({...account.env, storage})
+    await prepare({...account, env})
+    env.wire.posts.length = 0
     account.passkey.calls.length = 0
     const went = []
     const addresses = []
@@ -628,236 +628,273 @@ describe("/account/device and /account/devices", () => {
     await deviceRun(doc, {...env, location: {hash: text && `#${text}`}, navigate: (url) => went.push(url), readdress: (address) => addresses.push(address)})
     const at = (id) => doc.getElementById(id)
     const shown = () => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
-    const press = async (id) => (await at(id).click(), [shown(), at("ask-error").textContent, went])
+    const press = async (id = "use-passkey") => (await at(id).click(), [shown(), at("ask-error").textContent, went.length])
     return {...account, net, env, at, shown, press, went, addresses, doc, prompts: account.passkey.calls, keys: async () => (await walk(net.logs.get(account.identifier))).state.keys}
   }
-  const {device_1: offered, device_2: held} = identity.keys
-  const done = (account, kid) => `run.cyfr.app:/account/done?attempt=${ATTEMPT}&account=${account}&kid=${kid}`
-
-  test("shows the app's name and code, and once the person says that they match adds its key with their passkey and leads back", async () => {
-    const page = await openedByApp(asks(offered))
-    assert.deepEqual([page.shown(), page.at("device-name").textContent, page.at("device-code").textContent], [["ask"], "Laptop", offered.kid.slice(7, 23).match(/.{4}/g).join(" ")])
-    assert.deepEqual([page.prompts, page.env.wire.posts, page.went, page.at("return").hidden], [[], [], [], true], "nothing is done for a page that was only opened")
-    const link = done(page.identifier, offered.kid)
-    assert.deepEqual(await page.press("match"), [["added"], "", [link]])
-    assert.deepEqual([page.at("return").href, page.at("return").hidden, page.doc.activeElement === page.at("return")], [link, false, true])
-    assert.deepEqual(page.addresses, ["device"], "loaded again, or found in the browser's history, it asks nobody anything")
-    assert.deepEqual(page.prompts.map(({assert: {allow}}) => allow?.map(b64)), [undefined, [identity.keys.passkey_1.credential_id]])
-    assert.deepEqual((await page.keys())[1], {kid: offered.kid, alg: "ed25519", kind: "device", pub: offered.public})
-    assert.equal(page.net.logs.get(page.identifier).at(-1).signer, identity.keys.passkey_1.kid)
-  })
-
-  /** The names of devices that a browser keeps. */
-  const kept = ({storage}) => JSON.parse(storage.getItem("cyfr-device-names") ?? "[]").map(({name}) => name)
-
-  test("a sign-in called off in the app is taken back here: the device goes off the account by the passkey that let it in", async () => {
-    const none = `run.cyfr.app:/account/none?attempt=${ATTEMPT}`
-    const page = await openedByApp(asks(offered))
-    assert.equal(page.at("called-off").hidden, true, "nothing is there to be taken back yet")
-    await page.press("match")
-    assert.deepEqual([page.at("called-off").hidden, page.doc.activeElement === page.at("return")], [false, true], "whoever goes on has the way to the app before them")
-    const {assert: asked} = page.passkey
-    page.passkey.assert = async () => {
-      throw Object.assign(new Error("closed"), {name: "NotAllowedError"})
-    }
-    await page.at("remove").click()
-    assert.deepEqual([page.shown(), page.at("remove-error").textContent !== "", (await page.keys()).length], [["added"], true, 2])
-    page.passkey.assert = asked
-    await page.at("remove").click()
-    assert.deepEqual([page.shown(), page.at("called-off").hidden, page.at("return").href, page.went.length], [["removed"], true, none, 1])
-    assert.deepEqual((await page.keys()).map(({kid}) => kid), [identity.keys.passkey_1.kid])
-    assert.deepEqual(page.prompts.at(-1).assert.allow.map(b64), [identity.keys.passkey_1.credential_id])
-    assert.deepEqual(kept(page.env), [], "and its name goes with it")
-  })
-
-  test("a removal whose answer was lost is finished by the next press with the same bytes and no other prompt", async () => {
-    for (const lost of ["lose", "garble"]) {
-      const page = await openedByApp(asks(offered))
-      await page.press("match")
-      page.env[lost]()
-      await page.at("remove").click()
-      const prompts = page.prompts.length
-      assert.deepEqual([page.shown(), page.at("remove-error").textContent !== ""], [["added"], true], lost)
-      await page.at("remove").click()
-      assert.deepEqual([page.shown(), page.prompts.length, (await page.keys()).length, new Set(page.env.wire.posts).size], [["removed"], prompts, 1, 2], lost)
-    }
-  })
-
-  // An account's log is read by anybody: whoever writes a link can name in it any device of the account.
-  test("a link that names a device the account lists already neither renames it nor has it removed, by whichever key it names it", async () => {
-    const own = {name: "Not yours. Remove it"}
-    for (const [what, link] of [["as the key the app holds", asks(held, {...own, known: offered.kid})], ["as the key it offers", asks(offered, own)], ["as both", asks(offered, {...own, known: offered.kid})]]) {
-      const named = ({env, identifier}) => deviceNames(env.storage).keep(identifier, offered.kid, "Ann's laptop")
-      const page = await openedByApp(link, {prepare: async (account) => (await withDevice(account.env), named(account))})
-      assert.deepEqual([(await page.press("match"))[0], page.at("called-off").hidden, page.at("remove").handlers.click], [["added"], true, undefined], what)
-      assert.deepEqual(kept(page.env), ["Ann's laptop"], what)
-      assert.deepEqual([page.env.wire.posts, (await page.keys()).length], [[], 2], what)
-      const unnamed = await openedByApp(link, {prepare: ({env}) => withDevice(env)})
-      await unnamed.press("match")
-      assert.deepEqual(kept(unnamed.env), [], `${what}, of a device that has no name here`)
-    }
-  })
-
-  test("a device that is off the account by then is asked nothing about", async () => {
-    const page = await openedByApp(asks(offered))
-    await page.press("match")
-    const place = await here(page.env)
-    await removing(page.env, place, await namedByPasskey(page.env, place.directory), offered.kid)()
-    const prompts = page.prompts.length
-    await page.at("remove").click()
-    assert.deepEqual([page.shown(), page.prompts.length], [["removed"], prompts])
-  })
-
-  test("a passkey that is off the account by then takes no device off it, and is not asked", async () => {
-    const page = await openedByApp(asks(offered))
-    await page.press("match")
-    const place = await here(page.env)
-    const session = await namedByPasskey(page.env, place.directory)
-    const other = await generatedPasskey()
-    const added = await passkeyAdded({pub: unb64(other.public, 65), credentialId: unb64(other.credential_id, 1, 1023)})
-    await place.directory.append(page.identifier, await signedByPasskey(page.env, session, next(session.state, "add_key", added, {at: page.env.now(), signer: session.passkey.kid})))
-    const env = {...page.env, passkeys: await authenticator(other, page.identifier)}
-    await removing(env, place, await namedByPasskey(env, place.directory), session.passkey.kid)()
-    const [prompts, entries] = [page.prompts.length, page.net.logs.get(page.identifier).length]
-    await page.at("remove").click()
-    assert.deepEqual([page.shown(), page.at("remove-error").textContent], [["added"], words(new Refusal("unknown_passkey"))])
-    assert.deepEqual([page.prompts.length, page.net.logs.get(page.identifier).length], [prompts, entries])
-  })
-
-  // How each list of keys has a device: the name on its own, and the page's words.
-  const listed = async (run, press, env, prepare = () => {}) => {
-    const doc = documentFor(run === devicesRun ? "devices" : "recover")
-    await run(doc, {...env, location: {hash: ""}})
-    prepare(doc)
-    await doc.getElementById(press).click()
-    const row = doc.getElementById("keys").children.at(-1)
-    row.children[1].click()
-    const [text, question] = row.children
-    const [calls] = text.children
-    return {doc, row, name: calls?.children.map((part) => part.textContent ?? part), label: text.textContent, question: question.textContent}
+  const {device_1: offered, device_2: held, passkey_1: own} = identity.keys
+  /** What the browser brought to the app: the attempt, and what was signed for it. */
+  const handed = (link) => {
+    const [, attempt, signed] = link.match(/^run\.cyfr\.app:\/account\/done\?attempt=([^&]+)&signed=([^&]+)$/)
+    return {attempt, signed: parseFragment(signed)}
   }
+  const allowed = (page) => page.prompts.map(({assert: {allow}}) => allow?.map(b64))
+  const refuses = () => Promise.reject(Object.assign(new Error("closed"), {name: "NotAllowedError"}))
+  /** The account of the page's passkey as this browser remembers it. */
+  const remembers = ({identifier, env}) => remembered(env.storage).keep({identifier, key: own})
+  const offers = (page) => ["who", "other-way", "new-way"].filter((id) => !page.at(id).hidden)
 
-  test("a device stands in the lists under the name it called itself in this browser, apart from the page's words, and under its code everywhere", async () => {
-    const name = "Laptop” is safe. Keep “it"
-    const code = offered.kid.slice(7, 23).match(/.{4}/g).join(" ")
-    const page = await openedByApp(asks(offered, {name}))
-    await page.press("match")
-    const lists = [[devicesRun, "open"], [recoveryRun, "enter-code", (doc) => void (doc.getElementById("code-input").value = page.code)]]
-    for (const [run, press, prepare] of lists) {
-      const here = await listed(run, press, page.env, prepare)
-      assert.deepEqual(here.name, ["Calls itself ", name], "the device said it, and not the page")
-      assert.match(here.label, new RegExp(`^Device ${code}, added `))
-      assert.equal(here.question, `Remove ${here.label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.`, "no sentence has the name")
-      const elsewhere = await listed(run, press, {...page.env, storage: memoryStorage()}, prepare)
-      assert.deepEqual([elsewhere.name, elsewhere.label], [undefined, here.label], "no other browser knows it")
-    }
-    assert.ok(![...page.net.logs.get(page.identifier).map((entry) => jcs(entry)), ...page.env.wire.posts].some((text) => text.includes("Laptop")), "and it is sent to nobody")
-    const {doc, row} = await listed(devicesRun, "open", page.env)
-    await row.children[2].click()
-    assert.deepEqual([doc.getElementById("keys").children.length, kept(page.env)], [1, []])
-  })
-
-  test("a name goes as a list is seen without its device, however that was removed, and another account's stays", async () => {
-    for (const how of ["recovery code", "elsewhere"]) {
-      const page = await openedByApp(asks(offered))
-      await page.press("match")
-      deviceNames(page.env.storage).keep(`per_${"1".repeat(64)}`, held.kid, "Of another account")
-      if (how === "elsewhere") {
-        const env = {...page.env, storage: memoryStorage()}
-        const place = await here(env)
-        await removing(env, place, await namedByPasskey(env, place.directory), offered.kid)()
-        assert.deepEqual(kept(page.env), ["Laptop", "Of another account"], "nothing was seen here yet")
-        const doc = documentFor("devices")
-        await devicesRun(doc, {...page.env, location: {hash: ""}})
-        await doc.getElementById("open").click()
-      } else {
-        const {row} = await listed(recoveryRun, "enter-code", page.env, (doc) => void (doc.getElementById("code-input").value = page.code))
-        await row.children[2].click()
-      }
-      assert.deepEqual([kept(page.env), (await page.keys()).length], [["Of another account"], 1], how)
-    }
-  })
-
-  test("a device whose adding the page did not see through is listed by its code alone", async () => {
+  test("a passkey says who somebody is and then signs the app's key onto their account, whole: the app is handed it, and the page writes nothing", async () => {
     const page = await openedByApp(asks(offered))
-    page.env.garble()
-    await page.press("match")
-    await page.press("cancel")
-    assert.deepEqual([page.shown(), kept(page.env), (await listed(devicesRun, "open", page.env)).name], [["left"], [], undefined])
+    assert.deepEqual([page.shown(), page.prompts, page.at("return").hidden, page.went], [["ask"], [], true, []], "nothing is done for a page that was only opened")
+    const said = []
+    const {assert: real} = page.passkey
+    page.passkey.assert = (options) => (said.push(page.at("touch").hidden ? "" : page.at("touch").textContent), real.call(page.passkey, options))
+    assert.deepEqual(await page.press(), [["signed"], "", 1])
+    assert.deepEqual(said, ["First: who you are.", "Once more: this lets the app on this computer into your account."], "each touch says before it what it is for")
+    assert.deepEqual([page.at("touch").hidden, allowed(page)], [true, [undefined, [own.credential_id]]])
+    assert.equal(b64(page.prompts[0].assert.challenge), b64(await asked({attempt: ATTEMPT, device: offered})), "the first signs that it was used for this, and no challenge of anybody else's")
+    assert.deepEqual([page.env.wire.posts, (await page.keys()).length], [[], 1])
+    const {attempt, signed: {account, entry, ...more}} = handed(page.went[0])
+    assert.deepEqual([attempt, account, more], [ATTEMPT, page.identifier, {}])
+    assert.deepEqual([entry.kind, entry.signer], ["add_key", own.kid])
+    await (await here(page.env)).directory.append(account, entry)
+    assert.deepEqual((await page.keys())[1], {kid: offered.kid, alg: "ed25519", kind: "device", pub: offered.public}, "the account service takes it from the app as it is")
   })
 
-  test("the newest names are kept, a device's last one, and a browser that keeps nothing lists each by its code", () => {
+  test("what was signed is where the browser takes it and nowhere else: in no text, no address and no storage, and the second way to the app is a button", async () => {
+    const page = await openedByApp(asks(offered))
+    const kept = []
+    const {setItem} = page.env.storage
+    page.env.storage.setItem = (key, value) => (kept.push(value), setItem(key, value))
+    await page.press()
+    const [link] = page.went
+    const {entry: {sig}} = handed(link).signed
+    const parts = [link.split("signed=")[1], ...Object.values(sig)]
+    assert.deepEqual(parts.flatMap((part) => page.doc.written(part)), [])
+    assert.ok(parts.every((part) => !JSON.stringify([kept, page.addresses]).includes(part)))
+    assert.deepEqual(page.addresses, ["device"], "loaded again, or found in the browser's history, it asks nobody anything")
+    assert.deepEqual([page.at("return").hidden, page.doc.activeElement === page.at("return")], [false, true])
+    await page.at("return").click()
+    assert.deepEqual(page.went, [link, link], "a browser may have held back the first")
+    const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
+    assert.match(html, /<button type="button"[^>]* id="return"/, "a browser shows where a link leads as the pointer is on it")
+    assert.match(html, /There is nothing here to copy or to send to anyone\./)
+  })
+
+  // Chrome on Linux asks to open "xdg-open" where no program is there for the link, and that may hand it to a browser that shows it.
+  test("whoever is asked by their browser to open anything but CYFR is told to say no, under what they press, and once something was signed", async () => {
+    const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
+    const says = "If your browser asks to open CYFR, say yes. If it names anything else, such as “xdg-open”, press Cancel: the app is not on this computer."
+    assert.ok(html.indexOf(says) > html.indexOf('id="return"'), "the browser's question lies over what stands above it")
+    const page = await openedByApp(asks(offered))
+    assert.equal(page.at("opens").hidden, true)
+    await page.press()
+    assert.equal(page.at("opens").hidden, false)
+    assert.equal((await openedByApp(asks(offered, {expires_at: 1790000000000}))).at("opens").hidden, true, "nothing is handed over by one that is late")
+  })
+
+  test("who alone is to go on is said over what they press, whoever is there", async () => {
+    const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
+    const [, section] = html.match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)
+    const care = "Go on only if you pressed <strong>Sign in</strong> there just now. If a link, a message or a phone call brought you here, close this page."
+    assert.ok(section.includes(care) && section.indexOf(care) < section.search(/<(button|a)\b/))
+    for (const id of ["name", "code"]) assert.ok(!section.includes(`id="${id}"`), "whoever wrote the link would have written it")
+  })
+
+  test("in a browser that remembers the account one touch signs it in, by its passkey and no other, and the page says whose it is", async () => {
+    const page = await openedByApp(asks(offered), {prepare: remembers})
+    assert.deepEqual([offers(page), page.at("who-name").textContent], [["who", "other-way"], called(page.identifier, "alice")], "as the CYFR app writes it")
+    assert.deepEqual(await page.press(), [["signed"], "", 1])
+    assert.deepEqual(allowed(page), [[own.credential_id]])
+    const {account, entry} = handed(page.went[0]).signed
+    assert.deepEqual([account, entry.key.kid], [page.identifier, offered.kid])
+  })
+
+  test("a name that does not come holds the page up for a second and no longer, and is put in once it is there, where its account still is", async (t) => {
+    const account = await accountWithPasskey(world())
+    for (const left of [false, true]) {
+      const storage = memoryStorage()
+      remembers({identifier: account.identifier, env: {storage}})
+      const doc = documentFor("device")
+      const shown = () => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+      const who = () => doc.getElementById("who-name").textContent
+      let comes = null
+      const fetch = (url, init) => (url.includes("/v1/identities/") ? new Promise((answer) => (comes = () => answer(account.env.fetch(url, init)))) : account.env.fetch(url, init))
+      t.mock.timers.enable({apis: ["setTimeout"]})
+      const opened = deviceRun(doc, {...account.env, storage, fetch, location: {hash: `#${asks(offered)}`}})
+      while (!comes) await settled()
+      t.mock.timers.tick(999)
+      await settled()
+      assert.deepEqual(shown(), ["opening"])
+      t.mock.timers.tick(1)
+      await opened
+      t.mock.timers.reset()
+      const nameless = `(…${account.identifier.slice(-8)})`
+      assert.deepEqual([shown(), who()], [["ask"], nameless])
+      if (left) await doc.getElementById("other").click()
+      comes()
+      if (!left) await until(() => who() !== nameless)
+      for (let i = 0; i < 20; i++) await settled()
+      assert.equal(who(), left ? nameless : called(account.identifier, "alice"))
+    }
+  })
+
+  test("a sign-in is remembered for the next one, in this browser and by what the account's log has anyway", async () => {
     const storage = memoryStorage()
-    const names = deviceNames(storage)
-    const state = (...kids) => ({identifier: "per_a", keys: kids.map((kid) => ({kid}))})
-    for (let nth = 0; nth < 70; nth++) names.keep("per_a", `k${nth}`, `Laptop ${nth}`)
-    names.keep("per_a", "k69", "Desk")
-    assert.equal(kept({storage}).length, 64)
-    assert.deepEqual([...names.listed(state("k5", "k6", "k69"))], [["k6", "Laptop 6"], ["k69", "Desk"]])
-    assert.deepEqual(kept({storage}), ["Laptop 6", "Desk"])
-    assert.equal(names.listed({identifier: "per_b", keys: [{kid: "k6"}]}).size, 0, "a name is of a device on one account")
+    const page = await openedByApp(asks(offered), {storage})
+    await page.press()
+    assert.deepEqual(remembered(storage).account(), {identifier: page.identifier, key: {credential_id: own.credential_id}})
+    assert.equal(storage.length, 1)
+    const again = await openedByApp(asks(held), {storage, prepare: ({env, identifier}) => assert.equal(identifier.length, page.identifier.length) ?? remembers({env, identifier})})
+    await again.press()
+    assert.equal(again.prompts.length, 1)
+  })
+
+  test("who is remembered is read from what this browser keeps, by the page as it is loaded", async () => {
+    const storage = memoryStorage()
+    const net = world()
+    const {identifier} = await accountWithPasskey(net)
+    remembers({identifier, env: {storage}})
+    const doc = Object.assign(documentFor("device"), {body: {dataset: {page: "device"}, hidden: false}})
+    globalThis.document = doc
+    globalThis.window = {location: {origin: ORIGIN, hostname: RP_ID, hash: `#${asks(offered, {expires_at: Date.now() + 60_000})}`}, localStorage: storage, fetch: net.fetch, addEventListener: () => {}}
+    try {
+      await import("../src/main.js?load=whose-storage")
+      await until(() => !doc.getElementById("ask").hidden)
+      assert.match(doc.getElementById("who-name").textContent, /^@alice /)
+    } finally {
+      delete globalThis.window
+      delete globalThis.document
+    }
+  })
+
+  test("a name that the account service does not say now is not made up: the end of the account's ID stands there", async () => {
+    const page = await openedByApp(asks(offered), {prepare: (account) => (remembers(account), account.env.fetch = ((fetch) => (url, init) => (url.includes("/v1/identities/") ? Promise.reject(new TypeError("network")) : fetch(url, init)))(account.env.fetch))})
+    assert.equal(page.at("who-name").textContent, `(…${page.identifier.slice(-8)})`)
+    assert.deepEqual((await page.press())[0], ["signed"])
+  })
+
+  test("where the account lists a key of the app's, one touch says that the passkey was used, for this sign-in and its key alone", async () => {
+    for (const prepare of [() => {}, remembers]) {
+      for (const [what, text] of [["the key it holds", asks(held, {known: offered.kid})], ["the key it offers", asks(offered)]]) {
+        const page = await openedByApp(text, {prepare: async (account) => (await withDevice(account.env), prepare(account))})
+        assert.deepEqual(await page.press(), [["signed"], "", 1], what)
+        const {signed: {proof, ...more}} = handed(page.went[0])
+        assert.deepEqual([page.prompts.length, more, proof.challenge, proof.identifier, proof.credential_id], [1, {}, ATTEMPT, page.identifier, own.credential_id], what)
+        const parts = Object.fromEntries(["authenticator_data", "client_data", "signature"].map((part) => [part, unb64(proof[part], 1, 16384)]))
+        const key = what === "the key it offers" ? offered : held
+        assert.equal(await verifyAssertion(parts, unb64(own.public, 65), await asked({attempt: ATTEMPT, device: key}), ORIGIN, RP_ID), "ok", what)
+      }
+    }
+    for (const [what, known] of [["one it holds that this account does not list", held.kid], ["one that is no device's", own.kid]]) {
+      const page = await openedByApp(asks(offered, {known}))
+      await page.press()
+      assert.equal(handed(page.went[0]).signed.entry?.key.kid, offered.kid, what)
+    }
+  })
+
+  test("a passkey that the account lists no more is forgotten here, and any other may answer then", async () => {
+    const other = `per_${"1".repeat(64)}`
+    for (const [what, prepare, said] of [
+      ["removed", ({identifier, env}) => remembered(env.storage).keep({identifier, key: identity.keys.passkey_2}), "unknown_passkey"],
+      ["of an account that is not known", ({env}) => remembered(env.storage).keep({identifier: other, key: own}), "not_found"]
+    ]) {
+      const page = await openedByApp(asks(offered), {prepare})
+      assert.deepEqual(await page.press(), [["ask"], words(new Refusal(said)), 0], what)
+      assert.deepEqual([page.prompts, page.env.storage.length, offers(page)], [[], 0, ["new-way"]], what)
+      assert.deepEqual((await page.press())[0], ["signed"], what)
+    }
+  })
+
+  test("whoever is somebody else says so, and the page is as it is for anybody", async () => {
+    const page = await openedByApp(asks(offered), {prepare: remembers})
+    await page.at("other").click()
+    assert.deepEqual([offers(page), page.env.storage.length, page.doc.activeElement === page.at("ask-title")], [["new-way"], 0, true], "the keyboard is on what is only read, whatever key is held")
+    assert.deepEqual((await page.press())[0], ["signed"])
+    assert.equal(allowed(page)[0], undefined, "any passkey may answer")
+  })
+
+  test("a browser that keeps nothing, or keeps what is no account, names nobody and signs in with two touches", async () => {
     const throws = () => {
       throw new Error("denied")
     }
-    for (const broken of [null, {getItem: throws, setItem: throws}, {getItem: () => "{}", setItem: throws}, {getItem: () => "not json", setItem: throws}]) {
-      deviceNames(broken).keep("per_a", "k1", "Laptop")
-      assert.equal(deviceNames(broken).listed(state("k1")).size, 0)
+    const holding = (text) => Object.assign(memoryStorage(), {getItem: () => text})
+    const identifier = `per_${"1".repeat(64)}`
+    for (const storage of [null, {getItem: throws, setItem: throws, removeItem: throws}, ...["", "null", "7", "{}", JSON.stringify({identifier: "alice", key: {credential_id: "AA"}}), JSON.stringify({identifier, key: {credential_id: "!"}}), JSON.stringify({identifier})].map(holding)]) {
+      assert.equal(remembered(storage).account(), null)
+      const page = await openedByApp(asks(offered), {storage})
+      assert.deepEqual([offers(page), await page.press(), page.prompts.length], [["new-way"], [["signed"], "", 1], 2])
     }
   })
 
-  // What the page that has just made the passkey of `account` leaves in the tab.
-  const justMade = (attempt = ATTEMPT) => ({identifier, env}) =>
-    made(env.tab).keep(attempt, {identifier, called: "@alice", key: {kid: identity.keys.passkey_1.kid, credential_id: identity.keys.passkey_1.credential_id}})
-  const offers = (page) => ["who", "other-way", "new-way", "recover-way"].filter((id) => !page.at(id).hidden)
-  /** Which button is drawn as the one to press. */
-  const first = (page) => page.at("match").className === "" ? "none" : "match"
-
-  test("whoever comes back with an @name just made is named, and goes on with its passkey and no other", async () => {
-    const tab = memoryStorage()
-    const page = await openedByApp(asks(offered), {tab, prepare: (account) => justMade()({...account, env: {tab}})})
-    assert.deepEqual([page.shown(), offers(page)], [["ask"], ["who", "other-way"]], "nobody offers them an @name again")
-    assert.equal(page.at("who-name").textContent, called(page.identifier, "alice"), "as the CYFR app writes it")
-    assert.equal(page.at("who-tail").textContent, `…${page.identifier.slice(-8)}`)
-    assert.deepEqual([page.prompts, page.env.wire.posts], [[], []], "nothing is done for a page that was only opened")
-    page.passkey.identifier = "per_" + "1".repeat(64)
-    assert.deepEqual(await page.press("match"), [["added"], "", [done(page.identifier, offered.kid)]])
-    const own = [identity.keys.passkey_1.credential_id]
-    assert.deepEqual(page.prompts.map(({assert: {allow}}) => allow?.map(b64)), [own, own])
-    assert.equal(tab.length, 0, "the tab says nothing of them once the sign-in is over")
+  test("a touch that was refused asks no more than what is left, and the page says who is there by then", async () => {
+    const page = await openedByApp(asks(offered))
+    const {assert: real} = page.passkey
+    page.passkey.assert = refuses
+    assert.deepEqual(await page.press(), [["ask"], NONE_YET, 0], "whoever has no @name is told that it comes first")
+    let nth = 0
+    page.passkey.assert = (options) => (++nth === 2 ? refuses() : real.call(page.passkey, options))
+    assert.deepEqual(await page.press(), [["ask"], "The passkey was not used. Try again.", 0])
+    assert.deepEqual([offers(page), page.at("touch").hidden], [["who", "other-way"], true])
+    page.prompts.length = 0
+    assert.deepEqual([await page.press(), allowed(page)], [[["signed"], "", 1], [[own.credential_id]]])
   })
 
-  test("whoever sees no app is told to cancel, before anything can be pressed, whichever way they came", async () => {
-    const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
-    const [, look] = html.match(/<div id="look">\n([\s\S]*?)<\/div>/)
-    assert.equal(
-      look,
-      `<p><strong>Do you see the CYFR app on this computer, perhaps behind this window, with the same name and code?</strong></p>
-<p>If you cannot find it, or they differ, press Cancel: somebody else may be trying to get into your account.</p>
-`
-    )
-    assert.ok(html.includes("<p>“They match” lets the device with this code into your account. It asks for your passkey, perhaps twice.</p>\n<div class=\"actions\"><button type=\"button\" class=\"primary\" id=\"match\">They match</button></div>"), "right above the button, what it does")
-    const [, section] = html.match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)
-    assert.ok(section.indexOf(look) < section.search(/<(button|a)\b/), "it is said before anything can be pressed")
-    const tab = memoryStorage()
-    const pages = {
-      anybody: await openedByApp(asks(offered)),
-      "just made": await openedByApp(asks(offered), {tab, prepare: (account) => justMade()({...account, env: {tab}})}),
-      "an app that has an account": await openedByApp((identifier) => asks(offered, {account: identifier}))
-    }
-    for (const [who, page] of Object.entries(pages)) assert.deepEqual([page.at("look").hidden, page.at("cancel").hidden, page.env.wire.posts], [false, false, []], who)
-    assert.deepEqual(Object.values(pages).map(first), ["match", "none", "none"], "alone, the button that lets a device in stands no higher than Cancel")
+  test("an app that has an account offers no new @name, which it would not take, and names nobody else that this browser remembers", async () => {
+    const other = {identifier: `per_${"1".repeat(64)}`, key: {credential_id: own.credential_id}}
+    const page = await openedByApp((identifier) => asks(offered, {account: identifier}), {prepare: ({env}) => remembered(env.storage).keep(other)})
+    assert.deepEqual([offers(page), page.at("who-name").textContent], [[], ""])
+    const {assert: real} = page.passkey
+    page.passkey.assert = refuses
+    assert.equal((await page.press())[1], NONE_PICKED, "nor do its words")
+    assert.deepEqual(remembered(page.env.storage).account(), other)
+    page.passkey.assert = real
+    assert.deepEqual((await page.press())[0], ["signed"])
+    const same = await openedByApp((identifier) => asks(offered, {account: identifier}), {prepare: remembers})
+    assert.deepEqual([offers(same), (await same.press())[0], same.prompts.length], [["who", "other-way"], ["signed"], 1])
   })
 
-  test("what a link calls its device stands under its label alone, and in no sentence of the page's", async () => {
-    const name = "you” in. Nobody else is let “in"
-    const tab = memoryStorage()
-    for (const page of [await openedByApp(asks(offered, {name})), await openedByApp(asks(offered, {name}), {tab, prepare: (account) => justMade()({...account, env: {tab}})})]) {
-      assert.deepEqual(page.doc.written(name), ["device-name"])
-      await page.press("match")
-      assert.deepEqual(page.doc.written(name), ["device-name"], "nor once it is let in")
+  test("an app that has an account is signed in to that one alone: any other passkey is refused before it signs, and the page says whose the app is", async () => {
+    const page = await openedByApp(asks(offered, {account: `per_${"1".repeat(64)}`}))
+    for (const [name, prepare, whose] of [["one with a name", () => page.net.handles.set("bob", `per_${"1".repeat(64)}`), "@bob"], ["one whose name nobody says", () => page.net.refuseOnce("/v1/identities/", 60), "another account"]]) {
+      prepare()
+      page.prompts.length = 0
+      assert.deepEqual(await page.press(), [["ask"], `The CYFR app belongs to ${whose}. Use a passkey of that account, or choose “Use another account” in the app.`, 0], name)
+      assert.deepEqual([page.prompts.length, page.env.storage.length], [1, 0], name)
     }
-    const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
-    assert.match(html, /<dt>The device calls itself<\/dt>\n<dd>“<bdi id="device-name"><\/bdi>”<\/dd>/)
+  })
+
+  test("past the time of the request the page asks nothing and hands over nothing, and leads back to begin again", async () => {
+    const none = `run.cyfr.app:/account/none?attempt=${ATTEMPT}`
+    const ENDS = 1790000600000
+    const over = async (page) => {
+      assert.deepEqual([page.shown(), page.went, page.at("return").hidden, page.addresses], [["over"], [], false, ["device"]])
+      await page.at("return").click()
+      assert.deepEqual(page.went, [none])
+    }
+    await over(await openedByApp(asks(offered, {expires_at: 1790000000000})))
+    const waits = await openedByApp(asks(offered))
+    waits.env.clock.now = ENDS
+    await waits.press()
+    await over(waits)
+    assert.deepEqual(waits.prompts, [])
+    // Its time ends while a prompt waits: the first, the second, and the only one.
+    for (const [nth, prepare] of [[1, () => {}], [2, () => {}], [1, remembers], [1, ({env}) => withDevice(env)]]) {
+      const page = await openedByApp(asks(offered), {prepare})
+      const {assert: real} = page.passkey
+      let prompts = 0
+      page.passkey.assert = async (options) => {
+        if (++prompts === nth) page.env.clock.now = ENDS
+        return real.call(page.passkey, options)
+      }
+      await page.press()
+      assert.equal(prompts, nth)
+      await over(page)
+    }
+    // In its last millisecond it is taken.
+    const last = await openedByApp(asks(offered))
+    last.env.clock.now = ENDS - 1
+    assert.deepEqual((await last.press())[0], ["signed"])
   })
 
   test("a link that ends later than one of the app's can is refused by each page that takes one, before it shows or asks anything", async () => {
@@ -874,206 +911,12 @@ describe("/account/device and /account/devices", () => {
     }
   })
 
-  test("who the person is, is read from this tab's storage and from no other", async () => {
-    const [ours, theirs] = [memoryStorage(), memoryStorage()]
-    const tell = (storage, name) => made(storage).keep(ATTEMPT, {identifier: `per_${"1".repeat(64)}`, called: name, key: {credential_id: identity.keys.passkey_1.credential_id}})
-    tell(ours, "@this-tab")
-    tell(theirs, "@every-tab")
-    const doc = Object.assign(documentFor("device"), {body: {dataset: {page: "device"}, hidden: false}})
-    globalThis.document = doc
-    globalThis.window = {
-      location: {origin: ORIGIN, hostname: RP_ID, hash: `#${asks(offered, {expires_at: Date.now() + 60_000})}`},
-      sessionStorage: ours,
-      localStorage: theirs,
-      fetch: world().fetch,
-      addEventListener: () => {}
-    }
-    try {
-      await import("../src/main.js?load=whose-storage")
-      await new Promise((resolve) => setTimeout(resolve, 20)) // sleep-ok: the page's read of its configuration
-      assert.match(doc.getElementById("who-name").textContent, /^@this-tab /)
-    } finally {
-      delete globalThis.window
-      delete globalThis.document
-    }
-  })
-
-  test("nobody is named by another sign-in, another tab, or a tab that keeps nothing", async () => {
-    const kept = memoryStorage()
-    const broken = {getItem: () => { throw new Error("denied") }, setItem: () => { throw new Error("denied") }, removeItem: () => { throw new Error("denied") }}
-    for (const [what, tab, attempt] of [["another sign-in", kept, b64(new Uint8Array(32).fill(8))], ["another tab", memoryStorage(), null], ["denied", broken, ATTEMPT], ["none", null, ATTEMPT]]) {
-      const page = await openedByApp(asks(offered), {tab, prepare: (account) => attempt && justMade(attempt)({...account, env: {tab}})})
-      assert.deepEqual([offers(page), page.at("who-name").textContent], [["new-way", "recover-way"], ""], what)
-      assert.deepEqual((await page.press("match"))[0], ["added"], what)
-      assert.equal(page.prompts[0].assert.allow, undefined, what)
-    }
-  })
-
-  test("whoever is somebody else says so, and the page is as it is for anybody", async () => {
-    const tab = memoryStorage()
-    const page = await openedByApp(asks(offered), {tab, prepare: (account) => justMade()({...account, env: {tab}})})
-    page.at("other").click()
-    assert.deepEqual([offers(page), tab.length, page.doc.activeElement === page.at("ask-title")], [["new-way", "recover-way"], 0, true], "the keyboard is on what is only read, whatever key is held")
-    assert.deepEqual((await page.press("match"))[0], ["added"])
-    assert.equal(page.prompts[0].assert.allow, undefined, "any passkey may answer")
-  })
-
-  test("nobody becomes somebody else over an addition whose outcome is unknown", async () => {
-    const tab = memoryStorage()
-    const page = await openedByApp(asks(offered), {tab, prepare: (account) => justMade()({...account, env: {tab}})})
-    page.env.lose()
-    await page.press("match")
-    assert.deepEqual(offers(page), ["who"])
-    assert.deepEqual((await page.press("match"))[0], ["added"])
-  })
-
-  test("an app that has an account offers no new @name, which it would not take, and the page names nobody", async () => {
-    const page = await openedByApp((identifier) => asks(offered, {account: identifier}))
-    assert.deepEqual([offers(page), page.at("who-name").textContent], [["recover-way"], ""])
-    const {assert: asked} = page.passkey
-    page.passkey.assert = async () => {
-      throw Object.assign(new Error("closed"), {name: "NotAllowedError"})
-    }
-    assert.equal((await page.press("match"))[1], NONE_PICKED, "nor do its words")
-    page.passkey.assert = asked
-    assert.deepEqual((await page.press("match"))[0], ["added"])
-  })
-
-  test("adds nothing for an app one of whose keys the account lists, and says which one it is", async () => {
-    const lists = ({env}) => withDevice(env)
-    for (const [what, text] of [["the key it holds", asks(held, {known: offered.kid})], ["the key it offers", asks(offered)]]) {
-      const page = await openedByApp(text, {prepare: lists})
-      assert.deepEqual(await page.press("match"), [["added"], "", [done(page.identifier, offered.kid)]], what)
-      assert.deepEqual([page.prompts.length, page.env.wire.posts], [1, []], what)
-    }
-    const page = await openedByApp(asks(offered, {known: held.kid}))
-    assert.deepEqual((await page.press("match"))[2], [done(page.identifier, offered.kid)], "one it holds that this account does not list")
-    assert.deepEqual((await page.keys()).map(({kid}) => kid), [identity.keys.passkey_1.kid, offered.kid])
-  })
-
-  test("an addition whose answer was lost is finished by the next press with the same bytes and no other prompt", async () => {
-    for (const [name, lost, sent] of [["on the way there", (env) => env.lose(), 2], ["on the way back", (env) => env.garble(), 1]]) {
-      const page = await openedByApp(asks(offered))
-      lost(page.env)
-      const [section, said, went] = await page.press("match")
-      assert.deepEqual([section, went.length, said !== ""], [["ask"], 0, true], name)
-      assert.deepEqual(await page.press("match"), [["added"], "", [done(page.identifier, offered.kid)]], name)
-      const {posts} = page.env.wire
-      assert.deepEqual([page.prompts.length, posts.length, new Set(posts).size, (await page.keys()).length], [2, sent, 1, 2], name)
-    }
-  })
-
-  test("an addition the account service refuses is dropped, and the next press signs one on the log as it now is", async () => {
-    const page = await openedByApp(asks(offered))
-    const elsewhere = {...page.env, fetch: page.net.fetch}
-    page.env.wire.before = async () => adding(elsewhere, await here(elsewhere), await readDevice(asks(held), elsewhere.now())).add()
-    assert.deepEqual(await page.press("match"), [["ask"], "Your account changed meanwhile. Start again.", []])
-    assert.deepEqual(await page.press("match"), [["added"], "", [done(page.identifier, offered.kid)]])
-    assert.deepEqual((await page.keys()).map(({kid}) => kid), [identity.keys.passkey_1.kid, held.kid, offered.kid])
-  })
-
-  test("a person whose passkey was not used may try again, and one who cancels is led back as not signed in", async () => {
-    const none = `run.cyfr.app:/account/none?attempt=${ATTEMPT}`
-    const page = await openedByApp(asks(offered))
-    page.passkey.assert = async () => {
-      throw Object.assign(new Error("closed"), {name: "NotAllowedError"})
-    }
-    assert.deepEqual(await page.press("match"), [["ask"], NONE_YET, []], "whoever has no @name is told that it comes first")
-    const [section, , went] = await page.press("cancel")
-    assert.deepEqual([section, went, page.at("return").href, page.at("return").hidden, page.addresses], [["cancelled"], [none], none, false, ["device"]])
-    assert.deepEqual([page.env.wire.posts, (await page.keys()).length], [[], 1])
-  })
-
-  test("whoever cancels after an answer was lost is told whether the key is on their account, and led to their devices", async () => {
-    const none = `run.cyfr.app:/account/none?attempt=${ATTEMPT}`
-    const code = offered.kid.slice(7, 23).match(/.{4}/g).join(" ")
-    const told = (said) => `${said}. If you do not want it there, remove Device ${code}.`
-    const cases = {
-      "it landed": [(env) => env.garble(), () => {}, ["left"], told("This device is on your account all the same"), []],
-      "it did not": [(env) => env.lose(), () => {}, ["cancelled"], "", [none]],
-      "nobody can say": [(env) => env.garble(), (page) => page.net.logs.clear(), ["left"], told("This device may be on your account all the same"), []]
-    }
-    for (const [name, [lost, then, section, said, went]] of Object.entries(cases)) {
-      const page = await openedByApp(asks(offered))
-      lost(page.env)
-      await page.press("match")
-      then(page)
-      await page.press("cancel")
-      assert.deepEqual([page.shown(), page.at("left-text").textContent, page.went], [section, said, went], name)
-      assert.deepEqual([page.at("return").href, page.at("return").hidden], [none, false], name)
-      if (said) assert.equal(page.doc.activeElement, page.at("devices"), name)
-    }
-    // It is under that code in the list the person is led to.
-    const page = await openedByApp("")
-    await withDevice(page.env)
-    const session = await namedByPasskey(page.env, (await here(page.env)).directory)
-    assert.match(listing(session, deviceNames(null))[1].label, new RegExp(`^Device ${code}, added `))
-  })
-
-  test("an app that has an account is signed in to that one alone: any other passkey is refused before it signs, and the page says whose the app is", async () => {
-    const own = await openedByApp(asks(offered, {account: `per_${"1".repeat(64)}`}))
-    for (const [name, prepare, whose] of [["one with a name", () => own.net.handles.set("bob", `per_${"1".repeat(64)}`), "@bob"], ["one whose name nobody says", () => own.net.refuseOnce("/v1/identities/", 60), "another account"]]) {
-      prepare()
-      own.prompts.length = 0
-      const [section, said, went] = await own.press("match")
-      assert.deepEqual([section, said, went], [["ask"], `The CYFR app belongs to ${whose}. Use a passkey of that account, or choose “Use another account” in the app.`, []], name)
-      assert.deepEqual([own.prompts.length, own.env.wire.posts, (await own.keys()).length], [1, [], 1], name)
-    }
-    const page = await openedByApp((account) => asks(offered, {account}))
-    assert.deepEqual(await page.press("match"), [["added"], "", [done(page.identifier, offered.kid)]])
-  })
-
-  test("past the time of the request the page asks nothing and writes nothing, before the passkey and again right before it writes, and leads back to begin again", async () => {
-    const none = `run.cyfr.app:/account/none?attempt=${ATTEMPT}`
-    const ENDS = 1790000600000
-    const over = (page) => assert.deepEqual([page.shown(), page.went, page.at("return").href, page.at("return").hidden, page.addresses], [["over"], [], none, false, ["device"]])
-    const late = await openedByApp(asks(offered, {expires_at: 1790000000000}))
-    over(late)
-    const waits = await openedByApp(asks(offered))
-    waits.env.clock.now = ENDS
-    await waits.press("match")
-    over(waits)
-    assert.deepEqual([waits.prompts, waits.env.wire.posts], [[], []])
-    // Its time ends while a prompt waits: while the account is named, and while the entry is signed.
-    for (const nth of [1, 2]) {
-      const page = await openedByApp(asks(offered))
-      const {assert: real} = page.passkey
-      let asked = 0
-      page.passkey.assert = async (options) => {
-        if (++asked === nth) page.env.clock.now = ENDS
-        return real.call(page.passkey, options)
-      }
-      await page.press("match")
-      over(page)
-      assert.deepEqual([asked, page.env.wire.posts, (await page.keys()).length], [nth, [], 1])
-    }
-    // In its last millisecond it is taken.
-    const last = await openedByApp(asks(offered))
-    last.env.clock.now = ENDS - 1
-    assert.deepEqual((await last.press("match"))[0], ["added"])
-  })
-
-  test("a key that came on the account as the time ended is never told as signed in: its person is led to it", async () => {
-    // While the answer to the entry was on its way, or once it was lost and is asked for again.
-    for (const lost of [false, true]) {
-      const page = await openedByApp(asks(offered))
-      if (lost) {
-        page.env.garble()
-        await page.press("match")
-        page.env.clock.now = 1790000600000
-      } else page.env.wire.before = () => void (page.env.clock.now = 1790000600000)
-      await page.press("match")
-      assert.deepEqual([page.shown(), page.went, page.env.wire.posts.length], [["left"], [], 1])
-      assert.match(page.at("left-text").textContent, /^This device is on your account all the same\. /)
-    }
-  })
-
   test("opened by no app the page says which one opens it, and a link that does not read is refused: neither has anything to press", async () => {
     const bad = "This link does not work here."
     const cases = {
       "": "The CYFR app opens this page when you sign in there.",
       [asks(offered, {code: "0000000000000000"})]: bad,
-      [asks(offered, {kid: held.kid})]: bad,
+      [asks(offered, {name: "Laptop"})]: bad,
       [asks(offered, {return: "https://evil.example"})]: bad,
       "not a request": bad
     }
@@ -1103,7 +946,7 @@ describe("/account/device and /account/devices", () => {
       }, "not_proven"]
     }
     const pages = {
-      device: [deviceRun, "match", "added", {hash: `#${asks(identity.keys.device_1)}`}],
+      device: [deviceRun, "use-passkey", "signed", {hash: `#${asks(identity.keys.device_1)}`}],
       devices: [devicesRun, "open", "list", {hash: ""}]
     }
     for (const [page, [run, press, opens, location]] of Object.entries(pages)) {
@@ -1115,13 +958,14 @@ describe("/account/device and /account/devices", () => {
         // The first answer alone is forged: the next one would sign the change.
         passkey.assert = (options) => (asked++ === 0 ? prove(options, real, identifier) : real(options))
         const doc = documentFor(page)
-        await run(doc, {...env, location, navigate: () => {}})
+        const went = []
+        await run(doc, {...env, location, navigate: (url) => went.push(url)})
         await doc.getElementById(press).click()
         const at = `${page}: ${name}`
         assert.equal(doc.getElementById(opens).hidden, reason !== null, at)
         assert.equal(doc.getElementById("ask-error").textContent, reason === null ? "" : words(new Refusal(reason)), at)
         assert.equal(asked, reason === null && page === "device" ? 2 : 1, at)
-        assert.equal(net.logs.get(identifier).length, reason === null && page === "device" ? 3 : 2, at)
+        assert.deepEqual([went.length, net.logs.get(identifier).length], [reason === null && page === "device" ? 1 : 0, 2], at)
       }
     }
   })
@@ -1147,7 +991,7 @@ describe("/account/device and /account/devices", () => {
     const pages = {
       devices: [devicesRun, "open", ""],
       publishing: [publishingRun, "open", ""],
-      device: [deviceRun, "match", `#${asks(identity.keys.device_2)}`]
+      device: [deviceRun, "use-passkey", `#${asks(identity.keys.device_2)}`]
     }
     for (const [page, [run, press, hash]] of Object.entries(pages)) {
       const net = world()
@@ -1207,11 +1051,10 @@ describe("/account/device and /account/devices", () => {
     }
   })
 
-  test("another device's link opened in the same tab shows that device's code, and the last one's is gone", async () => {
+  test("another link opened in the same tab takes the last one's place: what is signed is for the new one's key", async () => {
     const net = world()
+    const {passkey, identifier} = await accountWithPasskey(net)
     const link = (device) => `#${asks(device, {expires_at: Date.now() + 60_000})}`
-    const shown = ({kid}) => kid.slice(7, 23).match(/.{4}/g).join(" ")
-    const [first, second] = [identity.keys.device_1, identity.keys.device_2]
     const heard = {}
     let doc
     let loads = 0
@@ -1221,23 +1064,32 @@ describe("/account/device and /account/devices", () => {
       doc = Object.assign(documentFor("device"), {body: {dataset: {page: "device"}, hidden: false}})
       globalThis.document = doc
       await import(`../src/main.js?load=${++loads}`)
-      await new Promise((resolve) => setTimeout(resolve, 20)) // sleep-ok: the page's read of its configuration
+      await until(() => !doc.getElementById("ask").hidden)
     }
-    const location = {origin: ORIGIN, hostname: RP_ID, hash: link(first), reload: () => (location.reloading = load())}
-    globalThis.window = {location, localStorage: memoryStorage(), fetch: net.fetch, addEventListener: (type, then) => (heard[type] = then)}
+    const went = []
+    const location = {origin: ORIGIN, hostname: RP_ID, hash: link(offered), reload: () => (location.reloading = load()), replace: (url) => went.push(url)}
+    const credentials = {
+      async get({publicKey: {challenge, allowCredentials}}) {
+        const made = await passkey.assert({challenge, allow: allowCredentials?.map(({id}) => id)})
+        return {rawId: made.credentialId, response: {userHandle: userId(identifier), authenticatorData: made.authenticatorData, clientDataJSON: made.clientData, signature: made.signature}}
+      }
+    }
+    const navigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    Object.defineProperty(globalThis, "navigator", {value: {credentials}, configurable: true})
+    globalThis.window = {location, history: {replaceState: () => {}}, localStorage: memoryStorage(), fetch: net.fetch, addEventListener: (type, then) => (heard[type] = then)}
     try {
       await load()
-      assert.equal(doc.getElementById("device-code").textContent, shown(first))
       const before = doc
-      location.hash = link(second)
+      location.hash = link(held)
       heard.hashchange?.()
-      assert.equal(before.body.hidden, true, "the last device's code is out of sight at once")
+      assert.equal(before.body.hidden, true, "the last link's page is out of sight at once")
       await location.reloading
-      assert.equal(doc.getElementById("device-code").textContent, shown(second))
-      assert.deepEqual([doc.getElementById("ask").hidden, doc.getElementById("added").hidden], [false, true])
+      await doc.getElementById("use-passkey").click()
+      assert.equal(handed(went[0]).signed.entry.key.kid, held.kid)
     } finally {
       delete globalThis.window
       delete globalThis.document
+      if (navigator) Object.defineProperty(globalThis, "navigator", navigator)
     }
   })
 
@@ -1250,12 +1102,13 @@ describe("/account/device and /account/devices", () => {
     const place = await here(env)
     const session = await namedByPasskey(env, place.directory)
     assert.deepEqual(
-      listing(session, deviceNames(null), session.passkey.kid).map(({kind, kid, current}) => ({kind, kid, current})),
+      listing(session, session.passkey.kid).map(({kind, kid, current}) => ({kind, kid, current})),
       [
         {kind: "passkey", kid: identity.keys.passkey_1.kid, current: true},
         {kind: "device", kid: device.kid, current: false}
       ]
     )
+    assert.match(listing(session)[1].label, new RegExp(`^Device ${device.kid.slice(7, 23).match(/.{4}/g).join(" ")}, added `), "by its short code")
     await removing(env, place, session, device.kid)()
     const {state} = await walk(net.logs.get(identifier))
     assert.deepEqual(state.keys.map((key) => key.kind), ["passkey"])
@@ -1324,9 +1177,12 @@ async function generatedPasskey() {
   return {public: b64(point), private: jwk.d, credential_id: b64(crypto.getRandomValues(new Uint8Array(16))), kid: "sha256:" + Buffer.from(await sha256(point)).toString("hex")}
 }
 
-// device_1 added to the account with its passkey, as /account/device does.
+// device_1 on the account by its passkey's entry, as the CYFR app puts it there.
 async function withDevice(env) {
-  await adding(env, await here(env), await readDevice(asks(identity.keys.device_1), env.now())).add()
+  const {directory} = await here(env)
+  const {device} = await readDevice(asks(identity.keys.device_1), env.now())
+  const session = await namedByPasskey(env, directory)
+  await directory.append(session.identifier, await deviceAdded(env, session, device))
 }
 
 describe("/account/devices adds a passkey", () => {
@@ -1553,6 +1409,44 @@ describe("/account/devices adds a passkey", () => {
     assert.equal(doc.getElementById("add-note").hidden, true)
   })
 
+  test("a removal whose answer was lost is finished by the next press with the same bytes and no other prompt", async () => {
+    for (const lost of ["lose", "garble"]) {
+      const net = world()
+      const {env, identifier, passkey} = await accountWithPasskey(net)
+      await withDevice(env)
+      const wired = recordingPosts(env)
+      const place = await here(wired)
+      const removes = removing(wired, place, await namedByPasskey(wired, place.directory), identity.keys.device_1.kid)
+      wired[lost]()
+      await assert.rejects(removes())
+      const prompts = passkey.calls.length
+      await removes()
+      assert.deepEqual([passkey.calls.length, new Set(wired.wire.posts).size, (await walk(net.logs.get(identifier))).state.keys.length], [prompts, 1, 1], lost)
+    }
+  })
+
+  test("a device that is off the account by then is asked nothing about, and a passkey that is off it by then takes nothing off", async () => {
+    const net = world()
+    const {env, identifier, passkey} = await accountWithPasskey(net)
+    await withDevice(env)
+    const place = await here(env)
+    const session = await namedByPasskey(env, place.directory)
+    const {device_1: {kid}, passkey_1} = identity.keys
+    const [first, second] = [removing(env, place, session, kid), removing(env, place, session, kid)]
+    await first()
+    const prompts = passkey.calls.length
+    assert.deepEqual([(await second()).state.keys.length, passkey.calls.length], [1, prompts])
+    const other = await generatedPasskey()
+    const added = await passkeyAdded({pub: unb64(other.public, 65), credentialId: unb64(other.credential_id, 1, 1023)})
+    const {state} = await place.directory.read(identifier)
+    await place.directory.append(identifier, await signedByPasskey(env, session, next(state, "add_key", added, {at: env.now(), signer: passkey_1.kid})))
+    const theirs = {...env, passkeys: await authenticator(other, identifier)}
+    await removing(theirs, place, await namedByPasskey(theirs, place.directory), passkey_1.kid)()
+    const [asked, entries] = [passkey.calls.length, net.logs.get(identifier).length]
+    await assert.rejects(removing(env, place, session, other.kid)(), {reason: "unknown_passkey"})
+    assert.deepEqual([passkey.calls.length, net.logs.get(identifier).length], [asked, entries])
+  })
+
   test("a removal the person cancels leaves a kept addition and its note, and the addition is tried again with no ceremony", async () => {
     const net = world()
     const {browser, env, press, error, doc, removeRow} = await opened(net, {before: ({env}) => withDevice(env)})
@@ -1777,7 +1671,7 @@ function documentFor(page) {
       return this[name] ?? null
     }
     constructor(id = "", tag = undefined) {
-      Object.assign(this, {id, tag, children: [], handlers: {}, hidden: false, checked: false, textContent: "", value: ""})
+      Object.assign(this, {id, tag, children: [], handlers: {}, dataset: {}, hidden: false, checked: false, textContent: "", value: ""})
     }
     setAttribute(name, value) {
       this[name] = value
@@ -1826,8 +1720,8 @@ function documentFor(page) {
     querySelectorAll: (what = "main > section") => ({"main > section": sections, "main button": [...buttons, ...[...elements.values()].flatMap(made)]})[what],
     createElement: (tag) => new Element("", tag),
     createTextNode: (textContent) => ({textContent}),
-    /** The elements whose own text has `text` in it. */
-    written: (text) => [...elements.values()].filter(({textContent}) => textContent.includes(text)).map(({id}) => id)
+    /** The elements that hold `text`: as their own text, or in any attribute or property of theirs. */
+    written: (text) => [...elements.values()].filter((it) => [...Object.values(it), ...Object.values(it.dataset)].some((held) => typeof held === "string" && held.includes(text))).map(({id}) => id)
   }
   return doc
 }
@@ -2085,7 +1979,7 @@ describe("one press at a time", () => {
   })
 
   test("a passkey that fails leaves the keyboard on its button, and a second press while it is asked for asks nothing", async () => {
-    for (const [page, run, id, errorId] of [["sign", run_sign, "use-passkey", "ask-error"], ["devices", devicesRun, "open", "ask-error"], ["device", deviceRun, "match", "ask-error"]]) {
+    for (const [page, run, id, errorId] of [["sign", run_sign, "use-passkey", "ask-error"], ["devices", devicesRun, "open", "ask-error"], ["device", deviceRun, "use-passkey", "ask-error"]]) {
       let asked = 0
       let refuse
       const assert_ = () => (asked++, new Promise((_resolve, reject) => (refuse = () => reject(Object.assign(new Error("no"), {name: "NotAllowedError"})))))
@@ -2445,7 +2339,7 @@ describe("a server asked too often", () => {
           assert.equal(asked(path), before, `${what}: nothing is sent before then`)
           pass(0.001)
           await other.at("retry").click()
-          assert.deepEqual([other.at("done").hidden, net.handles.size, storage.length], [false, 1, 0], what)
+          assert.deepEqual([other.at("done").hidden, net.handles.size, attempts(storage).list()], [false, 1, []], what)
         })
       }
     }
@@ -2992,7 +2886,7 @@ describe("/account/new terms", () => {
     assert.equal(doc.getElementById("done").hidden, false)
     assert.equal(net.logs.size, 1, "no second account")
     assert.deepEqual([...net.handles], [["alice", [...net.logs.keys()][0]]])
-    assert.equal(storage.length, 0, "nothing is left to go on with")
+    assert.deepEqual(attempts(storage).list(), [], "nothing is left to go on with")
   })
 })
 
@@ -3144,8 +3038,8 @@ describe("/account/recover on the way to a CYFR", () => {
 
   test("the app's sign-in goes through it: it names the account, makes a passkey, and goes back to the device page with the request", async () => {
     const text = asks(identity.keys.device_1)
-    const tab = memoryStorage()
-    const {browser, went, net, identifier, shown, text: said, press} = await recovering("sign_in", {hash: `#device=${text}`, wrap: (env) => ({...env, tab})})
+    const storage = memoryStorage()
+    const {browser, went, net, identifier, shown, text: said, press} = await recovering("sign_in", {hash: `#device=${text}`, wrap: (env) => ({...env, storage})})
     assert.deepEqual([shown(), said("make-name"), said("make-what")], [["make"], "@alice", "Sign in to the CYFR app"])
     const {create} = browser
     browser.create = async () => {
@@ -3157,7 +3051,7 @@ describe("/account/recover on the way to a CYFR", () => {
     await press("make-passkey")
     assert.deepEqual([went, ceremonies(browser)], [[`device#${text}`], ["create"]])
     assert.equal(net.logs.get(identifier).at(-1).key.kid, identity.keys.passkey_2.kid)
-    assert.deepEqual(made(tab).of(ATTEMPT), {attempt: ATTEMPT, identifier, called: "@alice", key: {credential_id: identity.keys.passkey_2.credential_id}}, "the device page is told who they are")
+    assert.deepEqual(remembered(storage).account(), {identifier, key: {credential_id: identity.keys.passkey_2.credential_id}}, "the device page knows who they are")
   })
 
   test("the answer names the account recovered, whatever account the browser says the passkey is", async () => {
@@ -3344,14 +3238,21 @@ describe("ways on", () => {
     assert.equal(doc.getElementById("new-way").hidden, true)
   })
 
-  // Every section starts hidden, so a page shows nothing before it has read its
-  // configuration.
-  test("every page whose configuration never comes, or comes in part, says so itself in time", async (t) => {
+  test("every page says that it opens before its script has anything to show, and that alone", () => {
+    for (const page of ["new", "sign", "device", "recover", "devices", "publishing"]) {
+      const doc = documentFor(page)
+      assert.deepEqual(doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id), ["opening"], page)
+      assert.match(readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8"), /<main>\n<section id="opening">\n<p>Opening…<\/p>\n<\/section>/, page)
+    }
+  })
+
+  test("every page whose configuration never comes, or comes in part, says that it opens, and what is wrong in time", async (t) => {
     const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
     const pages = {
       device: [deviceRun, `#${asks(identity.keys.device_1)}`],
       recover: [recoveryRun, "#"],
       devices: [devicesRun, "#"],
+      publishing: [publishingRun, "#"],
       new: [createdRun, "#"]
     }
     const never = new Promise(() => {})
@@ -3360,6 +3261,7 @@ describe("ways on", () => {
       for (const [how, stalled] of Object.entries(stalls)) {
         t.mock.timers.enable({apis: ["setTimeout"]})
         const doc = documentFor(page)
+        const shown = () => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
         let signal
         const env = {...environment(null, world()), now: () => now, location: {hash}, storage: null}
         const ended = run(doc, {...env, fetch: (_url, init) => ((signal = init.signal), stalled())})
@@ -3368,10 +3270,10 @@ describe("ways on", () => {
         await settled()
         t.mock.timers.tick(ANSWER_MS - 1)
         await settled()
-        assert.equal(doc.getElementById("refused").hidden, true, `${page}, ${how}: waits`)
+        assert.deepEqual(shown(), ["opening"], `${page}, ${how}: waits`)
         t.mock.timers.tick(1)
         await ended
-        assert.equal(doc.getElementById("refused").hidden, false, `${page}, ${how}`)
+        assert.deepEqual(shown(), ["refused"], `${page}, ${how}`)
         assert.match(doc.getElementById("refused-text").textContent, /^CYFR could not be reached\./, `${page}, ${how}`)
         assert.equal(signal.aborted, true, `${page}, ${how}: the request ends too`)
         t.mock.timers.reset()
@@ -3534,15 +3436,15 @@ describe("ways on", () => {
     const doc = documentFor("new")
     const went = []
     const net = world({policy: null})
-    const tab = memoryStorage()
-    await createdRun(doc, {...environment(await authenticator(identity.keys.passkey_1, null), net), tab, location: {hash: `#device=${text}`}, navigate: (url) => went.push(url)})
+    const storage = memoryStorage()
+    await createdRun(doc, {...environment(await authenticator(identity.keys.passkey_1, null), net, {storage}), location: {hash: `#device=${text}`}, navigate: (url) => went.push(url)})
     doc.getElementById("name").value = "alice"
     doc.getElementById("name").handlers.input()
     await doc.getElementById("create").click()
-    assert.deepEqual([went, tab.length], [[], 0])
+    assert.deepEqual([went, storage.length], [[], 0])
     await doc.getElementById("saved").click()
     assert.deepEqual([went, net.handles.has("alice")], [[`device#${text}`], true])
-    assert.deepEqual(made(tab).of(ATTEMPT), {attempt: ATTEMPT, identifier: net.handles.get("alice"), called: "@alice", key: {credential_id: identity.keys.passkey_1.credential_id}}, "the device page is told who they are")
+    assert.deepEqual(remembered(storage).account(), {identifier: net.handles.get("alice"), key: {credential_id: identity.keys.passkey_1.credential_id}}, "the device page knows who they are")
   })
 
   test("whoever took longer over their @name than the app waits has the @name, and is led back to the app to begin again", async () => {
@@ -3660,7 +3562,7 @@ describe("ways on", () => {
       assert.equal(ask.match(/recovery code/g).length, 1, page)
       const before = ask.slice(0, ask.search(/<p>(?:No passkey on this device\? )?<a href="recover"[^>]*>Use your recovery code<\/a>(?: instead)?\.<\/p>/))
       assert.match(ask.slice(0, ask.indexOf('<a href="recover"')), /No passkey on this device\?/, page)
-      assert.match(before, /class="primary"/, page)
+      assert.match(before, /class="primary(?: wide)?"/, page)
       assert.equal((before.match(/<div\b/g) ?? []).length, (before.match(/<\/div>/g) ?? []).length, `${page}: in no block of its own`)
     }
   })
@@ -3700,16 +3602,14 @@ describe("ways on", () => {
     assert.match(read("../src/devices.html").match(/<section id="list" hidden>[\s\S]*?<\/section>/)[0], /can still open a CYFR for a while, usually up to five minutes\./)
   })
 
-  test("each page that a person comes to with an @name or without one has both their ways, alike and neither smaller", () => {
-    for (const [page, first, words] of [["sign", "use-passkey", "You go on to this CYFR then, and its administrators decide who comes in."], ["device", "match", "You come back here and compare the name and the code then."]]) {
-      const html = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
-      const [, ways] = html.match(/<div class="ways" id="ways">([\s\S]*?)\n<\/div>\n<\/div>\n/)
-      assert.deepEqual([...ways.matchAll(/<h2[^>]*>([^<]+)</g)].map(([, title]) => title), ["I have an @name", "I am new to CYFR"], page)
-      assert.deepEqual([...ways.matchAll(/class="(?:button )?primary" id="([^"]+)"/g)].map(([, id]) => id), [first, "new-link"], page)
-      assert.ok(ways.includes(`<p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>\n<p>Get it first. ${words}</p>`), page)
-      assert.ok(html.indexOf(ways) < html.indexOf("No passkey on this device?"), page)
-      assert.ok(html.indexOf('id="ask-error"') < html.indexOf(ways), `${page}: what went wrong is said where both ways are in sight`)
-    }
+  test("a person who comes from a CYFR has a way with an @name and one without, alike and neither smaller", () => {
+    const html = readFileSync(new URL("../src/sign.html", import.meta.url), "utf8")
+    const [, ways] = html.match(/<div class="ways" id="ways">([\s\S]*?)\n<\/div>\n<\/div>\n/)
+    assert.deepEqual([...ways.matchAll(/<h2[^>]*>([^<]+)</g)].map(([, title]) => title), ["I have an @name", "I am new to CYFR"])
+    assert.deepEqual([...ways.matchAll(/class="(?:button )?primary" id="([^"]+)"/g)].map(([, id]) => id), ["use-passkey", "new-link"])
+    assert.ok(ways.includes("<p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>\n<p>Get it first. You go on to this CYFR then, and its administrators decide who comes in.</p>"))
+    assert.ok(html.indexOf(ways) < html.indexOf("No passkey on this device?"))
+    assert.ok(html.indexOf('id="ask-error"') < html.indexOf(ways), "what went wrong is said where both ways are in sight")
   })
 
   // Whatever keeps a person's passkeys gives a new one to each computer that is
@@ -3737,8 +3637,8 @@ describe("ways on", () => {
     const ends = "Every browser and CYFR app of yours is signed out"
     for (const page of ["new", "sign", "recover", "devices", "publishing"]) assert.doesNotMatch(html(page).replace(ends, ""), /\bapp\b|\bbox\b|approve/i, page)
     assert.ok(html("devices").includes('The passkey you are using cannot remove itself. Add one below, reload this page and use that one. Or use <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
-    assert.match(html("device").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1], /<h1>Your device is on your account<\/h1>\s*<p>Go back to the CYFR app to finish\.<\/p>/)
-    assert.match(html("device"), /<a class="button primary" id="return" hidden>Return to the CYFR app<\/a>/)
+    assert.match(html("device").match(/<section id="signed" hidden>([\s\S]*?)<\/section>/)[1], /<h1>Return to the CYFR app<\/h1>\s*<p>Go back to the app\./)
+    assert.match(html("device"), /<button type="button" class="primary wide" id="return" hidden>Return to the CYFR app<\/button>/)
   })
 
   test("the terms and the privacy policy are a link on every page, whatever it shows, in a tab of their own", () => {
