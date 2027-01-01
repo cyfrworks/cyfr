@@ -8,15 +8,21 @@
 
 import { basename } from "node:path";
 
+import { until } from "../../web/prism/test/browser.mjs";
+
 /** What a page or a card says by which it is known. */
 export const SAYS = {
-  /** The window's title, as long as nothing in it is new to its person. */
-  title: "CYFR",
+  /** The window's title at the home at `host`, as long as nothing there is new to its person. */
+  title: (host) => `${host} · CYFR`,
+  /** What the program is called, in that title too, while a card waits at another home that was set aside. */
+  elsewhere: "CYFR · 1 card waiting elsewhere",
   signIn: "Sign in to CYFR",
   browser: "Go on in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
   signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
   first: "Add a CYFR",
+  /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
+  another: "Add a CYFR…",
   live: (host) => `Live · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Add a model key so your Aqua can reply",
@@ -44,8 +50,8 @@ export const SAYS = {
 export function pages(desk) {
   const presses = (called) => desk.presses("button", called);
   /** Types the link to a home where the page asks for it, which opens it once it has let this computer in. */
-  async function adds(field, host, link) {
-    await desk.types("entry", field, link);
+  async function adds(host, link) {
+    await desk.types("entry", "Link", link);
     await presses("Add");
     await desk.sees(SAYS.live(host));
     await desk.sees(SAYS.keyless);
@@ -56,15 +62,29 @@ export function pages(desk) {
       await desk.sees(SAYS.browser);
     },
 
-    looksAtHomes: () => presses("Your CYFRs"),
+    /** Has the menu come up at the name of the home that is shown. */
+    async looksAtHomes() {
+      await presses(await until("the name of the home that is shown", async () => /^button: (.+, your CYFRs)$/m.exec(await desk.shows())?.[1]));
+      await desk.sees(SAYS.another);
+    },
+    /** Puts it away, chooses nothing, and reads what is before them again. What comes as fast as the press that closed a menu opens none. */
+    async leavesMenu() {
+      await desk.keys("Escape");
+      await until("the menu's end", async () => !(await desk.shows()).includes(SAYS.another));
+      await desk.sees("your CYFRs");
+    },
     /** Adds their first home, for which the app asks as they have none. */
-    addsFirst: (host, link) => adds("Link", host, link),
-    /** Adds another, with the page of their homes before them. */
-    adds: (host, link) => adds("Add a CYFR", host, link),
-    /** Opens the home at `host` by its row, which says after its name how it stands. */
+    addsFirst: adds,
+    /** Adds another, by the menu. */
+    async adds(host, link) {
+      await app.looksAtHomes();
+      await desk.presses("menu item", SAYS.another);
+      await adds(host, link);
+    },
+    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu. */
     async opens(host) {
       await app.looksAtHomes();
-      await presses(`${host}…`);
+      await desk.presses("menu item", host);
     },
     /** The same, until it is there. */
     async goes(host) {
@@ -86,6 +106,21 @@ export function pages(desk) {
       await presses("Show");
     },
 
+    /** Begins the thread `title`, and is in it. */
+    async begins(title) {
+      await desk.presses("summary", "Begin a thread");
+      await desk.types("entry", "Title", title);
+      await presses("New thread");
+      await app.isIn(title);
+    },
+    /** Sees that the thread before them is `title`. */
+    isIn: (title) => until(`the thread ${title}`, async () => (await desk.shows()).split("\n").includes(`heading: ${title}`)),
+    /** Goes to today's. */
+    async goesToToday() {
+      await presses("Today");
+      await app.isIn("Today");
+    },
+
     looksAtSettings: () => presses("Settings"),
     /** Fills in the form for the credential `name`, and sends it. */
     async asksToStore(name, secret) {
@@ -103,6 +138,12 @@ export function pages(desk) {
     allows: () => desk.answers("Allow once"),
     allowsAlways: () => desk.answers("Always allow"),
     cancels: () => desk.answers("Cancel"),
+    setsAside: () => desk.answers("Later"),
+    /** Takes up again the one card that they set aside, by the program's menu, which is called by what it says of it. */
+    async takesUp() {
+      await desk.presses("menu", SAYS.elsewhere);
+      await desk.presses("menu item", "1 card waiting");
+    },
     /** Puts away what the app only tells them. */
     closes: () => presses("Close"),
 
