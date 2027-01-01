@@ -21,8 +21,11 @@ use super::whose::{Keyboard, Place};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Desktop {
     /// The front is for the last press alone, and a window that is put away is known as
-    /// that at once: Windows, or a Mac.
+    /// that at once: a Mac.
     TellsAtOnce,
+    /// The same, and no window says that it has the keyboard, or has it no more. The
+    /// system says so, and is asked: Windows.
+    IsAsked,
     /// The same, and it says that later than who has the keyboard: X11.
     TellsLate,
     /// Every new window has the front, and it never says that one is put away: GNOME
@@ -234,6 +237,9 @@ impl World {
 
     /// A window says so, for as long as it is there.
     fn tells(&mut self, label: &'static str, has: bool) {
+        if self.desktop == Desktop::IsAsked {
+            return self.comes(Does::Decides);
+        }
         if let Some(Window { nth, .. }) = self.of(label) {
             self.comes(Does::Told((label, nth), has));
         }
@@ -426,7 +432,7 @@ impl World {
     fn is_away(&self, label: &'static str) -> bool {
         let is = self.of(label).is_some_and(|it| it.is_away);
         match self.desktop {
-            Desktop::TellsAtOnce => is,
+            Desktop::TellsAtOnce | Desktop::IsAsked => is,
             Desktop::TellsLate => is && self.keyboard != Keyboard::In(label),
             Desktop::NewInFront => false,
         }
@@ -446,6 +452,12 @@ impl World {
     }
 
     fn settles_who(&mut self) {
+        if self.desktop == Desktop::IsAsked {
+            for (label, has) in self.keyboard.missed(self.front) {
+                let nth = self.of(label).map_or(0, |it| it.nth);
+                self.does(Does::Told((label, nth), has));
+            }
+        }
         self.finds(self.keyboard.found(|label| self.place(label), self.now));
     }
 
@@ -712,6 +724,7 @@ fn nothing_is_lost_or_unheard_in_any_order() {
                 for (is_unsent, has_card) in [(false, false), (true, false), (false, true)] {
                     for desktop in [
                         Desktop::TellsAtOnce,
+                        Desktop::IsAsked,
                         Desktop::TellsLate,
                         Desktop::NewInFront,
                     ] {
@@ -741,5 +754,5 @@ fn nothing_is_lost_or_unheard_in_any_order() {
         wrongs.len(),
         wrongs.join("\n")
     );
-    assert_eq!(tried, (64 * 4 + 512 * 8) * 4 * 3 * 3);
+    assert_eq!(tried, (64 * 4 + 512 * 8) * 4 * 3 * 4);
 }

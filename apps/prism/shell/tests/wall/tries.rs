@@ -160,6 +160,11 @@ const TRIES: &[Try] = &[
         nothing_put_away_once_closed,
     ),
     #[cfg(windows)]
+    (
+        "whoever is at the application stays there as its page lets go of the keyboard",
+        here_without_the_page,
+    ),
+    #[cfg(windows)]
     ("both come by a press in the taskbar", both_by_the_taskbar),
     #[cfg(windows)]
     (
@@ -1418,6 +1423,25 @@ fn nothing_put_away_once_closed(app: &AppHandle) {
     sleep(NEVER);
     let asking = app.get_webview_window(SYSTEM).expect("it is there");
     assert!(!asking.is_minimized().expect("it says how it is"));
+}
+
+/// The page hears their next key all the same, and what is asked meanwhile is before
+/// them.
+#[cfg(windows)]
+fn here_without_the_page(app: &AppHandle) {
+    open(app, MAIN);
+    press(app, MAIN);
+    hears(app, r#"["pointerdown"]"#);
+    hand(&["drops", "1"]);
+    sleep(NEVER / 2);
+    hand(&["key", "a"]);
+    hears(app, r#"["pointerdown","keydown"]"#);
+    let drops = Command::new(HAND).args(["drops", "2000"]).spawn();
+    sleep(NEVER / 2);
+    open(app, SYSTEM);
+    let ended = ends(drops.expect("it was made"), COMES);
+    assert_eq!(ended, Some(0), "the page let go of it all the while");
+    asks_in_front(app);
 }
 
 /// Whether what CYFR asks was there before or came meanwhile.

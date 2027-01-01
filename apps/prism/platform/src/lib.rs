@@ -54,7 +54,9 @@ pub use system::{
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
-pub use system::{Still, active_in_vain, drawn, page_ends, shows_put_away, still};
+pub use system::{
+    Still, changes_front, drawn, is_in_front, page_ends, page_hears, shows_put_away, still,
+};
 #[cfg(any(target_os = "macos", windows))]
 pub use system::{hold, stands_alone};
 
