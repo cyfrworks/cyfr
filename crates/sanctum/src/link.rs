@@ -98,7 +98,7 @@ const OPENED_OFTEN: Refusal = Refusal::new(
 );
 
 /// Who had a computer of somebody's be expected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum By {
     /// Whose it is.
     You,
@@ -113,6 +113,14 @@ pub(crate) struct Expected {
     pub(crate) at: u64,
     pub(crate) until: u64,
     pub(crate) by: By,
+}
+
+impl Expected {
+    /// Whether it is so at `now`. Where the clock was put back meanwhile, nobody
+    /// is expected for longer than was said.
+    fn holds(&self, now: u64) -> bool {
+        now < self.until && self.until - now <= EXPECTS_MS
+    }
 }
 
 /// How far a peer reaches.
@@ -175,8 +183,8 @@ struct State {
     seated: u64,
     /// How often each joining peer asked in the minute that began then.
     asks: BTreeMap<PeerKey, (u64, u32)>,
-    /// The accounts a computer of which is expected.
-    expected: BTreeMap<String, Expected>,
+    /// The accounts a computer of which is expected, each by whose word.
+    expected: BTreeMap<(String, By), Expected>,
     /// When an administrator had one of theirs be expected, within
     /// `OPENINGS_MS`.
     openings: BTreeMap<String, Vec<u64>>,
@@ -256,7 +264,7 @@ impl State {
 
     /// Whether a computer of anybody's is expected at `now`.
     fn expects(&mut self, now: u64) -> bool {
-        self.expected.retain(|_, expected| now < expected.until);
+        self.expected.retain(|_, expected| expected.holds(now));
         !self.expected.is_empty()
     }
 
@@ -304,8 +312,9 @@ impl Roster {
 
     /// Has a computer of `account`'s, and of nobody else's, say hello through the
     /// link once `tx` has committed, until the time this answers or until one has.
-    /// It lets nobody in. Whose account it is has it begin anew by asking again,
-    /// and nobody else puts its end off.
+    /// It lets nobody in. Whose account it is has it begin anew by asking again.
+    /// Nobody else puts the end off that they had said, and they are told nothing
+    /// of what that person had begun.
     pub(crate) fn expects(
         self: &Arc<Self>,
         tx: &WriteTx<'_>,
@@ -315,12 +324,13 @@ impl Roster {
         let now = tx.now().0;
         let mut openings = Vec::new();
         if by != By::You {
-            if let Some(expected) = self.expected(account, now) {
-                return Ok(expected);
-            }
             let state = self.state();
+            let theirs = state.expected.get(&(account.to_owned(), by));
+            if let Some(expected) = theirs.filter(|it| it.holds(now)) {
+                return Ok(*expected);
+            }
             let all = state.openings.get(account).into_iter().flatten().copied();
-            openings.extend(all.filter(|at| now.saturating_sub(*at) < OPENINGS_MS));
+            openings.extend(all.filter(|at| now.abs_diff(*at) < OPENINGS_MS));
         }
         if by == By::Administrator {
             if openings.len() >= MOST_OPENINGS {
@@ -339,27 +349,42 @@ impl Roster {
             if by != By::You {
                 state.openings.insert(account.clone(), openings);
             }
-            state.expected.insert(account, expected);
+            state.expected.insert((account, by), expected);
         });
         Ok(expected)
     }
 
-    /// Expects none of `account`'s any more once `tx` has committed: that was
-    /// called off, or it came.
-    pub(crate) fn expects_no_more(self: &Arc<Self>, tx: &WriteTx<'_>, account: &str) {
+    /// Expects none of `account`'s any more once `tx` has committed: it came, or
+    /// that was called off, and then by the word of `by` alone where that is
+    /// somebody's.
+    pub(crate) fn expects_no_more(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        account: &str,
+        by: Option<By>,
+    ) {
         let (roster, account) = (self.clone(), account.to_owned());
         tx.after_commit(move || {
-            let was = roster.state().expected.remove(&account).is_some();
+            let mut state = roster.state();
+            let before = state.expected.len();
+            let goes = |of: &(String, By)| of.0 == account && by.is_none_or(|by| by == of.1);
+            state.expected.retain(|of, _| !goes(of));
+            let was = state.expected.len() < before;
+            drop(state);
             if was {
                 roster.changed.send_modify(|times| *times += 1);
             }
         });
     }
 
-    /// That a computer of `account`'s is expected at `now`, if one is.
+    /// That a computer of `account`'s is expected at `now`, if one is, and of
+    /// several who said so by whose word for longest.
     pub(crate) fn expected(&self, account: &str, now: u64) -> Option<Expected> {
-        let expected = self.state().expected.get(account).copied();
-        expected.filter(|expected| now < expected.until)
+        let state = self.state();
+        let all = state.expected.iter().filter(|((of, _), _)| of == account);
+        let all = all.map(|(_, expected)| *expected);
+        all.filter(|expected| expected.holds(now))
+            .max_by_key(|expected| expected.until)
     }
 
     /// The link the newest open control channel brought, or none while none is
@@ -395,15 +420,17 @@ pub(crate) fn hears(
 
 /// Keeps the installation `peer` for the device `kid` of `person`'s, which waits
 /// for them there: it may come again and say hello, and nothing else, and nobody
-/// else comes in by it. One that is listed already stays as it is.
+/// else comes in by it. One that is listed already stays as it is. `waited` is
+/// whether the device had waited before.
 pub(crate) fn waits_at(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     peer: &PeerKey,
-    (person, kid): (&PersonRow, Digest),
+    (person, kid, waited): (&PersonRow, Digest, bool),
 ) -> Kept<()> {
     let rows = core.rows_mut(tx);
-    if rows.link_peer(peer)?.is_none() {
+    let known = rows.link_peer(peer)?;
+    if known.is_none() {
         rows.put_link_peer(&LinkPeerRow {
             key: *peer,
             person: person.id,
@@ -413,8 +440,13 @@ pub(crate) fn waits_at(
         })?;
         rows.drop_link_peers_by(&kid, Some(peer))?;
     }
-    // The computer that was expected has come.
-    core.link.expects_no_more(tx, &person.account);
+    // The computer that was expected has come. One that has its place here, its
+    // own or the one it had under another key, comes again and again for as long
+    // as it waits, and is none that was.
+    let comes_again = known.is_some_and(|row| waited || row.device == Some(kid));
+    if !comes_again {
+        core.link.expects_no_more(tx, &person.account, None);
+    }
     Ok(())
 }
 
@@ -485,14 +517,13 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, open: bool, now: u64) -> Kept<R
 
 /// Lists the installation `peer` as `person`'s, in the transaction that let
 /// them or their `device` in through it. A peer that stands already stays
-/// whose it is, and one they came through by a browser alone is the first
-/// device's of theirs that is let in through it: it stands for as long as
-/// that is. A device has one installation, the last it came through. One that is
-/// kept (`kept_for`) is for the one person it was of, and nobody else who comes
-/// through it is let in: whatever they brought is good at another. Of that
-/// person it is any device's where theirs was removed, since a computer that was
-/// given a new key has the installation it had, and where a restore suspended
-/// it, the one device's that it was of.
+/// that person's, and is the last device's of theirs that was let in through it:
+/// an installation is one computer's, which may have a new key of its own since,
+/// and it stands for as long as that device is let in. A device has one
+/// installation, the last it came through. One that is kept (`kept_for`) is for
+/// the one person it was of, and nobody else who comes through it is let in:
+/// whatever they brought is good at another. Where a restore suspended it, it is
+/// for the one device that it was of.
 pub(crate) fn came_through(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -515,7 +546,7 @@ pub(crate) fn came_through(
         _ => None,
     };
     let row = match stands {
-        Some(row) if row.person == person && row.device.is_none() && device.is_some() => {
+        Some(row) if row.person == person && device.is_some() && row.device != device => {
             LinkPeerRow { device, ..row }
         }
         Some(_) => return Ok(()),
@@ -819,7 +850,7 @@ impl Link {
                 let whose = here.into_iter().map(|(whose, _)| whose).collect();
                 return Ok(Knock::Whose(whose));
             };
-            let (_, expected) = door::expect(&core, tx, &account, Some(By::Server))?;
+            let (_, expected) = door::expect(&core, tx, &account, (By::Server, true))?;
             Ok::<_, Refusal>(Knock::Expected {
                 whose,
                 link: core.told_in(tx)?.link,

@@ -459,7 +459,8 @@ async fn an_opened_door_is_read_of_and_is_kept_open_by_no_administrator() {
         assert_eq!(read().await, Value::Null, "{nth}");
     }
     assert_eq!(why(by_her().await).1, "opened_often");
-    // Whoever runs the home, and he himself, do all the same.
+    // Whoever runs the home, and he himself, do all the same, each by their own
+    // word. He reads the one that lasts longest.
     let knocks = home.sanctum.link().expect(Some(his.clone())).await;
     assert!(matches!(knocks, Ok(Knock::Expected { .. })));
     assert_eq!(read().await["by"], "server");
@@ -569,4 +570,176 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
         let _old = opens(&link, "tcold").await;
         assert_eq!(told().await, Some(led("tcold")));
     }
+}
+
+/// Has `him` expect another computer of his.
+async fn expects_his(home: &Home, him: &Caller) {
+    let args = raw(json!({ "open": true }));
+    answer(call!(
+        home,
+        him,
+        PairingExpect,
+        PairingHandlers::expect,
+        args
+    ));
+}
+
+/// One of his waits already, which its home has say hello again every ten minutes.
+/// It is none that he expects, nor one of the six that an administrator has knock.
+#[tokio::test]
+async fn a_computer_that_waits_already_leaves_the_door_to_the_next_one() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let him = home.bob_comes(&me).await;
+    expects_his(&home, &him).await;
+    waits(home.greets_through(peer(1), &bob_and_device(), None).await);
+    let args = json!({ "account": bob().identifier, "open": true });
+    let by_her = call!(home, &me, DoorExpect, DoorHandlers::expect, raw(args));
+    answer(by_her);
+    for _ in 0..2 {
+        waits(home.greets_through(peer(1), &bob_and_device(), None).await);
+        assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
+    }
+    let another = home.adds_device(bob(), "bob-recovery");
+    waits(home.greets_through(peer(2), &another, None).await);
+    assert_eq!(home.reach(&peer(3)).await, Reach::Refused);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+}
+
+/// Whoever opened the door for somebody closes what they opened and nothing else,
+/// and is told nothing of what that person opened. The person closes it all.
+#[tokio::test]
+async fn each_who_opens_the_door_closes_their_own_and_its_person_all() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let him = home.bob_comes(&me).await;
+    let by_her = async |open: bool| {
+        let args = raw(json!({ "account": bob().identifier, "open": open }));
+        let expected = call!(home, &me, DoorExpect, DoorHandlers::expect, args);
+        answer(expected)["expected"]["expires_at"].clone()
+    };
+    let by_him = async |open: bool| {
+        let args = raw(json!({ "open": open }));
+        answer(call!(
+            home,
+            &him,
+            PairingExpect,
+            PairingHandlers::expect,
+            args
+        ));
+    };
+    by_him(true).await;
+    home.clock.advance_ms(MINUTE_MS);
+    // His ends in nine minutes, and she is told of ten of her own.
+    let hers = json!(home.clock.now().0 + 10 * MINUTE_MS);
+    assert_eq!(by_her(true).await, hers);
+    by_her(false).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    home.clock.advance_ms(9 * MINUTE_MS);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    by_her(true).await;
+    by_him(true).await;
+    by_him(false).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+}
+
+/// A device that was removed while its channel still goes lists no installation.
+#[tokio::test]
+async fn a_device_that_was_removed_lists_no_installation() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let let_in = home.lets_device_in(&me, &alice()).await;
+    let Caller::Person(device) = device_of(&let_in) else {
+        panic!("it is hers")
+    };
+    home.removes_device(&me, &alice()).await;
+    let refused = home.sanctum.devices().tunnel(&device, peer(1)).await;
+    assert_eq!(refused.unwrap_err().reason.as_str(), "device_not_let_in");
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+}
+
+/// A computer that was given a new key has the place it had, and is the one that
+/// was expected as it first comes. From then on it is one that waits.
+#[tokio::test]
+async fn a_computer_that_waits_under_a_new_key_leaves_the_door_open_too() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let him = home.bob_comes(&me).await;
+    expects_his(&home, &him).await;
+    waits(home.greets_through(peer(1), &bob_and_device(), None).await);
+    answer(home.settles(&him, &bob_and_device(), "admit").await);
+    let let_in = home.greets_through(peer(1), &bob_and_device(), None).await;
+    assert!(matches!(let_in, Ok(Greeted::LetIn(_))));
+    home.removes_device(&him, &bob_and_device()).await;
+    let anew = home.adds_device(bob_and_device(), "bob-recovery");
+    for reach in [Reach::Refused, Reach::Joining, Reach::Joining] {
+        expects_his(&home, &him).await;
+        waits(home.greets_through(peer(1), &anew, None).await);
+        assert_eq!(home.reach(&peer(2)).await, reach);
+    }
+}
+
+/// Nobody is expected for longer than was said, though the clock was put back.
+#[tokio::test]
+async fn a_clock_that_is_put_back_keeps_no_door_open() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let him = home.bob_comes(&me).await;
+    home.clock.advance_ms(72 * HOUR_MS);
+    expects_his(&home, &him).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    home.clock.set_back_ms(72 * HOUR_MS);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    not_let_in(home.greets_through(peer(1), &bob_and_device(), None).await);
+}
+
+/// Nobody is heard any more for somebody whose account is closed.
+#[tokio::test]
+async fn nobody_knocks_for_somebody_whose_account_is_closed() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let him = home.bob_comes(&me).await;
+    expects_his(&home, &him).await;
+    home.directory.close(&bob().identifier);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+}
+
+/// Nobody is heard any more for somebody who was removed.
+#[tokio::test]
+async fn nobody_knocks_for_somebody_who_was_removed() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let him = home.bob_comes(&me).await;
+    expects_his(&home, &him).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    super::door::keeps_out(&home, &me, &bob()).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    let args = json!({ "account": bob().identifier, "open": true });
+    let by_her = call!(home, &me, DoorExpect, DoorHandlers::expect, raw(args));
+    assert_eq!(why(by_her).1, "person_not_found");
+    let here = vec![alice().identifier];
+    let by_server = home.sanctum.link().expect(Some(bob().identifier)).await;
+    assert_eq!(by_server, Ok(Knock::Whose(here)));
+}
+
+/// What was told by a clock that was days ahead is taken by no device, and is told
+/// anew once that was put right.
+#[tokio::test]
+async fn ways_that_no_device_takes_are_told_anew() {
+    let home = home_with_ways(None);
+    let told = async || home.sanctum.ways().told().await.unwrap();
+    home.clock.advance_ms(72 * HOUR_MS);
+    drop(opens(&home.sanctum.link(), "tc1").await);
+    let ahead = told().await;
+    home.clock.set_back_ms(72 * HOUR_MS);
+    let now = home.clock.now().0;
+    assert!(!ahead.is_news(&home_key(), None, now));
+    let mut changed = home.sanctum.ways().changed();
+    changed.borrow_and_update();
+    let anew = told().await;
+    assert!(anew.is_news(&home_key(), None, now));
+    assert_eq!(anew.link, ahead.link);
+    assert!(changed.has_changed().unwrap());
+    assert_eq!(told().await, anew);
 }

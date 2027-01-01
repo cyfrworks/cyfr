@@ -172,7 +172,7 @@ impl DoorHandlers for Sanctum {
         Box::pin(self.core.store.write(Lane::Normal, move |tx| {
             drop(call.enter(tx)?);
             let args = call.args();
-            let by = args.open.then_some(By::Administrator);
+            let by = (By::Administrator, args.open);
             let (account, expected) = expect(&core, tx, &args.account, by)?;
             let Some(Expected { until, .. }) = expected else {
                 return Ok(DoorExpectAnswer::CalledOff { account });

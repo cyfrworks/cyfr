@@ -153,8 +153,9 @@ operations:
   # passkey of theirs. Whoever is not let in here is not found, whether or not
   # there is such an account, and no directory is asked for it. It hands out the
   # private link, so the kernel alone asks for it. Asked again while the door is
-  # open it changes nothing, and it opens for one person six times a day at the
-  # most. That person reads in `pairing.waiting` that an administrator opened it
+  # open by it, it changes nothing, and it opens for one person six times a day at
+  # the most. Where that person had it opened themselves, neither this nor calling
+  # it off touches that, and nothing is told of it. That person reads in `pairing.waiting` that an administrator opened it
   # and when, and not who: nobody but an administrator is told who is one.
   door.expect:
     summary: Let a computer of someone's knock, or call that off.

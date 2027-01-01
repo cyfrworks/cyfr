@@ -314,21 +314,24 @@ pub(crate) fn invite(
 }
 
 /// Has a computer of `named`'s, whom the home lets in, knock at the link for a
-/// while by the word of `by`, or none any more where that is nobody's. Nobody is
-/// let in by that: whoever comes waits for its person. Of an account that is not
-/// let in here it says that there is none, and asks no directory.
+/// while by the word of `by` where it is `open`, or none any more by it. Whose
+/// account it is calls off whatever there is, and anybody else what was their
+/// own. Nobody is let in by that: whoever comes waits for its person. Of an
+/// account that is not let in here it says that there is none, and asks no
+/// directory.
 pub(crate) fn expect(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     named: &str,
-    by: Option<By>,
+    (by, open): (By, bool),
 ) -> Result<(String, Option<Expected>), Refusal> {
     let (rows, named) = (core.rows(tx), account(named)?);
     let person = rows.person_of(&named)?.filter(|row| row.admitted);
     let account = person.ok_or(NO_PERSON)?.account;
-    let expected = by.map(|by| core.link.expects(tx, &account, by));
+    let expected = open.then(|| core.link.expects(tx, &account, by));
     if expected.is_none() {
-        core.link.expects_no_more(tx, &account);
+        let of = (by != By::You).then_some(by);
+        core.link.expects_no_more(tx, &account, of);
     }
     Ok((account, expected.transpose()?))
 }
