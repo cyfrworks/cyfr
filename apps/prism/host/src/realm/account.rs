@@ -298,6 +298,14 @@ impl Homes {
         }
     }
 
+    /// Whether this app waits for `link`: it sent its person to the page that
+    /// the link comes from, and that is open still. Anybody may write another.
+    pub fn awaits(&self, link: &str, now: Now) -> bool {
+        Return::parse(link).is_some_and(|back| {
+            self.grants.awaits(&back, now.wall) || self.sign_in.awaits(&back, now.wall)
+        })
+    }
+
     /// A link brought the person back from the system's browser.
     pub fn returned(&mut self, link: &str, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();

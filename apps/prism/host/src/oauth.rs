@@ -134,6 +134,16 @@ impl Grants {
         Ok(page)
     }
 
+    /// Whether `back` is the return of a grant that is open.
+    pub fn awaits(&self, back: &Return, now: Wall) -> bool {
+        let Return::Grant { state, .. } = back else {
+            return false;
+        };
+        let open = self.pending.iter().filter(|it| now < it.expires_at);
+        // Each is compared, so that how long it takes says nothing of which.
+        open.fold(false, |found, it| (it.state == *state) | found)
+    }
+
     /// The grant `back` returns, or that none waits for it. A sign-in's
     /// return is none of this.
     pub fn returned(&mut self, back: Return, now: Wall) -> Option<Returned> {

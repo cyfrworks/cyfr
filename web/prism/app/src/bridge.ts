@@ -81,7 +81,7 @@ export interface Handed {
 
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
-  /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the thread they had open, or the entry they signed to publish from there. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
+  /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the thread they had open, or the entry they signed to publish from there. A later one says the page `thread` with a thread where the host leads them there, as by a press on a notice. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
   home(home: Home, more: { bar?: boolean; draft?: string; page?: Page; thread?: string; entry?: string; signed?: true; refused?: Handed; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
@@ -205,7 +205,7 @@ export class HostBridge {
         for (const msg of waiting) this.post(msg);
       }
       if (restarted && this.#unread) this.post({ t: "unread", unread: true });
-      const page = first ? PAGES.find((name) => name === message.page) : undefined;
+      const page = first || (message.page === "thread" && typeof message.thread === "string") ? PAGES.find((name) => name === message.page) : undefined;
       const { refused } = message;
       const handed = isHeld(refused) && typeof refused.op === "string" && isHeld(refused.args) ? { refused: { op: refused.op, args: refused.args as Record<string, unknown>, why: typeof refused.why === "string" ? refused.why : "" } } : {};
       this.#to.home(home, { ...(first ? { bar: message.bar === true } : {}), ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), ...(page === "thread" && typeof message.thread === "string" ? { thread: message.thread } : {}), ...(page === "entries" && typeof message.entry === "string" ? { entry: message.entry } : {}), ...(message.signed === true ? { signed: true } : {}), ...handed, restarted });

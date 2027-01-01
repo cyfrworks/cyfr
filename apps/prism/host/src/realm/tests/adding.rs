@@ -129,6 +129,7 @@ impl App {
         }
         let (account, now) = (log.account(), self.now());
         let link = link_of(id, &account, &entry);
+        assert!(self.homes.awaits(&link, now));
         let mut acts = self.homes.returned(&link, now);
         let read = |log: &FakeLog| Directory::Answered {
             log: log.values(),
@@ -865,6 +866,7 @@ fn a_sign_in_that_nobody_here_asked_for_is_dropped_and_told() {
     let unasked = json!({"page": "notice", "notice": "unasked", "accounts": "account.example"});
     let mut app = App::asks_to_add(Lets::In);
     let (before, now) = (app.homes.sign_in.account().cloned(), app.now());
+    assert!(!app.homes.awaits(&link, now), "anybody may have written it");
     let acts = app.homes.returned(&link, now);
     app.done(acts);
     assert_eq!(app.shown["page"], unasked);
