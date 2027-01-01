@@ -249,7 +249,12 @@ fn a_home_that_did_not_let_the_device_in_this_time_is_told_of_and_tried_again() 
     rig.told(|channel, device, now| channel.text(&refused, device, now));
     assert_eq!(rig.closes(Close::TryAgain.code(), ""), [says.as_str()]);
 
-    // One that was let in before has nobody waiting for that.
+    // One that was let in before is told of what the home said, and not of its
+    // silence: nobody waits for that.
+    let mut rig = Rig::new(true);
+    rig.home.lets = Lets::Later;
+    rig.starts(None);
+    assert_eq!(rig.closes(Close::TryAgain.code(), ""), [says.as_str()]);
     let mut rig = Rig::new(true);
     rig.told(|channel, device, now| {
         channel.start(None, device, now);
@@ -640,7 +645,7 @@ fn what_the_device_asked_for_is_signed_once() {
             audience: home(),
             challenge: [nth; 32],
             expires_at: 1,
-            return_to: Address::parse("https://alice.example/login").unwrap(),
+            return_to: Address::parse("https://alice.example/login"),
             purpose: sign_in::Purpose::SignIn,
         }))
     };

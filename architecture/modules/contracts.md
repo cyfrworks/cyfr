@@ -148,7 +148,7 @@ These fields are the **authority fields**: changing any of them runs the fortres
 
 **The `door` field.** An operation may also declare `door: http`. It is then carried by the HTTP door alone, `POST /api/v2/call/<op>`: the generator writes the name into both of Prism's hosts' routing, a host refuses it from the application as an ordinary `op`, and Emissary refuses it on `/sync` ([emissary.md](emissary.md) §4.4). `canvas.asset` declares it, so asset pieces never stand on lane 0 ahead of a card ([canvas.md](canvas.md) §4.11). An operation without `door` is served by both doors. The field has nothing to do with Sanctum's `door` family (§4.6). `door` is part of the wire: it stays in the catalog digest (§4.2), and widening the `door: http` list or the `kernel_only` list is a stated decision recorded in [SECURITY.md](../SECURITY.md) first ([prism.md](prism.md) §5.5).
 
-**Host-only operations and streams.** Because a trusted host holds the session, every operation or stream that settles or reads cards, carries secrets, manages share audiences, or handles pairings is marked `kernel_only`:
+**Host-only operations and streams.** Because a trusted host holds the session, every operation or stream that settles or reads cards, carries secrets, manages share audiences, handles pairings, or tells whose session it is, is marked `kernel_only`:
 
 | Family | Operations and streams |
 |---|---|
@@ -157,7 +157,7 @@ These fields are the **authority fields**: changing any of them runs the fortres
 | `share` | `share.create`, `share.audience` |
 | `channel`, `pairing` | Every operation that pairs, creates an external token, or readmits |
 | `invitation` | `invitation.create` |
-| `session` | `session.end`, `session.lock`, `session.revoke`, `session.revoke_others` |
+| `session` | `session.end`, `session.lock`, `session.revoke`, `session.revoke_others`, `session.whose` |
 
 `vault.put` and `share.create` are what a host's own secret and share pages submit from the system surface. The application may ask its host to open a page, but it never fills in or submits one ([prism.md](prism.md) §4.7).
 

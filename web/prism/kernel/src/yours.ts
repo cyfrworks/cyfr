@@ -9,6 +9,7 @@
 
 import { aquaFace, drawing, shape } from "../../shared/src/aqua.ts";
 import { account, quoted } from "../../shared/src/names.ts";
+import { tile } from "../../shared/src/tile.ts";
 import { el } from "./dom.ts";
 import { type FormDialog, line } from "./form.ts";
 import type { Draws } from "./signin.ts";
@@ -25,6 +26,8 @@ export interface Pasted {
   /** The list, and how far down it its person was: it is there again as the host tells the page anew, so that no other row comes under a press. */
   list?: HTMLElement;
   scrolled?: number;
+  /** The CYFR whose three dots got the keyboard back as Escape put its menu away: where the list is drawn anew at that, they have it there. */
+  dots?: string;
 }
 
 /** Whether what is done with one CYFR beside opening it stands open in `within`: nothing is drawn under it meanwhile. */
@@ -55,6 +58,8 @@ interface Said {
 }
 
 const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or this computer cannot reach it.";
+/** What lets one in who is new is used up with the first of them, and nobody new is answered by the link then. */
+const USED_UP = "An invitation works once. Ask for a new link, or whether that CYFR is running.";
 const NOT_BY_LINK = "It may not be running, or may let no new computers in by its link right now.";
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
 const NOT_IN = "It answered, but this computer did not get in this time.";
@@ -117,11 +122,11 @@ function ofAdding(note: Note, host: string, home: string): Said | undefined {
 }
 
 /** The same of one that a private link leads to, whose address says nothing to anybody. */
-function ofLinked(note: Note): Said | undefined {
+function ofLinked(note: Note, invited?: true): Said | undefined {
   const [is, says, code] = noted(note);
   const adding: Record<string, Said> = {
     later: { says: "That CYFR can’t let you in right now.", tries: true, more: own(says) },
-    unreached: { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
+    unreached: invited ? { says: "Couldn’t connect. The invitation may have been used.", tries: true, more: USED_UP } : { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
     unrelayed: { says: "Couldn’t connect to that CYFR.", tries: true, more: NO_RELAY },
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
     elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
@@ -130,20 +135,6 @@ function ofLinked(note: Note): Said | undefined {
     other_directory: { says: "This app can’t sign in at that CYFR.", more: OTHER_ACCOUNTS },
   };
   return found(adding[is], code);
-}
-
-/** The colour of a CYFR's tile, by its address: the same wherever it is listed. */
-export function hue(address: string): number {
-  let h = 0;
-  for (const c of address) h = (h * 31 + (c.codePointAt(0) ?? 0)) >>> 0;
-  return h % 360;
-}
-
-/** A tile's letters: the first of its name's first two words, or of its one word, each a whole character. An apostrophe ends no word. */
-export function initials(name: string): string {
-  const words = name.replace(/['\u2019\u02BC]/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const first = (word: string | undefined) => [...(word ?? "?")][0] ?? "?";
-  return (words.length > 1 ? first(words[0]) + first(words[1]) : first(words[0])).toUpperCase();
 }
 
 /** The host of an address, as a person looks for it, or all of it where it is none. */
@@ -189,15 +180,16 @@ export function trouble({ says, code, tries, more: rest }: Said): HTMLElement {
 }
 
 /** The tile of the CYFR at `origin` that is called `name`. Where it stands in a line of words its letters are `drawn` and no text of that line. */
-export function tile(name: string, origin: string, drawn = false): HTMLElement {
-  const made = drawn ? el("span", { class: "tile", "aria-hidden": "true", "data-letters": initials(name) }) : el("span", { class: "tile", "aria-hidden": "true" }, initials(name));
+export function tiled(name: string, origin: string, drawn = false): HTMLElement {
+  const { letters, ground } = tile(name, origin);
+  const made = drawn ? el("span", { class: "tile", "aria-hidden": "true", "data-letters": letters }) : el("span", { class: "tile", "aria-hidden": "true" }, letters);
   // The document's policy takes no style that is written as text: the colour is set on the element itself.
-  made.style.setProperty("--hue", String(hue(origin)));
+  made.style.backgroundColor = ground;
   return made;
 }
 
 /** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody. Where it is stands in no `span`, as with `trouble`. */
-const named = (name: string, origin: string, byLink?: true) => [tile(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("small", { class: "host" }, byLink ? "Private link" : hostOf(origin))]))];
+const named = (name: string, origin: string, byLink?: true) => [tiled(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("small", { class: "host" }, byLink ? "Private link" : hostOf(origin))]))];
 
 /**
  * Draws the page of a person's CYFRs in `form`, for the presentation `mine`, and answers what is typed where a link
@@ -252,11 +244,11 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     return kept;
   }
 
-  // A CYFR is added: with none yet, or from the list, whose page is that CYFR's until it answers for good or its person lets go of it.
-  if (going || page.homes.length === 0) {
+  // A CYFR is added: with none yet, as its person asks for that, or from the list, whose page is that CYFR's until it answers for good or its person lets go of it.
+  if (going || page.adds || page.homes.length === 0) {
     const { home = "", by_link: byLink } = going ?? {};
-    const said = going?.note && (byLink ? ofLinked(going.note) : ofAdding(going.note, hostOf(home), home));
-    const back = going && page.homes.length > 0 ? [key("Your CYFRs", { stop: {} }, "plain")] : [];
+    const said = going?.note && (byLink ? ofLinked(going.note, going.invited) : ofAdding(going.note, hostOf(home), home));
+    const back = (going || page.adds) && page.homes.length > 0 ? [key("Your CYFRs", { stop: {} }, "plain")] : [];
     // Nothing is known of it yet: the link stands as it was sent, and only letting go of it is pressed.
     if (going && !said) {
       const sent = address({}, "Link");
@@ -279,14 +271,19 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const [press, ...others] = opens;
     const called = line({ required: "", maxlength: "80", value: name, "aria-label": "Name" });
     const dots = el("summary", { "aria-label": `More for ${name}` }, stroke(DOTS, "2.8"));
+    if (before?.dots === home) back = dots;
     const menu = el("div", {},
       guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [called], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
       guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes.", [more("It still lists this computer under Security. Remove it there too if you want it gone.")], () => does({ remove: { home } }), "Remove", "Keep")));
     const manage = el("details", { class: "manage" }, dots, menu);
+    menus.set(manage, home);
     manage.addEventListener("toggle", () => {
       manage.removeAttribute("data-up");
-      // Put away, the list is drawn as the host told it meanwhile.
-      if (manage.getAttribute("open") === null) return void shut();
+      // Put away, the list is drawn as the host told it meanwhile: that one knows by now whose three dots had the keyboard.
+      if (manage.getAttribute("open") === null) {
+        shut();
+        return void delete kept.dots;
+      }
       // Where there is no room under its row, as at the last that is seen, it opens upward.
       const within = manage.parentElement?.parentElement?.getBoundingClientRect();
       if (within && menu.getBoundingClientRect().bottom > within.bottom) manage.setAttribute("data-up", "");
@@ -307,27 +304,38 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     return el("div", { class: "cyfr" }, head, manage, ...(others.length > 0 ? [el("div", { class: "beside" }, ...others.map(([label, act]) => key(label, act, "quiet")))] : []), ...(said?.more ? [more(said.more)] : []));
   };
   const link = address({ required: "", placeholder: "Paste a link to add a CYFR" }, "Add a CYFR");
+  /** Whose each menu is, and the three dots that have the keyboard again. */
+  const menus = new Map<HTMLElement, string>();
+  let back: HTMLElement | undefined;
   const list = el("div", { class: "cyfrs" }, ...page.homes.map(row));
   void form.ask("Your CYFRs", "", [list, link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, above: first ? whom : [], below: first ? out : foot });
   // Its person is as far down the list as they were.
   if (before?.scrolled) list.scrollTop = before.scrolled;
-  /** Puts away whatever menu stands open, and answers whether one did. */
+  back?.focus();
+  /** Puts away whatever menu stands open, and answers which did. */
   const putAway = () => {
-    const open = [...list.querySelectorAll("details")].filter((made) => made.getAttribute("class") === "manage" && made.getAttribute("open") !== null);
+    const open = [...menus.keys()].filter((made) => made.getAttribute("open") !== null);
     for (const made of open) made.removeAttribute("open");
-    return open.length > 0;
+    return open;
   };
-  // A press beside an open menu puts it away, as one puts a menu away, and does nothing else: not what stands where it fell. Escape puts the menu away, and not the page.
+  // A press beside an open menu puts it away, as one puts a menu away, and does nothing else: not what stands where it fell. The menu went from under the pointer by that, so whatever is pressed next waits anew: the second press of two that follow fast opens nothing either.
   form.open?.addEventListener("click", (event) => {
-    const inIt = [...list.querySelectorAll("details")].some((made) => made.getAttribute("open") !== null && made.contains(event.target as Node));
-    if (inIt || !putAway()) return;
+    const inIt = [...menus.keys()].some((made) => made.getAttribute("open") !== null && made.contains(event.target as Node));
+    if (inIt || putAway().length === 0) return;
     event.preventDefault();
     event.stopPropagation();
+    guard.arm();
   }, true);
+  // Escape puts the menu away, and not the page: the keyboard is on the three dots that it opened the menu from.
   form.open?.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !putAway()) return;
+    if (event.key !== "Escape") return;
+    const [menu] = putAway();
+    if (!menu) return;
     event.preventDefault();
     event.stopPropagation();
+    const home = menus.get(menu);
+    if (home !== undefined) kept.dots = home;
+    menu.querySelector<HTMLElement>("summary")?.focus();
   }, true);
-  return { ...kept, address: link, list };
+  return Object.assign(kept, { address: link, list });
 }

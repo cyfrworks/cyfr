@@ -6,7 +6,7 @@
 // build and is named.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -50,4 +50,27 @@ test("the faces are drawn from the one version of the scroll there is", async (t
   await assert.rejects(drawings(at), /holds 0 versions/);
   for (const version of ["1.0.0", "1.0.1"]) await mkdir(join(scroll, version));
   await assert.rejects(drawings(at), /holds 2 versions/);
+});
+
+test("a set whose colour is anything but six hexadecimal digits fails the build, and so does a name that is no name", async (t) => {
+  const real = new URL("../../../seed/entries/local/s/cyfr/", import.meta.url);
+  const [version] = await readdir(real);
+  for (const [what, spoils] of [
+    ["a swatch", (set: any) => void (set.swatches[0].colour = "red")],
+    ["a swatch without a name", (set: any) => void (set.swatches[0] = "#82384c")],
+    ["a light", (set: any) => void (set.arcane.swatches[1].colour = "#55d5ef\"/><script>")],
+    ["a light's title", (set: any) => void (set.arcane.swatches[1].title = "<b>Sky</b>")],
+    ["a fur", (set: any) => void (set.palette.choices[0].colours.fur = "url(#x)")],
+    ["an upper-case colour", (set: any) => void (set.swatches[0].colour = "#82384C")],
+    ["a fur's name", (set: any) => void (set.palette.choices[0].name = "Logo tan")],
+  ] as const) {
+    const scroll = await mkdtemp(join(tmpdir(), "prism-set-"));
+    t.after(() => rm(scroll, { recursive: true, force: true }));
+    await cp(new URL(`${version}/skills/avatars/`, real), join(scroll, "1.0.0/skills/avatars"), { recursive: true });
+    const record = join(scroll, "1.0.0/skills/avatars/set.json");
+    const set = JSON.parse(await readFile(record, "utf8"));
+    spoils(set);
+    await writeFile(record, JSON.stringify(set));
+    await assert.rejects(drawings(pathToFileURL(`${scroll}/`)), /^Error: set\.json /, what);
+  }
 });

@@ -38,6 +38,7 @@ impl AthanorHandlers for Sanctum {
                 administrator: person.administrator,
                 athanor: athanor.id,
                 bytes: rows.stored(athanor.id)?,
+                invited_by: rows.invited_by(person.id)?,
                 name: rows.name(person.id)?.map(Name::into_text),
                 name_read: rows.name_answered(person.id)?,
                 person: person.id,
