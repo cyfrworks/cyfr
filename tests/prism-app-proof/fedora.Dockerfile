@@ -22,7 +22,6 @@ RUN dnf install --quiet -y --setopt=install_weak_deps=False \
     gnome-keyring \
     gobject-introspection \
     grim \
-    i3lock \
     libXcomposite \
     libXdamage \
     libXrandr \
@@ -50,8 +49,8 @@ RUN dnf install --quiet -y --setopt=install_weak_deps=False \
     xdg-utils \
     xdotool \
     xev \
+    xfce4-screensaver \
     xorg-x11-server-Xvfb \
-    xss-lock \
     xterm \
     xwininfo \
   && echo metadata_expire=never >>/etc/dnf/dnf.conf \

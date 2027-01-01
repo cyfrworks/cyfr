@@ -32,7 +32,7 @@ const text = async (done) => (await done).stdout.toString().trim();
 const laid = (from, to) => ["--mount", `type=bind,src=${from},dst=${to},readonly`];
 
 const PLATFORM = join(ROOT, "apps/prism/platform/proof/linux");
-/** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, and how it is told of an authority, of a package and of the version it has. */
+/** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, the locker of its own, and how it is told of an authority, of a package and of the version it has. */
 const SYSTEMS = {
   ".deb": {
     async built() {
@@ -42,12 +42,14 @@ const SYSTEMS = {
       await run("docker", ["tag", machine, name]);
       return text(run("docker", ["build", "--quiet", "--build-arg", `MACHINE=${name}`, HERE]));
     },
+    locker: "xss-lock",
     believes: "cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates",
     installs: "dpkg --install",
     version: "dpkg-query --show --showformat '${Version}' cyfr",
   },
   ".rpm": {
     built: () => text(run("docker", ["build", "--quiet", "--build-context", `platform=${PLATFORM}`, "--file", join(HERE, "fedora.Dockerfile"), HERE])),
+    locker: "xfce4-screensaver",
     believes: "cp /tls/root.crt /etc/pki/ca-trust/source/anchors/proof.crt && update-ca-trust",
     // Each way, over a newer one and over itself. rpm asks for a signature that
     // no package for Linux has; dnf does not, by which a person installs it
@@ -160,7 +162,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
   // Where a browser saves files, as a desktop has it.
   await ada("--pipe", "--wait", "sh", "-c", `mkdir -p ~/Downloads ~/.config && echo 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >~/.config/user-dirs.dirs`);
   let desk;
-  const screen = await screens[kind]({ name, root, ada, text, hand, desk: () => desk });
+  const screen = await screens[kind]({ name, root, ada, text, hand, locker: system.locker });
   desk = {
     releases,
     /** Which version the system says is installed. What follows a hyphen in a release's stands behind a tilde there. */
