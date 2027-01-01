@@ -171,6 +171,8 @@ async function ask(text) {
 }
 const ended = (turn) => until(`the end of turn ${turn}`, () => over(turns()[turn]) && turns()[turn], 60_000);
 const shown = () => page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [said.className, said.textContent]));
+/** The last that the thread shows comes to be `what`: it is drawn with the screen's next frame, after the socket carried it. */
+const comesToShow = (...what) => until("the last of the thread", async () => JSON.stringify((await shown()).slice(-what.length)) === JSON.stringify(what));
 const answered = (to) => ({ states: ["answered"], replies: [to] });
 /** How a turn ended and what was said in it. */
 const outcome = ({ states, replies }) => ({ states: states.slice(-1), replies });
@@ -369,7 +371,8 @@ try {
   const hello = await ask("Hello there");
   await answer("Use a credential", "Allow once");
   assert.deepEqual(outcome(await ended(hello)), answered("You said: Hello there"));
-  assert.deepEqual(await shown(), [["mine", "Hello there"], ["theirs", "You said: Hello there"]]);
+  await comesToShow(["mine", "Hello there"], ["theirs", "You said: Hello there"]);
+  assert.equal((await shown()).length, 2);
   const [first, ...more] = await model();
   assert.deepEqual([first.method, first.path, first.credential, first.body.model, more.length], ["POST", "/v1/responses", sha256(KEY), "gpt-5.2", 0]);
   step("a message begins a turn on the carried Locus, which waits at a card; allowed, the teller attaches the key and the answer comes back to the thread");
@@ -400,7 +403,7 @@ try {
   const late = await stop();
   assert.deepEqual(late.ok, { idle: {} });
   assert.deepEqual(outcome(turns().at(-1)), answered("You said: And on"));
-  assert.deepEqual((await shown()).at(-1), ["theirs", "You said: And on"]);
+  await comesToShow(["theirs", "You said: And on"]);
   step("a stop after the answer: nothing was going on, and the answer stays");
 
   const ends = { answered: 0, stopped: 0 };

@@ -146,7 +146,7 @@ impl Devices {
         let let_in = core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (held.rows_mut(tx), tx.now().0);
             let (person, mut device) = still_theirs(&rows, of, &kid)?;
-            if device.unread {
+            if person.unread {
                 return Err(UNREAD_SINCE);
             }
             // It was asked as the device stood then. What lets in a new one says

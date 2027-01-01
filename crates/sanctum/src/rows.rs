@@ -46,6 +46,9 @@ pub(crate) struct PersonRow {
     /// What they had asked for by then is over, whoever reads the account
     /// since.
     pub(crate) closed_after: Option<Seq>,
+    /// Whether the account was not read since a declared restore: what the
+    /// snapshot knew of it lets no device in.
+    pub(crate) unread: bool,
 }
 
 impl PersonRow {
@@ -276,15 +279,9 @@ pub(crate) struct DeviceRow {
     /// The account key that let it in, or had until a restore put it out.
     pub(crate) signer: Option<Digest>,
     pub(crate) state: DeviceState,
-    /// Whether a declared restore put it out, and its person has not let it
-    /// back in since: they do that with their passkey alone.
-    pub(crate) put_out: bool,
-    /// Whether it waits for its person since then: until they let it back in
-    /// or remove it.
+    /// Whether a declared restore put it out and it waits for its person since:
+    /// until they let it back in, with their passkey alone, or remove it.
     pub(crate) suspended: bool,
-    /// Whether its person's account was not read since then: what the snapshot
-    /// knew of it lets nobody back in.
-    pub(crate) unread: bool,
     pub(crate) at: u64,
     /// When it last connected, or was last connected. A device that is connected
     /// is here now, whatever this says.
@@ -304,7 +301,7 @@ pub(crate) enum EndedBy {
 }
 
 impl DeviceRow {
-    /// Whether its person removed it, or it ended: it does not even wait.
+    /// Whether its person removed it, or it ended, and no restore suspended it.
     pub(crate) fn is_out(&self) -> bool {
         self.state == DeviceState::Removed && !self.suspended
     }

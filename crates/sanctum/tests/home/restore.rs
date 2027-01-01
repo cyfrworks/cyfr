@@ -117,9 +117,12 @@ fn moved(machine: Machine, state: &str, on: &str) -> String {
 /// A row of `table` as a restore leaves it, or none where it leaves none.
 fn after(table: &str, mut row: Row) -> Option<Row> {
     match table {
-        "sanctum_people" | "sanctum_athanors" | "sanctum_shared_threads" => {
+        "sanctum_people" => {
             raised(&mut row, "security_rev");
+            // No device of theirs is let in until their account was read again.
+            set(&mut row, "unread", "1");
         }
+        "sanctum_athanors" | "sanctum_shared_threads" => raised(&mut row, "security_rev"),
         "sanctum_door" if row["kind"] == "invitation" => return None,
         "sanctum_answers" | "sanctum_ways" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
@@ -128,15 +131,10 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             // waited waits on.
             if row["state"] == "admitted" {
                 set(&mut row, "suspended", "1");
-                set(&mut row, "put_out", "1");
                 let now = arca::testkit::clock().now().0;
                 set(&mut row, "at", &now.to_string());
                 set(&mut row, "state", "removed");
                 set(&mut row, "certificate", "NULL");
-            }
-            // It is let in by nothing until its person's account was read again.
-            if row["put_out"] == "1" || row["state"] == "waiting" {
-                set(&mut row, "unread", "1");
             }
         }
         "sanctum_standings" => {
