@@ -135,7 +135,7 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
       const { person, account, revision, admitted, administrator, state, bytes: kept, erasable, erasable_at } = member;
       const made = row(
         names.shows(account),
-        el("span", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept${erasable_at === undefined ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
+        el("div", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept${erasable_at === undefined ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
         admitted && page.act(administrator ? "door.demote" : "door.promote", { account }, again),
         admitted && page.act("door.deny", { account }, () => tells(account, wasRemoved), undefined, person === me.person ? REMOVES_YOU : state === "erased" ? REMOVES_NOTHING : undefined),
         !admitted && state !== "purging" && lets("Let back in", account, revision, state === "erased" ? BEGINS_ANEW : COMES_BACK, () => tells(account, wasLetIn)),

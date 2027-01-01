@@ -35,7 +35,8 @@ use crate::{Shell, windows};
 const QUIT: &str = "quit";
 
 /// Where the menu at the name has its corner, from that of the page: under the
-/// name, which stands at the top of the application's strip in every window.
+/// name, which stands at the top of the application's strip in every window. It
+/// is in the page's own pixels, which are larger where its person reads large.
 const UNDER_THE_NAME: (i32, i32) = (8, 50);
 
 /// The press that the menu at the name may come up for: of a person who is at

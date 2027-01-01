@@ -175,6 +175,11 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
         }
     } else if *keyboard == Keyboard::In(label) {
         *keyboard = Keyboard::Left(label);
+        // What its person pressed before they left is for nothing that comes
+        // once they are back.
+        if label == MAIN {
+            presses::takes();
+        }
         looks(app, label);
     }
 }

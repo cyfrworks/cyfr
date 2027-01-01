@@ -4,7 +4,7 @@
 //! What a guest's call is really held in: while it carries a document, which
 //! the run's budget counts by its text (`cyfr_runner::budget::call_room`)
 //! whatever a tree of it would take, and while its end's event waits for the
-//! control channel.
+//! control channel. And what is left of it where that is given back.
 
 #![allow(unsafe_code)]
 
@@ -13,27 +13,54 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cyfr_runner::attempt::Host;
+use cyfr_runner::boundary;
 use cyfr_runner::budget::{Budget, call_room};
 use cyfr_runner::control::{Event, Meta, QUEUED_LINES, Writer};
 use cyfr_runner::imports::bindings::cyfr::host::invoke::Child;
+use cyfr_runner::imports::http::Url;
 use cyfr_runner::imports::{Run, events, invoke, storage};
 use cyfr_runner::wire::{Document, read, request_body};
+use prima::digest::Digest;
 use prima::locus::authority::Limits;
 use serde_json::json;
+use wasmtime::component::Val;
 
-use crate::invoke::here;
-use crate::support::{self, Job, PROBE, Reply};
+use crate::boundary::export;
+use crate::invoke::{here, here_fetching};
+use crate::support::{self, Job, PROBE, Reply, call};
 
-/// The system's allocator, which counts what each thread has of it.
+/// A key a reagent hands over, and the same in the base64 that bytes go to
+/// CYFR in.
+const KEY: &str = "sk-live-0123456789abcdef";
+const KEY_IN_BASE64: &str = "c2stbGl2ZS0wMTIzNDU2Nzg5YWJjZGVm";
+
+/// The system's allocator, which counts what each thread has of it, and how
+/// often the key was in what the thread gave back.
 struct Counting;
 
 thread_local! {
     /// The bytes the thread has, and the most it had.
     static HELD: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    /// How many blocks it gave back with the key in them, a block that a text
+    /// outgrew among them. None where nobody asks.
+    static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Whether the key is in the `size` bytes at `at`.
+///
+/// # Safety
+/// The bytes are the caller's to read.
+unsafe fn has_key(at: *const u8, size: usize) -> bool {
+    [KEY, KEY_IN_BASE64].iter().any(|key| {
+        // SAFETY: both are as long as is said, the first by the caller's promise.
+        let found = unsafe { libc::memmem(at.cast(), size, key.as_ptr().cast(), key.len()) };
+        !found.is_null()
+    })
 }
 
 // SAFETY: every call goes to the system's allocator as it came.
@@ -51,6 +78,13 @@ unsafe impl GlobalAlloc for Counting {
         let _ = HELD.try_with(|held| {
             let (now, most) = held.get();
             held.set((now.saturating_sub(layout.size()), most));
+        });
+        let _ = LEFT.try_with(|left| {
+            if let Some(times) = left.get() {
+                // SAFETY: the block is the caller's until it is given back.
+                let has_key = unsafe { has_key(at, layout.size()) };
+                left.set(Some(times + usize::from(has_key)));
+            }
         });
         // SAFETY: the caller's own promise.
         unsafe { System.dealloc(at, layout) }
@@ -88,6 +122,156 @@ fn a_calls_arguments_are_held_in_what_they_are_counted_by() {
     }
 }
 
+/// How often the key was given back since this was asked last.
+fn left() -> usize {
+    LEFT.replace(Some(0)).unwrap_or(0)
+}
+
+/// A key may stand in the path that a relative `Location` is joined to. A text
+/// that grows leaves what it held where it was, which is seen here as well as
+/// what is dropped as it is.
+#[test]
+fn a_redirect_leaves_nothing_of_the_request_it_is_joined_to() {
+    left();
+    let mut text = KEY.to_owned();
+    text.push_str("/getFile");
+    assert_eq!(left(), 1, "what it outgrew");
+    drop(text);
+    assert_eq!(left(), 1, "and it, as it was");
+
+    let url = |text: &str| Url::parse(text).expect("a URL");
+    let asked = url(&format!(
+        "https://api.example.test/bot{KEY}/getFile?key={KEY}"
+    ));
+    for leads in [
+        "next/one-that-is-longer-than-what-stood-there-before",
+        "./next",
+        "../next",
+        "/next",
+        "?page=2",
+        "//other.example.test/next",
+        "https://other.example.test/next",
+    ] {
+        let leads_to = url(leads);
+        left();
+        drop(asked.merge(&leads_to).canonical());
+        assert_eq!(left(), 0, "{leads}");
+    }
+}
+
+/// An answer that passes its room is cleared as far as it was written.
+#[test]
+fn nothing_of_an_answer_is_left_whether_or_not_it_has_room() {
+    let names = export("t14");
+    let answer = [Val::List(vec![Val::String(KEY.to_owned()); 9])];
+    for (room, fits) in [(usize::MAX, true), (5 * KEY.len(), false)] {
+        left();
+        let text = boundary::result(&names, &answer, room);
+        assert_eq!(text.is_ok(), fits);
+        drop(text);
+        assert_eq!(left(), 0, "{room}");
+    }
+}
+
+/// Whatever a reagent hands over, and the arguments its run was called with,
+/// are cleared wherever the runner gives them back, also where the run is
+/// stopped. What Wasmtime has of the arguments it frees before the guest
+/// begins.
+#[tokio::test]
+async fn nothing_a_run_was_given_is_given_back_as_it_was() {
+    let text = json!({ "key": KEY }).to_string();
+    let request = |members: serde_json::Value| {
+        let mut request = json!({
+            "method": "post", "url": format!("https://api.example.test/bot{KEY}/getFile"),
+            "headers": [["x-note", KEY]], "body": KEY_IN_BASE64, "fill": 0, "end": true,
+        });
+        let members = members.as_object().expect("members").clone();
+        request.as_object_mut().expect("a request").extend(members);
+        json!({ "fetch": request })
+    };
+    let child = json!({
+        "reference": "r:local.probe:0.1.0", "function": "f", "args": text,
+    });
+    let ops = [
+        // It has begun, and goes on once it is looked at.
+        json!({ "tool": ["begins", "a", "{}"] }),
+        json!({ "write": ["a.txt", KEY_IN_BASE64] }),
+        json!({ "emit": text }),
+        json!({ "tool": ["t", "a", text] }),
+        json!({ "child": child }),
+        json!({ "ask": { "action": "a", "summary": KEY, "operation": "o" } }),
+        request(json!({})),
+        // The service never answers this one.
+        request(json!({ "connection": "api_key" })),
+    ];
+    let job = Job::new(
+        PROBE,
+        &call("test:probe/api@0.1.0#in-turn", json!({ "ops": ops })),
+    );
+    let (goes_on, waits) = std::sync::mpsc::channel();
+    let is_sent = Arc::new(AtomicBool::default());
+    let (calls, sent) = (Arc::new(Mutex::new(Vec::new())), is_sent.clone());
+    let (runner, _relay, _control) = here_fetching(
+        &job,
+        Box::new(move |call, _| match call.op.as_str() {
+            "tool_call" if call.args["name"] == "begins" => {
+                waits.recv().expect("it is looked at");
+                Reply::Ok(json!(""))
+            }
+            "storage" => Reply::Ok(json!({ "path": "a.txt", "written": true, "size": 24 })),
+            "push_deltas" => Reply::Ok(json!([r#"{"ok":true,"sequence":"1.0"}"#])),
+            _ => Reply::Error("guest_error", json!({ "type": "t", "message": "No." })),
+        }),
+        Box::new(move |_, _| {
+            sent.store(true, Ordering::Release);
+            Vec::new()
+        }),
+        calls.clone(),
+    )
+    .await;
+    let asked = || -> Vec<String> {
+        let calls = calls.lock().expect("the calls");
+        calls.iter().map(|call| call.op.clone()).collect()
+    };
+    let run = Arc::new(run_on(runner, &job));
+    let engine = run.runner.engine.clone();
+    let component = engine.kept(Digest::of(&job.reagent)).expect("its compile");
+    let mut runs = Box::pin(engine.run(&component, run.clone(), job.input.clone().into()));
+    let begins = async {
+        while asked().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::select! {
+        ended = &mut runs => panic!("{ended:?}"),
+        () = begins => {}
+    }
+    left();
+    goes_on.send(()).expect("it waits");
+    let sends = async {
+        while !is_sent.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::select! {
+        ended = &mut runs => panic!("{ended:?}"),
+        () = sends => {}
+    }
+    assert_eq!(left(), 0, "as it made its calls");
+    let of_each = [
+        "tool_call",
+        "storage",
+        "push_deltas",
+        "tool_call",
+        "admit_child",
+        "question_ask",
+        "egress_pin",
+    ];
+    assert_eq!(asked(), of_each);
+    drop(runs);
+    assert_eq!(left(), 0, "as it was stopped");
+}
+
 /// A run of `parent`'s on a runner whose service answers its calls by
 /// `script` and reads no more of the control channel, which is full.
 pub(crate) async fn unread(parent: &Job, script: support::Script) -> Run {
@@ -107,6 +291,11 @@ pub(crate) async fn unread(parent: &Job, script: support::Script) -> Run {
         assert_eq!(sent, Ok(()));
         tokio::task::yield_now().await;
     }
+    run_on(runner, parent)
+}
+
+/// A run of `parent`'s on `runner`.
+fn run_on(runner: cyfr_runner::attempt::Runner, parent: &Job) -> Run {
     let host = Host::new(
         cyfr_runner::host::Caller {
             keyed: parent.keyed(),

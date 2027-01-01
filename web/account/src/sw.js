@@ -8,19 +8,36 @@
 // served from the cache when the network fails or is slower than
 // NETWORK_MS, each under its address without the fragment, which may hold
 // a request. Nothing else is touched: config.json, the directory's log and
-// the registry always go to the network.
+// the registry always go to the network. What it keeps is of its own build
+// alone, whose mark every file has in it and the store in its name. It is the
+// whole set or none: where one file does not come the worker is not installed,
+// so the one before stays with its set, and the browser tries again at the next
+// visit.
 
-const CACHE = "cyfr-account-v1"
+import {BUILD} from "./build_mark.js"
+
+const CACHE = `cyfr-account-${BUILD}`
 const FILES = ["new", "sign", "device", "recover", "devices", "publishing", "account.js", "account.css"]
 const NETWORK_MS = 3000
 
 const kept = (url) => url.origin === self.location.origin && FILES.some((file) => new URL(file, self.registration.scope).pathname === url.pathname)
 
+/** Keeps `response` in `cache` under `address`, where it is whole and of this build. Answers whether it is. */
+async function keep(cache, address, response) {
+  if (!response.ok || response.redirected || !(await response.clone().text()).includes(BUILD)) return false
+  await cache.put(address, response)
+  return true
+}
+
 self.addEventListener("install", (event) => {
+  const fetched = async (cache, file) => {
+    const {href} = new URL(file, self.registration.scope)
+    if (!(await keep(cache, href, await fetch(href)))) throw new Error(`not of this build: ${file}`)
+  }
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => Promise.all(FILES.map((file) => cache.add(new URL(file, self.registration.scope)).catch(() => {}))))
+      .then((cache) => Promise.all(FILES.map((file) => fetched(cache, file))))
       .then(() => self.skipWaiting())
   )
 })
@@ -49,7 +66,7 @@ async function respond(request) {
       fetch(request),
       new Promise((_resolve, reject) => setTimeout(() => reject(new Error("slow")), NETWORK_MS))
     ])
-    if (response.ok && !response.redirected) await cache.put(page.href, response.clone())
+    await keep(cache, page.href, response.clone())
     return response
   } catch (error) {
     const cached = await cache.match(page.href)

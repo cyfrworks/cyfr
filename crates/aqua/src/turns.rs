@@ -29,6 +29,7 @@ use prima::{
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::{Execution, GoOn, Sanctum, TurnClaim, Widening, asking};
+use tokio::sync::watch;
 
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain;
@@ -49,6 +50,7 @@ use crate::tables::{
     ThreadKind, ThreadRow, TurnRow, UNANSWERED, Via, integer, json as written, maybe, settled_as,
 };
 use crate::threads::{self, Threads};
+use crate::unanswered::{self, Unexplained};
 
 /// What whoever asked is told where nothing can begin for it.
 const NOT_BEGUN: &str = "This is not answered yet: something it takes to begin could not be read \
@@ -466,6 +468,7 @@ pub(crate) struct Turns<'r, 't, 'x> {
     pub(crate) sanctum: &'r Sanctum,
     pub(crate) opus: &'r Opus,
     pub(crate) hand: &'r Hand,
+    pub(crate) unexplained: &'r watch::Sender<Unexplained>,
 }
 
 impl<'x> Turns<'_, '_, 'x> {
@@ -1852,6 +1855,11 @@ impl<'x> Turns<'_, '_, 'x> {
         if was_live && !turn.live {
             // What it said and put there stands from here on.
             self.rows.signal(LISTED.within(self.rows.scope()));
+            if let Some(why) = unanswered::unexplained(&turn.state.phase) {
+                let (why, told) = (why.to_owned(), self.unexplained.clone());
+                let counts = move |all: &mut Unexplained| *all.entry(why).or_default() += 1;
+                self.tx.after_commit(move || told.send_modify(counts));
+            }
         }
         // Whatever this did to its calls, none may be left that waits.
         self.is_calling()?;

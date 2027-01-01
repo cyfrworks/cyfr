@@ -359,9 +359,15 @@ pub(crate) fn live(home: &impl HomeLooks, run: RunId) -> Result<Option<Live>, St
 
 /// The attempt is given out, to be over by `deadline`, however long it waited
 /// at cards.
-pub(crate) fn give_out(home: &impl HomeRows, run: RunId, deadline: u64) -> Result<(), StoreError> {
+pub(crate) fn give_out(
+    home: &impl HomeRows,
+    run: RunId,
+    deadline: u64,
+    claim_until: u64,
+) -> Result<(), StoreError> {
     let run = run.to_string();
     let given = [
+        ("claim_until", stored(claim_until)),
         ("deadline", stored(deadline)),
         ("run_id", Value::Text(&run)),
     ];

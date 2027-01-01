@@ -222,9 +222,15 @@ func appendSeen(out []byte, previous string, next byte, start, end uint64) []byt
 }
 
 // End is what the masker holds when the output ends: nothing, or
-// [REDACTED] in place of a value's beginning, which is never released.
+// [REDACTED] in place of a value's beginning, which is never released. What
+// the mask that is out covers already is under that one: where it covers all
+// that came, there is no second.
 func (m *Masker) End() []byte {
-	if m.settled == m.came {
+	masked := m.settled
+	for at := m.came - uint64(len(m.held)); at < masked; at++ {
+		masked = max(masked, at+uint64(m.whole[at]))
+	}
+	if masked >= m.came {
 		return nil
 	}
 	return []byte(maskMarker)

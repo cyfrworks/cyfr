@@ -43,6 +43,7 @@ use opus::Opus;
 use prima::task::BoxFuture;
 use prima::{Class, Refusal};
 use sanctum::{Execution, Sanctum};
+use tokio::sync::watch;
 
 use engine::Engine;
 use hand::{Doing, Hand};
@@ -54,6 +55,7 @@ pub use messages::{Attaching, Messages, POSTED};
 pub use notes::{NoteBy, Notes};
 pub use threads::{NewThread, ThreadChange, Threads};
 pub use turns::ENDED;
+pub use unanswered::Unexplained;
 
 /// Aqua's tables, what it says in the home's outbox and what it hears of
 /// there, for `Store::open`.
@@ -84,9 +86,17 @@ impl Aqua {
                 opus,
                 canvas,
                 hand: Hand::default(),
+                unexplained: watch::Sender::default(),
             },
             shipped: None,
         }
+    }
+
+    /// Why turns that ended since the home opened came to no answer, where their
+    /// person is told only that nothing runs or that something went wrong: for
+    /// whoever looks after the home.
+    pub fn unexplained(&self) -> watch::Receiver<Unexplained> {
+        self.engine.unexplained.subscribe()
     }
 
     /// The same, bringing each athanor what is `shipped` of Aqua. Without it
