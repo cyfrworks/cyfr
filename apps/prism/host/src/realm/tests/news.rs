@@ -115,6 +115,14 @@ impl App {
         self.done(acts);
     }
 
+    /// The home takes back the card that it asked.
+    fn takes_back(&mut self, name: &str, nth: u8) {
+        let mut over = line(nth);
+        over["revision"] = 1.into();
+        over["state"] = "withdrawn".into();
+        self.card(name, &over);
+    }
+
     fn turns_telling(&mut self) {
         let now = self.now();
         let acts = self.homes.pressed(Entry::Tells, now);
@@ -500,21 +508,110 @@ fn a_press_leads_to_that_home_and_that_thread() {
     assert!(app.told().is_empty());
 }
 
+/// What is asked is before them instead. However it is over, and whoever ends
+/// it, the press of before leads nowhere.
 #[test]
-fn a_press_opens_nothing_over_what_cyfr_asks() {
+fn a_press_opens_nothing_over_what_cyfr_asks_nor_after_it() {
+    let ends: [(&str, fn(&mut App)); 4] = [
+        ("they answer", |app| {
+            app.verdict("allow_once");
+            app.answers("bob", "system.settle", &json!({"ok": {}}));
+        }),
+        ("it is taken back, and they close what says so", |app| {
+            app.takes_back("bob", 1);
+            assert_eq!(app.shown["page"]["page"], "notice");
+            app.closes();
+        }),
+        ("its home is lost", |app| app.loses("bob")),
+        ("they set it aside", |app| app.closes()),
+    ];
+    for (how, ends) in ends {
+        let mut app = App::elsewhere();
+        app.mira_writes("bob", 7);
+        app.card("bob", &line(1));
+        app.did.clear();
+        app.presses_notice("bob");
+        assert!(app.notices.is_empty(), "it was pressed");
+        ends(&mut app);
+        app.pass(1_000);
+        assert_eq!(app.homes.shown(), Some(&origin("alice")), "{how}");
+        assert!(matches!(app.homes.main, Main::Shown(_)), "{how}");
+        assert_eq!(app.icon, app.homes.surface.aside() + 1, "{how}: it is new");
+    }
+}
+
+/// Asked and taken back again and again, it is no flood: one home has them
+/// called once in half a minute, as it does for what is new.
+#[test]
+fn a_home_that_asks_again_and_again_calls_a_person_once_in_a_while() {
     let mut app = App::elsewhere();
-    app.mira_writes("bob", 7);
-    app.card("alice", &line(1));
-    app.did.clear();
-    app.presses_notice("bob");
-    assert_eq!(app.did(), Vec::<String>::new());
-    assert_eq!(app.homes.shown(), Some(&origin("alice")));
-    app.verdict("allow_once");
-    app.answers("alice", "system.settle", &json!({"ok": {}}));
-    assert!(
-        matches!(&app.homes.main, Main::Going { next: Some(next), .. } if *next == origin("bob")),
-        "answered, they are led there"
-    );
+    let called = |app: &mut App| {
+        let called = std::mem::take(&mut app.called);
+        called.into_iter().flatten().collect::<Vec<_>>()
+    };
+    called(&mut app);
+    for nth in 1..=5 {
+        app.card("bob", &line(nth));
+        app.waits(1_000);
+        app.takes_back("bob", nth);
+        app.waits(1_000);
+    }
+    assert_eq!(called(&mut app), [Calls::Card]);
+    // Another home's call waits for nothing of that.
+    app.card("alice", &line(6));
+    assert_eq!(called(&mut app), [Calls::Card]);
+    app.takes_back("alice", 6);
+    // What says that those are over is there still as the half minute is, and
+    // that is told once.
+    app.waits(30_000);
+    assert_eq!(called(&mut app), [Calls::Word]);
+    app.waits(60_000);
+    assert_eq!(called(&mut app), []);
+}
+
+#[test]
+fn what_is_asked_within_the_half_minute_is_told_after_it() {
+    let card = Some(Calls::Card);
+    let begins = || {
+        let mut app = App::elsewhere();
+        app.card("bob", &line(1));
+        app.loses("bob");
+        app.finds("bob", ACT, 2);
+        assert_eq!(std::mem::take(&mut app.called), [card, None]);
+        app.card("bob", &line(2));
+        app.waits(20_000);
+        assert_eq!(app.called, [], "it was said a moment ago");
+        app
+    };
+    let mut app = begins();
+    app.waits(10_000);
+    assert_eq!(app.called, [card]);
+    // Whoever came meanwhile has it before them.
+    let mut app = begins();
+    app.homes.attended(true);
+    app.homes.attended(false);
+    app.waits(60_000);
+    assert_eq!(app.called, []);
+}
+
+/// They pressed their way here, and no window of the app's had the keyboard.
+#[test]
+fn whoever_did_not_come_after_all_is_called_for_what_asks() {
+    let mut app = App::elsewhere();
+    app.called.clear();
+    app.homes.attended(true);
+    app.card("bob", &line(1));
+    app.called.clear();
+    let now = app.now();
+    let acts = app.homes.came_not(now);
+    app.done(acts);
+    assert_eq!(app.called, [Some(Calls::Card)]);
+    // Where nothing asks, nothing is said.
+    let mut app = App::elsewhere();
+    app.called.clear();
+    let acts = app.homes.came_not(now);
+    app.done(acts);
+    assert_eq!(app.called, []);
 }
 
 #[test]

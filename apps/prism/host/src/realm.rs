@@ -642,12 +642,15 @@ pub struct Homes {
     waited: (usize, usize),
     /// What they were called for last, while that is so.
     called: Option<Calls>,
+    /// Whose asking called them lately, each until when (`news.rs`). What is the
+    /// host's own is no home's.
+    callers: Vec<(Option<Home>, Steady)>,
+    /// Whether something asks that they are to be called for once that is over.
+    calls_later: bool,
     /// Whether the keyboard is with a window of this app's.
     is_attended: bool,
     /// What the app's icon says.
     counted: usize,
-    /// Where a press on a notice leads once nothing is asked any more.
-    leads: Option<(Home, Option<ThreadRef>)>,
     /// What this device calls itself, to its homes.
     device: String,
     grants: Grants,
@@ -738,9 +741,10 @@ impl Homes {
             leaving: None,
             waited: (0, 0),
             called: None,
+            callers: Vec::new(),
+            calls_later: false,
             is_attended: false,
             counted: 0,
-            leads: None,
             device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
@@ -891,7 +895,6 @@ impl Homes {
         let out = then(&mut self.homes[at].sync);
         let mut acts = Vec::new();
         self.synced(home, out, now, &mut acts);
-        self.leads_on(now, &mut acts);
         self.follow_rows(now, &mut acts);
         self.tell(&mut acts);
         acts
@@ -2003,7 +2006,7 @@ impl Homes {
     /// Each card that comes to ask calls its person once, also behind another,
     /// and so does a page while no card asks. Before the window it is shown in
     /// is made: where that waits for them, it is by this that they hear of it.
-    fn calls(&mut self, acts: &mut Vec<Act>) {
+    fn calls(&mut self, now: Now, acts: &mut Vec<Act>) {
         let (cards, pages) = (self.surface.cards(), self.surface.pages());
         let (had_cards, had_pages) = std::mem::replace(&mut self.waited, (cards, pages));
         let was = self.called;
@@ -2018,14 +2021,14 @@ impl Homes {
             Some(Calls::Word) => pages > had_pages,
             Some(Calls::SignedOut) | None => false,
         };
-        if is_another || self.called != was {
-            acts.push(Act::Calls(self.called));
+        if is_another || self.called != was || self.calls_later {
+            self.calls_for(was, now, acts);
         }
         self.counts(acts);
     }
 
     fn surfaced(&mut self, done: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
-        self.calls(acts);
+        self.calls(now, acts);
         for act in done {
             match act {
                 system::Act::Create(instance) => acts.push(Act::CreateSystem { instance }),
@@ -2207,7 +2210,6 @@ impl Homes {
         let done = then(&mut self.surface);
         let mut acts = Vec::new();
         self.surfaced(done, now, &mut acts);
-        self.leads_on(now, &mut acts);
         self.tell(&mut acts);
         acts
     }
@@ -3056,6 +3058,7 @@ impl Homes {
         homes
             .flatten()
             .chain(news)
+            .chain(self.calls_due())
             .chain(works)
             .chain(self.surface.due())
             .chain(broker)
@@ -3092,6 +3095,9 @@ impl Homes {
                 self.goes_on(&home, now, &mut acts);
             }
             self.tick_news(&home, now, &mut acts);
+        }
+        if self.calls_due().is_some_and(|due| now.steady >= due) {
+            self.calls(now, &mut acts);
         }
         // It is queued before the card closes that stood for it, so that the
         // window stays.

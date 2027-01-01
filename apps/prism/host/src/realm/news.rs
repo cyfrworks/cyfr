@@ -11,7 +11,8 @@
 //! none. So whatever a home says, no sentence of its own is ever shown.
 //!
 //! One notice stands for a home, the newest in the place of the one before, and
-//! a home is told of again after a while at the earliest.
+//! a home is told of again after a while at the earliest. So are they called
+//! again for what a home asks.
 
 use std::collections::BTreeMap;
 
@@ -21,7 +22,7 @@ use prima::json::{Value, object};
 use prima::op::Lane;
 use prima::{PersonId, ThreadRef};
 
-use super::{Act, Errands, Homes};
+use super::{Act, Calls, Errands, Homes};
 use crate::bridge::{Beside, Whereabouts};
 use crate::outside::{Millis, Now, Steady};
 use crate::sync::frame::Answer;
@@ -235,6 +236,8 @@ impl Homes {
     /// person need not be told of: what they have before them.
     pub fn attended(&mut self, is: bool) {
         self.is_attended = is;
+        // What asks is before them as well.
+        self.calls_later &= !is;
     }
 
     /// Follows what may be new at a home, in the session that begins there.
@@ -574,11 +577,58 @@ impl Homes {
         }
     }
 
+    // ----- What asks of its person.
+
+    /// Calls them for what asks, or for nothing any more. Whoever is elsewhere
+    /// is called once in half a minute at most for what one home asks: one that
+    /// asks and takes that back, again and again, is told of no oftener. What
+    /// they were called for before is taken back where it is so no more, and
+    /// they are called for what asks by then as that is over.
+    pub(super) fn calls_for(&mut self, was: Option<Calls>, now: Now, acts: &mut Vec<Act>) {
+        self.calls_later = false;
+        let is_asked = matches!(self.called, Some(Calls::Card | Calls::Word));
+        if is_asked && !self.is_attended {
+            let askers = self.surface.askers();
+            self.callers.retain(|(_, until)| now.steady < *until);
+            let is_late = |home| !self.callers.iter().any(|(its, _)| its == home);
+            if !askers.iter().any(is_late) {
+                self.calls_later = true;
+                if was.is_some() && was != self.called {
+                    acts.push(Act::Calls(None));
+                }
+                return;
+            }
+            for home in askers {
+                self.callers.retain(|(its, _)| *its != home);
+                self.callers.push((home, now.steady + QUIET_MS));
+            }
+        }
+        acts.push(Act::Calls(self.called));
+    }
+
+    /// When they are called for what asks, where that waits.
+    pub(super) fn calls_due(&self) -> Option<Steady> {
+        let until = self.callers.iter().map(|(_, until)| *until);
+        until.min().filter(|_| self.calls_later)
+    }
+
+    /// Whoever pressed their way here did not come after all: no window of this
+    /// app's has the keyboard. What came to ask while they counted as here they
+    /// are called for now.
+    pub fn came_not(&mut self, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.is_attended = false;
+        self.calls_later = self.called.is_some();
+        self.calls(now, &mut acts);
+        acts
+    }
+
     // ----- A press on a notice.
 
     /// The notice of `place` was pressed: the app shows that home and the thread
-    /// it was of, and nothing else. While CYFR asks something that is before
-    /// them first, and they are led there once it is over.
+    /// it was of, and nothing else. While CYFR asks something that is before them
+    /// instead, and the press leads nowhere by then or later: when that is over
+    /// is not theirs alone to say.
     pub fn told_pressed(&mut self, place: u64, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         let Some(at) = self.homes.iter().position(|it| it.nth == place) else {
@@ -588,29 +638,22 @@ impl Homes {
             return acts;
         };
         self.takes_back(at, &mut acts);
-        self.leads = Some((self.homes[at].home.clone(), thread));
-        self.leads_on(now, &mut acts);
+        if self.surface.busy().is_none() {
+            self.leads(at, thread, now, &mut acts);
+        }
         self.tell(&mut acts);
         acts
     }
 
-    /// Leads them where a press was for, unless CYFR asks something.
-    pub(super) fn leads_on(&mut self, now: Now, acts: &mut Vec<Act>) {
-        if self.surface.busy().is_some() {
-            return;
-        }
-        let Some((home, thread)) = self.leads.take() else {
-            return;
-        };
-        let Some(at) = self.at(&home) else {
-            return;
-        };
+    /// Leads them to the home `at`, and there to `thread`, where it is one.
+    fn leads(&mut self, at: usize, thread: Option<ThreadRef>, now: Now, acts: &mut Vec<Act>) {
         // Its application is told as it comes, as it is of where its person was,
         // or at once where it is there.
         let place = thread.map(Whereabouts::in_thread);
         if place.is_some() {
             self.homes[at].place.clone_from(&place);
         }
+        let home = self.homes[at].home.clone();
         self.switch(&home, now, acts);
         let realm = self.realm().filter(|it| it.home == home && it.listens);
         if let (Some(realm), Some(place)) = (realm, &place) {

@@ -727,6 +727,7 @@ fn a_card_of_any_home_is_presented_under_its_own_line() {
 #[test]
 fn a_person_is_called_for_each_card_that_comes_to_ask_and_for_none_twice() {
     let mut app = App::live();
+    app.homes.attended(true);
     let called = |app: &mut App| std::mem::take(&mut app.called);
     let another = Some(Calls::Card);
     app.card("alice", &line(1));
@@ -766,6 +767,7 @@ fn a_person_is_called_for_each_card_that_comes_to_ask_and_for_none_twice() {
 #[test]
 fn a_person_is_called_for_a_page_that_comes_by_itself_while_no_card_asks() {
     let mut app = App::live();
+    app.homes.attended(true);
     let called = |app: &mut App| std::mem::take(&mut app.called);
     let word = Some(Calls::Word);
     // Their device was removed from the home, and the list says so.
@@ -3577,8 +3579,11 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         app.did()
     };
     let not_finished = json!({"page": "notice", "notice": "not_finished"});
+    let awaits = |app: &App| app.homes.awaits(&link, app.now());
     let mut app = begun();
+    assert!(awaits(&app));
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
+    assert!(!awaits(&app), "it came");
     assert!(!app.homes.surface.is_open(), "they came back");
     // The button on its page was pressed twice.
     assert!(returns(&mut app).is_empty() && !app.homes.surface.is_open());

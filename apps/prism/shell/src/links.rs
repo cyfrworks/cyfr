@@ -109,9 +109,10 @@ pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>)
     let told = app.clone();
     app.state::<Early>().tells(link, move |link| {
         if let Some(shell) = told.try_state::<Shell>() {
+            let is_pressed = windows::is_pressed(press.as_deref());
             windows::front(&told, press);
             if let Some(link) = link {
-                shell.with(|homes, now| homes.returned(&link, now));
+                shell.returned(&link, is_pressed);
             }
         }
     });
