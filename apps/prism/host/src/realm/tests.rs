@@ -1955,7 +1955,7 @@ fn two_homes_at_one_host_are_told_apart_by_the_port() {
         ("https://p1.example:10443", "p1.example"),
         ("https://p1.example:10444", "p1.example"),
         ("http://localhost:4000", "This computer"),
-        ("http://localhost:4001", "This computer"),
+        ("http://localhost:4002", "This computer"),
     ] {
         let home = Home::parse(home).unwrap();
         app.homes.enroll(home, None, name, None).unwrap();
@@ -1967,7 +1967,7 @@ fn two_homes_at_one_host_are_told_apart_by_the_port() {
             "p1.example (p1.example:10443)",
             "p1.example (p1.example:10444)",
             "This computer (localhost:4000)",
-            "This computer (localhost:4001)",
+            "This computer (localhost:4002)",
         ]
     );
 }
