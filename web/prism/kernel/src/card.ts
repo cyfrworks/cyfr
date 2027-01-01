@@ -122,16 +122,24 @@ const isWrites = (value: unknown): boolean =>
   value.parts.every((part) => isObject(part) && Object.keys(part).length === 2 && becomes.includes(part.is as never) && typeof part.text === "string") &&
   new TextEncoder().encode(JSON.stringify(value)).length <= MOST.bytes;
 
-/** How much of a file stands on its card until its person asks for all of it. */
+/** How much of a file stands on its card until its person asks for all of it, and how much of that at most are lines that only surround what changes. */
 const FIRST = { lines: 10, letters: 800 };
-/** The first parts of what a file is written with, and how many lines are not whole among them. A few lines more than it are no reason to ask. */
+const AROUND = { lines: 4, letters: 300 };
+/** The first parts of what a file is written with, and how many lines are not whole among them. A few lines more than it are no reason to ask. What changes comes before what surrounds it: a line of that which has no room waits for the whole. */
 export function firsts(parts: Writes["parts"]): { first: Writes["parts"]; more: number } {
   const lines = parts.flatMap(({ is, text }, at) => text.split("\n").map((line) => ({ is, at, letters: [...line] })));
   const letters = lines.reduce((all, line) => all + line.letters.length, 0);
   if (lines.length <= FIRST.lines + 2 && letters <= FIRST.letters) return { first: parts, more: 0 };
   const first: Writes["parts"] = [];
-  let [left, whole, last] = [FIRST.letters, 0, -1];
-  for (const { is, at, letters: line } of lines.slice(0, FIRST.lines)) {
+  const around = { ...AROUND };
+  let [left, room, whole, last] = [FIRST.letters, FIRST.lines, 0, -1];
+  for (const { is, at, letters: line } of lines) {
+    if (is === "same" || is === "left_out") {
+      if (around.lines === 0 || line.length > around.letters) continue;
+      around.lines--;
+      around.letters -= line.length;
+    }
+    if (room-- === 0) break;
     const text = line.slice(0, left).join("");
     const part = first.at(-1);
     if (at === last && part) part.text += `\n${text}`;

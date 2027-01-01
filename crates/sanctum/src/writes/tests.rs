@@ -105,26 +105,23 @@ fn of_a_file_that_is_there_what_changes_is_shown() {
 }
 
 /// What is added is shown, and nothing of what it goes behind: that may be another by
-/// then, and its person is told so where it is.
+/// then, and its person is told so.
 #[test]
 fn of_what_is_added_nothing_before_it_is_shown() {
-    let held = "Added at the end of the file.";
-    let whatever = "Added at the end of the file, whatever it holds by then.";
-    for (is_held, says) in [(true, held), (false, whatever)] {
-        let added = |bytes: &[u8]| {
-            let writes = Writes::added(bytes, OTHER, is_held);
-            holds(&writes);
-            read(&writes)
-        };
-        let all = vec!["+6".to_owned(), "+7".to_owned()];
-        assert_eq!(added(b"6\n7\n"), (all.clone(), says.to_owned()));
-        assert_eq!(added(b"6\n7"), (all, format!("{says} {OPEN}")));
-        let other = "What is added is not text. It is not shown here.";
-        assert_eq!(added(b"\0"), (vec![], format!("{says} {other}")));
-        // It says nothing of whether there is anything in the file.
-        let nothing = "Nothing is added to the file.";
-        assert_eq!(added(b""), (vec![], nothing.to_owned()));
-    }
+    let added = |bytes: &[u8]| {
+        let writes = Writes::added(bytes, OTHER);
+        holds(&writes);
+        read(&writes)
+    };
+    let says = "Added at the end of the file, whatever it holds by then.";
+    let all = vec!["+6".to_owned(), "+7".to_owned()];
+    assert_eq!(added(b"6\n7\n"), (all.clone(), says.to_owned()));
+    assert_eq!(added(b"6\n7"), (all, format!("{says} {OPEN}")));
+    let other = "What is added is not text. It is not shown here.";
+    assert_eq!(added(b"\0"), (vec![], format!("{says} {other}")));
+    // It says nothing of whether there is anything in the file.
+    let nothing = "Nothing is added to the file.";
+    assert_eq!(added(b""), (vec![], nothing.to_owned()));
 }
 
 #[test]
@@ -189,12 +186,7 @@ fn what_is_no_text_is_said_and_not_shown() {
     };
     for bytes in [&b"\xff\xd8\xff"[..], b"a\0b"] {
         let says = "What is written is a picture of 3 by 4. It is not shown here.";
-        for there in [
-            There::Nothing,
-            There::Bytes(b""),
-            There::Bytes(b"\0"),
-            There::Unread,
-        ] {
+        for there in [There::Nothing, There::Bytes(b"")] {
             assert_eq!(over(bytes, there), (vec![], says.to_owned()));
         }
         // How much of what could be read goes is said.
@@ -208,7 +200,8 @@ fn what_is_no_text_is_said_and_not_shown() {
     }
 }
 
-/// Where nothing is compared, it is said why, of the side that it is so of.
+/// Where nothing is compared, it is said why, of the side that it is so of, whatever
+/// is written there.
 #[test]
 fn why_nothing_is_compared_is_said_of_what_it_is_so_of() {
     for (there, why) in [
@@ -217,10 +210,19 @@ fn why_nothing_is_compared_is_said_of_what_it_is_so_of() {
         (There::Unread, "could not be read"),
         (There::Changes, "keeps changing"),
     ] {
-        let writes = Writes::all(b"new\n", there, OTHER);
-        holds(&writes);
-        let says = format!("The file there now {why}, so it is not shown.");
-        assert_eq!(read(&writes), (vec!["+new".to_owned()], says));
+        let why = format!("The file there now {why}, so it is not shown.");
+        for (bytes, shown, says) in [
+            (&b"new\n"[..], vec!["+new".to_owned()], why.clone()),
+            (
+                b"\0",
+                vec![],
+                format!("What is written is not text. It is not shown here. {why}"),
+            ),
+        ] {
+            let writes = Writes::all(bytes, there, OTHER);
+            holds(&writes);
+            assert_eq!(read(&writes), (shown, says));
+        }
     }
     let new = "n".repeat(MAX_COMPARED + 1);
     let (shown, beside) = over("short\n", &new);
@@ -399,13 +401,113 @@ fn a_line_that_changes_in_its_spaces_alone_is_said_to() {
     assert_eq!(over("a b\n\n", "a c\n \n").1, "");
 }
 
-/// So is that there was no room for all that stays beside what changes.
+/// What changes comes before what surrounds it: of the lines that stay, one that has no
+/// room beside all of that is folded to its count, wherever it stands.
 #[test]
-fn what_stays_is_not_cut_in_silence() {
-    let long = "a".repeat(MAX_BYTES);
-    let (shown, beside) = over(&format!("old\n{long}\n"), &format!("new\n{long}\n"));
-    assert_eq!(shown[..2], ["-old", "+new"]);
-    assert_eq!(beside, "Not all of the unchanged text around it is shown.");
+fn a_long_line_that_stays_takes_the_place_of_none_that_changes() {
+    let long = "𝒜".repeat(MAX_BYTES / 4 + 1);
+    for (old, new, says) in [
+        (
+            "L\nold\n",
+            "L\nnew\n",
+            vec!["=1 unchanged line", "-old", "+new"],
+        ),
+        (
+            "old\nL\n",
+            "new\nL\n",
+            vec!["-old", "+new", "=1 unchanged line"],
+        ),
+        (
+            "old\nL\nolder\n",
+            "new\nL\nnewer\n",
+            vec!["-old", "+new", "=1 unchanged line", "-older", "+newer"],
+        ),
+        // Those that fit stand where they are, next to one that does not.
+        (
+            "1\n2\nL\n3\nold\n4\nL\n",
+            "1\n2\nL\n3\nnew\n4\nL\n",
+            vec![
+                "=1 unchanged line",
+                " 2",
+                "=1 unchanged line",
+                " 3",
+                "-old",
+                "+new",
+                " 4",
+                "=1 unchanged line",
+            ],
+        ),
+        ("L\n", "L\nnew\n", vec!["=1 unchanged line", "+new"]),
+    ] {
+        let [old, new] = [old, new].map(|text| text.replace('L', &long));
+        assert_eq!(
+            over(&old, &new),
+            (
+                says.iter().map(|it| (*it).to_owned()).collect(),
+                String::new()
+            )
+        );
+    }
+
+    // The nearest goes first where there is room for one of them alone.
+    let most = |letter: &str| letter.repeat(ROOM / 6);
+    let (far, near) = (most("𝒜"), most("𝒞"));
+    let texts = |line: &str| format!("{far}\n{near}\n{line}\n{near}\n{far}\n");
+    let (shown, beside) = over(&texts("old"), &texts("new"));
+    let near = format!(" {near}");
+    let told = [
+        "=1 unchanged line",
+        &near,
+        "-old",
+        "+new",
+        "=2 unchanged lines",
+    ];
+    assert!(shown == told && beside.is_empty(), "{beside}");
+
+    // What changes has all the room there is, and what surrounds it none of it.
+    let fills = "n".repeat(ROOM - 2 * AROUND_A_PART - "1 unchanged line".len());
+    let stays = "it stays, and takes more than its count";
+    let (shown, beside) = over(&format!("{stays}\n"), &format!("{stays}\n{fills}\n"));
+    assert!(shown == ["=1 unchanged line", &format!("+{fills}")] && beside.is_empty());
+}
+
+/// So it is of any lines in any order: some of what changes is there, and nothing that
+/// stays is where not all of that is.
+#[test]
+fn no_order_of_long_lines_hides_what_changes() {
+    // Of four bytes each, so that few of them are much.
+    let words = [
+        "a".to_owned(),
+        "𝒜".repeat(ROOM / 8),
+        "𝒞".repeat(ROOM / 4 + 9),
+    ];
+    let lines = |many: u32| {
+        let words = &words;
+        (0..3_usize.pow(many)).map(move |mut drawn| {
+            let each = (0..many).map(|_| {
+                let word = &words[drawn % 3];
+                drawn /= 3;
+                format!("{word}\n")
+            });
+            each.collect::<String>()
+        })
+    };
+    let texts: Vec<String> = (1..=2).flat_map(lines).collect();
+    for old in &texts {
+        for new in &texts {
+            let (shown, beside) = over(old, new);
+            let signs: String = shown
+                .iter()
+                .filter_map(|line| line.chars().next())
+                .collect();
+            assert_eq!(signs.contains(['+', '-']), old != new, "{signs}");
+            let is_short = beside.contains("not shown here");
+            assert!(!is_short || !signs.contains(' '), "{signs} {beside}");
+            // Where some of the new is missing, none of the old took its place.
+            let is_new_short = beside.contains("of the new text");
+            assert!(!is_new_short || !signs.contains('-'), "{signs} {beside}");
+        }
+    }
 }
 
 /// What is said of its characters is of those on the card.

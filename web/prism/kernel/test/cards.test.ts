@@ -128,6 +128,11 @@ test("of a long file the first lines stand on its card, with how many more there
   // Each of them is of the part it is of, and none of a part that is not begun.
   const changes = [written("left_out", "16 unchanged lines"), written("same", lines(3)), written("gone", lines(4)), written("new", lines(40)), written("same", "the last")];
   assert.deepEqual(firsts(changes), { first: [...changes.slice(0, 3), written("new", lines(2))], more: 39 });
+  // What only surrounds a change takes no more than its share, so the change is there however long that is.
+  const paragraph = "word ".repeat(200);
+  const surrounded = [written("same", `${paragraph}\nshort\n${paragraph}`), written("gone", "the former"), written("new", "the next"), written("same", paragraph)];
+  assert.deepEqual(firsts(surrounded), { first: [written("same", "short"), ...surrounded.slice(1, 3)], more: 3 });
+  assert.deepEqual(firsts([written("same", lines(30)), written("new", "the next")]), { first: [written("same", lines(4)), written("new", "the next")], more: 26 });
   // A line is as long as it is: what is not shown of one counts it as one more, and no letter is cut in two.
   assert.deepEqual(firsts([written("gone", "a"), written("new", `${"𝒜".repeat(900)}\nlast`)]), { first: [written("gone", "a"), written("new", "𝒜".repeat(799))], more: 2 });
   assert.deepEqual(firsts([written("new", `${"a".repeat(800)}\nlast`)]), { first: [written("new", "a".repeat(800))], more: 1 });

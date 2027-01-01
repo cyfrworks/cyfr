@@ -497,7 +497,7 @@ impl Files<'_> {
         loop {
             let is_last = tries.next().is_none();
             let brings = match is_last {
-                _ if asks.is_behind => Brings::added(given, true),
+                _ if asks.is_behind => Brings::added(given),
                 true => Brings::over(given, &Was::CHANGING),
                 false => Brings::over(given, &was().await?),
             };

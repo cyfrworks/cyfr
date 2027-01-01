@@ -134,7 +134,7 @@ async fn a_turn_writes_what_its_person_allowed_and_once() {
 }
 
 #[tokio::test]
-async fn what_a_write_takes_the_place_of_or_goes_behind_is_on_its_card() {
+async fn what_a_write_takes_the_place_of_is_on_its_card_and_not_what_it_goes_behind() {
     let (home, turn) = turn().await;
     let at = "data/notes/a.txt";
     home.puts(home.sender, at, b"one").await;
@@ -147,15 +147,10 @@ async fn what_a_write_takes_the_place_of_or_goes_behind_is_on_its_card() {
         NOTES,
     ]);
     assert_eq!(home.last_card().await.2, shown);
-    // The same bytes behind what it has are another question.
+    // The same bytes behind what it has are another question, of them alone.
     let more = adds(at, "2", 3);
     let card = home.is_asked(&turn, "file.write", more.clone()).await;
-    let shown = facts(&[
-        ("Path", at),
-        ("Size", "1 byte"),
-        ("Goes behind", "3 bytes"),
-        NOTES,
-    ]);
+    let shown = facts(&[("Path", at), ("Size", "1 byte"), NOTES]);
     let (count, _, last) = home.last_card().await;
     assert_eq!((count, last), (2, shown));
     home.says(card, Verdict::AllowOnce).await.unwrap();
@@ -216,7 +211,7 @@ async fn what_a_turn_writes_is_read_on_its_card_while_that_waits() {
     assert_eq!(home.shows(again).await, Value::Null);
 
     let (_, shown) = asks(&adds(at, "pay\n", 17)).await;
-    let says = "Added at the end of the file.";
+    let says = "Added at the end of the file, whatever it holds by then.";
     let added = json!({ "beside": says, "parts": [part("new", "pay")] });
     assert_eq!(shown, added);
     let (_, shown) = asks(&json!({ "path": at, "content": { "base64": "AAE=" } })).await;
@@ -243,7 +238,7 @@ async fn a_comparison_is_shown_of_the_very_file_alone() {
         (over(&Was::held(2, b"theirs\n".to_vec())), false),
         (over(&Was::NOTHING), false),
         (over(&Was::CHANGING), true),
-        (Brings::added(given, true), true),
+        (Brings::added(given), true),
     ] {
         let asks = Writing {
             path: FilePath::parse(at).unwrap(),
@@ -262,6 +257,39 @@ async fn a_comparison_is_shown_of_the_very_file_alone() {
         };
         assert_eq!(about.await, shown);
     }
+}
+
+/// What is added to a file is asked about as that, and goes behind whatever is there by
+/// then. How much the turn has seen there is its own to hold to: with more or less there
+/// nothing is written, it is told so, and the yes is there still.
+#[tokio::test]
+async fn what_is_added_is_allowed_whatever_it_goes_behind() {
+    let (home, turn) = turn().await;
+    let at = "data/notes/a.md";
+    home.puts(home.sender, at, b"first").await;
+    let card = home
+        .is_asked(&turn, "file.write", adds(at, " more", 5))
+        .await;
+    for (bytes, size) in [(&b"saved"[..], 5), (b"longer", 6)] {
+        home.puts(home.sender, at, bytes).await;
+        // While it waits it is the card it was.
+        let waits = home
+            .is_asked(&turn, "file.write", adds(at, " more", size))
+            .await;
+        assert_eq!(waits, card);
+    }
+    home.says(card, Verdict::AllowOnce).await.unwrap();
+    let seen = home.does(&turn, "file.write", adds(at, " more", 5)).await;
+    assert_eq!(seen.unwrap()["changed"]["size"], 6);
+    home.puts(home.sender, at, b"others").await;
+    let wrote = home.does(&turn, "file.write", adds(at, " more", 6)).await;
+    assert_eq!(wrote.unwrap()["written"]["size"], 11);
+    assert_eq!(home.text(at).await.as_deref(), Some("others more"));
+    // It was one yes, to adding it once.
+    let again = home
+        .is_asked(&turn, "file.write", adds(at, " more", 11))
+        .await;
+    assert_ne!(again, card);
 }
 
 /// A write that is allowed is made over a file that somebody saves meanwhile: nothing
@@ -621,7 +649,6 @@ async fn what_changed_between_its_card_and_the_yes_is_asked_about_anew() {
     let me = by_device(home.sender);
     let all = [
         ("file.write", writes("data/in/a.txt", "from the turn")),
-        ("file.write", adds("data/in/a.txt", " more", 5)),
         ("file.move", moves("data/in/a.txt", "data/out/a.txt")),
         ("file.delete", path("data/in/a.txt")),
         ("file.move", moves("data/in/", "data/out/")),

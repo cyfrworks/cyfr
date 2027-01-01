@@ -6,8 +6,9 @@
 //! there (`Brings`), to read while they are asked.
 //!
 //! It is asked about what is there, so a file that somebody wrote between the
-//! card and the yes is another question. A yes for good to a file is for the
-//! folder it is in. What is deleted is asked about each time.
+//! card and the yes is another question. What is added to a file is asked about as
+//! that alone, whatever it goes behind. A yes for good to a file is for the folder it
+//! is in. What is deleted is asked about each time.
 
 use std::future::Future;
 
@@ -144,11 +145,10 @@ impl Brings {
         }
     }
 
-    /// `given` at the end of a file, of which nothing is read. `is_held` is whether
-    /// another file there by then is asked about anew.
-    pub(crate) fn added(given: &[u8], is_held: bool) -> Self {
+    /// `given` at the end of a file, of which nothing is read.
+    pub(crate) fn added(given: &[u8]) -> Self {
         Self {
-            writes: Writes::added(given, &is(given), is_held),
+            writes: Writes::added(given, &is(given)),
             facts: vec![Fact::said("Size", bytes(given.len() as u64))],
             revision: None,
         }
@@ -208,21 +208,27 @@ impl Writing {
             size,
             is_behind,
         } = self;
-        let (path, revision) = (path.as_str(), there.revision);
-        let now = match (revision, is_behind) {
-            (0, _) => Fact::said("There now", "Nothing"),
-            (_, true) => Fact::said("Goes behind", bytes(there.size)),
-            (_, false) => Fact::said("Replaces", bytes(there.size)),
+        let path = path.as_str();
+        // What is added is asked about as that, whatever it goes behind: what the turn
+        // has seen there is its own to hold to.
+        let (held_to, now) = match there.revision {
+            _ if *is_behind => ("behind".to_owned(), None),
+            0 => ("0".to_owned(), Some(Fact::said("There now", "Nothing"))),
+            revision => {
+                let replaces = Fact::said("Replaces", bytes(there.size));
+                (revision.to_string(), Some(replaces))
+            }
         };
+        let size = Fact::said("Size", bytes(*size));
         About {
-            digest: Digest::of(format!("{path}\n{digest}\n{is_behind}\n{revision}").as_bytes()),
+            digest: Digest::of(format!("{path}\n{digest}\n{held_to}").as_bytes()),
             what: Doing::Storage {
                 path: path.to_owned(),
                 action: StorageAction::Write,
                 folder: self.path.allowed_with().to_owned(),
                 writes,
             },
-            facts: vec![Fact::said("Size", bytes(*size)), now],
+            facts: [Some(size), now].into_iter().flatten().collect(),
         }
     }
 }

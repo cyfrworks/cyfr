@@ -13,6 +13,8 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::mem::discriminant;
+use std::ops::Range;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 use prima::json::Document;
@@ -28,10 +30,11 @@ pub const MAX_PARTS: usize = 600;
 pub const MAX_BESIDE: usize = 600;
 /// What is kept of the bytes for that, and what stands around each part's text.
 const BESIDE: usize = MAX_BESIDE + 40;
+const ROOM: usize = MAX_BYTES - BESIDE;
 const AROUND_A_PART: usize = r#"{"is":"left_out","text":""},"#.len();
 /// The most bytes of a file that is compared with what takes its place.
 pub const MAX_COMPARED: usize = 256 * 1024;
-/// How many lines that stay are shown around what changes.
+/// How many lines that stay are shown around what changes, at most.
 const AROUND: usize = 3;
 /// The most work it is to find which lines two texts have in common: as many
 /// pairs as this are looked at. Past it all of one goes, and the other is new.
@@ -97,9 +100,20 @@ impl Writes {
             There::Bytes(old) => Text::of(old),
             There::Nothing | There::TooLarge | There::Unread | There::Changes => None,
         };
+        let why = match there {
+            There::Nothing => None,
+            There::Bytes(_) => old.is_none().then_some("is not text"),
+            There::TooLarge => Some("is too large to be compared"),
+            There::Unread => Some("could not be read"),
+            There::Changes => Some("keeps changing"),
+        };
+        let why = why.map(|why| format!("The file there now {why}, so it is not shown."));
         let mut card = OnCard::default();
         let Some(new) = Text::of(bytes) else {
             card.is_no_text("What is written", other);
+            if let Some(why) = why {
+                card.says(why);
+            }
             // How much goes is said of what somebody could have read there.
             match old.map_or(0, |old| old.chars()) {
                 0 => {}
@@ -111,29 +125,22 @@ impl Writes {
             }
             return card.done();
         };
-        match (&old, there) {
-            (Some(old), _) if bytes.len() <= MAX_COMPARED => {
+        match &old {
+            Some(old) if bytes.len() <= MAX_COMPARED => {
                 card.changes(old, &new, between);
                 if card.is_short() {
                     card = OnCard::default();
                     card.changes(old, &new, replaced);
                 }
             }
-            (Some(old), _) => {
+            Some(old) => {
                 card.says("The new text is too large to be compared with the file there now.");
                 card.adds(&new);
                 card.missing_old = old.chars();
             }
-            (None, there) => {
-                let why = match there {
-                    There::Nothing => None,
-                    There::Bytes(_) => Some("is not text"),
-                    There::TooLarge => Some("is too large to be compared"),
-                    There::Unread => Some("could not be read"),
-                    There::Changes => Some("keeps changing"),
-                };
+            None => {
                 if let Some(why) = why {
-                    card.says(format!("The file there now {why}, so it is not shown."));
+                    card.says(why);
                 }
                 card.adds(&new);
             }
@@ -143,19 +150,14 @@ impl Writes {
     }
 
     /// `bytes` at the end of a file. None of what stands before them is shown: it
-    /// is no part of what is asked. Only where somebody is asked anew with another
-    /// file there by then is it held to be (`is_held`).
-    pub fn added(bytes: &[u8], other: &str, is_held: bool) -> Self {
+    /// is no part of what is asked, and may be another by then.
+    pub fn added(bytes: &[u8], other: &str) -> Self {
         let mut card = OnCard::default();
         if bytes.is_empty() {
             card.says("Nothing is added to the file.");
             return card.done();
         }
-        card.says(if is_held {
-            "Added at the end of the file."
-        } else {
-            "Added at the end of the file, whatever it holds by then."
-        });
+        card.says("Added at the end of the file, whatever it holds by then.");
         match Text::of(bytes) {
             None => card.is_no_text("What is added", other),
             Some(new) => {
@@ -329,8 +331,6 @@ struct OnCard {
     /// How many characters there is no room for: of what is new, and of what goes.
     missing_new: usize,
     missing_old: usize,
-    /// Whether there was no room for all that stays around it.
-    is_cut: bool,
     /// Whether some line goes and comes again with other spaces alone.
     is_spaced: bool,
     /// Nothing more is shown: what comes after a gap would read as if it stood
@@ -362,7 +362,7 @@ impl OnCard {
             AROUND_A_PART
         };
         let is_out = self.is_full || !goes_on && self.parts.len() == MAX_PARTS;
-        let room = (MAX_BYTES - BESIDE).checked_sub(self.bytes + joins);
+        let room = ROOM.checked_sub(self.bytes + joins);
         let fits = room.filter(|_| !is_out).map(|room| cut(line.text, room));
         let fits = fits.filter(|fits| line.text.is_empty() || !fits.is_empty());
         // Of a line that is not there whole, its end is missing too.
@@ -375,7 +375,8 @@ impl OnCard {
             match is {
                 Is::New => self.missing_new += missing,
                 Is::Gone => self.missing_old += missing,
-                Is::Same | Is::LeftOut => self.is_cut = true,
+                // There is room for what surrounds a change, or some of that is missing.
+                Is::Same | Is::LeftOut => {}
             }
         }
         let Some(fits) = fits else {
@@ -398,15 +399,10 @@ impl OnCard {
     /// Says that so many lines that stay are not shown.
     fn leaves_out(&mut self, lines: usize) {
         if lines == 0 || self.is_full {
-            self.is_cut |= lines > 0;
             return;
         }
-        let text = match lines {
-            1 => "1 unchanged line".to_owned(),
-            lines => format!("{} unchanged lines", grouped(lines)),
-        };
         let line = Line {
-            text: &text,
+            text: &unchanged(lines),
             is_ended: true,
         };
         self.line(Is::LeftOut, line);
@@ -419,22 +415,18 @@ impl OnCard {
         }
     }
 
-    /// What changes as `new` takes the place of `old`, with a few lines around
-    /// it that stay.
+    /// What changes as `new` takes the place of `old`, and around it what there is
+    /// room for of the lines that stay.
     fn changes(&mut self, old: &Text<'_>, new: &Text<'_>, middle: Middle) {
         let (old, new): (Vec<Line<'_>>, Vec<Line<'_>>) =
             (old.lines().collect(), new.lines().collect());
         let steps = steps(&old, &new, middle);
-        let is_near = |at: usize| {
-            let around = at.saturating_sub(AROUND)..steps.len().min(at + AROUND + 1);
-            let changes = |step: &Step| !matches!(step, Step::Stays(_));
-            steps[around].iter().any(changes)
-        };
+        let shown = shown(&steps, &old, &new);
         self.is_spaced = is_spaced(&steps, &old, &new);
         let mut left_out = 0;
         for (at, step) in steps.iter().enumerate() {
             let (is, line) = match *step {
-                Step::Stays(_) if !is_near(at) => {
+                Step::Stays(_) if !shown[at] => {
                     left_out += 1;
                     continue;
                 }
@@ -473,10 +465,6 @@ impl OnCard {
             if many > 0 {
                 self.says(format!("{} not shown here.", characters(many, of)));
             }
-        }
-        // Where not all that changes is there, that is said already.
-        if self.is_cut && !self.is_short() {
-            self.says("Not all of the unchanged text around it is shown.");
         }
         if self.is_spaced {
             self.says("Some lines change only in their spaces or tabs.");
@@ -521,6 +509,116 @@ impl OnCard {
             beside: (!self.beside.is_empty()).then(|| self.beside.join(" ")),
             parts: self.parts,
         }
+    }
+}
+
+/// How much of a card is taken by some of its lines.
+#[derive(Clone, Copy, Default)]
+struct Taken {
+    bytes: usize,
+    parts: usize,
+}
+
+impl Taken {
+    /// One line more of so many bytes, which goes on the part before it or begins one.
+    fn line(&mut self, goes_on: bool, bytes: usize) {
+        self.parts += usize::from(!goes_on);
+        self.bytes += bytes
+            + if goes_on {
+                bytes_of("\n")
+            } else {
+                AROUND_A_PART
+            };
+    }
+
+    /// A run of lines that stay, of which those `own` stand there, each by its place
+    /// and its bytes, and all between them is folded to its count.
+    fn of(run: &Range<usize>, own: &[(usize, usize)]) -> Self {
+        let (mut taken, mut next) = (Self::default(), run.start);
+        for &(at, bytes) in own {
+            if at > next {
+                taken.line(false, unchanged(at - next).len());
+            }
+            taken.line(at == next && at > run.start, bytes);
+            next = at + 1;
+        }
+        if run.end > next {
+            taken.line(false, unchanged(run.end - next).len());
+        }
+        taken
+    }
+
+    /// The same with `new` in the place of `old`.
+    const fn with(self, new: Self, old: Self) -> Self {
+        Self {
+            bytes: self.bytes + new.bytes - old.bytes,
+            parts: self.parts + new.parts - old.parts,
+        }
+    }
+
+    const fn fits(self) -> bool {
+        self.bytes <= ROOM && self.parts <= MAX_PARTS
+    }
+}
+
+/// Which of the steps stand on the card as lines of their own. All that changes does.
+/// Of the lines that stay, up to `AROUND` on either side of a change have what room is
+/// left by that, the nearest first. Whatever does not fit is folded to its count, so no
+/// line that stays takes the place of one that changes.
+fn shown(steps: &[Step], old: &[Line<'_>], new: &[Line<'_>]) -> Vec<bool> {
+    let bytes_at = |at: usize| {
+        let line = match steps[at] {
+            Step::Stays(line) | Step::Comes(line) => new[line],
+            Step::Goes(line) => old[line],
+        };
+        bytes_of(&spelled_out(line.text, &KEPT))
+    };
+    let (mut taken, mut runs, mut next) = (Taken::default(), Vec::new(), 0);
+    for run in steps.chunk_by(|a, b| discriminant(a) == discriminant(b)) {
+        let at = next..next + run.len();
+        next = at.end;
+        if matches!(run[0], Step::Stays(_)) {
+            taken = taken.with(Taken::of(&at, &[]), Taken::default());
+            runs.push((at, Vec::new()));
+        } else {
+            at.clone()
+                .for_each(|it| taken.line(it > at.start, bytes_at(it)));
+        }
+    }
+    for off in 0..AROUND {
+        for (run, own) in &mut runs {
+            let behind = (run.start > 0).then_some(run.start + off);
+            let ahead = run.end.checked_sub(off + 1);
+            let ahead = ahead.filter(|_| run.end < steps.len());
+            for at in [behind, ahead].into_iter().flatten() {
+                if !taken.fits() || !run.contains(&at) || own.iter().any(|(it, _)| *it == at) {
+                    continue;
+                }
+                let mut more = own.clone();
+                more.push((at, bytes_at(at)));
+                more.sort_unstable();
+                let with = taken.with(Taken::of(run, &more), Taken::of(run, own));
+                if with.fits() {
+                    (taken, *own) = (with, more);
+                }
+            }
+        }
+    }
+    let mut shown: Vec<bool> = steps
+        .iter()
+        .map(|step| !matches!(step, Step::Stays(_)))
+        .collect();
+    for (at, _) in runs.into_iter().flat_map(|(_, own)| own) {
+        shown[at] = true;
+    }
+    shown
+}
+
+/// How lines that stay and are not shown are said.
+fn unchanged(lines: usize) -> String {
+    match lines {
+        1 => "1 unchanged line".to_owned(),
+        lines => format!("{} unchanged lines", grouped(lines)),
     }
 }
 

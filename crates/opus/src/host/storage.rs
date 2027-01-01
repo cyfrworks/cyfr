@@ -488,7 +488,7 @@ impl Opus {
         loop {
             let is_last = tries.next().is_none();
             let brings = match is_last {
-                _ if stored.act == Act::Append => Brings::added(given, false),
+                _ if stored.act == Act::Append => Brings::added(given),
                 true => Brings::over(given, &Was::CHANGING),
                 false => {
                     let was = self.tree.was(by, path).await;
