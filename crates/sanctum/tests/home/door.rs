@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use arca::testkit::read_by_hand;
 use prima::SharedThreadId;
+use prima::device::MAX_SAID_CHARS;
 use prima::task::Exit;
 use sanctum::Reach;
 use sanctum::testing::{Inline, carol};
@@ -158,6 +159,17 @@ const ERASED: (&str, &str) = (
 
 fn said((reason, words): (&str, &str)) -> (String, String) {
     (reason.to_owned(), words.to_owned())
+}
+
+/// What they are told who bring an invitation: that, and what is a way back.
+/// The app shows no more of it than so much.
+fn said_to_an_invited((reason, words): (&str, &str)) -> (String, String) {
+    let words = format!(
+        "{words} No invitation changes that, and yours was not used. \
+         Only they can, with “Let back in” at your name, under People."
+    );
+    assert!(words.chars().count() <= MAX_SAID_CHARS, "{words}");
+    (reason.to_owned(), words)
 }
 
 /// Why nobody was signed in, and what they were told.
@@ -364,18 +376,8 @@ async fn removing_someone_ends_what_they_had_and_letting_them_in_again_gives_non
     // An invitation is no way back either, and is still good for another.
     let (_, code) = invites(&home, &admin).await;
     let code = Secret::new(code);
-    // He hears that, and what is one.
     let by_code = people.join(signed(&home, &bob()).await, &code).await;
-    let (reason, words) = told(by_code);
-    assert_eq!(reason, REMOVED.0);
-    assert_eq!(
-        words,
-        format!(
-            "{} An invitation does not change that, and yours was not used. \
-             Ask them to press “Let back in” at your name, under People.",
-            REMOVED.1
-        )
-    );
+    assert_eq!(told(by_code), said_to_an_invited(REMOVED));
     assert_eq!(
         door(&home, &admin, "invitations")
             .await
@@ -1333,6 +1335,10 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     assert_eq!(shown().await[..2], [json!("purging"), json!(false)]);
     let gone = people.sign_in(signed(&home, &bob()).await).await;
     assert_eq!(told(gone), said(ERASING));
+    let (_, code) = invites(&home, &admin).await;
+    let code = Secret::new(code);
+    let gone = people.join(signed(&home, &bob()).await, &code).await;
+    assert_eq!(told(gone), said_to_an_invited(ERASING));
     // While it is being erased he is not let in again.
     let busy = at(Class::Conflict, "athanor_erasing", Stage::Handler);
     assert_eq!(why(allows(&home, &admin, &bob()).await), busy);
@@ -1344,6 +1350,8 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     assert_eq!(shown().await, erased(false));
     let gone = people.sign_in(signed(&home, &bob()).await).await;
     assert_eq!(told(gone), said(ERASED));
+    let gone = people.join(signed(&home, &bob()).await, &code).await;
+    assert_eq!(told(gone), said_to_an_invited(ERASED));
     let card = asked(erase(raw(named())).await);
     answer(home.signs(&admin, &alice(), card).await);
     let nobody = at(Class::NotFound, "person_not_found", Stage::Handler);

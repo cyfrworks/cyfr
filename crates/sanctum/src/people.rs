@@ -208,7 +208,7 @@ const REMOVED_AND_ERASED: Refusal = Refusal::new(
     "This CYFR's administrators took you out of it, and what you kept was erased.",
 );
 /// Said after that to one of them who brings an invitation.
-const NO_WAY_BACK: &str = "An invitation does not change that, and yours was not used. Ask them to press “Let back in” at your name, under People.";
+const NO_WAY_BACK: &str = "No invitation changes that, and yours was not used. Only they can, with “Let back in” at your name, under People.";
 /// Said to whoever signs in at a home that nobody set up yet.
 const NOT_SET_UP: Refusal = Refusal::new(
     Class::SetupRequired,
