@@ -216,8 +216,7 @@ func TestAnotherConnectionIsLeftAlone(t *testing.T) {
 	conn := opens(t, d)
 	says(t, conn, "one")
 	c := d.current()
-	d.link.Port = port + 1
-	if conn, err := d.Dial(context.Background()); err == nil {
+	if conn, err := d.dial(context.Background(), port+1); err == nil {
 		conn.Close()
 		t.Fatal("a port nobody has was answered")
 	}
@@ -865,49 +864,39 @@ func TestSeveralHearTogetherThatNobodyAnswers(t *testing.T) {
 	}
 }
 
-// Many come through a client that nothing came through yet, and some of them
-// give up as others get through: whoever was given a connection has one.
-func TestWhoGivesUpTakesNobodysConnection(t *testing.T) {
+// Two come first through one client, and one of them fails as the other has
+// just come through: that one keeps its connection.
+func TestWhoFailsFirstTakesNobodysConnection(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
-	var failed, through atomic.Int64
-	for round := range 40 {
+	for range 30 {
 		_, k := s.lets()
 		d, err := onLoopback(s.link, k)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var all sync.WaitGroup
-		for i := range 8 {
-			all.Go(func() {
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				if i%2 == 0 {
-					time.AfterFunc(time.Duration(2+(round+i*5)%40)*time.Millisecond, cancel)
-				}
-				conn, err := d.Dial(ctx)
-				if err != nil {
-					if i%2 != 0 {
-						t.Errorf("one who waited heard %v", err)
-					}
-					failed.Add(1)
-					return
-				}
-				defer conn.Close()
-				through.Add(1)
-				time.Sleep(20 * time.Millisecond)
-				conn.SetDeadline(time.Now().Add(4 * time.Second))
-				io.WriteString(conn, "one\n")
-				if back, err := bufio.NewReader(conn).ReadString('\n'); back != "one\n" {
-					t.Errorf("who was given a connection heard %q, %v", back, err)
-				}
-			})
+		c := d.current()
+		var fails sync.WaitGroup
+		fails.Go(func() {
+			if conn, err := d.dial(context.Background(), port+1); err == nil {
+				conn.Close()
+				t.Error("a port nobody has was answered")
+			}
+		})
+		conn, err := d.Dial(context.Background())
+		if err != nil {
+			t.Fatal(err)
 		}
-		all.Wait()
+		fails.Wait()
+		conn.SetDeadline(time.Now().Add(4 * time.Second))
+		io.WriteString(conn, "one\n")
+		if back, err := bufio.NewReader(conn).ReadString('\n'); back != "one\n" {
+			t.Errorf("who came through heard %q, %v", back, err)
+		}
+		if d.current() != c {
+			t.Error("the client was replaced though somebody came through it")
+		}
 		d.Close()
-	}
-	if failed.Load() == 0 || through.Load() == 0 {
-		t.Errorf("%d gave up and %d came through: the test sees nothing", failed.Load(), through.Load())
 	}
 }
 

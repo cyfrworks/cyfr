@@ -231,13 +231,17 @@ func (d *Dialer) Close() {
 // network, was no try. A client that nobody ever answered is over once the last
 // who waits for it is gone, so that nothing goes on once nobody asks.
 func (d *Dialer) Dial(ctx context.Context) (net.Conn, error) {
+	return d.dial(ctx, uint16(d.link.Port))
+}
+
+func (d *Dialer) dial(ctx context.Context, port uint16) (net.Conn, error) {
 	for {
 		c := d.current()
 		if c == nil {
 			return nil, net.ErrClosed
 		}
 		began, wasHeard := c.enters()
-		conn, err := d.through(ctx, c, wasHeard)
+		conn, err := d.through(ctx, c, port, wasHeard)
 		left := c.leaves(began, ctx.Err() != nil)
 		if err == nil {
 			return conn, nil
@@ -259,7 +263,7 @@ func (d *Dialer) Dial(ctx context.Context) (net.Conn, error) {
 // through opens a connection through c. A client that nothing came through yet
 // says first who it is, and the relay is looked for beside it: where that says
 // at once that nobody is there, nothing else is waited for.
-func (d *Dialer) through(ctx context.Context, c *client, isKnown bool) (net.Conn, error) {
+func (d *Dialer) through(ctx context.Context, c *client, port uint16, isKnown bool) (net.Conn, error) {
 	within := announcedWithin
 	if isKnown {
 		within = standingWithin
@@ -282,7 +286,7 @@ func (d *Dialer) through(ctx context.Context, c *client, isKnown bool) (net.Conn
 			}
 		}()
 	}
-	conn, err := d.opens(ctx, c, isKnown)
+	conn, err := c.opens(ctx, port, isKnown)
 	if err == nil {
 		if c.hears() {
 			return &hearing{Conn: conn, through: c}, nil
@@ -302,7 +306,7 @@ func (d *Dialer) through(ctx context.Context, c *client, isKnown bool) (net.Conn
 	return nil, fmt.Errorf("%w (%w)", ErrUnanswered, err)
 }
 
-func (d *Dialer) opens(ctx context.Context, c *client, isKnown bool) (net.Conn, error) {
+func (c *client) opens(ctx context.Context, port uint16, isKnown bool) (net.Conn, error) {
 	if !isKnown {
 		ctx, cancel := context.WithTimeout(ctx, heardWithin)
 		defer cancel()
@@ -310,7 +314,7 @@ func (d *Dialer) opens(ctx context.Context, c *client, isKnown bool) (net.Conn, 
 			return nil, err
 		}
 	}
-	return c.DialTCPPort(ctx, uint16(d.link.Port))
+	return c.DialTCPPort(ctx, port)
 }
 
 // enters is when somebody began to wait for a connection through c, and whether
