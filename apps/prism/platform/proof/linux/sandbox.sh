@@ -160,11 +160,11 @@ threading.Thread(target=time.sleep, args=(60,)).start()
 ctypes.CDLL(None).syscall(60 if os.uname().machine == "x86_64" else 93, 0)
 END
 beside /usr/bin/python3 /tmp/goes-on.py
+# It looks so before the app begins: the app would find it alive otherwise.
+sed -i '/^exec/i until grep -q "^State:.Z" /proc/$!/status; do sleep 0.1; done' "$started"
 opens
-until_so page >/dev/null
-looks="$(page)"
-until_so grep -q '^State:[[:space:]]*Z' "/proc/$looks/status"
-grep -qx 'Threads:[[:space:]]*2' "/proc/$looks/status" || fails "nothing of it goes on"
+until_so app >/dev/null
+grep -qx 'Threads:[[:space:]]*2' "/proc/$(page)/status" || fails "nothing of it goes on"
 until_so eval '! app >/dev/null'
 grep -qF 'The web engine does not use one here.' "$said" || fails "it does not say why"
 alone
