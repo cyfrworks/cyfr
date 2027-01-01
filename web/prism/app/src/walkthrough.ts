@@ -29,7 +29,7 @@ import { keyed } from "./keyed.ts";
 import type { Ground } from "./parts.ts";
 import type { Place } from "./places.ts";
 
-/** How their Aqua stands as a card is come to: it is set up, it is not, or that could not be read. */
+/** How their Aqua stands as a card is come to: it has a key for its model, it has none, or that is not known here: it could not be read, or a program answers for it, and its own page says how that stands. */
 type Stands = "set_up" | "unset" | "unread";
 
 /** Whom the cards are said to. */
@@ -251,7 +251,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     const mine = ++reading;
     const is = { runs: people.me?.administrator === true, bar: ground.bar };
     told = { ...told, ...is };
-    const stands = keyed(ground).then((found): Stands => (found === undefined ? "unread" : "program" in found || found.fits ? "set_up" : "unset"), (): Stands => "unread");
+    const stands = keyed(ground).then((found): Stands => (found === undefined || "program" in found ? "unread" : found.fits ? "set_up" : "unset"), (): Stands => "unread");
     const asks = inviter(ground).then((by) => by && people.name(by), () => undefined);
     return Promise.all([stands, asks]).then(([stands, invited]) => {
       if (mine !== reading) return;

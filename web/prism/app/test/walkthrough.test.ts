@@ -110,7 +110,7 @@ test("a card stands beside what it points at and never over it, in the corner wh
 });
 
 /** A workspace of the parts the cards point at, with a home that keeps the one file and says how the person's Aqua stands. */
-function shown({ file, unset = false, me = { administrator: true } as Json, bar = true, unreadable = false }: { file?: string; unset?: boolean; me?: Json; bar?: boolean; unreadable?: boolean } = {}) {
+function shown({ file, unset = false, keyed = false, me = { administrator: true } as Json, bar = true, unreadable = false }: { file?: string; unset?: boolean; keyed?: boolean; me?: Json; bar?: boolean; unreadable?: boolean } = {}) {
   const body = page();
   const kept = { text: file, revision: file === undefined ? 0 : 3 };
   const kernel = new FakeKernel({
@@ -121,9 +121,9 @@ function shown({ file, unset = false, me = { administrator: true } as Json, bar 
       [kept.text, kept.revision] = [content.text, kept.revision + 1];
       return { written: { revision: kept.revision, size: content.text.length } };
     },
-    "crew.inspect": { crew: { crew: unset ? { brain: { model: { reagent: "r:local.model:1.0.0" } }, release: {} } : { brain: { program: { name: "claude-code" } }, release: {} } } },
+    "crew.inspect": { crew: { crew: unset || keyed ? { brain: { model: { reagent: "r:local.model:1.0.0" } }, release: {} } : { brain: { program: { name: "claude-code" } }, release: {} } } },
     "entry.inspect": { entry: { described: { manifest: { needs: { key: { hosts: ["api.example.com"] } } } }, changes: {} } },
-    "vault.list": { entries: { entries: [], more: false } },
+    "vault.list": { entries: { entries: keyed ? [{ entry: "ent_01a09fee-045b-770b-b745-a62792bb8790", name: "Model", kind: "api_key", state: "live", hosts: ["api.example.com"], revision: 1, disclosable: false }] : [], more: false } },
     "share.list": { shares: { offered: [], given: [] } },
   });
   const appearance = new Appearance(kernel.as);
@@ -263,6 +263,16 @@ test("somebody who was invited and has no key is told whom to ask, by name", asy
   assert.match(on.words(), /the end of this tour says whom to ask/);
   for (let card = 1; card < 6; card++) await on.press("Next");
   assert.deepEqual([on.title(), on.words()], ["Your Aqua needs a key", "Ask Mira to share one with you, or connect a program or a key of your own here."]);
+});
+
+test("the last card says that an Aqua is set up only where a key of its person's goes to its model: of one that a program answers for, its own page says how it stands", async () => {
+  for (const [given, title, at] of [[{ keyed: true }, "Your Aqua is set up", "695px"], [{}, "Your Aqua’s own page", "695px"]] as const) {
+    const on = shown(given);
+    await on.reads();
+    for (let card = 1; card < 6; card++) await on.press("Next");
+    // Either points at what says on that page how it stands.
+    assert.deepEqual([on.title(), on.ring.style.left], [title, at], title);
+  }
 });
 
 test("a page opened again continues from the card that was reached, and what is elsewhere is said with the way there", async () => {

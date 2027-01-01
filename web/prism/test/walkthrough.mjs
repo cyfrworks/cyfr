@@ -123,7 +123,8 @@ await proof(async (keep) => {
         assert.ok(is.card.right - is.card.left <= is.view.right - 32 + 1, `${what}: and leaves the screen its edges`);
         // What its page does not have has no ring, and the card is in the corner, pointing at nothing.
         if (!is.target) return assert.deepEqual([is.ring, is.tip, Math.round(is.view.bottom - is.card.bottom), Math.round(is.view.right - is.card.right)], [null, null, 16, 16], what);
-        assert.ok(is.tip, `${what}: the card points at it`);
+        // What leaves no room beside it has the card in the corner at its foot, over its end.
+        if (!is.tip) return assert.deepEqual([Math.round(is.view.bottom - is.card.bottom), Math.round(is.view.right - is.card.right)], [16, 16], `${what}: in the corner`);
         // What reaches the screen's edge has the ring just inside it.
         assert.ok(is.ring && within(is.target, is.ring, 4) && within(is.ring, is.view), `${what}: the ring is round what it points at`);
         assert.equal(overlap(is.card, is.target), false, `${what}: the card is not over it`);
@@ -177,11 +178,12 @@ await proof(async (keep) => {
       assert.deepEqual(writes(), [1, 2, 3, 5], "each card that was reached is kept with its person");
       step(`${way.name}, ${size}: each card is come to by the keyboard, stands beside what it points at, and is kept with its person`);
 
-      // The last card is of their Aqua's own page, which names what it points at by an id: where the page has none, the card stands in the corner.
+      // The last card is of their Aqua's own page, at what leads them to set it up.
       await page.type("\n");
       const [title, words, targets] = way.last;
       is = await card("6 of 6", targets);
       assert.deepEqual([is.title, is.words, is.keys, is.keyboard], [title, words, ["Back", "Done"], "Done"]);
+      assert.ok(is.target, "the last card: what it points at is on the page");
       holds(is, "the last card");
       assert.equal(await page.call(APP, () => document.body.getAttribute("data-page")), "settings");
       await shoot("6");
