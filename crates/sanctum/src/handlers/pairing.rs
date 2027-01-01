@@ -39,7 +39,7 @@ impl PairingHandlers for Sanctum {
             drop(call.enter(tx)?);
             let rows = core.rows(tx);
             let person = rows.person(call.person())?.ok_or(NO_DEVICE)?;
-            let by = call.args().open.then_some(By::You);
+            let by = (By::You, call.args().open);
             let (_, expected) = expect(&core, tx, &person.account, by)?;
             let Some(link::Expected { until, .. }) = expected else {
                 return Ok(PairingExpectAnswer::CalledOff {});

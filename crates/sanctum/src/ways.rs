@@ -102,6 +102,7 @@ impl Core {
         let (addresses, link) = self.ways_now(last.as_ref());
         if let Some(last) = &last
             && (&last.addresses, &last.link) == (&addresses, &link)
+            && last.is_taken(tx.now().0)
         {
             return Ok(last.clone());
         }
@@ -161,8 +162,11 @@ impl Ways {
         let core = self.core.clone();
         let read = self.core.store.read(move |tx| {
             let last = core.rows(tx).ways()?;
-            let now = core.ways_now(last.as_ref());
-            Ok::<_, Refusal>(last.filter(|last| (&last.addresses, &last.link) == (&now.0, &now.1)))
+            let (addresses, link) = core.ways_now(last.as_ref());
+            let now = core.store.now().0;
+            Ok::<_, Refusal>(last.filter(|last| {
+                (&last.addresses, &last.link) == (&addresses, &link) && last.is_taken(now)
+            }))
         });
         if let Some(told) = read.await? {
             return Ok(told);

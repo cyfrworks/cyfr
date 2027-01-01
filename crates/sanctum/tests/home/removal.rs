@@ -12,6 +12,7 @@ use sanctum::Greeted;
 use sanctum::ops::system::AnsweredOnKind;
 use sanctum::ops::{DecisionHandlers, DecisionList, SystemCard};
 
+use super::door::comes_at;
 use super::sessions::{bob_and_device, device_of};
 use super::*;
 
@@ -273,9 +274,12 @@ async fn another_place_is_signed_out_under_a_signature() {
     }
     assert_eq!(home.waiting(&it.browser).await, []);
 
+    let by_link = comes_at(home, &it.stolen, &testing::linked(), None).await;
     let since = prima::words::time(home.clock.now().0);
     for (other, place) in [
         (&theirs, format!("\u{201c}{STOLEN}\u{201d} at {ORIGIN}")),
+        // The name that the home has by its link says nothing to anybody.
+        (&by_link, "A browser by the private link".to_owned()),
         (&it.there_browser, format!("A browser at {ORIGIN}")),
     ] {
         let args = named(id(other));
@@ -791,6 +795,20 @@ async fn a_device_that_was_shut_out_is_told_why_and_how_it_comes_back() {
     let told = turned_away(home, &it.at_home).await;
     let on = format!("This device was removed here, in a browser at {ORIGIN}.");
     assert!(told.starts_with(&on), "{told}");
+    // In the app on a computer, which is that computer, whichever way it came.
+    home.readmits_device(&it.browser, &it.at_home).await;
+    let greeted = home.says_hello_as(&it.at_home, AT_HOME).await.unwrap();
+    let Greeted::LetIn(let_in) = greeted else {
+        panic!("it was let back in")
+    };
+    let there = device_of(&let_in);
+    let app = home.unlocks(&there, &it.at_home).await.caller;
+    home.readmits_device(&it.browser, &it.stolen).await;
+    home.removes_device(&app, &it.stolen).await;
+    let told = turned_away(home, &it.stolen).await;
+    let on = format!("This device was removed here, on \u{201c}{AT_HOME}\u{201d}.");
+    assert!(told.starts_with(&on), "{told}");
+    home.removes_device(&it.browser, &it.at_home).await;
     // Let back in it is told nothing of that any more.
     home.readmits_device(&it.browser, &it.at_home).await;
     let greeted = home.says_hello_as(&it.at_home, AT_HOME).await.unwrap();

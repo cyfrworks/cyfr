@@ -80,10 +80,12 @@ test("a clipboard that takes nothing is said, with another way", async () => {
   assert.deepEqual([page.at("copied").hidden, page.at("copy-error").textContent], [true, "The link could not be copied. Copy this page's whole address instead."])
 })
 
-test("another link in the same tab takes the place of the first", () => {
+test("another link in the same tab takes the place of the first, and what was said of that is gone", async () => {
   const page = opened(behind(INVITES.page))
+  await page.at("copy").onclick()
   page.env.location.hash = `#${behind(REACHES.page)}`
   shows(page.doc, page.env)
+  assert.deepEqual([page.at("copied").hidden, page.at("copied").textContent], [true, ""])
   page.at("go").onclick()
   assert.deepEqual([page.at("link-title").textContent, page.went], ["Open this CYFR in the app", [REACHES.text]])
   page.env.location.hash = `#${SETUP}`
@@ -95,4 +97,18 @@ test("the page loads its own script and the pages' stylesheet, and its script as
   assert.deepEqual([...html.matchAll(/(?:src|href)="([^"]+)"/g)].map(([, to]) => to), ["/account/account.css", "/account/open.js", "https://github.com/cyfrworks/cyfr/releases", "/legal/terms", "/legal/privacy"])
   const script = readFileSync(new URL("../dist/open.js", import.meta.url), "utf8")
   assert.doesNotMatch(script, /fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|serviceWorker|import\(|Storage|cookie|innerHTML|https?:/)
+})
+
+test("the page of another build than its script's says that it was changed, and hands nothing on", async () => {
+  const made = (tag) => ({tag, addEventListener() {}})
+  const main = {replaceChildren: (...children) => (main.children = children)}
+  globalThis.document = {createElement: made, getElementById: () => assert.fail("the page is run"), querySelector: (what) => (what === "main" ? main : {content: "0123456789abcdef"})}
+  globalThis.window = {location: {hash: `#${behind(INVITES.page)}`}, addEventListener: () => assert.fail("it hears of another link")}
+  try {
+    await import("../src/open.js?another")
+    assert.deepEqual(main.children.map(({textContent}) => textContent), ["This page was changed meanwhile", "Load it again"])
+  } finally {
+    delete globalThis.document
+    delete globalThis.window
+  }
 })

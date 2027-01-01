@@ -481,6 +481,16 @@ mod tests {
         ] {
             assert_eq!(reached(ingress, &pairs), None, "{pairs:?}");
         }
+        // By the tunnel it is the one name that it has there, and no other of its
+        // own, which stand for whoever is at the computer itself.
+        let by_link = |host: &str| {
+            let (at, host) = (Uri::from_static("/"), headers(&[("host", host)]));
+            site().reached(Tunnel, Some("h-one.localhost"), &at, &host)
+        };
+        assert!(by_link("h-one.localhost:4000").is_some());
+        for host in ["localhost:4000", "home.example", "h-two.localhost:4000"] {
+            assert_eq!(by_link(host), None, "{host}");
+        }
         let elsewhere = Uri::from_static("http://localhost/");
         let host = headers(&[("host", "localhost")]);
         assert_eq!(site().reached(Loopback, None, &elsewhere, &host), None);

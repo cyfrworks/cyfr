@@ -802,7 +802,7 @@ pub(crate) fn keep(
 /// invitations they gave that nobody has used. So does what others shared with
 /// them by name, for good. So does what they said yes to that was not done
 /// yet: each call they signed for or allowed once, and each account they are at
-/// a provider's page for.
+/// a provider's page for. Nor is a computer of theirs expected any more.
 pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     end_sessions(core, tx, person)?;
@@ -818,6 +818,9 @@ pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> R
     // is whoever holds a socket that an installation of theirs opened, or one
     // to join by an invitation of theirs.
     core.rights.end_person(tx, person);
+    if let Some(row) = rows.person(person)? {
+        core.link.expects_no_more(tx, &row.account, None);
+    }
     core.link.changed(tx);
     Ok(())
 }

@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs.
+// Built from web/account/src by web/account/build.mjs: 7657c09ae0938754
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
     for (var name in all)
       __defProp(target, name, { get: all[name], enumerable: true });
   };
+
+  // build_mark.js
+  var BUILD = "7657c09ae0938754";
+  var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
+  function showChanged(doc, reload) {
+    const made = (tag, props) => Object.assign(doc.createElement(tag), props);
+    const key = made("button", { type: "button", className: "primary", textContent: "Load it again" });
+    key.addEventListener("click", reload);
+    const title = made("h1", { textContent: "This page was changed meanwhile" });
+    doc.querySelector("main").replaceChildren(title, key);
+  }
 
   // base64url.js
   function b64url(bytes2) {
@@ -2688,7 +2699,8 @@
     event.preventDefault();
     env.navigate(link2.href);
   });
-  PAGES[document.body.dataset.page]?.run(document, env);
+  if (isOfThisBuild(document)) PAGES[document.body.dataset.page]?.run(document, env);
+  else showChanged(document, () => window.location.reload());
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {
   });
 })();

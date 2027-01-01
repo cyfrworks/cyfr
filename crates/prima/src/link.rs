@@ -126,8 +126,9 @@ impl Path {
 /// What the link service says over the control channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FromService {
-    /// Where the home's tunnel is, when the channel opens and again whenever
-    /// that changes. The home writes its link of that (`PlainLink::of`).
+    /// Where the home's tunnel is, said first and once: a service whose tunnel
+    /// is elsewhere is another, and opens a channel of its own. The home writes
+    /// its link of that (`PlainLink::of`).
     Link { port: NonZeroU16, address: String },
     /// A key that is not connected asks to be.
     Admit(PeerKey),

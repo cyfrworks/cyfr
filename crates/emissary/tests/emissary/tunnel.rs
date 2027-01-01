@@ -7,11 +7,14 @@
 
 use std::sync::LazyLock;
 
+use prima::device::came::READS;
+use prima::device::whose::{Answer, NotIts, Question};
 use prima::device::wire::Close;
+use prima::identity::grammar::Home;
 use prima::link::{CONTROL_HOST, FromEndpoint, FromService, Path, PeerKey, PlainLink};
 use prima::testkit::{text, vectors};
 use prima::{AdmissionEntry, Ingress};
-use sanctum::testing::{FakeCustody, alice, carol};
+use sanctum::testing::{FakeCustody, alice, carol, is_shown};
 use serde_json::json;
 
 use ::emissary::routes::{Admission, ROUTES};
@@ -310,6 +313,41 @@ async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_do
     assert_eq!(often.why(), refused("rate_limited", "asking_too_often"));
     // Nobody who stands is counted with them.
     assert_eq!(house.linked(peer(1), Ask::get("/login")).await.status, 200);
+}
+
+/// Whoever may say a device's hello is shown first which home this is, by the
+/// tunnel key that they came by and nobody else's. Whoever may not is shown
+/// nothing.
+#[tokio::test]
+async fn a_stranger_who_may_say_hello_is_shown_which_home_it_is() {
+    let house = House::new();
+    let asks = |by: PeerKey, word: u8| {
+        let home = Home::parse(&AT_LINK).unwrap();
+        Question::new(home, Some(by), [word; 32], READS).unwrap()
+    };
+    let shown = async |by: PeerKey, asked: &Question| {
+        let reply = house.linked(by, Ask::get(&asked.target())).await;
+        let answer = (reply.status == 200).then(|| {
+            let said = prima::json::read(&reply.body).unwrap();
+            Answer::read(&said).unwrap()
+        });
+        answer.ok_or_else(|| reply.why())
+    };
+    let none = refused("forbidden", "link_refused");
+    assert_eq!(
+        shown(peer(1), &asks(peer(1), 1)).await.err(),
+        Some(none.clone())
+    );
+    house.sanctum.mint_setup_token().await.unwrap();
+    let cookie = house.set_up_through(peer(1)).await;
+    assert_eq!(shown(peer(2), &asks(peer(2), 2)).await.err(), Some(none));
+    house.invites_as(&cookie).await;
+    let question = asks(peer(2), 3);
+    let answer = shown(peer(2), &question).await.unwrap();
+    let now = house.clock.now().0;
+    assert_eq!(is_shown(&answer, &question, now), Ok(()));
+    let by_another = is_shown(&answer, &asks(peer(3), 3), now);
+    assert_eq!(by_another, Err(NotIts::AnotherQuestion));
 }
 
 #[tokio::test]

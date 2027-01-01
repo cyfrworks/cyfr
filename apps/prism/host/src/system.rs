@@ -319,8 +319,35 @@ enum Stage {
     Armed,
     Deciding(Box<Decision>),
     Settling(Verdict),
+    /// It is over, and stands only so that what comes of it takes its place
+    /// in the same window: until that is to be shown, and no longer than
+    /// `until`. A card is so that a call of this app waits for, once its home
+    /// has the signature, and a page that ended for a card which is not here
+    /// yet. Nothing else takes its place: whatever waits besides is another
+    /// matter, and is shown once this is over. Nothing is pressed on it but
+    /// that its person is done with it, and it is asked nowhere again.
+    Carried {
+        until: Steady,
+        /// The card that takes its place, where it is one and was not here
+        /// yet.
+        follows: Option<(Home, CardId)>,
+    },
     /// A page's submission is being carried out.
     Working,
+}
+
+/// The longest that something stands which is over, for what comes of it to
+/// take its place in the same window. What a call is at is said once it has
+/// been at it so long.
+pub const CARRIED_MS: Millis = 1_000;
+
+/// What takes the place of something that stood for it.
+#[derive(Debug, Clone, Copy)]
+pub enum Next {
+    /// The page of this number.
+    Page(u64),
+    /// Another card of the same home.
+    Card(CardId),
 }
 
 /// A press as the container that takes it reports it.
@@ -379,6 +406,24 @@ impl Shown {
     /// Whether its token can still be spent.
     fn is_live(&self) -> bool {
         matches!(self.stage, Stage::Guarded { .. } | Stage::Armed)
+    }
+
+    fn is_carried(&self) -> bool {
+        matches!(self.stage, Stage::Carried { .. })
+    }
+
+    /// The home has the signature of this card. Where a call of this app
+    /// waits for it (`is_own`), it stands until what came of that call is to
+    /// be shown, and answers whether it does.
+    fn carries(&mut self, is_own: bool, now: Steady) -> bool {
+        let carries = is_own && matches!(self.stage, Stage::Settling(Verdict::Sign));
+        if carries {
+            self.stage = Stage::Carried {
+                until: now + CARRIED_MS,
+                follows: None,
+            };
+        }
+        carries
     }
 
     /// Whether it is the list of the homes or a sign-in, and nothing sent from
@@ -640,9 +685,10 @@ impl Surface {
         matches!(self.document, Document::Unmade)
     }
 
-    /// Whether the host is asking something.
+    /// Whether the host is asking something. What only stands for what comes
+    /// after it asks nothing.
     pub fn is_open(&self) -> bool {
-        self.shown.is_some()
+        self.shown.as_ref().is_some_and(|it| !it.is_carried())
     }
 
     /// The number of a page that `is_it` knows, where one is presented or is
@@ -665,7 +711,8 @@ impl Surface {
 
     /// How many cards of `home` wait for their person.
     pub fn waiting(&self, home: &Home) -> usize {
-        let shown = self.shown.iter().map(|it| &it.item);
+        let shown = self.shown.iter().filter(|it| !it.is_carried());
+        let shown = shown.map(|it| &it.item);
         shown
             .chain(&self.waiting)
             .filter(|it| it.is_of(home) && it.card().is_some())
@@ -685,7 +732,8 @@ impl Surface {
     /// How many cards ask of their person now: each that is presented, or is
     /// to be without their doing anything for it.
     pub(crate) fn cards(&self) -> usize {
-        let shown = self.shown.iter().map(|it| &it.item);
+        let shown = self.shown.iter().filter(|it| !it.is_carried());
+        let shown = shown.map(|it| &it.item);
         let asks = |item: &&Item| item.card().is_some() && !self.is_held(item);
         shown.chain(&self.waiting).filter(asks).count()
     }
@@ -693,7 +741,8 @@ impl Surface {
     /// The same of what is no card. That something is at work keeps nobody
     /// waiting.
     pub(crate) fn pages(&self) -> usize {
-        let shown = self.shown.iter().map(|it| &it.item);
+        let shown = self.shown.iter().filter(|it| !it.is_carried());
+        let shown = shown.map(|it| &it.item);
         let asks =
             |item: &&Item| item.card().is_none() && !item.is_at_work() && !self.is_held(item);
         shown.chain(&self.waiting).filter(asks).count()
@@ -728,7 +777,8 @@ impl Surface {
     /// What is presented, or is next to be. What is held is neither,
     /// and that something is at work keeps nobody waiting.
     fn asks(&self) -> Option<&Item> {
-        let shown = self.shown.iter().map(|it| &it.item);
+        let shown = self.shown.iter().filter(|it| !it.is_carried());
+        let shown = shown.map(|it| &it.item);
         let asks = |item: &&Item| !item.is_at_work() && !self.is_held(item);
         shown.chain(&self.waiting).find(asks)
     }
@@ -779,6 +829,15 @@ impl Surface {
     /// after it. None where that cannot be: a form's document holds what is
     /// typed in it, and what is being carried out is not interrupted.
     pub fn page_first(&mut self, page: Page, now: Steady) -> Option<(u64, Vec<Act>)> {
+        // What only stands is over by that: its person asks for something
+        // else, which is shown as after anything that closed.
+        if self.shown.as_ref().is_some_and(Shown::is_carried) {
+            let number = self.number();
+            let subject = Subject::Page { number, page };
+            let place = None;
+            self.waiting.push_front(Item { place, subject });
+            return Some((number, self.carried_is_over(now)));
+        }
         let gives_way = |shown: &Shown| shown.is_live() && shown.form().is_none();
         let stands = self.shown.as_ref().is_none_or(gives_way);
         stands.then(|| self.page_before(page, gives_way, now))
@@ -883,6 +942,82 @@ impl Surface {
         }
     }
 
+    /// The page `number` has ended for the card `card` of `home`, which is
+    /// asked in its place. Where that card is not here yet the page stands
+    /// until it is, so that the window stays, and for a moment at the longest.
+    pub fn yields(&mut self, number: u64, home: &Home, card: CardId, now: Steady) -> Vec<Act> {
+        self.waiting.retain(|item| item.number() != Some(number));
+        let is_it = |shown: &&mut Shown| shown.item.number() == Some(number);
+        let Some(shown) = self.shown.as_mut().filter(is_it) else {
+            return self.advance(now);
+        };
+        shown.stage = Stage::Carried {
+            until: now + CARRIED_MS,
+            follows: Some((home.clone(), card)),
+        };
+        self.follows(now)
+    }
+
+    /// What the card `card` of `home` is for came to something that waits to
+    /// be shown: the page `next`, or another card that is asked for the same.
+    /// Where that card was signed and stands for it, or a page stands that
+    /// ended for that card, this takes its place in the window.
+    pub fn comes_of(&mut self, home: &Home, card: CardId, next: Next, now: Steady) -> Vec<Act> {
+        let stands = |shown: &mut Shown| match &mut shown.stage {
+            Stage::Carried { follows, .. } => {
+                let is_for = follows
+                    .as_ref()
+                    .is_some_and(|(of, it)| of == home && *it == card);
+                let is_it = is_for || shown.item.is_card(home, card);
+                if let (true, Next::Card(other)) = (is_it, next) {
+                    *follows = Some((home.clone(), other));
+                }
+                is_it
+            }
+            _ => false,
+        };
+        if !self.shown.as_mut().is_some_and(stands) {
+            return Vec::new();
+        }
+        let Next::Page(number) = next else {
+            return self.follows(now);
+        };
+        let is_it = |item: &Item| item.number() == Some(number) && !self.is_held(item);
+        match self.waiting.iter().position(is_it) {
+            Some(at) => self.succeeds(at, now),
+            None => Vec::new(),
+        }
+    }
+
+    /// Has the card take its place that what stands there was to be followed
+    /// by, once it waits and can be presented.
+    fn follows(&mut self, now: Steady) -> Vec<Act> {
+        let Some(Stage::Carried {
+            follows: Some((home, card)),
+            ..
+        }) = self.shown.as_ref().map(|it| &it.stage)
+        else {
+            return Vec::new();
+        };
+        let is_it = |item: &Item| item.is_card(home, *card) && !self.is_held(item);
+        match self.waiting.iter().position(is_it) {
+            Some(at) => self.succeeds(at, now),
+            None => Vec::new(),
+        }
+    }
+
+    /// What waits at `at` takes the place of what stood for it, in the same
+    /// window: that stands on its document until this is told.
+    fn succeeds(&mut self, at: usize, now: Steady) -> Vec<Act> {
+        let Some(shown) = self.shown.take_if(|shown| shown.is_carried()) else {
+            return Vec::new();
+        };
+        match self.waiting.remove(at) {
+            Some(item) => self.again(&shown.token, item, now),
+            None => self.closed(&shown.token, Why::Answered, now),
+        }
+    }
+
     /// What something that a form asked for came to. Where the presentation
     /// that asked is gone nobody is told, also where its page is presented
     /// anew since.
@@ -908,21 +1043,25 @@ impl Surface {
         let is_it = |item: &Item| item.is_of(&home) && item.card().is_some_and(|it| it.id == id);
         if !card.waits() {
             self.aside.take(&home, id);
-            self.own.take(&home, id);
+            let was_own = self.own.take(&home, id);
             self.again.take(&home, id);
             self.filled.take(&home, id);
             self.unanswered.take(&home, id);
             self.taken_up.take(&home, id);
             self.answered.take(&home, id);
             self.waiting.retain(|item| !is_it(item));
-            return match &self.shown {
-                Some(shown) if is_it(&shown.item) => {
-                    let why = ended(&card, &shown.stage);
-                    self.tells_over(place, card, why);
-                    self.end(why, now)
-                }
-                Some(_) | None => Vec::new(),
+            let signed = card.state == CardState::Settled && card.verdict == Some(Verdict::Sign);
+            let Some(shown) = self.shown.as_mut().filter(|shown| is_it(&shown.item)) else {
+                return Vec::new();
             };
+            // Its home may say first by the card itself that it has the
+            // signature: it stands as it does where the call says so.
+            if shown.is_carried() || (signed && shown.carries(was_own, now)) {
+                return self.advance(now);
+            }
+            let why = ended(&card, &shown.stage);
+            self.tells_over(place, card, why);
+            return self.end(why, now);
         }
         let is_older = |item: &Item| item.card().is_some_and(|it| it.revision < revision);
         let item = Item {
@@ -958,7 +1097,11 @@ impl Surface {
             Some(_) => {}
             None => self.waiting.push_back(item),
         }
-        self.advance(now)
+        let follows = self.follows(now);
+        match follows.is_empty() {
+            true => self.advance(now),
+            false => follows,
+        }
     }
 
     /// What settling the presented card came to.
@@ -972,7 +1115,7 @@ impl Surface {
             shown.item.card().map(|it| it.id) == Some(card)
                 && matches!(shown.stage, Stage::Settling(_))
         };
-        let Some(shown) = self.shown.take_if(is_it) else {
+        let Some(mut shown) = self.shown.take_if(is_it) else {
             // It was taken down as its home went out of reach. Where the
             // home did not take the answer, the card is asked again.
             let again = came.is_err_and(|why| !is_over(&why));
@@ -981,7 +1124,13 @@ impl Surface {
                 false => Vec::new(),
             };
         };
+        let is_own = self.own.has(&shown.item);
         match came {
+            Ok(()) if shown.carries(is_own, now) => {
+                self.shown = Some(shown);
+                // Something may wait to take its place already.
+                self.advance(now)
+            }
             Ok(()) => self.closed(&shown.token, Why::Answered, now),
             // The card is another by now, and comes again as it is: nothing
             // is said of the one that was. Where what it became waits
@@ -1093,7 +1242,9 @@ impl Surface {
         self.types_until = None;
         let mut acts = vec![Act::Open(false)];
         let settles = matches!(shown.stage, Stage::Settling(_));
-        if let Some(number) = shown.item.number() {
+        if shown.is_carried() {
+            // It is over, and is asked nowhere again.
+        } else if let Some(number) = shown.item.number() {
             acts.push(Act::Closed { number });
         } else if settles || self.own.has(&shown.item) {
             acts.extend(self.put_back(shown, now));
@@ -1111,7 +1262,11 @@ impl Surface {
     pub fn leaves(&mut self, instance: u64, now: Steady) -> Option<Vec<Act>> {
         let is_its =
             matches!(self.document, Document::Up { number, listens: true } if number == instance);
-        let shown = self.shown.as_mut().filter(|_| is_its)?;
+        // What is over has nothing that would go unsaid.
+        let shown = self
+            .shown
+            .as_mut()
+            .filter(|it| is_its && !it.is_carried())?;
         if now < shown.unread {
             return Some(Vec::new());
         }
@@ -1245,6 +1400,11 @@ impl Surface {
     /// it. A card whose answer is on its way is asked again only where its
     /// home does not take that.
     fn put_back(&mut self, shown: Shown, now: Steady) -> Vec<Act> {
+        // One that stood only for what comes after it is over, and waits for
+        // nothing.
+        if shown.is_carried() {
+            return Vec::new();
+        }
         let settles = matches!(shown.stage, Stage::Settling(_));
         if let (true, Some(place), Some(card)) = (settles, &shown.item.place, shown.item.card()) {
             self.answered.put(&place.home, card.id);
@@ -1290,6 +1450,11 @@ impl Surface {
     /// Presents what waits, making the surface first where there is none,
     /// and takes the surface away once nothing does.
     fn advance(&mut self, now: Steady) -> Vec<Act> {
+        // What stands for what comes after it has its place until that comes
+        // or its moment is over. Whatever else waits is shown after it.
+        if self.shown.as_ref().is_some_and(Shown::is_carried) {
+            return Vec::new();
+        }
         let mut acts = self.gives_way();
         if self.shown.is_none() {
             acts.extend(self.presents(now));
@@ -1393,6 +1558,10 @@ impl Surface {
             return self.advance(now);
         }
         self.lost.push(home.clone());
+        if let Some(mut acts) = self.carried_of(home) {
+            acts.extend(self.advance(now));
+            return acts;
+        }
         let is_its = |shown: &mut Shown| shown.item.is_of(home) && shown.item.card().is_some();
         match self.shown.take_if(is_its) {
             Some(shown) => self.taken_down(shown, now),
@@ -1475,6 +1644,37 @@ impl Surface {
         }))
     }
 
+    /// Takes down what is of `home` and stood for what comes after it, where
+    /// something does: nothing comes of that home now.
+    fn carried_of(&mut self, home: &Home) -> Option<Vec<Act>> {
+        let is_it = |shown: &mut Shown| shown.is_carried() && shown.item.is_of(home);
+        let shown = self.shown.take_if(is_it)?;
+        let (token, why) = (shown.token, Why::Answered);
+        Some(vec![
+            Act::Tell(ToSystem::Close { token, why }),
+            Act::Open(false),
+        ])
+    }
+
+    /// What stood for what comes after it closes, and nothing took its place.
+    /// Whatever else waits is shown as after anything that closed.
+    fn carried_is_over(&mut self, now: Steady) -> Vec<Act> {
+        match self.shown.take_if(|shown| shown.is_carried()) {
+            Some(shown) => self.closed(&shown.token, Why::Answered, now),
+            None => Vec::new(),
+        }
+    }
+
+    /// What the card `card` of `home` was signed for is answered, and
+    /// whatever says so waits to be shown: the card stands for it no longer.
+    pub fn stands_no_more(&mut self, home: &Home, card: CardId, now: Steady) -> Vec<Act> {
+        let is_it = |shown: &Shown| shown.is_carried() && shown.item.is_card(home, card);
+        match self.shown.as_ref().is_some_and(is_it) {
+            true => self.carried_is_over(now),
+            false => Vec::new(),
+        }
+    }
+
     /// What was presented under `token` has closed.
     fn closed(&mut self, token: &str, why: Why, now: Steady) -> Vec<Act> {
         let token = token.to_owned();
@@ -1527,7 +1727,8 @@ impl Surface {
         let goes = is_left.then(|| self.types_until.unwrap_or_default());
         let stage = self.shown.as_ref().map(|it| &it.stage);
         let begins = match (&self.document, stage) {
-            (Document::Later { until }, _) | (_, Some(Stage::Guarded { until })) => Some(*until),
+            (Document::Later { until }, _)
+            | (_, Some(Stage::Guarded { until } | Stage::Carried { until, .. })) => Some(*until),
             _ => None,
         };
         goes.into_iter().chain(begins).min()
@@ -1551,10 +1752,13 @@ impl Surface {
                 let token = shown.token.clone();
                 vec![Act::Tell(ToSystem::Arm { token })]
             }
+            // Nothing came to take its place in its time.
+            Stage::Carried { until, .. } if now >= *until => self.carried_is_over(now),
             Stage::Guarded { .. }
             | Stage::Deciding(_)
             | Stage::Armed
             | Stage::Settling(_)
+            | Stage::Carried { .. }
             | Stage::Working => Vec::new(),
         }
     }
@@ -1620,10 +1824,20 @@ impl Surface {
             return Vec::new();
         }
         let token = said.token().as_bytes();
-        let is_its = |shown: &Shown| shown.is_live() && eq_ct(token, shown.token.as_bytes());
+        let is_its = |shown: &Shown| {
+            (shown.is_live() || shown.is_carried()) && eq_ct(token, shown.token.as_bytes())
+        };
         let Some(shown) = self.shown.as_mut().filter(|shown| is_its(shown)) else {
             return Vec::new();
         };
+        if shown.is_carried() {
+            // It is over but for standing there. Its person may be done with
+            // it, and says nothing else by it.
+            return match matches!(said, FromSystem::Closed { .. }) {
+                true => self.carried_is_over(now),
+                false => Vec::new(),
+            };
+        }
         let armed = matches!(shown.stage, Stage::Armed);
         if said.is_a_press() {
             // Their document takes none that is typed for the system.
@@ -1823,6 +2037,8 @@ impl Surface {
                 .chain(&mut self.waiting)
                 .for_each(Item::locks);
             acts.extend(self.lets_go(now));
+            // Nothing stands before a device that is locked.
+            acts.extend(self.carried_is_over(now));
         }
         let waits = |shown: &mut Shown| is && shown.item.says_an_end();
         acts.extend(match self.shown.take_if(waits) {
@@ -1880,6 +2096,9 @@ impl Surface {
     /// While its person counts as typing for the system's prompt a page that is
     /// only read has the place of a card, and what stands there stays so long.
     pub fn over(&mut self, home: &Home, again: bool, now: Steady) -> Vec<Act> {
+        // A card that stood for what comes after it is answered, and is
+        // nothing of the next session's.
+        let carried = self.carried_of(home).unwrap_or_default();
         let shown = self.shown.iter().map(|it| &it.item);
         let taken_up = |item: &&Item| item.is_of(home) && !self.aside.has(item);
         let cards = shown.chain(&self.waiting).filter(taken_up);
@@ -1896,7 +2115,7 @@ impl Surface {
         self.over.retain(|it| it != home);
         let closes = |it: &mut Shown| it.item.is_of(home) && !it.item.says_an_end();
         let shown = self.shown.take_if(closes);
-        let mut acts = Vec::new();
+        let mut acts = carried;
         if let Some(shown) = &shown {
             acts.extend(self.takes_away(shown, now));
         }
@@ -1992,7 +2211,11 @@ impl Surface {
 fn prompt_of(stage: &Stage) -> Option<Act> {
     match stage {
         Stage::Deciding(decision) => Some(Act::EndPrompt(decision.number)),
-        Stage::Guarded { .. } | Stage::Armed | Stage::Settling(_) | Stage::Working => None,
+        Stage::Guarded { .. }
+        | Stage::Armed
+        | Stage::Settling(_)
+        | Stage::Carried { .. }
+        | Stage::Working => None,
     }
 }
 
@@ -2004,6 +2227,7 @@ fn ended(card: &Card, stage: &Stage) -> Why {
         CardState::Withdrawn | CardState::Open | CardState::Left => Why::Withdrawn,
         CardState::Settled => match stage {
             Stage::Settling(verdict) if card.verdict == Some(*verdict) => Why::Answered,
+            Stage::Carried { .. } => Why::Answered,
             Stage::Settling(_)
             | Stage::Guarded { .. }
             | Stage::Armed

@@ -1611,9 +1611,10 @@ async fn an_installation_is_a_way_back_for_the_device_that_came_through_it_alone
 }
 
 /// She set the home up in the installation's browser, and her device said
-/// hello through it after that. It is the device's from then on.
+/// hello through it after that. It is the device's from then on, or the one's
+/// that her computer came by last.
 #[tokio::test]
-async fn an_installation_a_browser_came_by_is_the_first_devices_that_comes_by_it() {
+async fn an_installation_a_browser_came_by_is_the_last_devices_that_came_by_it() {
     for removed in [true, false] {
         let home = home_with(Some(Folder::new()), everyone(), &[]);
         let token = home.sanctum.mint_setup_token().await.unwrap();
@@ -1638,13 +1639,13 @@ async fn an_installation_a_browser_came_by_is_the_first_devices_that_comes_by_it
         assert_eq!(home.reach(&peer(1)).await, standing);
 
         if removed {
-            // The next one takes it from nobody.
+            // It is one computer's, which has a new key of its own since.
             let other = home.adds_device(alice(), "alice-recovery");
             lets_in(&other).await;
-            home.removes_device(&her, &other).await;
+            home.removes_device(&her, &alice()).await;
             assert!(goes_on(&mut held).await);
             assert_eq!(home.reach(&peer(1)).await, standing);
-            home.removes_device(&her, &alice()).await;
+            home.removes_device(&her, &other).await;
             assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
             let ended = timeout(WITHIN, held.ended()).await;
             ended.expect("its socket ends");
@@ -1699,36 +1700,59 @@ async fn a_home_that_was_given_no_token_is_set_up_by_nobody() {
     assert!(home.administers(&caller_of(&home, opened).await).await);
 }
 
-/// A computer that has a new key of its own has the installation it had. Once
-/// its old entry is removed, before the new one came or after it was let in, it
-/// says hello there and waits for its person, with nothing else open. One of
-/// somebody else's does not.
+/// A computer that has a new key of its own has the installation it had. Where
+/// its old entry is removed before the new one came it says hello there and waits
+/// for its person, with nothing else open. Once the new one is let in, the
+/// installation is that one's, whether the old entry goes here or at the account,
+/// or the home is restored. One of somebody else's is let in there by nothing.
 #[tokio::test]
 async fn a_computer_with_a_new_key_comes_by_the_installation_it_had() {
-    for removed_first in [true, false] {
-        let home = home_with(None, everyone(), &[]);
+    for goes in ["first", "here", "at the account", "with a restore"] {
+        let home = home_with(Some(Folder::new()), everyone(), &[]);
         let token = home.sanctum.mint_setup_token().await.unwrap();
         let brought = Some(Admission::Setup(token));
         let first = home.greets_through(peer(1), &alice(), brought).await;
         assert!(matches!(first, Ok(Greeted::LetIn(_))));
         let me = home.alice().await;
         let again = home.adds_device(alice(), "alice-recovery");
-        if removed_first {
+        if goes == "first" {
             home.removes_device(&me, &alice()).await;
         }
         let greeted = home.greets_through(peer(1), &again, None).await;
         let Ok(Greeted::Waits(waits)) = greeted else {
-            panic!("it waits for her: {removed_first}")
+            panic!("it waits for her: {goes}")
         };
         answer(home.settles(&me, &again, "admit").await);
         assert!(home.settled(&waits).await.unwrap().is_some());
-        if !removed_first {
-            home.removes_device(&me, &alice()).await;
+        drop(first);
+        match goes {
+            "here" => home.removes_device(&me, &alice()).await,
+            "at the account" => {
+                let mut old = alice();
+                old.log = home.directory.log_of(&old.identifier);
+                let without = old.without_its_device("alice-recovery");
+                home.directory.serve(&old.identifier, without);
+                testing::follow_all(&home.sanctum).await;
+            }
+            _ => {}
+        }
+        let standing = Reach::Standing(person_of(&me));
+        assert_eq!(home.reach(&peer(1)).await, standing, "{goes}");
+        if goes == "with a restore" {
+            let home = restored(home).await;
+            home.directory.serve(&again.identifier, again.log.clone());
+            testing::follow_all(&home.sanctum).await;
             assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+            let back = home.greets_through(peer(1), &again, None).await;
+            assert!(
+                matches!(back, Ok(Greeted::Waits(_))),
+                "it may be let back in"
+            );
+            continue;
         }
         let back = home.greets_through(peer(1), &again, None).await;
-        assert!(matches!(back, Ok(Greeted::LetIn(_))), "{removed_first}");
-        assert!(matches!(home.reach(&peer(1)).await, Reach::Standing(_)));
+        assert!(matches!(back, Ok(Greeted::LetIn(_))), "{goes}");
+        assert_eq!(home.reach(&peer(1)).await, standing, "{goes}");
 
         // Somebody who is invited takes the place of no removed device.
         home.removes_device(&me, &again).await;

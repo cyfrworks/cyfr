@@ -369,6 +369,10 @@ pub struct StreamGrant {
 /// How far ahead of a device's clock the time of its home's `Ways` may be.
 const AHEAD_MS: u64 = 24 * 60 * 60 * 1_000;
 
+const fn is_taken(at: u64, now: u64) -> bool {
+    at <= now.saturating_add(AHEAD_MS)
+}
+
 /// How a home is reached from anywhere, as it tells the devices it lets in.
 ///
 /// It says where to look, and nothing of who is there: a way is the home's once
@@ -391,7 +395,7 @@ impl Ways {
     /// far ahead that no device took it counts for nothing. That a home was
     /// restored is a change.
     pub fn next_at(last: Option<u64>, now: u64) -> u64 {
-        let taken = last.filter(|last| *last <= now.saturating_add(AHEAD_MS));
+        let taken = last.filter(|last| is_taken(*last, now));
         taken.map_or(now, |last| now.max(last.saturating_add(1)))
     }
 
@@ -402,7 +406,14 @@ impl Ways {
     pub fn is_news(&self, key: &HomeKey, had: Option<&Self>, now: u64) -> bool {
         let is_its = self.link.as_ref().is_none_or(|link| link.home_key() == key);
         let is_later = had.is_none_or(|had| self.at > had.at || self == had);
-        is_its && is_later && self.at <= now.saturating_add(AHEAD_MS)
+        is_its && is_later && self.is_taken(now)
+    }
+
+    /// Whether a device takes them at `now`, as far as their time goes. A home
+    /// whose own are none by its clock, which was ahead as it told them, tells
+    /// them anew.
+    pub const fn is_taken(&self, now: u64) -> bool {
+        is_taken(self.at, now)
     }
 
     /// The addresses a device goes to, `first` being where its person added the

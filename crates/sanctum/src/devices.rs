@@ -1262,6 +1262,7 @@ impl Devices {
             }
             let returns = returning.is_some();
             let is_new = known.is_none();
+            let waited = its.is_some_and(|row| row.state == DeviceState::Waiting);
             let mut device = known.unwrap_or(DeviceRow {
                 kid: asking.kid,
                 person: id,
@@ -1310,7 +1311,7 @@ impl Devices {
                     rows.set_device(&device)?;
                     rows.signal(DEVICES);
                     if let Some(peer) = asking.came.peer() {
-                        link::waits_at(&held, tx, peer, (&person, device.kid))?;
+                        link::waits_at(&held, tx, peer, (&person, device.kid, waited))?;
                     }
                     let message = match asking.invitation {
                         _ if returns => LET_IT_BACK_IN,

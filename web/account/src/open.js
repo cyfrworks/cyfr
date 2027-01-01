@@ -4,6 +4,7 @@
 // The script of /open, and all of it: the page is no account's, so it runs none
 // of theirs, and no service worker keeps it.
 
+import {isOfThisBuild, showChanged} from "./build_mark.js"
 import {shows} from "./pages/open.js"
 
 const env = {
@@ -12,6 +13,10 @@ const env = {
   copy: (text) => navigator.clipboard.writeText(text)
 }
 
-shows(document, env)
-// Another link that is opened in this tab takes the place of the one before.
-window.addEventListener("hashchange", () => shows(document, env))
+if (isOfThisBuild(document)) {
+  shows(document, env)
+  // Another link that is opened in this tab takes the place of the one before.
+  window.addEventListener("hashchange", () => shows(document, env))
+} else {
+  showChanged(document, () => window.location.reload())
+}

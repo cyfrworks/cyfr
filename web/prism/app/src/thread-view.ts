@@ -49,6 +49,11 @@ const ON_ITS_WAY_MS = 1_000;
 /** What is told of the messages while they are out of sight. */
 const NEWS = { waiting: (who: string) => `${who} is waiting for an answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
 
+/** The threads whose canvas had something on it when this page last knew: such a thread opens with its canvas, before the home has said anew. */
+const lain = new Set<string>();
+/** No thread's canvas is known any more: whoever signs in next in this tab is shown nothing of the last one's. */
+export const forgetsCanvases = (): void => lain.clear();
+
 /** Whether the messages have a place of their own beside the canvas, or lie over it: as chosen in one thread, the next one opens. */
 let pinned = true;
 
@@ -226,8 +231,24 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** In a hand one of the two is shown at a time, and these choose which. On a desk both stand side by side. */
   const messagesTab = button("Messages", () => shows("talk"));
   messagesTab.replaceChildren(aquaFace(), "Messages");
-  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, button("On the canvas", () => shows("board")));
+  const boardTab = button("On the canvas", () => shows("board"));
+  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, boardTab);
   const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
+  /** The way to a canvas that nothing lies on, and away from it again: once something does, the canvas is there by itself. */
+  const wayIn = button("Canvas", () => (isOpen ? (folds(), focuses(wayIn)) : unfolds("hand")), { class: "canvas-way", title: "Open this thread's canvas", "aria-pressed": "false", hidden: "" });
+  wayIn.replaceChildren(symbol("canvas"), el("span", {}, "Canvas"));
+  /** Said in a bar of its own over the box while something lies on a canvas that has not come: its person reads further up, or has something typed. */
+  const comes = el("p", { class: "canvas-comes quiet", role: "status", hidden: "" }, "New on the canvas. ", button("Show canvas", () => unfolds("hand")));
+  /** Whether the canvas has its place in the thread. */
+  let isOpen = false;
+  /** Whether its person gave it that place: what they opened stays, whatever the home then says. */
+  let byHand = false;
+  /** Whether a pointer is held down in the messages: a selection may be being drawn. */
+  let isHeld = false;
+  /** Whether something lies on a canvas that has not come, and neither it nor the word of it is there yet. */
+  let isComing = false;
+  /** Whether anything lies on it, once the home has said. */
+  let holds: boolean | undefined;
   /** The panel's own controls. They have no use until there is a canvas beside it. */
   const panel = el("div", { class: "pane-tools", hidden: "" });
   const pin = icon("Keep beside the canvas", "pin", () => {
@@ -361,6 +382,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   function shows(pane: "talk" | "board"): void {
     panes.setAttribute("data-shows", pane);
+    if (pane === "board") news(false);
     for (const [nth, tab] of [...tabs.children].entries()) tab.setAttribute("aria-pressed", String((nth === 0) === (pane === "talk")));
     looked();
     canvas?.resize();
@@ -520,6 +542,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       messages: spoken,
       showMessage,
       pointed: pointing,
+      holds: (some) => lies(some, of),
       // Nothing is sent by it: the words are the person's to write, to their own Aqua alone, with what they asked about.
       askAqua(about) {
         write({ pointing: about, aside: true });
@@ -530,9 +553,123 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     });
     board.replaceChildren(canvas.element);
     bar()?.append(outlined);
-    board.hidden = tabs.hidden = panel.hidden = false;
-    element.classList.add("drawn");
-    tellStopped();
+    ways();
+    // Until the home has said, it stands as it last stood on this page.
+    if (lain.has(of)) unfolds("home");
+  }
+
+  /**
+   * Gives the canvas its place. By its person's `hand` it has the keyboard,
+   * and in a hand the window; as the `home` says that something lies there
+   * nothing of that moves.
+   */
+  function unfolds(by: "hand" | "home"): void {
+    comes.hidden = true;
+    isComing = false;
+    byHand ||= by === "hand";
+    if (!isOpen) {
+      // Whoever followed the thread is at its end after it: every line is laid out anew as the canvas takes its room.
+      const followed = follows;
+      isOpen = true;
+      board.hidden = tabs.hidden = panel.hidden = false;
+      element.classList.add("drawn");
+      wayIn.setAttribute("aria-pressed", "true");
+      ways();
+      tellStopped();
+      canvas?.resize();
+      if (followed) toEnd();
+    }
+    if (by === "home") return;
+    shows("board");
+    focuses(canvas?.element.querySelector<HTMLElement>(holds ? ".cv-bar button:not([hidden])" : ".cv-add summary"));
+  }
+
+  /**
+   * Whether its person has their hands in the messages: something typed in
+   * the box, an answer half written in a question's own field, or words
+   * that are selected or being selected. None of that is moved under them.
+   */
+  function isBusy(): boolean {
+    const at = document.activeElement as (Element & { value?: unknown; type?: unknown }) | null;
+    const isField = at !== null && (at.tagName.toLowerCase() === "textarea" || (at.tagName.toLowerCase() === "input" && !["checkbox", "radio", "button", "submit", "file"].includes(String(at.type))));
+    const writes = isField && at !== body && talk.contains(at) && typeof at.value === "string" && at.value !== "";
+    return hasMessage(body.value, desk.draft.files) || writes || selects() || isHeld;
+  }
+
+  /** Whether words of the messages are selected. */
+  function selects(): boolean {
+    const picked = getSelection();
+    return picked !== null && !picked.isCollapsed && picked.anchorNode !== null && talk.contains(picked.anchorNode);
+  }
+
+  /** Marks the way to the canvas in a hand's row as a thread with something new is marked, until its person has looked there. */
+  function news(some: boolean): void {
+    if (some) boardTab.setAttribute("data-news", "new");
+    else boardTab.removeAttribute("data-news");
+    if (some) boardTab.setAttribute("aria-description", "Something new is on the canvas");
+    else boardTab.removeAttribute("aria-description");
+  }
+
+  /** The pointer that was held down in the messages is let go, wherever that was: a release outside this page is told by nothing but the next move without a button. */
+  function released(): void {
+    if (!isHeld) return;
+    isHeld = false;
+    settles();
+  }
+  const unheld = (event: PointerEvent) => void (event.buttons === 0 && released());
+
+  /** The way in stands until the canvas is there with something on it. Where it had the keyboard as it goes, the message box has it. */
+  function ways(): void {
+    const had = document.activeElement === wayIn;
+    wayIn.hidden = canvas === undefined || (holds === true && isOpen);
+    if (had && wayIn.hidden) focuses(body);
+  }
+
+  /** Takes an empty canvas away again: the messages have the whole width. */
+  function folds(): void {
+    isOpen = byHand = false;
+    board.hidden = tabs.hidden = panel.hidden = true;
+    element.classList.remove("drawn");
+    wayIn.setAttribute("aria-pressed", "false");
+    keepMessages(true);
+    shows("talk");
+  }
+
+  /**
+   * The home said whether anything lies on the canvas. What lies there
+   * brings it where its person is at the thread's end with their hands out
+   * of the messages, the first time the home says so as every later time.
+   * Anywhere else it waits for their word, so that nothing they read, type
+   * or select moves. It does not go again as the last thing goes.
+   */
+  function lies(some: boolean, of: string): void {
+    const isFirst = holds === undefined;
+    holds = some;
+    if (some) lain.add(of);
+    else lain.delete(of);
+    comes.hidden = true;
+    // It stood open as this page last knew it, and the home says that nothing lies there now. What its person opened, or is in, stays.
+    if (!some && isFirst && isOpen && !byHand && !board.contains(document.activeElement)) folds();
+    ways();
+    // In a hand, what came to lie there since the thread was opened is new to whoever looks at the messages, until they have looked.
+    if (some && !isFirst && ground.posture() === "hand" && panes.getAttribute("data-shows") !== "board") news(true);
+    isComing = some && !isOpen;
+    settles();
+  }
+
+  /**
+   * Brings a canvas that is due, or the word that it waits. Neither comes
+   * while a pointer is held down in the messages or words are selected
+   * there, since the word takes room over the box too: it is looked at
+   * again as the pointer is let go and as the selection changes.
+   */
+  function settles(): void {
+    if (!isComing || isHeld || selects()) return;
+    isComing = false;
+    // Where they are is looked at now: a place they have just gone to may not have been told yet.
+    looksWhere();
+    if (follows && !isBusy()) unfolds("home");
+    else comes.hidden = false;
   }
 
   /** To whoever was let out, nothing says any more who reads it, and nothing of it can be changed. That it did not open is no word of that: the home says who sits there. */
@@ -813,6 +950,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // What is written stays, and is sent when its person sends it again, knowing to whom.
     if (!isKnown() || !hasMessage(text, files)) return;
     sending++;
+    // Its person has sent what they typed: a canvas that waited for that comes now.
+    if (!comes.hidden) unfolds("home");
     const outcome = await desk.send(thread, again);
     if (!outcome || "why" in outcome) return void (sending = Math.max(0, sending - 1));
     // The thread may have said it already, before the home answered or with its answer.
@@ -900,7 +1039,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     { class: "thread" },
     el("header", { class: "thread-head" },
       shared ? el("div", { class: "thread-called" }, heading, kind) : heading, crew, helps, presence,
-      tools?.element, panel,
+      tools?.element, wayIn, panel,
     ),
     tabs,
     panes,
@@ -922,6 +1061,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     turn,
     trouble,
     larger,
+    comes,
     el("div", { class: "composer" },
       unsent, shared && readers, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
@@ -944,6 +1084,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   addEventListener("focus", sees);
   document.addEventListener("visibilitychange", sees);
   said.addEventListener("scroll", scrolled);
+  said.addEventListener("pointerdown", () => void (isHeld = true));
+  addEventListener("pointerup", released);
+  addEventListener("pointercancel", released);
+  addEventListener("pointermove", unheld);
+  document.addEventListener("selectionchange", settles);
   for (const seen of SEEN) addEventListener(seen, moved);
   // What the canvas says of who drew, used or spoke is said anew with their names.
   people.says(element, () => canvas?.named());
@@ -986,6 +1131,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       desk.closes();
       removeEventListener("resize", looked);
       removeEventListener("focus", sees);
+      removeEventListener("pointerup", released);
+      removeEventListener("pointercancel", released);
+      removeEventListener("pointermove", unheld);
+      document.removeEventListener("selectionchange", settles);
       still();
       document.removeEventListener("visibilitychange", sees);
       for (const seen of SEEN) removeEventListener(seen, moved);
