@@ -57,7 +57,7 @@ impl App {
         Request::read(&parse_fragment(carried).unwrap()).unwrap()
     }
 
-    fn comes_back(&mut self, link: &str) {
+    pub(super) fn comes_back(&mut self, link: &str) {
         let now = self.now();
         let acts = self.homes.returned(link, now);
         self.done(acts);
@@ -418,9 +418,68 @@ fn a_link_that_is_pressed_is_offered_and_followed_by_nobody() {
 #[test]
 fn a_link_that_is_pressed_by_nobody_who_is_signed_in_is_offered_then() {
     let mut app = App::signed_out();
+    let says = |app: &App| {
+        let page = &app.shown["page"];
+        (page["step"].clone(), page.get("offered").cloned())
+    };
+    assert_eq!(says(&app), (json!("start"), None));
     app.comes_back(LINK);
-    assert_eq!(app.shown["page"]["page"], "sign_in");
-    assert_eq!(app.homes.offered.as_deref(), Some(LINK));
+    // It says that there is one, and not which.
+    assert_eq!(says(&app), (json!("start"), Some(json!(true))));
+    assert_eq!(app.homes.offered.as_ref().unwrap().link, LINK);
+}
+
+/// It waits no longer than a sign-in lasts, and goes with whoever calls that off
+/// or closes its window. Another account may be signed in to with it: whoever
+/// asks for that sits there.
+#[test]
+fn a_link_waits_for_a_sign_in_as_long_as_one_lasts() {
+    let pressed = || {
+        let mut app = App::signed_out();
+        app.comes_back(LINK);
+        app
+    };
+    let act = |name: &str| json!({"page": "sign_in", "act": {name: {}}});
+    let has = |app: &App| app.homes.offered.is_some();
+    let mut app = pressed();
+    app.pass(ATTEMPT_MS - 1);
+    assert!(has(&app));
+    let now = app.now();
+    assert!(app.homes.due(now).is_some_and(|at| at <= now.steady + 1));
+    app.pass(1);
+    assert!(!has(&app) && app.shown["page"].get("offered").is_none());
+
+    let mut app = pressed();
+    app.submits(&act("start"));
+    assert!(has(&app));
+    app.submits(&act("cancel"));
+    assert!(!has(&app));
+    assert_eq!(app.shown["page"]["step"], "start");
+    assert!(app.shown["page"].get("offered").is_none());
+
+    let mut app = pressed();
+    app.closes();
+    assert!(!has(&app));
+}
+
+/// While its person is in their browser a second link takes nobody's place: they
+/// would not see it. Before that the newest is the one that they pressed.
+#[test]
+fn no_link_takes_the_place_of_one_that_waits_unseen() {
+    let other = LINK.replace("/4000/", "/4001/");
+    let mut app = App::signed_out();
+    let waits = |app: &App| app.homes.offered.as_ref().unwrap().link.clone();
+    app.comes_back(&other);
+    app.comes_back(LINK);
+    assert_eq!(waits(&app), LINK);
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    app.comes_back(&other);
+    assert_eq!(waits(&app), LINK);
+    // The first may come while they are there: nothing waits yet.
+    let mut app = App::signed_out();
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    app.comes_back(&other);
+    assert_eq!(waits(&app), other);
 }
 
 #[test]
@@ -450,7 +509,7 @@ fn a_link_that_was_pressed_goes_with_whoever_signs_out() {
     let now = app.now();
     let acts = app.homes.sign_out(now);
     app.done(acts);
-    assert_eq!(app.homes.offered, None);
+    assert!(app.homes.offered.is_none());
 }
 
 /// A link that is pressed while something is presented is offered once that has
@@ -472,7 +531,7 @@ fn a_link_that_is_pressed_behind_something_else_is_offered_after_it() {
     assert!(app.leads.is_none(), "nobody pressed Add");
     app.closes();
     assert!(!app.homes.surface.is_open());
-    assert_eq!(app.homes.offered, None);
+    assert!(app.homes.offered.is_none());
 }
 
 /// Whoever let a device in at one home, and pressed the link of another meanwhile,

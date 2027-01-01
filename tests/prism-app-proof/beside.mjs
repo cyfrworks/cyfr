@@ -152,16 +152,17 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       /**
        * They look for `what`. A home whose processors are emulated may be too
        * slow for what they asked for last. Then it says so, and they ask for it
-       * again.
+       * again. Or it is at it still, and they look once more.
        */
       async sees(what, of = "prism") {
         for (let tries = 1; ; tries++) {
           try {
             return await hand("sees", of, what);
           } catch (why) {
-            if (tries === 3 || !(await hand("shows", of)).includes(SAYS.tooSlow)) throw why;
-            console.log(`          the emulated home was too slow to show "${what}", and its person asks again`);
-            await hand("presses", ...pressed);
+            const isOver = (await hand("shows", of)).includes(SAYS.tooSlow);
+            if (tries >= (isOver ? 3 : 2)) throw why;
+            console.log(`          the emulated home was too slow to show "${what}", and its person ${isOver ? "asks" : "looks"} again`);
+            if (isOver) await hand("presses", ...pressed);
           }
         }
       },
