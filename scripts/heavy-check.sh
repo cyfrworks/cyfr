@@ -373,7 +373,7 @@ on_exit() {
     waited=0
     while :; do
       left=
-      for p in $survivors; do alive "$p" && left="$left $p"; done
+      for p in $survivors; do _contain_alive "$p" && left="$left $p"; done
       survivors=${left# }
       [ -n "$survivors" ] && [ "$waited" -lt 600 ] || break
       sleep 0.1
