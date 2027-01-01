@@ -1,0 +1,21 @@
+import { available, cmd, ends, hand, picture, ps, signedIn, tried, wait } from "./hello.mjs";
+const SYS = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", PFW = "HKLM\\SOFTWARE\\Policies\\Microsoft\\PassportForWork", ALLOW = "HKLM\\SOFTWARE\\Microsoft\\PolicyManager\\default\\Settings\\AllowSignInOptions";
+const set = (key, name, d) => cmd("reg", "add", key, "/v", name, "/t", "REG_DWORD", "/d", String(d), "/f");
+const row = async (when) => {
+  await ps("Stop-Process -Name SystemSettings -Force -EA Ignore"); await wait(1500); await cmd("cmd", "/c", "start", "", "ms-settings:signinoptions"); await wait(8000); await picture(when);
+  const it = await hand("shows", "ApplicationFrameHost").catch(String); console.log(`== ${when}: ${it.split("\n").filter((l) => /^list item: .*(Hello|key|Password|PIN)|managed|PIN/.test(l)).join(" ; ")} | ${await available()}`);
+};
+await tried("signed in by a password", signedIn); await hand("keys", "Escape"); await ps("(New-Object -ComObject Shell.Application).MinimizeAll()", "powershell");
+await tried("rules", () => ps("foreach ($k in 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\PassportForWork','HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','HKLM:\\SOFTWARE\\Microsoft\\PolicyManager\\default\\Settings\\AllowSignInOptions') { $k; Get-ItemProperty $k -EA Ignore | Out-String }"));
+await row("as it is");
+await set(SYS, "AllowDomainPINLogon", 1); await row("a PIN allowed");
+await set(PFW, "Enabled", 0); await row("and no Hello for Business");
+await set(PFW, "Enabled", 1); await set(PFW, "DisablePostLogonProvisioning", 1); await set(PFW, "RequireSecurityDevice", 0); await row("and Hello for Business");
+await set(ALLOW, "value", 1); await row("and the sign-in options");
+const ASYNC = "$null = [Windows.Security.Credentials.KeyCredentialManager,Windows.Security.Credentials,ContentType=WindowsRuntime]; Add-Type -AssemblyName System.Runtime.WindowsRuntime; function Waits($a, $of, $ms) { $t = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0].MakeGenericMethod($of).Invoke($null, @($a)); $null = $t.Wait($ms); $t.Result };";
+await tried("keys supported", () => ps(`${ASYNC} Waits ([Windows.Security.Credentials.KeyCredentialManager]::IsSupportedAsync()) ([bool]) 8000`, "powershell"));
+const asks = tried("a key asked for", () => ps(`${ASYNC} $r = Waits ([Windows.Security.Credentials.KeyCredentialManager]::RequestCreateAsync('tried', [Windows.Security.Credentials.KeyCredentialCreationOption]::ReplaceExisting)) ([Windows.Security.Credentials.KeyCredentialRetrievalResult]) 25000; $r.Status`, "powershell"));
+await wait(9000); await picture("a-key-asked-for"); for (const who of ["CredentialUIBroker", "WWAHost", "ApplicationFrameHost"]) console.log(`== then ${who}: ${(await hand("shows", who).catch(String)).split("\n").slice(0, 14).join(" ; ")}`);
+await asks;
+await tried("events", () => ps("Get-WinEvent -LogName 'Microsoft-Windows-HelloForBusiness/Operational' -MaxEvents 15 -EA Ignore | % { $_.TimeCreated.ToString('HH:mm:ss') + ' ' + $_.Id + ' ' + $_.Message.Replace([string][char]10,' ').Substring(0, [Math]::Min(230, $_.Message.Length)) } | Out-String"));
+ends();
