@@ -806,6 +806,51 @@ fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
     assert!(app.homes.at(&origin("carol")).is_some());
 }
 
+/// The home opens by itself then, and no window comes before whoever is at the
+/// browser yet.
+#[test]
+fn whoever_signs_in_again_is_told_that_their_home_is_open() {
+    let ready = Some(Calls::Ready);
+    for has_a_link in [false, true] {
+        let mut app = App::asks_to_add(Lets::In);
+        app.homes.kept.account = app.homes.sign_in.account().cloned();
+        app.adds(CAROL);
+        app.homes.attended(true);
+        let now = app.now();
+        let mut acts = app.homes.sign_out(now);
+        acts.extend(app.homes.main_gone(app.homes.generation, now));
+        app.done(acts);
+        app.homes.attended(false);
+        if has_a_link {
+            app.comes_back(LINK);
+        }
+        app.called.clear();
+        app.signs_in("start", &mut FakeLog::new(1), "alice");
+        assert_eq!(app.homes.shown(), Some(&origin("carol")));
+        if has_a_link {
+            // The page that it stands in asks of them, and calls them itself.
+            assert_eq!(app.called, [None, Some(Calls::Word)]);
+            continue;
+        }
+        assert_eq!(app.called, [None, ready]);
+        // They count as here where they press their way back, and did not come.
+        app.called.clear();
+        app.pass(60_000);
+        app.homes.attended(true);
+        let now = app.now();
+        let acts = app.homes.came_not(now);
+        app.done(acts);
+        assert_eq!(app.called, [ready]);
+        // They came, and are called for it no more.
+        app.called.clear();
+        app.homes.attended(true);
+        app.homes.attended(false);
+        let acts = app.homes.came_not(now);
+        app.done(acts);
+        assert!(!app.called.contains(&ready));
+    }
+}
+
 #[test]
 fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
     let mut app = App::asks_to_add(Lets::In);

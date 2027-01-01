@@ -40,7 +40,8 @@ export const SAYS = {
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
   // Notices, which say no more than this.
-  ready: "CYFR has something to tell you.",
+  word: "CYFR has something to tell you.",
+  ready: "CYFR is ready.",
   answered: "New message.",
   // An update.
   update: "Update to CYFR ",

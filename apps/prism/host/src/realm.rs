@@ -239,6 +239,8 @@ pub enum Calls {
     Card,
     /// A page of the host's own has something to say to them.
     Word,
+    /// Their home is open, by what they did outside this app.
+    Ready,
     /// They are signed in no more.
     SignedOut,
 }
@@ -2092,14 +2094,15 @@ impl Homes {
         let was = self.called;
         self.called = match was {
             _ if cards > 0 => Some(Calls::Card),
-            _ if pages == 0 => None,
+            // It is so until they come, whatever else is over by then.
+            _ if pages == 0 => was.filter(|it| *it == Calls::Ready),
             Some(Calls::SignedOut) => was,
-            Some(Calls::Card | Calls::Word) | None => Some(Calls::Word),
+            Some(Calls::Card | Calls::Word | Calls::Ready) | None => Some(Calls::Word),
         };
         let is_another = match self.called {
             Some(Calls::Card) => cards > had_cards,
             Some(Calls::Word) => pages > had_pages,
-            Some(Calls::SignedOut) | None => false,
+            Some(Calls::SignedOut | Calls::Ready) | None => false,
         };
         if is_another || self.called != was || self.calls_later {
             self.calls_for(was, now, acts);
