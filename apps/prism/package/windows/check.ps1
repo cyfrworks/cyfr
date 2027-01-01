@@ -322,7 +322,7 @@ if ($machine -ne @{ X64 = 0x8664; Arm64 = 0xaa64 }[$Architecture]) { throw ("the
 # What a person's Windows may not have, and what is nobody's to know.
 $text = [Text.Encoding]::Latin1.GetString($bytes)
 if ($text -match "(?i)(vcruntime|msvcp)\d+[a-z0-9_]*\.dll") { throw "the app needs $($Matches[0])" }
-if ($text -match "[A-Z]:\\(a|Users)\\[ -~]{0,60}") { throw "the app names a path of the machine it was compiled on: $($Matches[0])" }
+if ($text -match "[A-Z]:[\\/](a|Users)[\\/][ -~]{0,60}") { throw "the app names a path of the machine it was compiled on: $($Matches[0])" }
 if (-not $text.Contains($trusts)) { throw "the app trusts another key for its updates" }
 $says = [regex]::Matches($text, "(run|works)\.cyfr\.[a-z0-9-]+").Value | Sort-Object -Unique
 if (-not ($says -clike "$called*")) { throw "the app does not say that it is called $called" }
