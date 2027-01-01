@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { VAULT_PUT } from "../../test/fixture-calls.ts";
+import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
@@ -528,6 +529,10 @@ test("only an answer closes a card, and Tab stays among its answers", () => {
   assert.equal(document.activeElement, deny);
   dialog.dispatch("keydown", { key: "Tab", shiftKey: false });
   assert.equal(document.activeElement, always);
+  for (const at of [deny, later]) {
+    assert.equal(dialog.dispatch("keydown", BACK_ON_LINUX).defaultPrevented, true);
+    assert.equal(document.activeElement, at);
+  }
   assert.equal(dialog.dispatch("keydown", { key: "Enter" }).defaultPrevented, false);
 });
 

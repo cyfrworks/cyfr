@@ -33,6 +33,7 @@ import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
+import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
@@ -5661,6 +5662,7 @@ test("whoever goes up by their own hand is away at once, however little that is 
     ["a key, with the keyboard in the thread", ({ said }) => happens("keydown", { key: "PageUp", target: said })],
     ["Space with Shift", ({ said }) => happens("keydown", { key: " ", target: said, shiftKey: true })],
     ["Tab to something further up", ({ said }) => (happens("keydown", { key: "Tab", target: said }), said.dispatch("focusin"))],
+    ["Tab to that, as WebKit on Linux says it", ({ said }) => (happens("keydown", { ...BACK_ON_LINUX, target: said }), said.dispatch("focusin"))],
     ["the scroll bar", ({ said }) => said.dispatch("pointerdown")],
   ] as [string, (its: Awaited<ReturnType<typeof laidOut>>) => void][]) {
     const its = await laidOut();
