@@ -317,6 +317,27 @@ mod tests {
     }
 
     #[test]
+    fn nobody_is_named_by_their_mail_address() {
+        for (said, shown) in [
+            ("as bob@example.com.", "as [REDACTED]."),
+            ("<o'b.x+y@a-b.example.co.uk>, c", "<[REDACTED]>, c"),
+            ("a@b.com,c@d.org", "[REDACTED],[REDACTED]"),
+            ("é@bücher.example's", "[REDACTED]'s"),
+            // None of these is one: a version, a handle and a place.
+            ("sonnet@20250101", "sonnet@20250101"),
+            ("x@1.2", "x@1.2"),
+            ("@bob at home.example", "@bob at home.example"),
+            (
+                "https://[REDACTED]@a.example/",
+                "https://[REDACTED]@a.example/",
+            ),
+            ("a @ b.com @", "a @ b.com @"),
+        ] {
+            assert_eq!(nameless(said), shown, "{said:?}");
+        }
+    }
+
+    #[test]
     fn a_header_s_value_goes_with_all_it_is_folded_over() {
         for (said, shown) in [
             ("Authorization: Bearer abc", "Authorization: [REDACTED]"),

@@ -117,6 +117,11 @@ pub(super) const CHANGED_SINCE: Refusal = Refusal::new(
     Reason::new("program_changed"),
     "The program was changed meanwhile. Look at it again.",
 );
+pub(super) const BEING_INSTALLED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_being_installed"),
+    "The program is being installed.",
+);
 pub(super) const KEEPS_NOTHING: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_keeps_no_folder"),
@@ -421,6 +426,10 @@ impl Opus {
             let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
             if let Does::Install(seen) | Does::SignIn(seen) = wants.does {
                 program.is_kept_as(seen)?;
+            }
+            // Two would write over each other in the folder it keeps.
+            if matches!(wants.does, Does::Install(_)) && opus.held.installs(&program.server) {
+                return Err(BEING_INSTALLED);
             }
             has_room(&rows, &program, wants.way)?;
             // Whoever looks after a program that ended badly is not held back.

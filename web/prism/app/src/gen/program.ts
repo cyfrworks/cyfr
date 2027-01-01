@@ -80,7 +80,7 @@ export type ProgramSessionAnswer = { done: { session: SessionName } } | { opened
 export interface ProgramStatusArgs {
   program: Name;
 }
-export type ProgramStatusAnswer = { status: { account?: Account; installs: boolean; is: "missing" | "blocked" | "outdated" | "available" | "unknown"; program: Name; revision: Revision; updates: boolean; version?: string } } | { unanswered: Unanswered };
+export type ProgramStatusAnswer = { status: { account?: Account; installs: boolean; is: "missing" | "installing" | "blocked" | "outdated" | "available" | "unknown"; program: Name; revision: Revision; updates: boolean; version?: string } } | { unanswered: Unanswered };
 
 /** Change what a program of yours runs and what it is given. */
 export interface ProgramUpdateArgs {
