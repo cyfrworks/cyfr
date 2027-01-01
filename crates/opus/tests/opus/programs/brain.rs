@@ -1334,6 +1334,7 @@ async fn what_installs_a_program_has_its_folder_and_nothing_else() {
 #[tokio::test]
 async fn a_program_for_thinking_is_signed_in_to_at_its_terminal() {
     let (home, _) = Home::with_brain().await;
+    let _speaks = home.speaks();
     home.creates(&shell()).await.unwrap();
     let mut nowhere = thinker();
     nowhere["program"] = "nowhere".into();
@@ -1353,21 +1354,8 @@ async fn a_program_for_thinking_is_signed_in_to_at_its_terminal() {
         raw(&json!({ "program": "thinker", "act": { "open": { "columns": 80, "rows": 24 } } }));
     home.acts(terminal).await.unwrap();
     home.acts(signs_in("thinker", 1, json!([]))).await.unwrap();
-    let left = || {
-        home.backends
-            .running()
-            .into_iter()
-            .map(|(_, start)| start.argv)
-    };
-    let is_ended = async {
-        while left().count() > 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(5), is_ended)
-        .await
-        .unwrap();
-    let mut open: Vec<_> = left().collect();
+    let running = home.backends.until_running(2).await.into_iter();
+    let mut open: Vec<_> = running.map(|(_, start)| start.argv).collect();
     open.sort();
     assert_eq!(open, [vec![], vec!["cyfr-sign-in".to_owned()]]);
     for (name, seen, why) in [
