@@ -187,13 +187,15 @@ if $browsers; then
   playwright=$(sed -n 's/^PLAYWRIGHT_IMAGE="\(.*\)"$/\1/p' "$root/tests/browser/harness.sh")
   [ -n "$playwright" ] || fail "tests/browser/harness.sh names no Playwright image"
   borrow "$playwright"
-  mkdir "$tree/browsers"
-  cp "$root/tests/browser/package.json" "$root/tests/browser/package-lock.json" "$root/scripts/browsers.mjs" "$tree/browsers/"
+  mkdir -p "$tree/browsers/scripts" "$tree/browsers/tests/browser"
+  cp "$root/tests/browser/package.json" "$root/tests/browser/package-lock.json" "$tree/browsers/"
+  cp "$root/scripts/browsers.mjs" "$tree/browsers/scripts/"
+  cp "$root/tests/browser/launch.mjs" "$tree/browsers/tests/browser/"
   in_playwright() { docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env npm_config_update_notifier=false --volume "$tree/browsers:/browsers" --workdir /browsers "$@"; }
   in_playwright "$playwright" npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null
   front=$(docker inspect --format "{{(index .NetworkSettings.Networks \"${name}_edge\").IPAddress}}" "${id[caddy]}")
   in_playwright --network "${name}_edge" --add-host "$host:127.0.0.1" --shm-size 1g "$playwright" \
-    node browsers.mjs "$host" "$front" https://cyfr.run >"$tree/met" 2>&1 || fail "a browser does not meet the home: $(cat "$tree/met")"
+    node scripts/browsers.mjs "$host" "$front" https://cyfr.run >"$tree/met" 2>&1 || fail "a browser does not meet the home: $(cat "$tree/met")"
   ok "$(paste -sd ',' "$tree/met" | sed 's/,/, /g')"
 fi
 
