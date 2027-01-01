@@ -1188,9 +1188,11 @@ impl Starts for Shares {
         let before = gate.runs.fetch_add(1, Ordering::SeqCst);
         gate.most.fetch_max(before + 1, Ordering::SeqCst);
         let counts = Counts(gate.runs.clone());
+        let (is_over, over) = tokio::sync::oneshot::channel::<()>();
         let mut ends = gate.ends.as_ref().map(watch::Sender::subscribe);
         tokio::spawn(async move {
-            let _counts = counts;
+            // The count goes first, and then it is over.
+            let _its = (counts, is_over);
             let ended = async {
                 match &mut ends {
                     Some(ends) => drop(ends.changed().await),
@@ -1202,8 +1204,8 @@ impl Starts for Shares {
                 () = ended => {}
             }
         });
-        let (pipe, process) = (Box::new(pipe), None);
-        Ok(Running { pipe, process })
+        let (pipe, ends) = (Box::new(pipe), Box::pin(async { drop(over.await) }));
+        Ok(Running { pipe, ends })
     }
 }
 

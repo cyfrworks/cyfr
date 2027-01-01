@@ -31,6 +31,7 @@ use hyper::{Method, Request, StatusCode, Uri};
 use prism_host::by_link::{ByLink, NoLink, Unled};
 use prism_host::prima::identity::grammar::Home;
 use prism_host::prima::json::{self, object};
+use prism_host::prima::task::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf, join};
 use tokio::process::{Child, Command};
 use tokio::runtime::Handle;
@@ -78,10 +79,11 @@ pub struct Dial {
     pub ties: fn(u32) -> io::Result<()>,
 }
 
-/// One that runs: its two ends as one stream, and its process.
+/// One that runs: its two ends as one stream, and what has it end once that is
+/// let go of, and comes to its end.
 pub(crate) struct Running {
     pub(crate) pipe: Stream,
-    pub(crate) process: Option<Child>,
+    pub(crate) ends: BoxFuture<'static, ()>,
 }
 
 pub(crate) trait Starts: Send + Sync {
@@ -113,16 +115,14 @@ impl Starts for Dial {
         let (says, hears) = ends.ok_or(io::ErrorKind::BrokenPipe)?;
         Ok(Running {
             pipe: Box::new(join(says, hears)),
-            process: Some(process),
+            ends: Box::pin(ends(process)),
         })
     }
 }
 
 /// Has the program end, whose input ended with its pipe.
-async fn ends(process: Option<Child>) {
-    if let Some(mut process) = process
-        && timeout(LEFT_WITHIN, process.wait()).await.is_err()
-    {
+async fn ends(mut process: Child) {
+    if timeout(LEFT_WITHIN, process.wait()).await.is_err() {
         let _ = process.kill().await;
     }
 }
@@ -182,7 +182,7 @@ async fn begins(starts: &dyn Starts, by: &ByLink) -> Result<(Running, Home), Unl
         Ok(home) => Ok((running, home)),
         Err(why) => {
             drop(running.pipe);
-            ends(running.process).await;
+            running.ends.await;
             Err(why)
         }
     }
@@ -192,7 +192,7 @@ async fn begins(starts: &dyn Starts, by: &ByLink) -> Result<(Running, Home), Unl
 pub(crate) async fn leads(starts: &dyn Starts, by: &ByLink) -> Result<Home, Unled> {
     let (running, home) = begins(starts, by).await?;
     drop(running.pipe);
-    ends(running.process).await;
+    running.ends.await;
     Ok(home)
 }
 
@@ -258,7 +258,7 @@ impl Dialer {
         let turn = self.turn.clone().lock_owned().await;
         let begun = begins(&*self.starts, &self.by).await;
         let (running, home) = begun.map_err(|_| Unmet::Silent)?;
-        let Running { pipe, process } = running;
+        let Running { pipe, ends } = running;
         // The key and the link led elsewhere than they did before: nobody is
         // met there.
         let speaks = if home == self.home {
@@ -269,7 +269,7 @@ impl Dialer {
             None
         };
         let Some((sender, connection)) = speaks else {
-            ends(process).await;
+            ends.await;
             return Err(Unmet::Silent);
         };
         let (_ends, is_ended) = oneshot::channel();
@@ -278,7 +278,7 @@ impl Dialer {
                 _ = connection => {}
                 _ = is_ended => {}
             }
-            ends(process).await;
+            ends.await;
             drop(turn);
         });
         let begun = Standing { sender, _ends };
