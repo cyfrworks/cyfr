@@ -207,6 +207,8 @@ const REMOVED_AND_ERASED: Refusal = Refusal::new(
     Reason::new("removed"),
     "This CYFR's administrators took you out of it, and what you kept was erased.",
 );
+/// Said after that to one of them who brings an invitation.
+const NO_WAY_BACK: &str = "An invitation does not change that, and yours was not used. Ask them to press “Let back in” at your name, under People.";
 /// Said to whoever signs in at a home that nobody set up yet.
 const NOT_SET_UP: Refusal = Refusal::new(
     Class::SetupRequired,
@@ -1190,13 +1192,22 @@ fn make_athanor(
 }
 
 /// What `person`, whom the home lets in no more, is told of that, whichever
-/// way they come: with what became of what they kept.
-fn removed(rows: &Rows<'_, '_>, person: &PersonRow) -> Kept<Refusal> {
+/// way they come: with what became of what they kept, and, where they `brought`
+/// an invitation, that it is no way back and what is.
+fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
     let athanor = rows.athanor_of(person.id)?;
-    Ok(match athanor.map(|it| it.state) {
+    let why = match athanor.map(|it| it.state) {
         Some(AthanorState::Live | AthanorState::Archived) => REMOVED,
         Some(AthanorState::Purging) => REMOVED_AND_ERASING,
         None => REMOVED_AND_ERASED,
+    };
+    Ok(if brought {
+        Refusal {
+            message: format!("{} {NO_WAY_BACK}", why.message).into(),
+            ..why
+        }
+    } else {
+        why
     })
 }
 
@@ -1236,7 +1247,7 @@ impl Arrival {
         }
         let (id, begins) = match known {
             Some(row) if !row.admitted => {
-                return Err(removed(&rows, &row)?);
+                return Err(removed(&rows, &row, self.invitation.is_some())?);
             }
             Some(row) => {
                 // Whoever signed is believed by what the home has read of
@@ -1312,7 +1323,7 @@ impl Arrival {
             let known = rows.person_of(&self.account)?;
             let out = known.filter(|row| !row.admitted);
             return Err(match out {
-                Some(row) => removed(rows, &row)?,
+                Some(row) => removed(rows, &row, false)?,
                 None => NOT_ADMITTED,
             });
         }

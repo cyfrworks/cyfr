@@ -83,6 +83,8 @@ const UNREAD_SINCE: Refusal = Refusal::new(
 );
 /// What a device that waits shows its person: where they answer for it.
 const LET_IT_IN: &str = "This device waits for you. Open this CYFR in a browser or on another device of yours, and let it in under Security.";
+/// The same where it brought an invitation, which lets in nobody who is here.
+const LET_IT_IN_YOURSELF: &str = "You are in this CYFR already, so your invitation was not used. This device waits for you. Open this CYFR in a browser or on another device of yours, and let it in under Security.";
 /// The same of one that a restore put out.
 const LET_IT_BACK_IN: &str = "This CYFR was restored, so this device waits for you. Open this CYFR in a browser or on another device of yours, and let it back in under Security.";
 /// What a card says that is signed for with a passkey alone, under this name.
@@ -1273,8 +1275,13 @@ impl Devices {
                 DeviceState::Waiting | DeviceState::Removed => {
                     rows.set_device(&device)?;
                     rows.signal(DEVICES);
+                    let message = match asking.invitation {
+                        _ if returns => LET_IT_BACK_IN,
+                        Some(_) => LET_IT_IN_YOURSELF,
+                        None => LET_IT_IN,
+                    };
                     return Ok(Greeted::Waits(Waits {
-                        message: if returns { LET_IT_BACK_IN } else { LET_IT_IN },
+                        message,
                         kid: device.kid,
                         person: id,
                         peer: asking.peer,

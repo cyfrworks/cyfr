@@ -177,6 +177,8 @@ interface Shareable {
 const LOCAL = "The link opens for nobody you send it to. “cyfr access” gives this CYFR an address that others reach.";
 /** Whom an invitation's link lets in, said wherever one is made or shown. */
 const ONE = "It lets in one person: whoever signs in with it first. Anyone who has the link can use it, so send it to them privately.";
+/** Who does not come in by one, said where it is made. */
+const NOT_BACK = "Whoever was removed does not come back by it: press “Let back in” at their name, under People.";
 /** Whether `host` leads whoever opens it to their own computer: `localhost` and every name under it, that of a private link too, and the loopback addresses. */
 const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
 /** That, wherever an invitation is made or shown at such an address. */
@@ -658,7 +660,7 @@ export class Forms extends FormDialog {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     let invited: Outcome | undefined;
     const send = async (live: () => boolean) => (invited = await this.does("invitation.create", { label: label.value.trim() }, live));
-    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label), ...warned(this.home)], send);
+    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE} ${NOT_BACK}`, [field("Who it is for", label), ...warned(this.home)], send);
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }
 }

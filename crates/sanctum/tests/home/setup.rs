@@ -774,6 +774,29 @@ async fn a_device_that_waits_takes_no_strangers_place_and_stays_until_it_is_answ
     }
 }
 
+/// An invitation is for somebody new. Who is here already and brings one with
+/// another computer is told that it did nothing, and it is good for another.
+#[tokio::test]
+async fn a_device_of_somebody_who_is_here_is_told_that_its_invitation_was_not_used() {
+    let home = home_with(None, everyone(), &[]);
+    let me = home.alice().await;
+    let (_, code) = invites(&home, &me).await;
+    let invited = || Some(Admission::Invitation(Secret::new(code.clone())));
+    for brought in [true, false] {
+        let admission = invited().filter(|_| brought);
+        let hers = home.greets_through(peer(1), &alice(), admission).await;
+        let Ok(Greeted::Waits(waits)) = hers else {
+            panic!("her device waits for her")
+        };
+        let unused = "You are in this CYFR already, so your invitation was not used.";
+        assert_eq!(waits.message.starts_with(unused), brought);
+        assert!(waits.message.contains("This device waits for you."));
+    }
+    let his = bob_and_device();
+    let his = home.greets_through(peer(2), &his, invited()).await;
+    assert!(matches!(his, Ok(Greeted::LetIn(_))));
+}
+
 #[tokio::test]
 async fn four_devices_of_one_person_wait_at_once_and_four_of_anothers() {
     let home = home_with(None, everyone(), &[]);
