@@ -415,7 +415,7 @@ impl Channel {
     }
 
     /// The same, and of a home that has not let the device in, whoever waits
-    /// for that is told.
+    /// for that is told. What a home said of it is told of every home.
     fn lose(&mut self, least: Millis, now: Steady) -> Vec<Out> {
         let refused = self.refused.take();
         let door = match self.link {
@@ -427,8 +427,9 @@ impl Channel {
         };
         self.dial_later(least, now);
         let is_let_in = self.client.is_some();
-        let told = door.filter(|_| !is_let_in).map(Out::Door);
-        told.into_iter().collect()
+        let has_answered = |door: &Door| matches!(door, Door::Failed(Some(_)));
+        let told = door.filter(|door| !is_let_in || has_answered(door));
+        told.map(Out::Door).into_iter().collect()
     }
 
     /// Closes a channel that is of no use.
