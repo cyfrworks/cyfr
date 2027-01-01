@@ -113,6 +113,13 @@ struct App {
     copies: Option<Asker>,
     /// What stands in the menu at the name of the home, while that is open.
     menu: Vec<Offer>,
+    /// How many windows were made for what the host asks, and how many taken
+    /// away.
+    windows: [u32; 2],
+    /// Each presentation there was, by what it is: a card, or which page.
+    /// And each time the document was told that nothing stands there any
+    /// more, by `closed`: what takes another's place does so without that.
+    seen: Vec<String>,
     /// What the person was called for.
     called: Vec<Option<Calls>>,
 }
@@ -165,6 +172,8 @@ impl App {
             said: String::new(),
             copies: None,
             menu: Vec::new(),
+            windows: [0; 2],
+            seen: Vec::new(),
             called: Vec::new(),
         }
     }
@@ -230,6 +239,7 @@ impl App {
                     continue;
                 }
                 Act::CreateSystem { instance } => {
+                    self.windows[0] += 1;
                     let now = self.now();
                     let acts = self.homes.system_listen(instance, now);
                     self.done(acts);
@@ -238,7 +248,11 @@ impl App {
                 Act::ToSystem { told, .. } => {
                     let told: Json = serde_json::from_str(&told.write()).unwrap();
                     if told.get("showing").is_some() {
+                        let page = told["page"]["page"].as_str().or(told["t"].as_str());
+                        self.seen.extend(page.map(str::to_owned));
                         self.shown = told;
+                    } else if told["t"] == "close" && told["why"] != "replaced" {
+                        self.seen.push("closed".to_owned());
                     } else if told["t"] == "say" {
                         self.did.push(format!("say {}", told["refusal"]["reason"]));
                         self.said = told["refusal"]["message"].as_str().unwrap().to_owned();
@@ -262,6 +276,7 @@ impl App {
                 Act::DestroyMain { generation, .. } => format!("destroy {generation}"),
                 // The platform says so.
                 Act::DestroySystem { instance } => {
+                    self.windows[1] += 1;
                     let now = self.now();
                     let acts = self.homes.system_gone(instance, now);
                     self.done(acts);
@@ -1433,7 +1448,9 @@ fn a_form_whose_call_is_signed_for_says_what_became_of_it() {
     assert_eq!(form_state(&mut app), Some("signing".into()));
     assert!(app.heard.is_empty());
     app.signs(1);
-    assert_eq!(app.shown["page"], json!({"page": "works"}));
+    // The card stands for what comes of it, and nothing says yet that it is
+    // at work.
+    assert!(app.shown["card"].is_object(), "{}", app.shown);
     let again = app.answers("alice", "vault.put", &json!({"ok": {"stored": {}}}));
     assert_eq!(
         (&again["args"], &again["idem"]),
@@ -1449,6 +1466,23 @@ fn a_form_whose_call_is_signed_for_says_what_became_of_it() {
     assert!(app.homes.opened.is_empty() && !app.homes.surface.is_open());
 }
 
+/// A call that asks for another card as it is made again has that one asked
+/// in the window of the card that was signed, which stands until it is there.
+#[test]
+fn a_second_card_takes_the_place_of_the_one_that_was_signed() {
+    let mut app = App::live();
+    opens(&mut app, "secret_form");
+    app.calls(1, "vault.put", &stores());
+    app.answers("alice", "vault.put", &needs(1));
+    app.signs(1);
+    app.answers("alice", "vault.put", &needs(2));
+    assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
+    app.card("alice", &confirmation("alice", 2));
+    assert_eq!(app.shown["card"]["card"], card_id(2).to_string());
+    assert_eq!(app.seen, ["form", "card", "card"]);
+    assert_eq!(app.windows, [1, 0], "none is made, and none taken away");
+}
+
 /// Something alice signed for is at work, and says so.
 fn at_work() -> App {
     let mut app = App::live();
@@ -1456,6 +1490,7 @@ fn at_work() -> App {
     app.calls(1, "vault.put", &stores());
     app.answers("alice", "vault.put", &needs(1));
     app.signs(1);
+    app.pass(system::CARRIED_MS);
     assert_eq!(app.shown["page"], json!({"page": "works"}));
     app
 }

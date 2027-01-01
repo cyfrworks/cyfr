@@ -15,6 +15,6 @@ if [ -z "${PRISM_WALL:-}" ]; then
   PRISM_WALL=$(cargo test --manifest-path "$app/Cargo.toml" --locked -p prism --test wall --no-run --message-format json \
     | jq -r 'select(.target.name? == "wall") | .executable // empty')
 fi
-desk=$(node --input-type=module --eval "console.log(await (await import('$here/linux.mjs')).built('.deb'))")
+desk=$(node --input-type=module --eval 'console.log(await (await import(process.argv[1])).built(".deb"))' "$here/linux.mjs")
 docker run --rm --network none --memory 3g --shm-size 512m --entrypoint /wall.sh \
   --mount "type=bind,src=$(realpath "$PRISM_WALL"),dst=/wall,readonly" "$desk"
