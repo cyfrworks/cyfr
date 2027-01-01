@@ -141,10 +141,10 @@ async function seesPicture() {
   const [, , wide, high] = await measures("image", "cat.png");
   assert.ok(wide > 160 && Math.abs(wide / high - 1.6) < 0.05, `the picture is drawn ${wide} by ${high}`);
 }
-/** Starts the app as a menu does that its person pressed in: with when that was, by the X server's clock. A start that nobody pressed for takes the keyboard from nobody. */
-async function opens() {
+/** Starts the app as a menu does that its person pressed in: with when that was, by the X server's clock. A start that nobody pressed for takes the keyboard from nobody. One more while it runs is a `unit` of its own. */
+async function opens(unit = "prism") {
   const pressed = await text(run("docker", ["exec", desk, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
-  await ada("--unit=prism", `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/local/bin/prism");
+  await ada(`--unit=${unit}`, `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/local/bin/prism");
 }
 let pictured = 0;
 async function picture(name) {
@@ -178,6 +178,26 @@ async function pressed(page, where, id) {
   await page.call(where, (id) => document.getElementById(id).click(), id);
 }
 
+/** In the page that the app has the browser open: signs its person in by the passkey `held`, and hands that on to the app, which comes to show `then`. Returns the passkey as it is after that. */
+async function signsIn(held, then) {
+  const DEVICE = at("/account/device");
+  const { page, passkeys } = await tab(DEVICE, held);
+  await page.waitFor(DEVICE, "who it is for", (name) => document.getElementById("who-name")?.checkVisibility() && document.getElementById("who-name").textContent.startsWith(`@${name} `), NAME);
+  await picture("browser-asks");
+  said("the system's browser opens on the account's page, which knows whose account was made here");
+  // By the mouse: Chrome asks whether to open the app a second time only for who pressed.
+  await hand("Google Chrome", "presses", "button", "Use your passkey");
+  await page.waitFor(DEVICE, "that it is signed", () => document.getElementById("signed")?.checkVisibility());
+  const written = await page.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
+  assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
+  const after = await passkeys();
+  await hand("Google Chrome", "presses", "button", "Open CYFR");
+  await sees(then);
+  // The next sign-in has a page of its own, at the same address.
+  await page.devtools("Page.navigate", { url: "about:blank" });
+  return after;
+}
+
 async function slice() {
   // ── somebody with an account ────────────────────────────────
   await ada("xdg-open", `https://${ACCOUNTS}/account/new`);
@@ -205,17 +225,7 @@ async function slice() {
   said("the app opens and asks its person to sign in");
   await presses("button", "Sign in");
   await sees("Go on in your browser");
-  const DEVICE = at("/account/device");
-  const { page: signs } = await tab(DEVICE, held);
-  await signs.waitFor(DEVICE, "who it is for", (name) => document.getElementById("who-name")?.checkVisibility() && document.getElementById("who-name").textContent.startsWith(`@${name} `), NAME);
-  await picture("browser-asks");
-  said("the system's browser opens on the account's page, which knows whose account was made here");
-  await pressed(signs, DEVICE, "use-passkey");
-  await signs.waitFor(DEVICE, "that it is signed", () => document.getElementById("signed")?.checkVisibility());
-  const written = await signs.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
-  assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
-  await hand("Google Chrome", "presses", "button", "Open CYFR");
-  await sees("Add a CYFR");
+  const again = await signsIn(held, "Add a CYFR");
   // Chrome hands on no press where the desktop is X11's, so the app is not in
   // front, and its person hears from the desktop that it is ready. They go
   // there, as by a desktop's list of windows, and the notice goes.
@@ -388,6 +398,22 @@ async function slice() {
   await seesPicture();
   await picture("the-picture-read-again");
   said("the picture that was sent is shown as one in the thread, read from the home");
+
+  // ── signed out, and in again ────────────────────────────────
+  // With a home open, whose window goes as its person signs out.
+  await chooses("home.test", "Your CYFRs…");
+  await sees("Your CYFRs");
+  await presses("button", "Sign out");
+  await sees("Sign in to CYFR");
+  await until("the home's window gone", async () => !(await shows()).includes("home.test"));
+  assert.equal(await front(), "CYFR", "what asks them to sign in is before them");
+  await picture("signed-out");
+  await opens("again");
+  await presses("button", `Sign in as @${NAME}`);
+  await sees("Go on in your browser");
+  await signsIn(again, "Live · home.test");
+  await picture("signed-in-again");
+  said("signed out with a home open, the app asks its person to sign in, which a start of the app leads to, and then is at that home again");
 
   for (const each of [home, work]) await each.rested();
   said("each home's teller ended by nothing but its own rest");
