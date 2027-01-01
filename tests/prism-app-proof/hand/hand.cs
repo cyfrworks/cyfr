@@ -374,6 +374,7 @@ static class Hand
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
             case "keys": Keys(rest); break;
+            case "writes": Writes(rest[0]); break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
             case "before": return Before();
