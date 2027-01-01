@@ -1031,7 +1031,7 @@ impl Opus {
         };
         let locus = self.loci.runs_at(athanor).await.map_err(failed)?;
         let endpoint = locus.endpoint().map_err(failed)?;
-        let runtime = locus.runtime().await.map_err(failed)?;
+        let runtime = locus.runtime_to_begin().await.map_err(failed)?;
         let deadline = over_by(timeout_ms(&runnable).map_err(failed)?);
         // Whatever it was for may have ended meanwhile, and it with that.
         let given_out = insists(self.sanctum.store(), move |tx| {
@@ -1039,7 +1039,7 @@ impl Opus {
             let live = rows::live(&home, id)?;
             let goes = live.is_some_and(|live| !live.ended);
             if goes {
-                rows::give_out(&home, id, deadline)?;
+                rows::give_out(&home, id, deadline, tx.now().0 + CLAIM_MS)?;
             }
             Ok::<_, Refusal>(goes)
         });

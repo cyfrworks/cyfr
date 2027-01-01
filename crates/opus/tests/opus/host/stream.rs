@@ -81,10 +81,11 @@ async fn a_run_nobody_claimed_yet_is_not_taken_for_gone() {
     assert_eq!(ended(&home, run).await, None);
 }
 
-/// A run that is asked for while the stream is being made again waits for
-/// that, and one that is asked for while nobody answers is over at once.
+/// A run that is asked for while the home is on no Locus waits for that, whether
+/// a dial is under way or the last one came to nothing: it is given out once the
+/// Locus is there.
 #[tokio::test]
-async fn a_run_waits_for_a_dial_that_is_under_way_and_for_no_other() {
+async fn a_run_waits_for_a_locus_that_comes_a_little_later() {
     let (home, mut worker) = home(vec![], FakeCustody::default()).await;
     worker.runtime.has_welcomed(1).await;
     worker.runtime.holds_dials();
@@ -98,6 +99,19 @@ async fn a_run_waits_for_a_dial_that_is_under_way_and_for_no_other() {
     worker.started.recv().await.unwrap();
     assert_eq!(ended(&home, run).await, None);
 
+    is_down(&worker).await;
+    let mut starts = Box::pin(home.start(HTTP, "api#fetch", json!({})));
+    let waits = timeout(Duration::from_millis(500), &mut starts).await;
+    assert!(waits.is_err() && worker.started.try_recv().is_err());
+    worker.runtime.comes_up("boot_again", &[]);
+    let run = starts.await;
+    let started = worker.started.recv().await.unwrap();
+    assert_eq!(started.assignment.boot, "boot_again");
+    assert_eq!(ended(&home, run).await, None);
+}
+
+/// Ready once the Locus is gone and a dial came to nothing.
+async fn is_down(worker: &Worker) {
     worker.runtime.goes_down();
     let told = async {
         while !worker.runtime.came_to().iter().any(Result::is_err) {
@@ -105,19 +119,22 @@ async fn a_run_waits_for_a_dial_that_is_under_way_and_for_no_other() {
         }
     };
     timeout(Duration::from_secs(10), told).await.unwrap();
+}
+
+/// A run waits no longer than ten seconds for a Locus that does not come, and is
+/// over then.
+#[tokio::test(start_paused = true)]
+async fn a_run_waits_for_no_locus_that_stays_away() {
+    let (home, worker) = home(vec![], FakeCustody::default()).await;
+    is_down(&worker).await;
     let began = Instant::now();
     let run = home.start(HTTP, "api#fetch", json!({})).await;
-    let end = async {
-        loop {
-            if let Some(end) = ended(&home, run).await {
-                return end;
-            }
-            sleep(Duration::from_millis(1)).await;
-        }
-    };
-    let end = timeout(Duration::from_secs(10), end).await.unwrap();
+    let took = began.elapsed();
+    // Time that nobody waits in passes at once, whoever else it is for.
+    let (ten, minute) = (Duration::from_secs(10), Duration::from_secs(60));
+    assert!((ten..minute).contains(&took), "{took:?}");
+    let end = ended(&home, run).await.expect("it is over");
     assert!(matches!(&end, RunEnd::Failed(why) if why.reason.as_str() == "locus_unavailable"));
-    assert!(began.elapsed() < Duration::from_secs(4), "{began:?}");
 }
 
 /// The home dials for as long as it is open, less often the longer nobody
