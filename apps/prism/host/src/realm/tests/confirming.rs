@@ -5,26 +5,19 @@
 //! their passkey, here. And what they meet who press a link elsewhere.
 
 use prima::identity::sign_in::{PasskeyAnswer, Purpose, Request, fragment, parse_fragment};
-use prima::json::object;
 
 use super::adding::{CAROL, LINK};
 use super::*;
 use crate::system::page::MAX_ADDRESS_CHARS;
 use crate::testkit::{Lets, TOO_LATE};
 
-/// What a passkey of alice's signed for `challenge`. That it did is the home's to
-/// see.
+/// What a passkey signed for `challenge`. Whose it is, and that it did, is the
+/// home's to see.
 fn signed(challenge: [u8; 32]) -> PasskeyAnswer {
-    let bytes = |bytes: &[u8]| prima::b64::encode(bytes).as_str().into();
-    let account = FakeLog::new(1).account().to_string();
-    let answer = object([
-        ("challenge", bytes(&challenge)),
-        ("identifier", account.as_str().into()),
-        ("credential_id", bytes(b"a passkey")),
-        ("authenticator_data", bytes(&[1; 37])),
-        ("client_data", bytes(b"{}")),
-        ("signature", bytes(b"a signature")),
-    ]);
+    let vectors = prima::testkit::vectors("sign_in");
+    let mut answer = vectors.section("answers")["passkey_let_in"]["answer"].clone();
+    answer["challenge"] = prima::b64::encode_url(&challenge).into();
+    let answer = prima::json::read(answer.to_string().as_bytes()).unwrap();
     PasskeyAnswer::read(&answer).unwrap()
 }
 

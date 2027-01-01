@@ -161,7 +161,8 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
 /// session that opened it, and by no scheme that is the system's to hand on.
 #[test]
 fn a_package_registers_the_hosts_schemes() {
-    let registered = |schemes: &[&str]| json!({"plugins": {"deep-link": {"desktop": {"schemes": schemes}}}});
+    let registered =
+        |schemes: &[&str]| json!({"plugins": {"deep-link": {"desktop": {"schemes": schemes}}}});
     let links = json_of("../package/links.json");
     assert_eq!(links, registered(&[SCHEME, HOME_SCHEME]));
     let on_a_mac = json_of("../package/mac/links.json");
