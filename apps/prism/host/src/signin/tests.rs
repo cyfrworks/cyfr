@@ -132,7 +132,7 @@ fn goes_on(account: Identifier) -> [Act; 2] {
 
 /// Whether that signs alice in, and is all.
 fn is_in(acts: &[Act]) -> bool {
-    matches!(acts, [Act::Forget, Act::Remember(it), Act::SignedIn { account, .. }]
+    matches!(acts, [Act::Forget, Act::Remember(it), Act::SignedIn(account)]
         if it.signed_in && it.identifier == *account && it.handle.as_deref() == Some("alice"))
 }
 
@@ -223,7 +223,6 @@ fn what_the_passkey_signed_is_written_by_the_app_and_signs_its_person_in() {
     device.takes(&acts);
     let acts = device.read(30);
     assert!(is_in(&acts), "{acts:?}");
-    assert!(matches!(acts[2], Act::SignedIn { is_new: true, .. }));
     assert_eq!(device.holder.holds(), Holds::Own);
     assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
     assert!(device.sign_in.is_signed_in());
@@ -298,7 +297,6 @@ fn a_known_key_signs_in_by_a_proof_that_the_passkey_was_used() {
     let acts = device.goes_through(&device.proven(&pending), 101);
     // The pending key is gone, and nothing was written.
     assert!(is_in(&acts), "{acts:?}");
-    assert!(matches!(acts[2], Act::SignedIn { is_new: false, .. }));
     assert_eq!(device.holder.holds(), Holds::Own);
     assert_eq!(device.sign_in.known_kid(), Some(known));
     assert_eq!(device.log.values().len(), entries);
@@ -492,7 +490,7 @@ fn a_name_is_what_was_read_last() {
         device.sign_in.returned(&device.proven(&pending), 1);
         let directory = named(&device, handle);
         let acts = device.sign_in.read(&device.log.account(), &directory, 2);
-        let [Act::Forget, Act::Remember(account), Act::SignedIn { .. }] = &acts[..] else {
+        let [Act::Forget, Act::Remember(account), Act::SignedIn(_)] = &acts[..] else {
             panic!("{acts:?}");
         };
         assert_eq!(account.handle, called, "{is_known}, {directory:?}");
@@ -1160,7 +1158,7 @@ fn another_account_takes_the_place_of_the_one_there_once_its_key_is_on_it() {
     // And so does whoever picks a passkey of that very account.
     let pending = another(&mut device);
     let acts = device.goes_through(&device.proven(&pending), 12);
-    assert!(is_in(&acts) && matches!(acts[2], Act::SignedIn { is_new: false, .. }));
+    assert!(is_in(&acts), "{acts:?}");
     assert_eq!(device.sign_in.known_kid(), Some(known));
     // Nobody changes accounts who is signed in.
     let refused = device.sign_in.start_another(&device.draw, 13);
@@ -1175,7 +1173,7 @@ fn another_account_takes_the_place_of_the_one_there_once_its_key_is_on_it() {
     assert_eq!(device.sign_in.account().unwrap().identifier, alices);
     device.takes(&sent);
     let acts = device.read(14);
-    assert!(is_in(&acts) && matches!(acts[2], Act::SignedIn { is_new: true, .. }));
+    assert!(is_in(&acts), "{acts:?}");
     let account = device.sign_in.account().unwrap();
     assert_eq!(account.identifier, device.log.account());
     assert_eq!(device.sign_in.known_kid(), Some(pending.kid));

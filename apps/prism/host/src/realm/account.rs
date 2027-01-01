@@ -133,7 +133,7 @@ impl Homes {
         self.tries_key(now, &mut acts);
         self.check_account(now, &mut acts);
         if self.is_signed_in() {
-            self.comes_in(false, now, &mut acts);
+            self.comes_in(now, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
         // A grant is of the session that asked for it, and that ended with
@@ -234,12 +234,12 @@ impl Homes {
                     self.step = step;
                     self.present_step(now, acts);
                 }
-                signin::Act::SignedIn { is_new, .. } => {
+                signin::Act::SignedIn(_) => {
                     self.step = Step::Start;
                     if let Some(page) = self.sign_in_page.take() {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
-                    self.comes_in(is_new, now, acts);
+                    self.comes_in(now, acts);
                     self.calls_as_ready(acts);
                 }
                 signin::Act::Keep(pending) => {
@@ -253,7 +253,10 @@ impl Homes {
                 signin::Act::Remember(account) => {
                     let begun = self.sign_in.begun().to_vec();
                     self.keeps(
-                        |kept| (kept.account, kept.begun) = (Some(account), begun),
+                        |kept| {
+                            kept.take_account(account);
+                            kept.begun = begun;
+                        },
                         acts,
                     );
                 }
@@ -327,7 +330,7 @@ impl Homes {
             }
         };
         let answers =
-            |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn { .. });
+            |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn(_));
         let answered = done.iter().any(answers);
         self.signed(done, now, acts);
         if !answered {

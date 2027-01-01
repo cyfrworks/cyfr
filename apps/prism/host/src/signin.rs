@@ -382,12 +382,8 @@ pub enum Act {
     /// then reads the log. `SignIn::read` is told what came of that.
     Append(Identifier, Box<Entry>),
     Show(Step),
-    /// The person is signed in: homes may be connected. `is_new` says that the
-    /// app was of no such account before.
-    SignedIn {
-        account: Identifier,
-        is_new: bool,
-    },
+    /// The person is signed in to this account: homes may be connected.
+    SignedIn(Identifier),
 }
 
 enum Phase {
@@ -512,10 +508,7 @@ impl SignIn {
     pub fn opened(&mut self) -> Vec<Act> {
         let was_shut = std::mem::take(&mut self.is_shut);
         let account = self.account.as_ref().filter(|it| was_shut && it.signed_in);
-        let is_in = account.map(|it| Act::SignedIn {
-            account: it.identifier,
-            is_new: false,
-        });
+        let is_in = account.map(|it| Act::SignedIn(it.identifier));
         is_in.into_iter().collect()
     }
 
@@ -1044,7 +1037,6 @@ impl SignIn {
         };
         // Which account the key is of is known from here. What the passkey
         // signed for this attempt signs its person in, and nothing else does.
-        let is_new = held.is_none();
         let account = Account {
             identifier: *account,
             handle: handle.after(held.and_then(|it| it.handle.as_ref())),
@@ -1055,10 +1047,7 @@ impl SignIn {
         };
         self.account = Some(account.clone());
         self.phase = Phase::Idle;
-        let is_in = signed.map(|_| Act::SignedIn {
-            account: account.identifier,
-            is_new,
-        });
+        let is_in = signed.map(|_| Act::SignedIn(account.identifier));
         let mut acts = vec![Act::Forget, Act::Remember(account)];
         acts.extend(is_in);
         acts.extend(late.map(|why| Act::Show(Step::Failed(why))));
