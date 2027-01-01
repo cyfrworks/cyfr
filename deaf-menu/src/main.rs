@@ -59,6 +59,8 @@ fn main() {
     let window = WindowBuilder::new()
         .with_title("deaf menu")
         .with_inner_size(LogicalSize::new(600, 400))
+        // What it clicks by itself is not to be another program's.
+        .with_always_on_top(by_itself)
         .build(&events)
         .unwrap();
     let _webview = wry::WebViewBuilder::new()
