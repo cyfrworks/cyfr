@@ -54,12 +54,16 @@ You need Docker on Linux, on a Mac with Apple silicon or on Windows, 4 GB of mem
 curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
 ```
 
-On Windows, run it in a Unix shell such as Git Bash. The script downloads `cyfr`, verifies the release's signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and then the download's checksum, and installs it. On Ubuntu 26.04 LTS at a terminal it installs cosign itself. Elsewhere it stops and says how to install it.
+On Windows, run it in a Unix shell such as Git Bash. That script is the one in this repository, as GitHub gives it out. Each release has its own beside it, `install.sh`, which you can check first: the release's signed `checksums.txt` names it.
+
+The script downloads `cyfr`, verifies the release's signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and then the download's checksum, and installs it for you alone, in `~/.local/bin`, on Linux and on a Mac. On Ubuntu 26.04 LTS at a terminal it installs cosign itself. Elsewhere it stops and says how to install it.
+
+If your terminal doesn't find `cyfr` by its name afterwards, the script asks once whether to add it to your PATH, which is one line in your own shell file. It ends with a line to paste, which makes `cyfr` work in the terminal that is open.
 
 | Variable | What it does |
 |---|---|
 | `CYFR_VERSION` | Installs this version. Without it, the newest release, or the newest pre-release while there is no other |
-| `CYFR_INSTALL_DIR` | Installs into this folder |
+| `CYFR_INSTALL_DIR` | Installs into this folder instead of `~/.local/bin` |
 
 ### 2. Start CYFR
 
@@ -149,7 +153,7 @@ From the [release's page](https://github.com/cyfrworks/cyfr/releases), whose not
 | macOS 14 or later, on Apple silicon, not Intel | `CYFR-<version>-macos-arm64.dmg` |
 | Windows 10 or later | `CYFR-<version>-windows-x64.exe` |
 | Ubuntu 24.04 or later, Debian 13 or later | `CYFR-<version>-linux-amd64.deb` |
-| Fedora 40 or later | `CYFR-<version>-linux-amd64.rpm` |
+| Fedora 44 or later | `CYFR-<version>-linux-amd64.rpm` |
 
 Windows and Linux on an Arm processor take the one with `arm64`. Anywhere else, on a phone too, open your CYFR in a browser. It needs no app.
 
@@ -172,35 +176,36 @@ Before you install it, you can read [what it talks to and what it puts on your c
 | Ubuntu 26.04, Debian 13 | `sudo apt install cosign` |
 | Any other | [Sigstore's page](https://docs.sigstore.dev/cosign/system_config/installation/) |
 
-Then run these lines, with your release in the second. On Windows, in PowerShell:
+Then run these lines, with the name of your file in the second. On Windows, in PowerShell:
 
 ```powershell
 cd ~\Downloads
-$Release = "0.5.0"
+$File = "CYFR-0.5.0-windows-x64.exe"
+$Release = $File -replace '^CYFR-(.+)-windows-.+$', '$1'
 cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
   --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$Release"; `
-if ($?) { foreach ($File in Get-Item CYFR-$Release-windows-*.exe) {
-  $Known = Select-String checksums.txt -Pattern (Get-FileHash $File).Hash -Quiet
-  "$($File.Name): $(if ($Known) { 'OK' } else { 'NOT CYFR''S' })" } }
+if ($?) { $Line = "$((Get-FileHash $File).Hash.ToLower())  $File"
+  "${File}: $(if ((Get-Content checksums.txt) -ccontains $Line) { 'OK' } else { 'NOT CYFR''S' })" }
 ```
 
 On Linux:
 
 ```bash
 cd ~/Downloads
-RELEASE=0.5.0
+FILE=CYFR-0.5.0-linux-amd64.deb
+RELEASE=${FILE#CYFR-} RELEASE=${RELEASE%-linux-*}
 cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$RELEASE" &&
-sha256sum --check --ignore-missing checksums.txt
+awk -v file="$FILE" '$2 == file' checksums.txt | sha256sum --check
 ```
 
-It is CYFR's if it says `Verified OK`, and then the name of your file and `OK`. Then install it:
+It is CYFR's if it says `Verified OK`, and then the name of your file and `OK`. Then install that very file. Where a command is given, run it in the same terminal:
 
 - **Ubuntu:** open it, and press **Install** twice. App Center says of every package from a file "Unknown publisher", "Potentially unsafe", and that it "may threaten your system and personal data".
-- **Debian,** or Ubuntu's terminal: `sudo apt install ~/Downloads/CYFR-*.deb`
-- **Fedora:** `sudo dnf install ~/Downloads/CYFR-*.rpm`
+- **Debian,** or Ubuntu's terminal: `sudo apt install "./$FILE"`
+- **Fedora:** `sudo dnf install "./$FILE"`
 - **Windows:** open it. It says "Windows protected your PC": press **More info** and **Run anyway**. Where there is no **Run anyway**, leave the protection on and use CYFR in your browser. A few computers with Windows 10 have no Microsoft Edge WebView2, which the app needs: the installer then says so and opens Microsoft's page. Install it from there, come back, and press **Retry**.
 
 ### Sign in
@@ -245,7 +250,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 | Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator | `%LOCALAPPDATA%\works.cyfr.prism`, with its key, sealed by the computer's TPM chip if it has one |
 | Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/works.cyfr.prism.policy`. On Ubuntu and Debian also `/etc/apparmor.d/works.cyfr.prism` | `~/.local/share/works.cyfr.prism`, and its key in your keyring, as "CYFR: the key of this device" |
 
-- **Links that begin with `works.cyfr.prism:`** open the app. By them your browser brings you back to it, as after a sign-in.
+- **Links that begin with `cyfr:`** open the app: a private link that you press is put into its field, and you add it. On Windows and Linux, links that begin with `works.cyfr.prism:` do so too. By them your browser brings you back to the app, as after a sign-in. A Mac does that itself, without such a link.
 - **The rule for polkit** lets the app have the system ask for your password before a change is approved. It gives the app no rights over the computer.
 - **The AppArmor profile** lets the app put its pages in a sandbox, which Ubuntu does not allow without one.
 
@@ -605,7 +610,7 @@ A release runs only on a database that its own version of the database's layout 
 cyfr uninstall
 ```
 
-It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and the `cyfr` command. CYFR's folder stays, with your data and backups, and so do CYFR's Docker volumes. A CYFR app on this computer stays too, with its data and key. The last lines name each, and how to remove it.
+It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and the `cyfr` command, with the line that the install script added to your shell file. CYFR's folder stays, with your data and backups, and so do CYFR's Docker volumes. A CYFR app on this computer stays too, with its data and key. The last lines name each, and how to remove it.
 
 ## Hosting many CYFRs
 
@@ -710,7 +715,7 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 
 The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it, and refuse on any mismatch.
 
-By hand, the lines for [the app on Linux](#check-it-and-install-it) check whatever file of the release lies beside `checksums.txt`. On a Mac `cosign` comes by `brew install cosign`, and the last line is `shasum -a 256 --check --ignore-missing checksums.txt`.
+By hand, the lines for [the app on Linux](#check-it-and-install-it) check any one file of a release, `install.sh` too: name it as `FILE`, and set `RELEASE` to the release. On a Mac `cosign` comes by `brew install cosign`, and the last line ends with `shasum -a 256 --check`.
 
 ### Verifying the browser kernel a CYFR serves
 

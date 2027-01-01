@@ -29,8 +29,10 @@ on:
       - 'crates/arca/src/**'
       - 'crates/prima/**'
       - 'docker-compose.yml'
+      - 'scripts/release/publish.py'
       - 'scripts/release/scaffold.sh'
       - 'tests/ci-release-rehearsal.sh'
+      - 'tests/lib/release_standin.py'
       - 'web/prism/kernel/static/index.html'
       - 'wit/**'
   workflow_call:

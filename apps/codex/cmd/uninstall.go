@@ -36,7 +36,7 @@ var uninstallCmd = &cobra.Command{
 
 It shows what it removes and what it leaves, then asks once; --yes does not ask, and without a terminal and without --yes nothing is removed. Then it removes:
 - CYFR's containers and networks, and its images if no other container uses them;
-- the cyfr command, with its link in /usr/local/bin and its note of the newest release in ~/.cyfr. A cyfr command that a system package installed stays: remove it with your system's package manager.
+- the cyfr command, with its link in /usr/local/bin, the line that the installer added to your shell's own file, and its note of the newest release in ~/.cyfr. A cyfr command that a system package installed stays: remove it with your system's package manager.
 If CYFR's folder holds the cyfr command, the command stays.
 
 If the folder holds no CYFR, only the cyfr command is removed. For a CYFR in another folder, name that folder in CYFR_FOLDER.
@@ -68,7 +68,8 @@ It says each step as it does it. If one fails, it says what is already removed a
 	},
 }
 
-// usrLocalLink is the link install.sh makes onto PATH; tests stand in for it.
+// usrLocalLink is where a person may have linked this program for everybody on
+// the computer, and it goes with what it links; tests stand in for it.
 var usrLocalLink = "/usr/local/bin/cyfr"
 
 // uninstallPlan is what cyfr uninstall removes and leaves, read before
@@ -86,8 +87,11 @@ type uninstallPlan struct {
 	// self and link are the program and its link onto PATH, which the
 	// uninstall removes; inFolder are those of them the project folder
 	// holds, or holds what they resolve to, which stay.
-	self     string
-	link     bool
+	self string
+	link bool
+	// lines are the person's own shell files that have the installer's line
+	// (pathLines), which goes with this program. Nothing else of them does.
+	lines    []string
 	inFolder []string
 	// cache is this program's record of the newest release, which goes;
 	// "" when there is none or the folder holds it.
@@ -160,6 +164,13 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 				p.packaged, p.owner = self, owner
 			default:
 				p.self = self
+			}
+		}
+		if p.self != "" {
+			for _, file := range pathLines() {
+				if removable(file) {
+					p.lines = append(p.lines, file)
+				}
 			}
 		}
 		// The link onto PATH goes with what it links, this program.
@@ -307,6 +318,9 @@ func (p *uninstallPlan) show(out io.Writer) {
 		fmt.Fprintln(out, program)
 	} else if p.packaged != "" && p.link {
 		fmt.Fprintln(out, "  the cyfr command's link "+usrLocalLink)
+	}
+	for _, file := range p.lines {
+		fmt.Fprintln(out, "  "+lineWords(file))
 	}
 	switch {
 	case p.ownGone != "" && p.cache != "":
@@ -672,10 +686,16 @@ func (r *uninstallRun) stack(ctx context.Context, e stackEngine) error {
 // keeps a program that runs.
 var removeProgram = os.Remove
 
-// program removes this program, its record of the newest release, and its
-// folder for this account where that record is all it held.
+// program removes this program with the line by which terminals find it, its
+// record of the newest release, and its folder for this account where that record is all it held.
 func (r *uninstallRun) program() error {
 	p := r.p
+	for _, file := range p.lines {
+		if err := removePathLine(file); err != nil {
+			return r.failed("removing "+lineWords(file), err)
+		}
+		r.done(lineWords(file))
+	}
 	if p.self != "" {
 		switch err := removeProgram(p.self); {
 		case err == nil:
