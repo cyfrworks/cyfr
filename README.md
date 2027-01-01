@@ -6,7 +6,10 @@
 
 <p align="center">CYFR is said <em>cipher</em>.</p>
 
-CYFR is a workspace for working with AI, on a machine of your own. You talk there with the people you let in, and with your assistant, called Aqua. Each person has their own Aqua, and a private place for their threads, files, schedules, credentials and small programs.
+CYFR is a workspace for working with AI, on a machine of your own: you talk there with the people you let in, and with your assistant, called Aqua.
+
+- **Start your own CYFR:** [Quick start](#quick-start). It takes a computer with Docker.
+- **Invited to someone's CYFR?** You need no Docker. Get [the CYFR app](#the-cyfr-app) and paste their link there, or open it in your browser.
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-alpha-orange" alt="Status: alpha" />
@@ -14,7 +17,9 @@ CYFR is a workspace for working with AI, on a machine of your own. You talk ther
 
 Status: alpha. CYFR works end to end and is tested hard. Between releases a change of the database can mean starting over with a new one, behaviour changes without a compatibility layer, and there is no support promise. Read the release notes before you update.
 
-# Prompts aren't permissions
+## Prompts aren't permissions
+
+Each person has their own Aqua, and a private place for their threads, files, schedules, credentials and small programs.
 
 A prompt can tell a model what not to do, but you can only hope it obeys. CYFR controls what a model can reach through it: the tools it is offered, the hosts it may call, and the keys it may use. A key stays with CYFR, which attaches it to the request that uses it and never gives it to the model.
 
@@ -24,30 +29,26 @@ When a task becomes routine, it can become a small program that runs at once, in
 
 > **License:** the CYFR core, including authentication, policy and the vault, is open source under Apache-2.0. The hosting daemon is Fair Source. See [License](#license).
 
-## The words
-
-| Word | What it is |
-|---|---|
-| **Athanor** | One person's own place in a CYFR: their threads, files, credentials, schedules and Aqua. No one else reads it through CYFR, its administrators included. Whoever runs the computer it is on, or has [a copy of it](#backup-and-restore), has all of it: you trust them |
-| **Aqua** | Your assistant. Each person has one, and it works for that person alone |
-| **Thread** | Where you talk. Some are yours, and some you share with other people |
-| **Canvas** | The page each thread has beside its messages: text, tables, charts, controls, a board and 3D scenes. What stands on it is an item |
-| **Reagent** | A small program CYFR runs for you in a sealed sandbox. It reaches only what its manifest declares, and CYFR asks you at each guarded call |
-| **Program** | A command of your own, such as a coding program, that runs in the same sandbox |
-| **Card** | The question CYFR asks you before something happens that you have not allowed yet |
-| **Prism** | The screen, in your browser or in the [CYFR app](#the-cyfr-app) |
-| **Locus** | The part that runs reagents, builds and programs, apart from everything else |
-
 ## Quick start
 
-CYFR runs in Docker, on Linux, on macOS with Apple silicon, and on Windows. It needs Docker Engine 28 or later with the Compose plugin, on a machine with cgroup v2. On a Mac or on Windows, that is [Docker Desktop](https://www.docker.com/products/docker-desktop/). A Docker daemon with `selinux-enabled` turned on is not supported. Fedora's own package, `moby-engine`, turns it on in its service. [Docker's packages for Fedora](https://docs.docker.com/engine/install/fedora/) leave it off, and SELinux itself may stay enforcing. Use one without that setting, or give CYFR a Docker daemon of its own: turning the setting off takes SELinux's separation from every other container of that daemon. `cyfr up` says how to turn it off.
+You need Docker on Linux, on a Mac with Apple silicon or on Windows, 4 GB of memory for it (8 GB with coding programs) and 10 GB of free disk space.
 
-On Linux, check for cgroup v2 with `stat -fc %T /sys/fs/cgroup` (it prints `cgroup2fs`). As starting estimates, allow at least 4 GiB of memory visible to Linux for a small start, at least 8 GiB with coding programs, and at least 10 GB of free disk space for container images and runtime data, plus extra room for snapshots. On macOS and Windows with Hyper-V, set that under **Settings → Resources → Memory limit** in Docker Desktop (its VM defaults to half of host RAM where the slider applies, and Docker Desktop on Windows requires at least 8 GB of system RAM). On Windows with the WSL 2 backend, Docker Desktop has no memory slider: put this in `%UserProfile%\.wslconfig` (using `4GB` for a small start or `8GB` with coding programs), then run `wsl --shutdown`:
+<details>
+<summary>More on Docker: versions, Fedora and SELinux, and memory on a Mac and on Windows</summary>
 
-```ini
-[wsl2]
-memory=8GB
-```
+- **On a Mac or on Windows,** Docker is [Docker Desktop](https://www.docker.com/products/docker-desktop/). On Linux it is Docker Engine 28 or later with the Compose plugin.
+- **cgroup v2:** on Linux, `stat -fc %T /sys/fs/cgroup` has to print `cgroup2fs`.
+- **SELinux:** a Docker daemon with `selinux-enabled` turned on is not supported. Fedora's own package, `moby-engine`, turns it on. [Docker's packages for Fedora](https://docs.docker.com/engine/install/fedora/) leave it off, and SELinux itself may stay enforcing. Turning the setting off takes SELinux's separation from every other container of that daemon, so you can also give CYFR a daemon of its own. `cyfr up` says how to turn it off.
+- **Memory and disk** are starting estimates. Images and snapshots take more disk with time.
+- **Memory in Docker Desktop,** on a Mac and on Windows with Hyper-V: **Settings → Resources → Memory limit**. It begins with half of the computer's memory.
+- **On Windows with WSL 2** there is no such slider. Put this in `%UserProfile%\.wslconfig`, with `4GB` for a small start, then run `wsl --shutdown`. Docker Desktop itself asks for a computer with at least 8 GB.
+
+  ```ini
+  [wsl2]
+  memory=8GB
+  ```
+
+</details>
 
 ### 1. Install `cyfr`
 
@@ -110,7 +111,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** requires an OpenRouter account and API key for `openrouter.ai` for both paid and [free-tier `:free` models](https://openrouter.ai/docs/guides/routing/model-variants/free) (subject to provider rate limits and terms).
-- **A coding program you already have a subscription or account for:** add it under **Automation → Programs** (below, with use **What your Aqua thinks with** and a kept folder), press **Install or update** on its row and then **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again), then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**) set **Thinks with** to **A program of yours** and enter its name in **For a program: its name**. To talk to a crew member, press **Begin a thread** and choose **With one of your crew**.
+- **A coding program you already have a subscription or account for:** add it under **Automation → Programs** (below, with use **What your Aqua thinks with** and a kept folder), press **Install or update** on its row and then **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again), then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**) set **Thinks with** to **A program of yours** and enter its name in **For a program: its name**.
 
 Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your key for it:
 
@@ -124,11 +125,27 @@ To ask a service that answers as OpenAI's does, open `r:local.openai` under **En
 
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model**, choose `r:local.openrouter` as the **Reagent** under **For a model: the reagent that asks it**, and fill in **Which model** (leaving either out is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). To talk to a crew member, press **Begin a thread** and choose **With one of your crew**.
+For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model**, choose `r:local.openrouter` as the **Reagent** under **For a model: the reagent that asks it**, and fill in **Which model** (leaving either out is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0).
+
+To talk to a crew member, press **Begin a thread** and choose **With one of your crew**.
+
+## The words
+
+| Word | What it is |
+|---|---|
+| **Athanor** | One person's own place in a CYFR: their threads, files, credentials, schedules and Aqua. No one else reads it through CYFR, its administrators included. Whoever runs the computer it is on, or has [a copy of it](#backup-and-restore), has all of it: you trust them |
+| **Aqua** | Your assistant. Each person has one, and it works for that person alone |
+| **Thread** | Where you talk. Some are yours, and some you share with other people |
+| **Canvas** | The page each thread has beside its messages: text, tables, charts, controls, a board and 3D scenes. What stands on it is an item |
+| **Reagent** | A small program CYFR runs for you in a sealed sandbox. It reaches only what its manifest declares, and CYFR asks you at each guarded call |
+| **Program** | A command of your own, such as a coding program, that runs in the same sandbox |
+| **Card** | The question CYFR asks you before something happens that you have not allowed yet |
+| **Prism** | The screen, in your browser or in the [CYFR app](#the-cyfr-app) |
+| **Locus** | The part that runs reagents, builds and programs, apart from everything else |
 
 ## The CYFR app
 
-The CYFR app opens your CYFRs in a window of its own, in place of a browser. It does not run one: [set one up](#quick-start), or join somebody else's by their invitation.
+The CYFR app opens your CYFRs in a window of its own, in place of a browser. It does not run one: [set one up](#quick-start), or join someone else's with an invitation.
 
 ### Download it
 
@@ -195,11 +212,11 @@ It is CYFR's if it says `Verified OK`, and then the name of your file and `OK`. 
 
 ### Sign in
 
-1. Open CYFR and press **Sign in**. Your browser opens at [cyfr.run](https://cyfr.run). If you have no account there yet, press **Get your @name** first.
+1. Open CYFR and press **Sign in**. Your browser opens at [cyfr.run](https://cyfr.run). New to CYFR? Press **Get your @name** there first.
 2. Press **Use your passkey** there, but only if you pressed **Sign in** in the app yourself just now. If the browser then asks to open CYFR, say yes.
-3. Back in the app, under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One elsewhere needs [an address](#reaching-it-from-other-devices) that begins with `https://`.
+3. Back in the app, under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One elsewhere needs [an HTTPS address](#reaching-it-from-other-devices), such as `cyfr.example.com`.
 
-If it says **Waiting to be let in**, open that CYFR in a browser, or on a device that is let in. Under **Settings → Security**, press **Let in** beside the same code.
+If it says **Waiting to be let in**, open that CYFR in a browser, or on a device that is let in. Under **Settings → Security**, press **Let in** beside the same code. The app then opens it by itself.
 
 The name of your CYFR stands at the top left. Press it to go to another of your CYFRs, or to add one.
 
@@ -209,7 +226,7 @@ The name of your CYFR stands at the top left. Press it to go to another of your 
 
 As it starts, the app asks when a newer release is there. Press **Update**. On macOS and Windows it starts again as the new one. On Linux it checks the new package and shows the command that installs it. Run that, then quit CYFR and open it again.
 
-If you pressed **Not now**, or the release came while the app was open, press the name of your CYFR: **Update to** is in that menu.
+If you pressed **Not now**, or the release came while the app was open, press the name of your CYFR at the top left and choose **Update to** and its version.
 
 Keep the app and your CYFR at the same release. If it cannot open your CYFR, it says which one to update.
 
@@ -242,7 +259,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 ### What only some need
 
 - **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/run.cyfr.app` and on Linux in `~/.cache/run.cyfr.app`. To be rid of it all, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
-- **Giving the computer away?** First press **Sign out of this app** under **Settings → Security**, then **Forget this account**. That takes the app's key and the list of your CYFRs off it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is on this computer alone. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **Giving the computer away?** First press **Sign out of this app** under **Settings → Security**, or **Sign out** under **Your CYFRs**, then **Forget this account**. That takes the app's key and the list of your CYFRs off it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is on this computer alone. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **A lost or stolen computer:** [shut it out](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
@@ -264,7 +281,7 @@ Prism is one page at CYFR's address, or a window of the app. Your threads and th
 - **Entries** holds your reagents and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
 - **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs. A schedule starts a reagent, or writes your Aqua a note: in one thread, or under **Today**, whichever day that is.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
-- **Settings** holds **Security** and how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, their faces, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
+- **Settings** holds **Security**, which in a browser also stands in the bar at the top; how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, their faces, memory and notes, tool servers, registries and usage; and **This CYFR**, with who you are here and what was decided. An administrator also has its limits there, and **People**.
 - **?** beside a page's title says what to do there first.
 
 **Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version you choose that is from the same maker. What has the same name from another registry, or by another key, is another reagent, and asks anew. If you go back to an older version, a later one asks for everything again until you choose it once more. A card waits five minutes for you, and says until when. If you don't answer in time, that is no yes and no no: what it asked about isn't done, and whoever asked is told that nobody answered. Your Aqua then says what is left undone, and you can ask it again when you are back. A run's own time stands still while it waits for you. **Later** sets a card aside without answering it. A count says how many cards are waiting, and pressing it asks again. Its five minutes go on. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Settings → Security** lists what you answered for good, and takes it back. It also shows where you are signed in, signs another browser out, and removes a paired computer. A passkey there can sign in again until you remove it at your account pages. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which waits until you look. That run is over as it leaves the card, so there is nothing to allow once: what you always allow there holds from the next one on.
@@ -273,7 +290,7 @@ Prism is one page at CYFR's address, or a window of the app. Your threads and th
 
 **Paired chats.** **Pair a chat** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A card there says what it says in Prism, the page and the kind of a request too, and how long you have to answer. If you answer later, the chat tells you that the card has expired. A chat can say no to a card. It can say yes once only where you allowed that, and never always. What it cannot show whole can be refused there, and allowed in Prism alone.
 
-**A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script is a chat like any other: it talks with your Aqua, and Aqua decides which tools to use. It has three calls, `message.send`, `thread.stop` and `system.settle`, and two streams, `thread.events` and `system.cards`. With the token it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in **Security**, and never always. End it in **Settings → Chats**.
+**A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script is a chat like any other: it talks with your Aqua, and Aqua decides which tools to use. It has three calls, `message.send`, `thread.stop` and `system.settle`, and two streams, `thread.events` and `system.cards`. With the token it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it under **Settings → Security**, and never always. End it in **Settings → Chats**.
 
 What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. Where no answer comes, it says why and ends with a code of 1. It needs Node 22 or later:
 
@@ -338,7 +355,7 @@ Set **Megabytes of a folder it keeps, or 0** for how much its folder keeps (0 fo
 
 Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your vault; Antigravity takes no vault key and uses **Sign in** alone. For those four, keep the key in your vault, where it need never be shown to code, then press **Add a key** under **Provider keys, which the program never sees**, pick the **Provider**, set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR attaches the key as each request leaves, so the program never has it.
 
-On the program's row under **Automation → Programs**, end a terminal session by opening **Watch \<session\>** and pressing **Close this terminal** (**Stop watching** leaves the session open), or end a brain or tool-server session with **End \<session\>**. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
+On the program's row under **Automation → Programs**, end a terminal session by opening **Watch the one opened** and its time, and pressing **Close this terminal** (**Stop watching** leaves the session open). End a brain or a tool server with **End the one opened** and its time. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
 
 ### Reagents
 
@@ -411,18 +428,18 @@ The newcomer signs in with their own `@name` and has an athanor of their own. A 
 
 From another computer or phone, in this order. Steps 1 and 2 count at once, 3 and 4 usually within five minutes. To **Sign** takes a passkey where you are, or the CYFR app. Without either, go to *Not sure what it had* below.
 
-1. **If it ran the CYFR app:** in each of your CYFRs, open **Settings → Security**. Under **Devices**, press **Remove** beside it. Note its **Code**, and press **Sign**.
-2. In **Security**, under **Where you are signed in**, press **Sign out everywhere else**, and **Sign**. If it is not there, no other browser is signed in. It does not shut out a computer that is still paired: step 1 does.
+1. **If it ran the CYFR app:** in each of your CYFRs, open **Settings → Security**. Under **Devices**, press **Remove** beside it. On the card that comes, note the **Code**, and press **Sign**.
+2. In **Settings → Security**, under **Where you are signed in**, press **Sign out everywhere else**, and **Sign**. If it is not there, no other browser is signed in. It does not shut out a computer that is still paired: step 1 does.
 3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** with the same code. If you missed it, go by the date it was added, or remove each **Device** you are unsure of.
 4. **If it had a passkey of yours:**
    - Cut it off from your Google or Apple account, or whatever password manager keeps your passkeys. Otherwise your next one reaches it too. Leave the old passkey there until the end, or you may lock yourself out.
    - Press **Remove** beside the old one at [cyfr.run/account/devices](https://cyfr.run/account/devices). The one you are using has no **Remove**: **Add a passkey** on another device or a security key and open the page with that, or [use your recovery code](https://cyfr.run/account/recover) to add one and remove the old one.
 
-Browsers that used the old passkey sign in again. If a computer of your own was shut out with it, press **Let back in** beside that one, under **Security**.
+Browsers that used the old passkey sign in again. If a computer of your own was shut out with it, press **Let back in** beside that one, under **Settings → Security**.
 
 **Not sure what it had, or was your recovery code with it?** Do steps 1 and 2, and cut it off as in step 4. Then [use your recovery code](https://cyfr.run/account/recover) and press **Replace everything**, and again where it asks. It ends every passkey, device, recovery code and publishing key of your account. Save the new code, **Add a passkey**, and sign in again.
 
-**Was it unlocked?** Some things go on after all this. Look through **Answered for good** in **Security**, the chats and scripts in **Settings → Chats**, unused invitations in **Settings → People**, and the schedules in **Automation**.
+**Was it unlocked?** Some things go on after all this. Look through **Answered for good** in **Settings → Security**, the chats and scripts in **Settings → Chats**, unused invitations in **Settings → People**, and the schedules in **Automation**.
 
 **Can you do none of this now?** An administrator can shut you out of the CYFR at once, and the thief with you: **Settings → People → Remove from this CYFR**. That stops your schedules, ends your shares and what others shared with you by name, and takes you out of shared threads. What you kept stays sealed until they let you back in.
 
@@ -502,8 +519,8 @@ cyfr restore 20261016T120000Z      # puts one back
 
 A restore replaces everything CYFR holds now, on the release the snapshot was taken on. It needs free space on the disk holding CYFR's folder for the snapshot's size plus about 5%, and checks a copy of the snapshot before replacing anything live. If CYFR's folder holds a `Caddyfile`, `.env.locus`, or Compose override that the snapshot lacks, move that file aside first or the restore is refused (restoring the same folder from an update's snapshot removes an untouched release `Caddyfile` that the update added where there was none). At a terminal it asks you to type the name of CYFR's folder first. If `cyfr up` says a restore was cut short, run the same `cyfr restore` command again. Afterwards nothing acts for anybody by itself:
 
-- everyone signs in again, and devices, shares and answers of "always" are gone. Let a device of yours back in under **Security**;
-- credentials, paired chats, schedules, webhooks and feeds are suspended until each person presses **Use again** for their own under **Security**;
+- everyone signs in again, and devices, shares and answers of "always" are gone. Let a device of yours back in under **Settings → Security**;
+- credentials, paired chats, schedules, webhooks and feeds are suspended until each person presses **Use again** for their own under **Settings → Security**;
 - someone you removed after the snapshot was taken can sign in again. Remove them again;
 - a program's sign-in works as it did in the snapshot.
 
@@ -613,7 +630,7 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 | Folder | What is in it |
 |---|---|
 | `crates/` | CYFR itself, in Rust: `cyfrd` puts it together, `sanctum` decides who may do what, `teller` keeps the keys, `opus` runs things, `aqua` is the assistant, `compendium` the reagents, `canvas` the canvas, `emissary` the outside protocols, `arca` the storage and `prima` what they share |
-| `apps/codex/` | The `cyfr` command and the link service, in Go |
+| `apps/codex/` | The `cyfr` command, in Go |
 | `apps/locus/` | Locus: its keeper in Go, and the runner of reagents in Rust |
 | `apps/prism/` | Prism's native client, in Rust: the CYFR app for macOS, Windows and Linux |
 | `web/prism/`, `web/account/` | Prism in the browser, and the account pages |
