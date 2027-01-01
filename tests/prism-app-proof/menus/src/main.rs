@@ -7,7 +7,7 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::BOOL;
-const WAYS: [&str; 7] = ["blip", "blip-late", "blip-apart", "blip-focus", "blip-shut", "quiet", "quiet-shut"];
+const WAYS: [&str; 4] = ["quiet-timer", "quiet-event", "blip-timer", "blip-event"];
 thread_local! { static ALL: RefCell<(isize, usize)> = const { RefCell::new((0, 0)) }; }
 fn nudge() { let one = |x| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: x, dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } }; unsafe { SendInput(&[one(1), one(-1)], size_of::<INPUT>() as i32) }; }
 fn threads(of: HWND) -> Vec<u32> {
@@ -16,6 +16,9 @@ fn threads(of: HWND) -> Vec<u32> {
 }
 unsafe extern "system" fn goes(_: HWND, _: u32, timer: usize, _: u32) {
     unsafe { let _ = KillTimer(None, timer); }
+    opens();
+}
+fn opens() {
     let (window, n) = ALL.with_borrow_mut(|it| { it.1 += 1; (it.0, it.1 - 1) });
     let (way, w) = (WAYS[n % WAYS.len()], HWND(window as *mut _));
     let others = threads(w);
@@ -44,7 +47,7 @@ fn main() {
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
-            Event::UserEvent(()) => { let n = ALL.with_borrow(|it| it.1); unsafe { SetTimer(None, 0, if WAYS[n % WAYS.len()].ends_with("late") { 150 } else { 0 }, Some(goes)) }; }
+            Event::UserEvent(()) => { let n = ALL.with_borrow(|it| it.1); if WAYS[n % WAYS.len()].ends_with("event") { opens(); } else { unsafe { SetTimer(None, 0, 0, Some(goes)) }; } }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             _ => {}
         }
