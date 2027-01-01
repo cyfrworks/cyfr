@@ -442,6 +442,8 @@ struct Enrolled {
     /// Where in the application its person is, as it last said, or where the
     /// host leads them.
     place: Option<Whereabouts>,
+    /// Whether they come to that by a notice, and its application was not told.
+    is_led: bool,
     /// What is new there, and how far its person was told of that.
     news: News,
     errands: BTreeMap<u64, (Errands, Call)>,
@@ -485,6 +487,7 @@ impl Enrolled {
         self.session = None;
         self.over.clear();
         self.due = None;
+        self.news.session_over();
         for Owed { of, turn, .. } in &mut self.owed {
             (of.by, of.page) = (of.by.after(), None);
             if !matches!(turn, Turn::Lost) {
@@ -953,6 +956,7 @@ impl Homes {
             epoch: 0,
             draft: None,
             place: None,
+            is_led: false,
             news: News::default(),
             errands: BTreeMap::new(),
             owed: Vec::new(),
@@ -2508,8 +2512,12 @@ impl Homes {
     }
 
     /// Ends the realm there is, and has its WebView destroyed. The next is
-    /// made only when that is done.
+    /// made only when that is done. Whoever goes elsewhere did not come to answer
+    /// at a home that a notice led them to, however long its page took.
     fn leave(&mut self, next: Option<Home>, now: Now, acts: &mut Vec<Act>) {
+        for it in &mut self.homes {
+            it.is_led &= next.as_ref() == Some(&it.home);
+        }
         match std::mem::replace(&mut self.main, Main::None) {
             Main::None => {
                 if let Some(home) = next {
@@ -2733,12 +2741,14 @@ impl Homes {
             return Err(Fault::EpochOver);
         }
         realm.listens = true;
+        let led = std::mem::take(&mut self.homes[at].is_led);
         let enrolled = &self.homes[at];
         let says = says(enrolled, state);
         realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
         let first = Beside {
             draft: enrolled.draft.as_deref(),
             place: enrolled.place.as_ref(),
+            led,
             signed: false,
         };
         let first = realm.bridge.home(&says, first);
@@ -2827,6 +2837,7 @@ impl Homes {
             }
             FromApp::Page(place) => {
                 self.homes[at].place = Some(place);
+                self.homes[at].is_led = false;
                 Vec::new()
             }
             FromApp::Unread(unread) => {
