@@ -1044,6 +1044,11 @@ pub fn front(app: &AppHandle, press: Option<String>) {
                 crate::press::front(&window, press.as_deref());
             }
         }
+        // Windows leaves the application put away as the window over it comes.
+        #[cfg(windows)]
+        if let Some(main) = app.get_webview_window(MAIN) {
+            let _ = main.unminimize();
+        }
         #[cfg(not(target_os = "linux"))]
         let _ = window.unminimize();
         // The start that was pressed for handed on its right to the front.
