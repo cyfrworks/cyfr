@@ -48,6 +48,7 @@ async function served({ accounts, scratch, tls, begins, relay, isSystems, python
   await until("the account pages", () => readFile(join(scratch, "ready")).then(() => true, () => false)).catch(async () => {
     throw new Error(`the account pages did not begin: ${(await said()).slice(-1000)}`);
   });
+  const ca = await readFile(join(tls, "root.crt"));
   const server = createServer({ cert: await readFile(join(tls, "tls.crt")), key: await readFile(join(tls, "tls.key")) }, async (request, response) => {
     const agent = request.headers["user-agent"] ?? "";
     if (isSystems(agent) && request.url.startsWith("/account/device")) return response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(HANDS_ON);
@@ -58,7 +59,7 @@ async function served({ accounts, scratch, tls, begins, relay, isSystems, python
       if (body !== "") relay.asks(body);
       return response.writeHead(200, { "content-type": "text/plain" }).end(await relay.link);
     }
-    const on = ask({ host: "127.0.0.1", port: behind, servername: accounts, method: request.method, path: request.url, headers: request.headers, rejectUnauthorized: false }, (answer) => {
+    const on = ask({ host: "127.0.0.1", port: behind, servername: accounts, method: request.method, path: request.url, headers: request.headers, ca }, (answer) => {
       response.writeHead(answer.statusCode, answer.rawHeaders);
       answer.pipe(response);
     });
