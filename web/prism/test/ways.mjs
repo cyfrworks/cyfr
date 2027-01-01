@@ -200,6 +200,9 @@ await proof(async (keep) => {
   step("a card that was set aside is counted in the strip, moves none of the pages' buttons, and is asked again from there, and the page has the keyboard once it was answered");
 
   // What the app draws too slowly may be quick in a browser: there is a way there, which the host asks about as about any other page.
+  // Nothing lies on this thread's canvas, so it is opened by its way in the thread's head.
+  await page.call(APP, click, ".thread-head button", "Canvas");
+  await page.waitFor(APP, "the canvas, opened by hand", () => document.querySelector(".cv-lens")?.checkVisibility() === true);
   await page.call(APP, () => {
     const asks = globalThis.requestAnimationFrame.bind(globalThis);
     let ms = 0;

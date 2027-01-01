@@ -683,6 +683,10 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .pane-tools { display: flex; gap: var(--space-1); }
 .pane-toggle { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); }
 .pane-tools .pane-toggle { width: var(--control-height); padding: 0; border-color: transparent; background: transparent; color: var(--ink-secondary); }
+/* The way to a canvas nothing lies on, and the word over the box that something has come to lie there. */
+.canvas-way { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; }
+.canvas-way .glyph { width: 16px; height: 16px; }
+.canvas-comes { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: 0; padding-inline-start: var(--space-2); }
 /* Until a thread has a canvas its words stand in the middle. */
 .thread:not(.drawn) > .thread-head { padding-inline: max(var(--space-4), (100% - 46rem) / 2 + var(--space-4)); }
 .thread:not(.drawn) :is(.talk, .tools) { justify-self: center; width: min(100%, 46rem); }

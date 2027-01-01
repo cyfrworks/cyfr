@@ -49,6 +49,11 @@ const ON_ITS_WAY_MS = 1_000;
 /** What is told of the messages while they are out of sight. */
 const NEWS = { waiting: (who: string) => `${who} is waiting for an answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
 
+/** The threads whose canvas had something on it when this page last knew: such a thread opens with its canvas, before the home has said anew. */
+const lain = new Set<string>();
+/** No thread's canvas is known any more: whoever signs in next in this tab is shown nothing of the last one's. */
+export const forgetsCanvases = (): void => lain.clear();
+
 /** Whether the messages have a place of their own beside the canvas, or lie over it: as chosen in one thread, the next one opens. */
 let pinned = true;
 
@@ -228,6 +233,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   messagesTab.replaceChildren(aquaFace(), "Messages");
   const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, button("On the canvas", () => shows("board")));
   const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
+  /** The way to a canvas that nothing lies on, and away from it again: once something does, the canvas is there by itself. */
+  const wayIn = button("Canvas", () => (isOpen ? (folds(), focuses(wayIn)) : unfolds("hand")), { class: "canvas-way", title: "Open this thread's canvas", "aria-pressed": "false", hidden: "" });
+  wayIn.replaceChildren(symbol("canvas"), el("span", {}, "Canvas"));
+  /** Said over the box while something lies on a canvas that has not come: its person reads further up, or has something typed. */
+  const comes = el("p", { class: "canvas-comes quiet", role: "status", hidden: "" }, "Something is on the canvas. ", button("Show canvas", () => unfolds("hand")));
+  /** Whether the canvas has its place in the thread. */
+  let isOpen = false;
+  /** Whether anything lies on it, once the home has said. */
+  let holds: boolean | undefined;
   /** The panel's own controls. They have no use until there is a canvas beside it. */
   const panel = el("div", { class: "pane-tools", hidden: "" });
   const pin = icon("Keep beside the canvas", "pin", () => {
@@ -520,6 +534,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       messages: spoken,
       showMessage,
       pointed: pointing,
+      holds: (some) => lies(some, of),
       // Nothing is sent by it: the words are the person's to write, to their own Aqua alone, with what they asked about.
       askAqua(about) {
         write({ pointing: about, aside: true });
@@ -530,9 +545,70 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     });
     board.replaceChildren(canvas.element);
     bar()?.append(outlined);
-    board.hidden = tabs.hidden = panel.hidden = false;
-    element.classList.add("drawn");
-    tellStopped();
+    ways();
+    // Until the home has said, it stands as it last stood on this page.
+    if (lain.has(of)) unfolds("home");
+  }
+
+  /**
+   * Gives the canvas its place. By its person's `hand` it has the keyboard,
+   * and in a hand the window; as the `home` says that something lies there
+   * nothing of that moves.
+   */
+  function unfolds(by: "hand" | "home"): void {
+    comes.hidden = true;
+    if (!isOpen) {
+      isOpen = true;
+      board.hidden = tabs.hidden = panel.hidden = false;
+      element.classList.add("drawn");
+      wayIn.setAttribute("aria-pressed", "true");
+      ways();
+      tellStopped();
+      canvas?.resize();
+    }
+    if (by === "home") return;
+    shows("board");
+    focuses(canvas?.element.querySelector<HTMLElement>(holds ? ".cv-bar button:not([hidden])" : ".cv-add summary"));
+  }
+
+  /** The way in stands until the canvas is there with something on it. Where it had the keyboard as it goes, the message box has it. */
+  function ways(): void {
+    const had = document.activeElement === wayIn;
+    wayIn.hidden = canvas === undefined || (holds === true && isOpen);
+    if (had && wayIn.hidden) focuses(body);
+  }
+
+  /** Takes an empty canvas away again: the messages have the whole width. */
+  function folds(): void {
+    isOpen = false;
+    board.hidden = tabs.hidden = panel.hidden = true;
+    element.classList.remove("drawn");
+    wayIn.setAttribute("aria-pressed", "false");
+    keepMessages(true);
+    shows("talk");
+  }
+
+  /**
+   * The home said whether anything lies on the canvas. What lies there
+   * brings it: at once as the thread is opened, and after that where its
+   * person is at the thread's end with nothing typed. Anywhere else it
+   * waits for their word, so that nothing they read or type moves. It does
+   * not go again as the last thing goes.
+   */
+  function lies(some: boolean, of: string): void {
+    const isFirst = holds === undefined;
+    holds = some;
+    if (some) lain.add(of);
+    else lain.delete(of);
+    comes.hidden = true;
+    // It stood open as this page last knew it, and the home says that nothing lies there now.
+    if (!some && isFirst && isOpen) folds();
+    ways();
+    if (!some || isOpen) return;
+    // Where they are is looked at now: a place they have just gone to may not have been told yet.
+    looksWhere();
+    if (isFirst || (follows && !hasMessage(body.value, desk.draft.files))) unfolds("home");
+    else comes.hidden = false;
   }
 
   /** To whoever was let out, nothing says any more who reads it, and nothing of it can be changed. That it did not open is no word of that: the home says who sits there. */
@@ -813,6 +889,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // What is written stays, and is sent when its person sends it again, knowing to whom.
     if (!isKnown() || !hasMessage(text, files)) return;
     sending++;
+    // Its person has sent what they typed: a canvas that waited for that comes now.
+    if (!comes.hidden) unfolds("home");
     const outcome = await desk.send(thread, again);
     if (!outcome || "why" in outcome) return void (sending = Math.max(0, sending - 1));
     // The thread may have said it already, before the home answered or with its answer.
@@ -900,7 +978,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     { class: "thread" },
     el("header", { class: "thread-head" },
       shared ? el("div", { class: "thread-called" }, heading, kind) : heading, crew, helps, presence,
-      tools?.element, panel,
+      tools?.element, wayIn, panel,
     ),
     tabs,
     panes,
@@ -923,7 +1001,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     trouble,
     larger,
     el("div", { class: "composer" },
-      unsent, shared && readers, points, chosen, body, waits,
+      unsent, shared && readers, comes, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
         files,
         shared && el("label", { class: "aside" }, aside, " Ask my Aqua alone"),

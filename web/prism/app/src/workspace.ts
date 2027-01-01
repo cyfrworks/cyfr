@@ -5,7 +5,7 @@
 
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
-import { type ThreadView, threadView } from "./thread-view.ts";
+import { type ThreadView, forgetsCanvases, threadView } from "./thread-view.ts";
 import { type Handed, type Home, isBrowsed, type Page as PageName, type Transport } from "./bridge.ts";
 import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
@@ -443,6 +443,7 @@ export function workspace(transport: Transport): void {
   function putOut(): void {
     drafts.forget();
     forgetsFaces();
+    forgetsCanvases();
     handed = undefined;
     if (isOut) return;
     isOut = true;
