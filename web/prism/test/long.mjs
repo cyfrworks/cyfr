@@ -85,7 +85,7 @@ await proof(async (keep) => {
   const skips = (most) => [...document.querySelector(".said").children].filter((line) => !line.firstElementChild.checkVisibility({ contentVisibilityAuto: true })).length >= most;
   // WebKit remembers no height that a line has later than its first: it lays out all of them, and cuts nothing that stands over a line's edge.
   if (ENGINE === "webkit") assert.equal(await page.call(APP, skips, 1), false);
-  else await page.waitFor(APP, "the lines that are far from what is in sight not laid out", skips, LINES - 40);
+  else await page.waitFor(APP, "the lines that are far from what is in sight not laid out", skips, LINES - 20);
   step(`a thread of ${LINES} opens at its end, with each line put in once, and drawn no more often than the screen is`);
 
   // ── one more ────────────────────────────────────────────────

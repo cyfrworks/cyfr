@@ -334,9 +334,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (follows) toEnd();
   });
   sizes.observe(said);
-  /** Has a line that is not laid out be so once more, and be heard of: something in it is another than as it was. */
+  /** Has a line be laid out once more, and be heard of anew whether or not it is as high as before: something in it, or around it, is another. */
   function relay(line: HTMLElement): void {
-    if (!line.classList.contains("laid")) return;
     line.classList.remove("laid");
     sizes.unobserve(line);
     sizes.observe(line);
@@ -724,7 +723,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         if (wears) line.prepend(wears.face);
       }
       // A name or a face that comes late may take a line more.
-      if (who !== called || of !== wore) relay(line);
+      if (line.classList.contains("laid") && (who !== called || of !== wore)) relay(line);
       called = who;
       if (by) by.textContent = who;
       else line.setAttribute("data-by", who);
