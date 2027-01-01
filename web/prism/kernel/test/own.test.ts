@@ -903,6 +903,6 @@ test("what an administrator was told of the ways here goes as they are one no mo
     home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
     await answer();
     const isUnread = next === "unread";
-    assert.deepEqual([page.textContent.includes("https://old.example"), page.textContent.includes("may be out of date"), button("Invite someone") !== undefined], [isUnread, isUnread, isUnread], next);
+    assert.deepEqual([/https:\/\/old\.example/.test(page.textContent), page.textContent.includes("may be out of date"), button("Invite someone") !== undefined], [isUnread, isUnread, isUnread], next);
   }
 });
