@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+name: cyfr-dial in the app for macOS, tried
+# A trial of this branch alone: no key, and never merged.
+on:
+  push:
+    branches: [try/dial-mac-2]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-macos-arm64
+          run-id: 53069219773
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          mkdir w; tar -xf CYFR.app.tar -C w; app=w/CYFR.app; xattr -cr "$app"; find "$app" -type f | xargs ls -l
+          # As package.sh, by nobody.
+          codesign --sign - --force --options runtime --identifier run.cyfr.app.dial "$app/Contents/MacOS/cyfr-dial"
+          codesign --sign - --force --options runtime "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          for f in prism cyfr-dial; do p="$app/Contents/MacOS/$f"; echo "== $f"; lipo -archs "$p"; vtool -show-build "$p" | grep minos; codesign -d --verbose=2 "$p" 2>&1 | grep -E 'Identifier|flags'; echo "entitlements: $(codesign -d --entitlements - --xml "$p" 2>/dev/null)"; ! LC_ALL=C grep -qa /Users/ "$p"; done
+          ended=0; says=$(echo '{}' | "$app/Contents/MacOS/cyfr-dial" 2>said) || ended=$?; echo "$ended $says $(cat said)"
+          [ "$ended $says" = '2 {"refused":"link"}' ]
+          test -s "$app/Contents/Resources/cyfr-dial.licences.txt"
+          # The part of check.sh that names the programs, as it stands there.
+          work=$PWD/c; mkdir -p c/installed; app=$PWD/$app; refuse() { echo "refused: $*"; exit 1; }
+          eval "$(sed -n '/^held=/,/^\[ "\$ended \$says"/p' apps/prism/package/mac/check.sh | sed '1s/^/programs=(Contents\/MacOS\/prism Contents\/MacOS\/cyfr-dial)\n/')"; echo "held: $held"
+          # The sizes of the packages.
+          hdiutil create -quiet -volname CYFR -srcfolder w -format UDZO with.dmg; tar --no-mac-metadata --no-xattrs -czf with.tgz -C w CYFR.app; ls -l with.dmg with.tgz
+          # It is sealed: another program in its place is no more CYFR's.
+          cp /bin/ls "$app/Contents/MacOS/cyfr-dial"; ! codesign --verify --deep --strict "$app" && echo "another in its place is refused"
