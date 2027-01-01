@@ -104,7 +104,7 @@ impl App {
     }
 
     /// A home ends its channel with the device, and says why.
-    fn hangs_up(&mut self, name: &str, why: Close) {
+    pub(super) fn hangs_up(&mut self, name: &str, why: Close) {
         let at = self.homes.at(&origin(name)).unwrap();
         let socket = self.homes.homes[at].socket(Line::Device);
         let why = Closed {

@@ -703,6 +703,8 @@ mod tests {
         let mut routes = linked();
         routes.tells(ways(&[], None));
         assert_eq!(routes.by(), Route::Link(by.clone()));
+        let mut again = Routes::to(routes.home.clone(), routes.places.clone());
+        assert_eq!(goes(&mut again, 0), "tcA");
         assert_eq!(routes.shown().host(), home_of(&by.link).host());
         // Its key is another device's: it goes whatever is left, and the address
         // that the home is at stays.
