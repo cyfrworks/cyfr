@@ -70,6 +70,18 @@ const MAC = {
         await desk.keys("cmd+q");
         await until("the app's end", async () => !(await isRunning()));
       },
+      /** They type where the file is, which the window for files takes once it is asked for a place, and take what it then has. */
+      async picks(file) {
+        await desk.sees("Cancel");
+        await desk.keys("cmd+shift+g");
+        await wait(1000);
+        await hand("writes", file);
+        await wait(500);
+        await desk.keys("Return");
+        await wait(1000);
+        await desk.picture("a-file-is-picked");
+        await desk.keys("Return");
+      },
       /** Says to the system's own question that it is them. */
       async isThere() {
         await until("the system's question", desk.isAsked);

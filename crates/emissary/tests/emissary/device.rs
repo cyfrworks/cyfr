@@ -439,6 +439,53 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     assert_eq!(early.await.unwrap_err()["class"], "unauthenticated");
 }
 
+/// A device that leaves without an answer may have been given another address
+/// by its person, and the home says at which it asked: once for each name and
+/// scheme, whatever ports strangers say, since those are theirs to choose.
+#[tokio::test]
+async fn an_address_no_device_signs_for_is_told_of_once_and_no_stranger_keeps_it_out() {
+    let house = House::new();
+    let token = house.sanctum.mint_setup_token().await.unwrap();
+    let mut device = Device::opens_behind(&house, alice(), Some("https")).await;
+    device.signs_in(Some(Admission::Setup(token))).await;
+    let (client, certificate) = device.admitted().await;
+    device.connects(&client, &certificate).await;
+    let mut unsigned = house.emissary.unsigned();
+    assert!(unsigned.borrow().is_empty());
+
+    // Strangers, whom the home has never seen.
+    for port in 1..=20 {
+        let ask = Kernel::asks_at("/device/websocket").host(&format!("proxied.example:{port}"));
+        let ask = ask.header("x-forwarded-proto", "https");
+        let mut gone = Device {
+            socket: Kernel::opens(&house, Ingress::Proxy, ask).await.unwrap(),
+            account: bob(),
+            home: BEHIND,
+        };
+        let hello = bob().device_hello("Laptop", None);
+        gone.says(FromDevice::Hello(Box::new(hello))).await;
+        assert!(matches!(gone.hears().await, FromHome::SignInRequest(_)));
+    }
+    let known = unsigned.wait_for(|known| !known.is_empty()).await.unwrap();
+    assert_eq!(known.len(), 1);
+    drop(known);
+
+    // The proxy says the scheme no more, to one that was let in before.
+    for _ in 0..2 {
+        let mut again = Device::opens_behind(&house, alice(), None).await;
+        let renews = FromDevice::Renew {
+            client_id: client.clone(),
+            certificate: None,
+        };
+        again.says(renews).await;
+        assert!(matches!(again.hears().await, FromHome::Challenge(_)));
+        drop(again);
+        let known = unsigned.wait_for(|known| known.len() > 1).await.unwrap();
+        assert_eq!(known.len(), 2);
+        assert_eq!(known[1].as_str(), "http://proxied.example");
+    }
+}
+
 /// What the CYFR application's first connection says, in its order: its
 /// hello and what it signs, then at once its connection under the
 /// certificate it was just issued, its proof, what it can do, and a call.

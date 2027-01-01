@@ -12,6 +12,8 @@
 //   ["screen"]     whose windows are on the screen now
 //   ["locked"]     whether the window server says that the screen is locked
 //   ["locks"]      locks it, as the key for it does
+//   ["writes", TEXT]
+//                  types TEXT, wherever it goes
 //   ["types", "a file's text", FILE]
 //                  types what FILE holds, and Return
 //   ["unheld"]     of each page's process of the app's, whether nothing holds it
@@ -33,7 +35,8 @@ let readSeconds = 0.7
 struct Thing: Equatable {
   let role: String
   let text: String
-  let middle: CGPoint
+  let box: CGRect
+  var middle: CGPoint { CGPoint(x: box.midX, y: box.midY) }
 }
 
 func value<T>(_ of: AXUIElement, _ name: String) -> T? {
@@ -54,7 +57,7 @@ func frame(_ of: AXUIElement) -> CGRect? {
 
 let roles = [
   "AXButton": "button", "AXHeading": "heading", "AXLink": "link", "AXStaticText": "text",
-  "AXTextArea": "entry", "AXTextField": "entry", "AXWindow": "frame",
+  "AXImage": "image", "AXTextArea": "entry", "AXTextField": "entry", "AXWindow": "frame",
 ]
 
 func role(_ of: AXUIElement) -> String {
@@ -118,9 +121,8 @@ func things(_ name: String) -> [Thing] {
     let its = role(at)
     guard depth < 60, its != "AXMenuBar" else { return }
     if let box = frame(at), box.width > 0, box.height > 0 {
-      let middle = CGPoint(x: box.midX, y: box.midY)
-      if window.contains(middle) || its != "button" && window.intersects(box) {
-        found.append(Thing(role: its, text: said(at, its), middle: middle))
+      if window.contains(CGPoint(x: box.midX, y: box.midY)) || its != "button" && window.intersects(box) {
+        found.append(Thing(role: its, text: said(at, its), box: box))
       }
     }
     for child in value(at, "AXChildren") as [AXUIElement]? ?? [] { looks(child, window, depth + 1) }
@@ -183,6 +185,7 @@ let shifted: [Character: Character] = [
   "?": "/", "~": "`",
 ]
 let named: [String: CGKeyCode] = ["Return": 36, "Escape": 53]
+let besides: [String: CGEventFlags] = ["cmd": .maskCommand, "shift": .maskShift]
 
 func key(_ code: CGKeyCode, _ held: CGEventFlags = []) {
   for isDown in [true, false] {
@@ -209,7 +212,7 @@ func presses(_ keysNamed: [String]) throws {
     var parts = named_.split(separator: "+").map(String.init)
     let last = parts.removeLast()
     guard let code = named[last] ?? keys[Character(last)] else { throw Never(what: "the key \(last)") }
-    key(code, parts.contains("cmd") ? .maskCommand : [])
+    key(code, CGEventFlags(parts.compactMap { besides[$0] }))
   }
 }
 
@@ -300,6 +303,9 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
   case "types":
     try presses(rest[0], rest[1], rest[2])
     try writes(rest[3])
+  case "measures":
+    let box = try until("the \(rest[1]) \"\(rest[2])\" of \(rest[0])") { things(rest[0]).first { $0.role == rest[1] && $0.text == rest[2] }?.box }
+    return [box.width, box.height]
   case "scrolls":
     let at = try until("a dialog of \(rest[0])") { things(rest[0]).first { $0.role == "dialog" }?.middle }
     mouse(.mouseMoved, at)
@@ -308,6 +314,7 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
         .post(tap: .cghidEventTap)
       usleep(20_000)
     }
+  case "writes": try writes(rest[0])
   case "keys": try presses(rest)
   case "goes": programs(rest[0]).first.flatMap(NSRunningApplication.init(processIdentifier:))?.activate()
   case "windows": return watch.names
