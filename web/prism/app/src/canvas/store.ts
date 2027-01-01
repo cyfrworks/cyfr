@@ -71,15 +71,15 @@ const WHAT: Record<string, string> = {
   locked: "it was locked",
 };
 /** Why an edit was not kept, in the words of what was newer. */
-export const whyNot = (what: string): string => WHAT[what] ?? `its ${what.replaceAll(/[._]/g, " ")} was changed meanwhile`;
+export const whyNot = (what: string): string => WHAT[what] ?? `its ${what.replaceAll(/[._]/g, " ")} was changed in the meantime`;
 
 const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
 const AWAY = "Your CYFR cannot be reached. Nothing was changed.";
-const UNFOLLOWED = "This canvas is not being followed. Nothing was changed.";
-const CHANGED = "This canvas changed meanwhile, and your change was not made. Make it again.";
-const LEFT = "That was not taken back: it was changed or used since.";
-const LEFT_PART = "Some of that was not taken back: it was changed or used since.";
-const UNANSWERED = "Your CYFR did not say whether your change was made. Look whether it is there.";
+const UNFOLLOWED = "This canvas is not connected right now. Nothing was changed.";
+const CHANGED = "This canvas changed in the meantime, and your change was not made. Make it again.";
+const LEFT = "That was not undone: it was changed or used since.";
+const LEFT_PART = "Some of that was not undone: it was changed or used since.";
+const UNANSWERED = "Your CYFR did not say whether your change was made. Check whether it is there.";
 
 /** A day as a form writes one: a year, a month and a day there is. */
 function isDay(words: string): boolean {
@@ -380,7 +380,7 @@ export class CanvasStore {
         });
         // The reading may have ended in the moment its page was merged: no further page of it is asked for.
         if (answer === undefined || reading !== this.#reading) return;
-        if (answer === "none") return this.#fault("Your CYFR answered with something that is no canvas.");
+        if (answer === "none") return this.#fault("Your CYFR’s answer could not be read as a canvas.");
         if (answer === "empty") return this.#fault("Your CYFR sent a page with nothing in it. Open the canvas again.");
         if (answer.next === undefined) break;
         after = answer.next;
@@ -423,7 +423,7 @@ export class CanvasStore {
           if (reading !== this.#reading) return;
           // What is no change to a canvas is not taken, and nothing after it could be laid on what it left out.
           const change = readChange(item);
-          if (!change) return this.#fault("Your CYFR said something of this canvas that is no change to one. Read it again.");
+          if (!change) return this.#fault("A change to this canvas could not be read. Read it again.");
           if ("reread" in change) return this.open();
           const { revision, nodes, gone, assets, by } = change.batch;
           if (this.#isMine(by.person) && !isPress(change.batch)) this.#did(revision);
@@ -684,7 +684,7 @@ export class CanvasStore {
       if (reading !== this.#reading) return;
       // What is too long ago is so for good. After anything else it can be asked again.
       if (error instanceof Refused && error.refusal.reason === "history_gone") over();
-      this.#noticed({ says: why(error, "That could not be taken back.") });
+      this.#noticed({ says: why(error, "That could not be undone.") });
     } finally {
       if (this.#flying === batch) {
         this.#flying = undefined;
@@ -877,7 +877,7 @@ export class CanvasStore {
       if (field && (fits(field, value) || empty(value))) continue;
       // What its person typed here, into this question, stays for them to mend. Anything else is no answer to it.
       if (field && takes(field, value)) {
-        misformed.push(`${labelOf(field)} is not a ${field.asks === "date" ? "day" : "figure"}`);
+        misformed.push(`${labelOf(field)} is not a ${field.asks === "date" ? "date" : "number"}`);
         continue;
       }
       held.unsent.push({ label: held.labels.get(key) ?? key, says: saidOf(value, held.choices.get(key)) });

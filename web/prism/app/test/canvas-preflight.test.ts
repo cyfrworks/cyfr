@@ -511,13 +511,13 @@ test("a description is held to the form glTF 2.0 gives it before anything is rea
     ["a movement whose course the file lacks", /the sampler of an animation/, (file) => (file.json.animations = [{ channels: [{ sampler: 2, target: { node: 0, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
     ["a movement with no courses", /moves nothing/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "translation" } }] }])],
     ["a movement that nothing follows", /moves nothing/, (file) => (file.json.animations = [{ samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
-    ["a part on a skeleton that names no joints", /without saying by which joints/, (file) => {
+    ["a part on a skeleton that names no joints", /names no joints/, (file) => {
       file.json.skins = [{ joints: [0] }];
       file.json.nodes[0].skin = 0;
     }],
     ["joints without their weights", /joints without their weights/, (file) => (file.json.meshes[0].primitives[0].attributes.JOINTS_0 = file.list(new Uint8Array(16), "VEC4"))],
     ["weights without their joints", /joints without their weights/, (file) => (file.json.meshes[0].primitives[0].attributes.WEIGHTS_0 = file.list(new Float32Array(16), "VEC4"))],
-    ["a skeleton on a part that draws nothing", /without saying by which joints/, (file) => {
+    ["a skeleton on a part that draws nothing", /names no joints/, (file) => {
       file.json.skins = [{ joints: [0] }];
       file.json.nodes.push({ skin: 0 });
     }],

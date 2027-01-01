@@ -232,7 +232,7 @@ for (const refused of scene.refused) {
     await settle();
     assert.deepEqual([documentOf(store), store.revision, presence.others], [{ a: was }, 1, [here]]);
     // A reading that was told something that is no change is over: nothing after it could be laid on what it left out, and its person is told.
-    if ("change" in refused) assert.deepEqual([store.standing, store.trouble], ["fault", "Your CYFR said something of this canvas that is no change to one. Read it again."]);
+    if ("change" in refused) assert.deepEqual([store.standing, store.trouble], ["fault", "A change to this canvas could not be read. Read it again."]);
     else assert.equal(store.standing, "live");
     store.end();
     presence.end();

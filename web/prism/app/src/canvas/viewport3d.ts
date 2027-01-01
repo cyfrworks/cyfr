@@ -131,7 +131,7 @@ export const POSTER_EDGE = 2048;
 const POSTER_PARTS = [1, 1 / 2, 1 / 4, 1 / 8];
 
 /** What is said of what is drawn too slowly, over its last picture: of this computer as it is, and nothing of what it has. */
-export const TOO_SLOW = "This computer draws it too slowly, so this is a still picture.";
+export const TOO_SLOW = "This computer draws this too slowly, so you see a still picture.";
 
 const loadStage: StageLoad = async (canvas, extensions, isWanted) => {
   const { Stage } = await import("./stage3d.ts");
@@ -884,8 +884,8 @@ export class Viewports {
       const called = among(node.name, "A model");
       notes.push(...ready.model.missing.map((why) => `${called}: ${why}`));
       // An avatar is drawn as its file stands where nothing plays it.
-      if ((ready.file.json.extensionsUsed ?? []).some((name) => name === "VRM" || name.startsWith("VRMC_")) && !shown.seen.played.includes(node.node)) notes.push(`${called} stands at rest: its faces, its gaze and its springs are not drawn on this screen.`);
-      if (node.stale) notes.push(`${called} is being made anew. This is its last result.`);
+      if ((ready.file.json.extensionsUsed ?? []).some((name) => name === "VRM" || name.startsWith("VRMC_")) && !shown.seen.played.includes(node.node)) notes.push(`${called} is shown at rest: its expressions, gaze and springs are not drawn on this screen.`);
+      if (node.stale) notes.push(`${called} is being made again. This is its last result.`);
     }
     delete shown.why;
     shown.notes = [...[...skipped].map(([node, why]) => `${among(store.view(node)?.name, node)} is not drawn: ${why}`), ...new Set(notes)].join(" ");

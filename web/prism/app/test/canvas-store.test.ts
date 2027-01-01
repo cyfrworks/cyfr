@@ -274,7 +274,7 @@ test("an edit the home did not keep is withdrawn, said in the words of what was 
     ["Your change was not kept: it became something else.", "per_ben"],
     ["3 more of your changes were not kept.", undefined],
   ]);
-  assert.deepEqual(["gone", "there", "place", "rows.r7"].map(whyNot), ["it was removed", "something of that name is there already", "it was moved somewhere else", "its rows r7 was changed meanwhile"]);
+  assert.deepEqual(["gone", "there", "place", "rows.r7"].map(whyNot), ["it was removed", "something of that name is there already", "it was moved somewhere else", "its rows r7 was changed in the meantime"]);
 });
 
 test("out of reach nothing is written: the edit is refused here and nothing is kept for later", async () => {
@@ -310,13 +310,13 @@ test("a writing says how it ended once its own batch is answered, or as soon as 
   assert.deepEqual([[...ends].slice(2), home.asked("canvas.apply").length], [[["first", undefined]], 2]);
   answers[1]?.resolve({ changed: { revision: 6, newer: [], more: 0 } });
   await settle();
-  assert.deepEqual([...ends].slice(3), [["second", "This canvas changed meanwhile, and your change was not made. Make it again."]]);
+  assert.deepEqual([...ends].slice(3), [["second", "This canvas changed in the meantime, and your change was not made. Make it again."]]);
   // A reading that ends leaves nobody waiting: neither for what is on its way, nor for what never went.
   writes("on its way", "a");
   writes("waiting", "a");
   store.open();
   await settle();
-  const unknown = "Your CYFR did not say whether your change was made. Look whether it is there.";
+  const unknown = "Your CYFR did not say whether your change was made. Check whether it is there.";
   assert.deepEqual([[...ends].slice(4), home.asked("canvas.apply").length], [[["on its way", unknown], ["waiting", unknown]], 3]);
 });
 
@@ -624,14 +624,14 @@ test("what a question no longer takes in its form is never sent: a day is a day,
   // What its person types into the question as it stands is kept as typed, and said to be no day when they send it.
   store.fill("signup", seen(store, "signup"), "who", { words: "2026-02-30" });
   assert.equal(await store.send("signup", seen(store, "signup")), "refused");
-  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["When is not a day.", { who: { words: "2026-02-30" } }, 1]);
+  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["When is not a date.", { who: { words: "2026-02-30" } }, 1]);
   store.fill("signup", seen(store, "signup"), "who", { words: "2026-02-28" });
   assert.equal(await store.send("signup", seen(store, "signup")), "acted");
   assert.deepEqual(home.asked("canvas.act")[1]?.did, { sent: [{ key: "who", value: { words: "2026-02-28" } }] });
   // A figure has a point before its parts, and never a comma.
   store.fill("signup", seen(store, "signup"), "much", { words: "12,50" });
   assert.equal(await store.send("signup", seen(store, "signup")), "refused");
-  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["How much is not a figure.", { much: { words: "12,50" } }, 2]);
+  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["How much is not a number.", { much: { words: "12,50" } }, 2]);
 });
 
 test("a day there is none of is no day, and a draft that holds one does not stop the document from being merged", async () => {
@@ -887,11 +887,11 @@ test("what could not be taken back is said, and only what may still be is asked 
   const newer = { node: "a", what: "text", by: { person: "per_ana", through: "hand" }, at: 9 };
   const cases: [answer: unknown, says: string | undefined, again: boolean][] = [
     [applied(8), undefined, false],
-    [applied(8, [newer]), "Some of that was not taken back: it was changed or used since.", false],
-    [{ changed: { revision: 8, newer: [newer], more: 0 } }, "That was not taken back: it was changed or used since.", false],
+    [applied(8, [newer]), "Some of that was not undone: it was changed or used since.", false],
+    [{ changed: { revision: 8, newer: [newer], more: 0 } }, "That was not undone: it was changed or used since.", false],
     [refusal("history_gone", "That is too long ago to be undone."), "That is too long ago to be undone.", false],
     [refusal("too_many", "Wait a little."), "Wait a little.", true],
-    [new Error("no answer"), "That could not be taken back.", true],
+    [new Error("no answer"), "That could not be undone.", true],
   ];
   for (const [answer, says, again] of cases) {
     const { home, store, notices } = opened({ "canvas.read": page(4, [note("a", "a")]), "canvas.apply": () => answer });

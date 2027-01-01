@@ -103,7 +103,7 @@ const KIND: Record<KindName, string> = {
   chart: "Chart",
   inspector: "Inspector",
   slider: "Slider",
-  toggle: "Switch",
+  toggle: "Toggle",
   button: "Button",
   markdown: "Text",
   group: "Group",
@@ -155,11 +155,11 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
     const many = acted?.people === 1 ? "used by 1 person" : `used by ${acted?.people} people`;
     const unread = last === "unread";
     if (acted) parts.push(el("div", { class: "cv-acted" }, last && !unread ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), unread && el("div", { class: "cv-unread" }, "Who used it last could not be read."), unread && button("Try again", () => drawing.readLastAct(view.node), { class: "cv-all", "aria-label": `Read again who last used ${called(view)}` }), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
-    if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Write to your own Aqua about this, beside the thread" }));
+    if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Ask your own Aqua about this, outside the thread" }));
   }
   // The way to all of a tile of the thread stands in the strip, which nothing clips, however long the tile is.
   const shows = propsOf(view, "box")?.shows;
-  if (shows !== undefined) parts.push(button("Open in full", () => drawing.showTile(shows), { class: "cv-all", "aria-label": `Open what ${calledAmong(view)} shows, to read all of it and answer it` }));
+  if (shows !== undefined) parts.push(button("Open in full", () => drawing.showTile(shows), { class: "cv-all", "aria-label": `Open the tile ${calledAmong(view)} shows, to read and answer it` }));
   if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${calledAmong(view)} on the whole stage` }));
   if (!view.locked) parts.push(button("Remove", () => drawing.remove(view.node), { class: "cv-remove", "aria-label": `Remove ${called(view)}`, title: "Undo brings it back" }));
   return el("div", { class: `cv-strip${acted || kind === "form" || shows !== undefined ? " cv-told" : ""}` }, ...parts);
@@ -170,7 +170,7 @@ const seenOf = (view: NodeView): Seen => ({ made: view.made, face: view.face });
 
 /** What a control says once it was used: it never looks dead. */
 function outcome(view: NodeView, drawing: Drawing, tells: boolean): (came: Outcome) => void {
-  return (came) => came === "over" || drawing.said(view.node, view.made, came === "acted" ? (drawing.shared ? "Noted here for everyone. Nobody’s Aqua was started." : tells ? "Told your Aqua." : "Kept.") : came === "changed" ? "This changed while you looked at it. Read it again, then press." : "");
+  return (came) => came === "over" || drawing.said(view.node, view.made, came === "acted" ? (drawing.shared ? "Saved for everyone. No Aqua was told." : tells ? "Told your Aqua." : "Saved.") : came === "changed" ? "This changed while you looked at it. Read it again, then press." : "");
 }
 
 /** What a person's Aqua is called beside what it put somewhere. */
@@ -256,7 +256,7 @@ function drawForm(view: NodeView, form: Kinds["form"], drawing: Drawing): Child[
         "div",
         { class: "cv-earlier", role: "status" },
         el("p", {}, "This form changed while you were filling it in. Read your answers over, then send."),
-        draft.unsent.length > 0 && el("p", {}, "Not sent, because their questions are gone:"),
+        draft.unsent.length > 0 && el("p", {}, "Not sent, because these questions are gone:"),
         draft.unsent.length > 0 && el("ul", {}, ...draft.unsent.map(({ label, says }) => el("li", {}, `${label}: ${says}`))),
         button("Got it", () => store.dismiss(view.node)),
       )
@@ -506,7 +506,7 @@ function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: n
 
 function drawInspector(inspector: Kinds["inspector"], drawing: Drawing): Child[] {
   const of = inspector.of === undefined ? undefined : drawing.store.view(inspector.of);
-  if (!of) return [el("p", { class: "cv-placeholder" }, "What this looks at is not on the canvas.")];
+  if (!of) return [el("p", { class: "cv-placeholder" }, "The item this inspects is not on the canvas.")];
   const props = Object.entries(of.is[kindOf(of) as keyof typeof of.is] as Record<string, unknown>);
   const shown = inspector.shows ? props.filter(([key]) => inspector.shows?.includes(key)) : props.slice(0, 8);
   const read = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
@@ -570,7 +570,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
         content = [];
         break;
       default:
-        content = [el("p", { class: "quiet" }, called(view) === kindName(view) ? `${kindName(view)}, on the board.` : `${calledAmong(view)}: ${kindName(view).toLowerCase()}, on the board.`)];
+        content = [el("p", { class: "quiet" }, called(view) === kindName(view) ? `${kindName(view)}, on the canvas.` : `${calledAmong(view)}: ${kindName(view).toLowerCase()}, on the canvas.`)];
     }
   }
   const body = el("div", { class: "cv-content" }, ...content);

@@ -1463,7 +1463,7 @@ test("a feed is changed, paused and ended as the one that is shown, and a value 
   made.button("Change").click();
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.match(form(made, "Change Weather").textContent, /clears what it last returned\. It is paused/);
-  kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed meanwhile. Look at it again.", "conflict");
+  kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed in the meantime. Look at it again.", "conflict");
   await fill(made, "Change Weather", { "How often": "20" });
   assert.match(values(), /\{"n":1\}/, "nothing was changed");
   kernel.answers["feed.set"] = { set: { feed: STD, name: "weather", revision: 9 } };
@@ -1570,10 +1570,10 @@ test("a form that is older than what it changes stays open with what was typed, 
   const { made, kernel } = await automated({ feed: { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: {}, shape: { type: "string" }, every_minutes: 15 } });
   made.button("Change").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed meanwhile. Look at it again.", "conflict");
+  kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed in the meantime. Look at it again.", "conflict");
   await fill(made, "Change Weather", { "Shown as": "Sky" });
   const open = form(made, "Change Weather");
-  assert.equal(open.classed("trouble")[0]?.textContent, "The feed was changed meanwhile. Look at it again.");
+  assert.equal(open.classed("trouble")[0]?.textContent, "The feed was changed in the meantime. Look at it again.");
   assert.equal(open.tagged("input").some((input) => input.value === "Sky"), true);
 });
 
@@ -4142,7 +4142,7 @@ test("a thread is said in, its tiles read and answered where they were put, its 
   kernel.says(SHARED, { tile: { id: fixtureId("til", 1), tile_kind: "question", title: "Move it?", at: 1, author: { aqua: ME } } }, 3);
   await settle();
   const items = () => (made.classed("said")[0] as Page).children as Page[];
-  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "@bob**hello** from bob"], ["theirs", "@bob’s Aquahi"], ["tile", "Your AquaQuestion · T1Waits for an answerMove it?YesNoDismissAnswer"]]);
+  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "@bob**hello** from bob"], ["theirs", "@bob’s Aquahi"], ["tile", "Your AquaQuestion · T1Waiting for an answerMove it?YesNoDismissAnswer"]]);
   assert.equal(items()[2]?.classed("by")[0]?.textContent, "Your Aqua");
   const first = items()[0];
   // The tile is the home's: read where it was put, and answered there as the question that was read.
@@ -4151,7 +4151,7 @@ test("a thread is said in, its tiles read and answered where they were put, its 
   placed.button("Answer").click();
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual([kernel.asked("tile.list")[0], kernel.asked("tile.act")], [{ thread: SHARED, tile: fixtureId("til", 1) }, [{ thread: SHARED, acts: [{ answer: { tile: fixtureId("til", 1), question: "3f9a0c1d2e4b5a69", picked: [0] } }] }]]);
-  assert.equal(placed.classed("tile-said")[0]?.textContent, "Answered here for everyone. Nobody’s Aqua was started.");
+  assert.equal(placed.classed("tile-said")[0]?.textContent, "Answered for everyone. No Aqua was told.");
   (items()[1] as Page).button("Copy").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["copy", "**hi**"]]);
