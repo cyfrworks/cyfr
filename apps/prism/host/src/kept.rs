@@ -261,6 +261,9 @@ pub struct Kept {
     pub release: Option<Version>,
     /// Whether its person wants no notice of what is new, and no number of it.
     pub hushed: bool,
+    /// Whether the app came to be of this account and its person has opened none
+    /// of the homes yet that were kept for it. None is gone to before.
+    pub unopened: bool,
     homes: Vec<KeptHome>,
 }
 
@@ -276,7 +279,9 @@ impl Kept {
         fields.only(
             "kept",
             &["v", "homes"],
-            &["account", "pending", "begun", "shown", "release", "hushed"],
+            &[
+                "account", "pending", "begun", "shown", "release", "hushed", "unopened",
+            ],
         )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
@@ -291,6 +296,7 @@ impl Kept {
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
             release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             hushed: fields.may("hushed", Value::as_bool)?.unwrap_or_default(),
+            unopened: fields.may("unopened", Value::as_bool)?.unwrap_or_default(),
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
@@ -333,6 +339,9 @@ impl Kept {
         }
         if self.hushed {
             members.insert("hushed".to_owned(), Value::Bool(true));
+        }
+        if self.unopened {
+            members.insert("unopened".to_owned(), Value::Bool(true));
         }
         json::write(&Value::Object(members))
     }
@@ -399,6 +408,7 @@ impl Kept {
     pub fn leave_account(&mut self) {
         if let Some(account) = self.account.take() {
             self.begun.clear();
+            self.unopened = false;
             self.retain(|it| it.account != account.identifier);
         }
     }
