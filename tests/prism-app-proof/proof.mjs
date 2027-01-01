@@ -203,6 +203,7 @@ try {
   await desk.installs(packaged);
   await slice();
   if (desk.locks) await lock(desk, HOMES, said);
+  else said("the lock is not shown here: this desktop has no locker");
   await desk.closes();
   await desk.installs(taken);
   await desk.opens();

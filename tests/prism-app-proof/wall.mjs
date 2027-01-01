@@ -26,11 +26,16 @@ export async function wall(desk, home, host, said, other) {
     await desk.sees("taken over");
     assert.match(await desk.shows(), /left by a page before this one: nothing/);
   }
+  // What the page sent out past the host is looked for in the world, where the
+  // desktop's own way out is seen to lead.
+  const CONTROL = "/control";
+  await desk.asks(`https://wttr.in${CONTROL}`);
+  await until("what the desktop itself asked for", async () => (await home.asked()).some(({ host, path }) => host === "wttr.in" && path === CONTROL));
   await finds(host);
   const walls = await desk.walls();
   assert.ok(walls.length > 0);
   for (const missing of walls) assert.equal(missing, "", "what does not hold a page's process");
-  said("an application that was taken over is there in place of ours, in a process of its own that is shut in, and finds nothing of the one before");
+  said("an application that was taken over is there in place of ours, in a process of its own that is shut in, and finds nothing of the one before; what this desktop itself sends out is seen");
 
   /** What the page says, a line for each. */
   const lines = async () => ((await desk.shows()).split("\n").find((line) => line.includes("taken over |")) ?? "").split(" | ");

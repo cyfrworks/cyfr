@@ -196,6 +196,8 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     },
     /** Has their browser go to `address`. */
     browses: (address) => ada("xdg-open", address),
+    /** Has the desktop itself ask for `address`, which finds and believes it as the app's engine does. */
+    asks: (address) => ada("--pipe", "--wait", "curl", "--silent", "--show-error", address),
     /** Says to the system's own question that it is them. */
     async isThere() {
       await desk.sees("To sign what CYFR shows you, confirm that it is you", "polkit");
