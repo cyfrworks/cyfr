@@ -245,6 +245,80 @@ pub mod door {
             None
         }
     }
+    /// Let a computer of someone's knock, or call that off.
+    pub struct DoorExpect;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct DoorExpectArgs {
+        pub account: String,
+        pub open: bool,
+    }
+    ::prima::object_only!(DoorExpectArgs);
+    impl ::std::fmt::Debug for DoorExpectArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("DoorExpectArgs")
+        }
+    }
+    impl ::prima::op::Bounded for DoorExpectArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("account", &self.account, 1, 255)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum DoorExpectAnswer {
+        #[serde(rename = "called_off")]
+        CalledOff { account: String },
+        #[serde(rename = "expected")]
+        Expected { account: String, expires_at: u64, links: Links },
+    }
+    ::prima::object_only!(DoorExpectAnswer);
+    impl ::std::fmt::Debug for DoorExpectAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("DoorExpectAnswer")
+        }
+    }
+    impl ::prima::Operation for DoorExpect {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("door.expect");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            turn_card: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Home,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "account",
+                kind: "account",
+            }),
+            labels: &[("account", "Account"), ("open", "Expect one")],
+            whether: &[],
+            as_written: &[],
+            summary: "Let a computer of someone's knock, or call that off.",
+            args_schema: None,
+            title: "Let a computer of theirs knock",
+            sentence: Some(
+                "For ten minutes it can ask to be let in as them. They alone let it in, with their passkey.",
+            ),
+        };
+        type Args = DoorExpectArgs;
+        type Answer = DoorExpectAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Who may come into this CYFR, and who is in it.
     pub struct DoorList;
     #[derive(
@@ -440,6 +514,48 @@ pub mod door {
             Ok(())
         }
     }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Links {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub app: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub browser: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub network: Option<String>,
+    }
+    ::prima::object_only!(Links);
+    impl ::std::fmt::Debug for Links {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Links")
+        }
+    }
+    impl ::prima::op::Bounded for Links {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.app {
+                ::prima::op::check_text("app", value, 1, 2048)?;
+            }
+            if let Some(value) = &self.browser {
+                ::prima::op::check_text("browser", value, 1, 2048)?;
+            }
+            if let Some(value) = &self.network {
+                ::prima::op::check_text("network", value, 1, 2048)?;
+            }
+            Ok(())
+        }
+    }
     #[derive(
         Clone,
         Copy,
@@ -582,6 +698,11 @@ pub mod door {
             &self,
             call: ::sanctum::Admitted<DoorDeny>,
         ) -> ::prima::task::BoxFuture<'_, Result<DoorDenyAnswer, ::prima::Refusal>>;
+        /// Let a computer of someone's knock, or call that off.
+        fn expect(
+            &self,
+            call: ::sanctum::Admitted<DoorExpect>,
+        ) -> ::prima::task::BoxFuture<'_, Result<DoorExpectAnswer, ::prima::Refusal>>;
         /// Who may come into this CYFR, and who is in it.
         fn list(
             &self,
@@ -604,12 +725,14 @@ pub mod door {
             .with::<DoorAllow>()
             .with::<DoorDemote>()
             .with::<DoorDeny>()
+            .with::<DoorExpect>()
             .with::<DoorList>()
             .with::<DoorPromote>()
     }
 }
 pub use door::{
     DoorAllow, DoorAllowAnswer, DoorAllowArgs, DoorDemote, DoorDemoteAnswer,
-    DoorDemoteArgs, DoorDeny, DoorDenyAnswer, DoorDenyArgs, DoorHandlers, DoorList,
-    DoorListAnswer, DoorListArgs, DoorPromote, DoorPromoteAnswer, DoorPromoteArgs,
+    DoorDemoteArgs, DoorDeny, DoorDenyAnswer, DoorDenyArgs, DoorExpect, DoorExpectAnswer,
+    DoorExpectArgs, DoorHandlers, DoorList, DoorListAnswer, DoorListArgs, DoorPromote,
+    DoorPromoteAnswer, DoorPromoteArgs,
 };
