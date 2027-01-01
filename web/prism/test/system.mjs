@@ -116,7 +116,7 @@ async function run(keep, pictures) {
   await picture("card-held");
   await sleep(450);
   await press("Allow once");
-  assert.deepEqual(await asked(), [], "the host's guard isn’t over");
+  assert.deepEqual(await asked(), [], "the host's guard is not over");
   await says({ t: "arm", token: "one" });
   await picture("card");
   await press("Allow once");
@@ -176,7 +176,7 @@ async function run(keep, pictures) {
     "homes-invited": of("one that an invitation by its private link leads to, where nobody answers: it may have been used"),
     "homes-waiting": of("one whose home has the device wait for its person: it is theirs by now"),
     "homes-confirming": of("one whose person is at their account's page for that"),
-    "homes-not-confirmed": of("one that didn’t take what they signed"),
+    "homes-not-confirmed": of("one that did not take what they signed"),
     "homes-pressed": of("the list, where a home is to say what its person signs"),
     "homes-pressed-waiting": of("one that is to say what its person signs, as they pressed for it"),
     "homes-waiting-here": of("the same where the system asks for the passkey itself"),
@@ -434,7 +434,7 @@ async function run(keep, pictures) {
   await page.waitFor(PAGE, "the guard to be over", () => document.body.getAttribute("data-held") === "");
   await picture("card-long");
   await press("Allow once");
-  assert.notEqual((await asked()).at(-1)[1].token, "long", "it wasn’t read to its end");
+  assert.notEqual((await asked()).at(-1)[1].token, "long", "it was not read to its end");
   await call(() => {
     const dialog = document.querySelector("dialog[open]");
     dialog.scrollTop = dialog.scrollHeight;
@@ -461,7 +461,7 @@ async function run(keep, pictures) {
 
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
-  assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for isn’t set aside");
+  assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
   assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed after you signed.*for \d+ more seconds/);
   await picture("card-again");
   await says({ t: "close", token: "lost", why: "expired" });
