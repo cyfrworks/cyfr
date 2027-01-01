@@ -1414,7 +1414,8 @@ fn the_same_attempt_goes_on_in_the_browser() {
 /// and the key that was made goes.
 #[test]
 fn a_question_that_is_over_is_taken_away() {
-    let ends: [(&str, fn(&mut Device, &Ask) -> Vec<Act>, Step); 3] = [
+    type Ends = fn(&mut Device, &Ask) -> Vec<Act>;
+    let ends: [(&str, Ends, Step); 3] = [
         (
             "closed",
             |device, ask| {
@@ -1473,6 +1474,14 @@ fn a_passkey_that_the_account_does_not_list_signs_nobody_in() {
     assert_eq!(device.read(2), [Act::Forget, unknown.clone()]);
     assert!(!device.sign_in.is_signed_in());
 
+    // On a new one it is asked for nothing more.
+    let mut device = Device::new().with_passkeys();
+    let (_, ask) = device.asks(Touch::First, 0);
+    let mut came = gives(&device.log, &ask).unwrap();
+    came.assertion.signature = with_passkey(2).gives(&ask.challenge).assertion.signature;
+    device.sign_in.given(&ask.challenge, Ok(came), 1);
+    assert_eq!(device.read(2), [Act::Forget, unknown.clone()]);
+
     // One that names no account of CYFR's.
     let mut device = Device::new().with_passkeys();
     let (_, ask) = device.asks(Touch::First, 0);
@@ -1488,6 +1497,48 @@ fn a_passkey_that_the_account_does_not_list_signs_nobody_in() {
     let acts = device.sign_in.given(&ask.challenge, came, 1);
     let other = Act::Show(Step::Failed(Failure::OtherAccount));
     assert_eq!(acts, [Act::Unask, Act::Forget, other]);
+}
+
+/// What comes for the first question is no answer to the second, and a browser
+/// that did not open ends nothing that it was not asked for.
+#[test]
+fn each_question_has_its_own_answer() {
+    let mut device = Device::new().with_passkeys();
+    let (_, first) = device.asks(Touch::First, 0);
+    assert!(device.sign_in.unopened(1).is_empty());
+    let came = gives(&device.log, &first);
+    device.sign_in.given(&first.challenge, came.clone(), 1);
+    let acts = device.read(2);
+    let second = once_more(&acts, &device.log);
+    for late in [came, Err(Ungiven::Closed), Err(Ungiven::Nothing)] {
+        assert_eq!(device.sign_in.given(&first.challenge, late, 3), []);
+    }
+    let came = gives(&device.log, &second);
+    let acts = device.sign_in.given(&second.challenge, came, 4);
+    assert_eq!(acts, goes_on(device.log.account()));
+}
+
+/// Another account is asked for by the system's window too, which says whose it
+/// is.
+#[test]
+fn another_account_is_asked_for_where_the_first_was() {
+    let mut device = Device::signed_out().with_passkeys();
+    let acts = device.sign_in.start_another(&device.draw, 0);
+    let [
+        Act::Keep(pending),
+        Act::Show(Step::Passkey(Touch::First)),
+        Act::Ask(ask),
+    ] = &acts[..]
+    else {
+        panic!("{acts:?}");
+    };
+    assert_eq!(pending.account, None);
+    device.log = with_passkey(2);
+    let came = gives(&device.log, ask);
+    let acts = device.sign_in.given(&ask.challenge, came, 1);
+    assert_eq!(acts, goes_on(device.log.account()));
+    let acts = device.read(2);
+    once_more(&acts, &device.log);
 }
 
 /// The second signature is for the log as it was read: what was added since has
