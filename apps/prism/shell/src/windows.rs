@@ -34,8 +34,8 @@ enum Keyboard {
     /// The window of this label had it a moment ago. Its person went to
     /// another program, or the window goes, which it may say first.
     Left(&'static str),
-    /// CYFR's to take: a window of its own had it as it went, or the program
-    /// was started by its person.
+    /// CYFR's to take: a window of its own had it as it went, or its person
+    /// started the program or pressed to close it.
     Ours,
 }
 
@@ -105,6 +105,26 @@ fn keyboard(app: &AppHandle) -> Keyboard {
 /// Whether the window of `label` has the keyboard.
 pub(crate) fn is_at(app: &AppHandle, label: &'static str) -> bool {
     keyboard(app) == Keyboard::In(label)
+}
+
+/// Its person presses to quit by the close of a window, wherever they are: a
+/// desktop's list of windows has that too. Answers whether that is held back.
+/// What says so comes before them by that press, and waits for them no more
+/// than they wait for it.
+fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
+    {
+        let mut keyboard = held(&KEYBOARD);
+        if *keyboard == Keyboard::Elsewhere {
+            *keyboard = Keyboard::Ours;
+        }
+    }
+    let is_kept = !shell.quits();
+    if is_kept && let Some(asking) = app.get_webview_window(SYSTEM) {
+        #[cfg(target_os = "linux")]
+        shows(app, &asking);
+        let _ = asking.set_focus();
+    }
+    is_kept
 }
 
 /// The window of `label` says that it has the keyboard, or has it no more.
@@ -331,12 +351,17 @@ fn contexts(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
     Ok(app.path().app_cache_dir()?.join("contexts"))
 }
 
-/// Removes what a process before this one left, before there is a window.
+/// Removes what a process before this one left, before there is a window. What
+/// the engines put there is made by them, in a folder that is its person's
+/// alone.
 pub(crate) fn clear(app: &AppHandle) {
     #[cfg(any(target_os = "linux", windows))]
     if let Ok(contexts) = contexts(app) {
         // Where there is none, nothing was left.
-        let _ = std::fs::remove_dir_all(contexts);
+        let _ = std::fs::remove_dir_all(&contexts);
+        if let Some(Err(why)) = contexts.parent().map(prism_platform::own::folder) {
+            eprintln!("the engines' folder could not be made: {why}");
+        }
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = app;
@@ -475,17 +500,20 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         // By now the window's label is free for the next.
         WindowEvent::Destroyed => shell.destroyed(label),
         // What its person typed goes with the host's window, and they were not
-        // told so: it stays, and says that first.
+        // told so: it stays, and says that first. It stays too while the key is
+        // held down yet that had it come.
         WindowEvent::CloseRequested { api, .. } if label == SYSTEM && shell.leaves(label) => {
             api.prevent_close();
         }
         // Closing the application's window quits. So does closing the host's
         // where there is no other; over the application it only puts off what
         // is asked.
-        WindowEvent::CloseRequested { .. }
+        WindowEvent::CloseRequested { api, .. }
             if label == MAIN || app.get_webview_window(MAIN).is_none() =>
         {
-            shell.quit(0);
+            if is_kept(app, &shell) {
+                api.prevent_close();
+            }
         }
         // The host is told of that: a window that goes by itself puts off
         // nothing.

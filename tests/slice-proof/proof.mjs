@@ -170,7 +170,7 @@ async function ask(text) {
   return before;
 }
 const ended = (turn) => until(`the end of turn ${turn}`, () => over(turns()[turn]) && turns()[turn], 60_000);
-const shown = () => page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [["mine", "theirs"].find((whose) => said.classList.contains(whose)), said.textContent]));
+const shown = () => page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [said.className, said.textContent]));
 const answered = (to) => ({ states: ["answered"], replies: [to] });
 /** How a turn ended and what was said in it. */
 const outcome = ({ states, replies }) => ({ states: states.slice(-1), replies });

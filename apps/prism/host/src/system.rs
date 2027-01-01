@@ -361,6 +361,8 @@ struct Shown {
     item: Item,
     /// Its number among all presentations.
     seq: u64,
+    /// Since when it is presented.
+    since: Steady,
     token: String,
     stage: Stage,
     press: Press,
@@ -377,6 +379,16 @@ impl Shown {
     /// Whether its token can still be spent.
     fn is_live(&self) -> bool {
         matches!(self.stage, Stage::Guarded { .. } | Stage::Armed)
+    }
+
+    /// Whether it is the list of the homes or a sign-in, and nothing sent from
+    /// it is being carried out.
+    fn is_own(&self) -> bool {
+        let Subject::Page { page, .. } = &self.item.subject else {
+            return false;
+        };
+        let is = matches!(page, Page::Homes { .. } | Page::SignIn(_));
+        is && !matches!(self.stage, Stage::Working)
     }
 
     /// The form that is presented, by its page's number.
@@ -617,6 +629,12 @@ impl Surface {
         }
     }
 
+    /// Whether the page `number` has been before its person for `ms`.
+    pub fn stood(&self, number: u64, ms: Millis, now: Steady) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|it| it.item.number() == Some(number) && now >= it.since + ms)
+    }
+
     /// Whether it was given up.
     pub(crate) fn is_unmade(&self) -> bool {
         matches!(self.document, Document::Unmade)
@@ -754,15 +772,25 @@ impl Surface {
     /// or a sign-in stands, which is there again after it: whoever leaves from
     /// there would never have read it. It waits for anything else.
     pub fn tell_page(&mut self, page: Page, now: Steady) -> (u64, Vec<Act>) {
-        let gives_way = |shown: &mut Shown| {
-            let page = match &shown.item.subject {
-                Subject::Page { page, .. } => Some(page),
-                _ => None,
-            };
-            let is_its = matches!(page, Some(Page::Homes { .. } | Page::SignIn(_)));
-            is_its && !matches!(shown.stage, Stage::Working)
-        };
-        let Some(shown) = self.shown.take_if(gives_way) else {
+        self.page_before(page, Shown::is_own, now)
+    }
+
+    /// Opens a page at once, before whatever stands there and is there again
+    /// after it. None where that cannot be: a form's document holds what is
+    /// typed in it, and what is being carried out is not interrupted.
+    pub fn page_first(&mut self, page: Page, now: Steady) -> Option<(u64, Vec<Act>)> {
+        let gives_way = |shown: &Shown| shown.is_live() && shown.form().is_none();
+        let stands = self.shown.as_ref().is_none_or(gives_way);
+        stands.then(|| self.page_before(page, gives_way, now))
+    }
+
+    fn page_before(
+        &mut self,
+        page: Page,
+        gives_way: impl Fn(&Shown) -> bool,
+        now: Steady,
+    ) -> (u64, Vec<Act>) {
+        let Some(shown) = self.shown.take_if(|shown| gives_way(shown)) else {
             return self.queue_page(None, page, now);
         };
         self.waiting.push_front(shown.item);
@@ -1335,6 +1363,7 @@ impl Surface {
         self.shown = Some(Shown {
             item,
             seq,
+            since: now,
             token,
             stage: Stage::Guarded {
                 until: now + GUARD_MS,
@@ -1430,6 +1459,11 @@ impl Surface {
         let mut acts = self.again(token, item, now);
         acts.extend(self.say(None, refusal));
         acts
+    }
+
+    /// Has what is presented say something beside its answers.
+    pub fn says(&self, what: GateRejection) -> Option<Act> {
+        self.say(None, what)
     }
 
     fn say(&self, field: Option<&'static str>, refusal: GateRejection) -> Option<Act> {

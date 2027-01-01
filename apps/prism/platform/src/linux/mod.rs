@@ -35,6 +35,9 @@ pub use shown::{Shown, shown};
 /// How long a service has to answer what no person is asked for.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 
+/// How long a desktop has to say whether it ends: its person has just pressed.
+const SAYS_WITHIN: Duration = Duration::from_secs(1);
+
 /// Where a service says that there is no such object.
 const NOWHERE: &str = "/";
 
@@ -55,6 +58,20 @@ pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
         presence: Arc::new(prompt::Prompt(clock)),
         sessions: None,
     }
+}
+
+/// Whether the person's session at the computer is ending. KDE alone closes
+/// each window for that, as its person would, and waits for those that stay. It
+/// says so by then, and any other desktop has nobody of that name.
+pub fn session_ends() -> bool {
+    let says = asked(|| {
+        let bus = connected(Builder::session(), SAYS_WITHIN)?;
+        let interface = Some("org.kde.KSMServerInterface");
+        let (to, at) = (Some("org.kde.ksmserver"), "/KSMServer");
+        let answer = bus.call_method(to, at, interface, "isShuttingDown", &())?;
+        answer.body().deserialize()
+    });
+    matches!(says, Some(Ok(true)))
 }
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

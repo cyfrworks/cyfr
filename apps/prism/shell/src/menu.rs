@@ -117,7 +117,7 @@ pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
     let shell = app.state::<Shell>();
     match Entry::of(event.id().as_ref()) {
         Some(entry) => shell.with(|homes, now| homes.pressed(entry, now)),
-        None if event.id().as_ref() == QUIT => shell.quit(0),
+        None if event.id().as_ref() == QUIT => drop(shell.quits()),
         None => {}
     }
 }

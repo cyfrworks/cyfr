@@ -738,11 +738,6 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   background: var(--surface-ground);
   overflow-wrap: anywhere;
 }
-/* A line that was laid out is so again only while it is near what is in sight, and else is as high as the browser remembers it. It is there all the same: it is found, read out and copied. What stands over a tile's edge would be cut off, so a tile is laid out always. WebKit remembers the height a line had first and no other, so what its reader reads would move: it lays out all of them. It is the one that has `hanging-punctuation`. */
-@supports not (hanging-punctuation: first) {
-  .said > li:not(.tile) { contain-intrinsic-block-size: auto 96px; }
-  .said > li.laid:not(.tile) { content-visibility: auto; overflow-clip-margin: 6px; }
-}
 .said > li:has(> .icon.copy) { padding-inline-end: calc(var(--control-height) + var(--space-2)); }
 /* What an Aqua says stands on the panel itself. */
 .said > li.theirs { align-self: stretch; padding: 0 0 var(--space-1); border: 0; border-radius: 0; background: none; }
