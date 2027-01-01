@@ -38,7 +38,7 @@ export const SAYS = {
   named: (host) => `${host}, your CYFRs`,
   live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
-  keyless: "Add an API key so your Aqua can reply",
+  keyless: "Connect a program you have a plan for, or an API key, so your Aqua can reply",
   carries: (name) => `Take ${name} off`,
   sent: (name) => `${name},`,
   // Cards, by what they ask, and what is said of one that was signed.

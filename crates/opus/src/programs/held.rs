@@ -30,6 +30,7 @@ use crate::core::session::Over;
 use crate::locus::LocusClient;
 use crate::locus::backends::answer::RefusedHost;
 use crate::locus::backends::message::{Process, Size};
+use crate::locus::brain::SIGN_IN_WORD;
 use crate::ops::program::{Key, Way};
 
 pub(super) fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -750,6 +751,17 @@ impl Held {
             }
             told.await;
         }
+    }
+
+    /// Each terminal that goes on at which somebody signs in to the program
+    /// `server`.
+    pub(super) fn signs_in(&self, server: &str) -> Vec<Arc<Live>> {
+        let is_it = |live: &Arc<Live>| {
+            live.server == server && live.argv == [SIGN_IN_WORD] && live.over().is_none()
+        };
+        let mut all = self.all();
+        all.retain(is_it);
+        all
     }
 
     /// The session that goes on of the program `server` under `key`.

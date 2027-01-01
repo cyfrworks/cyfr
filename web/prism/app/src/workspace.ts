@@ -12,6 +12,7 @@ import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { dressed, forgetsFaces } from "./faces.ts";
 import { forgetsSource } from "./source.ts";
+import { standingsOf } from "./standings.ts";
 import { files } from "./files.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Kernel, Refused } from "./kernel.ts";
@@ -28,11 +29,12 @@ import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 import { tile } from "../../shared/src/tile.ts";
 
 const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
+const PROGRAMS: [place: Place, called: string] = [{ page: "settings", section: "programs" }, "Settings → Programs"];
 const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings → Tool servers"];
 /** Where the form is that each call is sent from which a home may refuse once it was signed for, and what that page is called. */
 const FORMS: Record<string, [place: Place, called: string]> = {
-  "program.create": AUTOMATION,
-  "program.update": AUTOMATION,
+  "program.create": PROGRAMS,
+  "program.update": PROGRAMS,
   "webhook.create": AUTOMATION,
   "toolserver.create": SERVERS,
   "toolserver.update": SERVERS,
@@ -103,7 +105,7 @@ export function workspace(transport: Transport): void {
   /** Where *Threads* leads: back to that one, as long as its person sits there, and else to today's. */
   const back = (): Place => ({ page: "thread", ...(last !== undefined && threads.sits(last) && { thread: last }) });
   const kernel = new Kernel(transport, {
-    home(home, { bar, draft, page, thread, led, entry, signed, refused, restarted }) {
+    home(home, { bar, draft, page, thread, led, entry, signed, program, refused, restarted }) {
       if (bar !== undefined) {
         hasBar = bar;
         heads();
@@ -135,7 +137,10 @@ export function workspace(transport: Transport): void {
       heldUp.textContent = HELD_UP[home.state] ?? "";
       // What was read is shown no more once the home began again, or lets this computer in no more: then nothing that was written is either.
       if (home.state === "signed_out") putOut();
-      if (restarted || home.state === "signed_out") forgets(kernel);
+      if (restarted || home.state === "signed_out") {
+        forgets(kernel);
+        standingsOf(kernel).forgets();
+      }
       appearance.reach(live, restarted);
       // What its person sent and is not said yet goes now, or waits and says so.
       drafts.reach(live, restarted);
@@ -165,8 +170,10 @@ export function workspace(transport: Transport): void {
       }
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
+      if (program !== undefined) added = program;
       if (live && isOut && people.me) letIn(at ?? first);
       else if (signed || (live && (!wasLive || restarted))) rereads();
+      goesOn();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
@@ -295,6 +302,16 @@ export function workspace(transport: Transport): void {
     void threads.read();
   }
 
+  /** The program that was signed for on the page that is shown, or that is about to be. */
+  let added: string | undefined;
+  /** Has the page go on with the program that was added from there, once. */
+  function goesOn(): void {
+    if (added === undefined || !people.me || !shown) return;
+    const program = added;
+    added = undefined;
+    shown.added?.(program);
+  }
+
   function go(place: Place, focus = false): void {
     shown?.end?.();
     threadShown = threadHere = openedOn = broughtTo = undefined;
@@ -369,7 +386,7 @@ export function workspace(transport: Transport): void {
       case "files":
         return files(ground, place.path, place.puts);
       case "settings":
-        return settings(ground, place.section);
+        return settings(ground, place.section, place.keys);
     }
   }
 
@@ -570,6 +587,7 @@ export function workspace(transport: Transport): void {
     // Put out again while that was read, nothing is opened.
     if (isOut && !live) return;
     letIn(first);
+    goesOn();
     threads.follow();
     // What each of the crew wears is read once: until then, and where that fails, a face is by its name.
     void dressed(kernel).catch(() => {});

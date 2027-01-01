@@ -53,7 +53,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   };
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, led: more.led, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, led: more.led, entry: more.entry, signed: more.signed, program: more.program, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -217,6 +217,26 @@ test("what somebody pressed on a page is answered there, though the page is told
   assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
 });
 
+test("whoever signed for a program on the account's page goes on with it where they were: its window is open again, and installs it, once", async () => {
+  for (const page of ["settings.programs", "settings.aqua"]) {
+    const program = { program: "claude-code", way: "brain", command: "cyfr-claude-code claude", revision: 1, folder: { kept: { megabytes: 5120 } }, environment: [], keys: [], sessions: [], ended: [] };
+    const on = await opened(1200, {
+      "program.list": { programs: { programs: [program] } },
+      "program.status": { status: { program: "claude-code", revision: 1, is: "missing", installs: true, updates: false } },
+      "program.install": () => new Promise(() => {}),
+    }, undefined, undefined, { page });
+    const window = () => on.body.tagged("dialog").map((made) => made.tagged("h2")[0]?.textContent);
+    assert.deepEqual(window(), [], page);
+    on.home("live", { signed: true, program: "claude-code" });
+    for (let turn = 0; turn < 12; turn++) await on.turns();
+    assert.deepEqual([window(), on.asked("program.install").length], [["Set up Claude Code"], 1], page);
+    // What the home says after that is of something else.
+    on.home("live", { signed: true });
+    for (let turn = 0; turn < 12; turn++) await on.turns();
+    assert.equal(on.asked("program.install").length, 1, page);
+  }
+});
+
 /** What on the page has the keyboard. */
 const focusedIn = () => document.activeElement?.tagName.toLowerCase();
 
@@ -267,7 +287,7 @@ const asks = (on: Awaited<ReturnType<typeof opened>>, from = 0) => new Set(on.po
 const LOST = "This page may be out of date. Open it again to see it as it is now.";
 
 test("once the home is back that was out of reach, or began again, every page reads anew all it had read, and where something was typed or pressed it keeps that and reads its lists", async () => {
-  const pages = ["entries", "automation", "files", "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home"];
+  const pages = ["entries", "automation", "files", "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.programs", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home"];
   /** Those that show more of the home than they list, and say so where they are not read anew whole. */
   const shows = ["settings.appearance", "settings.registries", "settings.usage", "settings.home"];
   for (const page of pages) {
@@ -453,7 +473,7 @@ test("a call that is handed back while its page is open is said there in place: 
   const line = (body: Page) => body.classed("page")[0]?.classed("handed").find((made) => !made.hidden)?.textContent;
   const SAID = "Your change to Pushes wasn’t made: This CYFR is busy.Open it againDiscard";
   const types = (body: Page): Page => {
-    const typed = body.classed("page")[0]?.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === "Add this program")?.tagged("input")[0] as Page;
+    const typed = body.classed("page")[0]?.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === "New feed")?.tagged("input")[0] as Page;
     typed.value = "my-draft";
     typed.dispatch("input");
     return typed;
@@ -465,9 +485,9 @@ test("a call that is handed back while its page is open is said there in place: 
   await on.turns();
   assert.deepEqual([line(on.body), typed.isConnected, typed.value], [SAID, true, "my-draft"]);
   // A newer one takes the line of the one before, in place too.
-  on.home("live", { refused: { ...back, op: "program.create", args: { program: "shell", way: "terminal", command: "bash", folder: { scratch: {} } } } });
+  on.home("live", { refused: { ...back, args: { ...back.args, title: "Builds" } } });
   await on.turns();
-  assert.deepEqual([line(on.body), typed.isConnected], [SAID.replace("Pushes", "shell"), true]);
+  assert.deepEqual([line(on.body), typed.isConnected], [SAID.replace("Pushes", "Builds"), true]);
 
   // On another page: whoever typed there stays there, and is told where it is kept.
   const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "This CYFR is busy." };
@@ -606,11 +626,11 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
         lent
           ? `${LENT} Then write below.`
           : runs
-            ? "Add an API key so your Aqua can reply, or choose another model under Your Aqua."
-            : "Your Aqua needs an API key to reply. An administrator can share one with you, or you can add your own.",
+            ? "Connect a program you have a plan for, or an API key, so your Aqua can reply."
+            : "Your Aqua needs an API key or a program to reply. An administrator can share a key with you, or you can connect your own.",
       ]]);
       // Whoever came to it is told first who else is there.
-      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), [...(runs ? [] : ["Message"]), "Add a credential", "Open Your Aqua"]);
+      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), [...(runs ? [] : ["Message"]), "Set up your Aqua"]);
       assert.deepEqual(told.classed("people-here").flatMap((list) => list.children.map((row) => (row as Page).textContent)), runs ? [] : ["@bobMessage"]);
       // Once something was said none of it is there: whether a key fits is said by what comes of that.
       composer(at).type("hello");
@@ -620,14 +640,14 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
       at.says({ t: "ev", id: stream?.id, seq: "2", data: { turn: { id: "t1", state: "failed", why: "key_missing" } } });
       await settle();
       const turn = at.body.classed("turn")[0] as Page;
-      const way = lent ? "Open Your Aqua" : "Add a credential";
+      const way = lent ? "Open Your Aqua" : "Set up your Aqua";
       // Nothing failed where no key is there yet: what they wrote is kept, and who gives their Aqua a key is said, and where.
       const kept = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model.";
       assert.equal(turn.textContent.replace(way, ""), lent
         ? `Your Aqua couldn’t answer. ${LENT} Then ask again.`
         : runs
-          ? `${kept} Add one from the model’s provider, then ask again.`
-          : `${kept} Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`);
+          ? `${kept} Connect a program or a key, then ask again.`
+          : `${kept} Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`);
       assert.ok(turn.button(way));
     }
   }
@@ -665,22 +685,26 @@ test("a guest is told who invited them, and asks them for a key with words they 
       "shared_thread.everyone": { everyone: { people: [bob, eve].map((person, nth) => ({ person, name: names[nth] })), more: false } },
       "shared_thread.pair": { paired: { thread } },
       "shared_thread.list": { threads: { threads: [{ thread, kind: "pair", others: [bob], seated: 2, archived: false, aqua_listens: false }], more: false } },
+      "vault.list": { entries: { entries: [], more: false } },
+      "share.list": { shares: { yours: [], offered: [], more: false } },
+      "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
+      "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["api.openai.com"] } } } } } },
       ...more,
     }, undefined, undefined, { name });
     const told = at.body.classed("first")[0] as Page;
     return { at, told, welcome: () => told.tagged("header")[0]?.tagged("p").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), acts: () => told.classed("its-aqua")[0]?.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent) };
   };
   const by = await first(bob, ["bob", "eve"]);
-  assert.deepEqual([by.welcome(), by.acts()], [["This is Home. @bob invited you."], ["Ask @bob for one", "Add a credential"]]);
-  assert.match(by.told.textContent, /needs an API key to reply\. Ask @bob for one, or add your own\./);
+  assert.deepEqual([by.welcome(), by.acts()], [["This is Home. @bob invited you."], ["Ask @bob for one", "Set up your Aqua"]]);
+  assert.match(by.told.textContent, /needs an API key or a program to reply\. Ask @bob for a key, or connect your own\./);
   await by.at.press("Ask @bob for one");
   await settle();
   assert.deepEqual([by.at.asked("shared_thread.pair"), by.at.heading(), (by.at.body.tagged("textarea")[0] as Page).value, by.at.asked("message.send")], [[{ person: bob }], "@bob", "Could you share an API key for my Aqua with me?", []]);
   // Nobody is named where the home names nobody, and where they are here no more.
   for (const named of [undefined, fixtureId("usr", 3)]) {
     const not = await first(named, ["bob", "eve"]);
-    assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Add a credential", "Open Your Aqua"]], `${named}`);
-    assert.match(not.told.textContent, /An administrator can share one with you/);
+    assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Set up your Aqua"]], `${named}`);
+    assert.match(not.told.textContent, /An administrator can share a key with you/);
   }
   // One that is reached by a private link is called by nothing but that it is a CYFR, which says nothing of where one is.
   assert.deepEqual((await first(bob, ["bob", "eve"], {}, "CYFR")).welcome(), ["@bob invited you."]);
@@ -688,18 +712,18 @@ test("a guest is told who invited them, and asks them for a key with words they 
   // One who has a key is told how that stands, and to ask nobody.
   const lent = await first(bob, ["bob", "eve"], {
     "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false }], more: false } },
-    "share.list": { shares: { yours: [], offered: [], more: false } },
-    "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
-    "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["api.openai.com"] } } } } } },
   });
   assert.deepEqual([lent.welcome(), lent.acts()], [["This is Home. @bob invited you."], ["Open Your Aqua"]]);
+  // Where it cannot be read, that is said, and nobody is sent to ask for a key they may have.
+  const not = await first(bob, ["bob", "eve"], { "vault.list": undefined });
+  assert.deepEqual([not.acts(), /How your Aqua is set up couldn’t be read\./.test(not.told.textContent)], [["Open Your Aqua"], true]);
 });
 
 test("whoever has said nothing here yet, and has set up what their Aqua thinks with, is asked for no key", async () => {
   const model = (hosts: string[]) => ({ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts, default: true, disclosable: false });
   const manifest = { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } };
   const release = { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } };
-  const NEEDS = /^Add an API key/;
+  const NEEDS = /^Connect a program/;
   const READY = "Your Aqua is ready. Write below.";
   for (const [entries, offered, changes, brain, says] of [
     [[model(["api.openai.com"])], [], undefined, undefined, READY],
@@ -708,7 +732,9 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     [[model(["api.openai.com"])], [], { base_url: "https://models.studio.test" }, undefined, NEEDS],
     [[{ ...model(["api.openai.com"]), state: "suspended" }], [], undefined, undefined, NEEDS],
     [[], [{ share: fixtureId("shr", 1), name: "Studio", kind: "api_key", hosts: ["*.openai.com"], owner: OTHER_PERSON }], undefined, undefined, READY],
-    [[], [], undefined, { program: { name: "codex" } }, "Your Aqua uses your program codex. Write below."],
+    // A program is called what its maker calls it, and one that CYFR does not know what its person does.
+    [[], [], undefined, { program: { name: "codex" } }, "Your Aqua uses OpenAI Codex. Write below."],
+    [[], [], undefined, { program: { name: "mine" } }, "Your Aqua uses “mine”. Write below."],
   ] as const) {
     const vault = { more: false, entries: [] as readonly Json[] };
     const at = await opened(1200, {
@@ -716,6 +742,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
       "vault.list": () => ({ entries: vault }),
       "share.list": { shares: { yours: [], offered, more: false } },
       "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release, ...(brain ? { brain } : {}) } } },
+      "program.list": { programs: { programs: [["codex", "cyfr-codex codex"], ["mine", "cyfr-acp mine"]].map(([program, command]) => ({ program, command, way: "brain", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] })) } },
       "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest }, ...(changes ? { changes } : {}) } },
     });
     // A key that is added while the page is open counts from then on.
@@ -725,8 +752,49 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     const told = at.body.classed("first")[0] as Page;
     const said = told.tagged("p")[1]?.textContent ?? "";
     assert.ok(typeof says === "string" ? said === says : says.test(said), said);
-    assert.equal(told.button("Add a credential").hidden, says !== NEEDS);
+    assert.ok(told.button(says === NEEDS ? "Set up your Aqua" : "Open Your Aqua"));
   }
+});
+
+test("Today says by how its program stands whether an Aqua can answer, and knows nothing of that any more once the home began again or its person was signed out", async () => {
+  let is: Json = { is: "available", account: { is: "signed_in" } };
+  const program = { program: "claude-code", command: "cyfr-claude-code claude", way: "brain", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
+  const answers: Record<string, unknown> = {
+    "thread.list": { threads: { threads: [] } },
+    "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { revision: 1 }, brain: { program: { name: "claude-code" } } } } },
+    "program.list": { programs: { programs: [program] } },
+    "program.status": () => ({ status: { program: "claude-code", revision: 1, installs: false, updates: true, ...is } }),
+  };
+  const at = await opened(1200, answers);
+  const turns = async () => { for (let turn = 0; turn < 12; turn++) await settle(); };
+  const told = () => at.body.classed("first")[0] as Page;
+  const says = () => [told().tagged("p")[1]?.textContent, told().tagged("button").filter(({ hidden }) => !hidden).at(-1)?.textContent];
+  await turns();
+  assert.deepEqual([says(), at.asked("program.status").length], [["Your Aqua uses Claude Code. Write below.", "Open Your Aqua"], 1]);
+  // It is not asked once more for a page that is opened again, and is once the home began again.
+  await at.press("Files");
+  await at.press("Today");
+  await turns();
+  assert.equal(at.asked("program.status").length, 1);
+  is = { is: "available", account: { is: "signed_out" } };
+  // Elsewhere as that happens, they come back to Today.
+  const again = async (state: "live" | "signed_out", home: Json) => {
+    at.home(state, home);
+    await turns();
+  };
+  await at.press("Files");
+  await again("live", { activation: "act_2", epoch: 2 });
+  await at.press("Today");
+  await turns();
+  assert.deepEqual([says(), at.asked("program.status").length], [["Your Aqua can’t reply yet. Claude Code: Needs sign-in.", "Set up your Aqua"], 2]);
+  // Whoever is let in after another was signed out is told how it stands for them.
+  is = { is: "missing" };
+  await again("signed_out", { activation: "act_2", epoch: 2 });
+  await again("live", { activation: "act_2", epoch: 3 });
+  await at.press("Files");
+  await at.press("Today");
+  await turns();
+  assert.deepEqual([says()[0], at.asked("program.status").length], ["Your Aqua can’t reply yet. Claude Code: Not installed.", 3]);
 });
 
 test("the thread of a day that is over is called by that day, and what its help says of it holds of what is sent there", async () => {
@@ -3105,10 +3173,10 @@ test("while the page has not the focus, neither one that opens nor a list that i
   comesToFront(false);
   // Twice, so that what is at hand is another each time.
   for (const nth of [3, 4]) {
-    const was = document.activeElement;
     all = [work(nth), ...all];
     await at.moves();
-    assert.deepEqual([titles(list)[1], document.activeElement], [`Work ${nth}`, was]);
+    // The row it was at is another by now, and that one does not take it.
+    assert.deepEqual([titles(list)[1], document.activeElement === document.body], [`Work ${nth}`, true]);
   }
   comesToFront(true);
   assert.equal(document.activeElement, list.button("Work 1"));

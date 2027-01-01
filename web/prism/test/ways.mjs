@@ -223,13 +223,13 @@ await proof(async (keep) => {
   const LENT = "It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   /** What stands first in the CYFR at `host`, to each. */
   const FIRST = (host) => ({
-    runs: ["Welcome, @me.", "A secure alchemy lab for your circle — human and agent", "Add an API key so your Aqua can reply, or choose another model under Your Aqua.", ["Add a credential", "Open Your Aqua"]],
-    guest: ["Welcome, @me.", `This is ${host}. @bob invited you.`, "Your Aqua needs an API key to reply. Ask @bob for one, or add your own.", ["Ask @bob for one", "Add a credential"]],
-    lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Add a credential", "Open Your Aqua"]],
+    runs: ["Welcome, @me.", "A secure alchemy lab for your circle — human and agent", "Connect a program you have a plan for, or an API key, so your Aqua can reply.", ["Set up your Aqua"]],
+    guest: ["Welcome, @me.", `This is ${host}. @bob invited you.`, "Your Aqua needs an API key or a program to reply. Ask @bob for a key, or connect your own.", ["Ask @bob for one", "Set up your Aqua"]],
+    lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Set up your Aqua"]],
   });
   const UNANSWERED = {
-    runs: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add one from the model’s provider, then ask again.", "Add a credential"],
-    guest: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.", "Add a credential"],
+    runs: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key, then ask again.", "Set up your Aqua"],
+    guest: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.", "Set up your Aqua"],
     lent: [`Your Aqua couldn’t answer. ${LENT} Then ask again.`, "Open Your Aqua"],
   };
   /** A CYFR in which nothing was said yet and no key is there, as `who` meets it: what stands first, and what the first thing they say comes to. */

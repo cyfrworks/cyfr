@@ -323,7 +323,8 @@ async function driven(address, isOurs, finds, ends) {
       const [, held, key] = /^(Control\+|Shift\+)?(.+)$/.exec(name);
       const code = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 }[key] ?? key.toUpperCase().charCodeAt(0);
       const pressed = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code, modifiers: { "Control+": 2, "Shift+": 8 }[held] ?? 0 };
-      await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...pressed }, page);
+      // Enter is a letter too: by that it presses a button.
+      await send("Input.dispatchKeyEvent", { ...(key === "Enter" ? { type: "keyDown", text: "\r" } : { type: "rawKeyDown" }), ...pressed }, page);
       await send("Input.dispatchKeyEvent", { type: "keyUp", ...pressed }, page);
       await sleep(40);
     },

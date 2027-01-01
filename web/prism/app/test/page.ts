@@ -218,6 +218,8 @@ export class Page {
     this.#leaves();
   }
   #leaves(): void {
+    // A browser gives the keyboard of what goes to nothing.
+    if (this.contains(globalThis.document?.activeElement as unknown as Page)) Object.assign(document, { activeElement: document.body });
     this.parentElement = undefined;
     this.#isOut = true;
   }
@@ -306,6 +308,15 @@ export class Page {
   }
   scrollIntoView(): void {}
   showPopover(): void {}
+  /** A dialog is open until it is closed, and says so then. */
+  showModal(): void {
+    this.open = true;
+  }
+  close(): void {
+    if (!this.open) return;
+    this.open = false;
+    queueMicrotask(() => this.dispatch("close"));
+  }
   scrollBy(_: number, by: number): void {
     this.scrollTop += by;
   }

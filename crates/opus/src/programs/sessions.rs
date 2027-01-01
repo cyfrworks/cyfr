@@ -453,6 +453,12 @@ impl Opus {
             if opus.held.installs(&program.server) {
                 return Err(BEING_INSTALLED);
             }
+            // A sign-in that somebody left open is of no use beside another.
+            if matches!(wants.does, Does::SignIn(_)) {
+                for live in opus.held.signs_in(&program.server) {
+                    settle(&opus.held, tx, &rows, live.id, &Over::CLOSED)?;
+                }
+            }
             let apart = matches!(wants.does, Does::Install(_));
             if apart {
                 opus.is_cleared(tx, &rows, &program.server)?;

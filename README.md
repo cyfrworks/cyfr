@@ -110,17 +110,18 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** one API key for the models of many providers, [free ones](https://openrouter.ai/docs/guides/routing/model-variants/free) among them, within OpenRouter's limits and terms.
-- **A coding program you already have a subscription or account for:** add it under **Automation → Programs**, as [Programs](#programs) says. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add a crew member**) set **Model or program** to **A program of yours** and choose it under **For a program: its name**.
+- **A coding program you already have a subscription or account for:** Claude Code, OpenAI Codex, Antigravity, OpenCode or Grok Build. CYFR installs it, and you sign in to it with your own plan.
 
-Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your API key for it:
+**Settings → Your Aqua** leads you in two steps until your Aqua has something to answer with:
 
-1. In **Settings → Credentials**, press **Add a credential**.
-2. Give it a name, choose **API key**, paste the key, and name the host it may be sent to: `api.openai.com`.
-3. CYFR asks you to sign for it: in a browser with your passkey, and you come back to the same tab; in the app as you unlock your computer.
+1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`.
+2. **Choose what your Aqua uses:** what you connected, and which of its models.
 
-Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. With **Always allow** you are not asked again for that use.
+CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
 
-**With OpenRouter instead,** make an account there and add its API key in **Settings → Credentials**, for `openrouter.ai`. In **Settings → Your Aqua**, press **Change** on your Aqua or **Add a crew member**, set **Model or program** to **A model**, choose `r:local.openrouter` under **For a model: its reagent**, and type the model's full ID under **Which model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
+The word at the top of that page then says **Ready**, and **Ask Aqua** takes you to **Today**. With a key, a card asks the first time whether it may be used. With **Always allow** you are not asked again for that use. A program that can't tell whether it is signed in says **Sign-in unconfirmed**: your Aqua's first answer shows it.
+
+**With an OpenRouter key,** type the model's full ID under **Model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
 
 **With a service that works like OpenAI's,** open **Entries**, press **Details** beside `r:local.openai`, then **Change its defaults**, and set `base_url` to its `https` address, without a port, like `{"base_url": "https://models.example.com"}`. The reagent adds `/v1/responses` and `/v1/models` to it. Your key has to be for that address. The change applies to everything that uses that reagent.
 
@@ -282,9 +283,9 @@ Open CYFR's address in a browser, or open it in the app. Your threads and the pa
 **Pages**
 
 - **Entries** holds your reagents and scrolls. You can look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. You can also see and run a reagent's functions there, and read each file of a scroll.
-- **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs. A schedule starts a reagent, or writes your Aqua a note: in one thread, or in that day's **Today**.
+- **Automation** shows every run and what it returned. Below it are schedules, feeds and webhooks. A schedule starts a reagent, or writes your Aqua a note: in one thread, or in that day's **Today**.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
-- **Settings** is a list of pages. The first is **Security**, which in a browser is also in the bar at the top. Then come how CYFR looks, credentials, shares, connected chats, devices, your Aqua with its crew, their faces, memory and notes, tool servers, registries and usage; and **This CYFR**, with who you are here and what was decided. An administrator also has its limits there, and **People**.
+- **Settings** is a list of pages. The first is **Security**, which in a browser is also in the bar at the top. Then come how CYFR looks, credentials, shares, connected chats, devices, your Aqua with its crew, their faces, memory and notes, programs, tool servers, registries and usage; and **This CYFR**, with who you are here and what was decided. An administrator also has its limits there, and **People**.
 - **?** beside a page's title says what to do there first.
 
 **Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. When it asks about writing a file, the card shows what would be written, or what would change in the file that is already there. You answer no, once, or always. Always applies to that reagent and what the card names, in each version you choose from the same maker. A reagent of the same name from another registry, or signed with another key, is a different reagent, and CYFR asks again. If you go back to an older version, a later one asks for everything again until you choose it again. A card waits five minutes for you, and says until when. If you don't answer in time, what it asked about isn't done, but nothing is refused permanently: your Aqua says what was not done, and you can ask it again when you are back. A run's own time limit is paused while it waits for you.
@@ -350,19 +351,23 @@ CYFR=https://your-cyfr.example TOKEN=the-token node ask.mjs "What is on my list 
 
 ### Programs
 
-A program is a command installed on the server, which Locus runs, each session in a sandbox of its own. If the machine can run virtual machines, each person's programs run in a virtual machine of their own. A program has a memory limit, whatever it asks for. In a virtual machine, all the programs of one person share at most 8 GiB by default, or less if the machine has less. Without one, each session may use half of the memory Locus has for its work, or 384 MiB if half is less. The memory a program sees is not guaranteed. Add one under **Automation → Programs**, with a name, the command, and one of three uses:
+A program is a command installed on the server, which Locus runs, each session in a sandbox of its own. If the machine can run virtual machines, each person's programs run in a virtual machine of their own. A program has a memory limit, whatever it asks for. In a virtual machine, all the programs of one person share at most 8 GiB by default, or less if the machine has less. Without one, each session may use half of the memory Locus has for its work, or 384 MiB if half is less. The memory a program sees is not guaranteed.
+
+**Settings → Programs** lists yours. Each says how it stands, and has one button for what to do next: **Install**, **Update**, **Sign in** or **Refresh**. **Settings** on its row has the rest: its folder, its sessions, the hosts it couldn't reach, **Change** and **Remove this program**. Under **Add a program** are the five that CYFR knows, and **Set up** beside each opens a window that installs it and signs you in. You can close the window at any time: an install continues without it. CYFR gives each of them a folder of up to 5,120 megabytes and lets it connect to every public host. **Change** sets other limits. A program is not installed or updated while its terminal is open or an Aqua is answering with it.
+
+Under **Run your own command** you add any other program, with a name, the command, and one of three uses:
 
 | Use | For |
 |---|---|
 | **A terminal you open** | A program you type to |
 | **A tool server** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
-| **The program your Aqua uses** | A coding program in place of a model. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
+| **The program your Aqua uses** | One of the five once more, with limits, variables or keys of your own. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
 
-Under **Folder size in megabytes, or 0 for none**, set how large its kept folder may be. With 0, its folder is deleted when the session ends; if you set a kept folder to 0, it is erased with everything in it. **Its folder** shows how full it is while the program runs, and can empty it. A program's sign-in is stored in its folder, so a program you sign in to needs a kept folder. Locus comes with the drivers, but with none of the coding programs: for a program used as **The program your Aqua uses** with a kept folder, press **Install or update** on its row once it is added. That runs its maker's own installer in its folder, with no access to anything else of yours. Then press **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again). The hosts of its maker have to be among those it may reach. Under **Can connect to**, choose **Every public host** or **Only these hosts**. With **Only these hosts**, any other host looks to the program as if it did not exist: **Hosts it couldn’t reach** on its row, and below its terminal, shows which it asked for and lets you add one. Never put a credential into the command: everything the program starts can read it there.
+Under **Folder size in megabytes, or 0 for none**, set how large its kept folder may be. With 0, its folder is deleted when the session ends; if you set a kept folder to 0, it is erased with everything in it. **Its folder** shows how full it is while the program runs, and can empty it. A program's sign-in is stored in its folder, so a program you sign in to needs a kept folder. Locus comes with the drivers, but with none of the coding programs: **Install** runs the program's own installer, from its maker, in its folder, with no access to anything else of yours. The hosts of its maker have to be among those it may reach. Under **Can connect to**, choose **Every public host** or **Only these hosts**. With **Only these hosts**, any other host looks to the program as if it did not exist: **Hosts it couldn’t reach** on its row, and below its terminal, shows which it asked for and lets you add one. Never put a credential into the command: everything the program starts can read it there.
 
-Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your credentials; Antigravity takes no key and uses **Sign in** alone. For those four, add the key under **Settings → Credentials**, where no program can read it, then press **Add a key** under **Provider keys, which the program never sees**, pick the **Provider**, set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR adds the key to each request as it leaves, so the program never has it.
+Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your credentials; Antigravity takes no key and uses **Sign in** alone. For those four, add the key under **Settings → Credentials**, where no program can read it. Then press **Change** on the program, open **Advanced**, press **Add a key** under **Provider keys, which the program never sees**, and pick the **Provider**: Anthropic for Claude Code, OpenAI for Codex, xAI for Grok, and any of the three for OpenCode. Set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name. CYFR adds the key to each request as it leaves, so the program never has it.
 
-On the program's row under **Automation → Programs**, end a session with **End the one opened \<time\>**. To look at one in a terminal first, press **Watch the one opened \<time\>**: **Close this terminal** then ends it, and **Stop watching** leaves it open. A program that Aqua thinks with also has tools of its own. CYFR shows no cards for those: the sandbox is what limits them.
+Under **Settings** on the program's row, end a session with **End the one opened \<time\>**. To look at one in a terminal first, press **Watch the one opened \<time\>**: **Close this terminal** then ends it, and **Stop watching** leaves it open. A program that Aqua thinks with also has tools of its own. CYFR shows no cards for those: the sandbox is what limits them.
 
 ### Reagents
 
@@ -370,7 +375,7 @@ A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads an
 
 ### Tool servers
 
-**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. If you disconnect the last server that uses a program, the program stops running as a server, and stays under **Automation → Programs** with its folder. If it ended by itself, **Its last errors** shows the last of its errors there, unless it keeps a folder or CYFR couldn't check the errors for your credentials. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
+**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. If you disconnect the last server that uses a program, the program stops running as a server, and stays under **Settings → Programs** with its folder. If it ended by itself, **Its last errors** shows the last of its errors there, unless it keeps a folder or CYFR couldn't check the errors for your credentials. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
 
 ## Reaching it from other devices
 
