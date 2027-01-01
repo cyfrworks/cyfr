@@ -2011,6 +2011,64 @@ async fn a_card_offers_the_credential_that_fits_best() {
     assert_eq!(said(&card, "Not used, and would fit"), None);
 }
 
+/// What a card named is what a yes to it lets out, or nothing is: one that comes
+/// before it while the card waits, or while the call is on its way, is not taken in
+/// its place, whether the one that was named is its person's or shared with them.
+#[tokio::test]
+async fn a_yes_lets_out_the_credential_its_card_named_and_no_other() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let mut hers = a_key("Hers", "api_key", KEY, 1);
+    hers["destination"]["paths"] = json!(["/v1"]);
+    home.stores(&me, hers).await;
+    home.lends_key(person_of(&me), KEY, json!({ "everyone": {} }))
+        .await;
+    let line = |by: &Caller, number| asks(by, number, "code", credential("openai"));
+    let names = async |by: &Caller, line: &Line| {
+        let card = asked_card(home.checks(line.clone()).await);
+        let facts = home.card(by, card).await;
+        let of = said(&facts, "Credential").or(said(&facts, "Credential shared with you"));
+        assert_eq!(of, Some("Hers"));
+        card
+    };
+    let asked = [
+        (&me, line(&me, 1), "allow_once"),
+        (&me, line(&me, 2), "allow_always"),
+        (&him, line(&him, 1), "allow_once"),
+        (&him, line(&him, 2), "allow_always"),
+        // It is gone by the time that it would be used.
+        (&me, line(&me, 3), "allow_once"),
+        (&him, line(&him, 3), "allow_once"),
+    ];
+    let mut cards = Vec::new();
+    for (by, line, _) in &asked {
+        cards.push(names(by, line).await);
+    }
+    // Each has another by now that is used before it.
+    home.stores(&me, a_key("First", "api_key", OTHER, 1)).await;
+    makes(&home.sanctum, id(OTHER), CredentialKind::ApiKey, None, true).await;
+    let his = a_key("His", "api_key", THIRD, 1);
+    let card = self::asked(home.put(&him, raw(his.clone())).await);
+    answer(home.signs(&him, &bob(), card).await);
+    home.seals();
+    answer(home.put(&him, with(card, his)).await);
+
+    for ((by, _, verdict), card) in asked.iter().zip(&cards) {
+        answer(home.says(by, *card, verdict).await);
+    }
+    for (_, line, _) in &asked[..4] {
+        let permission = allowed(home.checks(line.clone()).await);
+        assert_eq!(lets(permission, attempt()).0, Some(id(KEY)));
+    }
+    revokes(&home.sanctum, id(KEY)).await;
+    for (_, line, _) in &asked[4..] {
+        let refused = refused(home.checks(line.clone()).await);
+        assert_eq!(refused, "no_credential_fits");
+    }
+}
+
 /// Whoever has one credential used first is asked about that one, though they
 /// always allowed another that fits: nothing goes out with either until they
 /// say so. What they allowed stands beside it, and is used again once the first
