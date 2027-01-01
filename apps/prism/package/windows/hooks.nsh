@@ -74,8 +74,16 @@ Var Tries
   ${Next}
 !macroend
 
+; What the app needs is asked as its person leaves the installer's first page,
+; or as the installer starts without pages: before the page that may remove an
+; older CYFR (`webview.nsh`).
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE NeedsWebView
+!define MUI_CUSTOMFUNCTION_GUIINIT NeedsWebViewWithoutPages
+!define WEBVIEW "${__FILEDIR__}\webview.nsh"
+
 ; Where the installer asks, its last page offers the one on the desktop.
 !macro NSIS_HOOK_PREFINISHPAGE
+  !include "${WEBVIEW}"
   Function DesktopShortcutStands
     !insertmacro ShortcutStands "$DESKTOP\${PRODUCTNAME}.lnk"
   FunctionEnd
@@ -111,4 +119,21 @@ Var Tries
       Sleep 250
     ${Next}
   ${EndIf}
+!macroend
+
+; Each file of CYFR's is free before anything is changed (`open.nsh`). Tauri looks
+; to the app's program alone, by a step that it has defined once this is read, and
+; takes right after this.
+Var Held
+Var Holder
+Var Ended
+!define OPEN "${__FILEDIR__}\open.nsh"
+
+; A file that Windows refuses for another reason, such as its rights, is passed
+; over by nobody: a silent installation would put in the rest and say that all is
+; well.
+AllowSkipFiles off
+
+!macro NSIS_HOOK_PREINSTALL
+  !include "${OPEN}"
 !macroend

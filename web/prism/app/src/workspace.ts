@@ -144,7 +144,12 @@ export function workspace(transport: Transport): void {
       // What the crew wears may have been chosen elsewhere meanwhile.
       if (live && (!wasLive || restarted) && people.me) void dressed(kernel).catch(() => {});
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
-      if (page) first = entry !== undefined ? { page: "entries", entry: unversioned(entry) } : thread !== undefined ? { page: "thread", thread } : placeOf(page);
+      if (page) {
+        const place: Place = entry !== undefined ? { page: "entries", entry: unversioned(entry) } : thread !== undefined ? { page: "thread", thread } : placeOf(page);
+        // Led to a thread later, as by a press on a notice of the host's, they are there at once.
+        if (!people.me || isOut) [first, at] = [place, undefined];
+        else if (threadHere !== thread) go(place, true);
+      }
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
       if (live && isOut && people.me) letIn(at ?? first);

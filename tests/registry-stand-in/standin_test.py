@@ -271,6 +271,7 @@ PAGE_NAMES = [
     ("publishing", "publishing.html", "text/html; charset=utf-8"),
     ("sw.js", "sw.js", "text/javascript; charset=utf-8"),
     ("account.js", "account.js", "text/javascript; charset=utf-8"),
+    ("open.js", "open.js", "text/javascript; charset=utf-8"),
     ("account.css", "account.css", "text/css; charset=utf-8"),
 ]
 PAGE_HEADERS = {
@@ -339,7 +340,7 @@ def page_checks():
                   "a revalidation of %s naming %s answers 304 with no body and the headers" % (name, named), (status, sent, headers))
         status, sent, _ = pages.request("GET", "/account/" + name, headers={"If-None-Match": '"other"'}, raw=True)
         check(status == 200 and sent == body, "a revalidation of %s naming another tag answers the page" % name, status)
-    for other in ["/account/", "/account/new.html", "/account/config", "/account/manage", "/account/a/b"]:
+    for other in ["/account/", "/account/new.html", "/account/config", "/account/manage", "/account/a/b", "/account/open", "/account/open.html"]:
         status, _, headers = pages.request("GET", other)
         check(status == 404 and headed(headers), "%s, no page of the bundle, answers 404 with the pages' headers" % other,
               (status, headers))
@@ -349,12 +350,24 @@ def page_checks():
           "with the pages, config.json carries the pages' headers and its digest as ETag", (status, headers))
     status, _, _ = pages.request("POST", "/account/new", "{}")
     check(status == 405, "a POST to a page answers 405", status)
+    status, sent, headers = pages.request("GET", "/open", raw=True)
+    check(status == 200 and sent == open(os.path.join(PAGES, "open.html"), "rb").read() and "etag" not in headers
+          and headers.get("content-type") == "text/html; charset=utf-8" and headers.get("referrer-policy") == "no-referrer"
+          and headers.get("cache-control") == "no-store" and headers.get("cross-origin-opener-policy") == "same-origin"
+          and headers.get("content-security-policy") ==
+          "default-src 'none'; script-src https://dir.test/account/open.js; style-src https://dir.test/account/account.css; "
+          "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          "the page of a private link answers its bytes, kept nowhere, and may load its script and the stylesheet alone", (status, headers))
+    status, _, _ = pages.request("POST", "/open", "{}")
+    check(status == 405, "a POST to it answers 405", status)
     pages.stop()
 
     bare = StandIn("pages-none")
     status, _, headers = bare.request("GET", "/account/new")
     check(status == 404 and "content-security-policy" not in headers,
           "without --pages a page name answers 404 as a route the stand-in does not own", (status, headers))
+    status, _, _ = bare.request("GET", "/open")
+    check(status == 404, "and so does /open", status)
     bare.stop()
 
     missing = os.path.join(scratch, "pages-missing")
