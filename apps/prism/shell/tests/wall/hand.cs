@@ -102,7 +102,7 @@ static class Hand {
       case "again":
       case "up":
         // One that is held down says so again and again, as it did at first.
-        var key = said[1] == "enter" ? (byte)0x0D : (byte)0x41;
+        var key = said[1] == "enter" ? (byte)0x0D : said[1] == "escape" ? (byte)0x1B : (byte)0x41;
         if (said[0] != "up") keybd_event(key, 0, 0, UIntPtr.Zero);
         if (said[0] == "key" || said[0] == "up") keybd_event(key, 0, 2, UIntPtr.Zero);
         return 0;

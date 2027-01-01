@@ -208,6 +208,7 @@ pub(crate) fn hears_the_dock(app: &AppHandle) {
 
 /// The window of `label` says that it has the keyboard, or has it no more.
 fn focused(app: &AppHandle, label: &'static str, has: bool) {
+    eprintln!("TRACE {label} focused {has}");
     let mut keyboard = held(&KEYBOARD);
     if has {
         let came = std::mem::replace(&mut *keyboard, Keyboard::In(label));
