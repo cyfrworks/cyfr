@@ -414,6 +414,12 @@ if ($code) { throw "the installer ended with $code" }
 Installed $Version
 Refuses
 
+"waits for whoever reads it, and who lets others do with it what they like, as a virus scanner does"
+$reads = [IO.File]::Open($app, "Open", "Read", "ReadWrite, Delete")
+$code = Run $Installer "/S" { Start-Sleep -Seconds 4; $reads.Dispose() }
+if ($code) { throw "the installer ended with $code" }
+Installed $Version
+
 "is removed while it is open, with all it wrote"
 Set-Content $written "by this one"
 Set-ItemProperty -LiteralPath $app IsReadOnly $true
