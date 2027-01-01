@@ -676,6 +676,23 @@ impl Surface {
         self.aside.0.len()
     }
 
+    /// How many cards ask of their person now: each that is presented, or is
+    /// to be without their doing anything for it.
+    pub(crate) fn cards(&self) -> usize {
+        let shown = self.shown.iter().map(|it| &it.item);
+        let asks = |item: &&Item| item.card().is_some() && !self.is_held(item);
+        shown.chain(&self.waiting).filter(asks).count()
+    }
+
+    /// The same of what is no card. That something is at work keeps nobody
+    /// waiting.
+    pub(crate) fn pages(&self) -> usize {
+        let shown = self.shown.iter().map(|it| &it.item);
+        let asks =
+            |item: &&Item| item.card().is_none() && !item.is_at_work() && !self.is_held(item);
+        shown.chain(&self.waiting).filter(asks).count()
+    }
+
     /// Whether it cannot be presented now: what says how something ended, while
     /// the device is locked and until its home has a session; and a card that was
     /// set aside, whose home is out of reach, or whose answer is on its way.

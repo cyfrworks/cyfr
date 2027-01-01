@@ -23,6 +23,7 @@ use prima::device::Id;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::json::{Value, object};
+use prima::net::is_this_computer;
 use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
 use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
@@ -40,7 +41,7 @@ use crate::channel::Channel;
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::kept::Kept;
 use crate::keys::{Attended, CardFace, PresenceError};
-use crate::links::{GrantState, Page as Address, is_this_computer};
+use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
@@ -188,6 +189,21 @@ pub enum Act {
     /// Something is there that the person has not seen, or nothing is: the
     /// window says so in its title, and never what.
     Unread(bool),
+    /// Something came that they are to be told of where they are at another
+    /// program, or what they were told of last is so no more.
+    Calls(Option<Calls>),
+}
+
+/// What a person is called for. It says no more: it is told on a screen that
+/// others may see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Calls {
+    /// A card asks of them.
+    Card,
+    /// A page of the host's own has something to say to them.
+    Word,
+    /// They are signed in no more.
+    SignedOut,
 }
 
 /// Who asked the host for something: a request of one page of one generation's,
@@ -371,6 +387,9 @@ struct Enrolled {
     /// How long what is owed waits before it is made again, and until when.
     wait: Retry,
     due: Option<Steady>,
+    /// Since when it has not answered and until when nothing is said of that,
+    /// and what is said then.
+    unanswered: Option<(Steady, Note)>,
 }
 
 impl Enrolled {
@@ -562,6 +581,11 @@ pub struct Homes {
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
     dismissed: bool,
+    /// How many cards asked of the person, and how many pages, when that was
+    /// last looked at.
+    waited: (usize, usize),
+    /// What they were called for last, while that is so.
+    called: Option<Calls>,
     /// What this device calls itself, to the account pages and to its homes.
     device: String,
     grants: Grants,
@@ -647,6 +671,8 @@ impl Homes {
             trial: Trial::default(),
             dismissed: false,
             leaving: None,
+            waited: (0, 0),
+            called: None,
             device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
@@ -769,6 +795,7 @@ impl Homes {
             over: BTreeMap::new(),
             wait: Retry::default(),
             due: None,
+            unanswered: None,
         });
         Ok(())
     }
@@ -1800,7 +1827,31 @@ impl Homes {
         );
     }
 
+    /// Each card that comes to ask calls its person once, also behind another,
+    /// and so does a page while no card asks. Before the window it is shown in
+    /// is made: where that waits for them, it is by this that they hear of it.
+    fn calls(&mut self, acts: &mut Vec<Act>) {
+        let (cards, pages) = (self.surface.cards(), self.surface.pages());
+        let (had_cards, had_pages) = std::mem::replace(&mut self.waited, (cards, pages));
+        let was = self.called;
+        self.called = match was {
+            _ if cards > 0 => Some(Calls::Card),
+            _ if pages == 0 => None,
+            Some(Calls::SignedOut) => was,
+            Some(Calls::Card | Calls::Word) | None => Some(Calls::Word),
+        };
+        let is_another = match self.called {
+            Some(Calls::Card) => cards > had_cards,
+            Some(Calls::Word) => pages > had_pages,
+            Some(Calls::SignedOut) | None => false,
+        };
+        if is_another || self.called != was {
+            acts.push(Act::Calls(self.called));
+        }
+    }
+
     fn surfaced(&mut self, done: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
+        self.calls(acts);
         for act in done {
             match act {
                 system::Act::Create(instance) => acts.push(Act::CreateSystem { instance }),
@@ -1925,6 +1976,7 @@ impl Homes {
                 self.keys.asks_to_open();
                 self.show_rows(now, acts);
             }
+            Submit::Homes(HomesAct::Stop) => self.stops_adding(number, now, acts),
             Submit::Homes(HomesAct::Guide) => {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
@@ -1990,9 +2042,7 @@ impl Homes {
 
     /// The system document of `instance` hands over its channel.
     pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        let mut acts = self.on_surface(now, |surface| surface.listen(instance, now.steady));
-        self.says_of_adding(now, &mut acts);
-        acts
+        self.on_surface(now, |surface| surface.listen(instance, now.steady))
     }
 
     /// A response of that document's, by the command it came by.
@@ -2103,6 +2153,7 @@ impl Homes {
             // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));
             self.rest(now, &mut acts);
+            self.waits_for_none();
         }
         self.follow_rows(now, &mut acts);
         acts
@@ -2822,6 +2873,7 @@ impl Homes {
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
+            .chain(self.unanswered_is_due())
             .min()
     }
 
@@ -2865,6 +2917,7 @@ impl Homes {
         }
         let done = self.sign_in.tick(now.wall);
         self.signed(done, now, &mut acts);
+        self.follow_rows(now, &mut acts);
         acts
     }
 }

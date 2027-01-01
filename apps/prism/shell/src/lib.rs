@@ -19,6 +19,10 @@ mod contexts;
 mod links;
 pub mod menu;
 #[cfg(target_os = "linux")]
+mod notice;
+#[cfg(target_os = "linux")]
+mod popups;
+#[cfg(target_os = "linux")]
 mod press;
 mod refuse;
 mod rest;

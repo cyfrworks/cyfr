@@ -60,12 +60,15 @@ pub(crate) fn watch(app: AppHandle, by: Installs) {
         if let Some(folder) = folder(&app) {
             let _ = fs::remove_dir_all(folder);
         }
+        // Only what the look at the start finds is asked about by itself.
+        let mut at_start = true;
         loop {
             // The next look may tell more than one that did not come through.
             if let Some(version) = offered(by).await {
                 app.state::<Shell>()
-                    .with(|homes, now| homes.newer(version, now));
+                    .with(|homes, now| homes.newer(version, at_start, now));
             }
+            at_start = false;
             tokio::time::sleep(EVERY).await;
         }
     });

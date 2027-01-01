@@ -6,6 +6,7 @@
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
 import { button, el, floating, focused, focuses } from "./dom.ts";
+import { face } from "./faces.ts";
 import type { Thread, Unread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
@@ -650,7 +651,7 @@ export class Threads {
     this.#links = new Map();
     this.#focused = undefined;
     const today = this.today;
-    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false, since = "") => {
+    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName | { member: string; retired: boolean }, seat?: string, pair = false, since = "") => {
       // Of what it says, the title alone is cut short: whom a pair is with always stands.
       // A group says who sits there whatever it is titled, a name among it: only a pair nobody titled, which is called by the other one, says them once.
       const beside = seat !== undefined && (!pair || seat !== label) && `With ${seat}`;
@@ -660,7 +661,7 @@ export class Threads {
         title: [label, beside, since].filter(Boolean).join(" · "),
         "aria-current": current ? "page" : undefined,
       });
-      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, beside), since !== "" && el("small", { class: "begun" }, since)));
+      made.replaceChildren(typeof picture === "string" ? symbol(picture) : face(picture.member, picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, beside), since !== "" && el("small", { class: "begun" }, since)));
       const thread = place.thread ?? today;
       marks(made, thread !== undefined && this.#isNews(thread), [pair ? `With ${seat} alone` : beside, since].filter(Boolean).join(" · ") || undefined);
       if (current || this.#focused === undefined) this.#focused = made;
@@ -685,7 +686,7 @@ export class Threads {
     };
     const mine = (threads: readonly Thread[], called: (thread: Thread) => string) => {
       const alike = since(threads.map((thread) => [thread.id, called(thread)]));
-      return threads.map((thread) => open(called(thread), { page: "thread", thread: thread.id }, "threads", undefined, false, alike.get(thread.id)));
+      return threads.map((thread) => open(called(thread), { page: "thread", thread: thread.id }, thread.member === undefined ? "threads" : { member: thread.member, retired: thread.retired === true }, undefined, false, alike.get(thread.id)));
     };
     const daily = open("Today", { page: "thread" }, "today");
     const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
@@ -730,14 +731,23 @@ export class Threads {
     kind.value = "own";
     const title = el("input", { "aria-label": "Title", maxlength: "120" });
     const members = new Choices("Nobody else is in your crew yet.", { ofPeople: true });
-    const crew = picker("Which of your crew", members);
+    /** The face of whoever is chosen of them. */
+    const facing = el("span", { class: "facing", hidden: "" });
+    const crew = picker("Which of your crew", members, { chose: () => faces() });
+    const faces = () => {
+      const chosen = crew.read();
+      facing.hidden = chosen === undefined;
+      facing.replaceChildren(...(chosen === undefined ? [] : [face(chosen)]));
+    };
+    // While the list is read anew nobody counts as chosen, and whoever was does once it is whole.
+    members.watch(faces);
     const others = new Choices("Nobody else is here yet.", { ofPeople: true });
     const [one, several] = [picker("With whom", others), pickers("People to seat", others)];
     const titleField = el("label", {}, el("span", {}, "Title"), title, el("small", {}, "It needs one. You can change it later."));
     const adds = button("Add one to your crew", () => go({ page: "settings", section: "aqua" }));
     members.watch(() => void (adds.hidden = members.state !== "whole" || members.now.length > 0));
     adds.hidden = true;
-    const crewField = el("div", { class: "filling", hidden: "" }, el("label", {}, el("span", {}, "Which of your crew"), crew.element), adds);
+    const crewField = el("div", { class: "filling", hidden: "" }, el("label", {}, el("span", {}, "Which of your crew"), el("span", { class: "faced" }, facing, crew.element)), adds);
     const oneField = el("label", { hidden: "" }, el("span", {}, "With whom"), one.element);
     const severalField = el("fieldset", { hidden: "" }, el("legend", {}, "People (optional)"), several.element);
     const shows = () => {
@@ -795,6 +805,7 @@ export class Threads {
       folded.open = false;
       title.value = "";
       crew.clear();
+      faces();
       one.clear();
       several.clear();
       go({ page: "thread", thread, ...(fresh && { fresh }) });

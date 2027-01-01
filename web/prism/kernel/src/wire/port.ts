@@ -92,7 +92,7 @@ const FAULTS = {
   number_reused: ["invalid_argument", "That number was used before."],
   epoch_over: ["stale", "The session this was asked in is over."],
   too_large: ["invalid_argument", "That is more than this page takes at once."],
-  busy: ["rate_limited", "Too much is being asked at once. Try again in a moment."],
+  busy: ["rate_limited", "Too much at once. Try again in a moment."],
   card_open: ["conflict", "Answer what your CYFR asks you first."],
   form_open: ["conflict", "Finish what is open first."],
   question_open: ["conflict", "Answer what the bar at the top asks you first."],

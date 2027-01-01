@@ -152,7 +152,7 @@ export async function run(doc, env) {
     }
     place = await here(env)
   } catch (error) {
-    tell(doc, "refused-text", error)
+    tell(doc, "refused-text", error, request)
     only(doc, "refused")
     return
   }

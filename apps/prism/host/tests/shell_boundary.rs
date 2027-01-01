@@ -185,7 +185,7 @@ fn a_document_reaches_the_host_alone() {
     let system = document_of(SYSTEM).unwrap();
     let system = text(&shell("../../../web/prism/kernel/static").join(system));
     assert!(system.contains(
-        "default-src 'none'; script-src 'self'; style-src 'self'; \
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
          connect-src ipc: http://ipc.localhost; require-trusted-types-for 'script'"
     ));
 }
@@ -618,6 +618,7 @@ fn the_shell_carries_out_what_the_host_decides() {
         ("globalThis", "showOpenFilePicker", "undefined"),
         ("globalThis", "showSaveFilePicker", "undefined"),
         ("HTMLInputElement.prototype", "showPicker", "undefined"),
+        ("HTMLSelectElement.prototype", "showPicker", "undefined"),
         ("Element.prototype", "requestFullscreen", "undefined"),
         ("Element.prototype", "requestPointerLock", "undefined"),
         ("Element.prototype", "webkitRequestFullScreen", "undefined"),
@@ -649,6 +650,7 @@ fn the_shell_carries_out_what_the_host_decides() {
             "undefined",
         ),
         ("Navigator.prototype", "bluetooth", "undefined"),
+        ("Navigator.prototype", "clipboard", "undefined"),
         ("Navigator.prototype", "credentials", "undefined"),
         ("Navigator.prototype", "hid", "undefined"),
         ("Navigator.prototype", "mediaDevices", "undefined"),
@@ -662,6 +664,7 @@ fn the_shell_carries_out_what_the_host_decides() {
         );
     }
     assert!(DOCUMENT_START.contains("writable: false, configurable: false"));
+    assert!(DOCUMENT_START.contains("addEventListener(\"contextmenu\""));
     // What an engine asks leave for is refused in both, and nobody is asked.
     assert!(windows.contains(".on_permission_request(|_, _| PermissionResponse::Deny)"));
     // Each engine is told before the page is left open. What of it shows on a
@@ -676,15 +679,18 @@ fn the_shell_carries_out_what_the_host_decides() {
                 "\"print\"",
                 "\"run-color-chooser\"",
                 "\"run-file-chooser\"",
+                "\"script-dialog\"",
             ][..],
         ),
         (
             platform("swift/Refuse.swift"),
             &[
+                "\"LinkDNSPrefetchEnabled\"",
                 "isElementFullscreenEnabled = false",
                 "false, forKey: \"allowsPictureInPictureMediaPlayback\"",
             ],
         ),
+        (platform("src/linux/refuse.rs"), &["c\"LinkDNSPrefetch\""]),
         (
             platform("src/windows/refuse.rs"),
             &[

@@ -298,6 +298,17 @@ pub fn private_name(public: &PeerKey) -> String {
     name
 }
 
+/// Whether `host` is a name that some home has by its link
+/// (`private_address`). It ends as a name of this computer does, and nothing
+/// of that home listens here: only the link leads to it.
+pub fn is_private_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    let name = host.strip_suffix(".localhost");
+    let of_a_key = |byte: u8| matches!(byte, b'a'..=b'z' | b'2'..=b'7');
+    name.and_then(|name| name.strip_prefix("h-"))
+        .is_some_and(|key| key.len() == NAME_CHARS && key.bytes().all(of_a_key))
+}
+
 /// The address that home has on `port` of an installation's own machine,
 /// as a browser writes an origin: no port where it is http's own.
 pub fn private_address(public: &PeerKey, port: NonZeroU16) -> String {
@@ -346,6 +357,19 @@ mod tests {
             let port = u16::try_from(integer(&case["port"])).unwrap();
             let port = NonZeroU16::new(port).unwrap();
             assert_eq!(private_address(&public, port), text(&case["address"]));
+            let host = format!("{}.localhost", text(&case["name"]));
+            assert!(is_private_host(&host) && is_private_host(&host.to_uppercase()));
+        }
+        for host in [
+            "localhost",
+            "h-one.localhost",
+            "h-xeypbemm44chehc1.localhost",
+            "h-xeypbemm44chehc55.localhost",
+            "xeypbemm44chehc5.localhost",
+            "h-xeypbemm44chehc5",
+            "h-xeypbemm44chehc5.localhost.example",
+        ] {
+            assert!(!is_private_host(host), "{host}");
         }
         for case in vectors.cases("refused") {
             assert_eq!(PeerKey::parse(text(&case["value"])), None, "{case}");

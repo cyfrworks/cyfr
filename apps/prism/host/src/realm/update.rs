@@ -8,12 +8,16 @@
 //! is one update at a time, and no card, form or prompt is taken from
 //! anybody by a program that ends. What they wrote that is not sent goes with
 //! it, so nothing begins or is put in place before the page has said so.
+//!
+//! **It comes by itself only as the program starts.** A release that is
+//! found later, or that its person said "not now" to, waits: the program's
+//! menus name it (`update_waits`) and lead back to the page (`asks_update`).
 
 use prima::GateRejection;
 use semver::Version;
 
 use super::{Act, Homes, Opened};
-use crate::bridge::FormEnd;
+use crate::links::RELEASES;
 use crate::outside::Now;
 use crate::system::page::{Page, UpdatePage};
 use crate::update::{NotUpdated, is_newer};
@@ -21,8 +25,10 @@ use crate::update::{NotUpdated, is_newer};
 /// A newer release that its person hears of.
 pub(super) struct Newer {
     version: Version,
-    /// By which command the system installs it, once it is fetched for that.
+    /// By which command the system installs it, once it is fetched for that,
+    /// and whether that is on the clipboard.
     command: Option<String>,
+    copied: bool,
     /// Why it came to nothing before.
     why: Option<String>,
     /// Its person agreed where it stood there that what is not sent goes.
@@ -47,16 +53,17 @@ enum Step {
     Installs,
     /// The system is to install it, and its person has the command.
     Fetched,
-    /// They closed the page. They are not asked about it again before the
-    /// program starts anew.
+    /// It waits in the menus: the page does not come before its person asks
+    /// for it there.
     Over,
 }
 
 impl Homes {
-    /// There is this release for this system. Its person is asked about it as
-    /// soon as nothing else is up, or in the place of an older one that they
-    /// have not answered. One that is being fetched is not replaced.
-    pub fn newer(&mut self, version: Version, now: Now) -> Vec<Act> {
+    /// There is this release for this system. Where it was found as the
+    /// program started (`at_start`), its person is asked about it as soon as
+    /// nothing else is up. It takes the place of an older one, on the page
+    /// where that stands. One that is being fetched is not replaced.
+    pub fn newer(&mut self, version: Version, at_start: bool, now: Now) -> Vec<Act> {
         let own = self.newer.as_ref().map_or(&self.release, |it| &it.version);
         let fetches = matches!(
             self.newer.as_ref().map(|it| it.step),
@@ -66,14 +73,34 @@ impl Homes {
             return Vec::new();
         }
         let shown = self.newer.take().and_then(|it| it.shown);
+        let asks = at_start || shown.is_some();
         self.newer = Some(Newer {
             version,
             command: None,
+            copied: false,
             why: None,
             told: false,
-            step: Step::Asks,
+            step: if asks { Step::Asks } else { Step::Over },
             shown,
         });
+        self.newer_again(now)
+    }
+
+    /// The newer release there is, for as long as the program is not it:
+    /// what its menus name.
+    pub fn update_waits(&self) -> Option<&Version> {
+        self.newer.as_ref().map(|it| &it.version)
+    }
+
+    /// Its person asks for the page of that release, from a menu: it comes as
+    /// soon as nothing else is up, and says how far the update is.
+    pub fn asks_update(&mut self, now: Now) -> Vec<Act> {
+        if let Some(newer) = self.newer.as_mut().filter(|it| it.step == Step::Over) {
+            newer.step = match &newer.command {
+                Some(_) => Step::Fetched,
+                None => Step::Asks,
+            };
+        }
         self.newer_again(now)
     }
 
@@ -92,7 +119,7 @@ impl Homes {
     /// Whether it is said: not where its person closed the page meanwhile.
     pub fn fetched(&mut self, command: String, now: Now) -> (bool, Vec<Act>) {
         if let Some(newer) = &mut self.newer {
-            newer.command = Some(command);
+            (newer.command, newer.copied) = (Some(command), false);
         }
         self.update_goes_on(Step::Fetches, Step::Fetched, None, now)
     }
@@ -141,31 +168,37 @@ impl Homes {
         acts.extend(self.newer_again(now));
     }
 
-    /// The command is on the clipboard, and nothing is left to be said of
-    /// it; or it is not, and the page says why.
+    /// The command is on the clipboard, and the page says so and stands: it
+    /// says what to do with it. Or it is not, and the page says why.
     pub fn command_copied(
         &mut self,
         page: u64,
         came: Result<(), GateRejection>,
         now: Now,
     ) -> Vec<Act> {
-        if came.is_ok() {
-            self.opened.remove(&page);
-            if let Some(newer) = &mut self.newer {
-                newer.shown = None;
-                newer.step = Step::Over;
-            }
-        }
-        let mut acts = Vec::new();
         match came {
-            Ok(()) => self.close_page(page, FormEnd::Closed, now, &mut acts),
+            Ok(()) => {
+                if let Some(newer) = &mut self.newer {
+                    newer.copied = true;
+                }
+                let mut acts = self.newer_again(now);
+                // The page stood as it was sent from, where it said so before.
+                let again = self.newer.as_ref().and_then(|it| it.shown.clone());
+                if let Some((number, said)) = again.filter(|(number, _)| *number == page) {
+                    let shown = self.surface.replace_page(number, said, now.steady);
+                    self.surfaced(shown, now, &mut acts);
+                }
+                self.tell(&mut acts);
+                acts
+            }
             Err(why) => {
+                let mut acts = Vec::new();
                 let said = self.surface.finish(page, why, now.steady);
                 self.surfaced(said, now, &mut acts);
+                self.tell(&mut acts);
+                acts
             }
         }
-        self.tell(&mut acts);
-        acts
     }
 
     /// The page is gone: its person closed it, or there is no surface.
@@ -229,6 +262,7 @@ impl Homes {
                 return UpdatePage::Fetched {
                     newer: version,
                     command,
+                    copied: newer.copied,
                 };
             }
             Step::Asks | Step::Over => {}
@@ -247,6 +281,7 @@ impl Homes {
             unknown: named(&|of| of.is_none()),
             unsent: self.unsent(),
             why: newer.why.clone(),
+            notes: RELEASES.to_owned(),
         }
     }
 }

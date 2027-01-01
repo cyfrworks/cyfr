@@ -1815,12 +1815,13 @@ async fn the_logs_are_asked_for_as_often_as_the_home_was_told() {
 /// proxy. What is this machine's is told by the address a session is at, and
 /// by nothing of how it came: a person at `localhost` goes on while their
 /// account cannot be read, by either listener, and one at an address others
-/// reach waits, by either.
+/// reach waits, by either, the one the home has by its link among those.
 #[tokio::test]
 async fn whoever_is_at_the_machine_itself_goes_on_by_whichever_listener_they_came() {
     for (origin, goes_on) in [
         ("http://localhost:4000", true),
         ("http://127.0.0.1:4000", true),
+        ("http://h-xeypbemm44chehc5.localhost:4000", false),
         (ORIGIN, false),
     ] {
         for ingress in [Ingress::Loopback, Ingress::Proxy] {

@@ -59,12 +59,7 @@ fn endings(accept: &[String]) -> Option<Vec<String>> {
 }
 
 fn read(picked: Vec<FilePath>) -> Result<Reply, GateRejection> {
-    let unread = || {
-        undone(
-            "not_read",
-            "This computer could not read that file. Nothing was picked.",
-        )
-    };
+    let unread = || undone("not_read", "Couldn’t read that file.");
     let paths: Result<Vec<PathBuf>, _> = picked.into_iter().map(FilePath::into_path).collect();
     let files = files(&paths.map_err(|_| unread())?).map_err(|_| unread())?;
     let files = files.ok_or_else(|| Fault::TooLarge.rejection())?;

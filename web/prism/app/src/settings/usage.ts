@@ -5,6 +5,7 @@
 
 import { type Child, el } from "../dom.ts";
 import { type Ground, type Page, empty, part } from "../parts.ts";
+import { nothingYet } from "../nothing.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -26,6 +27,7 @@ export function usage(ground: Ground, page: Page): void {
     loading.remove();
     if (!answer) return;
     const { yours, others, people: theirs = [] } = answer.usage;
+    if (yours.length + others.length + theirs.length === 0) return shown.replaceChildren(nothingYet("Nothing used in the last 30 days", "What runs for you is listed here, day by day, with the memory it held."));
     const table = (heads: string[], rows: Child[][]) => {
       if (rows.length === 0) return empty("No memory use in this period.");
       const columns = heads.length - 1;
