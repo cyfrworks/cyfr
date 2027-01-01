@@ -10,10 +10,10 @@
 // brings one, the setup token,
 // as a software-held device (an honest client's
 // report: the CYFR cannot see where a key is held); it answers the CYFR's
-// sign-in request with Ed25519 over the request's digest
-// (contracts/vectors/sign_in.json), takes the client and certificate it is
+// sign-in request with Ed25519 over the request and how it came, takes the client and certificate it is
 // admitted with, and connects under them on the same connection. It
-// renews the certificate when the CYFR will not take it, or on an open
+// says in each first message how far it reads, and signs that with the tunnel
+// key it came by where it came by a CYFR's link (`peer`). It renews the certificate when the CYFR will not take it, or on an open
 // connection when asked, and sends intents. Every frame either way, and the close with its code, is logged
 // by type; no signature, nonce, token, code or argument is kept in the
 // log. A proof reaches the CYFR as the browsers do: an HTTP CONNECT through
@@ -30,7 +30,7 @@
 // time, a certificate's expiry, a revocation's close); a person's own
 // device steps run the real `cyfr` binary.
 
-import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign as edSign } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign as edSign, verify as edVerify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -38,6 +38,9 @@ import { connect as tlsConnect } from "node:tls";
 
 export const DEVICE_PROTOCOL = "cyfr-device/v1";
 const PROOF_PROTOCOL = "cyfr-device-proof/v1";
+const HELLO_PROTOCOL = "cyfr-device-hello/v1";
+/** How far this device reads (contracts/vectors/home_proof.json). */
+const READS = 1;
 const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
 
 // The JCS bytes of a JSON value (RFC 8785) for the values a challenge
@@ -88,15 +91,46 @@ export function prove(device, challenge, expect) {
   return { ...challenge, sig: b64url(sig) };
 }
 
+/** How a device came on a connection, as what it signs there says it: by a CYFR's link under the tunnel key `peer`, in hexadecimal. */
+const cameBy = (peer) => ({ device_reads: READS, ...(peer ? { peer } : {}) });
+
 // The device's answer to the CYFR's request `request` of the purpose it
 // expects (`sign_in` for a hello, `confirm` for a confirmation it was
-// asked to give), held to what this device asked for: Ed25519 over SHA-256
-// of the request's JCS bytes, by this device's key, named by its kid.
-export function answer(device, request, { home, purpose = "sign_in" }) {
+// asked to give), held to what this device asked for, by this device's key,
+// named by its kid. For a confirmation that signs SHA-256 of the request's JCS
+// bytes, and for a hello the JCS bytes of that digest and how the device came,
+// by `peer` or none (contracts/vectors/device.json, `hellos`).
+export function answer(device, request, { home, purpose = "sign_in", peer }) {
   if (request.purpose !== purpose) throw new Error(`the CYFR asked a ${request.purpose} request, not ${purpose}`);
   if (request.audience !== home) throw new Error(`the CYFR's ${purpose} request names another audience`);
   const digest = createHash("sha256").update(canonical(request)).digest();
-  return { challenge: request.challenge, kid: device.kid, sig: b64url(edSign(null, digest, device.privateKey)) };
+  const signed = purpose === "sign_in"
+    ? Buffer.from(canonical({ protocol: HELLO_PROTOCOL, request: `sha256:${digest.toString("hex")}`, ...cameBy(peer) }))
+    : digest;
+  return { challenge: request.challenge, kid: device.kid, sig: b64url(edSign(null, signed, device.privateKey)) };
+}
+
+/** Whether `sig` is the Ed25519 signature of `value`'s JCS bytes by the key of the 32 bytes `pub`, both in unpadded base64url. */
+function isSigned(pub, value, sig) {
+  const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pub }, format: "jwk" });
+  return edVerify(null, Buffer.from(canonical(value)), key, Buffer.from(sig, "base64url"));
+}
+
+/** What a home that is asked `nonce` at `home` says of itself, or why it is not the one of the lasting key `key` (contracts/vectors/home_proof.json). */
+export function isItself({ protocol, statement, reads, sig }, { home, key, nonce, peer, now = Date.now() }) {
+  const { until } = statement;
+  if (!isSigned(key, { protocol: "cyfr-home-key/v1", key: statement.key, until }, statement.sig)) return "another_key";
+  if (until <= now) return "over";
+  if (until > now + 48 * 60 * 60 * 1_000) return "too_far";
+  return isSigned(statement.key, { protocol, home, nonce, home_reads: reads, ...cameBy(peer) }, sig) ? "ok" : "another_question";
+}
+
+/** Asks the home of `there` (tests/lib/home.mjs) which one it is, as a device does before it says anything, and throws where it is not the one of `key`. */
+export async function asksWhose(there, { key, peer }) {
+  const nonce = b64url(randomBytes(32));
+  const { status, body } = await there.send("GET", `/auth/whose?nonce=${nonce}&reads=${READS}`);
+  const said = status === 200 ? isItself(JSON.parse(body), { home: there.origin, key, nonce, peer }) : `answered ${status}`;
+  if (said !== "ok") throw new Error(`the home at ${there.origin} does not show that it is the one of ${key}: ${said}`);
 }
 
 // The WebSocket upgrade of `/device/websocket`, through the proxy.
@@ -141,12 +175,14 @@ function frame(opcode, payload) {
 // client and certificate `admitted` names, and connects under them.
 // `intent` sends one and answers `{ok, result, error, ms}`, the error of the
 // class `closed` for one the channel ended before; `asleep` stops
-// reading frames, so nothing is answered, until `wake`. `log` holds every
+// reading frames, so nothing is answered, until `wake`. `peer` is the tunnel key
+// the device comes by, where it comes by the CYFR's link, and `ways` what it
+// was last told of how the CYFR is reached. `log` holds every
 // frame by direction and type, and each close and wake. `upgrades` makes the
 // connection itself, as `{socket, head}`, for a proof that reaches the home
 // otherwise than through the browsers' proxy (tests/lib/home.mjs
 // `Home.upgrade`). `refused` is why a home let nobody in, `{class, message}`.
-export function channel(device, { proxyPort, base, purpose = "connect", home = base, hello = null, upgrades = () => upgrade(proxyPort, base) }) {
+export function channel(device, { proxyPort, base, purpose = "connect", home = base, hello = null, peer = null, upgrades = () => upgrade(proxyPort, base) }) {
   const log = [];
   const waiting = new Map();
   let socket = null;
@@ -156,6 +192,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
   let next = 0;
   let standing = null;
   let refused = null;
+  let ways = null;
   // The purpose the next challenge must name: the connection's own, or
   // `renew` once the device asks to renew on it.
   let expecting = purpose;
@@ -187,7 +224,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
         // A challenge this device would not sign ends the connection here,
         // as a device that refuses it closes its own.
         try {
-          send({ type: "proof", proof: prove(device, m.challenge, { purpose: expecting, home, client_id: device.clientId }) });
+          send({ type: "proof", proof: prove(device, m.challenge, { purpose: expecting, home, client_id: device.clientId, peer: undefined, ...cameBy(peer) }) });
         } catch (error) {
           log.push({ at: at(), event: "challenge_refused", error: error.message });
           socket.end();
@@ -197,7 +234,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
       case "sign_in_request":
         // A request this device would not sign ends the connection here.
         try {
-          send({ type: "sign_in_answer", answer: answer(device, m.request, { home }) });
+          send({ type: "sign_in_answer", answer: answer(device, m.request, { home, peer }) });
         } catch (error) {
           log.push({ at: at(), event: "request_refused", error: error.message });
           socket.end();
@@ -207,7 +244,10 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
       case "admitted":
         device.clientId = m.client_id;
         device.certificate = m.certificate;
-        send({ type: "connect", client_id: device.clientId, certificate: device.certificate });
+        send({ type: "connect", reads: READS, client_id: device.clientId, certificate: device.certificate });
+        break;
+      case "ways":
+        ways = { addresses: m.addresses, link: m.link ?? null };
         break;
       case "refused":
         refused = m.error;
@@ -277,11 +317,11 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
     socket.on("error", () => closedWith(null));
     if (hello) {
       send({
-        type: "hello", kid: device.kid, identifier: hello.identifier, holder_kind: "software",
+        type: "hello", reads: READS, kid: device.kid, identifier: hello.identifier, holder_kind: "software",
         display_name: device.name, ...(hello.admission ? { admission: hello.admission } : {}),
       });
     } else {
-      send({ type: purpose, client_id: device.clientId, certificate: device.certificate });
+      send({ type: purpose, reads: READS, client_id: device.clientId, certificate: device.certificate });
     }
     read();
   })().catch((error) => { log.push({ at: at(), event: "error", error: error.message }); closedWith(null); });
@@ -290,6 +330,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
     log, opened, closed,
     get standing() { return standing; },
     get refused() { return refused; },
+    get ways() { return ways; },
     // `confirmation` names the card its person signed for this very call.
     intent(operation, args = {}, { confirmation } = {}) {
       const id = `int_${++next}`;
@@ -307,7 +348,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
       expecting = "renew";
       return new Promise((resolve) => {
         renewed = resolve;
-        send({ type: "renew", client_id: device.clientId, certificate: device.certificate });
+        send({ type: "renew", reads: READS, client_id: device.clientId, certificate: device.certificate });
       });
     },
     sleep() { asleep = true; log.push({ at: at(), event: "sleep" }); },

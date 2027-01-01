@@ -9,18 +9,21 @@
 //   setup     draws both accounts, publishes them to the local directory
 //             stand-in, and has alice set the home up with the setup token.
 //   join      has `who` join by an invitation that alice makes them.
-//   add       opens an invitation, so that the computer may knock, has `who`'s
-//             device say hello from there and `who` let it in (pairing.settle),
-//             and takes the invitation back.
+//   expect    has `who` say that they add a computer of theirs, for which the
+//             link then lets a hello of theirs through (pairing.expect).
+//   add       has `who`'s device say hello from there, and `who` let it in
+//             (pairing.settle).
 //   use       has the device say hello and ask the home something: it stands
 //             without anybody's answer.
+//   follow    has the device say hello and stay, until the home tells it of
+//             another link, which is said last.
 //   remove    has `who` remove their device (pairing.remove).
 //   told      has the device say hello, which is refused: it is told that it was
 //             removed, where, and how it comes back.
 //   readmit   has `who` let it back in (pairing.readmit).
-//   knock     opens an invitation, without which the link lets no key through
-//             that is on no list, has the device say hello, which stands
-//             without anybody's answer, and takes the invitation back.
+//
+// Before a device says anything on its computer's way to the home, it has the
+// home show which one it is.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -28,7 +31,7 @@ import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 
-import { greetDevice, readmitDevice, settleDevice } from "../browser/device.mjs";
+import { asksWhose, greetDevice, readmitDevice, settleDevice } from "../browser/device.mjs";
 import { accountsIn, accountsOf, published } from "../lib/accounts.mjs";
 import { Home } from "../lib/home.mjs";
 
@@ -42,7 +45,7 @@ function deviceOf({ device: { kid, seed, public: pub } }) {
 }
 
 /** How a device of this process is on `computer`: each connection of its is one of the computer's installation to the home. */
-async function on({ container, installation, origin }) {
+async function on({ container, installation, origin, key, home_key }) {
   const programs = new Set();
   const local = createServer((socket) => {
     const program = spawn("docker", ["exec", "-i", container, "/link-proof", "through", installation], { stdio: ["pipe", "pipe", "inherit"] });
@@ -55,8 +58,12 @@ async function on({ container, installation, origin }) {
   });
   await new Promise((resolve) => local.listen(0, "127.0.0.1", resolve));
   const there = new Home({ origin, at: `http://127.0.0.1:${local.address().port}` });
+  const upgrades = async () => {
+    await asksWhose(there, { key: home_key, peer: key });
+    return there.upgrade("/device/websocket");
+  };
   return {
-    options: { base: origin, upgrades: () => there.upgrade("/device/websocket") },
+    options: { base: origin, peer: key, upgrades },
     leaves() {
       local.close();
       for (const program of programs) program.kill();
@@ -96,27 +103,26 @@ async function isTold(one) {
   return { device: one.device.kid };
 }
 
-/** Has the device say hello from its computer, `meanwhile` be done, and the home answer it. */
-async function saysHello(one, meanwhile = async () => {}) {
+/** Has the device say hello from its computer, `meanwhile` be done, and `then` with its channel once it stands. */
+async function saysHello(one, { meanwhile = async () => {}, then = (channel) => asks("the device", channel) } = {}) {
   const computer = await on(cfg.computer);
   try {
     const { outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
     await meanwhile(one);
-    await asks("the device", await stands("the device", outcome));
+    return { device: one.device.kid, ...(await then(await stands("the device", outcome))) };
   } finally {
     computer.leaves();
   }
-  return { device: one.device.kid };
 }
 
-/** The same with an invitation open, by which a key on no list may knock. */
-async function knocks(one, meanwhile) {
-  const { invited } = await one.owner.confirmed("invitation.create", { label: "a computer" });
-  try {
-    return await saysHello(one, meanwhile);
-  } finally {
-    await one.owner.call("invitation.revoke", { invitation: invited.invitation });
+/** The link the home tells the device of over `channel` that `finds` holds for. */
+async function toldLink(channel, finds, within = WITHIN_MS) {
+  for (const until = Date.now() + within; Date.now() < until;) {
+    const link = channel.ways?.link;
+    if (link && finds(link)) return link;
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
+  throw new Error(`the device is told no such link within ${within} ms: ${JSON.stringify(channel.log.slice(-5))}`);
 }
 
 const acts = {
@@ -129,12 +135,27 @@ const acts = {
     const { invited } = await owner.confirmed("invitation.create", { label: cfg.who });
     return { identifier: account.identifier, cookie: (await home.join(account, invited.code)).cookie };
   },
-  add: (one) => knocks(one, async ({ session, device }) => {
-    const settled = await settleDevice(session, device, "admit", { timeoutMs: WITHIN_MS });
-    assert.equal(settled.admitted?.device, device.kid);
+  async expect({ session, device }) {
+    const { expected } = await session.call("pairing.expect", { open: true });
+    assert.ok(expected?.links.app?.endsWith(`/${cfg.computer.home_key}`), "the page is given no plain link of the home's");
+    return { device: device.kid };
+  },
+  add: (one) => saysHello(one, {
+    async meanwhile({ session, device }) {
+      const settled = await settleDevice(session, device, "admit", { timeoutMs: WITHIN_MS });
+      assert.equal(settled.admitted?.device, device.kid);
+    },
   }),
-  knock: (one) => knocks(one),
   use: (one) => saysHello(one),
+  follow: (one) => saysHello(one, {
+    async then(channel) {
+      const had = await toldLink(channel, () => true);
+      console.log(JSON.stringify({ follows: one.device.kid }));
+      const link = await toldLink(channel, (now) => now !== had, 5 * 60_000);
+      channel.close();
+      return { link };
+    },
+  }),
   async remove({ session, device }) {
     const { removed } = await session.confirmed("pairing.remove", { device: device.kid });
     assert.equal(removed?.device, device.kid);

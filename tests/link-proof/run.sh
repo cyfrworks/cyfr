@@ -48,8 +48,11 @@
 #   unlisted     an installation on no list gets no connection: cyfr-dial
 #                answers it 504, and cyfrd answers its key 403
 #   added        on each computer, the one in another house and the one in the
-#                server's: a device that says hello by its installation, and
-#                that its person lets in (pairing.settle), is served whatever
+#                server's: once it is expected, the first by the server's command
+#                (cyfr access link expect) and the second by its person's page
+#                (pairing.expect), the home shows by the link which one it is, and
+#                a device that says hello by its installation, and that its
+#                person lets in (pairing.settle), is served whatever
 #                peer headers it sends; cyfrd answers two headers 400 and another
 #                key 403, so each answer it served carried exactly one header,
 #                the installation's own
@@ -70,9 +73,11 @@
 #                inside one network; once the relay is back both reach the CYFR
 #                by themselves, and the connection that had gone by the relay
 #                goes on or is closed, and does not stall
-#   changed      cyfr access link rotate: the old link leads nowhere, and by the
-#                new one each computer is a new installation, whose key is on no
-#                list; once it may knock, its device stands, which the home knows
+#   changed      cyfr access link rotate: the computer that is connected hears the
+#                new link before the old one ends, and the command says how many
+#                did and how many were off; the old link leads nowhere, and by the
+#                new one each computer is let in as it was, by the same name of the
+#                home and the same key of its own, and nobody has to answer for it
 #   direct       the routers changed for ones that keep a port, as most at home
 #                do: a direct path opens between the two houses, and a
 #                connection by it goes on while the relay is gone
@@ -130,7 +135,7 @@ READY=/api/health/ready
 # Learned as the run goes: the tunnel listener's host, and the sessions' tokens
 # of the first person, alice, whose computer is the far one, and of bob, whose
 # is the near one.
-HOSTPORT="" TOKEN="" BOB=""
+HOSTPORT="" HOME_KEY="" TOKEN="" BOB=""
 DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" SETUP_TOKEN=""
 # How the routers give ports to what goes out (router.go).
 PORTS=anew
@@ -285,12 +290,15 @@ held_link() {
   field CYFR_LINK_TEXT "$(compose exec -T cyfrd /usr/local/bin/cyfrd admin link-text --description /srv/cyfr/home/home.json </dev/null 2>/dev/null || true)"
 }
 
-# Learns HOSTPORT, which is of the tunnel key.
+# Learns from the link `$1` HOME_KEY, the key the home is known by, and HOSTPORT,
+# its name by the link, which that key gives (contracts/vectors/link.json).
 tunnel_host() {
   local host
-  host="$(docker run --rm --name "$(one_off_name home-json)" --network none -v "$WORK/data/home:/home:ro" "$LOCUS_IMAGE" sh -c 'cat /home/home.json' |
-    python3 -I -c 'import json, sys; print(json.load(sys.stdin)["listeners"]["tunnel"]["hosts"][0])')"
-  [ -n "$host" ] || fail "home.json names no tunnel listener host"
+  HOME_KEY="${1##*/}"
+  [[ $HOME_KEY =~ ^[A-Za-z0-9_-]{43}$ ]] || fail "the link names no key of the home's"
+  host="$(python3 -I -c 'import base64, hashlib, sys
+key = base64.urlsafe_b64decode(sys.argv[1] + "=")
+print("h-" + base64.b32encode(hashlib.sha256(key).digest()).decode().lower()[:26] + ".localhost")' "$HOME_KEY")"
   HOSTPORT="$host:$PORT"
 }
 
@@ -354,7 +362,7 @@ new_key() {
   local key
   key="$(docker exec "$1" /link-proof ask key "name=$2" "host=$HOSTPORT")" || fail "no installation $2 was made: $key"
   [[ $key =~ ^[0-9a-f]{64}$ ]] || fail "the installation $2 has no key: $key"
-  printf '%s\n' "$key"
+  printf '%s\n' "$key" | tee "$WORK/$2.key"
 }
 
 # A computer with the CYFR app, the container `$1` in the house `$2`, a network
@@ -366,22 +374,39 @@ computer() {
     --entrypoint /link-proof "$IMAGE" hold --link /link.txt >/dev/null || fail "the computer on $2 did not start"
 }
 
-# What the person `$2` does by the installation `$3` on the computer `$1`: the
-# action `$4`.
-theirs() {
-  local token="$TOKEN" out
+# What the person `$2` does by their installation on the computer `$1`, which has
+# their name: the action `$3`, whose lines are printed.
+does() {
+  local token="$TOKEN"
   [ "$2" = alice ] || token="$BOB"
-  out="$(person "$4" "who=$2" "cookie=$token" "owner_cookie=$TOKEN" "computer.container=$1" "computer.installation=$3" "computer.origin=http://$HOSTPORT")" ||
-    fail "$2's computer: $4 failed"
-  [ -n "$(json "$out" device)" ] || fail "$2's computer: $4 answered $out"
+  person "$3" "who=$2" "cookie=$token" "computer.container=$1" "computer.installation=$2" "computer.key=$(cat "$WORK/$2.key")" \
+    "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY"
+}
+theirs() {
+  local out
+  out="$(does "$@")" || fail "$2's computer: $3 failed"
+  [ -n "$(json "$out" device)" ] || fail "$2's computer: $3 answered $out"
 }
 
-# Holds that the computer `$1` of the person `$2`, whose installation `$3` has
-# the key `$4`, is served under exactly one peer header, its own.
+# Has a computer of the person `$2`, the computer `$1`, be expected: alice's by
+# whoever runs the server, bob's by himself.
+is_expected() {
+  if [ "$2" = alice ]; then
+    cyfr_cli access link expect "$PERSON" </dev/null >"$WORK/expect.log" 2>&1 || fail "cyfr access link expect failed: $(grep -v 'cyfr://' "$WORK/expect.log" | tail -n 20)"
+    grep -qxF -- "$link" "$WORK/expect.log" || fail "cyfr access link expect does not print the link"
+    grep -q "^For ten minutes a computer of .* can ask to be let in" "$WORK/expect.log" || fail "cyfr access link expect does not say what it did"
+  else
+    theirs "$1" "$2" expect
+  fi
+}
+
+# Holds that the computer `$1` of the person `$2` is served under exactly one peer
+# header, its own installation's.
 its_own() {
-  local peers status want what
-  ask "$1" listed "name=$3" "forged=$U"
-  for peers in "$4 $4" "$U"; do
+  local key peers status want what
+  key="$(cat "$WORK/$2.key")"
+  ask "$1" listed "name=$2" "forged=$U"
+  for peers in "$key $key" "$U"; do
     # shellcheck disable=SC2086 # each word is one header's key
     status="$(through_socket "$READY" $peers)" || fail "the tunnel listener's socket did not answer: $status"
     case "$peers" in
@@ -561,7 +586,7 @@ asked="$(printf '%s\n' "$maps" | grep -cx 'map GET tailcat.dev Tailcat-Mode="ser
 ok "the stand-in served https://tailcat.dev/derpmap.json $asked time(s), each a GET with Tailcat-Mode: server"
 link="$(held_link)"
 [[ $link == "cyfr://link/1/$PORT/tc"* ]] || fail "the link cyfrd holds is not a link to port $PORT"
-tunnel_host
+tunnel_host "$link"
 # The link carries the pre-shared key: it goes to the computers' file alone.
 (umask 077 && printf '%s\n' "$link" >"$WORK/link.txt")
 computer "$FAR" "$RUN-street_far"
@@ -627,27 +652,30 @@ BOB="$(json "$out" cookie)"
 while read -r who at where; do
   step "added: $who's computer $where is let in by its link, and is served under its own key alone"
   L="$(new_key "$at" "$who")"
-  theirs "$at" "$who" "$who" add
-  ok "$who's device said hello by their cyfr-dial, and stands once they let it in"
-  its_own "$at" "$who" "$who" "$L"
+  ask "$at" unlisted "name=$who"
+  is_expected "$at" "$who"
+  ok "a computer of $who's is expected"
+  theirs "$at" "$who" add
+  ok "the home showed $who's device which one it is, and it said hello by their cyfr-dial and stands once they let it in"
+  its_own "$at" "$who"
 
   step "removed: $who's device, once removed, hears so by the link and nothing else"
   ask "$at" open "name=$who"
-  theirs "$at" "$who" "$who" remove
+  theirs "$at" "$who" remove
   ok "$who removed the device via pairing.remove"
   ask "$at" removed "name=$who"
-  theirs "$at" "$who" "$who" told
+  theirs "$at" "$who" told
   ok "$who's device says hello and is told that it was removed, and how it comes back"
   status="$(through_socket "$READY" "$L")" || fail "the tunnel listener's socket did not answer: $status"
   [ "$status" = 403 ] || fail "cyfrd answered the removed key $status, not 403"
   ok "cyfrd answers the removed key 403 on its socket"
   ask "$at" cut "name=$who" within=90
-  theirs "$at" "$who" "$who" told
+  theirs "$at" "$who" told
   ok "$who's device is told so as it comes again"
 
   step "back: let in again, $who's computer reaches the CYFR by the same installation, with no invitation open"
-  theirs "$at" "$who" "$who" readmit
-  theirs "$at" "$who" "$who" use
+  theirs "$at" "$who" readmit
+  theirs "$at" "$who" use
   ok "$who's device stands again, and nobody had to answer for it"
   ask "$at" reaches "name=$who" within=30
 done <<EOF
@@ -661,8 +689,8 @@ both() {
   ask "$NEAR" "$1" name=bob "${@:2}"
 }
 both_used() {
-  theirs "$FAR" alice alice use
-  theirs "$NEAR" bob bob use
+  theirs "$FAR" alice use
+  theirs "$NEAR" bob use
   ok "both devices stand, and nobody had to answer for them"
 }
 
@@ -691,26 +719,31 @@ both reaches within=60
 ask "$FAR" held name=alice
 both_used
 
-step "changed: by a new link each computer is a new installation, and the old one leads nowhere"
+step "changed: whoever is connected hears the new link first, each computer stays let in by it, and the old one leads nowhere"
+does "$NEAR" bob follow >"$WORK/follow.out" &
+follows=$!
+is_following() { grep -q follows "$WORK/follow.out" || ! kill -0 "$follows" 2>/dev/null; }
+await "bob's device to stand and hear how the home is reached" 60 is_following
 cyfr_cli access link rotate --yes </dev/null >"$WORK/rotate.log" 2>&1 || fail "cyfr access link rotate failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/rotate.log" | tail -n 30)"
 another_link() { local now; now="$(held_link)" && [ -n "$now" ] && [ "$now" != "$link" ]; }
 await "cyfrd to hold another link" 90 another_link
-both unlisted
 link="$(held_link)"
+wait "$follows" || fail "bob's device was told no new link"
+[ "$(json "$(tail -n 1 "$WORK/follow.out")" link)" = "$link" ] || fail "bob's device was told another link than the one the home has now"
+for says in "1 computer has the new link." "1 computer was off and has no other way to CYFR: open the new link in the CYFR app there."; do
+  grep -qxF -- "$says" "$WORK/rotate.log" || fail "cyfr access link rotate does not say: $says"
+done
+ok "bob's device, which was connected, heard the new link before the old one ended, and the command says so, and that alice's was off"
+both unlisted
 was="$HOSTPORT"
-tunnel_host
-[ "$HOSTPORT" != "$was" ] || fail "by its new link the CYFR has the name it had"
+tunnel_host "$link"
+[ "$HOSTPORT" = "$was" ] || fail "by its new link the CYFR has another name than it had"
 printf '%s\n' "$link" >"$WORK/link.txt"
-while read -r who at; do
-  L="$(new_key "$at" "$who-anew")"
-  ask "$at" unlisted "name=$who-anew"
-  theirs "$at" "$who" "$who-anew" knock
-  ok "$who's device stands by the new link, and nobody had to answer for it"
-  its_own "$at" "$who" "$who-anew" "$L"
-done <<EOF
-alice $FAR
-bob $NEAR
-EOF
+both again
+both reaches within=60
+both_used
+its_own "$FAR" alice
+its_own "$NEAR" bob
 
 step "direct: between routers that keep a port a direct path opens, and a connection outlives the relay"
 PORTS=kept
@@ -719,12 +752,12 @@ await "the router of the server's house" 30 routes near-router
 await "the router of the other house" 30 routes far-router
 # A new router knows nothing of the link's connection to the relay, which the
 # link's library gives up once nothing came by it for two minutes at the most.
-ask "$FAR" reaches name=alice-anew within=150
-ask "$FAR" holds name=alice-anew for=20
+ask "$FAR" reaches name=alice within=150
+ask "$FAR" holds name=alice for=20
 docker network disconnect "${RUN}-street_street" "$standin" || fail "the relay was not taken from the street"
-ask "$FAR" held name=alice-anew goes=on
+ask "$FAR" held name=alice goes=on
 docker network connect --ip "$RELAY" "${RUN}-street_street" "$standin" || fail "the relay was not put back"
-ask "$FAR" reaches name=alice-anew within=60
+ask "$FAR" reaches name=alice within=60
 
 step "kept: with a second region on offer, the link service started again, then made again, keeps its region and its link"
 : >"$WORK/relay/next"
