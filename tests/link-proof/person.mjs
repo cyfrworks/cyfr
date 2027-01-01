@@ -123,14 +123,17 @@ const comesIn = (one, removed) => saysHello(one, {
   },
 });
 
-/** The link the home tells the device of over `channel` that `finds` holds for. */
+/** The link the home tells the device of over `channel`, for as long as that is open, that `finds` holds for. */
 async function toldLink(channel, finds, within = WITHIN_MS) {
-  for (const until = Date.now() + within; Date.now() < until;) {
+  let isOver = false;
+  void channel.closed.then(() => (isOver = true));
+  for (const until = Date.now() + within; ;) {
     const link = channel.ways?.link;
     if (link && finds(link)) return link;
+    if (isOver || Date.now() > until) break;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(`the device is told no such link within ${within} ms: ${JSON.stringify(channel.log.slice(-5))}`);
+  throw new Error(`the device is told no such link ${isOver ? "before its channel is over" : `within ${within} ms`}: ${JSON.stringify(channel.log.slice(-5))}`);
 }
 
 const acts = {

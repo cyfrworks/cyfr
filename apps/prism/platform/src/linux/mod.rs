@@ -21,6 +21,7 @@ use zbus::{MatchRule, Message};
 use crate::Platform;
 
 mod keyring;
+mod keys;
 mod login;
 mod prompt;
 mod publish;
@@ -28,6 +29,7 @@ mod refuse;
 mod sealed;
 mod shown;
 
+pub use keys::{sees_keys, went_down};
 pub use publish::{NO_LINKS, move_new};
 pub use refuse::refuse;
 pub use shown::{Shown, shown};
