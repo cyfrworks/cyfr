@@ -15,12 +15,15 @@ using System.Threading;
 static class Hand {
   delegate bool Each(IntPtr window, IntPtr with);
   struct Box { public int left, top, right, bottom; }
+  struct Point { public int x, y; }
   [DllImport("user32")] static extern bool SetProcessDPIAware();
   [DllImport("user32")] static extern bool EnumWindows(Each each, IntPtr with);
   [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Box box);
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
+  [DllImport("user32")] static extern IntPtr WindowFromPoint(Point at);
+  [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr window, uint which);
   [DllImport("user32")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
@@ -34,12 +37,16 @@ static class Hand {
       GetWindowThreadProcessId(window, out process);
       if (!of.Contains(process) || !IsWindowVisible(window) || !GetWindowRect(window, out box)) return true;
       if (box.right <= box.left || box.bottom <= box.top) return true;
-      var title = new StringBuilder(200);
-      GetWindowText(window, title, 200);
-      all.Add(new KeyValuePair<IntPtr, string>(window, title.ToString()));
+      all.Add(new KeyValuePair<IntPtr, string>(window, Title(window)));
       return true;
     }, IntPtr.Zero);
     return all;
+  }
+
+  static string Title(IntPtr window) {
+    var title = new StringBuilder(200);
+    GetWindowText(window, title, 200);
+    return title.ToString();
   }
 
   /// The processes that `parent` started, by what their command line has.
@@ -62,8 +69,11 @@ static class Hand {
         return 0;
       case "press":
       case "menu":
-        // It moves, and the left button or the right one goes down and up.
-        SetCursorPos(int.Parse(said[1]), int.Parse(said[2]));
+        // It moves, and the left button or the right one goes down and up. Whose
+        // window that is on is said: the one that has all the others there.
+        var at = new Point { x = int.Parse(said[1]), y = int.Parse(said[2]) };
+        Console.WriteLine("\"{0}\"", Title(GetAncestor(WindowFromPoint(at), 2)));
+        SetCursorPos(at.x, at.y);
         foreach (var what in said[0] == "press" ? new uint[] { 1, 2, 4 } : new uint[] { 1, 8, 16 }) {
           mouse_event(what, 0, 0, 0, UIntPtr.Zero);
           Thread.Sleep(50);
