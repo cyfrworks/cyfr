@@ -268,9 +268,12 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const { home = "", name = "", by_link: byLink } = going;
     // The code is of this computer's own key, and what the account's page names it by: its person compares the two before they use their passkey.
     const [, , code] = noted(going.note as Note);
+    // While the account's page is open nothing more is to be pressed here, unless it was put away.
+    const opened = "waits" in (going.note as Note) && "opened" in ((going.note as { waits: { passkey?: object } }).waits.passkey ?? {});
+    const confirm = opened ? key("Open the page again", { confirm: { home } }, "quiet wide") : key("Confirm with your passkey", { confirm: { home } }, "approve wide");
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, home, byLink), spin("Waiting"));
-    void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), key("Confirm with your passkey", { confirm: { home } }, "approve wide"), key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
+    void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
     return kept;
   }
 
@@ -289,7 +292,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       return { ...kept, address: sent };
     }
     const link = address({ required: "", placeholder: "https://…", ...(said ? { "aria-invalid": "true" } : {}) }, "Link");
-    void form.ask("Add a CYFR", "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : []), ...back, ways, ...out] });
+    void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : []), ...back, ways, ...out] });
     return { ...kept, address: link };
   }
 

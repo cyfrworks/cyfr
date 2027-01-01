@@ -675,7 +675,7 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   }
   // What came of it is said in its place, and the key asks for it again.
   for (const [why, says] of [
-    ["one whose person is at their account's page for that", /55d8Confirm in your browser\. It opens here by itself\.Confirm with your passkeyCancel/],
+    ["one whose person is at their account's page for that", /55d8Confirm in your browser\. It opens here by itself\.Open the page againCancel/],
     ["one that no browser was opened for", /55d8No browser opened\. Set a default browser, then try again\.Confirm with your passkeyCancel/],
     ["one that did not take what they signed", /55d8It wasn’t confirmed\. Try again\.DetailsIt says: “That took too long, or was asked again meanwhile\. Confirm with your passkey once more\.”Confirm with your passkeyCancel/],
   ] as const) {
@@ -698,7 +698,7 @@ test("a link that was pressed elsewhere stands in the field, and is sent by its 
   const { page: list } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
   const field = () => form().querySelectorAll("input")[0] as FakeElement;
   let token = shows({ t: "page", page: { ...list, offered: offered.offered as string } }, null);
-  assert.match(form().textContent, /Add a CYFR/);
+  assert.match(form().textContent, /Add a CYFRYou opened a link to a CYFR\. Add it if you know who sent it\./);
   assert.equal(field().value, offered.offered);
   assert.equal(answered.length, 0, "nothing is sent for it");
   assert.deepEqual(labels(), ["Close", "Add", "Your CYFRs", "Set up your own", "Sign out"]);

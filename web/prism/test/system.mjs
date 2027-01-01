@@ -148,6 +148,9 @@ async function run(keep, pictures) {
     "homes-trying": of("the page while a home is gone to from it, of which there is nothing to say yet"),
     "homes-tried": of("one that says what came of the last try"),
     "homes-waiting": of("one whose home has the device wait for its person: it is theirs by now"),
+    "homes-confirming": of("one whose person is at their account's page for that"),
+    "homes-not-confirmed": of("one that did not take what they signed"),
+    "homes-offered": of("a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person"),
     "homes-notes": of("what there is to say of a home"),
   };
   for (const [name, page] of Object.entries(lists)) {
@@ -185,8 +188,8 @@ async function run(keep, pictures) {
       await picture(`${name}-details`);
     }
     if (name === "homes-waiting") {
-      await press("Open in browser");
-      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { browse: { home: "https://carol.example" } } }, token }]);
+      await press("Confirm with your passkey");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: "https://carol.example" } } }, token }]);
     }
     await says({ t: "close", token, why: "replaced" });
   }
