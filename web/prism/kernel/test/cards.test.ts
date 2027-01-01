@@ -6,7 +6,7 @@ import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Card, howEnded, readCard } from "../src/card.ts";
+import { type Card, type Writes, firsts, howEnded, readCard } from "../src/card.ts";
 import { SystemLayer } from "../src/cards.ts";
 import { GUARD_MS, Guard } from "../src/guard.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
@@ -117,6 +117,61 @@ function layered(...malformedCalls: string[]) {
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
   return { layer, guard, dialog, button, home, store, left, states, asides, over, confirmations, sync, document, page, window, day, hand: hand(page), wait: (ms: number) => void (now += ms) };
 }
+
+const written = (is: Writes["parts"][number]["is"], text: string) => ({ is, text });
+const lines = (count: number) => Array.from({ length: count }, (_, at) => `line ${at + 1}`).join("\n");
+
+test("of a long file the first lines stand on its card, with how many more there are", () => {
+  const short = [written("new", lines(12))];
+  assert.deepEqual(firsts(short), { first: short, more: 0 });
+  assert.deepEqual(firsts([written("new", lines(13))]), { first: [written("new", lines(10))], more: 3 });
+  // Each of them is of the part it is of, and none of a part that is not begun.
+  const changes = [written("left_out", "16 unchanged lines"), written("same", lines(3)), written("gone", lines(4)), written("new", lines(40)), written("same", "the last")];
+  assert.deepEqual(firsts(changes), { first: [...changes.slice(0, 3), written("new", lines(2))], more: 39 });
+  // A line is as long as it is: what is not shown of one counts it as one more, and no letter is cut in two.
+  assert.deepEqual(firsts([written("gone", "a"), written("new", `${"𝒜".repeat(900)}\nlast`)]), { first: [written("gone", "a"), written("new", "𝒜".repeat(799))], more: 2 });
+  assert.deepEqual(firsts([written("new", `${"a".repeat(800)}\nlast`)]), { first: [written("new", "a".repeat(800))], more: 1 });
+});
+
+test("a card to write a file shows what is written as the letters it has, all of it once that is asked for, and what is not seen of it right above the answers", () => {
+  const { layer, dialog, button, wait, home } = layered();
+  const markup = '<img src=x onerror="alert(1)">';
+  const file = { ...line, title: "Write a file", line: "storage" };
+  const drawn = () => dialog.querySelectorAll("section")[0]?.querySelectorAll("h3, pre, p, button").map((made) => [made.tagName, made.textContent]);
+  layer.take({ ...file, writes: { parts: [written("new", `${markup}\n  two`)] } });
+  assert.deepEqual(drawn(), [["h3", "What is written"], ["pre", `${markup}\n  two`]]);
+  assert.equal(dialog.all.some(({ tagName }) => tagName === "img"), false);
+  assert.equal(dialog.querySelectorAll("section")[0]?.all.find((made) => made.getAttribute("translate") === "no")?.getAttribute("class"), "file");
+
+  const parts = [written("left_out", "16 unchanged lines"), written("same", "as it was"), written("gone", "the former"), written("new", lines(40))];
+  layer.take({ ...file, revision: 2, writes: { parts, beside: "7 more characters are not shown here." } });
+  const top = [["h3", "What changes"], ["p", "16 unchanged lines"], ["pre", "as it was"], ["p", "Removed"], ["pre", "the former"], ["p", "New"]];
+  const shut = [...top, ["pre", lines(7)], ["button", "Show what is written (33 more lines)"]];
+  assert.deepEqual(drawn(), shut);
+  const last = dialog.elements.findIndex((made) => made.getAttribute("class") === "answers") - 1;
+  assert.equal(dialog.elements[last]?.textContent, "7 more characters are not shown here.");
+
+  // All of it is read to its end before anything is allowed, and the answers wait anew as it comes.
+  wait(GUARD_MS);
+  [dialog.clientHeight, dialog.scrollHeight] = [300, 2_000];
+  button("Show what is written (33 more lines)").click();
+  assert.deepEqual(drawn(), [...top, ["pre", lines(40)], ["button", "Show less"]]);
+  const sent = home.sent.length;
+  button("Allow once").click();
+  button("Deny").click();
+  wait(GUARD_MS);
+  button("Allow once").click();
+  assert.equal(home.sent.length, sent, "an answer counted before the file was read");
+  button("Show less").click();
+  assert.deepEqual(drawn(), shut);
+  [dialog.clientHeight, dialog.scrollHeight] = [300, 300];
+  wait(GUARD_MS);
+
+  // One of which nothing can be shown says why.
+  layer.take({ ...file, revision: 3, writes: { parts: [], beside: "What is written is a picture of 640 by 480. It is not shown here." } });
+  assert.equal(drawn(), undefined);
+  assert.match(dialog.textContent, /What is written is a picture of 640 by 480\. It is not shown here\./);
+});
 
 test("news says when it came by its reader's own clock, as it says until when it can be answered", () => {
   const { layer, dialog } = layered();

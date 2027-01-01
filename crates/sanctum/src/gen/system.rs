@@ -717,6 +717,12 @@ pub mod system {
         )]
         pub verdict: Option<Verdict>,
         pub verdicts: Vec<Verdict>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub writes: Option<Writes>,
     }
     ::prima::object_only!(Card);
     impl ::std::fmt::Debug for Card {
@@ -781,6 +787,9 @@ pub mod system {
                 ::prima::op::check_text("undone", value, 1, 200)?;
             }
             ::prima::op::check_len("verdicts", self.verdicts.len(), 0, 6)?;
+            if let Some(value) = &self.writes {
+                ::prima::op::check_within("writes", value)?;
+            }
             Ok(())
         }
     }
@@ -848,6 +857,79 @@ pub mod system {
         Dismiss,
     }
     ::prima::name_only!(Verdict);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Writes {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub beside: Option<String>,
+        pub parts: Vec<Written>,
+    }
+    ::prima::object_only!(Writes);
+    impl ::std::fmt::Debug for Writes {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Writes")
+        }
+    }
+    impl ::prima::op::Bounded for Writes {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.beside {
+                ::prima::op::check_text("beside", value, 1, 600)?;
+            }
+            ::prima::op::check_len("parts", self.parts.len(), 0, 600)?;
+            ::prima::op::check_each(
+                "parts",
+                &self.parts,
+                |item| {
+                    ::prima::op::check_within("parts", item)?;
+                    Ok(())
+                },
+            )?;
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum WrittenIs {
+        #[serde(rename = "new")]
+        New,
+        #[serde(rename = "gone")]
+        Gone,
+        #[serde(rename = "same")]
+        Same,
+        #[serde(rename = "left_out")]
+        LeftOut,
+    }
+    ::prima::name_only!(WrittenIs);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Written {
+        pub is: WrittenIs,
+        pub text: String,
+    }
+    ::prima::object_only!(Written);
+    impl ::std::fmt::Debug for Written {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Written")
+        }
+    }
+    impl ::prima::op::Bounded for Written {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("text", &self.text, 0, 32768)?;
+            Ok(())
+        }
+    }
     /// What answers for `system`. `cyfrd` binds each method to its name.
     pub trait SystemHandlers: Send + Sync + 'static {
         /// What you always allow.

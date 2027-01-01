@@ -114,6 +114,7 @@ fn storing(path: &str, action: StorageAction, folder: &str) -> About {
             path: path.to_owned(),
             action,
             folder: folder.to_owned(),
+            writes: None,
         },
         facts: Vec::new(),
     }

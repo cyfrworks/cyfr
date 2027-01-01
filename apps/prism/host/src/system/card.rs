@@ -76,7 +76,7 @@ impl AnsweredOn {
 const REQUIRED: [&str; 7] = [
     "card", "revision", "kind", "state", "title", "facts", "verdicts",
 ];
-const OPTIONAL: [&str; 11] = [
+const OPTIONAL: [&str; 12] = [
     "sentence",
     "deadline",
     "asked_at",
@@ -87,6 +87,7 @@ const OPTIONAL: [&str; 11] = [
     "link",
     "line",
     "payload",
+    "writes",
     "device",
 ];
 
@@ -101,7 +102,13 @@ const LINES: [&str; 8] = [
     "aloud",
 ];
 
+/// What becomes of a part of a file that is written.
+const BECOMES: [&str; 4] = ["new", "gone", "same", "left_out"];
+
 const MAX_FACTS: usize = 32;
+const MAX_PARTS: usize = 600;
+/// The most characters of what a file is written with, in all its parts together.
+const MAX_WRITTEN: usize = 32_768;
 const MAX_VERDICTS: usize = 6;
 
 fn verdict(value: &Value) -> Option<Verdict> {
@@ -123,6 +130,25 @@ fn is_fact(value: &Value) -> Option<()> {
     fields.get("untrusted")?.as_bool().map(|_| ())
 }
 
+/// What a file is written with, as the home shows it: parts of the text, in all no
+/// longer than a card may be, and what is said of it beside them.
+fn is_writes(value: &Value) -> Option<()> {
+    let fields = Fields::of(value, "writes").ok()?;
+    let fields = fields.only("writes", &["parts"], &["beside"]).ok()?;
+    let parts = fields.get("parts")?.as_list()?;
+    let mut chars = 0;
+    for part in parts {
+        let part = Fields::of(part, "part").ok()?;
+        let part = part.only("part", &["is", "text"], &[]).ok()?;
+        BECOMES
+            .contains(&part.get("is")?.as_text()?)
+            .then_some(())?;
+        chars += part.get("text")?.as_text()?.chars().count();
+    }
+    fields.may("beside", |it| text(it, 600)).ok()?;
+    (parts.len() <= MAX_PARTS && chars <= MAX_WRITTEN).then_some(())
+}
+
 impl Card {
     pub fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "card")?.only("card", &REQUIRED, &OPTIONAL)?;
@@ -137,6 +163,7 @@ impl Card {
         fields.may("link", some(512))?;
         fields.may("line", |it| LINES.contains(&it.as_text()?).then_some(()))?;
         fields.may("payload", some(6_144))?;
+        fields.may("writes", is_writes)?;
         let kind = fields.need("kind", |it| Kind::parse(it.as_text()?))?;
         let card = Self {
             id: fields.need("card", |it| CardId::parse(it.as_text()?).ok())?,
@@ -258,6 +285,11 @@ mod tests {
         };
         assert_eq!(changed("title", "a".repeat(300).into()), None);
         assert_eq!(changed("payload", "a".repeat(6_144).into()), None);
+        let part = |text: String| serde_json::json!({"is": "new", "text": text});
+        let of = |parts: Vec<Json>| serde_json::json!({"parts": parts, "beside": "a".repeat(600)});
+        let most = [part("é".repeat(32_000)), part("a".repeat(768))];
+        assert_eq!(changed("writes", of(most.to_vec())), None);
+        assert_eq!(changed("writes", of(vec![part(String::new()); 600])), None);
         for (name, value) in [
             ("title", Json::from("a".repeat(301))),
             ("sentence", "a".repeat(401).into()),
@@ -273,6 +305,14 @@ mod tests {
             ),
             ("device", serde_json::json!({"key": "a"})),
             ("device", serde_json::json!({"key": "a", "name": "a"})),
+            ("writes", of([&most[..], &[part("a".into())]].concat())),
+            ("writes", of(vec![part(String::new()); 601])),
+            (
+                "writes",
+                serde_json::json!({"parts": [], "beside": "a".repeat(601)}),
+            ),
+            ("writes", serde_json::json!({"parts": [], "beside": ""})),
+            ("writes", "a".into()),
             ("line", "door".into()),
             ("deadline", (-1).into()),
             ("verdict", "yes".into()),

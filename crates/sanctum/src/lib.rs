@@ -73,6 +73,7 @@ mod vault;
 mod ways;
 mod whose;
 mod witness;
+pub mod writes;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

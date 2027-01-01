@@ -13,6 +13,7 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Reason, Refusal, ScopeSet};
 use sanctum::Sanctum;
 
+use super::asks::Was;
 use super::tree::{self, Held, Over, TAKEN, Wrote};
 use super::{CORRUPT, KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
 use crate::core::files::{FilePath, FolderPath, Path};
@@ -138,6 +139,22 @@ impl Tree for Kept {
                             drew_on: held.drew_on,
                         });
                     }
+                }
+            }
+            Err(KEEPS_CHANGING)
+        })
+    }
+
+    fn was<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<Was, Refusal>> {
+        Box::pin(async move {
+            let path = file(path)?;
+            for _ in 0..TRIES {
+                let at = path.clone();
+                let there = self.acts(by, Lane::Normal, move |rows| tree::find(rows, &at));
+                match Was::read(&self.blobs, there.await?.as_ref()).await {
+                    // It was written again meanwhile.
+                    Err(why) if why.class == Class::NotFound => {}
+                    was => return was,
                 }
             }
             Err(KEEPS_CHANGING)

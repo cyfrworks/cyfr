@@ -250,6 +250,7 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch, is_there: usize) -> Outco
                         path,
                         action: sanctum::cards::StorageAction::Write,
                         folder: "notes/".to_owned(),
+                        writes: None,
                     },
                     facts: Vec::new(),
                 };

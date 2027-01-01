@@ -458,6 +458,48 @@ async function run(keep, pictures) {
     return [pre.scrollHeight <= pre.clientHeight + 1, dialog.scrollHeight > dialog.clientHeight, pre.scrollWidth <= pre.clientWidth];
   }), [true, true, true]);
   await says({ t: "close", token: "sent", why: "replaced" });
+  // A file's card has its first lines and says how many more there are. All of it comes where it stood, as the letters it has, and is read to its end before it is allowed.
+  const part = (is, text) => ({ is, text });
+  const added = Array.from({ length: 60 }, (_, at) => `${at + 1}. ${at === 7 ? "<img src=x onerror=alert(1)>" : "buy what the list says, ".repeat(1 + (at % 4))}`).join("\n");
+  const writes = {
+    parts: [part("left_out", "16 unchanged lines"), part("same", "## Friday\n\n- [ ] call Tomas"), part("gone", "- [ ] pay the invoice"), part("new", added), part("same", "## Saturday")],
+    beside: "2 characters here are invisible. Their codes are shown instead.",
+  };
+  const file = { ...card, title: "Change a file", line: "storage", facts: [{ label: "Path", value: "notes/plan.md", untrusted: true }, { label: "Size", value: "4 KB", untrusted: false }], verdicts: ["deny", "allow_once", "allow_always"] };
+  await says({ t: "card", showing: { token: "file", seq: 4, home: alice }, card: { ...file, writes } });
+  await arms("file");
+  const closed = "Show what is written (56 more lines)";
+  assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] section :is(h3, p, button)")].map((made) => made.textContent)), ["What changes", "16 unchanged lines", "Removed", "New", closed]);
+  await picture("card-file");
+  await call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    dialog.scrollTop = dialog.scrollHeight;
+  });
+  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  await picture("card-file-read");
+  await press(closed);
+  assert.equal(await call(() => document.querySelector("dialog[open] .more").textContent), "More below. Read to the end first.");
+  assert.deepEqual(await call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    const { scrollWidth, clientWidth } = dialog.querySelector(".file");
+    return [dialog.querySelectorAll("img").length, scrollWidth <= clientWidth, document.activeElement.textContent, dialog.querySelector(".unseen").textContent];
+  }), [0, true, "Show less", writes.beside]);
+  await sleep(450);
+  await press("Allow once");
+  assert.notEqual((await asked()).at(-1)[1].token, "file", "it was not read to its end");
+  await picture("card-file-whole");
+  await call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    dialog.scrollTop = dialog.scrollHeight;
+  });
+  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  await press("Allow once");
+  assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "file" }]);
+  await says({ t: "close", token: "file", why: "answered" });
+  await says({ t: "card", showing: { token: "fresh", seq: 4, home: alice }, card: { ...file, title: "Write a file", writes: { parts: [part("new", "# Plan\n\nCall Tomas.")] } } });
+  await arms("fresh");
+  await picture("card-file-new");
+  await says({ t: "close", token: "fresh", why: "replaced" });
   step("a card longer than the window keeps its answers in view and still, takes no approving one before it was read to its end, and counts what it would send as part of it");
 
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });

@@ -18,12 +18,14 @@ use prima::seal::sealed_len;
 use prima::task::BoxFuture;
 use prima::teller::MAX_FORM_BYTES;
 use prima::{Class, GuestCase, Reason, Refusal, RunId, ScopeSet, b64};
-use sanctum::cards::{LineKind, StorageAction};
+use sanctum::cards::{Fact, LineKind, StorageAction};
+use sanctum::writes::Writes;
 
 use super::shown::Stopped;
 use super::{Gone, Guarded, Halt, Live, Looked, Of, Step, answered, denied, once, unread};
 use crate::core::storage::{Act, covering, path_of, unnamed};
 use crate::core::{Asked, Line, Standing, standing};
+use crate::files::asks::{Brings, Was};
 use crate::files::{KEEPS_CHANGING, TRIES};
 use crate::locus::calls::{Stored, read_storage};
 use crate::locus::host::Answer;
@@ -207,6 +209,11 @@ pub(crate) trait Tree: Send + Sync {
         most: u64,
     ) -> BoxFuture<'a, Result<Found, Refusal>>;
 
+    /// What is at `path`, to be shown to its person beside what takes its place.
+    /// It is no act of the run's: that is told nothing of it, and has read nothing
+    /// by it.
+    fn was<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<Was, Refusal>>;
+
     /// The names directly in `folder`, each folder's with its slash.
     fn list<'a>(
         &'a self,
@@ -241,6 +248,27 @@ fn named(act: Act, path: &str, contents: Option<&[u8]>, was: Option<Digest>) -> 
         named += &format!("\n{was}");
     }
     Digest::of(named.as_bytes())
+}
+
+/// A write as far as it is still to be decided.
+struct Undecided {
+    /// Where it goes, if it is to be decided whether it may.
+    path: Option<String>,
+    /// Whether its attempt was shown a credential.
+    is_shown: bool,
+    /// Whether its person may come to be asked while the run waits.
+    is_asked: bool,
+}
+
+impl Guarded {
+    /// The same, with what it would leave in a file for its person to read.
+    fn showing(mut self, (leaves, facts): (Writes, Vec<Fact>)) -> Self {
+        if let LineKind::Storage { writes, .. } = &mut self.kind {
+            *writes = Some(leaves);
+            self.facts = facts;
+        }
+        self
+    }
 }
 
 /// Its person lets something be written, which is not stored yet. Nothing of
@@ -383,7 +411,11 @@ impl Opus {
         for _ in 0..TRIES {
             let (at, asked, its) = (of.clone(), stored.clone(), tree.clone());
             let undecided = self.step(move |tx| Self::undecided(tx, &at, &asked, &*its));
-            let (path, is_shown) = match undecided.await {
+            let Undecided {
+                path,
+                is_shown,
+                is_asked,
+            } = match undecided.await {
                 Ok(undecided) => undecided,
                 Err(answer) => return answer,
             };
@@ -404,8 +436,19 @@ impl Opus {
                 Ok(room) => room,
                 Err(why) => return self.not_brought(of, &why, Came::Nowhere).await,
             };
-            if let Err(stopped) = self.may_be_put(&of, stored).await {
-                return stopped.answer(stored.ask_no);
+            let brings = match &path {
+                Some(path) if is_asked => match tree.was(&by, path).await {
+                    Ok(was) => Some(Brings::of(&contents, act == Act::Append, &was)),
+                    Err(why) if why == KEEPS_CHANGING => continue,
+                    Err(why) => return self.not_brought(of, &why, Came::Nowhere).await,
+                },
+                _ => None,
+            };
+            let brings = brings.map(Arc::new);
+            match self.may_be_put(&of, stored, brings.clone()).await {
+                Ok(()) => {}
+                Err(Stopped::Undone(why)) if why == KEEPS_CHANGING => continue,
+                Err(stopped) => return stopped.answer(stored.ask_no),
             }
             // It was answered since it was found to need no decision.
             let Some(path) = path else { continue };
@@ -414,7 +457,7 @@ impl Opus {
                 Err(NotBrought { why, .. }) if why == KEEPS_CHANGING => continue,
                 Err(NotBrought { why, came }) => return self.not_brought(of, &why, came).await,
             };
-            match self.puts(&of, stored, Some(puts)).await {
+            match self.puts(&of, stored, (Some(puts), brings)).await {
                 Ok(()) => {
                     let done = if act == Act::Append {
                         "appended"
@@ -439,16 +482,28 @@ impl Opus {
     /// Whether what the run is to bring may be put in its place, as things
     /// stand. Its person is asked where they have to be, and nothing is kept
     /// of it where it may.
-    async fn may_be_put(&self, of: &Of, stored: &Arc<Stored>) -> Result<(), Stopped> {
-        match self.puts(of, stored, None).await {
+    async fn may_be_put(
+        &self,
+        of: &Of,
+        stored: &Arc<Stored>,
+        brings: Option<Arc<Brings>>,
+    ) -> Result<(), Stopped> {
+        match self.puts(of, stored, (None, brings)).await {
             Err(Stopped::Undone(why)) if why == NOTHING_BROUGHT => Ok(()),
             decided => decided,
         }
     }
 
     /// Has what was brought put in its place, in the transaction that decides
-    /// that it may be. Without any it comes to `NOTHING_BROUGHT` where it may.
-    async fn puts(&self, of: &Of, stored: &Arc<Stored>, puts: Option<Puts>) -> Result<(), Stopped> {
+    /// that it may be. Without any it comes to `NOTHING_BROUGHT` where it may. Its
+    /// person is asked with what it brings before them, held against the very file
+    /// that is there.
+    async fn puts(
+        &self,
+        of: &Of,
+        stored: &Arc<Stored>,
+        (puts, brings): (Option<Puts>, Option<Arc<Brings>>),
+    ) -> Result<(), Stopped> {
         let (at, asked, tree) = (of.clone(), stored.clone(), self.tree.clone());
         let puts = Arc::new(Mutex::new(puts));
         let decided = move |tx: &WriteTx<'_>, looked: &Looked| {
@@ -456,6 +511,17 @@ impl Opus {
             let runnable = live.runnable(&at)?;
             let (path, guarded) = Self::question(&live, &runnable, &asked, &*tree)?;
             let read = Self::still(&live, &asked, (&path, guarded.digest), &*tree)?;
+            let guarded = match &brings {
+                Some(brings) => {
+                    let stands = tree.stands(&live.rows, &path).map_err(Halt::Undone)?;
+                    guarded.showing(brings.beside(stands).map_err(Halt::Undone)?)
+                }
+                // Nobody is asked about a write that is not before them.
+                None if Self::is_asked_now(&live, &asked, guarded.digest)? => {
+                    return Err(Halt::Undone(KEEPS_CHANGING));
+                }
+                None => guarded,
+            };
             // Its permission carries nothing, and is used here.
             drop(once(tx, &at, &live, &runnable, looked, guarded)?);
             let puts = puts.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -639,24 +705,31 @@ impl Opus {
         ])))
     }
 
-    /// The path the run asks to write to, where it is still to be decided
-    /// whether it may, and whether its attempt was shown a credential. A
+    /// Where the run asks to write to, as far as that is still to be decided. A
     /// number that needs no decision is answered as it stands, whether or
     /// not there is room by now.
-    fn undecided(
-        tx: &WriteTx<'_>,
-        of: &Of,
-        stored: &Stored,
-        tree: &dyn Tree,
-    ) -> Step<(Option<String>, bool)> {
+    fn undecided(tx: &WriteTx<'_>, of: &Of, stored: &Stored, tree: &dyn Tree) -> Step<Undecided> {
         let live = of.live(tx, false)?;
         let (path, guarded) = Self::question(&live, &live.runnable(of)?, stored, tree)?;
         // What it read by this is kept, whatever becomes of the rest, and one
         // that is another by now is that before there is no room for it.
         Self::still(&live, stored, (&path, guarded.digest), tree)?;
         let line = rows::line(&live.rows, of.run, stored.ask_no)?;
-        let stands = standing(line.as_ref(), guarded.digest);
-        Ok(((stands == Standing::Decide).then_some(path), live.holder))
+        let is_open = standing(line.as_ref(), guarded.digest) == Standing::Decide;
+        Ok(Undecided {
+            path: is_open.then_some(path),
+            is_shown: live.holder,
+            is_asked: Self::is_asked_now(&live, stored, guarded.digest)?,
+        })
+    }
+
+    /// Whether the run's person may come to be asked about the act while the run
+    /// waits. Of a run that nobody watches nobody reads what it was to write: it is
+    /// over as it asks, and an answer is for the next one.
+    fn is_asked_now(live: &Live<'_, '_>, stored: &Stored, digest: Digest) -> Result<bool, Refusal> {
+        let line = rows::line(&live.rows, live.run.id, stored.ask_no)?;
+        let is_open = standing(line.as_ref(), digest) == Standing::Decide;
+        Ok(is_open && live.run.origin.is_watched())
     }
 
     /// The path that is reached, and what its person is asked about it, if
@@ -720,6 +793,7 @@ impl Opus {
                 path: path.clone(),
                 action: asked(act),
                 declared,
+                writes: None,
             },
             facts: Vec::new(),
             written: vec![stored.path.clone()],

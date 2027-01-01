@@ -23,7 +23,7 @@ use crate::support::{Folder, raised};
 use crate::teller::SECRET;
 
 /// Every file of the home in `folder` that has `text` anywhere in it.
-fn has(folder: &Path, text: &str) -> Vec<String> {
+pub(super) fn has(folder: &Path, text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for file in std::fs::read_dir(folder).unwrap() {
         let path = file.unwrap().path();

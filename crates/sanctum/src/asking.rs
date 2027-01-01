@@ -21,6 +21,7 @@ use prima::{CardId, Class, EntryRef, OpName, Operation, Reason, Refusal, ScopeId
 use crate::Admitted;
 use crate::cards::{Cards, Checked, Code, Fact, Line, LineKind, Registry, StorageAction};
 use crate::gate::Execution;
+use crate::writes::Writes;
 
 /// How often one turn, or one attempt of a run, may have done the same once
 /// and ask for it again.
@@ -76,6 +77,8 @@ pub enum Doing {
         path: String,
         action: StorageAction,
         folder: String,
+        /// What a write would leave there, which its card shows.
+        writes: Option<Writes>,
     },
     /// Having a file or a folder somewhere else, each place with its own
     /// folder.
@@ -251,6 +254,7 @@ fn question(operation: &OpName, what: &Doing, exactly: Digest) -> Digest {
             path,
             action,
             folder: _,
+            writes: _,
         } => vec![format!("{action:?}"), path.clone()],
         Doing::Move {
             path,
@@ -287,11 +291,13 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
             path,
             action,
             folder,
+            writes,
         } => {
             let kind = LineKind::Storage {
                 path,
                 action,
                 declared: folder,
+                writes,
             };
             (kind, None)
         }

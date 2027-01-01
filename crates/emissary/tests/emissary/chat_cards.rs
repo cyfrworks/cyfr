@@ -205,6 +205,7 @@ async fn no_card_above_a_chats_ceiling_is_allowed_from_it() {
             path: "data/notes/a.md".to_owned(),
             action: StorageAction::Delete,
             declared: "data/notes/".to_owned(),
+            writes: None,
         },
         operation("feed.delete"),
         operation("schedule.delete"),

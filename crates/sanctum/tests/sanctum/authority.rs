@@ -1087,6 +1087,7 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         undone: Some(text(200)),
         verdict: Some(Verdict::AllowAlways),
         verdicts: vec![Verdict::AllowAlways; 6],
+        writes: None,
     };
     prima::op::Bounded::check(&widest).unwrap();
     let written = serde_json::to_string(&widest).unwrap();
@@ -1105,6 +1106,60 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         facts: (0..33).map(|_| fact()).collect(),
         ..widest
     };
+    assert!(prima::op::Bounded::check(&more).is_err());
+}
+
+/// So is the card of a file at its longest, which names nothing to send and nothing
+/// to sign. What nobody would see is spelled out in all of its texts, so none of
+/// their characters is written in more than four bytes.
+#[test]
+fn a_card_with_as_much_of_a_file_as_it_shows_fits_a_frame() {
+    use sanctum::ops::system::{Card as Item, CardLine, CardState, Fact, Writes};
+    use sanctum::ops::system::{Written, WrittenIs};
+    use sanctum::writes::{MAX_CHARS, MAX_PARTS};
+    let text = |chars: usize| "𝒜".repeat(chars);
+    let part = |chars: usize| Written {
+        is: WrittenIs::LeftOut,
+        text: text(chars),
+    };
+    let each = MAX_CHARS / MAX_PARTS;
+    let mut parts: Vec<Written> = (1..MAX_PARTS).map(|_| part(each)).collect();
+    parts.push(part(MAX_CHARS - each * (MAX_PARTS - 1)));
+    let fact = || Fact {
+        label: text(80),
+        untrusted: true,
+        value: text(512),
+    };
+    let widest = Item {
+        answered_on: None,
+        asked_at: Some(9_007_199_254_740_991),
+        card: prima::CardId::mint(u64::MAX >> 16, [0xff; 10]),
+        deadline: Some(9_007_199_254_740_991),
+        device: None,
+        facts: (0..32).map(|_| fact()).collect(),
+        kind: CardKind::Line,
+        line: Some(CardLine::Storage),
+        link: Some(text(512)),
+        payload: None,
+        revision: 9_007_199_254_740_991,
+        sentence: Some(text(400)),
+        signing: None,
+        state: CardState::Left,
+        title: text(300),
+        undone: None,
+        verdict: None,
+        verdicts: vec![Verdict::AllowAlways; 6],
+        writes: Some(Writes {
+            beside: Some(text(600)),
+            parts,
+        }),
+    };
+    prima::op::Bounded::check(&widest).unwrap();
+    let written = serde_json::to_string(&widest).unwrap();
+    assert!(written.len() + 100 < 262_144, "{}", written.len());
+    let mut more = widest;
+    let writes = more.writes.as_mut().unwrap();
+    writes.parts.push(part(1));
     assert!(prima::op::Bounded::check(&more).is_err());
 }
 

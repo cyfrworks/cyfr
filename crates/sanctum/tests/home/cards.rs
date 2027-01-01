@@ -15,6 +15,7 @@ use sanctum::testing::{
     allows_once, answers_kept, by_device, chat_of, disclosed, ends_at, enters_anew, gives_more,
     lets, lets_in, makes, may_do, neighbour, renews, revokes,
 };
+use sanctum::writes::{There, Writes};
 use sanctum::{Opened, Reader};
 
 use super::door::comes_at;
@@ -90,7 +91,17 @@ fn storage(action: StorageAction, path: &str, declared: &str) -> LineKind {
         path: path.to_owned(),
         action,
         declared: declared.to_owned(),
+        writes: None,
     }
+}
+
+/// A write of `text`, where there is no file yet.
+fn writing(text: &str) -> LineKind {
+    let mut kind = storage(StorageAction::Write, "data/notes/a.md", "data/notes/");
+    if let LineKind::Storage { writes, .. } = &mut kind {
+        *writes = Some(Writes::all(text.as_bytes(), There::Nothing, "not text"));
+    }
+    kind
 }
 
 fn secret(need: &str, field: &str) -> LineKind {
@@ -936,6 +947,106 @@ async fn what_a_card_keeps_while_it_waits_goes_as_it_is_answered() {
     let left = home.leaves(other).await;
     let shown = home.card(&me, left).await;
     assert_eq!(said(&shown, "Page"), Some("/hooks/token-in-a-path"));
+}
+
+/// So do what a write would leave in a file and what an ask would do, however their
+/// card ends, and no other row of the home has any of it. No run that is over writes
+/// anything, so the card that one leaves has none of it from the first, and the next
+/// that would write something else is asked about on that same card.
+#[tokio::test]
+async fn what_would_be_done_is_in_no_row_once_its_card_is_over() {
+    const WHAT: &str = "call Tomas";
+    let (home, me) = asks_at(home_in_a_file()).await;
+    let (folder, _) = home.file.as_ref().unwrap();
+    let keeps = |text: &str| {
+        let rows = |sql: &str| arca::testkit::read_by_hand(&folder.0, sql).into_iter();
+        let tables = rows("SELECT name FROM sqlite_master WHERE type = 'table'");
+        let has = |(_, value): (String, String)| value.contains(text);
+        tables
+            .flatten()
+            .any(|(_, table)| rows(&format!("SELECT * FROM {table}")).flatten().any(has))
+    };
+    // The next change of a card, and what it says would be done.
+    let mut cards = home.cards(&me).await;
+    let mut changes = async || {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(30), cards.next());
+        let shown = next.await.expect("a card changes").unwrap().data;
+        let parts = shown.writes.into_iter().flat_map(|it| it.parts);
+        let text: String = parts.map(|it| it.text).collect();
+        let says = shown.payload.or((!text.is_empty()).then_some(text));
+        (shown.card, shown.state, says)
+    };
+    let waits = |card| (card, CardState::Open, Some(WHAT.to_owned()));
+    let mut number = 0;
+    let mut next = |kind: &LineKind| {
+        number += 1;
+        asks(&me, number, &format!("code {number}"), kind.clone())
+    };
+    for kind in [writing(WHAT), ask("call", "Calls somebody", WHAT)] {
+        for verdict in ["deny", "allow_once", "allow_always"] {
+            let card = asked_card(home.checks(next(&kind)).await);
+            assert_eq!(changes().await, waits(card));
+            assert!(keeps(WHAT));
+            answer(home.says(&me, card, verdict).await);
+            assert_eq!(changes().await, (card, CardState::Settled, None));
+            assert!(!keeps(WHAT), "{verdict}");
+        }
+        for ends in [CardState::Withdrawn, CardState::Expired] {
+            let line = next(&kind);
+            let by = line.by;
+            let card = asked_card(home.checks(line).await);
+            assert_eq!(changes().await, waits(card));
+            if ends == CardState::Expired {
+                home.clock.advance_ms(5 * MINUTE_MS);
+            }
+            let (cards, store) = (home.sanctum.cards(), home.sanctum.store());
+            let over = store.write(Lane::Normal, move |tx| {
+                cards.withdraw(tx, by, Withdrawal::AskerEnded)
+            });
+            over.await.unwrap();
+            assert_eq!(changes().await, (card, ends, None));
+            assert!(!keeps(WHAT), "{ends:?}");
+        }
+    }
+
+    let writes = |number, text| asks(&me, number, "code", writing(text));
+    let left = asked_card(home.checks_unwatched(writes(100, WHAT)).await);
+    assert_eq!(changes().await, (left, CardState::Left, None));
+    assert!(!keeps(WHAT));
+    let another = home.checks_unwatched(writes(101, "call Ann")).await;
+    assert_eq!(asked_card(another), left);
+}
+
+/// What a file is written with is read in CYFR alone. A chat is told that one is to
+/// be written and where to look, and says no and never yes.
+#[tokio::test]
+async fn a_chat_is_told_that_a_file_is_written_and_to_look_in_cyfr() {
+    let (home, me) = home_that_asks().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (standing, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    allows_once(&home.sanctum, standing, true).await;
+    home.begins_by(BegunBy::Standing(standing));
+    let line = asks(&me, 1, "code", writing("call Tomas"));
+    let card = asked_card(home.checks(line).await);
+    let shown = home.card(&chat, card).await;
+    assert_eq!(shown.title, "Write a file");
+    let facts = shown.facts.iter();
+    let facts: Vec<_> = facts.map(|it| (&*it.label, &*it.value)).collect();
+    let looks = (
+        "What is written",
+        "Shown only in CYFR. Open this card there to read it.",
+    );
+    assert_eq!(facts, [looks]);
+    assert_eq!(shown.writes, None);
+    assert_eq!(shown.link, Some(format!("{ORIGIN}/#{card}")));
+    assert_eq!(shown.verdicts, [Verdict::Deny]);
+    let yes = why(home.says(&chat, card, "allow_once").await);
+    assert_eq!(yes.1, "verdict_not_allowed_here");
+    let own = home.card(&me, card).await;
+    assert!(own.writes.is_some() && own.verdicts.contains(&Verdict::AllowOnce));
+    answer(home.says(&chat, card, "deny").await);
 }
 
 /// An answer for good to one request is for every kind of request that the

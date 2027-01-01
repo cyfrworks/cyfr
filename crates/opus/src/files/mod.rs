@@ -40,7 +40,7 @@ use crate::core::pictures::{self, MAX_BYTES, MAX_EDGE, Picture};
 use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileLook, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
-use asks::{Came, Writing, asked};
+use asks::{Brings, Came, Was, Writing, asked};
 use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Over, Stands, Whole, Wrote};
 
 pub(crate) use offers::LostSeats;
@@ -426,17 +426,31 @@ impl Files<'_> {
                 },
             };
             may?;
+            // Read before anyone is asked, and shown to them where they are.
+            let brings = if call.is_by_a_turn() {
+                let Ok(was) = Was::read(&self.opus.blobs, there.as_ref()).await else {
+                    continue;
+                };
+                Some(Arc::new(Brings::of(given.0, asks.is_behind, &was)))
+            } else {
+                None
+            };
             let charge = tree::charge(&self.opus.blobs, own, whole.len() as u64).await?;
             let to = Digest::of(&whole);
-            let (at, says) = (call.clone(), asks.clone());
+            let (at, says, shows) = (call.clone(), asks.clone(), brings.clone());
             let cards = self.opus.sanctum.cards();
             let asking = cards.asks(call, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
                 has_met(&at, &rows, &says.path)?;
-                says.about(&rows, over.seen(), to)
+                says.about(&rows, over.seen(), to, shows.as_deref())
             });
-            if let Some(card) = asking.await? {
-                return Ok(Came::Asked(card));
+            match asking.await {
+                Err(why) if why == KEEPS_CHANGING => continue,
+                asked => {
+                    if let Some(card) = asked? {
+                        return Ok(Came::Asked(card));
+                    }
+                }
             }
             let staged = tree::stage(&self.opus.blobs, charge, whole).await?;
             let (at, says) = (call.clone(), asks.clone());
@@ -444,7 +458,7 @@ impl Files<'_> {
             let wrote = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
                 has_met(&at, &rows, &says.path)?;
-                let about = || says.about(&rows, over.seen(), to);
+                let about = || says.about(&rows, over.seen(), to, brings.as_deref());
                 if let Some(card) = asked((&sanctum, tx), &at, about)? {
                     return Ok(Came::Asked(card));
                 }
@@ -453,7 +467,10 @@ impl Files<'_> {
                 let wrote = tree::write(&rows, &says.path, over, staged, &drew_on)?;
                 Ok::<_, Refusal>(Came::Done(wrote))
             });
-            let came = wrote.await?;
+            let came = match wrote.await {
+                Err(why) if why == KEEPS_CHANGING => continue,
+                came => came?,
+            };
             // What someone faster left there may be this very write.
             if !matches!(came, Came::Done(Wrote::Changed(_))) || call.args().behind.is_none() {
                 return Ok(came);

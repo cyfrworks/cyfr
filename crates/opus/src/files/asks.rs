@@ -2,21 +2,25 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a turn's person is asked before a file of theirs is written, moved
-//! or deleted: which file, and what is there now, and never what is in it.
+//! or deleted: which file, what is there now, and of a write what it would leave
+//! there (`Brings`), to read while they are asked.
 //!
 //! It is asked about what is there, so a file that somebody wrote between the
 //! card and the yes is another question. A yes for good to a file is for the
 //! folder it is in. What is deleted is asked about each time.
 
-use arca::{ScopedRead, WriteTx};
+use arca::{Blobs, ScopedRead, WriteTx};
 use prima::digest::Digest;
-use prima::{CardId, Operation, Refusal};
+use prima::{CardId, Class, Operation, Refusal};
 use sanctum::asking::{About, Doing, Leave};
 use sanctum::cards::{Fact, StorageAction};
+use sanctum::writes::{MAX_COMPARED, There, Writes};
 use sanctum::{Admitted, Sanctum};
 
-use super::tree::{self, Stands, Whole};
+use super::KEEPS_CHANGING;
+use super::tree::{self, Held, Stands, Whole};
 use crate::core::files::FilePath;
+use crate::core::pictures;
 use crate::ops::{FileDelete, FileMove};
 
 /// What came of changing a person's files.
@@ -32,6 +36,105 @@ fn bytes(size: u64) -> String {
         1 => "1 byte".to_owned(),
         size => format!("{size} bytes"),
     }
+}
+
+/// What is at a place, to be shown beside what comes there: a file as it was read
+/// at a revision, which no other file ever has, or nothing at 0.
+pub(crate) struct Was {
+    pub(crate) revision: u64,
+    pub(crate) file: Read,
+}
+
+impl Was {
+    pub(crate) const NOTHING: Self = Self {
+        revision: 0,
+        file: Read::Nothing,
+    };
+
+    /// What is `there`. It is refused as `not_found` where that was written again
+    /// while it was read, and by nothing else.
+    pub(crate) async fn read(blobs: &Blobs, there: Option<&Held>) -> Result<Self, Refusal> {
+        let Some(held) = there else {
+            return Ok(Self::NOTHING);
+        };
+        let file = if held.size > MAX_COMPARED as u64 {
+            Read::TooLarge(held.size)
+        } else {
+            match tree::bytes(blobs, held).await {
+                Ok(bytes) => Read::Bytes(bytes),
+                Err(why) if why.class == Class::NotFound => return Err(why),
+                Err(_) => Read::Failed,
+            }
+        };
+        Ok(Self {
+            revision: held.revision,
+            file,
+        })
+    }
+}
+
+pub(crate) enum Read {
+    Nothing,
+    Bytes(Vec<u8>),
+    /// Of so many bytes, which is more than is compared.
+    TooLarge(u64),
+    /// Its bytes did not come. That keeps nobody from writing others.
+    Failed,
+}
+
+/// What a write would leave at a place, as its card shows it, and the revision
+/// of what it was held against: with another there by then it says nothing.
+pub(crate) struct Brings {
+    writes: Writes,
+    revision: u64,
+    /// How much is brought, and what it is held against.
+    facts: Vec<Fact>,
+}
+
+impl Brings {
+    /// `given` in the place of what `was` there, or behind that.
+    pub(crate) fn of(given: &[u8], is_behind: bool, was: &Was) -> Self {
+        let (there, size) = match &was.file {
+            Read::Nothing => (There::Nothing, Some(0)),
+            Read::Bytes(bytes) => (There::Bytes(bytes), Some(bytes.len() as u64)),
+            Read::TooLarge(size) => (There::TooLarge, Some(*size)),
+            Read::Failed => (There::Unread, None),
+        };
+        let other = pictures::read(given).map_or_else(
+            || "not text".to_owned(),
+            |it| format!("a picture of {} by {}", it.width, it.height),
+        );
+        let writes = if is_behind {
+            Writes::behind(given, there, &other)
+        } else {
+            Writes::all(given, there, &other)
+        };
+        Self {
+            writes,
+            revision: was.revision,
+            facts: said_of(given.len() as u64, is_behind, was.revision, size),
+        }
+    }
+
+    /// What is shown where the file is at `revision` as its person is asked.
+    pub(crate) fn beside(&self, revision: u64) -> Result<(Writes, Vec<Fact>), Refusal> {
+        if self.revision != revision {
+            return Err(KEEPS_CHANGING);
+        }
+        Ok((self.writes.clone(), self.facts.clone()))
+    }
+}
+
+/// How much a write brings and what is at its place, as facts of its card: a file at
+/// `revision` of `there` bytes, where that is known, or nothing at 0.
+fn said_of(size: u64, is_behind: bool, revision: u64, there: Option<u64>) -> Vec<Fact> {
+    let now = match there.map(bytes) {
+        _ if revision == 0 => Some(Fact::said("There now", "Nothing")),
+        Some(there) if is_behind => Some(Fact::said("Goes behind", there)),
+        there => there.map(|there| Fact::said("Replaces", there)),
+    };
+    let size = Fact::said("Size", bytes(size));
+    [Some(size), now].into_iter().flatten().collect()
 }
 
 /// A write that a turn asks for.
@@ -53,12 +156,17 @@ impl Writing {
         rows: &impl ScopedRead,
         seen: Option<u64>,
         whole: Digest,
+        brings: Option<&Brings>,
     ) -> Result<Option<About>, Refusal> {
         let there = tree::takes(rows, &self.path, seen, whole)?;
-        Ok(there.map(|there| self.where_it_stands(&there)))
+        let about = there.map(|there| {
+            let shown = brings.map(|it| it.beside(there.revision)).transpose()?;
+            Ok(self.where_it_stands(&there, shown.map(|(writes, _)| writes)))
+        });
+        about.transpose()
     }
 
-    fn where_it_stands(&self, there: &Stands) -> About {
+    fn where_it_stands(&self, there: &Stands, writes: Option<Writes>) -> About {
         let Self {
             path,
             digest,
@@ -66,19 +174,15 @@ impl Writing {
             is_behind,
         } = self;
         let (path, revision) = (path.as_str(), there.revision);
-        let now = match (revision, is_behind) {
-            (0, _) => Fact::said("There now", "Nothing"),
-            (_, true) => Fact::said("Goes behind", bytes(there.size)),
-            (_, false) => Fact::said("Replaces", bytes(there.size)),
-        };
         About {
             digest: Digest::of(format!("{path}\n{digest}\n{is_behind}\n{revision}").as_bytes()),
             what: Doing::Storage {
                 path: path.to_owned(),
                 action: StorageAction::Write,
                 folder: self.path.allowed_with().to_owned(),
+                writes,
             },
-            facts: vec![Fact::said("Size", bytes(*size)), now],
+            facts: said_of(*size, *is_behind, revision, Some(there.size)),
         }
     }
 }
@@ -116,6 +220,7 @@ pub(super) fn deleting(call: &Admitted<FileDelete>, folder: &str, whole: &Whole)
             path: path.clone(),
             action: StorageAction::Delete,
             folder: folder.to_owned(),
+            writes: None,
         },
         facts: all_of(path, whole),
     }

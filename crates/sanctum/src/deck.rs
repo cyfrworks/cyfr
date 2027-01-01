@@ -60,6 +60,7 @@ use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
 use crate::vault::{NO_ENTRY, NOT_NEXT, VaultEntry, known};
+use crate::writes::Writes;
 
 /// Rises with every change to any card: whoever shows cards looks again.
 pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
@@ -319,6 +320,13 @@ pub(crate) struct Shown {
     /// What exactly an ask would do, for as long as it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     payload: Option<String>,
+    /// What a write would leave in a file, for as long as it can still be made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    writes: Option<Writes>,
+    /// Whether a chat is told no more than that it is asked: what it does is read
+    /// in CYFR alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_read_here: bool,
     /// What allowing it always would leave.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     always: Option<Always>,
@@ -483,6 +491,16 @@ fn facts_of(facts: &[ShownFact]) -> Vec<CardFact<'_>> {
     each.collect()
 }
 
+/// What a chat is told in the place of all that is read in CYFR alone.
+fn elsewhere() -> ShownFact {
+    ShownFact {
+        label: "What is written".to_owned(),
+        value: "Shown only in CYFR. Open this card there to read it.".to_owned(),
+        untrusted: false,
+        kind: FactKind::Hidden,
+    }
+}
+
 /// What a chat is told in place of what one message has no room for.
 fn longer() -> ShownFact {
     ShownFact {
@@ -506,7 +524,8 @@ fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, R
         return Ok(true);
     }
     let shown = shown_of(row)?;
-    if surface.chat.is_some() && shown.facts.iter().any(|it| it.kind == FactKind::Hidden) {
+    let is_hidden = shown.facts.iter().any(|it| it.kind == FactKind::Hidden);
+    if surface.chat.is_some() && (is_hidden || shown.is_read_here) {
         return Ok(false);
     }
     let sentence = sentence_of_line(&core.catalog, row);
@@ -800,7 +819,7 @@ pub(crate) fn raise(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 }
 
 /// Takes from `row`, which waits no more, what it was to keep no longer than
-/// that.
+/// that, or of one whose asker is over what nobody can do any more.
 fn forget_passing(row: &mut CardRow) -> Kept<()> {
     // A confirmation keeps the record its person signs, and a restore's list
     // is of names alone.
@@ -809,11 +828,12 @@ fn forget_passing(row: &mut CardRow) -> Kept<()> {
     }
     let unread = |_| StoreError::Corrupt { statement: "CARD" };
     let mut shown: Shown = serde_json::from_str(&row.shown).map_err(unread)?;
-    let all = shown.facts.len();
-    shown.facts.retain(|it| it.kind != FactKind::Passing);
-    if shown.facts.len() < all {
-        row.shown = serde_json::to_string(&shown).map_err(|_| StoreError::Internal)?;
+    shown.writes = None;
+    if !waits(row) {
+        shown.facts.retain(|it| it.kind != FactKind::Passing);
+        shown.payload = None;
     }
+    row.shown = serde_json::to_string(&shown).map_err(|_| StoreError::Internal)?;
     Ok(())
 }
 
@@ -822,7 +842,7 @@ fn forget_passing(row: &mut CardRow) -> Kept<()> {
 /// is told each change in its order, without what its card was to keep only
 /// while it waited (`FactKind::Passing`).
 pub(crate) fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
-    if !waits(row) {
+    if !waits(row) || asker_is_over(row) {
         forget_passing(row)?;
     }
     row.revision += 1;
@@ -1070,12 +1090,16 @@ pub(crate) fn item(
         None
     };
     let catalog = &core.catalog;
-    let mut payload = None;
+    let (mut payload, mut writes) = (None, None);
     let mut undone = None;
     let (kind, title, sentence, facts, signing) = match row.kind {
         // Each keeps its words and its facts in the same shape.
         CardKind::Line | CardKind::Ask | CardKind::News => {
             let mut shown = shown_of(row)?;
+            if surface.chat.is_some() && shown.is_read_here {
+                shown.facts = vec![elsewhere()];
+                shown.writes = None;
+            }
             let sentence = sentence_of_line(catalog, row);
             if waiting && surface.is_told(row) {
                 let asked = (&*shown.title, sentence.as_deref());
@@ -1098,6 +1122,7 @@ pub(crate) fn item(
                 facts.extend(always.versions.map(|it| fact("Always means", it)));
             }
             payload = shown.payload.filter(|_| waiting);
+            writes = shown.writes.filter(|_| waiting).map(Writes::into_wire);
             let kind = match row.kind {
                 CardKind::Ask => system::CardKind::Ask,
                 CardKind::News => system::CardKind::News,
@@ -1133,7 +1158,7 @@ pub(crate) fn item(
     if !surface.is_told(row) {
         // It waits, and is answered in CYFR. What it is about stays there.
         facts.retain(|fact| fact.label == ASKED_FROM && !fact.untrusted);
-        payload = None;
+        (payload, writes) = (None, None);
     }
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     // News of a device is kept from it, and is of no other.
@@ -1168,6 +1193,7 @@ pub(crate) fn item(
         undone,
         verdict: row.verdict,
         verdicts: may,
+        writes,
     })
 }
 
@@ -2180,6 +2206,7 @@ fn named(
             path,
             action,
             declared,
+            writes: _,
         } => {
             let (line, about) = storing(*action, path, declared)?;
             one(line, about)
@@ -2941,13 +2968,19 @@ fn shown(
         let pieces = Fact::whole(label, text).into_iter();
         pieces.map(|it| fact(&it.label, &it.value, it.untrusted))
     };
-    let mut payload = None;
+    let (mut payload, mut what) = (None, None);
     let title = match &line.kind {
         LineKind::Aloud { .. } => "Say this where others read",
         LineKind::Http { .. } => "Send a request",
         LineKind::Credential { .. } => "Use a credential",
-        LineKind::Storage { path, action, .. } => {
+        LineKind::Storage {
+            path,
+            action,
+            writes,
+            declared: _,
+        } => {
             facts.extend(whole("Path", path));
+            what.clone_from(writes);
             match action {
                 StorageAction::Read => "Read a file",
                 StorageAction::Write => "Write a file",
@@ -3087,6 +3120,14 @@ fn shown(
         title: title.to_owned(),
         facts,
         payload,
+        writes: what,
+        is_read_here: matches!(
+            line.kind,
+            LineKind::Storage {
+                action: StorageAction::Write,
+                ..
+            }
+        ),
         always: for_good.then_some(always),
         begun_by,
     };
@@ -3284,6 +3325,9 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         put_away: Vec::new(),
         answered_on: None,
     };
+    if asker_is_over(&row) {
+        forget_passing(&mut row)?;
+    }
     if !is_watched && let Some(card) = waits_already(&rows, &row)? {
         return Ok(Checked::Asked(card));
     }

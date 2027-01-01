@@ -111,7 +111,7 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 .surface .whose .name { color: var(--ink-primary); font-size: 0.95rem; font-weight: var(--weight-semibold); }
 .surface .answers { background: var(--surface-ground); }
 /* What is signed for stands in a box of its own, raised from the ground. */
-.surface dialog :is(dl, pre) { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
+.surface dialog :is(dl, pre.untrusted) { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
 /* The system dims what lies behind its own window, and covers all but the top of it. So the words that say what it asks for have the strongest ink there is, by night too, and large letters, and nothing stands between them. */
 .surface dialog[data-under] { --surface-ground: Canvas; color-scheme: light; }
 [data-under] :is(h2, p, dt, dd) { margin-block: 0; color: CanvasText; font-weight: var(--weight-semibold); }
@@ -140,6 +140,21 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 [data-long] .answers .more { display: block; }
 /* What a card would send is as long as it is, and read in the card's own length. */
 dialog.system pre { max-height: none; }
+/* What a file is written with: each part as the letters it has, and by its ground, its edge and a word whether it is new or taken out. */
+.writes { margin: 12px 0; }
+.file { border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-raised); overflow: hidden; }
+.file > div { padding: 2px 10px 2px 7px; border-left: 3px solid transparent; }
+.file > :first-child { padding-top: 8px; }
+.file > :last-child { padding-bottom: 8px; }
+.file pre { margin: 0; padding: 0; border: 0; background: none; font-size: 0.9rem; line-height: 1.5; min-height: 1.5em; }
+.file p { margin: 0; color: var(--ink-muted); font-size: 0.85rem; }
+.file .same pre { color: var(--ink-secondary); }
+.file .becomes { color: var(--ink-secondary); font-size: 0.8rem; font-weight: var(--weight-semibold); user-select: none; }
+.file .becomes + pre { color: var(--ink-primary); }
+.changes > .gone { border-left-color: var(--status-bad); background: var(--status-bad-soft); }
+.changes > .new { border-left-color: var(--status-good); background: var(--status-good-soft); }
+.writes .shows { margin-top: 8px; max-width: 100%; white-space: normal; font-size: 0.9rem; }
+.unseen { margin: 12px 0 0; }
 /* In a low window, or with large type, the line above and the answers go with what is read, which has the room. */
 @media (max-height: 32rem) {
   .whose, .answers { position: static; }

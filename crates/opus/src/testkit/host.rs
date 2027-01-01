@@ -17,6 +17,7 @@ use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeId, Scop
 use tokio::sync::Semaphore;
 
 use crate::core::storage::Act;
+use crate::files::asks::{Read, Was};
 use crate::files::run::Kept;
 use crate::host::storage::{By, Found, NotBrought, Puts, Room, Tree};
 use crate::host::tools::Declares;
@@ -178,6 +179,20 @@ impl Tree for Papers {
                 drew_on: paper.drew_on.clone(),
             },
         })
+    }
+
+    /// It is no act of the run's, and is neither noted nor refused.
+    fn was<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<Was, Refusal>> {
+        let (by, at, shelf) = (by.clone(), path.to_owned(), self.shelf.clone());
+        let looked = self.store.write(Lane::Normal, move |tx| {
+            let at = (by.enter(tx)?.athanor(), at);
+            let was = lock(&shelf).get(&at).map(|paper| Was {
+                revision: paper.revision,
+                file: Read::Bytes(paper.bytes.clone()),
+            });
+            Ok(was.unwrap_or(Was::NOTHING))
+        });
+        Box::pin(looked)
     }
 
     /// Nobody pays for a test's files.

@@ -104,6 +104,9 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
             path,
             action: _,
             declared,
+            // All that is new was looked through before its person was asked
+            // (`Opus::brought`), and the rest is what the file holds already.
+            writes: _,
         } => vec![path.clone(), declared.clone()],
         LineKind::Secret {
             need,

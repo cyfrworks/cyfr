@@ -5,6 +5,7 @@
 //! they allowed, as often as they allowed it, where they allowed it, and to
 //! the files that they were asked about.
 
+use prima::CardId;
 use sanctum::Caller;
 use sanctum::ops::system::Verdict;
 use sanctum::testing::by_device;
@@ -164,6 +165,77 @@ async fn what_a_write_takes_the_place_of_or_goes_behind_is_on_its_card() {
         json!({ "revision": 2, "size": 4, "already": true })
     );
     assert_eq!(home.cards().await.len(), 2);
+}
+
+impl Home {
+    /// What `card` shows that its write would leave.
+    async fn shows(&self, card: CardId) -> Value {
+        let cards = self.cards().await;
+        let card = cards.into_iter().find(|it| it.card == card);
+        json!(card.expect("it was asked").writes)
+    }
+}
+
+/// What a write would leave is read on its card while that waits, beside what is
+/// there as it is asked, and is nowhere once it is over, however it ended.
+#[tokio::test]
+async fn what_a_turn_writes_is_read_on_its_card_while_that_waits() {
+    let (home, turn) = turn().await;
+    let at = "data/notes/a.md";
+    let asks = async |args: &Value| {
+        let card = home.is_asked(&turn, "file.write", args.clone()).await;
+        (card, home.shows(card).await)
+    };
+    let part = |is: &str, text: &str| json!({ "is": is, "text": text });
+    let first = writes(at, "# Plan\n\ncall Tomas\n");
+    let (card, shown) = asks(&first).await;
+    let all = json!({ "parts": [part("new", "# Plan\n\ncall Tomas")] });
+    assert_eq!(shown, all);
+    home.says(card, Verdict::AllowOnce).await.unwrap();
+    assert_eq!(home.shows(card).await, Value::Null);
+    home.does(&turn, "file.write", first).await.unwrap();
+
+    // Another that came there since is another question, which shows that.
+    let over = writes(at, "# Plan\n\ncall Ann\n");
+    let (card, shown) = asks(&over).await;
+    let changes = |was: &str| {
+        let (stays, comes) = (part("same", "# Plan\n"), part("new", "call Ann"));
+        json!({ "parts": [stays, part("gone", was), comes] })
+    };
+    assert_eq!(shown, changes("call Tomas"));
+    home.puts(home.sender, at, b"# Plan\n\ncall Sam\n").await;
+    home.says(card, Verdict::AllowOnce).await.unwrap();
+    let (again, shown) = asks(&over).await;
+    assert_ne!(again, card);
+    assert_eq!(shown, changes("call Sam"));
+    home.says(again, Verdict::Deny).await.unwrap();
+    assert_eq!(home.shows(again).await, Value::Null);
+
+    let (_, shown) = asks(&adds(at, "pay\n", 17)).await;
+    let behind = [part("same", "# Plan\n\ncall Sam"), part("new", "pay")];
+    assert_eq!(shown, json!({ "parts": behind }));
+    let (_, shown) = asks(&json!({ "path": at, "content": { "base64": "AAE=" } })).await;
+    let says = "What is written is not text. It is not shown here.";
+    assert_eq!(shown, json!({ "beside": says, "parts": [] }));
+
+    // A move and a delete bring nothing.
+    let card = home.is_asked(&turn, "file.delete", path(at)).await;
+    assert_eq!(home.shows(card).await, Value::Null);
+}
+
+/// As much as a card has room for, of a file as long as one may be, and the rest is
+/// counted.
+#[tokio::test]
+async fn a_long_file_is_asked_about_with_what_is_not_shown_of_it() {
+    let (home, turn) = turn().await;
+    let at = "data/notes/a.md";
+    let long = "é".repeat(100_000);
+    let card = home.is_asked(&turn, "file.write", writes(at, &long)).await;
+    let shown = home.shows(card).await;
+    let chars = shown["parts"][0]["text"].as_str().unwrap().chars().count();
+    assert_eq!(chars, 32_768);
+    let says = "67,232 more characters are not shown here.";
+    assert_eq!(shown["beside"], says);
 }
 
 /// What would change nothing and what cannot be done are answered as anyone
