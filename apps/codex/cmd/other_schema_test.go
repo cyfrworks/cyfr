@@ -89,7 +89,6 @@ const filesFirst = "Its files are on its Files page: download the ones you want 
 // upForced is cyfr up --force in CYFR's folder.
 func upForced(t *testing.T) error {
 	t.Helper()
-	t.Cleanup(upAsTyped)
 	_, err := runCommand(t, t.Context(), "up", "--force", "--no-pull")
 	return err
 }

@@ -42,7 +42,8 @@ var setupLinkCmd = &cobra.Command{
 // stack's lock and after recovery, CYFR stopped where it runs, the link made
 // (mintSetupToken), CYFR started again, whatever became of the link, and the
 // link printed last, for the CYFR app too where the private link is on
-// (setupInApp). A CYFR that runs is stopped only once a person said yes.
+// (setupInApp). Where that is on, what it goes through is said of a stopped CYFR
+// too (relaySaid). A CYFR that runs is stopped only once a person said yes.
 // One that started again on this machine alone has its link at the address it
 // has here, and that start's sentence and exit status are the command's.
 func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
@@ -144,6 +145,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		fmt.Fprintln(out, "It opens once CYFR runs. Start it with cyfr up.")
 		if head.Link() {
 			fmt.Fprintln(out, "For a link for the CYFR app, on any computer, run `cyfr setup-link` again once CYFR runs. This one then stops working.")
+			fmt.Fprintln(out, relaySaid())
 		}
 	}
 	return started

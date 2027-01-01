@@ -128,7 +128,6 @@ func TestAnInterruptedStepPrintsItsSentence(t *testing.T) {
 	}
 	useFakeEngine(t)
 	standInMachine(t)
-	t.Cleanup(func() { _ = upCmd.Flags().Set("no-pull", "false") })
 	askTerminal = func() bool { return true }
 	askInput = noInput{t}
 	out, err := runCommand(t, interruptAtSudo(t, &machine.authenticate), "up", "--no-pull")
