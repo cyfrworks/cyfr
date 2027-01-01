@@ -198,9 +198,9 @@ function Left {
 # What no removal takes: the copy of itself the uninstaller goes on as, which
 # cannot remove itself, and what Windows notes of any program that ran and of
 # any scheme that was opened. On Arm it runs the installer by emulation, and
-# the plugins that unpacked stay.
+# the plugins that unpacked stay, with its pages nsDialogs too.
 $always = "\\AppData\\Local\\Temp\\~nsu\d*\.tmp(\\Un\.exe)?$|\\Windows\\Shell\\MuiCache( : |$)|\\CurrentVersion\\ApplicationAssociationToasts( : |$)"
-if ($Architecture -eq "Arm64") { $always += "|\\AppData\\Local\\Temp\\ns\w+\.tmp(\\(System|nsis_tauri_utils)\.dll)?$" }
+if ($Architecture -eq "Arm64") { $always += "|\\AppData\\Local\\Temp\\ns\w+\.tmp(\\(System|nsis_tauri_utils|nsDialogs)\.dll)?$" }
 
 # Something else has the shortcuts open, as Windows has files it takes note of,
 # and lets others do with the first and with the second what it says.
