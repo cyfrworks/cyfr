@@ -50,14 +50,16 @@ jobs:
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: always()
       with:
-        name: pictures-mended-x64
+        name: pictures-mended-x64-${{ matrix.planted }}
         path: pictures
     strategy:
       fail-fast: false
       matrix:
         planted:
-        - ''
-    name: mended-x64
+        - '1'
+        - '2'
+        - '3'
+    name: mended-x64 ${{ matrix.planted }}
 'on':
   push:
     branches:

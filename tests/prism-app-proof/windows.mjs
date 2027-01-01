@@ -150,7 +150,7 @@ const WINDOWS = {
       },
       /** They open the list of licences from the app's menu, in what their Windows opens a text with, and close that. */
       async opensLicences() {
-        await desk.presses("menu item", "CYFR");
+        await desk.presses("menu", "CYFR");
         await desk.presses("menu item", "Licences");
         await desk.sees("licences.txt", "notepad");
         await desk.picture("licences");
