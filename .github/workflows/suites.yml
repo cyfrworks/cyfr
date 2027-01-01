@@ -380,7 +380,9 @@ jobs:
       matrix:
         include:
           # Apple silicon, the only Mac CYFR is for.
+          # The newest macOS, and the one before, which many still have.
           - { system: macOS, runner: macos-latest }
+          - { system: macOS 15, runner: macos-15 }
           - { system: Windows on amd64, runner: windows-latest }
           - { system: Windows on arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}

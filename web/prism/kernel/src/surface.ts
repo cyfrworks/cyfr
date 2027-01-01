@@ -63,6 +63,7 @@ const NOTES: Record<string, [said: string, does?: "again" | "browser" | "open"]>
   waits: ["It waits for you to let this computer in.", "browser"],
   later: ["It cannot let this computer in now, and is asked again."],
   untrusted: ["Its certificate is none that this computer trusts, so nothing is sent there."],
+  elsewhere: ["It says that it is at another address than this one, so this computer does not sign in there. Whoever runs it can put that right."],
   refused: ["It did not let this computer in.", "again"],
   ended: ["This CYFR no longer lets this computer in.", "again"],
   no_home: ["What answers at this address is no CYFR.", "again"],
