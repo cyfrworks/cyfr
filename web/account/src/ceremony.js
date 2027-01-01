@@ -70,10 +70,20 @@ async function within(limit, timers, ask) {
   }
 }
 
-/** The ceremonies at `rpId` over `credentials`. */
-export function passkeys(credentials, rpId, {limit = LIMIT_MS, timers = globalThis} = {}) {
+/** The ceremonies at `rpId` over `credentials`. `signals` is the browser's `PublicKeyCredential`, by which it is told of a passkey to delete. */
+export function passkeys(credentials, rpId, {limit = LIMIT_MS, timers = globalThis, signals = globalThis.PublicKeyCredential} = {}) {
   return {
     rpId,
+
+    /**
+     * Have the browser delete the passkey `credentialId` (base64url), or hide
+     * it, for good: no account is opened by it and none ever will be. Not every
+     * browser can (Chrome and Edge from 132 and Safari from 26 do, Firefox does
+     * not), nor every password manager, and none says whether it did.
+     */
+    async unknown(credentialId) {
+      await signals?.signalUnknownCredential?.({rpId, credentialId}).catch(() => {})
+    },
 
     /**
      * An assertion over `challenge` (bytes) by a passkey of this host,

@@ -50,11 +50,13 @@ import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, showRows, 
 const AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in."
 
 export class Recovery {
-  /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
+  /** The account a typed code recovers; throws `not_a_code`, `typo`, `code_replaced` or, where there is none, as before its person finished getting their @name, `code_of_none`. */
   static async open(env, place, text) {
     const {identifier, key} = await readCode(text)
     const recovery = new Recovery(env, place, identifier, key)
-    await recovery.reread({mending: true})
+    await recovery.reread({mending: true}).catch((error) => {
+      throw error.reason === "not_found" ? new Refusal("code_of_none") : error
+    })
     return recovery
   }
 

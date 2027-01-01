@@ -7,7 +7,8 @@
 // saving a recovery code may take longer, so the request's time stops nothing
 // here: once the name is the account's, the page answers a request that still
 // lasts, with the passkey just made and no other, and leads back from a late
-// one to the CYFR, which asks anew. Either way it names the CYFR first: the
+// one to the CYFR, which asks anew, also where it runs out while somebody only
+// looks at the page. Either way it names the CYFR first: the
 // link here may be anybody's. With `device=`, the CYFR app's request that the
 // device page sent along, the browser goes back there with it once the name is
 // the account's, or, where the app takes no answer any more, its person is led
@@ -38,21 +39,25 @@
 // claimed in another tab, is done with that one. The recovery key stays in page memory until the name is
 // reconciled; a resume in a new tab asks for the code to re-derive it.
 // The account never depends on the name. A tab closed before "I saved it"
-// sent nothing and kept nothing; the passkey it made stays in the
-// browser's passkey store, on no account.
+// sent nothing, and its account can never be: what it was made with is gone. So
+// the browser asks before it leaves the page then. The passkey stays in the
+// browser's passkey store, on no account, and this browser noted it: the page
+// opened again says so, and has the browser delete it where it can
+// (`unfinished.js`).
 
-import {Refusal, refuse} from "../encoding.js"
+import {Refusal, b64, refuse} from "../encoding.js"
 import {genesis, identifier as identifierOf, next, passkeyAdded, signWith, userId, walk} from "../identity.js"
 import {attempts} from "../attempts.js"
 import {remembered} from "../remembered.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
-import {here, showAccount} from "./common.js"
+import {here, showAccount, untilOver} from "./common.js"
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
-import {goBack, isLate, showAsked, sign} from "./sign.js"
+import {goBack, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readConfig, readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
+import {unfinished} from "../unfinished.js"
 import {$, attempt, copiesCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only, say, showWayBack, stillWaits, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
@@ -110,8 +115,13 @@ export class Creation {
     this.directory = directory
     this.registry = registry
     this.attempts = attempts(env.storage, env.now)
+    this.unfinished = unfinished(env)
     this.key = null
     this.attempt = null
+    /** Tells this browser's other pages that this one goes on with the account no more (`begins`). */
+    this.ends = () => {}
+    /** Whether a passkey is made whose code nobody said they saved. */
+    this.isUnsaved = false
   }
 
   /** The name `typed`, which can be claimed: throws as `readName` does, or `name_taken`. */
@@ -128,7 +138,8 @@ export class Creation {
    * its key, create the passkey and sign its `add_key` and the two registry
    * requests, all held in memory, and resolve to the code to show. A
    * passkey the browser cannot make, or hands over without its key, rejects
-   * here, before the code exists on screen, and leaves nothing behind.
+   * here, before the code exists on screen, and leaves nothing behind. One
+   * that is made is noted at once.
    */
   async begin(name) {
     const {secret, key} = await drawRecovery(this.env.random)
@@ -136,7 +147,9 @@ export class Creation {
       const first = await signWith(genesis({directory: this.config.directory, recovery: [key.pubText], at: this.env.now(), signer: key.signer}), key)
       const identifier = await identifierOf(first)
       const accepted = this.config.policy?.version ?? null
+      this.ends = this.unfinished.begins(identifier)
       const {credentialId, pub, aaguid} = await this.env.passkeys.create({userId: userId(identifier), name: `@${name}`, challenge: this.env.random(32)})
+      this.attempts.note({identifier, credential_id: b64(credentialId), name})
       const {state} = await walk([first])
       const entry = next(state, "add_key", await passkeyAdded({pub, credentialId, aaguid}), {at: this.env.now(), signer: key.signer})
       this.key = key
@@ -148,10 +161,11 @@ export class Creation {
         claim: await this.signed("handle.claim", {handle: name}),
         step: "register"
       }
-      return await codeFor(identifier, secret)
+      const code = await codeFor(identifier, secret)
+      this.isUnsaved = true
+      return code
     } catch (error) {
-      this.key = null
-      this.attempt = null
+      this.leave()
       throw error
     } finally {
       secret.fill(0)
@@ -160,13 +174,23 @@ export class Creation {
 
   /** "I saved it": keep the attempt in this browser; it is sent next. */
   savedCode() {
+    this.isUnsaved = false
     this.attempts.save(this.attempt)
+    this.attempts.forget(this.attempt.identifier)
+  }
+
+  /** Nobody goes on with the account here: what it is made with is gone from this page. */
+  leave() {
+    Object.assign(this, {key: null, attempt: null, isUnsaved: false})
+    this.ends()
   }
 
   /** Continue the first of the attempts `kept` in this browser whose code the person typed. */
   async resume(kept, text) {
     const {identifier, key} = await readCode(text)
     const attempt = kept.find((one) => one.identifier === identifier) ?? refuse("other_code")
+    this.ends()
+    this.ends = this.unfinished.begins(identifier)
     this.key = key
     this.attempt = attempt
   }
@@ -326,6 +350,8 @@ export async function run(doc, env) {
     showAsked(doc, "return-what", request)
     $(doc, "continue").textContent = `Open ${request.audience}`
   }
+  // Whether the request's time is over, once the name is the account's.
+  let isReturnOver = () => false
   // The name is the account's: the page's address is from here on the one its
   // new passkey is used at, so that loaded again it makes no second account.
   const finish = () => {
@@ -342,9 +368,11 @@ export async function run(doc, env) {
       return ends("done-late")
     }
     if (!request) return ends("done")
-    if (!isLate(request, env.now())) return ends("done-return")
-    showWayBack(doc, request)
-    ends("done-late")
+    isReturnOver = untilOver(doc, env, request.expires_at, () => {
+      showWayBack(doc, request)
+      ends("done-late")
+    })
+    if (!isReturnOver()) ends("done-return")
   }
 
   // The box for terms that changed is empty each time they are shown, and the
@@ -387,6 +415,12 @@ export async function run(doc, env) {
     }
   }
 
+  // One that was made here before for nothing is told of beside what makes the next.
+  creation.unfinished.untold(creation.directory).then((names) => {
+    if (names.length === 0) return
+    const called = [...new Set(names)].map((name) => `@${name}`).join(" and ")
+    say(doc, "unfinished-note", `You did not finish getting ${called}, so the passkey made for it opens nothing. If your password manager still has it, delete it there first.`)
+  })
   const kept = creation.attempts.list()
   if (kept.length > 0) {
     $(doc, "resume-name").textContent = kept.map(({name}) => `@${name}`).join(" or ")
@@ -412,14 +446,23 @@ export async function run(doc, env) {
       const code = await creation.begin(name)
       drawCode(doc, $(doc, "code"), code)
       copiesCode($(doc, "copy"), code)
+      env.asksToLeave(true)
       only(doc, "show-code")
     })
   )
+  env.leaving(() => {
+    if (!creation.isUnsaved) return
+    creation.leave()
+    $(doc, "code").replaceChildren()
+    copiesCode($(doc, "copy"))
+    env.anewAfter()
+  })
   $(doc, "print").addEventListener("click", () => env.print())
   const saved = $(doc, "saved")
   saved.addEventListener("click", () =>
     attempt(doc, saved, "code-error", async () => {
-      await creation.savedCode()
+      creation.savedCode()
+      env.asksToLeave(false)
       $(doc, "code").replaceChildren()
       await proceed()
     })
@@ -443,5 +486,13 @@ export async function run(doc, env) {
   )
 
   const go = $(doc, "continue")
-  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env, creation.made()))))
+  go.addEventListener("click", () =>
+    attempt(doc, go, "return-error", async () => {
+      try {
+        await goBack(request, env, () => sign(request, env, creation.made()))
+      } catch (error) {
+        if (!isReturnOver()) throw error
+      }
+    })
+  )
 }
