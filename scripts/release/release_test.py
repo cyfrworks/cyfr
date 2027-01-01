@@ -6,7 +6,7 @@
 
     python3 -I scripts/release/release_test.py
 """
-import base64, hashlib, json, os, re, shutil, struct, subprocess, sys, tarfile, tempfile, unittest
+import base64, hashlib, itertools, json, os, re, shutil, struct, subprocess, sys, tarfile, tempfile, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -209,6 +209,118 @@ class App(unittest.TestCase):
         self.assertEqual((said.returncode, said.stdout), (1, ""), said)
         self.assertRegex(said.stderr, "^refused: .*" + why)
 
+    def made_for(self, **env):
+        """What desktop.yml reads: the processors of each kind, each system that
+        something is compiled for, and the homes."""
+        said = {name: json.loads(of) for name, of in (line.split("=", 1) for line in self.passes("systems", **env).splitlines())}
+        self.assertTrue(all(system.startswith(it["kind"] + "-") for it in said["dial"] for system in it["systems"].split()))
+        return said["macos"], said["windows"], said["linux"], {system for it in said["dial"] for system in it["systems"].split()}, said["homes"]
+
+    def test_what_is_left_out_is_not_made(self):
+        """Nothing is compiled, and no home made, for a system that is not in the
+        release: whatever became of that, the others would wait for it."""
+        self.own()
+        for size in range(1, len(self.SYSTEMS) + 1):
+            for let_in in itertools.combinations(self.SYSTEMS, size):
+                with self.subTest(let_in):
+                    self.let_in(*let_in)
+                    *kinds, compiled, homes = self.made_for(FOR_RELEASE="true")
+                    self.assertEqual({f"{kind}-{it}" for kind, its in zip(("macos", "windows", "linux"), kinds) for it in its}, set(let_in))
+                    self.assertEqual(compiled, set(let_in))
+                    self.assertEqual(homes, sorted({"arm64" if it.endswith("arm64") else "amd64" for it in let_in}))
+
+    def test_a_version_is_in_one_order_everywhere(self):
+        """The app goes by SemVer and a package by its system's own rule. Of the
+        versions that are let in both put any two in the same order; of others
+        they do not, and nothing is made."""
+        def semver(version):
+            number, _, pre = version.partition("-")
+            parts = [(0, int(it), "") if it.isdigit() else (1, 0, it) for it in pre.split(".") if it]
+            return [int(it) for it in number.split(".")], not pre, parts
+
+        versions = [f"{number}{pre}" for number in ("0.5.0", "0.5.1", "0.10.0", "1.0.0")
+                    for pre in ("", *(f"-{kind}.{nth}" for kind in ("alpha", "beta", "rc") for nth in (0, 1, 2, 9, 10, 11, 100)))]
+        packed = lambda version: version.replace("-", "~", 1)
+        later = {}
+        if shutil.which("dpkg"):
+            later["dpkg"] = lambda one, other: subprocess.run(["dpkg", "--compare-versions", packed(one), "gt", packed(other)]).returncode == 0
+        if shutil.which("rpm"):
+            later["rpm"] = lambda one, other: subprocess.run(["rpm", "--eval", f'%{{lua:print(rpm.vercmp("{packed(one)}", "{packed(other)}"))}}'],
+                                                             capture_output=True, text=True, check=True).stdout.strip() == "1"
+        ordered = sorted(versions, key=semver)
+        for name, is_later in later.items():
+            for one, other in itertools.pairwise(ordered):
+                with self.subTest(name, one=one, other=other):
+                    self.assertTrue(is_later(other, one) and not is_later(one, other))
+            # As the one that the rule is for is.
+            self.assertTrue(is_later("0.5.0-alpha10", "0.5.0-alpha2") and semver("0.5.0-alpha10") < semver("0.5.0-alpha2"), name)
+        self.own()
+        for version in versions:
+            self.of(version)
+            self.passes("systems", FOR_RELEASE="true")
+        for version in ("0.5.0-alpha10", "0.5.0-alpha", "0.5.0-alpha.1.2", "0.5.0-1", "0.5.0-Alpha.1", "0.5.0-rc.1-1", "0.5.0-x-y-z.--"):
+            with self.subTest(version):
+                self.of(version)
+                self.refused("is not in the same place among the versions", "systems", FOR_RELEASE="true")
+                self.refused("is not in the same place among the versions", "systems")
+
+    def test_each_linux_that_is_promised_is_run(self):
+        """The oldest of each that a release names is a row that its package is
+        installed and opened on."""
+        rows = re.search(r"(?m)^        system: \[(.*)\]$", (ROOT / ".github/workflows/desktop.yml").read_text())[1].split(", ")
+        named = re.findall(r"(\w+) ([\d.]+) or later", (ROOT / "scripts/release/app.py").read_text().partition("FILES = ")[2].splitlines()[0])
+        linux = [f"{name} {of}" for name, of in named if name != "macOS"]
+        self.assertEqual(sorted(name for name, _ in named), ["Debian", "Fedora", "Ubuntu", "macOS"])
+        for it in linux:
+            self.assertIn(it, rows)
+            self.assertIn(f"{it} or later", (ROOT / "README.md").read_text())
+
+    def test_how_a_person_checks_one(self):
+        """The README's own lines hold the one file that they name to the signed
+        list, and the command after them installs that file, whatever else lies
+        beside it."""
+        readme = (ROOT / "README.md").read_text().partition("### Check it and install it")[2].partition("### Sign in")[0]
+        lines = {name: text for name, text in re.findall(r"```(powershell|bash)\n(.*?)```", readme, re.DOTALL)}
+        home, tools = self.folder / "home", self.folder / "tools"
+        downloads = home / "Downloads"
+        downloads.mkdir(parents=True)
+        tools.mkdir()
+        for name in ("cosign", "sudo"):
+            (tools / name).write_text(f'#!/bin/sh\nprintf "%s " "$@" >"{self.folder}/{name}"\n[ {name} = sudo ] || exit "$(cat "{self.folder}/signed")"\necho "Verified OK" >&2\n')
+            (tools / name).chmod(0o755)
+        run = {"bash": ["bash", "-c"]}
+        if shutil.which("pwsh"):
+            run["powershell"] = ["pwsh", "-NoProfile", "-Command"]
+        for shell, ours, others in (("bash", "CYFR-0.5.0-alpha.1-linux-amd64.deb", ["CYFR-0.4.0-linux-amd64.deb", "CYFR-0.5.0-alpha.1-linux-arm64.deb"]),
+                                    ("bash", "CYFR-0.5.0-linux-arm64.rpm", ["CYFR-0.5.0-linux-amd64.rpm"]),
+                                    ("powershell", "CYFR-0.5.0-alpha.1-windows-x64.exe", ["CYFR-0.5.0-alpha.1-windows-arm64.exe"])):
+            if shell not in run:
+                continue
+            sums = lambda *names: "".join(f"{hashlib.sha256(name.encode()).hexdigest()}  {name}\n" for name in names)
+            release = re.fullmatch(r"CYFR-(.+)-(?:linux|windows)-.+", ours)[1]
+            for what, held, signed, listed, good in (
+                    ("its own", ours, 0, sums(*others, ours), True), ("changed", "changed", 0, sums(*others, ours), False),
+                    ("one that is not in the list, beside some that are", ours, 0, sums(*others), False),
+                    ("with the bytes of another", others[0], 0, sums(*others, ours), False),
+                    ("in a list that nobody signed", ours, 1, sums(*others, ours), False)):
+                with self.subTest(ours, what=what):
+                    for file in (*downloads.iterdir(), self.folder / "sudo"):
+                        file.unlink(missing_ok=True)
+                    for name in others:
+                        (downloads / name).write_text(name)
+                    (downloads / ours).write_text(held)
+                    (downloads / "checksums.txt").write_text(listed)
+                    (self.folder / "signed").write_text(str(signed))
+                    text = re.sub(r"CYFR-0\.5\.0-[a-z]+-[a-z0-9]+\.[a-z]+", ours, lines[shell])
+                    self.assertIn(ours, text)
+                    said = subprocess.run([*run[shell], text], cwd=home, capture_output=True, text=True, env={**os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"})
+                    self.assertIn(f"/release.yml@refs/tags/{release} ", (self.folder / "cosign").read_text())
+                    self.assertEqual([line for line in said.stdout.splitlines() if line.endswith(": OK")], [f"{ours}: OK"] if good else [], said)
+            if shell == "bash":
+                command = re.search(r"`(sudo %s install \"\./.*?)`" % {"deb": "apt", "rpm": "dnf"}[ours[-3:]], readme)[1]
+                subprocess.run(["bash", "-c", f"{text}\n{command}"], cwd=home, env={**os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"}, capture_output=True)
+                self.assertEqual((self.folder / "sudo").read_text().split()[1:], ["install", f"./{ours}"])
+
     def test_the_tree_s_own_setting(self):
         said = json.loads((ROOT / "apps/prism/package/released.json").read_text())
         self.assertEqual(list(said), self.SYSTEMS)
@@ -237,7 +349,7 @@ class App(unittest.TestCase):
         own, let_in = self.own(), ["macos-arm64", "windows-x64", "linux-amd64"]
         self.assertEqual((self.folder / "key").stat().st_mode & 0o777, 0o600)
         self.let_in(*let_in)
-        self.assertEqual(self.passes("systems", FOR_RELEASE="true"), 'macos=["arm64"]\nwindows=["x64"]\nlinux=["amd64"]\n')
+        self.assertEqual(self.made_for(FOR_RELEASE="true"), (["arm64"], ["x64"], ["amd64"], {"macos-arm64", "windows-x64", "linux-amd64"}, ["amd64", "arm64"]))
         self.pack_app("1.2.3", let_in, b"a signature")
         self.passes("packed", self.app_folder, FOR_RELEASE="true")
         self.passes("sign", self.app_folder, **own)
@@ -261,9 +373,9 @@ class App(unittest.TestCase):
             "- **Windows, on most PCs (Intel or AMD):** `CYFR-1.2.3-windows-x64.exe`",
             "- **Windows, on an Arm processor:** not in this release. Not windows-arm64 yet.",
             "- **Ubuntu 24.04 or later and Debian 13 or later, on most PCs (Intel or AMD):** `CYFR-1.2.3-linux-amd64.deb`",
-            "- **Fedora 40 or later, on most PCs (Intel or AMD):** `CYFR-1.2.3-linux-amd64.rpm`",
+            "- **Fedora 44 or later, on most PCs (Intel or AMD):** `CYFR-1.2.3-linux-amd64.rpm`",
             "- **Ubuntu 24.04 or later and Debian 13 or later, on an Arm processor:** not in this release. Not linux-arm64 yet.",
-            "- **Fedora 40 or later, on an Arm processor:** not in this release. Not linux-arm64 yet.",
+            "- **Fedora 44 or later, on an Arm processor:** not in this release. Not linux-arm64 yet.",
         ])
         self.assertTrue(said.endswith("\n\nAnywhere else, open your CYFR in a browser. It needs no app.\n"))
         self.assertIn("\n\nA few computers with Windows 10 need Microsoft Edge WebView2 first.", said)
@@ -320,7 +432,7 @@ class App(unittest.TestCase):
         for args in (["systems"], ["trusts"]):
             self.refused("no key of its own", *args, FOR_RELEASE="true")
         test = self.passes("trusts")
-        self.assertEqual(self.passes("systems"), 'macos=["arm64"]\nwindows=["x64", "arm64"]\nlinux=["amd64", "arm64"]\n')
+        self.assertEqual(self.made_for(), (["arm64"], ["x64", "arm64"], ["amd64", "arm64"], set(self.SYSTEMS), ["amd64", "arm64"]))
         self.let_in("macos-arm64")
         self.pack_app("1.2.3-test")
         for args in (["packed"], ["sign"], ["held"]):

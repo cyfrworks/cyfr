@@ -9,8 +9,9 @@
 # publishes (one that may write a tag, a release, a package or an
 # attestation) needs every one of the checks itself, not through another
 # job, under a condition no red or cancelled need passes and only a tag's
-# push does; the builds push by digest alone, what no tag names, and the last
-# job is the one that gives a tag. The suites it calls are full.yml's, word
+# push does; the builds push by digest alone, what no tag names. What is made of
+# the release goes into a draft, and one job shows it, once every other that has
+# a part in it is done, and does nothing else (check_shown_once). The suites it calls are full.yml's, word
 # for word and machine for machine, on the images the builds pushed. It can
 # neither be cancelled nor let a failure pass, reads no secret but the token
 # GitHub makes for the run and those it hands to the desktop app's workflow,
@@ -29,10 +30,12 @@
 # digest this run pushed. The merge takes its image's two digests by exact
 # name and attests what it printed; the CLI release packs the scaffold and
 # writes release.json from the merged digests, validates it, signs it and
-# then runs GoReleaser, which publishes, as its last step: what comes after
-# begins from the published checksums in a job of its own, so that a release
-# is made once however often the rest is tried (check_retries); and the tags
-# name the merged digests.
+# then runs GoReleaser, which makes a draft of it; the attestation and the
+# provenance of its checksums go into that, and only then is it shown. What its
+# images are called comes after, from the release itself (names.yml, which is
+# exactly NAMES below). tests/ci-release-cut-test.py runs those jobs and cuts them
+# off at every write, and tests/ci-release-proofs-test.py has the proofs' own
+# verifiers look.
 #
 # The desktop app (desktop.yml): Apple's keys are read in one step of one job
 # (mac-sign), and the certificate in one of another before it (mac-key), which
@@ -98,6 +101,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 RELEASE = os.path.join(WORKFLOWS, "release.yml")
+NAMES_YML = os.path.join(WORKFLOWS, "names.yml")
 FULL = os.path.join(WORKFLOWS, "full.yml")
 SUITES = os.path.join(WORKFLOWS, "suites.yml")
 CODEX_CI = os.path.join(WORKFLOWS, "codex-ci.yml")
@@ -253,7 +257,7 @@ ASKS = "signer"
 COMMIT_RUN = 'scripts/ci/release-commit.sh "$GITHUB_SHA"'
 # The release job asks it again right before the first thing that is public,
 # for GitHub keeps the tag check's answer when a run's failed jobs are run
-# again. No job after it does: the release is out by then.
+# again, and scripts/release/publish.py does as it shows the release.
 MAY_RELEASE = {"env": {"GH_TOKEN": "${{ github.token }}"}, "run": COMMIT_RUN}
 TAG_RUN = """set -euo pipefail
 declared=$(scripts/release/version.sh) || {
@@ -334,6 +338,12 @@ LOGIN = {"uses": "docker/login-action", "with": {
 SCAN = {"uses": "aquasecurity/trivy-action", "env": {"TRIVY_IMAGE_SRC": "docker"}, "with": {
     "version": "v0.77.0", "cache": False, "image-ref": PULLED, "format": "table", "exit-code": "1", "severity": "CRITICAL,HIGH",
     "ignore-unfixed": True, "trivyignores": ".trivyignore.yaml"}}
+# Before anything of a release is signed, and for a candidate as well: each
+# image is had by whoever is signed in nowhere.
+ANYBODY = {"env": {"IMAGE": "${{ matrix.image }}", "DIGEST": "${{ steps.build.outputs.digest }}", "ARCH": "${{ matrix.arch }}"},
+           "run": 'python3 -I scripts/release/publish.py pulls "$IMAGE" "$DIGEST" "linux/$ARCH"'}
+ANYBODY_BOTH = {"env": {"IMAGE": "${{ matrix.image }}", "DIGEST": "${{ steps.manifest.outputs.digest }}"},
+                "run": 'python3 -I scripts/release/publish.py pulls "$IMAGE" "$DIGEST" linux/amd64 linux/arm64'}
 PULL = {"env": {"PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "SET_OUT": PULLED},
         "run": 'scripts/ci/candidate-image.sh "$PUSHED" "$DIGEST" "$SET_OUT"'}
 BOOTS = {"env": {"IMAGE": "${{ matrix.image }}", "SET_OUT": PULLED}, "run": 'scripts/ci/image-boots.sh "$IMAGE" "$SET_OUT"'}
@@ -345,9 +355,9 @@ RECORD = {"env": {"PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}
 
 # What a later job reads is there for as long as GitHub lets a run's failed
 # jobs be run again.
-def artifact_up(name, path):
+def artifact_up(name, path, **more):
     return {"uses": "actions/upload-artifact", "with": {
-        "name": name, "path": path, "if-no-files-found": "error", "retention-days": 30}}
+        "name": name, "path": path, "if-no-files-found": "error", "retention-days": 30, **more}}
 
 
 def artifact_down(name, path):
@@ -365,13 +375,12 @@ def build(**given):
 
 
 HAND_ON = artifact_up("digest-${{ matrix.image }}-${{ matrix.arch }}", "digest/${{ matrix.arch }}")
-# The merge hands its printed digest to the CLI release and to the tags.
+# The merge hands its printed digest to the CLI release.
 RECORD_RUN = 'mkdir -p merged\necho "$DIGEST" > merged/digest\n'
 MERGE_RUN = (
     'digest=$(scripts/ci/merge-image.sh "$IMAGE" "$(cat digests/amd64)" "$(cat digests/arm64)")\n'
     'echo "digest=$digest" >> "$GITHUB_OUTPUT"\n'
 )
-NAME_RUN = 'scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/digest)"'
 # The CLI release's manifest steps, in this order: the scaffold pinned to
 # the merged digests, release.json written once, checked, then signed.
 # release.json and its bundle live outside the checkout, in
@@ -406,9 +415,16 @@ SIGN_RUN = (
     '--bundle "$RUNNER_TEMP/release/release.json.sigstore.json" '
     '"$RUNNER_TEMP/release/release.json"'
 )
-# What comes after the publication begins from what was published, once it
-# verifies (scripts/ci/published-checksums.sh).
-PUBLISHED_RUN = 'scripts/ci/published-checksums.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt"'
+# The draft (scripts/release/publish.py): what an earlier run left is removed
+# before it is made, its attestation and provenance are added, and it is shown.
+MAY_WRITE = {"GH_TOKEN": "${{ github.token }}"}
+CLEAR = {"env": MAY_WRITE, "run": 'python3 -I scripts/release/publish.py clear "$GITHUB_REF_NAME" "$GITHUB_SHA"'}
+COMPLETE = {"env": MAY_WRITE, "run": 'python3 -I scripts/release/publish.py add "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP"/last/*'}
+GONE = {"if": "failure() && steps.provenance.outcome == 'failure'",
+        "run": 'echo "::error::the run keeps the provenance for five days. Where it is older, run all of its jobs again (gh run rerun), and not the failed ones alone: that makes it anew"\n'}
+SHOW = {"env": MAY_WRITE, "run": 'python3 -I scripts/release/publish.py publish "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/proved/proved-against"'}
+SUMS = "${{ runner.temp }}/checksums.txt"
+ATTESTATION = SUMS + ".attestation.json"
 HASH_RUN = 'hashes=$(base64 -w0 < "$RUNNER_TEMP/checksums.txt")\necho "hashes=$hashes" >> "$GITHUB_OUTPUT"\n'
 GORELEASER_STEP = {"uses": "goreleaser/goreleaser-action", "with": {
     "version": "v2.20.4", "args": "release --clean --release-notes ${{ runner.temp }}/release/notes.md", "workdir": "apps/codex"},
@@ -445,7 +461,7 @@ JOBS = {
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
         build(file="${{ matrix.file }}", **{
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
-        PULL, SCAN, BOOTS, NAMESAKES, RECORD, HAND_ON,
+        ANYBODY, PULL, SCAN, BOOTS, NAMESAKES, RECORD, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {
         "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
@@ -456,7 +472,7 @@ JOBS = {
         build(file="scripts/release/enterprise.Dockerfile", **{
             "build-contexts": "hosting=enterprise",
             "build-args": "CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}\nVERSION=${{ needs.version.outputs.version }}\n"}),
-        PULL, SCAN, BOOTS, RECORD, HAND_ON,
+        ANYBODY, PULL, SCAN, BOOTS, RECORD, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {"image": [ENTERPRISE], "arch": ARCHES, "include": MACHINES}}),
     # What an update of the app is, signed once every check has passed, on a
     # machine that compiles and opens nothing. A candidate's is signed too, so
@@ -470,38 +486,58 @@ JOBS = {
         "contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}, [
         CHECKOUT, LOGIN,
         artifact_down("digest-${{ matrix.image }}-amd64", "digests"), artifact_down("digest-${{ matrix.image }}-arm64", "digests"),
-        {"id": "manifest", "env": {"IMAGE": PUSHED}, "run": MERGE_RUN},
+        {"id": "manifest", "env": {"IMAGE": PUSHED}, "run": MERGE_RUN}, ANYBODY_BOTH,
         {"uses": "actions/attest-build-provenance", "with": {
             "subject-name": PUSHED, "subject-digest": "${{ steps.manifest.outputs.digest }}", "push-to-registry": True}},
         {"env": {"DIGEST": "${{ steps.manifest.outputs.digest }}"}, "run": RECORD_RUN},
         artifact_up("merged-${{ matrix.image }}", "merged/digest"),
     ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
     "release": on_a_runner([TAG_JOB, "merge", "updates", *CHECKS], {
-        "actions": "read", "contents": "write", "id-token": "write"}, [
-        {**CHECKOUT, "with": {"fetch-depth": 0}},
+        "actions": "read", "contents": "write", "id-token": "write", "packages": "read"}, [
+        {**CHECKOUT, "with": {"fetch-depth": 0}}, LOGIN,
         {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
         artifact_down("proved-against", "${{ runner.temp }}/proved"), by_number("${{ needs.updates.outputs.app }}", "${{ runner.temp }}/release/app"),
         {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, APP_HELD, MAY_RELEASE, STILL_LAST, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
-        {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
+        {"run": PRISM_KERNEL_RUN}, CLEAR, GORELEASER_STEP, artifact_up("checksums", "apps/codex/dist/checksums.txt", overwrite=True),
     ], when=FOR_A_TAG),
     "attest": on_a_runner(["release", *CHECKS], {"contents": "read", "id-token": "write", "attestations": "write"}, [
-        CHECKOUT, {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
-        {"run": PUBLISHED_RUN},
-        {"uses": "actions/attest-build-provenance", "with": {"subject-path": "${{ runner.temp }}/checksums.txt"}},
+        artifact_down("checksums", "${{ runner.temp }}"),
+        {"id": "attestation", "uses": "actions/attest-build-provenance", "with": {"subject-path": SUMS}},
+        {"env": {"BUNDLE": "${{ steps.attestation.outputs.bundle-path }}"}, "run": 'cp "$BUNDLE" "$RUNNER_TEMP/checksums.txt.attestation.json"'},
+        artifact_up("attestation", ATTESTATION, overwrite=True),
         {"id": "hash", "run": HASH_RUN},
     ], when=FOR_A_TAG, outputs={"hashes": "${{ steps.hash.outputs.hashes }}"}),
     "provenance": {
         "if": FOR_A_TAG, "needs": ["attest", *CHECKS],
         "permissions": {"actions": "read", "id-token": "write", "contents": "write"}, "uses": PROVENANCE,
-        "with": {"base64-subjects": "${{ needs.attest.outputs.hashes }}", "upload-assets": True}},
-    # The last there is: no public name leads to an image before the release
-    # that names it by its digest is published.
-    "tags": on_a_runner(["merge", "release", "provenance", *CHECKS], {"contents": "read", "packages": "write"}, [
-        CHECKOUT, LOGIN, artifact_down("merged-${{ matrix.image }}", "merged"),
-        {"env": {"GH_TOKEN": "${{ github.token }}", "IMAGE": PUSHED}, "run": NAME_RUN},
-    ], when=FOR_A_TAG, strategy={"fail-fast": False, "matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
+        "with": {"base64-subjects": "${{ needs.attest.outputs.hashes }}", "upload-assets": False}},
+    "complete": on_a_runner(["release", "attest", "provenance", *CHECKS], {"contents": "write"}, [
+        CHECKOUT, artifact_down("attestation", "${{ runner.temp }}/last"),
+        {"id": "provenance", **artifact_down("${{ needs.provenance.outputs.provenance-name }}", "${{ runner.temp }}/last")}, GONE, COMPLETE,
+    ], when=FOR_A_TAG),
+    "publish": on_a_runner(["release", "complete", *CHECKS], {"actions": "read", "contents": "write"}, [
+        {**CHECKOUT, "with": {"fetch-depth": 0}},
+        {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
+        artifact_down("proved-against", "${{ runner.temp }}/proved"), SHOW,
+    ], when=FOR_A_TAG),
+    # A name leads to an image before a release that is not there, were it given
+    # any sooner.
+    "names": {"if": FOR_A_TAG, "needs": ["publish", *CHECKS], "permissions": {"contents": "read", "packages": "write"},
+              "uses": "./.github/workflows/names.yml", "with": {"version": "${{ github.ref_name }}"}},
+}
+# What gives the names, by a release that is out and by nothing of a run's.
+A_VERSION = {"type": "string", "required": True}
+NAMES = {
+    "name": "Image names",
+    "on": {"workflow_call": {"inputs": {"version": A_VERSION}},
+           "workflow_dispatch": {"inputs": {"version": {**A_VERSION, "description": "The version of a release that is out"}}}},
+    "permissions": READS,
+    "jobs": {"names": on_a_runner([], {"contents": "read", "packages": "write"}, [
+        CHECKOUT, {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}}, LOGIN,
+        {"env": {**MAY_WRITE, "VERSION": "${{ inputs.version }}"}, "run": 'python3 -I scripts/release/publish.py names "$VERSION"'},
+    ], concurrency={"group": "image-names", "cancel-in-progress": False})},
 }
 # The longest a job of its own may be let run, in minutes.
 LONGEST = 60
@@ -742,6 +778,15 @@ def check_workflow(wf, full):
     return check_suites(wf, full)
 
 
+def check_names(names):
+    rest, want = ({"on" if key is True else key: value for key, value in its.items() if key != "jobs"} for its in (names, NAMES))
+    if rest != want:
+        return f"the workflow has {apart(rest, want)}"
+    if set(names["jobs"]) != set(NAMES["jobs"]):
+        return f"the jobs are {sorted(names['jobs'])}"
+    return check_job("names", names["jobs"]["names"], NAMES["jobs"]["names"])
+
+
 # A failure turned into success: `|| true` or `|| :`.
 IGNORED = re.compile(r"\|\|\s*(true|:)(?=\s|;|\)|$)", re.MULTILINE)
 
@@ -876,8 +921,8 @@ FOR_WINDOWS, FOR_LINUX = "${{ fromJSON(needs.web.outputs.windows) }}", "${{ from
 LISTED = "python3 -I apps/prism/package/licences.py licences.txt web/prism/licences.json dial"
 OTHERS = {
     "web": ([], None, None, ["python3 -I scripts/release/app.py systems | tee -a \"$GITHUB_OUTPUT\""]),
-    "homes": (["web"], None, ["amd64", "arm64"], ["machine/build.sh"]),
-    "dial": ([], None, None, ['python3 -I apps/prism/package/dial.py dial "$KIND"']),
+    "homes": (["web"], None, "${{ fromJSON(needs.web.outputs.homes) }}", ["machine/build.sh"]),
+    "dial": (["web"], None, None, ["python3 -I apps/prism/package/dial.py dial $SYSTEMS"]),
     "mac-compile": (["web", "dial", "mac-key"], "${{ !failure() && !cancelled() && needs.mac-key.result != 'cancelled' && needs.web.outputs.macos != '[]' }}", None, ["tauri.sh build", LISTED]),
     "windows-compile": (["web", "dial"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build", LISTED]),
     "windows-sign": (["web", "dial", "windows-compile"], None, FOR_WINDOWS, [
@@ -927,7 +972,7 @@ TAKES = {
     "mac-compile": {**THE_WEB, **DIALS["macos"]}, "windows-compile": {**THE_WEB, **DIALS["windows"]}, "linux-compile": {**THE_WEB, **DIALS["linux"]},
     "windows-sign": DIALS["windows"], "linux-package": DIALS["linux"],
 }
-DIALED = ('set -euo pipefail\npython3 -I apps/prism/package/dial.py dial "$KIND" | tee -a "$GITHUB_STEP_SUMMARY"\n'
+DIALED = ('set -euo pipefail\npython3 -I apps/prism/package/dial.py dial $SYSTEMS | tee -a "$GITHUB_STEP_SUMMARY"\n'
           'tar -cf dial.tar dial\nsha256=$(shasum -a 256 dial.tar)\necho "$KIND=${sha256%% *}" >>"$GITHUB_OUTPUT"')
 
 
@@ -944,7 +989,10 @@ def check_handed(desktop, actions):
         if took != TAKES.get(name, {}):
             return f"desktop.yml's {name} takes {took} by a digest, not {TAKES.get(name, {})}"
     compiles = next(step for step in desktop["jobs"]["dial"]["steps"] if "dial.py" in str(step.get("run")))
-    return step_differs(compiles, {"id": "dial", "env": {"KIND": "${{ matrix.kind }}"}, "run": DIALED})
+    # For the systems that are in the release, and no other.
+    if desktop["jobs"]["dial"]["strategy"] != {"matrix": {"include": "${{ fromJSON(needs.web.outputs.dial) }}"}}:
+        return f"desktop.yml's dial is compiled for {desktop['jobs']['dial']['strategy']}, and not for what the app is made for"
+    return step_differs(compiles, {"id": "dial", "env": {"KIND": "${{ matrix.kind }}", "SYSTEMS": "${{ matrix.systems }}"}, "run": DIALED})
 
 
 # What an expression reads of the secrets: any of them, by whatever spelling,
@@ -1072,8 +1120,10 @@ def check_desktop(desktop, workflows):
 
 # --- a release that is tried again ---
 
-# What makes a release: its manifest signed, and GoReleaser, which publishes.
+# What makes a release: its manifest signed, and GoReleaser, which makes the
+# draft. And the one thing that shows it.
 MAKES_IT = ("cosign sign-blob", "goreleaser/goreleaser-action")
+SHOWS_IT = "publish.py publish"
 
 
 def run_again(wf, failed):
@@ -1085,28 +1135,33 @@ def run_again(wf, failed):
     return again
 
 
-def check_retries(wf):
-    """A release is signed and published once. Its publication is the last step of
-    one job, so that what fails after it is of a later job, and that one is run
-    again with none that makes the release, and with nothing of its own to begin
-    from but what is kept: what was published, or a job's artifact or output."""
-    makes = {j for j, job in wf["jobs"].items() for step in job.get("steps", [])
-             if any(it in str(step.get("run")) + str(step.get("uses")) for it in MAKES_IT)}
-    if len(makes) != 1:
-        return f"the release is made in {sorted(makes)}, not in one job"
-    maker = makes.pop()
-    if "goreleaser-action" not in str(wf["jobs"][maker]["steps"][-1].get("uses")):
-        return f"{maker} goes on once the release is published, and what fails then can only be tried again by publishing twice"
-    if wf["jobs"][maker].get("outputs"):
-        return f"{maker} hands on {sorted(wf['jobs'][maker]['outputs'])}, which is not of what was published"
-    for job in run_again(wf, maker) - {maker}:
-        if maker in run_again(wf, job):
-            return f"{job}, tried again, makes the release again"
+def check_shown_once(wf):
+    """A release is made in one job and shown in another, by its last step, which
+    is all that job does. Nobody sees any of it before: whatever else publishes is
+    waited for by that one. And what comes after has no part in the release, so
+    that it is run again without showing or making it again."""
+    def which(words):
+        return [j for j, job in wf["jobs"].items() for step in job.get("steps", [])
+                if any(it in str(step.get("run")) + str(step.get("uses")) for it in words)]
+
+    makes, shows = set(which(MAKES_IT)), which((SHOWS_IT,))
+    if len(makes) != 1 or len(shows) != 1:
+        return f"the release is made in {sorted(makes)} and shown in {shows}, not in one job each"
+    maker, shower = makes.pop(), shows[0]
+    steps = wf["jobs"][shower]["steps"]
+    if SHOWS_IT not in str(steps[-1].get("run")) or any("run" in step for step in steps[:-1]):
+        return f"{shower} does more than to show the release"
+    after = run_again(wf, shower) - {shower}
+    for job in wf["jobs"]:
+        if publishes(wf, job) and job != shower and job not in after and shower not in run_again(wf, job):
+            return f"{job} publishes, and the release may be shown before it"
+        if job in after and (job == maker or wf["jobs"][job].get("permissions", {}).get("contents") == "write"):
+            return f"{job} writes to the release once it is shown"
     return None
 
 
 def refusal(wf, full):
-    return check_graph(wf) or check_retries(wf) or check_failures_pass_nothing(wf) or check_tokens(wf) or check_workflow(wf, full)
+    return check_graph(wf) or check_shown_once(wf) or check_failures_pass_nothing(wf) or check_tokens(wf) or check_workflow(wf, full)
 
 
 def steps_using(job, action):
@@ -1263,7 +1318,8 @@ def dockerfiles():
 
 # suites.yml's `tooling` job runs the publication test once and as a check.
 # full.yml, and so a release, runs it by that word (check_suites).
-PUBLISH_TEST = "bash tests/ci-publish-test.sh"
+PUBLISH_TEST, CUT_TEST = "bash tests/ci-publish-test.sh", "python3 -I tests/ci-release-cut-test.py"
+PROOFS_TEST = "python3 -I tests/ci-release-proofs-test.py"
 TOOLING = "contains(format(' {0} ', inputs.suites), ' tooling ')"
 
 
@@ -1275,11 +1331,12 @@ def check_publish_test(suites, full):
         return f"suites.yml's tooling job runs if {job.get('if')!r}, or may fail"
     if not any(" tooling " in f" {row['suites']} " for row in full["jobs"]["suites"]["strategy"]["matrix"]["include"]):
         return "no machine of full.yml runs the suite `tooling`"
-    tests = [s for s in job.get("steps", []) if str(s.get("run", "")).strip() == PUBLISH_TEST]
-    if len(tests) != 1:
-        return "suites.yml's tooling job does not run the publication test once"
-    if "if" in tests[0] or "continue-on-error" in tests[0]:
-        return "suites.yml's publication test is conditional or allowed to fail"
+    for run in (PUBLISH_TEST, CUT_TEST, PROOFS_TEST):
+        tests = [s for s in job.get("steps", []) if str(s.get("run", "")).strip() == run]
+        if len(tests) != 1:
+            return f"suites.yml's tooling job does not run `{run}` once"
+        if "if" in tests[0] or "continue-on-error" in tests[0]:
+            return f"suites.yml's `{run}` is conditional or allowed to fail"
     return None
 
 
@@ -1326,9 +1383,10 @@ CHECKSUM_SIGN_ARGS = ["cosign", "sign-blob", "--new-bundle-format", "--bundle=${
 # scaffold from its workdir, apps/codex, the installer, and the manifest and
 # its bundle from RELEASE_MANIFEST_DIR alone. An unset variable or a missing
 # file fails the release.
+INSTALLER_GLOB = "../../scripts/install.sh"
 ATTACHED = [
     SCAFFOLD_GLOB,
-    "../../scripts/install.sh",
+    INSTALLER_GLOB,
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json",
     PRISM_KERNEL_GLOB,
@@ -1361,19 +1419,20 @@ def check_goreleaser(config):
         return f".goreleaser.yml's release has prerelease {release.get('prerelease')!r}, not auto"
     if release.get("make_latest") is not False:
         return f".goreleaser.yml's release has make_latest {release.get('make_latest')!r}, not false"
-    # GoReleaser makes a draft, uploads into it, and publishes that as its last
-    # act. What could say otherwise is not here: a release that stays a draft,
-    # one published without its files, or files put into one that is there.
-    if set(release) != {"github", "prerelease", "make_latest", "extra_files"}:
-        return f".goreleaser.yml's release has {sorted(release)}, so it may be seen before all of its files are up, or never"
+    # GoReleaser makes a draft, and it stays one: publish.py shows it, once all
+    # of it is there. What could say otherwise is not here: files put into one
+    # that is there, or one that is taken for it.
+    if set(release) != {"github", "draft", "prerelease", "make_latest", "extra_files"} or release["draft"] is not True:
+        return f".goreleaser.yml's release has {sorted(release)} and draft {release.get('draft')!r}, so it may be seen before all of it is there"
     attached = [e.get("glob") for e in release.get("extra_files") or []]
     if attached != ATTACHED:
         return f".goreleaser.yml's release attaches {attached}, not exactly {ATTACHED}"
     # The scaffold names the images a CYFR runs, and is fetched by its
-    # checksum: it is in the signed checksums.
+    # checksum: it is in the signed checksums. So is whatever else a person may
+    # take from the release, its installer first.
     summed = [e.get("glob") for e in (config.get("checksum") or {}).get("extra_files") or []]
-    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB, SCHEMA_GLOB, *APP_GLOBS]:
-        return f".goreleaser.yml's checksums sum {summed}, not the scaffold, the browser kernel, the schema's archive and the desktop app"
+    if summed != [SCAFFOLD_GLOB, INSTALLER_GLOB, PRISM_KERNEL_GLOB, SCHEMA_GLOB, *APP_GLOBS]:
+        return f".goreleaser.yml's checksums sum {summed}, not the scaffold, the installer, the browser kernel, the schema's archive and the desktop app"
     # A release has nothing for Homebrew, whose tap this workflow holds no
     # token of.
     for key in ("homebrew_casks", "brews"):
@@ -2519,7 +2578,15 @@ def helper_failure(script):
         ("no run of full.yml", "nothing proves it", None, {"env": {"GH_FULL_RUNS": full_runs()}}),
         ("another workflow's red run", "is not proved green on GitHub", None, {"env": {"GH_CHECK_RUNS": HELPER_GREEN_RUNS.replace("success", "failure")}}),
     ]
-    reason = next((r for r in together(lambda version: judged_alone(tags, {RELEASE_SH: script}, version, version), accepted)
+    # One that the app and the systems' packages put in another order is a
+    # version, and is not released (scripts/release/app.py, IN_ORDER).
+    rule = re.compile(re.search(r'IN_ORDER = re\.compile\(r"(.*)"\)', read_text(APP_PY))[1])
+    ordered = [version for version in accepted if rule.fullmatch(version)]
+    unordered = [(f"the version {version!r}", "is not in the same place among the versions", None, {"version": version}) for version in accepted if version not in ordered]
+    if len(ordered) < 2 or len(unordered) < 2:
+        return f"the vectors have {len(ordered)} versions in one order and {len(unordered)} that are not"
+    reason = next((r for r in together(lambda version: judged_alone(tags, {RELEASE_SH: script}, version, version), ordered)
+                   + together(lambda case: judged_alone(refuses, {RELEASE_SH: script}, case[3]["version"], case), unordered)
                    + together(lambda case: judged_alone(refuses, {RELEASE_SH: script}, at, case), cases) if r), None)
     if reason:
         return reason
@@ -3035,7 +3102,7 @@ MUTANTS = [
     ("another name", lambda wf: wf.update(name="Publish")),
     ("no pre-release tag starts the workflow", lambda wf: wf["on" if "on" in wf else True]["push"].update(tags=TAG_FILTERS[:1])),
     ("the workflow started by a push to main", lambda wf: wf["on" if "on" in wf else True]["push"].update(branches=["main"])),
-    *[(f"a candidate that goes on to {job}", on_job(job, lambda j: j.update({"if": HERE}))) for job in ("merge", "release", "provenance", "tags")],
+    *[(f"a candidate that goes on to {job}", on_job(job, lambda j: j.update({"if": HERE}))) for job in ("merge", "release", "attest", "provenance", "complete", "publish", "names")],
     ("two publications at a time", lambda wf: wf["concurrency"].update(group="publish-${{ github.ref }}")),
     ("a run that a later one cancels", lambda wf: wf["concurrency"].update({"cancel-in-progress": True})),
     ("broad default permissions", lambda wf: wf.update(permissions={"contents": "write", "packages": "write"})),
@@ -3045,7 +3112,7 @@ MUTANTS = [
     ("a check dropped from the merge's needs", needs_dropped("merge", "security")),
     ("a check dropped from the CLI release's needs", needs_dropped("release", "suites")),
     ("a check dropped from the provenance's needs", needs_dropped("provenance", "keeper-ci")),
-    ("a check dropped from the tags' needs", needs_dropped("tags", "suites")),
+    *[(f"a check dropped from the needs of {job}", needs_dropped(job, "suites")) for job in ("complete", "publish", "names")],
     ("the merge reaching the checks only through the build", checks_through_the_build),
     ("the merge without the hosting machine's image", needs_dropped("merge", "hosting")),
     ("the merge runs always()", on_job("merge", lambda j: j.update({"if": "${{ always() }}"}))),
@@ -3176,18 +3243,18 @@ MUTANTS = [
     ("a merged digest that is not merge-image.sh's", put_on("merge", "merged/digest", env={"DIGEST": "${{ needs.images.outputs.digest }}"})),
     ("the merged digest recorded before the merge", move_step("merge", "merged/digest", "merge-image.sh")),
     ("the merge given the version's name", replace_in_step("merge", "merge-image.sh", '"$IMAGE" ', '"$IMAGE" "$GITHUB_REF_NAME" ')),
-    ("the version named in the merge", add_step("merge", {"name": "x", "env": {"IMAGE": PUSHED}, "run": NAME_RUN})),
-    # The tags.
-    ("no tags", lambda wf: wf["jobs"].pop("tags")),
-    ("the tags moved before the release is signed", needs_dropped("tags", "release")),
-    ("the tags moved before the provenance", needs_dropped("tags", "provenance")),
-    ("the tags of an image that was built apart", put_on("tags", "tag-image.sh", run='scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat digests/amd64)"')),
-    ("the tags by another run's digest", give("tags", "download-artifact", run_id="1")),
-    ("no tag of the hosting machine's image", on_job("tags", lambda j: j["strategy"]["matrix"]["image"].remove(ENTERPRISE))),
-    ("a digest that is gone when the tags are given again", give("merge", "upload-artifact", retention_days=1)),
+    ("the version named in the merge", add_step("merge", {"name": "x", "run": 'scripts/ci/tag-image.sh "$REGISTRY/cyfr" "$GITHUB_REF_NAME" "$(cat merged/digest)"'})),
+    *[(f"{job} of an image that nobody asked for", remove_step(job, "publish.py pulls")) for job in ("images", "hosting", "merge")],
+    ("an image asked for once it is attested", move_step("merge", "publish.py pulls", "merged/digest")),
+    ("an image asked for on one system alone", replace_in_step("merge", "publish.py pulls", " linux/arm64", "")),
+    # The images' names.
+    ("no names", lambda wf: wf["jobs"].pop("names")),
+    ("an image named before its release is shown", on_job("names", lambda j: j.update(needs=["complete", *CHECKS]))),
+    ("the names of another release", on_job("names", lambda j: j.update({"with": {"version": "0.0.1"}}))),
+    ("the names by another workflow", on_job("names", lambda j: j.update(uses="./.github/workflows/layer-cache.yml"))),
+    ("contents: write on the names", on_job("names", lambda j: j["permissions"].update(contents="write"))),
+    ("a digest that is gone when the release is made again", give("merge", "upload-artifact", retention_days=1)),
     ("a build's digest that is gone when the merge is run again", give("images", "upload-artifact", retention_days=1)),
-    ("a tag that may fail", put_on("tags", "tag-image.sh", **MAY_FAIL)),
-    ("contents: write on the tags", on_job("tags", lambda j: j["permissions"].update(contents="write"))),
     # The CLI release.
     ("packages: write on the CLI release", on_job("release", lambda j: j["permissions"].update(packages="write"))),
     ("the CLI release without the merge", needs_dropped("release", "merge")),
@@ -3225,8 +3292,11 @@ MUTANTS = [
     ("continue-on-error on the commit's second proof", put_on("release", "release-commit.sh", **MAY_FAIL)),
     ("the release job without the right to read the runs", on_job("release", lambda j: j["permissions"].pop("actions"))),
     ("the release job without what was released before", withhold("release", "actions/checkout", "fetch-depth")),
-    ("the tags held back by a red run once the release is out",
-     add_step("tags", {"name": "x", "env": {"GH_TOKEN": "${{ github.token }}"}, "run": COMMIT_RUN})),
+    ("the images read as nobody that is signed in", remove_step("release", "docker/login-action")),
+    ("the images read without the right to", on_job("release", lambda j: j["permissions"].pop("packages"))),
+    ("an earlier run's draft left there", remove_step("release", "publish.py clear")),
+    ("a draft removed for another commit's", replace_in_step("release", "publish.py clear", ' "$GITHUB_SHA"', "")),
+    ("an earlier run's draft removed once there is another", move_step("release", "publish.py clear", None)),
     ("no manifest signature", remove_step("release", "sign-blob")),
     ("a manifest signature without --bundle", replace_in_step("release", "sign-blob", "--bundle", "--output-signature")),
     ("a manifest signed into the legacy bundle", replace_in_step("release", "sign-blob", " --new-bundle-format", "")),
@@ -3241,23 +3311,52 @@ MUTANTS = [
     ("no RELEASE_MANIFEST_DIR on GoReleaser", change_step("release", "goreleaser-action", lambda s: s["env"].pop("RELEASE_MANIFEST_DIR"))),
     ("a RELEASE_MANIFEST_DIR that is not the manifest's",
      change_step("release", "goreleaser-action", lambda s: s["env"].update(RELEASE_MANIFEST_DIR="${{ runner.temp }}"))),
-    # What comes after the publication.
-    ("the checksums attested by the job that publishes", lambda wf: wf["jobs"]["release"]["steps"].append(wf["jobs"]["attest"]["steps"].pop(3))),
-    ("the digests told by the job that publishes", on_job("release", lambda j: j.update(outputs={"hashes": "x"}))),
-    ("the release published once more to attest it", add_step("attest", {"uses": "goreleaser/goreleaser-action@" + "0" * 40})),
+    # What completes the release.
+    ("the release made once more to attest it", add_step("attest", {"uses": "goreleaser/goreleaser-action@" + "0" * 40})),
     ("the attestation before the release", lambda wf: (needs_dropped("attest", "release")(wf), wf["jobs"]["release"]["needs"].append("attest"))),
+    ("the checksums not handed on", remove_step("release", "upload-artifact")),
     ("no attestation of the checksums", remove_step("attest", "attest-build-provenance")),
-    ("checksums attested that nobody verified", replace_in_step(
-        "attest", "published-checksums.sh", PUBLISHED_RUN, 'gh release download "$GITHUB_REF_NAME" --pattern checksums.txt --output "$RUNNER_TEMP/checksums.txt"')),
-    ("the checksums of another release", replace_in_step("attest", "published-checksums.sh", '"$GITHUB_REF_NAME"', '"$(scripts/ci/published-releases.sh | head -n 1)"')),
-    ("the attestation of what this run has and did not publish", give("attest", "attest-build-provenance", subject_path="apps/codex/dist/checksums.txt")),
+    ("the checksums of another run", give("attest", "download-artifact", run_id="1")),
+    ("the attestation of another file", give("attest", "attest-build-provenance", subject_path="${{ runner.temp }}/other.txt")),
+    ("the attestation not kept", remove_step("attest", "upload-artifact")),
+    ("a release without its attestation", remove_step("complete", "download-artifact")),
+    ("a release complete before its provenance", needs_dropped("complete", "provenance")),
+    ("a release complete before its attestation", needs_dropped("complete", "attest")),
+    ("nothing that completes the release", remove_step("complete", "publish.py add")),
+    ("files added for another commit", replace_in_step("complete", "publish.py add", ' "$GITHUB_SHA"', ' "$(git rev-parse HEAD)"')),
+    ("nothing said where the provenance is gone", remove_step("complete", "five days")),
+    # The one act that shows it.
+    ("a release that is never shown", lambda wf: [wf["jobs"].pop(job) for job in ("publish", "names")]),
+    ("a release shown before its attestation and provenance", needs_dropped("publish", "complete")),
+    ("a release shown by the job that makes it", add_step("release", {"name": "x", **SHOW})),
+    ("a release shown by the job that completes it", add_step("complete", {"name": "x", **SHOW})),
+    ("a release shown by hand", replace_in_step("publish", SHOWS_IT, SHOW["run"], 'gh release edit "$GITHUB_REF_NAME" --draft=false')),
+    ("more done as it is shown", add_step("publish", {"name": "x", "run": "echo shown"})),
+    ("more done before it is shown", add_step("publish", {"name": "x", "run": "echo shown"}, SHOWS_IT)),
+    ("a showing that may fail", put_on("publish", SHOWS_IT, **MAY_FAIL)),
+    ("a showing of another commit", replace_in_step("publish", SHOWS_IT, '"$GITHUB_SHA"', '"$(git rev-parse HEAD)"')),
+    ("packages: write as it is shown", on_job("publish", lambda j: j["permissions"].update(packages="write"))),
+    ("a file added once it is shown", lambda wf: (needs_dropped("complete", "release")(wf), needs_dropped("publish", "complete")(wf),
+                                                     wf["jobs"]["complete"]["needs"].append("publish"))),
     ("the provenance of other files", replace_in_step("attest", "hashes=", "checksums.txt", "other.txt")),
     ("contents: write on the attestation", on_job("attest", lambda j: j["permissions"].update(contents="write"))),
     ("a check dropped from the attestation's needs", needs_dropped("attest", "security")),
     # The provenance.
     ("the provenance of another job's output", on_job("provenance", lambda j: j["with"].update({"base64-subjects": "x"}))),
     ("another provenance generator", on_job("provenance", lambda j: j.update(uses=PROVENANCE.replace("v2.1.0", "main")))),
-    ("the provenance not uploaded", on_job("provenance", lambda j: j["with"].update({"upload-assets": False}))),
+    ("the provenance put into the release by its generator", on_job("provenance", lambda j: j["with"].update({"upload-assets": True}))),
+]
+
+
+NAMES_MUTANTS = [
+    ("a run that a later one cancels", on_job("names", lambda j: j["concurrency"].update({"cancel-in-progress": True}))),
+    ("two at a time", on_job("names", lambda j: j.pop("concurrency"))),
+    ("a name that a run gives", replace_in_step("names", "publish.py names", 'scripts/release/publish.py names "$VERSION"', 'scripts/ci/tag-image.sh "$IMAGE" "$VERSION" "$DIGEST"')),
+    ("the version in the line itself", replace_in_step("names", "publish.py names", '"$VERSION"', '"${{ inputs.version }}"')),
+    ("names that may fail", put_on("names", "publish.py names", **MAY_FAIL)),
+    ("contents: write", on_job("names", lambda j: j["permissions"].update(contents="write"))),
+    ("a job more", lambda wf: wf["jobs"].update(notes=copy.deepcopy(PUBLISHES_NOTES))),
+    ("started by a push", lambda wf: wf["on" if "on" in wf else True].update(push=None)),
 ]
 
 
@@ -3282,6 +3381,8 @@ HANDED_MUTANTS = [
     ("cyfr-dial by its name alone", desktop_takes("linux-package", "cyfr-dial", lambda s, _: s.update({"uses": "actions/download-artifact@" + "0" * 40, "with": {"name": "dial-linux"}}))),
     ("a package without cyfr-dial", desktop_takes("windows-sign", "cyfr-dial", lambda s, steps: steps.remove(s))),
     ("the digest of another system's", desktop_takes("mac-compile", "cyfr-dial", lambda s, _: s["with"].update(sha256="${{ needs.dial.outputs.linux }}"))),
+    ("what reaches a CYFR compiled for every kind of system", in_desktop(lambda w: w["jobs"]["dial"].update(strategy={"matrix": {"kind": ["macos", "windows", "linux"]}}))),
+    ("what reaches a CYFR compiled for every system of its kind", desktop_step("dial", "dial.py", lambda s, _: s.update(run=s["run"].replace("$SYSTEMS", "$KIND")))),
     ("the digest of something else", desktop_step("dial", "dial.py", lambda s, _: s.update(run=s["run"].replace("256 dial.tar", "256 README.md")))),
     ("what the app shows whatever its digest", desktop_takes("linux-compile", "prism-web", lambda s, _: s["with"].pop("sha256"))),
     *[(f"{name} that looks at no digest", lambda _, actions, name=name: actions[name]["runs"]["steps"][1].update(
@@ -3299,6 +3400,7 @@ A_STEP = {"runs-on": "ubuntu-latest", "timeout-minutes": 5}
 # Mutants of desktop.yml, and of what else could read a signing key, each
 # refused by check_desktop.
 DESKTOP_MUTANTS = [
+    ("homes that no system in the release is proved at", in_desktop(lambda w: w["jobs"]["homes"]["strategy"]["matrix"].update(arch=["amd64", "arm64"]))),
     ("started by a pull request", in_desktop(lambda d: d["on" if "on" in d else True].update(pull_request=None))),
     ("a release's unless it is said", in_desktop(lambda d: d["on" if "on" in d else True]["workflow_call"]["inputs"]["release"].update(default=True))),
     ("the updates' key asked of who calls it", in_desktop(lambda d: d["on" if "on" in d else True]["workflow_call"]["secrets"].update(UPDATES_KEY={"required": True}))),
@@ -3598,6 +3700,7 @@ ADVISORIES_MUTANTS = [
 SUITES_MUTANTS = [
     ("no publication test", remove_step("tooling", PUBLISH_TEST)),
     ("continue-on-error on the publication test", put_on("tooling", PUBLISH_TEST, **MAY_FAIL)),
+    ("no test of a release that is cut off", remove_step("tooling", CUT_TEST)),
     ("the tooling job by another word", on_job("tooling", lambda j: j.update({"if": TOOLING.replace("tooling", "tools")}))),
     ("the tooling job allowed to fail", on_job("tooling", lambda j: j.update({"continue-on-error": True}))),
 ]
@@ -3623,12 +3726,15 @@ def attach(change):
 
 GORELEASER_MUTANTS = [
     ("the scaffold not summed", lambda c: c["checksum"].pop("extra_files")),
-    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop(1)),
-    ("the schema's archive not summed", lambda c: c["checksum"]["extra_files"].pop(2)),
-    ("the desktop app not summed", lambda c: c["checksum"]["extra_files"].pop(3)),
+    ("the installer not summed", lambda c: c["checksum"]["extra_files"].pop(1)),
+    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop(2)),
+    ("the schema's archive not summed", lambda c: c["checksum"]["extra_files"].pop(3)),
+    ("the desktop app not summed", lambda c: c["checksum"]["extra_files"].pop(4)),
     ("what the app updates by not summed", lambda c: c["checksum"]["extra_files"].pop()),
     *[(f"a release with {key}", lambda c, key=key: c["release"].update({key: True})) for key in (
-        "draft", "skip_upload", "use_existing_draft", "replace_existing_artifacts", "disable")],
+        "skip_upload", "use_existing_draft", "replace_existing_draft", "replace_existing_artifacts", "disable")],
+    ("a release that GoReleaser shows", lambda c: c["release"].update(draft=False)),
+    ("a release that GoReleaser shows, unsaid", lambda c: c["release"].pop("draft")),
     ("a file more summed", lambda c: c["checksum"]["extra_files"].append({"glob": "dist/other"})),
     ("the changelog disabled", lambda c: c.update(changelog={"disable": True})),
     ("the changelog disabled by a template", lambda c: c.update(changelog={"disable": "{{ true }}"})),
@@ -3688,11 +3794,12 @@ def graph_mode():
     def loaded(path):
         return plain(yaml.safe_load(read_text(path)))
 
-    real, full, suites, codex_ci, desktop, goreleaser = map(loaded, (RELEASE, FULL, SUITES, CODEX_CI, DESKTOP_YML, GORELEASER))
+    real, names, full, suites, codex_ci, desktop, goreleaser = map(loaded, (RELEASE, NAMES_YML, FULL, SUITES, CODEX_CI, DESKTOP_YML, GORELEASER))
     files, ci = dockerfiles(), ci_build_sources()
     candidate, security = (suites, ci[1]["candidate-image"]), ci[0]["security.yml"]
     for name, reason in [
         ("release.yml", refusal(real, full)),
+        ("names.yml", check_names(names)),
         ("suites.yml", check_publish_test(suites, full)),
         ("the images the suites run on", check_candidate(*candidate)),
         ("security.yml", check_advisories(security)),
@@ -3713,6 +3820,7 @@ def graph_mode():
     if check_graph(allowed) is not None:
         failures.append("the graph check refused an allowed condition")
     failures += documents_accepted("release.yml", real, MUTANTS, lambda wf: refusal(wf, full))
+    failures += documents_accepted("names.yml", names, NAMES_MUTANTS, check_names)
     failures += documents_accepted("suites.yml", suites, SUITES_MUTANTS, lambda wf: check_publish_test(wf, full))
     failures += documents_accepted("the images the suites run on", candidate, CANDIDATE_MUTANTS, lambda mutant: check_candidate(*mutant))
     failures += documents_accepted("security.yml", security, ADVISORIES_MUTANTS, check_advisories)
@@ -3794,7 +3902,7 @@ def graph_mode():
         f"the Dockerfiles; the tag check run in {tags} cases, the scaffold, bump.sh and release.sh for {len(accepted)} versions and against "
         f"{len(no_versions)}, release.json made and refused, the release note, and {modes} manifest-mode cases, under {range_locale()}, "
         f"{'with' if shutil.which('cargo') else 'without'} the real cargo; "
-        f"{len(refused)} fixtures refused, and mutants: {len(MUTANTS)} of release.yml, {len(SUITES_MUTANTS)} of suites.yml, {len(CANDIDATE_MUTANTS)} of the images it runs on, {len(ADVISORIES_MUTANTS)} of security.yml, {len(DESKTOP_MUTANTS)} of desktop.yml, "
+        f"{len(refused)} fixtures refused, and mutants: {len(MUTANTS)} of release.yml, {len(NAMES_MUTANTS)} of names.yml, {len(SUITES_MUTANTS)} of suites.yml, {len(CANDIDATE_MUTANTS)} of the images it runs on, {len(ADVISORIES_MUTANTS)} of security.yml, {len(DESKTOP_MUTANTS)} of desktop.yml, "
         f"{len(REHEARSAL_MUTANTS)} of codex-ci.yml, {len(CI_BUILD_MUTANTS)} of CI's image builds, {len(GORELEASER_MUTANTS)} of .goreleaser.yml, "
         f"{len(layers)} of the Dockerfiles, {len(VERSION_SH_MUTANTS)} of version.sh, {len(SCAFFOLD_MUTANTS)} of scaffold.sh, "
         f"{len(SCHEMA_MUTANTS)} of schema.sh, {len(MANIFEST_MUTANTS)} of manifest.sh, {len(BUMP_MUTANTS)} of bump.sh, {len(RELEASE_SH_MUTANTS)} of release.sh and "

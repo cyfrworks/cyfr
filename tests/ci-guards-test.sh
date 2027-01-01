@@ -1122,7 +1122,8 @@ CASES
 
 # cache_boundary WORKFLOW_DIR: the layer cache's credential is one
 # workflow's. No workflow asks for packages: write (nor write-all) but
-# layer-cache.yml's writer and release.yml's publishing jobs; no other
+# layer-cache.yml's writer, release.yml's publishing jobs and names.yml, which
+# gives a published release's images their names; no other
 # workflow writes a layer cache, neither by a cache-to of its own nor by
 # .github/actions/image-build with write other than 'false'; and
 # layer-cache.yml runs on a push to main and on a schedule, nothing else,
@@ -1132,7 +1133,7 @@ CASES
 cache_boundary() {
   python3 -I - "$1" <<'PY'
 import glob, os, sys, yaml
-WRITERS = {("layer-cache.yml", "write"), *(("release.yml", job) for job in ("images", "hosting", "merge", "tags"))}
+WRITERS = {("layer-cache.yml", "write"), ("names.yml", "names"), *(("release.yml", job) for job in ("images", "hosting", "merge", "names"))}
 def writes_packages(perms):
     return perms == "write-all" or (isinstance(perms, dict) and perms.get("packages") == "write")
 # GitHub runs a workflow file of either extension.
@@ -1983,7 +1984,7 @@ first=$?
 git tag 0.1.2 main
 published 0.1.0 0.1.1 0.1.2
 may_release 0.1.1 '7 completed success push main'
-if [ "$first" -eq 0 ] && unproved "run the failed jobs of its run alone (gh run rerun --failed)"; then pass "$label"; else fail "$label"; fi
+if [ "$first" -eq 0 ] && unproved "gh workflow run names.yml -f version=0.1.1"; then pass "$label"; else fail "$label"; fi
 
 label="release-commit: a commit that is not checked out is refused, for its seed is not what is compared"
 git checkout -q main
