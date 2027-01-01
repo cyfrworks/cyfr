@@ -490,8 +490,9 @@ fn a_press_leads_to_that_home_and_that_thread() {
     app.told.clear();
     app.listens();
     let told = app.told();
-    let there = |it: &Json| (it["page"].clone(), it["thread"].clone());
-    assert_eq!(there(&told[0]), (json!("thread"), json!(SHARED)));
+    let there = |it: &Json| ["page", "thread", "led"].map(|of| it[of].clone());
+    let led = |thread: &str| [json!("thread"), json!(thread), json!(true)];
+    assert_eq!(there(&told[0]), led(SHARED));
     // There already, its page is told at once.
     app.waits(30_000);
     app.is_new("bob", &[row(SHARED, 7), row(OTHER, 1)]);
@@ -501,11 +502,58 @@ fn a_press_leads_to_that_home_and_that_thread() {
     app.presses_notice("bob");
     let told = app.told();
     assert_eq!(told.len(), 1);
-    assert_eq!(there(&told[0]), (json!("thread"), json!(OTHER)));
+    assert_eq!(there(&told[0]), led(OTHER));
     assert!(matches!(app.homes.main, Main::Shown(_)));
+    // Whoever comes back there by themselves comes to no answer of theirs.
+    app.shows("alice");
+    app.told.clear();
+    app.shows("bob");
+    let told = app.told();
+    assert_eq!(there(&told[0]), [json!("thread"), json!(OTHER), Json::Null]);
     // One that is gone leads nowhere.
     app.presses_notice("bob");
     assert!(app.told().is_empty());
+}
+
+/// The notice of it may be gone, or its person wants none: that another home has
+/// something new is said wherever it is said that a card waits there.
+#[test]
+fn what_is_new_at_another_home_is_marked_wherever_a_card_of_it_is() {
+    let mut app = App::elsewhere();
+    app.turns_telling();
+    let mut asked = 0;
+    let mut menu = |app: &mut App| {
+        asked += 1;
+        app.app(&host(asked, "homes"));
+        let offers = app.offers();
+        app.chooses(None);
+        offers[..2].to_vec()
+    };
+    assert_eq!(menu(&mut app), ["* alice", "bob"]);
+    app.is_new("bob", &[row(SHARED, 7)]);
+    assert_eq!(app.homes.title(), "alice · CYFR · Something new elsewhere");
+    assert_eq!(menu(&mut app), ["* alice", "bob · New"]);
+    // Its row in the list of them, which follows as that is before them.
+    app.lists();
+    let rows = |app: &App| {
+        let rows = app.shown["page"]["homes"].as_array().unwrap();
+        rows.iter()
+            .map(|it| it.get("new").cloned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&app), [None, Some(true.into())]);
+    app.is_new("bob", &[]);
+    assert_eq!(rows(&app), [None, None]);
+    app.closes();
+    app.is_new("bob", &[row(SHARED, 8)]);
+    app.card("bob", &line(1));
+    app.closes();
+    let both = "alice · CYFR · 1 card waiting and something new elsewhere";
+    assert_eq!(app.homes.title(), both);
+    // Of the home that is shown its own page says what is new.
+    app.shows("bob");
+    assert_eq!(app.homes.title(), "bob · CYFR");
+    assert!(menu(&mut app).contains(&"* bob · 1 waiting".to_owned()));
 }
 
 /// What is asked is before them instead. However it is over, and whoever ends

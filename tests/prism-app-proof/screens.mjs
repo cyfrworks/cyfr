@@ -36,6 +36,9 @@ const LOCKERS = {
   }),
 };
 
+/** What the app's windows say whose they are. */
+const APP = "run.cyfr.app";
+
 /** An X server, with openbox for its windows and the locker that the desktop has. */
 export async function x11({ name, root, ada, text, hand, locker: kind }) {
   const session = await text(root("loginctl show-user ada --property Display --value"));
@@ -51,8 +54,8 @@ export async function x11({ name, root, ada, text, hand, locker: kind }) {
     /** Chrome hands on no press where the desktop is X11's, so the app is not in front as its link comes. */
     isHandedOn: false,
     /** They go to the app's window, or that of `program`, as by a desktop's list of windows, once it is there to go to. */
-    activates: (program = "prism") => until(`the window of ${program}`, async () => {
-      const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", `^${program}$`, "windowactivate", "--sync"], { check: false });
+    activates: (program = APP) => until(`the window of ${program}`, async () => {
+      const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", `^${program.replaceAll(".", "\\.")}$`, "windowactivate", "--sync"], { check: false });
       return went.code === 0;
     }),
     has: {
@@ -117,7 +120,7 @@ export async function wayland({ root, ada, text }) {
     /** Chrome hands on the press that it has, by which the app comes in front as its link does. */
     isHandedOn: true,
     /** They go to the app's window, or that of `program`, as by a desktop's list of windows, once it is there to go to. */
-    async activates(program = "prism") {
+    async activates(program = APP) {
       const [window] = await until(`the window of ${program}`, async () => ((all) => all.length > 0 && all)(await its(program)));
       await ada("--pipe", "--wait", "swaymsg", `[con_id=${window.id}] focus`);
     },

@@ -16,6 +16,8 @@ export const SAYS = {
   title: (host) => `${host} · CYFR`,
   /** What the program is called, in that title too, while a card waits at another home that was set aside. */
   elsewhere: "CYFR · 1 card waiting elsewhere",
+  /** The same while another home has something new. */
+  newElsewhere: "CYFR · Something new elsewhere",
   signIn: "Sign in to CYFR",
   browser: "Go on in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */

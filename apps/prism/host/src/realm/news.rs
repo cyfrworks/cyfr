@@ -22,7 +22,7 @@ use prima::json::{Value, object};
 use prima::op::Lane;
 use prima::{PersonId, ThreadRef};
 
-use super::{Act, Calls, Errands, Homes};
+use super::{Act, Calls, Enrolled, Errands, Homes};
 use crate::bridge::{Beside, Whereabouts};
 use crate::outside::{Millis, Now, Steady};
 use crate::sync::frame::Answer;
@@ -242,6 +242,14 @@ impl Homes {
             self.calls_later = false;
             self.callers.clear();
         }
+    }
+
+    /// Whether `it` is another home than the one that is shown and has something
+    /// new. No application says that of a home beside its own, so the host does,
+    /// wherever it says that a card waits there. A notice may be gone by then,
+    /// or its person wants none.
+    pub(super) fn is_new_beside(&self, it: &Enrolled) -> bool {
+        self.shown() != Some(&it.home) && !it.news.threads.is_empty()
     }
 
     /// Follows what may be new at a home, in the session that begins there.
@@ -657,17 +665,21 @@ impl Homes {
         let place = thread.map(Whereabouts::in_thread);
         if place.is_some() {
             self.homes[at].place.clone_from(&place);
+            self.homes[at].is_led = true;
         }
         let home = self.homes[at].home.clone();
         self.switch(&home, now, acts);
-        let realm = self.realm().filter(|it| it.home == home && it.listens);
-        if let (Some(realm), Some(place)) = (realm, &place) {
+        let is_there = self.realm().is_some_and(|it| it.home == home && it.listens);
+        if is_there && std::mem::take(&mut self.homes[at].is_led) {
             let says = super::says(&self.homes[at], self.state_of(at));
             let beside = Beside {
-                place: Some(place),
+                place: place.as_ref(),
+                led: true,
                 ..Beside::default()
             };
-            realm.says([realm.bridge.home(&says, beside)], acts);
+            if let Some(realm) = self.realm() {
+                realm.says([realm.bridge.home(&says, beside)], acts);
+            }
         }
     }
 }

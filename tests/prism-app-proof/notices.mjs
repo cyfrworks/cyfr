@@ -65,18 +65,24 @@ export async function ready({ notices, isHandedOn }, said) {
   said(`the desktop says that CYFR is ready as nobody's press started it${isHandedOn ? "" : ", and as the browser hands on none"}, and no more once its person has come`);
 }
 
-/** Their Aqua answered at `host`, which is not shown: they go there by the notice of that. */
+/** Their Aqua answered at `host`, which is not shown: they go there by the notice of that, and may write at once. */
 export async function answered(desk, host, said) {
   const { notices } = desk;
+  const shows = async () => (await desk.shows()).split("\n");
   const number = await one(desk, ANSWERED(host));
   assert.deepEqual([await notices.news(), await notices.icon()], [[ANSWERED(host)], 1]);
+  await until("the title saying that something is new", async () => (await shows()).some((line) => line.startsWith("frame: ") && line.endsWith(SAYS.newElsewhere)));
   await notices.presses(number);
   await desk.sees(SAYS.live(host));
   await desk.sees(SAYS.named(host));
   await until("nothing new any more", async () => (await notices.icon()) === 0);
   assert.deepEqual([await notices.standing(), await notices.news()], [[], []]);
+  await desk.writes("Thanks");
+  await until("their answer in the message", async () => (await shows()).some((line) => line.startsWith("entry: Message") && line.endsWith("Thanks")));
   await desk.picture("come-by-a-notice");
-  said("the desktop tells of a new message at that home, and not what it says; a press on that leads to it, and once it is seen nothing is new");
+  await desk.keys("ctrl+a", "BackSpace");
+  await until("nothing unsent", async () => !(await shows()).some((line) => line.startsWith("entry: ") && line.endsWith("Thanks")));
+  said("the desktop tells of a new message at that home, and not what it says, and the title that something is new; a press on the notice leads there, what they type goes into their message, and once it is seen nothing is new");
 }
 
 /** Something is asked while they are at their browser, by `asks`: no window of CYFR's comes before them, and they hear of it. */

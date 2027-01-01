@@ -436,6 +436,8 @@ struct Enrolled {
     /// Where in the application its person is, as it last said, or where the
     /// host leads them.
     place: Option<Whereabouts>,
+    /// Whether they come to that by a notice, and its application was not told.
+    is_led: bool,
     /// What is new there, and how far its person was told of that.
     news: News,
     errands: BTreeMap<u64, (Errands, Call)>,
@@ -906,6 +908,7 @@ impl Homes {
             epoch: 0,
             draft: None,
             place: None,
+            is_led: false,
             news: News::default(),
             errands: BTreeMap::new(),
             owed: Vec::new(),
@@ -2641,12 +2644,14 @@ impl Homes {
             return Err(Fault::EpochOver);
         }
         realm.listens = true;
+        let led = std::mem::take(&mut self.homes[at].is_led);
         let enrolled = &self.homes[at];
         let says = says(enrolled, state);
         realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
         let first = Beside {
             draft: enrolled.draft.as_deref(),
             place: enrolled.place.as_ref(),
+            led,
             signed: false,
         };
         let first = realm.bridge.home(&says, first);
@@ -2735,6 +2740,7 @@ impl Homes {
             }
             FromApp::Page(place) => {
                 self.homes[at].place = Some(place);
+                self.homes[at].is_led = false;
                 Vec::new()
             }
             FromApp::Unread(unread) => {

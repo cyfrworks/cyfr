@@ -41,6 +41,10 @@ use tauri::{Manager as _, RunEvent};
 use shell::Shell;
 use store::Store;
 
+/// The entry that the package has in a Linux desktop's menu, with its picture.
+#[cfg(target_os = "linux")]
+pub(crate) const ENTRY: &str = "run.cyfr.app";
+
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
@@ -49,6 +53,8 @@ pub fn run() {
         // The witness is started as this program is, and goes no further.
         sandbox::begin();
         press::begin();
+        // Each window says whose it is by this, and has the entry's picture so.
+        gtk::glib::set_prgname(Some(ENTRY));
         if !press::is_given() {
             windows::starts_unasked();
         }

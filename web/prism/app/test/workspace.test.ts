@@ -54,7 +54,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   };
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, led: more.led, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -221,11 +221,15 @@ test("what somebody pressed on a page is answered there, though the page is told
   assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
 });
 
+/** What on the page has the keyboard. */
+const focusedIn = () => document.activeElement?.tagName.toLowerCase();
+
 test("a press on a notice of the host's leads to its thread: as the workspace opens, at once where it is open, and as its person is let in again", async () => {
   const other = THREAD.replace("8798", "8799");
   const open = (on: Awaited<ReturnType<typeof opened>>) => on.reading().findLast(({ stream }) => stream === "thread.events")?.args.thread;
   const first = await opened(1200, {}, undefined, undefined, { page: "thread", thread: other });
   assert.deepEqual([first.heading(), open(first)], ["Move the blog", other]);
+  assert.notEqual(focusedIn(), "textarea", "they only came back");
   // The host holds which page that is, as of any that its person goes to.
   assert.equal(first.posted.findLast(({ t }) => t === "page")?.page, "thread");
 
@@ -235,9 +239,14 @@ test("a press on a notice of the host's leads to its thread: as the workspace op
   assert.deepEqual([on.heading(), open(on)], ["Move the blog", other]);
   // There already, it stays as it is, with what is written in it.
   const [shown, reads] = [on.body.classed("page")[0]?.children[0], on.reading().length];
+  assert.notEqual(focusedIn(), "textarea");
   on.home("live", { page: "thread", thread: other });
   await on.turns();
   assert.deepEqual([on.body.classed("page")[0]?.children[0] === shown, on.reading().length], [true, reads]);
+  // Whoever comes by a notice comes to answer: at once, also where they are already, and as the workspace opens.
+  on.home("live", { page: "thread", thread: other, led: true });
+  await on.turns();
+  assert.equal(focusedIn(), "textarea");
   // What is no text leads nowhere.
   on.home("live", { page: "thread", thread: 7 });
   // Nor does a later word of a page alone, or a thread of none.
@@ -246,12 +255,15 @@ test("a press on a notice of the host's leads to its thread: as the workspace op
   await on.turns();
   assert.equal(on.heading(), "Move the blog");
 
+  const led = await opened(1200, {}, undefined, undefined, { page: "thread", thread: other, led: true });
+  assert.deepEqual([led.heading(), focusedIn()], ["Move the blog", "textarea"]);
+
   const out = await opened(1200);
   out.home("signed_out");
-  out.home("signed_out", { page: "thread", thread: other });
+  out.home("signed_out", { page: "thread", thread: other, led: true });
   out.home("live", { epoch: 2 });
   await out.turns();
-  assert.deepEqual([out.heading(), open(out)], ["Move the blog", other]);
+  assert.deepEqual([out.heading(), open(out), focusedIn()], ["Move the blog", other, "textarea"]);
 });
 
 /** What `on` asked the home for, from its `from`-th message on, each once. */

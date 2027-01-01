@@ -219,6 +219,8 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.picture("a-file-is-picked");
       await desk.presses("button", "Open");
     },
+    /** Types `text`, wherever it goes. */
+    writes: (text) => hand("writes", text),
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
     /** Nobody's press starts it, so it takes the keyboard from no other program: they go to its window themselves, unless the screen is locked. */

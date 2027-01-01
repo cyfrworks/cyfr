@@ -157,6 +157,10 @@ pub struct HomeRow {
     pub note: Option<Note>,
     /// How many of its cards wait.
     pub waiting: usize,
+    /// Whether it has something new, which the application says of the home that
+    /// is shown itself.
+    #[serde(rename = "new", skip_serializing_if = "std::ops::Not::not")]
+    pub is_new: bool,
     /// Whether it is the one the application shows.
     pub shown: bool,
 }

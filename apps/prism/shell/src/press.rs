@@ -90,7 +90,9 @@ pub(crate) fn now() -> Option<String> {
 }
 
 /// Brings `window` to the front by `press`. Without one its person stays where
-/// they are, and the desktop tells them that it is there.
+/// they are, and on X11 the desktop tells them that it is there. On Wayland it
+/// has no way to: a window asks for the front or for nothing, and where the last
+/// press was CYFR's, as by the button that put it away, KDE gives it that.
 pub(crate) fn front(window: &gtk::ApplicationWindow, press: Option<&str>) {
     let is_wayland = is_wayland();
     if let Some(press) = press {
@@ -99,10 +101,7 @@ pub(crate) fn front(window: &gtk::ApplicationWindow, press: Option<&str>) {
         if !is_wayland {
             window.present();
         }
-    } else if is_wayland {
-        // Asked for without a token, the desktop does not bring it.
-        window.present();
-    } else {
+    } else if !is_wayland {
         // Told once more, where it was told before.
         window.set_urgency_hint(false);
         window.set_urgency_hint(true);

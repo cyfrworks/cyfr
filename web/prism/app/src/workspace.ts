@@ -101,7 +101,7 @@ export function workspace(transport: Transport): void {
   /** Where *Threads* leads: back to that one, as long as its person sits there, and else to today's. */
   const back = (): Place => ({ page: "thread", ...(last !== undefined && threads.sits(last) && { thread: last }) });
   const kernel = new Kernel(transport, {
-    home(home, { bar, draft, page, thread, entry, signed, refused, restarted }) {
+    home(home, { bar, draft, page, thread, led, entry, signed, refused, restarted }) {
       if (bar !== undefined) {
         hasBar = bar;
         heads();
@@ -146,9 +146,12 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) {
         const place: Place = entry !== undefined ? { page: "entries", entry: unversioned(entry) } : thread !== undefined ? { page: "thread", thread } : placeOf(page);
-        // Led to a thread later, as by a press on a notice of the host's, they are there at once.
-        if (!people.me || isOut) [first, at] = [place, undefined];
-        else if (threadHere !== thread) go(place, true);
+        // Led to a thread later, by a press on a notice of the host's, they are there at once, and where they answer.
+        if (!people.me || isOut) [first, at, isLed] = [place, undefined, led === true];
+        else {
+          if (threadHere !== thread) go(place, true);
+          if (led) threadShown?.answers();
+        }
       }
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
@@ -499,11 +502,15 @@ export function workspace(transport: Transport): void {
     for (const part of pressable) part.inert = false;
     go(place);
     if (place.page === "thread") broughtTo = place.thread;
+    if (isLed) threadShown?.answers();
+    isLed = false;
   }
 
   let beginning = false;
   /** The page the workspace opens on: the one its person was on, where the host says one. */
   let first: Place = { page: "thread" };
+  /** Whether they come there by a notice of what somebody wrote, and so to answer. */
+  let isLed = false;
   /**
    * Opens the workspace, once, when the home has said who this page's person
    * is: nothing is shown as anybody's before, and nothing in the strip is

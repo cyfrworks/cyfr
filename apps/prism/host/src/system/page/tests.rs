@@ -44,6 +44,7 @@ fn a_change_of_the_homes() {
             state: Some(State::SignedOut),
             note: None,
             waiting: 2,
+            is_new: false,
             shown: true,
         }],
         account: None,
