@@ -17,6 +17,7 @@ use sha2::{Digest as _, Sha256};
 use crate::device::whose::HomeKey;
 use crate::device::wire::{Admission, Reveal};
 use crate::digest::{decode_hex, encode_hex};
+use crate::identity::grammar::Home;
 use crate::json::{self, Members, Value, object};
 use crate::secret::{Secret, eq_ct};
 
@@ -38,6 +39,9 @@ pub const CONNECTIONS_HEADER: &str = "x-cyfr-link-connections";
 
 /// What every link begins with.
 pub const LINK: &str = "cyfr://link/";
+/// The page of a directory's that a home hands a link out by, for whoever may
+/// have no CYFR app yet.
+pub const PAGE: &str = "/open";
 /// The version this release reads and writes: another wire has another.
 const VERSION: &str = "1";
 /// The most bytes a link is written in, without what it brings.
@@ -325,10 +329,28 @@ impl PlainLink {
         };
         format!("{}/{role}#{}", self.text, reveal(code))
     }
+
+    /// The same as a home hands it out, by `PAGE` at the origin of its
+    /// `directory`, with the code of an `invitation` where it brings one. What
+    /// follows the page's `#` is what follows `LINK`, with a slash for the `#` of
+    /// that, and no browser sends it anywhere. A setup link is never given to a
+    /// page.
+    pub fn page(
+        &self,
+        directory: &Home,
+        invitation: Option<&Secret<String>>,
+        reveal: Reveal<'_>,
+    ) -> String {
+        let rest = &self.text[LINK.len()..];
+        let brings = invitation.map(|code| format!("/invite/{}", reveal(code)));
+        let brings = brings.unwrap_or_default();
+        format!("{}{PAGE}#{rest}{brings}", directory.as_str())
+    }
 }
 
 /// What a person was given: a link, and what lets them in where it is a setup
-/// link or an invitation. `cyfr-dial` is handed the link alone.
+/// link or an invitation. `cyfr-dial` is handed the link alone, and nobody is
+/// told whose page it came by: any page can hold any link.
 #[derive(Debug)]
 pub struct Given {
     pub link: PlainLink,
@@ -336,10 +358,23 @@ pub struct Given {
 }
 
 impl Given {
-    /// What `text` is. A link of a later version is that, whatever follows its
+    /// What `text` is, a link as `LINK` begins one or as a page has it
+    /// (`PlainLink::page`). One of a later version is that, whatever follows its
     /// version.
     pub fn parse(text: &str) -> Result<Self, NoLink> {
-        let rest = text.strip_prefix(LINK).ok_or(NoLink::NotOne)?;
+        if let Some(rest) = text.strip_prefix(LINK) {
+            return Self::versioned(rest);
+        }
+        let (page, rest) = text.split_once('#').ok_or(NoLink::NotOne)?;
+        let directory = page.strip_suffix(PAGE).and_then(Home::parse);
+        if directory.is_none() || rest.contains('#') {
+            return Err(NoLink::NotOne);
+        }
+        Self::versioned(&rest.replacen("/invite/", "/invite#", 1))
+    }
+
+    /// The link that `rest` is, which follows `LINK`.
+    fn versioned(rest: &str) -> Result<Self, NoLink> {
         let (version, rest) = rest.split_once('/').ok_or(NoLink::NotOne)?;
         let is_number = !version.starts_with('0') && version.bytes().all(|b| b.is_ascii_digit());
         if version.is_empty() || !is_number {
@@ -440,6 +475,8 @@ mod tests {
                 "message_refusals",
                 "links",
                 "link_refusals",
+                "pages",
+                "page_refusals",
                 "secrets",
                 "secret_refusals",
             ],
@@ -634,6 +671,32 @@ mod tests {
         let code = Admission::invitation(&crate::b64::encode_url(&[7; 32])).unwrap();
         let whole = longest.bringing(&code, &shown);
         assert_eq!(Given::parse(&whole).unwrap().link, longest);
+    }
+
+    #[test]
+    fn a_page_hands_out_the_same_link_and_never_one_that_sets_up() {
+        let vectors = vectors("link");
+        let shown = |code: &Secret<String>| code.expose_secret().clone();
+        for case in vectors.cases("pages") {
+            let (said, whole) = (text(&case["page"]), text(&case["text"]));
+            let given = Given::parse(said).unwrap_or_else(|why| panic!("{why:?}: {case}"));
+            let invitation = match &given.admission {
+                Some(Admission::Invitation(code)) => Some(code),
+                Some(Admission::Setup(_)) => panic!("{case}"),
+                None => None,
+            };
+            let directory = Home::parse(text(&case["directory"])).unwrap();
+            assert_eq!(given.link.page(&directory, invitation, &shown), said);
+            let brings = |it: &Admission| given.link.bringing(it, &shown);
+            let plain = || given.link.as_str().to_owned();
+            assert_eq!(given.admission.as_ref().map_or_else(plain, brings), whole);
+        }
+        for case in vectors.cases("page_refusals") {
+            let newer = case["newer"].as_bool().unwrap();
+            let why = if newer { NoLink::Newer } else { NoLink::NotOne };
+            let read = Given::parse(text(&case["text"])).map(drop);
+            assert_eq!(read, Err(why), "{case}");
+        }
     }
 
     #[test]
