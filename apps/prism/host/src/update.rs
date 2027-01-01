@@ -321,7 +321,7 @@ impl NotUpdated {
         match self {
             Self::NotFetched => "Couldn’t download it. Nothing was changed.".to_owned(),
             Self::NotOurs => "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.".to_owned(),
-            Self::NotHere => "Where CYFR is now, an update that is cut off could lose it. Move CYFR to Applications, or to a folder of your own, and update it there. Nothing was changed.".to_owned(),
+            Self::NotHere => "CYFR can’t be updated where it is now. Quit it, copy it to a folder of your own, such as Applications in your home folder, then open and update it there. Nothing was changed.".to_owned(),
             Self::NoRoom => "Not enough room on this disk. Nothing was changed.".to_owned(),
             Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac didn’t allow the update. Open CYFR from Applications and allow it if asked. Nothing was changed.".to_owned(),
             Self::NotInstalled if cfg!(target_os = "linux") => "Couldn’t save the download. Nothing was changed.".to_owned(),
