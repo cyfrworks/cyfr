@@ -26,16 +26,17 @@ use crate::tables::{self, Told};
 const STRANGER_EVERY: Duration = Duration::from_secs(10 * 60);
 const MAX_STRANGERS: usize = 32;
 /// Said to every one of them alike, whatever they wrote.
-const NOT_PAIRED: &str = "This chat is not paired with a CYFR. To pair it, start in CYFR and \
-    send the code it shows you here.";
-const NOTHING_TO_STOP: &str = "Your Aqua is not doing anything here.";
-const NOT_KNOWN: &str = "It is not known whether that reached your Aqua. Look at its answer \
-    before you send it again.";
+const NOT_PAIRED: &str = "This chat isn't connected to a CYFR. To connect it, start in CYFR and \
+    send the code it shows you to this chat.";
+const NOTHING_TO_STOP: &str = "Your Aqua isn't doing anything in this chat.";
+const NOT_KNOWN: &str =
+    "CYFR can't tell whether that reached your Aqua. Wait for its answer before you send it again.";
 /// Said of a button that was shown in another chat, or in this one before it
 /// was paired anew.
-const NOT_SHOWN_HERE: &str = "That button is not of this chat. Open CYFR to answer it.";
+const NOT_SHOWN_HERE: &str =
+    "That button doesn't belong to this chat. Open CYFR to answer the card.";
 /// Said to a command for what is done in CYFR alone.
-const IN_CYFR: &str = "Open CYFR for that.";
+const IN_CYFR: &str = "Open CYFR to do that.";
 /// Those commands. What begins with one is said to nobody's Aqua.
 const COMMANDS_IN_CYFR: [&str; 3] = ["/new", "/threads", "/crew"];
 
@@ -238,9 +239,9 @@ impl Bot {
     fn greets(&self, paired: &Paired) {
         let app = self.voice.bridge.platform().name();
         let said = format!(
-            "This chat is paired with your CYFR. What you write here reaches your Aqua, which \
-             answers you here. You are told here too when something waits for your yes. {app} can \
-             read every message you and your Aqua send here."
+            "This chat is connected to your CYFR. What you write here goes to your Aqua, and it \
+             answers here. You also hear here when a card is waiting for you. {app} can read \
+             every message you and your Aqua send here."
         );
         self.voice(paired.channel)
             .replies(paired.chat.clone(), said);

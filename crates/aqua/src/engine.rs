@@ -1490,9 +1490,9 @@ fn asked_elsewhere(why: &mut Refusal, moved: bool) {
     const ELSEWHERE: Refusal = Refusal::new(
         Class::SetupRequired,
         Reason::new("model_key_elsewhere"),
-        "No key fitted where this model was asked, at the address you set for it. If somebody \
-         shared a key with you, they may have ended that. Add one for that address, or undo the \
-         change on the reagent’s page under Entries.",
+        "No key fits the address you set for this model. If someone shared a key with you, they \
+         may have stopped. Add a key for that address, or undo the change on the reagent’s page \
+         under Entries.",
     );
     if moved && why.reason == Reason::new(NO_KEY) {
         *why = ELSEWHERE;
@@ -1825,9 +1825,9 @@ mod tests {
         assert_eq!(reason, "model_key_elsewhere");
         assert_eq!(
             message,
-            "No key fitted where this model was asked, at the address you set for it. If somebody \
-         shared a key with you, they may have ended that. Add one for that address, or undo the \
-         change on the reagent’s page under Entries."
+            "No key fits the address you set for this model. If someone shared a key with you, they \
+             may have stopped. Add a key for that address, or undo the change on the reagent’s page \
+             under Entries."
         );
         assert_eq!(said("secret-denied", false).0, NO_KEY);
         assert_eq!(said("overloaded", true).0, "model_unavailable");

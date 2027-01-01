@@ -28,8 +28,7 @@ use crate::support::{House, WITHIN};
 
 pub const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 const PAIRED: &str = "This chat is connected to your CYFR. What you write here goes to your Aqua, and it answers here. You also hear here when a card is waiting for you. Telegram can read every message you and your Aqua send here.";
-pub const NOT_PAIRED: &str = "This chat is not paired with a CYFR. To pair it, start in CYFR and send \
-    the code it shows you here.";
+pub const NOT_PAIRED: &str = "This chat isn't connected to a CYFR. To connect it, start in CYFR and send the code it shows you to this chat.";
 
 /// What a chat is told that it is paired, on `app`.
 pub fn paired_on(app: &str) -> String {
@@ -721,7 +720,7 @@ async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
 async fn a_stop_is_a_stop_and_no_message() {
     let mut chats = Chats::new().await;
     chats.paired().await;
-    let nothing = "Your Aqua is not doing anything here.".to_owned();
+    let nothing = "Your Aqua isn't doing anything in this chat.".to_owned();
     // Before anything was written there, and when nothing is going on.
     assert_eq!(chats.writes("77", "/stop").await, Ok(()));
     assert_eq!(chats.hears().await.1, nothing);

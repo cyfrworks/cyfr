@@ -26,7 +26,7 @@ const REPLIED_WITHIN: Duration = Duration::from_secs(10 * 60);
 /// Said in the place of what a platform will not take: a card it finds
 /// something wrong with, or an answer.
 pub(super) const NOT_TAKEN: &str =
-    "Your CYFR has something for you that this chat did not take. Open CYFR to read it.";
+    "Your CYFR couldn't deliver a message to this chat. Open CYFR to read it.";
 
 /// What a bot says in the chats of one channel, by that channel's right to
 /// its token.
