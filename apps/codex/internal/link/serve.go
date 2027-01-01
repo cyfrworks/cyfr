@@ -233,11 +233,11 @@ type Service struct {
 // or the nearest, which is then kept before anything listens, so the
 // endpoint is never sent a link whose region a later start could choose
 // differently. A region file that does not read is a RegionRefusal, before
-// anything else. A kept region the relay map no longer holds fails every
-// start, as any region set beforehand does: the service never chooses
-// another by itself, since that would change the link; it serves again
-// once the map holds the region, or once the file is removed, with a new
-// link to give out.
+// anything else. A kept region the relay map no longer holds, or holds with no
+// relay in it, fails every start, as any region set beforehand does: the
+// service never chooses another by itself, since that would change the link; it
+// serves again once the map has a relay there, or once the file is removed,
+// with a new link to give out.
 //
 // The relay map is the one tailcat.dev gives, which is then kept beside the
 // region's file. A start that is given none, or one without a relay, runs by the
@@ -290,6 +290,10 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 		return nil, failed(fmt.Errorf("choose the relay region: %w", err))
 	}
 	reg := ci.Region[0]
+	if !carries(reg) {
+		s.cancel()
+		return nil, failed(errors.New("choose the relay region: it has no relay"))
+	}
 	s.region = reg.RegionID
 	if cfg.RegionFile != "" && kept == 0 {
 		if err := writeRegion(cfg.RegionFile, s.region); err != nil {
