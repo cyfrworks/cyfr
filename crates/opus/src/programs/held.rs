@@ -75,6 +75,8 @@ pub(crate) struct Live {
     pub(super) loads_packs: bool,
     /// whether it has its folder and nothing else of its person's,
     pub(super) apart: bool,
+    /// whether the process that ran under its key before it was not heard out,
+    pub(super) unheard: bool,
     /// and the providers it asks with a key it is shown nothing of. A program
     /// that is given others is another version, which ends this.
     pub(super) asks: Vec<Key>,
@@ -99,9 +101,9 @@ pub(crate) struct Live {
     /// How many of the hosts its process was refused were heard of. Each answer
     /// says all of them, in the order they were asked for.
     refused: AtomicUsize,
-    /// How it ended, once somebody found that it did. What its rows say is
-    /// written after.
-    over: OnceLock<Over>,
+    /// How it ended, once somebody found that it did, and whether it was heard
+    /// out by then. What its rows say is written after.
+    over: OnceLock<(Over, bool)>,
     ends: Canceller,
     pub(super) ended: Token,
     /// Cancelled once what it was opened by may act no more.
@@ -129,6 +131,7 @@ pub(super) struct New {
     pub(super) is_shown: bool,
     pub(super) loads_packs: bool,
     pub(super) apart: bool,
+    pub(super) unheard: bool,
     pub(super) asks: Vec<Key>,
     pub(super) folder: Option<String>,
     pub(super) process_key: String,
@@ -152,6 +155,7 @@ impl Live {
             is_shown: new.is_shown,
             loads_packs: new.loads_packs,
             apart: new.apart,
+            unheard: new.unheard,
             kept: (!new.asks.is_empty()).then(Kept::default),
             asks: new.asks,
             folder: new.folder,
@@ -186,8 +190,18 @@ impl Live {
 
     /// It is over, as `over` says. The first end that is found stands.
     pub(super) fn finds(&self, over: Over) {
+        self.is_over(over, false);
+    }
+
+    /// The same of one that nothing is left to hear of: it waited for the home,
+    /// had begun nothing by itself, and all it said was read.
+    pub(super) fn finds_heard_out(&self, over: Over) {
+        self.is_over(over, true);
+    }
+
+    fn is_over(&self, over: Over, is_heard_out: bool) {
         // One that was found before stays.
-        let _ = self.over.set(over);
+        let _ = self.over.set((over, is_heard_out));
         self.ends.cancel();
         self.lets_go_of_reader();
     }
@@ -220,7 +234,14 @@ impl Live {
 
     /// How it ended, if anyone found that it did.
     pub(crate) fn over(&self) -> Option<&Over> {
-        self.over.get()
+        self.over.get().map(|(over, _)| over)
+    }
+
+    /// Whether it ended with nothing left to hear of it.
+    pub(super) fn is_heard_out(&self) -> bool {
+        self.over
+            .get()
+            .is_some_and(|(_, is_heard_out)| *is_heard_out)
     }
 
     /// How it ended, once it did or what it was opened by may act no more.
@@ -671,7 +692,9 @@ impl Held {
     pub(super) fn ends_idle(&self, server: &str, open: &[RunId], over: &Over) -> bool {
         let is_done = self.with_idle(server, |idle| {
             let all: Option<Vec<_>> = open.iter().map(|id| idle.get(id)).collect();
-            let ends = |all: Vec<&Arc<Live>>| all.iter().for_each(|it| it.finds(over.clone()));
+            let ends = |all: Vec<&Arc<Live>>| {
+                all.iter().for_each(|it| it.finds_heard_out(over.clone()));
+            };
             all.map(ends).is_some()
         });
         if is_done {
@@ -741,6 +764,7 @@ pub(super) mod tests {
             is_shown,
             loads_packs: false,
             apart: false,
+            unheard: false,
             asks: Vec::new(),
             folder: None,
             process_key: "one".to_owned(),

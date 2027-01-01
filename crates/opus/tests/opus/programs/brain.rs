@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use opus::testkit::locus::backends::{Code, Operation};
+use opus::testkit::locus::backends::{Code, Does, Operation};
 use opus::testkit::programs::brain::FakeBrain;
 use opus::{
     Brain, BrainAnswer, BrainAsks, BrainBlock, BrainCall, BrainFailure, BrainLeft, BrainNo,
@@ -771,6 +771,237 @@ async fn a_brain_that_wakes_goes_on() {
         }
         assert_eq!(home.backends.running().len(), 1);
     }
+}
+
+/// What comes of a program's process, one after the other, until the next turn
+/// asks for its session and has it started otherwise.
+#[derive(Debug, Clone, Copy)]
+enum Comes {
+    /// Its turn posts this, and hears so much of what it says to that,
+    Asks(&'static str, usize),
+    /// answers its call `k`,
+    Answers,
+    /// hears that it began something by itself,
+    HearsItWoke,
+    /// and leaves it to rest, or ends it.
+    Rests,
+    Ends,
+    /// It begins something by itself that nobody hears of,
+    Wakes,
+    /// says something that no turn is there for, and is over by that,
+    SaysMore,
+    /// or stops.
+    Stops,
+    /// What runs it does not know it any more,
+    Lost,
+    /// or is started again.
+    Restarted,
+}
+
+impl Comes {
+    async fn to(self, process: &str, home: &Home, brain: &mut Option<Brain>) {
+        let says = |line| FakeBrain::says(&home.backends, process, "", vec![line]);
+        let its = brain.as_mut();
+        match self {
+            Self::Asks(what, hears_of) => {
+                let its = its.unwrap();
+                its.post(saying("p1", what)).await.unwrap();
+                for _ in 0..hears_of {
+                    hears(its).await;
+                }
+                return;
+            }
+            Self::Answers => {
+                let answered = its.unwrap().answer("k", "None.".to_owned(), false).await;
+                assert_eq!(answered, Ok(BrainPosted::Taken));
+                return;
+            }
+            Self::HearsItWoke => {
+                says(json!({ "t": "woke" }));
+                assert_eq!(hears(its.unwrap()).await, "woke");
+                return;
+            }
+            Self::Rests => return assert_eq!(brain.take().unwrap().rest().await, None),
+            Self::Ends => drop(brain.take().unwrap().end().await),
+            Self::Wakes => {
+                says(json!({ "t": "woke" }));
+                return home.backends.until_at_work(process).await;
+            }
+            Self::SaysMore => says(json!({ "t": "said", "message": "m9", "text": "And this." })),
+            Self::Stops => home.backends.has(process, vec![Does::Exits(0)]),
+            Self::Lost => {
+                home.backends.refuses(Operation::Recv, Code::UnknownSession);
+                // Whoever listens asks for more once they have this.
+                says(json!({ "t": "background", "on": ["npm run dev"] }));
+            }
+            Self::Restarted => home.backends.starts_again(),
+        }
+        home.until_open("thinker", 0).await;
+    }
+}
+
+/// Another session of a program's may write to one that nobody listens to, and
+/// its driver says so to whoever has it next. Where that process is gone by
+/// then, whoever goes on with the session is told that it was not heard out:
+/// also where the home cannot say, and never of one it heard to its end.
+#[tokio::test]
+async fn whoever_goes_on_with_a_session_is_told_where_it_was_not_heard_out() {
+    use Comes::*;
+    const ANSWERED: Comes = Asks("Hi.", 2);
+    let cases: [(&[Comes], bool); 12] = [
+        (&[ANSWERED, Rests], false),
+        (&[ANSWERED, Rests, Stops], false),
+        (&[ANSWERED, Rests, Wakes], true),
+        (&[ANSWERED, Rests, Wakes, Stops], true),
+        (&[ANSWERED, HearsItWoke, Rests, Stops], true),
+        (&[ANSWERED, Rests, SaysMore], true),
+        (&[ANSWERED, Rests, Lost], true),
+        (&[ANSWERED, Rests, Restarted], true),
+        // Before it is through with what it was asked, or while it waits for
+        // what a call came to.
+        (&[Asks("Hi.", 1), Ends], true),
+        (&[Asks("Look.", 1), Ends], false),
+        // It called for another then, of which its turn did not hear.
+        (&[Asks("Look twice.", 2), Answers, Ends], false),
+        (&[Asks("Look twice.", 1), Answers, Ends], true),
+    ];
+    for (comes, unheard) in cases {
+        let (home, _) = Home::thinking(|told| {
+            let calls =
+                |ask: &str| json!({ "t": "ask", "ask": ask, "name": "files", "arguments": {} });
+            let accepted = json!({ "t": "accepted", "id": told["id"] });
+            match told["content"][0]["text"].as_str() {
+                Some("Look.") => Some(vec![accepted, calls("k")]),
+                Some("Look twice.") => Some(vec![accepted, calls("k"), calls("l")]),
+                _ => None,
+            }
+        })
+        .await;
+        let _speaks = home.speaks();
+        let brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+        assert!(!brain.began().unheard, "nobody had it before");
+        let (process, _) = home.backends.running().remove(0);
+        let mut brain = Some(brain);
+        for it in comes {
+            it.to(&process, &home, &mut brain).await;
+        }
+        let otherwise = || BrainStart {
+            effort: Some("low".to_owned()),
+            ..going_on("session-1", &[])
+        };
+        let mut brain = home.thinks(&home.turn(2, 1), otherwise()).await.unwrap();
+        let began = brain.began();
+        assert_eq!((began.fresh, began.unheard), (false, unheard), "{comes:?}");
+        // Nobody else is told once it was heard out.
+        brain.post(saying("p2", "Hi.")).await.unwrap();
+        while hears(&mut brain).await != "rests after p2" {}
+        assert_eq!(brain.rest().await, None);
+        let turn = home.turn(3, 1);
+        let next = home.thinks(&turn, otherwise()).await.unwrap();
+        assert!(!next.began().unheard, "{comes:?}, and then");
+    }
+}
+
+/// What a turn heard and gave back, nobody has heard: it is what it hears next,
+/// and where it leaves the program before that, whoever goes on with the
+/// session is told so.
+#[tokio::test]
+async fn what_is_given_back_to_a_brain_was_not_heard() {
+    for is_heard in [true, false] {
+        let (home, _) = Home::with_brain().await;
+        let _speaks = home.speaks();
+        let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+        brain.post(saying("p1", "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        let last = brain.next().await.unwrap();
+        brain.unhears(last.clone());
+        if is_heard {
+            assert_eq!(brain.next().await, Some(last));
+        }
+        brain.end().await;
+        let turn = home.turn(2, 1);
+        let next = home.thinks(&turn, going_on("session-1", &[])).await;
+        assert_eq!(next.unwrap().began().unheard, !is_heard);
+    }
+}
+
+/// Whoever is told so and does not come to go on with it has changed nothing,
+/// nor has one whose program did not begin. A session that is new was written
+/// to by nobody.
+#[tokio::test]
+async fn a_session_that_was_not_heard_out_stays_so_until_it_is() {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Begins {
+        GoesOn,
+        Anew,
+        Never,
+    }
+    let next = Arc::new(std::sync::Mutex::new(Begins::GoesOn));
+    let begins = next.clone();
+    let (home, _) = Home::thinking(move |told| {
+        if told["t"] != "start" {
+            return None;
+        }
+        let says = match *begins.lock().unwrap() {
+            Begins::GoesOn => return None,
+            Begins::Never => json!({ "t": "ending", "why": "unrunnable" }),
+            Begins::Anew if !told["session"].is_null() => json!({ "t": "gone" }),
+            Begins::Anew => {
+                json!({ "t": "started", "session": "session-2", "fresh": true, "held": [] })
+            }
+        };
+        Some(vec![says])
+    })
+    .await;
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    brain.post(saying("p1", "Hi.")).await.unwrap();
+    while hears(&mut brain).await != "rests after p1" {}
+    brain.end().await;
+    for (n, (begins, began)) in (2..).zip([
+        (Begins::Never, None),
+        (Begins::GoesOn, Some(("session-1", false, false))),
+        // That one was ended before it was asked anything.
+        (Begins::GoesOn, Some(("session-1", false, true))),
+        (Begins::Never, None),
+        (Begins::GoesOn, Some(("session-1", false, true))),
+        (Begins::Anew, Some(("session-2", true, false))),
+    ]) {
+        *next.lock().unwrap() = begins;
+        // One that did not begin is not tried again at once.
+        home.clock.advance_ms(60_000);
+        let turn = home.turn(n, 1);
+        let brain = home.thinks(&turn, going_on("session-1", &[])).await.ok();
+        let now = brain.as_ref().map(|it| it.began().clone());
+        let now = now.as_ref().map(|it| (&*it.session, it.fresh, it.unheard));
+        assert_eq!(now, began, "by the turn {n}");
+        if let Some(brain) = brain {
+            brain.end().await;
+        }
+    }
+}
+
+/// While the home is closed nobody listens to what rests, for as long as what
+/// runs it waits for the home.
+#[tokio::test]
+async fn a_brain_that_rests_as_its_home_closes_was_not_heard_out() {
+    let folder = crate::support::Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    FakeBrain::plays(&backends, COMMAND);
+    let home = Home::within(&folder, backends, at.clone()).await;
+    home.signs_for(&thinker(), false).await;
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    brain.post(saying("p1", "Hi.")).await.unwrap();
+    while hears(&mut brain).await != "rests after p1" {}
+    assert_eq!(brain.rest().await, None);
+    let backends = home.gives_up().await;
+
+    let home = Home::within(&folder, backends, at).await;
+    home.opus.settle().await.unwrap();
+    let turn = home.turn(2, 1);
+    let goes_on = home.thinks(&turn, going_on("session-1", &[]));
+    assert!(goes_on.await.unwrap().began().unheard);
 }
 
 /// Whatever a program was started with that changed since is another start:

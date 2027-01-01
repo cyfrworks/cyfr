@@ -253,6 +253,9 @@ pub(super) fn settle(
     } else {
         rows::end_attached(rows, id, over, true)?;
     }
+    if let Some(live) = held.live(id).filter(|live| live.is_heard_out()) {
+        rows::heard_out(rows, (&live.server, &live.process_key), id)?;
+    }
     ended(rows, id)?;
     goes(held, tx, id, over);
     Ok(first.is_none())
@@ -426,6 +429,8 @@ impl Opus {
                 return Err(held_back(program.faults, wait));
             }
             let program = opus.lets_have(tx, &owner, program)?;
+            // A brain that runs under a key goes on with what was there.
+            let goes_on = wants.way == Way::Brain && wants.key.is_some();
             let key = wants.key.unwrap_or_else(|| id.to_string());
             let new = Opens {
                 id,
@@ -438,6 +443,7 @@ impl Opus {
                 process_key: &key,
             };
             rows::add_session(&rows, &new)?;
+            let unheard = goes_on && rows::goes_on_with(&rows, (&program.server, &key), id)?;
             rows.signal(PROGRAMS_CHANGED);
             let apart = matches!(wants.does, Does::Install(_));
             let live = Arc::new(Live::new(New {
@@ -451,6 +457,7 @@ impl Opus {
                 is_shown: !apart && program.definition.shown().next().is_some(),
                 loads_packs: !apart && program.definition.wire(program.way).packs,
                 apart,
+                unheard,
                 // At its terminal it is its person's to sign in.
                 asks: match wants.way {
                     Way::Brain if !apart => program.definition.keys.clone(),
@@ -800,6 +807,28 @@ mod tests {
 
     use super::*;
     use crate::triggers::tests::Home;
+
+    /// The process that was heard out may be written down as that only once
+    /// another goes on in its place: nothing is known of that one by it.
+    #[tokio::test]
+    async fn what_is_known_of_a_process_is_of_no_other_that_went_on_after_it() {
+        let home = Home::open().await;
+        let athanor = home.athanor();
+        let of = |n: u8| RunId::mint(1, [n; 10]);
+        let goes_on = home.store().write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            let key = ("prg_1", "one");
+            let mut told = vec![rows::goes_on_with(&rows, key, of(1))?];
+            rows::heard_out(&rows, key, of(1))?;
+            told.push(rows::goes_on_with(&rows, key, of(2))?);
+            told.push(rows::goes_on_with(&rows, key, of(3))?);
+            rows::heard_out(&rows, key, of(2))?;
+            told.push(rows::goes_on_with(&rows, ("prg_1", "other"), of(4))?);
+            told.push(rows::goes_on_with(&rows, key, of(5))?);
+            Ok::<_, Refusal>(told)
+        });
+        assert_eq!(goes_on.await.unwrap(), [false, false, true, false, true]);
+    }
 
     /// Its person was let in no more as it ended, so only the home's own list
     /// says how. Whoever ends it once they are back writes that end down, and

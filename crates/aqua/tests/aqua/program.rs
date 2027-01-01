@@ -13,7 +13,7 @@ use aqua::ops::{CrewHandlers, CrewInspect, CrewInspectAnswer, CrewSet, CrewSetAn
 use aqua::ports::Capture;
 use compendium::testkit::{self, Shelf};
 use opus::ops::{ProgramCreate, ProgramHandlers};
-use opus::testkit::locus::backends::{Code, FakeBackends, Operation};
+use opus::testkit::locus::backends::{Code, Does, FakeBackends, Operation};
 use opus::testkit::programs::brain::FakeBrain;
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Exit, Token, Work};
@@ -1479,19 +1479,14 @@ async fn waits_for_its_program() -> Waits {
 }
 
 impl Waits {
-    /// The program is told by another session what the studio says, and says
-    /// no more than that. The home cannot write down what the turn has read by
-    /// it, however often it tries, for as long as it is busy.
+    /// The program is told by another session what the studio says, answers the
+    /// turn with that, and is done. The home cannot write down what the turn has
+    /// read by it, however often it tries, for as long as it is busy.
     async fn is_told(&mut self) {
         let asked = self.home.steps.asked();
         self.home.steps.is_busy(true);
-        let work = self.program.heard("work").last().unwrap()["work"].clone();
-        let peer = json!({
-            "t": "idle", "answered": [], "stop": "end_turn",
-            "from": { "name": "Docs", "text": "The studio says it is." },
-        });
-        let work = work.as_str().unwrap();
-        FakeBrain::says(&self.service, &self.session, work, vec![peer]);
+        let post = self.program.heard("post").last().unwrap()["id"].clone();
+        self.says_who_wrote(&[post]);
         // One that asks for what comes next has not tried to write it down.
         while self.home.steps.asked() == asked {
             tokio::select! {
@@ -1501,6 +1496,18 @@ impl Waits {
                 () = tokio::time::sleep(Duration::from_millis(1)) => {}
             }
         }
+    }
+
+    /// The turn's program says what another session wrote to it, and has
+    /// answered those posts with that.
+    fn says_who_wrote(&self, answered: &[Value]) {
+        let work = self.program.heard("work").last().unwrap()["work"].clone();
+        let peer = json!({
+            "t": "idle", "answered": answered, "stop": "end_turn",
+            "from": { "name": "Docs", "text": "The studio says it is." },
+        });
+        let work = work.as_str().unwrap();
+        FakeBrain::says(&self.service, &self.session, work, vec![peer]);
     }
 
     /// Whoever carried the turn is gone, and nothing starts them again.
@@ -1532,6 +1539,56 @@ async fn a_stop_loses_nothing_of_what_another_session_wrote_to_the_turns_program
     assert_eq!((&mut turn.carried).await, Exit::Done);
     assert_eq!(last(&turn.home, turn.thread).await, "Stopped");
     turn.has_read_the_studio().await;
+}
+
+/// Nor where its person stops it while the word of that is still on its way, or
+/// nobody has said it yet.
+#[tokio::test]
+async fn a_stop_loses_nothing_of_what_the_turns_program_was_told_and_nobody_heard_of() {
+    for is_on_its_way in [true, false] {
+        let mut turn = waits_for_its_program().await;
+        if is_on_its_way {
+            turn.says_who_wrote(&[]);
+        }
+        turn.home.stop(me(), turn.thread).await.unwrap();
+        assert_eq!((&mut turn.carried).await, Exit::Done);
+        assert_eq!(last(&turn.home, turn.thread).await, "Stopped");
+        turn.has_read_the_studio().await;
+    }
+}
+
+/// A program rests between two turns of a thread, and another session of its
+/// own writes to it there. Its driver says that it began something, and by whom
+/// that was once it has its next work. Where its process is gone by then, the
+/// next turn has read what that one may have said; and where nothing came to it
+/// that the turn has not.
+#[tokio::test]
+async fn what_another_session_wrote_to_a_program_at_rest_is_not_lost_with_its_process() {
+    for (woke, besides) in [(true, &[studio()][..]), (false, &[])] {
+        let (home, program, service) = thinking(listens()).await;
+        testing::resident(&home.sanctum, me()).await;
+        let thread = super::assistant::workspace(&home).await;
+        hears_of_the_studio(&home, &program, thread).await;
+        let other = home.say("k1", "Hello.").await;
+        home.carry().await;
+        has_read(&home, *turns_of(&home, other).await.last().unwrap(), &[]).await;
+
+        let process = service.until_running(1).await[0].0.clone();
+        if woke {
+            FakeBrain::says(&service, &process, "", vec![json!({ "t": "woke" })]);
+            service.until_at_work(&process).await;
+        }
+        let mut ended = home.sanctum.store().signal(opus::SESSION_ENDED);
+        ended.borrow_and_update();
+        service.has(&process, vec![Does::Exits(0)]);
+        ended.changed().await.unwrap();
+        for body in ["And now?", "And then?"] {
+            let next = asks_in(&home, other, body).await;
+            has_read(&home, next, besides).await;
+        }
+        let started = program.heard("start");
+        assert_eq!(started.last().unwrap()["session"], "session-1", "{woke}");
+    }
 }
 
 /// The same where the home is closed then: whoever takes the turn over, or

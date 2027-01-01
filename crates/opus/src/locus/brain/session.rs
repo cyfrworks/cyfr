@@ -254,6 +254,13 @@ impl Session {
         self.turn.filter(|_| nothing_owed)
     }
 
+    /// Whether the program waits for the home, with nothing on its way to it:
+    /// for its next work, or for what a call of its came to.
+    pub(crate) fn is_waiting(&self) -> bool {
+        let asks = self.end.is_none() && self.out.is_none() && !self.asks.is_empty();
+        asks || self.over().is_some()
+    }
+
     /// The post to write again now, as it was: the one the program would
     /// take only once its turn was over, as it is.
     pub(crate) fn again(&self) -> Option<&Id> {

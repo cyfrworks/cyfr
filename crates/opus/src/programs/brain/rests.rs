@@ -108,7 +108,7 @@ impl Rests {
         let (_, longest) = idle.min_by_key(|(since, _)| *since)?;
         let longest = longest.clone();
         let rest = all.remove(&longest)?.rest;
-        rest.live.finds(Over::LET_GO);
+        rest.live.finds_heard_out(Over::LET_GO);
         Some(rest)
     }
 
