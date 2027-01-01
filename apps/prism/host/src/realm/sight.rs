@@ -48,7 +48,8 @@ pub enum Closes {
     Held,
     /// The app goes on out of sight, and the host has the windows go.
     Unseen,
-    /// The same, and the host's own window goes as its person closes it.
+    /// The same, and the host's own window goes as its person closes it, with what
+    /// stood in it (`Homes::system_dismissed`).
     Closed,
 }
 
@@ -112,8 +113,9 @@ impl Homes {
             self.surfaced(shown, now, &mut acts);
             closes = Closes::Held;
         } else {
-            if is_own {
+            if let Some(instance) = self.surface.instance().filter(|_| is_own) {
                 closes = Closes::Closed;
+                acts.extend(self.system_dismissed(instance, now));
             }
             self.goes_out_of_sight(now, &mut acts);
         }

@@ -14,6 +14,7 @@ impl App {
     fn closes_it(&mut self, seen: Seen) -> Option<bool> {
         let now = self.now();
         let is_own = !matches!(self.homes.main, Main::Shown(_));
+        let instance = self.homes.surface.instance();
         let (closes, acts) = self.homes.closes(is_own, seen, now);
         self.done(acts);
         match closes {
@@ -21,7 +22,10 @@ impl App {
             Closes::Held => Some(false),
             Closes::Unseen => Some(true),
             Closes::Closed => {
-                assert!(is_own && self.closes_the_window());
+                assert!(is_own);
+                let now = self.now();
+                let acts = self.homes.system_gone(instance.unwrap(), now);
+                self.done(acts);
                 Some(true)
             }
         }

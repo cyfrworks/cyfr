@@ -68,9 +68,17 @@ export function pages(desk) {
     await desk.sees(SAYS.keyless);
   }
   const app = {
+    /** Signs in as the app asks it: where it knows an account, by the key that names that. */
     async signsIn() {
-      await presses("Sign in");
+      await presses(await until("the key that signs in", async () => /^button: (Sign in( as @.+)?)$/m.exec(await desk.shows())?.[1]));
       await desk.sees(SAYS.browser);
+    },
+    /** Signs out, in the list of their homes. */
+    async signsOut() {
+      await app.looksAtHomes();
+      await desk.presses("menu item", "Your CYFRs…");
+      await presses("Sign out");
+      await desk.sees(SAYS.signIn);
     },
 
     /** Has the menu come up at the name of the home that is shown. */
