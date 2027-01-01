@@ -203,7 +203,7 @@ impl Homes {
             self.surfaced(shown, now, acts);
             Some(page)
         } else if let Some((page, shown)) = self.surface.page_first(says, now.steady) {
-            self.presented(page, shown, now, acts);
+            self.presented((page, super::Opened::Own), shown, now, acts);
             Some(page)
         } else {
             let said = self.surface.says(unsent(leaving));

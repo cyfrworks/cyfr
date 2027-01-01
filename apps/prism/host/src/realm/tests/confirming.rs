@@ -452,3 +452,25 @@ fn a_link_that_was_pressed_goes_with_whoever_signs_out() {
     app.done(acts);
     assert_eq!(app.homes.offered, None);
 }
+
+/// A link that is pressed while something is presented is offered once that has
+/// ended, the last one alone. It goes with the page that it is offered on, and
+/// with no other.
+#[test]
+fn a_link_that_is_pressed_behind_something_else_is_offered_after_it() {
+    let mut app = App::live();
+    let version = "1.2.3".into();
+    let acts = app.homes.says(Notice::Updated { version }, app.now());
+    app.done(acts);
+    let last = format!("{LINK}/invite#{}", "A".repeat(43));
+    app.comes_back(LINK);
+    app.comes_back(&last);
+    assert_eq!(app.shown["page"]["notice"], "updated");
+    app.closes();
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["offered"], *last);
+    assert!(app.leads.is_none(), "nobody pressed Add");
+    app.closes();
+    assert!(!app.homes.surface.is_open());
+    assert_eq!(app.homes.offered, None);
+}

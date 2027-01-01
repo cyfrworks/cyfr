@@ -560,7 +560,9 @@ enum Main {
 
 /// What a page or a question was opened for.
 enum Opened {
-    /// A page of the host's own.
+    /// The list of the homes.
+    Homes,
+    /// Another page of the host's own.
     Own,
     Form(Open),
     Question {
@@ -575,7 +577,7 @@ impl Opened {
     /// The request of the application's that it was opened for.
     fn asker(&self) -> Option<Asker> {
         match self {
-            Self::Own | Self::Update => None,
+            Self::Homes | Self::Own | Self::Update => None,
             Self::Form(open) => open.asker,
             Self::Question { asker, .. } => Some(*asker),
         }
@@ -1133,7 +1135,11 @@ impl Homes {
             .values_mut()
             .filter_map(move |opened| match opened {
                 Opened::Form(open) if open.home == *home => Some(open),
-                Opened::Form(_) | Opened::Own | Opened::Question { .. } | Opened::Update => None,
+                Opened::Form(_)
+                | Opened::Homes
+                | Opened::Own
+                | Opened::Question { .. }
+                | Opened::Update => None,
             })
     }
 
@@ -1217,7 +1223,10 @@ impl Homes {
                 let anew = matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED);
                 let followed = match self.opened.get(&page) {
                     Some(Opened::Form(open)) => open.follows,
-                    Some(Opened::Own | Opened::Question { .. } | Opened::Update) | None => None,
+                    Some(
+                        Opened::Homes | Opened::Own | Opened::Question { .. } | Opened::Update,
+                    )
+                    | None => None,
                 };
                 if let Some(stream) = followed.filter(|_| anew) {
                     self.follow(home, page, stream, now, acts);
@@ -2085,7 +2094,10 @@ impl Homes {
                 system::Act::Visit { asked } => {
                     let page = match self.opened.get(&asked.page) {
                         Some(Opened::Form(open)) => open.visits.clone(),
-                        Some(Opened::Own | Opened::Question { .. } | Opened::Update) | None => None,
+                        Some(
+                            Opened::Homes | Opened::Own | Opened::Question { .. } | Opened::Update,
+                        )
+                        | None => None,
                     };
                     let asker = Asker::Form(asked);
                     match page {
@@ -2131,10 +2143,17 @@ impl Homes {
                         continue;
                     };
                     let reply = match &opened {
-                        Opened::Own => {
+                        Opened::Homes | Opened::Own => {
                             self.dismissed = true;
-                            self.offered = None;
-                            self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
+                            // What was offered goes with the page it is sent
+                            // from, or that stood before it, and with no other.
+                            let signs_in = self.sign_in_page == Some(number);
+                            if signs_in {
+                                self.sign_in_page = None;
+                            }
+                            if signs_in || matches!(opened, Opened::Homes) {
+                                self.offered = None;
+                            }
                             continue;
                         }
                         Opened::Update => {
@@ -2220,13 +2239,24 @@ impl Homes {
     /// Presents a page of the host's own that nobody asked for, and answers
     /// its number.
     fn present(&mut self, page: Page, now: Now, acts: &mut Vec<Act>) -> u64 {
+        let opened = if matches!(page, Page::Homes { .. }) {
+            Opened::Homes
+        } else {
+            Opened::Own
+        };
         let (number, shown) = self.surface.queue_page(None, page, now.steady);
-        self.presented(number, shown, now, acts);
+        self.presented((number, opened), shown, now, acts);
         number
     }
 
-    fn presented(&mut self, page: u64, shown: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
-        self.opened.insert(page, Opened::Own);
+    fn presented(
+        &mut self,
+        (page, opened): (u64, Opened),
+        shown: Vec<system::Act>,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        self.opened.insert(page, opened);
         self.dismissed = false;
         self.surfaced(shown, now, acts);
     }
@@ -2245,7 +2275,7 @@ impl Homes {
         let mut acts = Vec::new();
         let page = Page::Notice(notice);
         let (number, shown) = self.surface.tell_page(page, now.steady);
-        self.presented(number, shown, now, &mut acts);
+        self.presented((number, Opened::Own), shown, now, &mut acts);
         self.tell(&mut acts);
         acts
     }
@@ -2845,15 +2875,25 @@ impl Homes {
 
     /// Opens the page of the homes: the list, or what `adds` one.
     fn opens_homes(&mut self, adds: bool, now: Now) -> Vec<Act> {
-        if self.surface.busy().is_some() {
-            return Vec::new();
-        }
-        self.adds = adds;
-        let page = self.switcher();
         let mut acts = Vec::new();
-        self.present(page, now, &mut acts);
-        self.tell(&mut acts);
+        if self.surface.busy().is_none() {
+            self.adds = adds;
+            self.present(self.switcher(), now, &mut acts);
+            self.tell(&mut acts);
+        }
         acts
+    }
+
+    /// Has the list of the homes come, where its person cannot go on without it:
+    /// at once, or once what is presented has ended. One that is open or waits
+    /// already says what is so by now.
+    fn lists_homes(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.switcher_page().is_some() {
+            return self.show_rows(now, acts);
+        }
+        self.adds = false;
+        self.present(self.switcher(), now, acts);
+        self.tell(acts);
     }
 
     /// Opens a page of `home` that the application asked for, unless something
@@ -2866,7 +2906,7 @@ impl Homes {
             Ok((number, shown)) => {
                 let follows = match &opened {
                     Opened::Form(open) => open.follows,
-                    Opened::Own | Opened::Question { .. } | Opened::Update => None,
+                    Opened::Homes | Opened::Own | Opened::Question { .. } | Opened::Update => None,
                 };
                 self.opened.insert(number, opened);
                 self.surfaced(shown, now, acts);

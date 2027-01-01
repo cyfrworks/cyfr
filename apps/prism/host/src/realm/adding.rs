@@ -223,7 +223,7 @@ impl Homes {
         self.enrolls(&mut Vec::new());
         let unopened = !self.homes.is_empty();
         self.keeps(|kept| kept.unopened = unopened, acts);
-        acts.extend(self.open_switcher(now));
+        self.lists_homes(now, acts);
     }
 
     /// The homes that were kept for the account are here, each once and no more
@@ -257,11 +257,11 @@ impl Homes {
         match last.or(first) {
             Some(home) => self.switch(&home, now, acts),
             // There is no application to add one from.
-            None => acts.extend(self.open_switcher(now)),
+            None => self.lists_homes(now, acts),
         }
         // A link was pressed before its person was signed in.
-        if self.offered.is_some() && self.switcher_page().is_none() {
-            acts.extend(self.open_switcher(now));
+        if self.offered.is_some() {
+            self.lists_homes(now, acts);
         }
     }
 
@@ -390,10 +390,8 @@ impl Homes {
         // The page is not that of another home any more, whose person went on.
         if let Some(page) = self.switcher_page() {
             self.adds_no_more(page, now, acts);
-            self.show_rows(now, acts);
-        } else {
-            acts.extend(self.open_switcher(now));
         }
+        self.lists_homes(now, acts);
     }
 
     /// Goes to a home for the page that asked, by the way its person gave: to the
@@ -928,7 +926,7 @@ impl Homes {
         self.tell(&mut acts);
         if self.listed().next().is_none() {
             // There is no application to add one from.
-            acts.extend(self.open_switcher(now));
+            self.lists_homes(now, &mut acts);
         }
         acts
     }

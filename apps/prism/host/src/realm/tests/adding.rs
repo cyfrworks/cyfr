@@ -1706,3 +1706,38 @@ fn no_home_of_another_account_is_gone_to_by_a_start_before_its_person_opens_one(
     app.starts_again();
     assert!(app.carol().heard.contains(&"hello".to_owned()));
 }
+
+/// The program said that it is a newer release before anybody signed in. Whoever
+/// closes that is before the list of their account, and the program stays.
+#[test]
+fn the_list_of_another_account_comes_after_what_was_said_before_it() {
+    let mut app = after_two();
+    app.starts_again();
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    let version = "1.2.3".into();
+    let acts = app.homes.says(Notice::Updated { version }, app.now());
+    app.done(acts);
+    app.signs_in("another", &mut FakeLog::new(1), "alice");
+    assert_eq!(app.shown["page"]["notice"], "updated");
+    app.did();
+    app.closes();
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["account"]["name"], "alice");
+    assert!(!app.did().contains(&"quit".to_owned()));
+}
+
+/// A link that is pressed while nobody is signed in is offered once somebody is,
+/// whatever else was said and closed before.
+#[test]
+fn a_link_is_offered_to_whoever_signs_in_after_another_page_was_closed() {
+    let mut app = after_two();
+    let acts = app.homes.returned(LINK, app.now());
+    app.done(acts);
+    let acts = app.homes.says_first(Notice::NotKept, app.now());
+    app.done(acts);
+    app.closes();
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    app.signs_in("another", &mut FakeLog::new(1), "alice");
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["offered"], LINK);
+}
