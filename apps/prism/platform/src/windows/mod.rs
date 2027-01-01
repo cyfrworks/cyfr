@@ -24,6 +24,7 @@ mod presses;
 mod publish;
 mod refuse;
 mod seal;
+mod still;
 mod tie;
 mod zone;
 
@@ -36,6 +37,7 @@ pub use presence::asks_no_more;
 pub use presses::presses;
 pub use publish::{NO_LINKS, move_new};
 pub use refuse::{hold, refuse};
+pub use still::{Still, still};
 pub use tie::ends_with_this;
 pub use zone::came_from_elsewhere;
 
