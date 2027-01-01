@@ -46,7 +46,7 @@ import {refuse} from "../encoding.js"
 import {asked, doneLink, noneLink, readRequest} from "../native_sign_in.js"
 import {answer, parseFragment} from "../sign_in.js"
 import {remembered} from "../remembered.js"
-import {accountSaid, deviceAdded, here, namedByPasskey, shownName} from "./common.js"
+import {accountSaid, deviceAdded, endsAt, here, namedByPasskey, shownName} from "./common.js"
 import {$, attempt, focusOn, only, say, saidOnWays, words} from "../view.js"
 
 /** How long the page waits for an account's name. From then on it shows the end of its identifier alone, and the name once that is there. */
@@ -118,15 +118,7 @@ export async function run(doc, env) {
   let request
   let place
   /** Ends at `section`, with the way back to the app. */
-  const ends = (section, link) => {
-    env.readdress("device")
-    const back = $(doc, "return")
-    back.addEventListener("click", () => env.navigate(link))
-    back.hidden = false
-    $(doc, "opens").hidden = section !== "signed"
-    only(doc, section)
-    back.focus()
-  }
+  const ends = (section, link) => endsAt(doc, env, "device", section, link)
   try {
     request = await readDevice(env.location.hash.slice(1), env.now())
     if (isOver(request, env.now())) return ends("over", noneLink(request))

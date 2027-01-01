@@ -67,6 +67,9 @@ pub enum Purpose {
     /// its own on the account's pages.
     LetIn {
         kid: Digest,
+        /// Whether its person removed it there, or it ended there: they let it
+        /// back in, and the pages ask them that.
+        removed: bool,
     },
 }
 
@@ -75,7 +78,7 @@ impl std::fmt::Debug for Purpose {
         match self {
             Self::SignIn => f.write_str("a sign-in"),
             Self::Confirm { subject, .. } => write!(f, "a confirmation of {subject}"),
-            Self::LetIn { kid } => write!(f, "that the device {kid} is let in"),
+            Self::LetIn { kid, .. } => write!(f, "that the device {kid} is let in"),
         }
     }
 }
@@ -101,7 +104,7 @@ impl Request {
         let (own, optional): (&[&'static str], &[&'static str]) = match purpose {
             Some("sign_in") => (&["return"], &[]),
             Some("confirm") => (&["return", "subject"], &["record", "title"]),
-            Some("let_in") => (&["kid"], &[]),
+            Some("let_in") => (&["kid"], &["removed"]),
             // A signature for a registry is no home's to ask for: the
             // account's own pages alone do.
             _ => return Err(Invalid::field("purpose")),
@@ -120,6 +123,10 @@ impl Request {
                 return_to: None,
                 purpose: Purpose::LetIn {
                     kid: fields.need("kid", digest)?,
+                    // Said where it is so, and nowhere else.
+                    removed: fields
+                        .may("removed", |value| value.as_bool().filter(|is| *is))?
+                        .is_some(),
                 },
             });
         }
@@ -182,7 +189,12 @@ impl Request {
                     members.insert("record".to_owned(), record.to_json());
                 }
             }
-            Purpose::LetIn { kid } => says("kid", &kid.to_string()),
+            Purpose::LetIn { kid, removed } => {
+                says("kid", &kid.to_string());
+                if *removed {
+                    members.insert("removed".to_owned(), Value::Bool(true));
+                }
+            }
         }
         Value::Object(members)
     }
@@ -313,7 +325,7 @@ impl PasskeyAnswer {
         if self.identifier != account.identifier {
             return Err(Unanswered::WrongIdentifier);
         }
-        if let Purpose::LetIn { kid } = &request.purpose
+        if let Purpose::LetIn { kid, .. } = &request.purpose
             && !matches!(account.key(kid), Some(Key::Device { .. }))
         {
             return Err(Unanswered::UnknownKey);

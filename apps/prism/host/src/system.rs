@@ -672,6 +672,11 @@ impl Surface {
             .count()
     }
 
+    /// How many cards wait that were set aside, of every home but `home`.
+    pub fn aside_beside(&self, home: &Home) -> usize {
+        self.aside.0.iter().filter(|(of, _)| of != home).count()
+    }
+
     /// How many cards wait that their person set aside.
     pub fn aside(&self) -> usize {
         self.aside.0.len()

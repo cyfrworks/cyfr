@@ -211,7 +211,7 @@ export function focusOn(element) {
  * passkey in use gets no button. `says` has the button's word and the question
  * for a key of another kind.
  */
-export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.`}) {
+export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. On a device of your own, confirm with a passkey again in the CYFR app.`}) {
   const row = doc.createElement("li")
   row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")

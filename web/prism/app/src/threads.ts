@@ -25,6 +25,7 @@ export const dayIn = (thread: string): number => Math.floor(givenAt(thread) / DA
 export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
+const NONE_OF_THEIRS: Answers = { unknown: "This thread is not among yours." };
 /** How a thread stands, as its home last said. What was not said of it is left out. */
 export interface Stands {
   /** One of the person's own, as the home lists it. */
@@ -302,6 +303,12 @@ export class Threads {
     return !this.#over.has(thread) && (!isShared(thread) || !this.#sits || this.#sits.includes(thread));
   }
 
+  /** Whether `thread` is the person's, once the home said so. */
+  has(thread: string): boolean | undefined {
+    if (!this.sits(thread) || (thread === this.#here && this.#answers === NONE_OF_THEIRS)) return false;
+    return this.#said.has(thread) || undefined;
+  }
+
   #listed(): Thread[] {
     return this.#own.flatMap((id) => this.#said.get(id)?.listed ?? []);
   }
@@ -330,7 +337,7 @@ export class Threads {
     try {
       const now = await this.#row(thread, before?.archived);
       if (looking !== this.#looking) return;
-      if (!isKnown) this.#answers = now ? "known" : { unknown: "This thread is not among yours." };
+      if (!isKnown) this.#answers = now ? "known" : NONE_OF_THEIRS;
       if (now) this.#says(thread, own(now), asked);
     } catch (error) {
       if (looking !== this.#looking || isKnown) return;
@@ -688,7 +695,7 @@ export class Threads {
       const alike = since(threads.map((thread) => [thread.id, called(thread)]));
       return threads.map((thread) => open(called(thread), { page: "thread", thread: thread.id }, thread.member === undefined ? "threads" : { member: thread.member, retired: thread.retired === true }, undefined, false, alike.get(thread.id)));
     };
-    const daily = open("Today", { page: "thread" }, "today");
+    const daily = open("Today", { page: "thread" }, { member: SOUL, retired: false });
     const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
     // The one that is open is listed though it is not among those that are, or not read yet.
     const sits = (this.#sits ?? []).filter((id) => id === this.#here || this.#said.get(id)?.archived === this.#archived);
@@ -722,6 +729,16 @@ export class Threads {
     );
     this.#looks();
     if (at !== undefined) focuses(this.#links.get(at));
+  }
+
+  /** The thread its person has with `whom`, which begins where they have none yet. */
+  async pairs(whom: string): Promise<string> {
+    const { thread } = (await this.#ground.kernel.call("shared_thread.pair", { person: whom })).paired;
+    // One the two have already keeps what they titled it, and whether it is put away: the list says that.
+    this.#said.set(thread, { ...this.#said.get(thread), kind: "pair", with: whom, others: [whom], seated: 2 });
+    if (!this.#sits?.includes(thread)) this.#sits?.push(thread);
+    void this.read();
+    return thread;
   }
 
   /** Begins a thread: one's own, one with a member of the crew, one to share, or one with another person. */
@@ -778,12 +795,7 @@ export class Threads {
           return void this.read();
         }
         if (whom !== undefined && kind.value === "pair") {
-          const { paired } = await kernel.call("shared_thread.pair", { person: whom });
-          // One the two have already keeps what they titled it, and whether it is put away: the list says that.
-          this.#said.set(paired.thread, { ...this.#said.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
-          if (!this.#sits?.includes(paired.thread)) this.#sits?.push(paired.thread);
-          open(paired.thread);
-          return void this.read();
+          return open(await this.pairs(whom));
         }
         const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" && member !== undefined && { member }) });
         await this.read();

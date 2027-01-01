@@ -679,6 +679,14 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   button("Your CYFRs").click();
   await settle();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { stop: {} } }, token });
+  // So does the one its person asked for, which goes to none yet.
+  token = shows({ t: "page", page: { ...list, adds: true } }, null);
+  assert.match(form().textContent, /^Signed in as @alice \(…593fabb5\)Add a CYFRPaste the link you were given\./);
+  assert.deepEqual(labels(), ["Close", "Add", "Your CYFRs", "Set up your own", "Sign out"]);
+  wait(GUARD_MS);
+  button("Your CYFRs").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { stop: {} } }, token });
 });
 
 test("a home is renamed and removed on a page of its own, and whoever goes back from there has the list again", async () => {

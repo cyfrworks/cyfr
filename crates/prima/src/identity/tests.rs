@@ -264,6 +264,7 @@ fn sign_in_requests() {
         "another_sign_in",
         "confirm",
         "let_in",
+        "let_in_back",
         "let_in_by_link",
         "let_in_unlisted",
         "sign_in",

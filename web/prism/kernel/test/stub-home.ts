@@ -671,7 +671,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "athanor.get": {
         const { athanor } = reads(op, args) as Json;
-        return { ok: { athanor: { ...athanor, administrator: !options.guest } } };
+        return { ok: { athanor: { ...athanor, administrator: !options.guest, ...(options.guest && { invited_by: OTHER_PERSON }) } } };
       }
       default: {
         const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
