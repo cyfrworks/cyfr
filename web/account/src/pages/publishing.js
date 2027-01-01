@@ -163,7 +163,7 @@ export async function run(doc, env) {
     const key = await keys.make(name, namespace.value)
     label.value = ""
     draw()
-    if (left !== before) return say(doc, "list-error", `You left this page before “${name}” was made, so it was never shown. End it, and make another.`)
+    if (left !== before) return say(doc, "list-error", `You left this page before your new key could be shown. Make another, and end this one: ${name}`)
     $(doc, "key").textContent = key
     copiesCode($(doc, "copy"), key)
     only(doc, "made")

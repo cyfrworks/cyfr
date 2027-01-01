@@ -2413,7 +2413,7 @@ describe("/account/publishing", () => {
     await made
     assert.deepEqual([shown(page.doc), page.at("copy").onclick, everything(page.doc).includes(net.tokens[0].token)], [["list"], null, false])
     assert.match(page.lines()[0], /^laptop, for @alice, /)
-    assert.equal(page.at("list-error").textContent, "You left this page before “laptop” was made, so it was never shown. End it, and make another.")
+    assert.equal(page.at("list-error").textContent, "You left this page before your new key could be shown. Make another, and end this one: laptop")
     await page.make("another")
     assert.deepEqual(shown(page.doc), ["made"])
   })
