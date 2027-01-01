@@ -24,11 +24,11 @@ function unknown(uncertain: readonly Uncertain[]): string {
 }
 
 const CALL_REFUSAL_WORDS: Record<CallRefusal, string> = {
-  call_unknown_function: "The reagent has no function by that name. Choose one it exports.",
-  call_missing_argument: "The call is missing a required input. Supply all required inputs and try again.",
-  call_invalid_arguments: "The call does not match the function's JSON input. Check the input names and types, then try again.",
-  call_unsupported_type: "This function uses a type with no JSON form. Choose a function that takes and returns JSON.",
-  call_arguments_too_large: "The inputs exceed the runner's memory budget. Reduce their size and try again.",
+  call_unknown_function: "The reagent has no function by that name. Choose one it has.",
+  call_missing_argument: "A required input is missing. Add it and try again.",
+  call_invalid_arguments: "The inputs don’t match what the function takes. Check their names and types.",
+  call_unsupported_type: "This function takes or returns something that isn’t JSON. Choose another function.",
+  call_arguments_too_large: "The inputs are too large. Make them smaller and try again.",
 };
 
 function runReason({ call_refusal, reason }: Run): string | undefined {
@@ -63,7 +63,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
       } while (next !== undefined && items.length < most);
       if (of === sought) depth = shown + items.length;
       const at = new Date().toLocaleTimeString(undefined, { timeStyle: "short" });
-      return { items, next, shown: () => void (before === undefined && (readAt.textContent = `Read at ${at}. Refresh reads it again.`)) };
+      return { items, next, shown: () => void (before === undefined && (readAt.textContent = `Updated ${at}.`)) };
     },
     (item, _, started) => {
       const { run, entry, function: called, state, input } = item;
@@ -80,7 +80,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
         button("Details", () => go({ page: "automation", run })),
       );
     },
-    () => (sought.named === undefined && !sought.open ? "There are no runs. What your Aqua, a schedule or a webhook starts is listed here for up to 30 days." : "No runs match this view."),
+    () => (sought.named === undefined && !sought.open ? "No runs yet. They stay listed here for 30 days." : "No runs match."),
     // A run has no name. When it started tells it from any other.
     ({ run, started_at }) => [run, when(started_at)],
   );
@@ -122,15 +122,15 @@ const OVER: readonly Run["state"][] = ["completed", "failed", "stopped", "lapsed
 export function run(ground: Ground, named: string): View {
   const { kernel, go } = ground;
   const page = new Page(ground, "Run", named);
-  const about = el("div", { class: "detail-content" }, el("p", { class: "quiet", role: "status" }, "Reading the run…"));
+  const about = el("div", { class: "detail-content" }, el("p", { class: "quiet", role: "status" }, "Loading…"));
   const input = el("pre", {});
   const given = part("Input", input);
   given.hidden = true;
   const output = el("pre", { hidden: "" });
-  const emptyOutput = el("p", { class: "quiet", hidden: "" }, "No output has been returned.");
+  const emptyOutput = el("p", { class: "quiet", hidden: "" }, "No output.");
   const returned = part("Output", emptyOutput, output);
   const said = el("ol", { class: "events" });
-  const emptyEvents = el("p", { class: "quiet" }, "No events shown yet.");
+  const emptyEvents = el("p", { class: "quiet" }, "No events yet.");
   let shown = false;
   let asked = 0;
   const read = async (isAsked = false) => {
@@ -138,7 +138,7 @@ export function run(ground: Ground, named: string): View {
     const at = isAsked ? document.activeElement : null;
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
-      const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run could not be read.");
+      const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run couldn’t be loaded.");
       if (current !== asked) return;
       if (!answer) {
         if (!shown) about.replaceChildren(button("Try again", asks));

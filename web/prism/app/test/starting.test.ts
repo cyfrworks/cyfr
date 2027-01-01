@@ -370,7 +370,7 @@ test("a new feed takes anything its function returns, and nothing too, unless it
     await rest();
   }
   assert.equal((field("Shown as").tagged("input")[0] as Page).getAttribute("maxlength"), "80");
-  assert.match(field("Holds to").textContent, /takes anything.*There are string, number,/);
+  assert.match(field("Holds to").textContent, /accepts anything.*Types: string, number,/);
   form.open = true;
   const send = async () => {
     form.button("New feed").click();

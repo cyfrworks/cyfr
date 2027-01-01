@@ -48,7 +48,7 @@ type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 /** A schedule or a feed. */
 const STD = fixtureId("std", 1);
-const WHERE = "Or a note in this thread of yours";
+const WHERE = "Or a note in this thread";
 const SHARED = THREAD.replace("thr_", "sth_");
 
 /** This page's person as their home says who they are. */
@@ -245,8 +245,8 @@ test("each page says behind the mark at its title what to do there first, by nam
 
 test("Runs shows the next step for each refused call", async () => {
   const cases = [
-    ["call_missing_argument", "Supply all required inputs"],
-    ["call_unknown_function", "Choose one it exports"],
+    ["call_missing_argument", "Add it and try again"],
+    ["call_unknown_function", "Choose one it has"],
   ] as const;
   const refused = cases.map(([call_refusal], index) => ({
     run: fixtureId("exec", index), entry: "r:local.http", function: "api#read",
@@ -634,12 +634,12 @@ test("a page that holds nothing yet says what comes there and has the first thin
   const view = automation(on);
   const made = await shown(view);
   // Over what else there is to start, it is one sentence.
-  assert.deepEqual([made.classed("nothing-yet").length, made.classed("empty")[0]?.textContent], [0, "There are no runs. What your Aqua, a schedule or a webhook starts is listed here for up to 30 days."]);
+  assert.deepEqual([made.classed("nothing-yet").length, made.classed("empty")[0]?.textContent], [0, "No runs yet. They stay listed here for 30 days."]);
   const looks = made.tagged("input").find((one) => one.getAttribute("aria-label") === "Filter runs by reagent") as Page;
   looks.value = "weather";
   looks.dispatch("change");
   await shown(view);
-  assert.deepEqual([made.classed("nothing-yet").length, made.classed("empty")[0]?.textContent], [0, "No runs match this view."]);
+  assert.deepEqual([made.classed("nothing-yet").length, made.classed("empty")[0]?.textContent], [0, "No runs match."]);
   view.end?.();
   const inner = await shown(files((await ground(none)).ground, "data/letters/"));
   assert.deepEqual([inner.classed("nothing-yet").length, inner.classed("empty")[0]?.textContent], [0, "This folder is empty."]);
@@ -1332,7 +1332,7 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   const made = await shown(view);
   await fill(made, "New schedule", { Called: "Morning", "How often": "weekdays", At: "08:00", Reagent: "r:local.http", Function: "api#fetch", url: "https://a.example" });
   assert.deepEqual(kernel.asked("schedule.set"), [{ title: "Morning", when: { cron: { expression: "0 8 * * 1-5", zone: 0 - new Date().getTimezoneOffset() } }, starts: { reagent: { entry: "r:local.http", function: "api#fetch", input: { url: "https://a.example" } } } }]);
-  await fill(made, "New schedule", { Called: "Once", "How often": "once", "On the day and at the time": "2027-01-31T08:00", Reagent: "", "Or a note in this thread of yours": THREAD, "Which says": "Wake up" });
+  await fill(made, "New schedule", { Called: "Once", "How often": "once", "On the day and at the time": "2027-01-31T08:00", Reagent: "", "Or a note in this thread": THREAD, Note: "Wake up" });
   assert.deepEqual(kernel.asked("schedule.set").at(-1), { title: "Once", when: { at: Date.parse("2027-01-31T08:00") }, starts: { thread: { thread: THREAD, note: "Wake up" } } });
   // What is missing, or does not read, is said and not sent.
   await fill(made, "New schedule", { Called: "Never" });
@@ -1340,7 +1340,7 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.deepEqual([kernel.asked("schedule.set").length, kernel.asked("feed.set").length], [2, 0]);
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
 
-  await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), "Or a note in this thread of yours": THREAD, "Which says": "Look at it" });
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), "Or a note in this thread": THREAD, Note: "Look at it" });
   assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
   const adding = form(made, "Add this program");
   chooses(adding, "May reach", "only", ["a.example", "b.example"]);
@@ -1410,7 +1410,7 @@ test("a schedule is changed from how it is, and what was read of it goes back to
   const mine = 0 - new Date().getTimezoneOffset();
   assert.deepEqual((await change("Change Fetch", { "By the clock of": String(mine), "How often": "day", At: "09:00" }, "schedule.set") as Json).when, { cron: { expression: "0 9 * * *", zone: mine } });
   // It starts one thing: neither of two is picked.
-  assert.match(await change("Change Fetch", { "Which says": "Hello" }, "schedule.set") as string, /clear the other/);
+  assert.match(await change("Change Fetch", { Note: "Hello" }, "schedule.set") as string, /not both/);
 });
 
 test("what a person wrote that cannot be read, or not be sent as it is written, is said and never left out", async () => {
@@ -1446,7 +1446,7 @@ test("what holds a number that a browser cannot keep is paused and ended from he
   const { made, presses } = await automated({ schedule: { schedule: STD, revision: 7, title: "Bill", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts, exact: false } });
   assert.deepEqual(await presses("Change"), ["schedule.inspect", { schedule: STD }]);
   assert.equal(form(made, "Change Bill"), undefined);
-  assert.ok(made.classed("trouble").some(({ textContent }) => /a number that this page cannot keep/.test(textContent)));
+  assert.ok(made.classed("trouble").some(({ textContent }) => /a number this page can’t show exactly/.test(textContent)));
   assert.deepEqual(await presses("Pause"), ["schedule.pause", { schedule: STD, seen: 7 }]);
 });
 
@@ -1462,7 +1462,7 @@ test("a feed is changed, paused and ended as the one that is shown, and a value 
 
   made.button("Change").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.match(form(made, "Change Weather").textContent, /clears what it last returned\. It is paused/);
+  assert.match(form(made, "Change Weather").textContent, /clears its last result\. It’s paused/);
   kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed meanwhile. Look at it again.", "conflict");
   await fill(made, "Change Weather", { "How often": "20" });
   assert.match(values(), /\{"n":1\}/, "nothing was changed");
@@ -1538,16 +1538,16 @@ test("a feed that brings nothing new says so in its row, since when and why, and
   const since = `Nothing new since ${when(1_000)}: `;
   for (const [came_to, pill, why] of [
     // Nobody watches a run of a feed: it ended as it asked, and an answer that comes later is in time for the next.
-    ["lapsed", "Waits for you", "its last run asked you something, and what you always allow holds for its next one."],
+    ["lapsed", "Waiting for you", "its last run asked you something, and Always allow lets the next one through."],
     ["failed", "Not working", "its last run failed."],
-    ["unfit", "Not working", "what it returned is not what “Holds to” takes."],
-    ["gone", "Not working", "how its last run ended is not kept any more."],
+    ["unfit", "Not working", "its result didn’t fit “Holds to”."],
+    ["gone", "Not working", "its last run is no longer kept."],
   ] as const) {
     const said = await says({ last: last(came_to) });
     assert.deepEqual([said.pill, said.why], [pill, since + why]);
     said.row.button("Last run");
   }
-  assert.equal((await says({ last: { at: 2_000, came_to: "unstarted" }, kept_at: undefined })).why, "Nothing from it yet: its last run could not begin.");
+  assert.equal((await says({ last: { at: 2_000, came_to: "unstarted" }, kept_at: undefined })).why, "Nothing from it yet: its last run couldn’t start.");
   // One that is paused is that, whatever its last run came to.
   assert.deepEqual([(await says({ state: "paused", last: last("lapsed") })).pill, (await says({ state: "paused", last: last("lapsed") })).why], ["Paused", undefined]);
 });
@@ -1600,9 +1600,9 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
   assert.equal(await tries({ Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.hook" }), "Which function of the reagent it starts is missing.");
   assert.equal(await tries({ [called]: "api#push" }), "branch is missing, or cannot be read.");
   for (const [now, why] of [
-    [{ is: "takes_none", others }, "api#push takes no webhook's delivery. Choose one that does: api#push."],
-    [{ is: "unknown", others }, "r:local.hook has no function called api#push to start. Choose one that does: api#push."],
-    [{ is: "takes_none", others: [] }, /^api#push takes no webhook's delivery\. No function of r:local\.hook takes .* or a note to your Aqua\.$/],
+    [{ is: "takes_none", others }, "api#push can’t receive a webhook. Choose one that can: api#push."],
+    [{ is: "unknown", others }, "r:local.hook has no function called api#push. Choose one that can: api#push."],
+    [{ is: "takes_none", others: [] }, /^api#push can’t receive a webhook\. No function of r:local\.hook can receive a webhook\. Choose another reagent, or a note to your Aqua\.$/],
     [{ is: "unused", others: [] }, "No version of r:local.hook is in use. Choose one first."],
     [refusal("entry_not_found", "You have no such entry.", "not_found"), "You have no such entry."],
   ] as [Json | Error, string | RegExp][]) {
@@ -1612,7 +1612,7 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
     else assert.equal(said, why);
   }
   says = takes;
-  assert.equal(await tries({ "And with": '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
+  assert.equal(await tries({ "And with": '{"webhook":"mine"}' }), "The webhook itself fills in “webhook”. Leave it out.");
   assert.deepEqual(kernel.asked("webhook.create"), []);
   await tries({ "And with": "{}" });
   assert.deepEqual(kernel.asked("webhook.create").map(({ starts, digest }) => ({ starts, digest })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, digest: fixtureDigest(1) }]);
@@ -1638,7 +1638,7 @@ test("a note's thread and a webhook's secret are chosen by what they are called,
   const choice = (label: string, words: string) => options("New webhook", label).find((option) => option.textContent === words)?.getAttribute("value") as string;
   assert.deepEqual(offered("New webhook", "Signed with"), ["Choose one", "“github”", "“gitlab”"]);
   for (const title of ["New webhook", "New schedule"]) {
-    const [none, today, one, other, ...rest] = offered(title, "Or a note in this thread of yours") as [string, string, string, string];
+    const [none, today, one, other, ...rest] = offered(title, "Or a note in this thread") as [string, string, string, string];
     assert.deepEqual([none, today, ...rest], ["None", TODAYS, "Garden", "Sums, with ada"]);
     // Two of one title are told apart.
     assert.ok(one.startsWith("Workshop, begun ") && other.startsWith("Workshop") && one !== other, `${one} / ${other}`);
@@ -1646,14 +1646,14 @@ test("a note's thread and a webhook's secret are chosen by what they are called,
   const [first, second] = offered("New webhook", WHERE).slice(2, 4) as [string, string];
   const sent = [];
   for (const [secret, words] of [["“gitlab”", "Garden"], ["“github”", first], ["“github”", second]] as const) {
-    await fill(made, "New webhook", { Called: "Pushes", "Signed with": choice("Signed with", secret), [WHERE]: choice(WHERE, words), "Which says": "Look" });
+    await fill(made, "New webhook", { Called: "Pushes", "Signed with": choice("Signed with", secret), [WHERE]: choice(WHERE, words), Note: "Look" });
     const { signed_with, starts } = kernel.asked("webhook.create").at(-1) as Json;
     sent.push([signed_with, starts]);
   }
   const note = (n: number) => ({ thread: { thread: thread(n), note: "Look" } });
   assert.deepEqual(sent[0], [entry(4), note(1)]);
   // Today is a place of its own, and no thread is named for it. One of a day is there only where it was set for that before, by its day.
-  await fill(made, "New webhook", { Called: "Pushes", "Signed with": choice("Signed with", "“github”"), [WHERE]: choice(WHERE, TODAYS), "Which says": "Look" });
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": choice("Signed with", "“github”"), [WHERE]: choice(WHERE, TODAYS), Note: "Look" });
   assert.deepEqual((kernel.asked("webhook.create").at(-1) as Json).starts, { thread: { note: "Look" } });
   const labels = async (stood?: string) => (await ownChoices(on, stood)).map(([value, words]) => (value === stood ? words : value));
   assert.deepEqual(await labels(thread(5)), ["today", "Jan 2, 1970", thread(4), thread(3), thread(1), thread(2)]);
@@ -1671,14 +1671,14 @@ test("what a schedule or a webhook starts is one whole thing, and what is missin
   });
   const made = await shown(automation(on));
   for (const [title, op, called, first] of [["New schedule", "schedule.set", "Function", { Called: "Morning", "How often": "day", At: "08:00" }], ["New webhook", "webhook.create", "Function that takes the delivery", { Called: "Pushes", "Signed with": fixtureId("ent", 1) }]] as const) {
-    const none = { Reagent: "", [called]: "", [WHERE]: "", "Which says": "" };
+    const none = { Reagent: "", [called]: "", [WHERE]: "", Note: "" };
     for (const [target, said] of [
-      [{}, /^What it starts is missing/],
+      [{}, /^Choose what it starts/],
       [{ Reagent: "r:local.http" }, /^Which function/],
-      [{ [WHERE]: THREAD }, /^What the note says/],
-      [{ "Which says": "Look" }, /^Which thread/],
-      [{ Reagent: "r:local.http", [called]: "api#fetch", url: "x", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
-      [{ Reagent: "r:local.http", [called]: "api#fetch", url: "x", "Which says": "Look" }, /clear the other/],
+      [{ [WHERE]: THREAD }, /^Write the note/],
+      [{ Note: "Look" }, /^Choose a thread for the note/],
+      [{ Reagent: "r:local.http", [called]: "api#fetch", url: "x", [WHERE]: THREAD, Note: "Look" }, /not both/],
+      [{ Reagent: "r:local.http", [called]: "api#fetch", url: "x", Note: "Look" }, /not both/],
     ] as [Record<string, string>, RegExp][]) {
       await fill(made, title, { ...first, ...none, ...target });
       assert.match(form(made, title).classed("trouble")[0]?.textContent ?? "", said, `${title} ${JSON.stringify(target)}`);
@@ -1699,7 +1699,7 @@ test("the lists say of a note that it is under Today where it names no thread", 
   const made = await shown(automation(on));
   const said = (title: string) => made.classed("row").find((one) => one.tagged("strong")[0]?.textContent === title)?.textContent ?? "";
   for (const list of ["S", "W"]) {
-    assert.match(said(`${list}0`), /a note to your Aqua, under Today/);
+    assert.match(said(`${list}0`), /a note to your Aqua in Today/);
     assert.match(said(`${list}1`), /a note to your Aqua(?!, under)/);
     assert.match(said(`${list}2`), /r:local\.http/);
   }
@@ -1709,7 +1709,7 @@ test("what there is none of to choose says how to come by one", async () => {
   const { ground: on } = await ground({ "thread.list": { threads: { threads: [] } } });
   const made = await shown(automation(on));
   const said = (label: string) => form(made, "New webhook").tagged("label").find((held) => held.tagged("span")[0]?.textContent === label)?.tagged("option")[0]?.textContent;
-  assert.match(said("Signed with") ?? "", /Add one under Settings, Credentials/);
+  assert.match(said("Signed with") ?? "", /Add one in Settings → Credentials/);
 });
 
 const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
@@ -1848,7 +1848,7 @@ for (const isProgram of [true, false]) {
     const made = await shown(view);
     await opensAgain(made);
     const anew = form(made, isProgram ? "Add this program" : "Connect this server");
-    assert.match(sentAbove(anew), isProgram ? /^A credential you gave it is not the same any more\. Nothing of it is filled in\..*KEY = a credential that cannot be read any more/ : /^The credential you gave it is not the same any more\. Nothing of it is filled in\..*credentiala credential that cannot be read any more, in x-key as Key \{\}/);
+    assert.match(sentAbove(anew), isProgram ? /^A credential you gave it is not the same any more\. Nothing of it is filled in\..*KEY = a credential that is no longer there/ : /^The credential you gave it is not the same any more\. Nothing of it is filled in\..*credentiala credential that cannot be read any more, in x-key as Key \{\}/);
     assert.equal(anew.tagged("input", "textarea").some(({ value }) => value === name), false);
     view.end?.();
   });
@@ -1977,7 +1977,7 @@ test("a webhook that was handed back is filled in only while its function is the
     const webhook = form(made, "New webhook");
     const typed = webhook.tagged("input", "textarea").map(({ value }) => value);
     assert.deepEqual([webhook.getAttribute("open"), typed.some((value) => value.includes("dev-branch")), typed.includes("Pushes")], ["", isAsSent, isAsSent], why);
-    assert.equal(sentAbove(webhook), isAsSent ? "" : `r:local.hook is another by now than when you sent this. Nothing of it is filled in. This is what you sent, to take over by hand:${SENT}`, why);
+    assert.equal(sentAbove(webhook), isAsSent ? "" : `r:local.hook changed since you sent this. Nothing of it is filled in. This is what you sent, to take over by hand:${SENT}`, why);
     await fill(made, "New webhook", {});
     // Nothing of before goes out that nobody put in anew.
     assert.deepEqual(kernel.asked("webhook.create"), isAsSent ? [PUSHES] : [], why);
@@ -2054,7 +2054,7 @@ test("a webhook that was handed back is not opened while what it chooses from ca
   reads.digest = fixtureDigest(2);
   await fill(made, "New webhook", {});
   assert.deepEqual(kernel.asked("webhook.create"), []);
-  assert.match(webhook.textContent, /r:local\.hook is another by now than what is shown here\. Choose it again, and look at what its function is given\./);
+  assert.match(webhook.textContent, /r:local\.hook changed since you chose it\. Choose it again and check its input\./);
   reads.digest = fixtureDigest(1);
   view.end?.();
 });
@@ -2250,7 +2250,7 @@ test("where a run's events stop before it is over the page says why and reads th
   const events = made.classed("events")[0] as Page;
   const told = () => events.tagged("li").map((said) => said.textContent);
   const notice = () => made.all.find((part) => part.getAttribute("role") === "status" && part.tagged("button").some((button) => button.textContent === "Try again"));
-  const empty = made.classed("quiet").find((said) => said.textContent === "No events shown yet.") as Page;
+  const empty = made.classed("quiet").find((said) => said.textContent === "No events yet.") as Page;
   assert.deepEqual([notice(), empty.hidden], [undefined, false]);
 
   // Refused before anything came, it does not read as a run that said nothing.
@@ -7547,7 +7547,7 @@ test("a row that somebody turned to while a list was read again stays until they
   at.mock.timers.tick(250);
   await turns();
   assert.deepEqual([details.isConnected, states()], [false, ["Completed", "Completed"]]);
-  assert.match(runs.textContent, /Read at .+\. Refresh reads it again\./);
+  assert.match(runs.textContent, /Updated .+\./);
   view.end?.();
 });
 

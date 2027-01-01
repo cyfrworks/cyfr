@@ -437,7 +437,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   let adding = makes();
   const add = el("div", {}, adding);
   /** What a credential is called, of those `all` there are: one that is not among them cannot be read any more. */
-  const calls = (all: readonly Listed[]) => (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that cannot be read any more";
+  const calls = (all: readonly Listed[]) => (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that is no longer there";
   /** What was sent of a program, as text to take over by hand: every credential by what it is called. */
   const sentOf = ({ way, command, environment = [], keys = [], folder, hosts }: Written, called: (entry: string) => string, program?: string) =>
     facts({
