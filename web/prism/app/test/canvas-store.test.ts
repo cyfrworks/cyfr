@@ -316,7 +316,7 @@ test("a writing says how it ended once its own batch is answered, or as soon as 
   writes("waiting", "a");
   store.open();
   await settle();
-  const unknown = "Your CYFR didn’t say whether your change was made. Check whether it is there.";
+  const unknown = "This CYFR didn’t say whether your change was made. Check whether it is there.";
   assert.deepEqual([[...ends].slice(4), home.asked("canvas.apply").length], [[["on its way", unknown], ["waiting", unknown]], 3]);
 });
 
@@ -421,7 +421,7 @@ test("an edit that waited is not sent once the home is out of reach: it is taken
   store.away = true;
   first.resolve({ applied: { revision: 5, replaced: [], more: 0 } });
   await settle();
-  assert.deepEqual([home.asked("canvas.apply").length, store.view("b")?.rect, notices.at(-1)?.says], [1, { x: 0, y: 0, w: 200, h: 200 }, "Your CYFR can’t be reached. Nothing was changed."]);
+  assert.deepEqual([home.asked("canvas.apply").length, store.view("b")?.rect, notices.at(-1)?.says], [1, { x: 0, y: 0, w: 200, h: 200 }, "This CYFR can’t be reached. Nothing was changed."]);
 });
 
 test("what is typed into a form goes to the form it was typed into: never to another node of its name, and to a changed form only as written for an earlier one", async () => {
@@ -908,5 +908,5 @@ test("what could not be taken back is said, and only what may still be is asked 
   store.reach(false, false);
   store.undo();
   await settle();
-  assert.deepEqual([wrote(home), notices.map(({ says }) => says), store.undoes], [[], ["Your CYFR can’t be reached. Nothing was changed."], true]);
+  assert.deepEqual([wrote(home), notices.map(({ says }) => says), store.undoes], [[], ["This CYFR can’t be reached. Nothing was changed."], true]);
 });

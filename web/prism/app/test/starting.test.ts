@@ -363,14 +363,14 @@ test("a new feed takes anything its function returns, and nothing too, unless it
   await rest();
   const form = made.tagged("details").find((one) => one.tagged("summary")[0]?.textContent === "New feed") as Page;
   const field = (label: string) => form.tagged("label").find((one) => one.tagged("span")[0]?.textContent === label) as Page;
-  for (const [label, value] of [["Called", "w"], ["Shown as", "Weather"], ["Reagent", "r:local.http"], ["Function", "api#fetch"]] as const) {
+  for (const [label, value] of [["Name", "w"], ["Title", "Weather"], ["Reagent", "r:local.http"], ["Function", "api#fetch"]] as const) {
     const control = field(label).tagged("input", "select")[0] as Page;
     control.value = value;
     control.dispatch("change");
     await rest();
   }
-  assert.equal((field("Shown as").tagged("input")[0] as Page).getAttribute("maxlength"), "80");
-  assert.match(field("Holds to").textContent, /accepts anything.*Types: string, number,/);
+  assert.equal((field("Title").tagged("input")[0] as Page).getAttribute("maxlength"), "80");
+  assert.match(field("Expected result").textContent, /accepts anything.*Types: string, number,/);
   form.open = true;
   const send = async () => {
     form.button("New feed").click();

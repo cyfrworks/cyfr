@@ -6,7 +6,7 @@ owner: aqua
 
 operations:
   message.send:
-    summary: Send words, attachments, or both to a thread. In your own, your Aqua answers.
+    summary: Send a message, attachments, or both to a thread. In your own, your Aqua answers.
     effect: write
     planes: [external]
     caller: any
@@ -115,10 +115,10 @@ operations:
       labels:
         thread: Thread
         body: Message
-        aside: To your Aqua alone
+        aside: Only to your Aqua
         pointing: Pointing at
-        zone: Your clock
-        attachments: Attached
+        zone: Time zone
+        attachments: Attachments
 
   # An attached file never changes, so its pieces are of one file however
   # long after each other they are read.

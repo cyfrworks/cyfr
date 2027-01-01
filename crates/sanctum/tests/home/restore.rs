@@ -732,7 +732,11 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
     let expected = json!([
         title,
         [
-            a_fact("People let in", &let_in, false),
+            a_fact(
+                "Members (also anyone removed since the backup)",
+                &let_in,
+                false
+            ),
             // Nobody finished the sign-in to “Mail”: it was none yet.
             a_fact(
                 "Suspended credentials",
@@ -750,7 +754,7 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
             // Their names are Opus's to say, and the page has them.
             a_fact(
                 "Suspended schedules",
-                "1, in Security, but for any whose one time has passed",
+                "1, in Security, except those whose only time has passed",
                 false
             ),
             a_fact("Suspended webhooks", "1, in Security", false),
@@ -900,7 +904,7 @@ async fn an_administrator_with_nothing_suspended_is_shown_who_else_is_let_in() {
     let expected = json!([
         "This CYFR was restored",
         [a_fact(
-            "People let in",
+            "Members (also anyone removed since the backup)",
             "You, @mira, Someone (…8799)",
             false
         )],

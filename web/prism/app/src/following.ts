@@ -4,7 +4,7 @@
 // What goes on at its end, as what a program writes: its person has the end in
 // sight, or reads further up and is left there.
 
-import { button, el, focuses } from "./dom.ts";
+import { button, el, focuses, onceScrolled } from "./dom.ts";
 
 /** How long nothing moves before the next scroll is one of its own. */
 const STILL_MS = 300;
@@ -63,7 +63,11 @@ export function following(log: HTMLElement): Following {
     log.scrollTop = log.scrollHeight;
     stood = stands();
   }
-  log.addEventListener("scroll", () => {
+  /** Whether it was scrolled, and nobody looked where to yet. */
+  let isScrolled = false;
+  function looks(): void {
+    if (!isScrolled) return;
+    isScrolled = false;
     const [was, now] = [stood, stands()];
     stood = now;
     // One step up is enough to leave the end, unless it was the end that came nearer.
@@ -71,6 +75,11 @@ export function following(log: HTMLElement): Following {
     if (follows) return;
     if (now.top > was.top) moves();
     if (now.top >= Math.min(goal ?? now.end, now.end) - 2) comes(goal);
+  }
+  const looksSoon = onceScrolled(looks);
+  log.addEventListener("scroll", () => {
+    isScrolled = true;
+    looksSoon();
   });
   // A wheel and a key glide: following the end as they begin would end that before anything moved. With Control a wheel zooms.
   log.addEventListener("wheel", ({ deltaY, ctrlKey }) => {
@@ -91,10 +100,13 @@ export function following(log: HTMLElement): Following {
   return {
     element: el("div", { class: "following" }, log, back),
     grows() {
+      looks();
       if (follows) ends();
       else back.textContent = "More below. To the end";
     },
     shortens(run) {
+      // Whoever has just left the end is not taken back to it.
+      looks();
       // At the end nobody asks where anything was, unless they hold it there.
       if (follows && goal === undefined) return run();
       const high = log.scrollHeight;

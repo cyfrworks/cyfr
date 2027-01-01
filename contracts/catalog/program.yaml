@@ -6,7 +6,7 @@ owner: opus
 
 operations:
   program.create:
-    summary: Add a program that runs for you, apart from this CYFR.
+    summary: Add a program that runs for you, apart from CYFR itself.
     effect: write
     planes: [external]
     caller: person
@@ -35,15 +35,15 @@ operations:
     comes_to: { created: done }
     words:
       title: Add this program
-      sentence: It runs whatever it was written to do, with what you give it here.
+      sentence: It can do whatever it was written to do, with everything you give it here.
       labels:
-        program: Called
+        program: Name
         way: Used as
         command: Command
-        environment: Environment
+        environment: Environment variables
         keys: Provider keys
         folder: Folder
-        hosts: May reach
+        hosts: Can connect to
 
   # Whole, all but how it is used: what is left out is as it is for a new
   # one. A session it has open ends.
@@ -77,19 +77,19 @@ operations:
     comes_to: { updated: done }
     words:
       title: Change this program
-      sentence: It runs whatever it was written to do, with what you give it here.
+      sentence: It can do whatever it was written to do, with everything you give it here.
       labels:
-        program: Called
+        program: Name
         command: Command
-        environment: Environment
+        environment: Environment variables
         keys: Provider keys
         folder: Folder
-        hosts: May reach
+        hosts: Can connect to
 
   # What a change replaces, whole and in its own words: `revision` goes back as
   # `seen`. A credential is named by its entry, and its secret is never said.
   program.inspect:
-    summary: What a program of yours runs, what it is given and where it may reach.
+    summary: What a program of yours runs, what it is given and which hosts it can connect to.
     effect: read
     planes: [external]
     caller: person
@@ -151,7 +151,7 @@ operations:
   # What was refused is said here and not in program.list: a name is text the
   # program chose, and no turn is given it.
   program.refusals:
-    summary: The hosts a program of yours asked for by name and did not reach.
+    summary: The hosts a program of yours tried to reach by name and couldn't.
     effect: read
     planes: [external]
     caller: person
@@ -182,7 +182,7 @@ operations:
             maxItems: 16
             items: { $ref: "#/$defs/Refusal" }
     words:
-      title: What this program was refused
+      title: Hosts this program couldn't reach
       labels: { program: Program }
 
   program.delete:
@@ -212,14 +212,14 @@ operations:
     comes_to: { deleted: done }
     words:
       title: Remove this program
-      sentence: Its sessions end, and what it kept in its folder is gone, its sign-in too.
+      sentence: Its sessions end, and its folder is deleted with everything in it, its sign-in too.
       labels: { program: Program }
 
   # Which folder it keeps now and how much is in that, and never what: a person
   # looks at that by the program's own terminal. It is measured while something
   # of the program runs, and is not known at any other time.
   program.folder:
-    summary: How full the folder is that a program of yours keeps.
+    summary: How full the folder of a program of yours is.
     effect: read
     planes: [external]
     caller: person
@@ -247,14 +247,14 @@ operations:
           megabytes: { $ref: "#/$defs/Megabytes" }
           bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
     words:
-      title: Its folder
+      title: Program folder
       labels: { program: Program }
 
   # The program goes on as it is, with an empty folder. What was in the one it
   # had is removed after that. It is of the folder `seen` and no other: said
   # again, it leaves the one that is there by then as it is.
   program.empty:
-    summary: Empty the folder a program of yours keeps.
+    summary: Empty the folder of a program of yours.
     effect: destructive
     planes: [external]
     caller: person
@@ -281,17 +281,19 @@ operations:
     comes_to: { emptied: done }
     words:
       title: Empty its folder
-      sentence: Its sessions end, and everything in its folder is gone. What it installed and signed in to there is gone too.
+      sentence: Its sessions end, and everything in its folder is deleted, also what it installed and its sign-in.
       labels: { program: Program }
 
   # The program's own updater, or its maker's installer where it is missing,
   # in the folder it keeps and with nothing else of its person's. It is of the
   # program at the revision `seen`, and of none that keeps no folder. It takes
   # as long as it does, whoever waits for it or has gone, until the program or its
-  # person is. Meanwhile another starts nothing and is refused. One whose answer
-  # was lost may have been done, and is not done again.
+  # person is. Meanwhile another starts nothing and is refused. So is this while
+  # the program's terminal is open or an Aqua answers with it
+  # (`program_in_use`), and the refusal says which and what helps. One whose
+  # answer was lost may have been done, and is not done again.
   program.install:
-    summary: Install a program your Aqua thinks with, or bring it up to date.
+    summary: Install or update a program your Aqua uses.
     effect: execute
     planes: [external]
     caller: person
@@ -336,12 +338,12 @@ operations:
       title: Install or update this program
       labels: { program: Program }
 
-  # Each asks the program itself, in a process of its own that is there for
-  # some seconds, and changes nothing of it. Whoever asks the same meanwhile
-  # has the same answer. What it says is the program's word. Nothing of it
-  # names the account.
+  # Each runs the program itself for some seconds, in a process of its own with
+  # the program's own folders, in which it may write as ever. It asks no model,
+  # and is listed nowhere. Whoever asks the same meanwhile has the same answer.
+  # What it says is the program's word. Nothing of it names the account.
   program.status:
-    summary: Ask a program your Aqua thinks with whether it is installed and signed in.
+    summary: Ask a program your Aqua uses whether it’s installed and signed in.
     effect: execute
     planes: [external]
     caller: person
@@ -368,7 +370,8 @@ operations:
           # some other way.
           revision: { $ref: "#/$defs/Revision" }
           # Installing is what the home itself knows, also as it is brought up to
-          # date, and the program is asked nothing then. Blocked is one that is
+          # date, until its installer is gone, and the program is asked nothing
+          # then. Blocked is one that is
           # there and cannot be run. Unknown is one that runs and names no version.
           is: { type: string, enum: [missing, installing, blocked, outdated, available, unknown] }
           version: { type: string, minLength: 1, maxLength: 128 }
@@ -385,7 +388,7 @@ operations:
       labels: { program: Program }
 
   program.models:
-    summary: Ask a program your Aqua thinks with which models it has.
+    summary: Ask a program your Aqua uses which models it has.
     effect: execute
     planes: [external]
     caller: person
@@ -428,7 +431,7 @@ operations:
   # wrote that keeps a folder is not shown: it may be of what its person signed
   # in with there.
   program.errors:
-    summary: What a server of tools of yours wrote of its errors as it last ended by itself.
+    summary: What a program that serves tools last wrote as an error before it stopped.
     effect: read
     planes: [external]
     caller: person
@@ -478,16 +481,49 @@ operations:
         properties:
           program: { $ref: "#/$defs/Name" }
     words:
-      title: What it wrote of its errors
+      title: Its last errors
       labels: { program: Program }
 
-  # One act of a person at a program's terminal. Closing ends any session of
-  # the program, whatever it is used as. program.output streams what
-  # the program writes there. An act whose answer was lost is not done
-  # again: what was opened is answered as it was, and of anything else that
-  # it is not known.
+  # What a person types into a program's terminal, and how large it is. What is
+  # typed may be a secret, as at a sign-in, so it is written down nowhere: this
+  # is the one operation that does something and has no record. That the
+  # terminal was opened is on program.session's, and a refusal is recorded. It
+  # is not among its person's calls of a minute either. Each terminal takes so
+  # much of it in a minute, in
+  # calls and in bytes, and refuses what is past that as rate_limited. What it
+  # comes to is on program.output.
+  program.input:
+    summary: Type into a program's terminal, or say how large it is.
+    effect: execute
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: never
+    reduces_authority: false
+    recorded: false
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program, session, input]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+        session: { $ref: "#/$defs/SessionName" }
+        input: { $ref: "#/$defs/Input" }
+    answers:
+      taken: { type: object, additionalProperties: false, properties: {} }
+    words:
+      title: Program
+      labels: { program: Program }
+
+  # Opens a program at its terminal, or ends any session of it, whatever that is
+  # used as. program.output streams what the program writes there, and
+  # program.input takes what is typed. An opening whose answer was lost is
+  # answered as it was when it is asked for again, and of a close it is said
+  # that it is not known.
   program.session:
-    summary: Open a program's terminal, type there, or end a session of the program.
+    summary: Open a program's terminal, or end a session of the program.
     effect: execute
     planes: [external]
     caller: person
@@ -515,17 +551,16 @@ operations:
           # opening that is asked for again says none where the program is
           # another by then.
           revision: { $ref: "#/$defs/Revision" }
-      # It was typed, sized or closed.
-      done:
+      closed:
         type: object
         additionalProperties: false
         required: [session]
         properties:
           session: { $ref: "#/$defs/SessionName" }
-    comes_to: { opened: done, done: done }
+    comes_to: { opened: done, closed: done }
     words:
       title: Program
-      labels: { program: Program, act: Do }
+      labels: { program: Program, act: Action }
 
 streams:
   # What its terminal shows, from the oldest that is still held. Whoever is
@@ -561,7 +596,13 @@ $defs:
     examples: [ent_01a09fee-07cc-791f-a598-e7f90608c9e2]
   # At its terminal alone, as a server of tools, or as what your Aqua thinks
   # with.
-  Way: { type: string, enum: [terminal, mcp, brain] }
+  Way:
+    type: string
+    enum: [terminal, mcp, brain]
+    x-words:
+      terminal: A terminal you open
+      mcp: A tool server
+      brain: The program your Aqua uses
   # For a shell. No credential goes here: whatever else the program starts
   # can read it. Whoever adds a program signs for it, so what it runs and is
   # given is short enough to be shown to them.
@@ -606,13 +647,16 @@ $defs:
     properties:
       model: { $ref: "#/$defs/ModelId" }
       name: { type: string, minLength: 1, maxLength: 120 }
-  # The program did not do it, and says why in its own words.
+  # The program did not do it, and says why in its own words, which `why` is
+  # not read out of: its driver says by itself that the program needs a sign-in,
+  # is not installed, is too old or cannot be run. Failed is any other.
   Unanswered:
     type: object
     additionalProperties: false
-    required: [program, says]
+    required: [program, why, says]
     properties:
       program: { $ref: "#/$defs/Name" }
+      why: { type: string, enum: [signed_out, missing, outdated, blocked, failed] }
       says: { type: string, maxLength: 1024 }
   # Which folder a program keeps. One that is emptied is another.
   FolderId:
@@ -657,7 +701,10 @@ $defs:
     maxItems: 3
     items: { $ref: "#/$defs/Key" }
   # Another is another way to ask, and to attach a key.
-  Provider: { type: string, enum: [anthropic, openai, xai] }
+  Provider:
+    type: string
+    enum: [anthropic, openai, xai]
+    x-words: { anthropic: Anthropic, openai: OpenAI, xai: xAI }
   Key:
     type: object
     additionalProperties: false
@@ -761,14 +808,6 @@ $defs:
         properties: { open: { $ref: "#/$defs/Open" } }
       - type: object
         additionalProperties: false
-        required: [write]
-        properties: { write: { $ref: "#/$defs/Write" } }
-      - type: object
-        additionalProperties: false
-        required: [resize]
-        properties: { resize: { $ref: "#/$defs/Resize" } }
-      - type: object
-        additionalProperties: false
         required: [close]
         properties: { close: { $ref: "#/$defs/Close" } }
   Columns: { type: integer, minimum: 1, maximum: 1000 }
@@ -780,36 +819,34 @@ $defs:
     properties:
       columns: { $ref: "#/$defs/Columns" }
       rows: { $ref: "#/$defs/Rows" }
-      # The words after its command.
-      arguments:
-        type: array
-        maxItems: 64
-        items: { type: string, maxLength: 4096 }
       # Its maker's own sign-in in its place, for one that your Aqua thinks
-      # with and that keeps a folder, as it was at this revision. No words go
-      # with it.
+      # with and that keeps a folder, as it was at this revision. Another one of
+      # this program that is still open ends by it.
       sign_in: { $ref: "#/$defs/Revision" }
-  Write:
-    type: object
-    additionalProperties: false
-    required: [session, base64]
-    properties:
-      session: { $ref: "#/$defs/SessionName" }
-      base64: { type: string, minLength: 4, maxLength: 87384 }
-  Resize:
-    type: object
-    additionalProperties: false
-    required: [session, columns, rows]
-    properties:
-      session: { $ref: "#/$defs/SessionName" }
-      columns: { $ref: "#/$defs/Columns" }
-      rows: { $ref: "#/$defs/Rows" }
   Close:
     type: object
     additionalProperties: false
     required: [session]
     properties:
       session: { $ref: "#/$defs/SessionName" }
+  Input:
+    oneOf:
+      # 65,536 bytes of it at most at a time.
+      - type: object
+        additionalProperties: false
+        required: [base64]
+        properties: { base64: { type: string, minLength: 4, maxLength: 87384 } }
+      - type: object
+        additionalProperties: false
+        required: [size]
+        properties: { size: { $ref: "#/$defs/Size" } }
+  Size:
+    type: object
+    additionalProperties: false
+    required: [columns, rows]
+    properties:
+      columns: { $ref: "#/$defs/Columns" }
+      rows: { $ref: "#/$defs/Rows" }
   Written:
     oneOf:
       # At most 32,000 bytes of it at a time.

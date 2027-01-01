@@ -137,19 +137,23 @@ async function main(browser, proxyPort) {
   assert.equal((await greets(onX, X).outcome).code, 4401);
   step(`remove_key: its key gone from the account, both homes end its channel, ${took.join(" and ")} ms after, though nobody tells them`);
 
-  // back
+  // back. A home that reads the account again says of a key that is listed
+  // again that its device may ask, and it stays out.
   assert.equal((await addDevice(page, keys, { directory: DIR, device })).written, 200);
+  const relisted = Date.now();
   /** Has the device say hello to X, which its person is asked nothing of, and lets it back in only once they sign for it there. */
   const comesBack = async (session, was) => {
     const back = greets(onX, X);
     await back.channel.waits;
     assert.equal((await standing(session))[device.kid], was, "a device that is out is let in because the account lists it");
     assert.deepEqual((await session.call("pairing.waiting", {})).waiting.devices, [], "a device that is out asks its person where they are signed in");
-    return comesIn(back, X, was === "removed" ? "Let this removed computer back in?" : undefined);
+    return comesIn(back, X, was === "key_gone" ? "Let this removed computer back in?" : undefined);
   };
-  const chBack = await comesBack(atX, "removed");
-  assert.deepEqual([await standing(atX), await standing(atY)], [{ [device.kid]: "admitted" }, { [device.kid]: "removed" }]);
-  step("back: listed again, it is let in nowhere by that, and at the one home that its person signs for");
+  const chBack = await comesBack(atX, "key_gone");
+  // Nobody says hello at y.test, which reads the account at its own time.
+  while ((await standing(atY))[device.kid] === "removed" && Date.now() - relisted < POLL_MS + READ_MS) await sleep(500);
+  assert.deepEqual([await standing(atX), await standing(atY)], [{ [device.kid]: "admitted" }, { [device.kid]: "key_gone" }]);
+  step("back: listed again, it may ask at both homes and is let in nowhere by that, and then at the one that its person signs for");
 
   // readd. Both entries land between two readings of x.test's, so it begins
   // right after one, and the channel that is open yet says that none came.
@@ -161,7 +165,7 @@ async function main(browser, proxyPort) {
   assert.deepEqual([(await readLog(DIR, identifier)).kinds.slice(-2), await lists()], [["remove_key", "add_key"], true]);
   assert.equal(await Promise.race([chBack.closed, sleep(0).then(() => "open")]), "open", `x.test read the account within the ${listed - taken} ms its key was gone for`);
   const ended = await closes(chBack, listed, "x.test");
-  const chAgain = await comesBack(atX, "removed");
+  const chAgain = await comesBack(atX, "key_gone");
   assert.equal((await standing(atX))[device.kid], "admitted");
   // The next reading is of the log that was read, and ends nothing.
   assert.equal(await Promise.race([chAgain.closed, sleep(POLL_MS + READ_MS).then(() => "open")]), "open", "a device that was let back in is ended for what was read before");
@@ -176,7 +180,7 @@ async function main(browser, proxyPort) {
   assert.equal((await readLog(DIR, identifier)).head, log.head, "a restore of one home changes the account");
   assert.equal((await signIn(page, keys, X)).landed, true);
   const anew = await sessionOf(page, X);
-  assert.deepEqual([await standing(anew), await standing(atY)], [{ [device.kid]: "suspended" }, { [device.kid]: "removed" }]);
+  assert.deepEqual([await standing(anew), await standing(atY)], [{ [device.kid]: "suspended" }, { [device.kid]: "key_gone" }]);
   (await comesBack(anew, "suspended")).close();
   step("restore: a home put back from a backup lets in no session and no device from before it: that waits until its person signs for it, and neither the account nor the other home is touched");
 }

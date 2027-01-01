@@ -27,8 +27,8 @@ use crate::rows::{CORRUPT, Changes};
 const NOT_AN_ADDRESS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("default_not_an_address"),
-    "This default is an address: https:// and the name of a host, and a path if it needs one. It \
-     has no port and no question mark. A / at its end makes no difference.",
+    "This default has to be an address: https:// and the name of a host, and a path if it needs \
+     one, without a port or a question mark. A / at the end makes no difference.",
 );
 
 const DO_NOT_FIT: Reason = Reason::new("changes_do_not_fit");
@@ -227,7 +227,7 @@ fn still(places: &[&String]) -> Option<Fact> {
         if shown < places.len() {
             let and = if shown == 0 { "" } else { "and " };
             let more = places.len() - shown;
-            words.push(format!("{and}{more} more that it could send to before"));
+            words.push(format!("{and}{more} more it could send to before"));
         }
         Fact::written(STILL, words.join(", "))
     };
@@ -274,20 +274,23 @@ impl Elsewhere {
         facts.extend(still(&stays));
         facts.extend(said("Another version sends to", &others.requests));
         if self.reads && !self.requests.is_empty() || others.reads {
-            let secret = "May be sent there too: nothing holds it to a host";
-            facts.push(Fact::said("A secret it reads", secret));
+            let secret = "Could be sent there too: nothing limits where it goes";
+            facts.push(Fact::said("A secret it can read", secret));
         }
         if self.keys != self.requests {
-            facts.extend(said("Takes your key to", &self.keys));
+            facts.extend(said("Sends your credential to", &self.keys));
         }
         if others.keys != others.requests {
-            facts.extend(said("Another version takes your key to", &others.keys));
+            facts.extend(said(
+                "Another version sends your credential to",
+                &others.keys,
+            ));
         }
         if self.keys.is_empty() && others.keys.is_empty() {
             return facts;
         }
-        let key = "Goes there only if you allowed it for that host";
-        facts.push(Fact::said("Your key", key));
+        let key = "Is sent there only if you allowed it for that host";
+        facts.push(Fact::said("Your credential", key));
         facts
     }
 
@@ -614,8 +617,8 @@ impl Manifest {
     fn cannot_be(&self, names: &[&str]) -> Refusal {
         self.does_not_fit(
             names,
-            "cannot be run so. Change it again on its page under Entries, or save {} there to go \
-             back to what it ships with.",
+            "can't run with that. Change it again on its page under Entries, or save {} there \
+             to go back to its own defaults.",
         )
     }
 
@@ -624,9 +627,9 @@ impl Manifest {
     fn is_untold(&self, names: &[&str]) -> Refusal {
         self.does_not_fit(
             names,
-            "takes that for an address to send to, which you were not told when you changed it. \
-             Choose that version on its page under Entries, and it can be run. If a version is in \
-             use, saving the changes there again does the same.",
+            "uses it as an address to send to, which you weren't told when you changed it. \
+             Choose that version on its page under Entries to run it. If a version is in use, \
+             you can also save the changes there again.",
         )
     }
 
@@ -798,8 +801,7 @@ mod tests {
         };
         assert_eq!(
             why.message,
-            "You changed at of r:local.a, and version 1.0.0 cannot be run so. Change it again on \
-             its page under Entries, or save {} there to go back to what it ships with."
+            "You changed at of r:local.a, and version 1.0.0 can't run with that. Change it again on its page under Entries, or save {} there to go back to its own defaults."
         );
     }
 
@@ -827,10 +829,7 @@ mod tests {
         assert_eq!(why.reason, DO_NOT_FIT);
         assert_eq!(
             why.message,
-            "You changed at of r:local.a, and version 1.0.0 takes that for an address to send to, \
-             which you were not told when you changed it. Choose that version on its page under \
-             Entries, and it can be run. If a version is in use, saving the changes there again \
-             does the same."
+            "You changed at of r:local.a, and version 1.0.0 uses it as an address to send to, which you weren't told when you changed it. Choose that version on its page under Entries to run it. If a version is in use, you can also save the changes there again."
         );
         assert_eq!(named.follows(&before), Ok(()));
         // And it can, by either.
@@ -840,7 +839,7 @@ mod tests {
         // What is no address is to be changed whoever is told.
         let unfit = changes(r#"{"at":"nowhere"}"#, &named, &[&named]);
         let why = addressed.follows(&unfit).unwrap_err();
-        assert!(why.message.contains("cannot be run so"), "{why:?}");
+        assert!(why.message.contains("can't run with that"), "{why:?}");
     }
 
     #[test]
@@ -862,10 +861,10 @@ mod tests {
         let whole = format!("{a}, {b}");
         assert_eq!(whole.len(), MAX_FACT_CHARS);
         assert_eq!(says(&[a.clone(), b]), Some(whole));
-        let one = format!("{a}, and 1 more that it could send to before");
+        let one = format!("{a}, and 1 more it could send to before");
         assert_eq!(says(&[a, host("b", 256)]), Some(one));
         // One that leaves no room for how many more there are.
-        let none = "2 more that it could send to before".to_owned();
+        let none = "2 more it could send to before".to_owned();
         assert_eq!(says(&[host("a", 500), host("b", 20)]), Some(none));
     }
 }

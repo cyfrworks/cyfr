@@ -7,7 +7,7 @@
 // kept until something changes, whichever page is open.
 
 import { button, el, focuses } from "./dom.ts";
-import type { Program, ProgramInstallAnswer, ProgramModelsAnswer, ProgramStatusAnswer } from "./gen/program.ts";
+import type { Program, ProgramInstallAnswer, ProgramModelsAnswer, ProgramStatusAnswer, Unanswered } from "./gen/program.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { KNOWN, type Known, MEGABYTES, knownOf } from "./known.ts";
 import { type Ground, pill } from "./parts.ts";
@@ -51,6 +51,10 @@ export interface Standing {
   why?: string | undefined;
   /** It can be brought up to date from here. */
   updates?: boolean;
+  /** Nothing is installed or brought up to date from here: its person does that at its terminal. */
+  isByHand?: boolean;
+  /** It stands as it did before an install that had to wait, which `why` says what for. */
+  isInUse?: boolean;
 }
 
 const NOT_DONE: Record<Extract<ProgramInstallAnswer, { not_done: unknown }>["not_done"]["why"], string> = {
@@ -58,6 +62,9 @@ const NOT_DONE: Record<Extract<ProgramInstallAnswer, { not_done: unknown }>["not
   signed_out: "Sign in to it first, then try again.",
   unsupported: "It can’t be installed or updated from here. Do it in its terminal, following its maker’s instructions.",
 };
+/** How a program stands that did not answer, by why it did not: its driver says that apart from the program's words. */
+const UNANSWERED: Record<Unanswered["why"], State> = { signed_out: "signed_out", missing: "missing", outdated: "outdated", blocked: "blocked", failed: "no_answer" };
+const BY_HAND = { why: NOT_DONE.unsupported, isByHand: true };
 /** What a program said, between marks as its own. */
 const itSaid = (says: string) => says && `It said: ${quoted(says, says.length)}`;
 const ALL = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -66,10 +73,14 @@ const ALL = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).
 const NOWHERE = "locus_unavailable";
 /** Why an install is not begun while another goes on: whoever asks how it stands is told of that one. */
 const GOES_ON = "program_being_installed";
+/** Why nothing is installed while its terminal is open or an Aqua answers with it. What is there goes on, and nothing failed. */
+const IN_USE = "program_in_use";
 /** How long until a program that is being installed is asked about once more. */
 const INSTALLS_MS = 3_000;
-/** How long what a program said is taken for how it stands: a sign-in may end at its maker's at any time. */
+/** How long what a program said is taken for how it stands: a sign-in may end at its maker's at any time. What its person has still to do for it they may have done elsewhere since. */
 const KEPT_MS = 10 * 60_000;
+const UNDONE_MS = 30_000;
+const UNDONE: readonly State[] = ["missing", "outdated", "signed_out", "unknown", "no_answer", "unsaid", "unversioned"];
 
 /** The models a program has, as it lists them. */
 export type Models = Extract<ProgramModelsAnswer, { models: unknown }>["models"];
@@ -84,13 +95,42 @@ function freeName({ name }: Known, programs: readonly Program[]): string {
 }
 /** Those that CYFR knows and that are not among `programs` yet. */
 export const addable = (programs: readonly Program[]): Known[] => KNOWN.filter((known) => !programs.some((one) => isAquas(one) && knownOf(one.command) === known));
-/** What its person calls `program`: one that CYFR knows is called what its maker does. */
-export const titleOf = (program: Program) => (isAquas(program) && knownOf(program.command)?.title) || program.program;
-/** Has `known` be there beside `programs`, which its person signs for. Resolves to it as it is now. */
-export async function addsKnown({ kernel }: Ground, known: Known, programs: readonly Program[]): Promise<Program | undefined> {
-  const { created } = await kernel.call("program.create", { program: freeName(known, programs), way: "brain", command: known.command, folder: { kept: { megabytes: MEGABYTES } } });
-  const now = await kernel.call("program.list", {});
-  return now.programs.programs.find(({ program }) => program === created.program);
+/** What its maker calls `program`, or its person where CYFR does not know it. */
+const makersTitle = (program: Program) => (isAquas(program) && knownOf(program.command)?.title) || program.program;
+/** What `program` is called among `all`: what its maker calls it, and with the name it has here where there is another of those. */
+export function titleOf(program: Program, all: readonly Program[]): string {
+  const title = makersTitle(program);
+  const isOnly = all.every((one) => one.program === program.program || makersTitle(one) !== title);
+  return isOnly || title === program.program ? title : `${title} (${program.program})`;
+}
+/** What the person's program `name` is called in a sentence: what its maker calls it, or else what they do, between marks. */
+export async function calledOf({ kernel }: Pick<Ground, "kernel">, name: string): Promise<string> {
+  const all = await kernel.call("program.list", {}).then(({ programs }) => programs.programs, () => []);
+  const program = all.find(({ program }) => program === name);
+  return program && isAquas(program) && knownOf(program.command) ? titleOf(program, all) : quoted(name);
+}
+/** The one of `programs` that is `known`, where an Aqua may use it. */
+export const thereOf = (known: Known, programs: readonly Program[]): Program | undefined => programs.find((one) => isAquas(one) && knownOf(one.command) === known);
+/** Why a program is not added by a name that another has by then. */
+const TAKEN = "program_exists";
+/**
+ * Has `known` be there, which its person signs for, and resolves to it as it is now and whether it is new. Another window
+ * may have added it since this one was opened: that one is taken, and nobody signs for a second.
+ */
+export async function addsKnown({ kernel }: Ground, known: Known): Promise<{ program: Program; isNew: boolean } | undefined> {
+  const reads = async () => (await kernel.call("program.list", {})).programs.programs;
+  const all = await reads();
+  const there = thereOf(known, all);
+  if (there) return { program: there, isNew: false };
+  try {
+    const { created } = await kernel.call("program.create", { program: freeName(known, all), way: "brain", command: known.command, folder: { kept: { megabytes: MEGABYTES } } });
+    const program = (await reads()).find(({ program }) => program === created.program);
+    return program && { program, isNew: true };
+  } catch (error) {
+    const since = error instanceof Refused && error.refusal.reason === TAKEN ? thereOf(known, await reads()) : undefined;
+    if (!since) throw error;
+    return { program: since, isNew: false };
+  }
 }
 /** The program that the person's Aqua uses, by its name, where it uses one and that can be read. */
 export async function aquasProgram({ kernel }: Ground): Promise<string | undefined> {
@@ -137,7 +177,7 @@ export class Standings {
     if (anew) for (const { program } of programs) this.#ages(program);
     const isOld = ({ program, revision }: Program) => {
       const last = this.#said.get(program);
-      return !last || last.revision < revision || last.is.state === "installing" || Date.now() - last.at > KEPT_MS;
+      return !last || last.revision < revision || last.is.state === "installing" || Date.now() - last.at > (last.is.isInUse || UNDONE.includes(last.is.state) ? UNDONE_MS : KEPT_MS);
     };
     const waited = this.#queue.filter(({ done }) => done.length > 0);
     const isWaited = ({ program }: Program) => waited.some((one) => one.program.program === program);
@@ -167,15 +207,20 @@ export class Standings {
     this.#going.set(name, "installing");
     this.isAway = false;
     this.#tells();
-    const failed = (why: string, version?: string) => ({ state: "install_failed", why, version }) as const;
+    const failed = (why: string, of: Partial<Standing> = {}): Standing => ({ state: "install_failed", why, ...of });
     const is = await this.#kernel.call("program.install", { program: name, seen: revision }).then(
       (answer): Standing | undefined => {
         if ("done" in answer) return undefined;
         const { why, says, version } = answer.not_done;
-        return failed(ALL(NOT_DONE[why], itSaid(says)), version);
+        // What helps is offered then: its sign-in, and nothing where it is its person's to do.
+        return failed(ALL(NOT_DONE[why], itSaid(says)), { version, isByHand: why === "unsupported", ...(why === "signed_out" && { state: "signed_out" }) });
       },
       // Where nobody knows what came of it, the program does, and the home where another goes on.
-      (error) => (!this.#isNowhere(error) && error instanceof Refused && error.refusal.class !== "uncertain" && error.refusal.reason !== GOES_ON ? failed(why(error, "")) : undefined),
+      (error) => {
+        if (this.#isNowhere(error) || !(error instanceof Refused) || error.refusal.class === "uncertain" || error.refusal.reason === GOES_ON) return undefined;
+        const stood = this.#said.get(name)?.is;
+        return error.refusal.reason === IN_USE && stood ? { ...stood, why: why(error, ""), isInUse: true } : failed(why(error, ""));
+      },
     );
     this.#going.delete(name);
     if (is) this.#said.set(name, { revision, at: Date.now(), is });
@@ -188,7 +233,17 @@ export class Standings {
     const there = this.#models.get(program);
     if (there?.revision === revision) return there.lists;
     const lists = this.#kernel.call("program.models", { program }).then(
-      (answer) => ("models" in answer && answer.models.models.length > 0 ? answer.models : undefined),
+      (answer) => {
+        if ("models" in answer) return answer.models.models.length > 0 ? answer.models : undefined;
+        // It may say by this what it could not say as it was asked whether it is signed in.
+        const { why, says } = answer.unanswered;
+        const last = this.#said.get(program);
+        if (why !== "failed" && last?.revision === revision && last.is.state === "unknown") {
+          last.is = { ...last.is, state: UNANSWERED[why], why: itSaid(says) };
+          this.#tells();
+        }
+        return undefined;
+      },
       () => void this.#models.delete(program),
     );
     this.#models.set(program, { revision, lists });
@@ -250,7 +305,7 @@ export class Standings {
     this.#going.set(name, "asking");
     this.#tells();
     const found = await this.#kernel.call("program.status", { program: name }).then(
-      (answer) => ("status" in answer ? { revision: answer.status.revision, is: standing(answer.status) } : { revision: program.revision, is: { state: "no_answer", why: itSaid(answer.unanswered.says) } as Standing }),
+      (answer) => ("status" in answer ? { revision: answer.status.revision, is: standing(answer.status) } : { revision: program.revision, is: { state: UNANSWERED[answer.unanswered.why], why: itSaid(answer.unanswered.says) } as Standing }),
       (error) => (this.#isNowhere(error) ? undefined : { revision: program.revision, is: { state: "no_answer", why: why(error, "It couldn’t be asked.") } as Standing }),
     );
     if (found) this.isAway = false;
@@ -270,11 +325,11 @@ function standing({ is, version, account, installs, updates }: Extract<ProgramSt
     case "installing":
       return { ...of, state: "installing" };
     case "missing":
-      return { ...of, state: "missing", why: installs ? undefined : NOT_DONE.unsupported };
+      return { ...of, state: "missing", ...(!installs && BY_HAND) };
     case "blocked":
       return { ...of, state: "blocked", why: "Empty its folder, then install it again." };
     case "outdated":
-      return { ...of, state: "outdated", why: updates ? undefined : NOT_DONE.unsupported };
+      return { ...of, state: "outdated", ...(!updates && BY_HAND) };
     case "unknown":
       return { ...of, state: "unversioned" };
     case "available":
@@ -305,11 +360,11 @@ export function stepOf(standing: Standing, program: Pick<Program, "command">, is
   const next = (step: Step, says = STEPS[step]) => ({ step, says });
   switch (standing.state) {
     case "missing":
-      return standing.why ? undefined : next("install");
+      return standing.isByHand ? undefined : next("install");
     case "install_failed":
-      return next("install", "Install again");
+      return standing.isByHand ? undefined : next("install", "Install again");
     case "outdated":
-      return standing.why ? undefined : next("update");
+      return standing.isByHand ? undefined : next("update");
     case "signed_out":
       return next("sign_in");
     case "unknown":

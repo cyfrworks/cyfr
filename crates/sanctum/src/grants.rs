@@ -66,12 +66,12 @@ const MAX_URL_CHARS: usize = 4_096;
 pub(crate) const NO_GRANT: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("grant_not_found"),
-    "This sign-in is no longer waited for. Connect the account again.",
+    "This sign-in took too long or was cancelled. Connect the account again.",
 );
 const NO_CLIENT: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("oauth_client_required"),
-    "This CYFR has no client at that provider. An administrator can add one.",
+    "This CYFR isn't set up for that provider. An administrator can add a client for it.",
 );
 const CLIENT_CHANGED: Refusal = Refusal::new(
     Class::Stale,
@@ -87,32 +87,34 @@ const ANOTHER_ACCOUNT: Refusal = Refusal::new(
 const SHOWN_AND_ENDED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("shown_credential_ended"),
-    "A credential this was shown has ended, so what it says is not kept.",
+    "A credential this read was deleted, so its result isn't kept.",
 );
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_needs_session"),
-    "Sign in to this home to connect an account.",
+    "Sign in to this CYFR to connect an account.",
 );
 const NO_WAY_BACK: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("no_browser_address"),
-    "A provider sends your browser back to this CYFR, which has no address that a browser opens. Whoever runs it gives it one with `cyfr access browser`.",
+    "The provider has to send your browser back to this CYFR, which has no address a browser \
+     can open. An administrator can give it one with `cyfr access browser`.",
 );
 const SCOPE_UNREAD: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("scope_malformed"),
-    "A scope is one word, without quotes or spaces.",
+    "A permission (scope) is one word, without quotes or spaces.",
 );
 const TOO_MUCH_ASKED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("scopes_too_long"),
-    "This asks the provider for too much at once.",
+    "This asks the provider for too many permissions at once.",
 );
 const GRANTED_TOO_MUCH: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("scopes_not_kept"),
-    "The provider allows this account more than a card here can name. Connect it again, and ask for less.",
+    "The provider gave this account more permissions than a card can show. Connect it again and \
+     ask for fewer.",
 );
 /// The provider was asked and nothing it granted was kept. It may have taken
 /// the code or the refresh token it was asked with, and only its person's
@@ -120,17 +122,17 @@ const GRANTED_TOO_MUCH: Refusal = Refusal::new(
 const RECONNECT: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("grant_unfinished"),
-    "The account's provider did not finish this. Connect the account again.",
+    "The provider didn't finish the sign-in. Connect the account again.",
 );
 pub(crate) const CLIENT_UNSAID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("client_incomplete"),
-    "A client says its provider and its addresses there, and nothing else has them.",
+    "A client needs a provider and its addresses there. Other credentials have neither.",
 );
 const CLIENT_ADDRESSES: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("client_addresses_refused"),
-    "The client's addresses do not read, or its secret may not be sent to one.",
+    "The client's addresses aren't valid, or its secret may not be sent to one of them.",
 );
 
 /// Where a host's name is looked up, and which of its addresses may be
@@ -579,9 +581,9 @@ fn shown(athanor: AthanorId, client: &Through) -> Vec<Also> {
     let id = client.oauth.client_id.as_str();
     vec![
         Also::says("sign_in_url", "You sign in at", client.sign_in_url.as_str()),
-        Also::says("exchange_url", "Its tokens come from", tokens),
-        Also::says("set_by", "Who set those two addresses", by),
-        Also::says("client_id", "This CYFR is known there as", id),
+        Also::says("exchange_url", "Token address", tokens),
+        Also::says("set_by", "Who set these two addresses", by),
+        Also::says("client_id", "Client ID", id),
         Also::says(BINDING, "Fingerprint of that client", client.bound()),
     ]
 }

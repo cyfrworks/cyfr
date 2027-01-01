@@ -15,10 +15,12 @@ const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? 
 /** What kind of credential somebody else shares. */
 const KINDS: Record<Offered["kind"], string> = { api_key: "API key" };
 
+/** How a share stands, in words. */
+const STATES: Record<Share["state"], string> = { live: "Shared", revoked: "Stopped" };
 /** How often a share may be used in a day, by each person and by all of them. */
 function limits({ each_person: each, everyone: all }: Share["caps"]): string {
   if (each === undefined && all === undefined) return "No daily limit";
-  return `Each day ${each === undefined ? "no limit" : each.toLocaleString()} for each person, ${all === undefined ? "no limit" : all.toLocaleString()} in all`;
+  return `Each day ${each === undefined ? "no limit" : each.toLocaleString()} for each person, ${all === undefined ? "no limit" : all.toLocaleString()} in total`;
 }
 
 export function shares(ground: Ground, page: Page): void {
@@ -83,7 +85,7 @@ export function shares(ground: Ground, page: Page): void {
     ({ share, subject, audience, caps, state, used_today }, again, made) =>
       row(
         names === undefined ? "A credential that couldn’t be read" : (names.get(subject) ?? "A credential you no longer have"),
-        el("div", { class: "setting-meta" }, pill(state === "live" ? "Shared" : "Stopped"), el("div", {}, whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`)),
+        el("div", { class: "setting-meta" }, pill(STATES[state]), el("div", {}, whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`)),
         button("Who used it", () => look(share)),
         state === "live" && page.act("share.revoke", { share }, again),
       ),

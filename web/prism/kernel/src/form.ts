@@ -15,10 +15,10 @@ import { refused } from "./wire/rejection.ts";
 export const RECONNECTS = "Reconnecting…";
 
 /** What is said while something that was asked for is being done, and the page it was asked from is gone. */
-export const AT_WORK = "Your CYFR is working on it…";
+export const AT_WORK = "This CYFR is working on it…";
 
 /** What is said, after how, before a form is closed with what its person typed in it. */
-const GOES = "again to throw away what you typed.";
+const GOES = "again to discard what you typed.";
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -93,19 +93,10 @@ export class FormDialog {
       if (stays || this.#leaves) event.preventDefault();
       if (!stays) this.end();
     });
-    trapFocus(this.dialog, () => this.#reached());
+    trapFocus(this.dialog);
   }
 
   readonly #controls = () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")];
-
-  /** What Tab goes round: each control that takes a press now, and what opens or closes a part of the page. Nothing of a part that is closed is among them. */
-  #reached(): HTMLElement[] {
-    const inSight = (it: HTMLElement) => {
-      const shut = it.closest("details:not([open])");
-      return !shut || (it.tagName.toLowerCase() === "summary" && it.parentElement === shut);
-    };
-    return [...this.dialog.querySelectorAll<HTMLElement>("input, select, textarea, button, summary")].filter((it) => !(it as Control).disabled && inSight(it));
-  }
 
   /**
    * Whether what stands there is a word of the kernel's that only just came: one with nothing to send, within the

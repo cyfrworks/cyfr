@@ -63,6 +63,17 @@ export function focuses(element: HTMLElement | null | undefined, options?: Focus
   addEventListener("focus", gets, { once: true });
 }
 
+/** Tells `hears` each time this page is before its person again: from another window, or another tab. Returns what ends the telling. */
+export function comesBack(hears: () => void): () => void {
+  const sees = () => void (document.visibilityState !== "hidden" && hears());
+  addEventListener("focus", sees);
+  document.addEventListener("visibilitychange", sees);
+  return () => {
+    removeEventListener("focus", sees);
+    document.removeEventListener("visibilitychange", sees);
+  };
+}
+
 /** What is said of something to whoever does not see it has an id of its own, by which that is described. */
 let worded = 0;
 
@@ -148,10 +159,10 @@ export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unkno
     made.classList.remove("sure");
   };
   // A scroll is told of after it was, so one that ended before the press is told of after it.
-  const scrolled = () => {
+  const scrolled = onceScrolled(() => {
     const { left, top } = made.getBoundingClientRect();
     if (left !== first?.at.left || top !== first.at.top) settle();
-  };
+  });
   const begins = () => {
     settle();
     const id = `asks-${++notes}`;
@@ -248,6 +259,13 @@ export function shut(folded: HTMLDetailsElement): void {
   folded.open = false;
   focuses(folded.children[0] as HTMLElement);
 }
+
+/**
+ * What hears that something was scrolled, and has `looks` measure where it is by then: in the frame that is drawn of it, and never as the scroll is told.
+ * WebKit holds the line of whoever reads further up as something above them gets another height, and ends that for good in whatever is measured while its
+ * scroll is told and something in it waits to be laid out.
+ */
+export const onceScrolled = (looks: () => void) => (): void => void requestAnimationFrame(() => looks());
 
 /** A fold whose panel floats over what is beside it: Escape closes it, and so does the focus going on to something else. */
 export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {

@@ -59,7 +59,7 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
   const [, parts] = read;
   /** What they wore as this was opened. */
   const was = whole.avatar;
-  const element = el("section", { class: "wardrobe", "aria-label": `The face of ${name}` });
+  const element = el("section", { class: "wardrobe", "aria-label": `The avatar of ${name}` });
   /** Which of the things to choose is open: the colours of the character, a slot, or the light. */
   let open = "fur";
   /** The keys as they are drawn now, by what each is. */

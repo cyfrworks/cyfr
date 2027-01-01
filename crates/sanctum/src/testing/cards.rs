@@ -24,15 +24,16 @@ impl Asking for Allow {
         _tx: &WriteTx<'x>,
         admission: &Admission,
     ) -> Result<Confirmed<'x>, Refusal> {
+        let asked = admission.digest.ok_or(NOT_SIGNED)?;
         let (person, digest) = match &self.signatures {
             // Where nobody signs, every change is one its caller confirmed.
-            None => (admission.basis.found.person, admission.digest),
+            None => (admission.basis.found.person, asked),
             Some(signatures) => signatures.spend(admission.confirmation).ok_or(NOT_SIGNED)?,
         };
         Ok(Confirmed {
             person,
             digest,
-            call: (admission.named.clone(), admission.digest),
+            call: (admission.named.clone(), asked),
             resource: None,
             details: BTreeMap::new(),
             stood: None,
@@ -510,6 +511,16 @@ async fn goes_on(sanctum: &Sanctum, entry: EntryId, is_entered: bool) {
     renewed.await;
 }
 
+/// Has a stored credential be in use no more until its person gives it back.
+pub async fn suspends(sanctum: &Sanctum, entry: EntryId) {
+    let suspended = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.state = crate::rows::EntryState::Suspended;
+        rows.set_entry(&row)
+    });
+    suspended.await;
+}
+
 /// Has an account be renewed with a token that lasts until `expires_at`.
 pub async fn lasts_until(sanctum: &Sanctum, entry: EntryId, expires_at: u64) {
     renews(sanctum, entry).await;
@@ -595,8 +606,23 @@ pub async fn gives_more(sanctum: &Sanctum, id: &str, more: usize) {
     given.await;
 }
 
-/// Has `many` tool servers have `entry`, by turns sent with their requests and
-/// shown to them, as it stands.
+/// Gives `definition`, which is `person`'s, all that it names of their vault, as their
+/// signature for it does.
+pub async fn defined(sanctum: &Sanctum, person: PersonId, definition: &Definition) {
+    let definition = definition.clone();
+    let given = kept(sanctum, move |rows, now| {
+        let athanor = rows.athanor_of(person)?.expect("they have an athanor").id;
+        let given = crate::deck::given_to(rows, athanor, &definition);
+        let given = given.expect("each fits it");
+        let given = crate::deck::gives(rows, athanor, &definition, given, now);
+        given.expect("its answers are written");
+        Ok(())
+    });
+    given.await;
+}
+
+/// Has `many` tool servers have `entry` that are gone themselves, by turns sent with
+/// their requests and shown to them, as it stands.
 pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize, about: &str) {
     let about = about.to_owned();
     let given = kept(sanctum, move |rows, _| {

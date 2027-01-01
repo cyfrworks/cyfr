@@ -50,9 +50,9 @@ test("the application leads to the guide of the very release it is built as", as
   assert.ok(release && code.includes(`https://github.com/cyfrworks/cyfr/blob/${release}/README.md`), release);
 });
 
-test("the application has exactly the two pinned runtime packages", async () => {
+test("the application has exactly the three pinned runtime packages", async () => {
   const { dependencies } = JSON.parse(await readFile(at("../package.json"), "utf8"));
-  assert.deepEqual(dependencies, { "@xterm/headless": "6.0.0", three: "0.188.0" });
+  assert.deepEqual(dependencies, { "@xterm/addon-unicode11": "0.9.0", "@xterm/headless": "6.0.0", three: "0.188.0" });
 });
 
 test("only the application's native adapter reaches the desktop app's host", async () => {
@@ -152,7 +152,7 @@ test("the application is served in pieces: what a page reads as it opens is smal
 
 test("app/ builds no more with what draws 3D read at the start, or what keeps the screen of a terminal", async () => {
   await assert.rejects(planted("app/src/main.ts", 'import { REVISION } from "three"; (globalThis as any).three = REVISION;'), /app\/ reads node_modules\/three at the start, in [\w-]+\.js/);
-  await assert.rejects(planted("app/src/main.ts", 'import { Screen } from "./screen.ts"; (globalThis as any).screens = Screen;'), /app\/ reads node_modules\/@xterm\/headless at the start, in [\w-]+\.js/);
+  await assert.rejects(planted("app/src/main.ts", 'import { Screen } from "./screen.ts"; (globalThis as any).screens = Screen;'), /app\/ reads node_modules\/@xterm at the start, in [\w-]+\.js/);
 });
 
 for (const [name, code] of [

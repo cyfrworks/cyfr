@@ -18,7 +18,7 @@ const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 export async function planting(packages = {}, where = tmpdir()) {
   const root = await mkdtemp(join(where, "prism-planted-"));
   for (const part of ["tsconfig.json", "shared/src", "kernel/src", "kernel/static", "app/src", "app/static", "app/inventory.json"]) await cp(at(`../${part}`), join(root, part), { recursive: true });
-  for (const part of ["three/package.json", "three/build", "three/examples/jsm/libs/basis", "@xterm/headless/package.json", "@xterm/headless/lib-headless/xterm-headless.mjs"]) await cp(at(`../node_modules/${part}`), join(root, "node_modules", part), { recursive: true });
+  for (const part of ["three/package.json", "three/build", "three/examples/jsm/libs/basis", "@xterm/addon-unicode11/package.json", "@xterm/addon-unicode11/lib/addon-unicode11.mjs", "@xterm/headless/package.json", "@xterm/headless/lib-headless/xterm-headless.mjs"]) await cp(at(`../node_modules/${part}`), join(root, "node_modules", part), { recursive: true });
   for (const [name, source] of Object.entries(packages)) {
     const folder = join(root, "node_modules", name);
     await mkdir(folder, { recursive: true });

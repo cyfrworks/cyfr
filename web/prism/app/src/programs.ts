@@ -5,28 +5,30 @@
 // CYFR knows to add.
 
 import { words } from "./catalog.ts";
-import { button, el, sure } from "./dom.ts";
+import { button, comesBack, el, focuses, sure } from "./dom.ts";
 import type { Environment, Keys, Made, Program, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
 import { KNOWN, driverOf, knownOf, need } from "./known.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, inRow, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import type { Size } from "./screen.ts";
 import { type Watched, watched } from "./session.ts";
 import { type Opener, type Sets, setsUp } from "./setup.ts";
-import { type Request, Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
+import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import { type Step, addable, aquasProgram, away, isAquas, stand, standingsOf, titleOf } from "./standing.ts";
 import { sizeIn } from "./terminal.ts";
 import { type Choice, apart } from "../../shared/src/names.ts";
 
-const AS_OPENAI: readonly Request[] = [["POST", "/responses"], ["POST", "/responses/compact"], ["POST", "/chat/completions"], ["GET", "/models"]];
-/** Where each provider is asked, unless its key is one of another address, where in a request it reads a key (`Provider::placed`), and what a program asks there, past that address (`Provider::asks`). */
-const PROVIDERS: Record<string, { url: string; placement: string; asks: readonly Request[] }> = {
-  anthropic: { url: "https://api.anthropic.com", placement: "x-api-key: {}", asks: [["POST", "/v1/messages"], ["POST", "/v1/messages/count_tokens"], ["GET", "/v1/models"]] },
-  openai: { url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", asks: AS_OPENAI },
-  xai: { url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", asks: AS_OPENAI },
+const AS_OPENAI = ["/responses", "/chat/completions"];
+/** Where each provider is asked, unless its key is one of another address, where in a request it reads a key (`Provider::placed`), and by which paths past that address a model is asked there (`Provider::asks`). */
+const PROVIDERS: Record<string, { name: string; url: string; placement: string; models: readonly string[] }> = {
+  anthropic: { name: "Anthropic", url: "https://api.anthropic.com", placement: "x-api-key: {}", models: ["/v1/messages"] },
+  openai: { name: "OpenAI", url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
+  xai: { name: "xAI", url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
 };
+/** What a provider is called. */
+const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
 /** What a program is used as and its command, as far as they are filled in. */
 interface Runs {
   way: string;
@@ -85,7 +87,7 @@ const variables = (stored: Stored): Column[] => [
 /** Where the key of a row goes. */
 const urlOf = ({ provider = "", url = "" }: Row) => url.trim() || (PROVIDERS[provider]?.url ?? "");
 const keys = (stored: Stored, runs: Runs): Column[] => [
-  { name: "provider", label: "Provider", options: () => askedBy(runs).providers.map((provider) => [provider, provider]) },
+  { name: "provider", label: "Provider", options: () => askedBy(runs).providers.map((provider) => [provider, providerName(provider)]) },
   {
     name: "entry",
     label: "Credential",
@@ -103,16 +105,16 @@ const keys = (stored: Stored, runs: Runs): Column[] => [
   { name: "url", label: "Its address", like: "the provider's own" },
 ];
 const isSameKey = (one: Row, other: Row) => one.provider === other.provider && one.entry === other.entry && urlOf(one) === urlOf(other);
-/** What is asked of a provider is posted to it. */
+/** A model is asked by what is posted to its provider. */
 const posted = (key: Row) => {
   const its = PROVIDERS[key.provider ?? ""];
-  return { url: urlOf(key), methods: ["POST"], ...(its && { oneOf: its.asks }), as: its?.placement ?? "" };
+  return { url: urlOf(key), methods: ["POST"], ...(its && { oneOf: its.models }), as: its?.placement ?? "" };
 };
 /** Why the driver of a program that `runs` so does not take `key`, or nothing where it does. */
 function untaken({ provider = "" }: Row, runs: Runs): string | undefined {
   const { providers, none } = askedBy(runs);
   if (providers.includes(provider)) return undefined;
-  return none ? `${none} Remove this key.` : `${driverOf(runs.command)} uses a key for ${providers.join(" or ")}, not ${provider}. Choose another provider, or remove this key.`;
+  return none ? `${none} Remove this key.` : `${driverOf(runs.command)} uses a key for ${providers.map(providerName).join(" or ")}, not ${providerName(provider)}. Choose another provider, or remove this key.`;
 }
 
 /** The environment that was filled in, beside the one that `is`. */
@@ -158,7 +160,9 @@ const isSeen = (element: HTMLElement): boolean => {
 };
 
 /** What a program is used as, in words. */
-const WAYS: [NonNullable<Program["way"]>, string][] = [["terminal", "In its terminal"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
+const WAYS: [NonNullable<Program["way"]>, string][] = [["terminal", "A terminal you open"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
+/** The keys of a program's row that show something of it in the place below. */
+const [LAST_ERRORS, FOLDER, UNREACHED, OPENS] = ["Its last errors", "Its folder", "Hosts it couldn’t reach", "Open terminal"];
 /** The programs of this page's person: how each stands and what is next about it, its terminal, and those to add. */
 export function programs(ground: Ground, page: Page): () => void {
   const { kernel } = ground;
@@ -169,10 +173,36 @@ export function programs(ground: Ground, page: Page): () => void {
   const turn = turns();
   // What was asked for and opens after that is shown nowhere.
   ends.push(() => (turn(), close()));
-  /** Ends a session of a program that is at no terminal, which was opened `at`. */
-  const ending = (program: string, session: string, at: string, again: () => unknown) => sure(`End the one opened ${at}`, async () => {
-    if (await page.does(() => kernel.call("program.session", { program, act: { close: { session } } }))) again();
+  /** The row of each program, as it was drawn last. */
+  const drawn = new Map<string, HTMLElement>();
+  const keysOf = (program: string) => [...(drawn.get(program)?.querySelectorAll("button") ?? [])];
+  /** Ends a session of a program, which was opened `at`: one at a terminal too, without anybody watching it. Its key goes with it, and whoever pressed that is at the next one of its row. */
+  const ending = (program: string, session: string, at: string, again: () => unknown) => {
+    const made = sure(`End the one opened ${at}`, async () => {
+      if (!(await page.does(() => kernel.call("program.session", { program, act: { close: { session } } })))) return;
+      const keys = keysOf(program);
+      const after = keys.slice(keys.indexOf(made) + 1).map(({ textContent }) => textContent);
+      await again();
+      backTo(program, after);
+    });
+    return made;
+  };
+  /** Has whoever pressed a key that is gone by now be in the row of `program`, at the first there is of those that are called so, or else at what unfolds the rest of it. */
+  const backTo = (program: string, names: readonly (string | null | undefined)[]) => {
+    // They may have turned to something else since.
+    const at = document.activeElement;
+    if (at?.isConnected && at !== document.body) return;
+    const now = keysOf(program).filter((key) => !key.disabled && !key.closest<HTMLElement>(".row-below")?.hidden);
+    focuses([...names, "Settings"].map((name) => now.find(({ textContent }) => textContent === name)).find(Boolean));
+  };
+  /** Closes what was shown of `program` by the key `name` of its row. */
+  const shuts = (program: string, name: string) => button("Close", () => {
+    turn();
+    terminal.replaceChildren();
+    backTo(program, [name]);
   });
+  /** By which key each terminal is watched. */
+  const watching = new Map<string, string>();
   /** What a server of tools wrote of its errors, as its own words. */
   async function wrote(program: string): Promise<void> {
     const isMine = turn();
@@ -184,7 +214,7 @@ export function programs(ground: Ground, page: Page): () => void {
       : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They aren’t shown or kept, because they may hold what you signed in with in its folder.`)]
       : "unshown" in answer ? [el("p", {}, `It wrote errors, ${when(answer.unshown.at)}, that couldn’t be checked for your credentials, so they aren’t shown.`)]
       : [el("p", {}, "No errors, or none still kept. They’re kept until this CYFR stops.")];
-    terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
+    terminal.replaceChildren(el("h3", {}, called(program)), ...says, el("div", { class: "acts" }, shuts(program, LAST_ERRORS)));
   }
   /** The programs that may reach every public host, each at the revision it may: as it is there it is refused none. */
   const everywhere = new Map<string, number>();
@@ -234,7 +264,7 @@ export function programs(ground: Ground, page: Page): () => void {
     if (!(await read((sentence) => void (isMine() && page.say(sentence)))) || !isMine()) return;
     close();
     told = { program, read };
-    terminal.replaceChildren(el("h3", {}, program), element, el("div", { class: "acts" }, button("Close", () => (turn(), terminal.replaceChildren()))));
+    terminal.replaceChildren(el("h3", {}, called(program)), element, el("div", { class: "acts" }, shuts(program, UNREACHED)));
   }
   /** The panel of each program's folder, and the turns at reading it: of several readings the last one is what is said of it, whoever asked for it. */
   const folders = new Map<string, { panel: HTMLElement; reads: () => () => boolean }>();
@@ -256,17 +286,19 @@ export function programs(ground: Ground, page: Page): () => void {
     if (!answer || !isWanted()) return;
     const { megabytes, folder, bytes: count } = answer.folder;
     const held = count === undefined ? "Its size is measured only while the program runs." : `It holds ${filled(count)} of them.`;
-    const closes = button("Close", () => (turn(), terminal.replaceChildren()));
+    const closes = shuts(program, FOLDER);
     /** What was read of it until now is of before, and is said no more. */
     const emptied = () => {
       void list.again();
+      // What it was installed as and signed in to went with that.
+      standings.asks(all.filter((one) => one.program === program && isAquas(one)), true);
       panel.replaceChildren(el("p", { role: "status" }, GONE), el("div", { class: "acts" }, closes));
       void holds(program, `${GONE} `);
     };
     panel.replaceChildren(el("p", { role: "status" }, `${says}It keeps up to ${megabytes.toLocaleString()} megabytes. ${held}`), el("div", { class: "acts" }, page.act("program.empty", { program, seen: folder }, emptied), closes));
     if (panel.parentElement === terminal) return;
     close();
-    terminal.replaceChildren(el("h3", {}, `The folder of ${program}`), panel);
+    terminal.replaceChildren(el("h3", {}, `The folder of ${called(program)}`), panel);
   }
   /** Each program that a session is being opened of. */
   const opening = new Set<string>();
@@ -296,20 +328,20 @@ export function programs(ground: Ground, page: Page): () => void {
   /** The window that sets a program up, as long as it is open. */
   let window: ReturnType<typeof setsUp> | undefined;
   ends.push(() => window?.closes());
-  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => list.again(), keys: () => ground.go({ page: "settings", section: "aqua", keys: true }) }));
+  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => list.again(), keys: () => ground.go({ page: "settings", section: "aqua", keys: true }), at: (title) => inRow(page.element, title) }));
   page.added = async (name) => {
     await list.again();
     const program = all.find(({ program }) => program === name);
-    if (program) sets({ program }, knownOf(program.command) && "install");
+    if (program) sets({ program, beside: all }, knownOf(program.command) && "install");
   };
   /** What the one button of a row does. */
   const does = (program: Program, step: Step): unknown => {
     switch (step) {
       case "install":
       case "update":
-        return sets({ program }, "install");
+        return sets({ program, beside: all }, "install");
       case "sign_in":
-        return sets({ program }, "sign_in");
+        return sets({ program, beside: all }, "sign_in");
       case "ask":
         return standings.again(program);
       case "aqua":
@@ -322,17 +354,18 @@ export function programs(ground: Ground, page: Page): () => void {
     const kept = "kept" in folder;
     const openedAt = new Map(apart(sessions.map(({ session, opened_at }) => [session, when(opened_at)]), [], (at) => at));
     return el("div", { class: "row-below" },
-      facts({ ...(name !== titleOf(program) && { Name: name }), Command: command, ...(ended[0] && { "Last ended": ended[0].reason }) }),
+      facts({ ...(name !== titleOf(program, all) && { Name: name }), Command: command, ...(ended[0] && { "Last session": ended[0].reason }) }),
       el("div", { class: "acts" },
-        ...sessions.map(({ session, way: used }) => {
+        ...sessions.flatMap(({ session, way: used }) => {
           const at = openedAt.get(session) ?? "";
-          return used === "terminal" ? button(`Watch the one opened ${at}`, () => watch(name, session, revision)) : ending(name, session, at, again);
+          watching.set(session, `Watch the one opened ${at}`);
+          return [used === "terminal" && button(`Watch the one opened ${at}`, () => watch(name, session, revision)), ending(name, session, at, again)];
         }),
         isAquas(program) && kept && button("Update", () => standings.install(program)),
-        isAquas(program) && kept && button("Sign in again", () => sets({ program }, "sign_in")),
-        way === "mcp" && ended.length > 0 && button("Its last errors", () => wrote(name)),
-        way && kept && button("Its folder", () => keeps(name)),
-        way && hosts && button("Hosts it couldn’t reach", () => missed(name)),
+        isAquas(program) && kept && button("Sign in again", () => sets({ program, beside: all }, "sign_in")),
+        way === "mcp" && ended.length > 0 && button(LAST_ERRORS, () => wrote(name)),
+        way && kept && button(FOLDER, () => keeps(name)),
+        way && hosts && button(UNREACHED, () => missed(name)),
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
       ),
@@ -340,6 +373,11 @@ export function programs(ground: Ground, page: Page): () => void {
   };
   /** All there are, as they were read last. */
   let all: Program[] = [];
+  /** What the program of this name is called on the page. */
+  const called = (name: string): string => {
+    const program = all.find(({ program }) => program === name);
+    return program ? titleOf(program, all) : name;
+  };
   /** Has each that an Aqua may use asked how it stands, the one that this person's uses first. */
   const asksAll = (anew = false) => standings.asks(all.filter(isAquas).sort((one, other) => Number(other.program === used) - Number(one.program === used)), anew);
   const list: Listing = page.list(
@@ -348,6 +386,7 @@ export function programs(ground: Ground, page: Page): () => void {
       all = programs.programs;
       used = uses;
       return { items: all, shown() {
+        window?.sees(all);
         yours.hidden = all.length === 0;
         offers();
         asksAll();
@@ -357,10 +396,18 @@ export function programs(ground: Ground, page: Page): () => void {
       const { program: name, command, way, sessions, revision, hosts } = program;
       if (hosts) everywhere.delete(name);
       else everywhere.set(name, revision);
-      const title = titleOf(program);
+      const title = titleOf(program, all);
       const at = isAquas(program) ? stand(standings, program, () => used === name, (step) => does(program, step)) : undefined;
-      if (at) draws.set(name, at.draws);
-      else draws.delete(name);
+      const terminal = way && way !== "mcp" && opens(name, OPENS);
+      if (at) {
+        const redraws = () => {
+          at.draws();
+          // Nothing of it is opened while its folder is written.
+          if (terminal) terminal.disabled = opening.has(name) || standings.of(program)?.state === "installing";
+        };
+        draws.set(name, redraws);
+        redraws();
+      } else draws.delete(name);
       const below = settles(program, again);
       const folds = button("Settings", () => {
         if (!unfolded.delete(name)) unfolded.add(name);
@@ -375,11 +422,12 @@ export function programs(ground: Ground, page: Page): () => void {
         title,
         metadata(at ? at.state : way ? WAYS.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", at?.version, name === used && "Your Aqua uses it", sessions.length > 0 && `${sessions.length} open`),
         at?.next,
-        way && way !== "mcp" && opens(name, "Open terminal"),
+        terminal,
         folds,
       );
       if (at) made.append(at.why);
       made.append(below);
+      drawn.set(name, made);
       return made;
     },
     "No programs yet.",
@@ -388,7 +436,17 @@ export function programs(ground: Ground, page: Page): () => void {
   const yours = part("Your programs", list.element);
   /** Each that CYFR knows and that is not there yet, with the one button that adds it. */
   const offered = el("div", { class: "rows" });
-  const offers = () => void offered.replaceChildren(...addable(all).map((known) => row(known.title, need(known), button("Set up", () => sets({ known, beside: all }), { "aria-label": `Set up ${known.title}` }))));
+  let offering = "";
+  const offers = () => {
+    const now = addable(all);
+    // What is there already stays, with whoever is at it. Who was at one that is added by now is at its row.
+    if (now.map(({ name }) => name).join() === offering) return;
+    offering = now.map(({ name }) => name).join();
+    const was = offered.contains(document.activeElement) ? document.activeElement?.closest(".row")?.querySelector("strong")?.textContent : undefined;
+    offered.replaceChildren(...now.map((known) => row(known.title, need(known), button("Set up", () => sets({ known, beside: all }), { "aria-label": `Set up ${known.title}` }))));
+    if (was) focuses(inRow(page.element, was));
+  };
+  ends.push(comesBack(() => void list.again()));
   const stored = new Stored(ground, page);
   ends.push(() => stored.end());
   /** The form of a program, filled in as it `is`, or with what was `filled` in before and handed back, and what is sent of it. */
@@ -430,7 +488,7 @@ export function programs(ground: Ground, page: Page): () => void {
         // What is said under it is of now, too.
         given.follows();
         if (says !== undefined) throw new Missing(says);
-        if (!entry) throw new Missing(`Choose the credential for ${provider}, or remove the key.`);
+        if (!entry) throw new Missing(`Choose the credential for ${providerName(provider)}, or remove the key.`);
         asked.push({ provider, entry, url: urlOf(key) } as Keys[number]);
       }
       return {
@@ -500,8 +558,8 @@ export function programs(ground: Ground, page: Page): () => void {
       ...(way === undefined ? {} : { used: WAYS.find(([of]) => of === way)?.[1] ?? way }),
       command,
       environment: environment.map(({ name, is }) => `${name} = ${"text" in is ? is.text : `${called(is.credential.entry)}${is.credential.field ? `, ${is.credential.field}` : ""}`}`).join("; ") || "Nothing",
-      keys: keys.map(({ provider, entry, url }) => `${provider}: ${called(entry)}, at ${url}`).join("; ") || "None",
-      folder: "kept" in folder ? `${folder.kept.megabytes} megabytes kept` : "None kept",
+      keys: keys.map(({ provider, entry, url }) => `${providerName(provider)}: ${called(entry)}, at ${url}`).join("; ") || "None",
+      folder: "kept" in folder ? `${folder.kept.megabytes} megabyte${folder.kept.megabytes === 1 ? "" : "s"} kept` : "None kept",
       may_reach: hosts ? hosts.join(", ") || "No host" : "Every public host",
     });
   /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */
@@ -597,7 +655,7 @@ export function programs(ground: Ground, page: Page): () => void {
       void looks();
     };
     told = { program, read: owes };
-    const at: Watched = watched(ground, page, { program, session, opened: size, over() {
+    const at: Watched = watched(ground, page, { program, called: called(program), session, opened: size, over() {
       owes();
       void list.again();
     } });
@@ -617,9 +675,10 @@ export function programs(ground: Ground, page: Page): () => void {
       ends.textContent = "Close this terminal";
       if (!done) return;
       if (close === leaves) leaves();
-      void list.again();
+      await list.again();
+      backTo(program, [OPENS]);
     });
-    terminal.replaceChildren(el("h3", {}, program), at.element, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
+    terminal.replaceChildren(el("h3", {}, called(program)), at.element, refused.element, el("div", { class: "acts" }, button("Stop watching", () => (close(), backTo(program, [watching.get(session), OPENS]))), ends));
     at.terminal.comes();
     owes();
   }

@@ -100,8 +100,8 @@ const FAULTS = {
   question_open: ["conflict", "Answer the bar at the top first."],
   not_granted: ["forbidden", "You can’t see this right now."],
   asset_corrupt: ["corrupt", "This file arrived damaged."],
-  catalog_mismatch: ["unavailable", "This page doesn’t match your CYFR. Reload it."],
-  uncertain: ["uncertain", "Your CYFR’s answer was lost, so this may or may not have been done."],
+  catalog_mismatch: ["unavailable", "This page doesn’t match this CYFR. Reload it."],
+  uncertain: ["uncertain", "This CYFR’s answer was lost, so this may or may not have been done."],
 } as const;
 export type Fault = keyof typeof FAULTS;
 export const faults = () => Object.keys(FAULTS) as Fault[];

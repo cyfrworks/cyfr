@@ -66,7 +66,7 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
   ];
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
   // And there are controls that wait for everything: the bar's own key, a form's, what opens, asks, renames or removes a CYFR in the desktop app or has an account forgotten there, and no fewer.
-  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Forget this account"'], ["signin.ts", '"Forget them"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Remove this account"'], ["signin.ts", '"Remove them"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
 });
 
 test("the way on has the focus on a page that gives nothing away by it, each of which is named here with when it does", () => {
@@ -104,7 +104,6 @@ test("on the Security page only what takes something away is done before the lin
     ["Pause", "channel.update", true],
     ["Use again", "system.reenable", false],
     ["Resume", "channel.update", false],
-    ["Use again", "system.reenable", false],
     ["Refuse", "pairing.refuse", true],
     ["Remove", "pairing.remove", true],
     ["Remove", "pairing.remove", true],
@@ -112,6 +111,7 @@ test("on the Security page only what takes something away is done before the lin
     ["Sign out", "session.end", true],
     ["Sign out", "session.revoke", true],
     ["Sign out everywhere else", "session.revoke_others", true],
+    ["Use again", "system.reenable", false],
     ["Allow for any reagent", "system.broaden", false],
     ["Remove", "system.forget", true],
     ["Stop it allowing cards", "channel.update", true],

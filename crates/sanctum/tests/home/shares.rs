@@ -248,11 +248,11 @@ async fn a_share_is_signed_for_and_made_once() {
         shown,
         [
             ("Shared with", &*someone),
-            ("Uses a day", "2 for each person, 5 in all"),
+            ("Uses a day", "2 for each person, 5 in total"),
             ("What", "“OpenAI”"),
             ("Sent to", "https://api.example.com:443"),
-            ("With the methods", "POST"),
-            ("Under the paths", "/v1"),
+            ("Request methods", "POST"),
+            ("Paths, and everything below them", "/v1"),
         ]
     );
     // Nothing is shared while nobody signed, even by naming the card.
@@ -513,7 +513,7 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
     let mut before = end(bob);
     for (audience, now) in [
         (with_them, group.clone()),
-        (EVERYONE(), "Everyone in this CYFR".to_owned()),
+        (EVERYONE(), "Everyone on this CYFR".to_owned()),
     ] {
         let args = json!({ "share": share, "audience": audience });
         let card = asked(home.audience_call(&me, raw(args.clone())).await);
@@ -525,11 +525,10 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
         assert_eq!(says("What").as_deref(), Some("“OpenAI”"));
         assert_eq!(says("Shared with"), Some(now.clone()));
         assert_eq!(says("Shared until now with"), Some(before));
-        let limits = "No limit, for each person and in all";
+        let limits = "No limit";
         assert_eq!(says("Uses a day").as_deref(), Some(limits));
-        let joins =
-            (now == group).then(|| "Can use it too, and reads the same of it then".to_owned());
-        assert_eq!(says("Whoever joins later"), joins);
+        let joins = (now == group).then(|| "Can use it too, and see the same about it".to_owned());
+        assert_eq!(says("People who join later"), joins);
         // A title is what somebody wrote, and nothing else here is.
         for fact in &shown.facts {
             assert_eq!(fact.untrusted, fact.value == group, "{}", fact.label);
@@ -538,8 +537,7 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
         for id in ["usr_", "sth_", "shr_", "ent_"] {
             assert!(!written.contains(id), "{written}");
         }
-        let read = "read that it is yours, what you call it, what kind it is and the hosts it goes \
-                    to, also when you change them";
+        let read = "see its name, kind and hosts, also after you change them, and that it is yours";
         assert!(shown.sentence.unwrap().contains(read));
         answer(home.signs(&me, &alice(), card).await);
         answer(home.audience_call(&me, with(card, args)).await);
@@ -905,13 +903,13 @@ async fn a_change_of_whom_a_share_is_with_says_how_often_it_may_be_used() {
     for (caps, says) in [
         (
             json!({ "each_person": 1 }),
-            "1 for each person, no limit in all",
+            "1 for each person, no limit in total",
         ),
         (
             json!({ "everyone": 5 }),
-            "No limit for each person, 5 in all",
+            "5 in total, with no limit for each person",
         ),
-        (json!({}), "No limit, for each person and in all"),
+        (json!({}), "No limit"),
     ] {
         let args = json!({ "subject": KEY, "audience": { "person": bob }, "caps": caps });
         let card = asked(home.share_call(&me, raw(args.clone())).await);

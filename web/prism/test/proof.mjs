@@ -85,7 +85,7 @@ async function slice() {
     const main = document.querySelector("main");
     return [[...outside.children].map((made) => made.textContent), top >= 0 && bottom <= innerHeight, wraps && main.scrollWidth <= main.clientWidth && document.documentElement.scrollWidth <= innerWidth];
   });
-  assert.deepEqual(said, [["Join this CYFR", "This link lets one person into this CYFR: the first to sign in with it. Whether it still works is checked once you are signed in.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "Join this CYFR"], true, true]);
+  assert.deepEqual(said, [["Join this CYFR", "This link lets one person into this CYFR: the first to sign in with it. Whether it still works is checked once you are signed in.", "Whoever runs the computer this CYFR is on could read what you keep here.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "Join this CYFR"], true, true]);
   await page.call(invited, click, "main .outside button", "Join this CYFR");
   await sign();
   assert.deepEqual(await back(), ["reload", ""]);
@@ -160,7 +160,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the socket back", () => document.querySelector("header p").textContent === "");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Cancel");
-  await page.waitFor(KERNEL, "that what was filled in goes with it", () => document.querySelector("dialog.system .status").textContent === "Press Cancel again to throw away what you filled in.");
+  await page.waitFor(KERNEL, "that what was filled in goes with it", () => document.querySelector("dialog.system .status").textContent === "Press Cancel again to discard what you filled in.");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Cancel");
   await page.waitFor(KERNEL, "the card cancelled", () => !document.querySelector("dialog.system").open);
@@ -511,13 +511,13 @@ async function slice() {
   // ── the other kinds of card ────────────────────────────────
   const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
   const ask = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
-  const restored = home.raise({ kind: "news", title: "Your CYFR was restored", sentence: "These were suspended.", facts: [{ label: "Credential", value: "OpenAI", untrusted: false }], verdicts: ["dismiss"] });
+  const restored = home.raise({ kind: "news", title: "This CYFR was restored", sentence: "These were suspended.", facts: [{ label: "Credential", value: "OpenAI", untrusted: false }], verdicts: ["dismiss"] });
   const drawn = () => [document.querySelector("dialog.system").className, ...[...document.querySelectorAll("dialog.system > :is(p.from, code, pre), dialog.system button")].map((made) => made.textContent)];
   await page.waitFor(KERNEL, "the ask", says, CARD, "Send an email");
   assert.deepEqual(await page.call(KERNEL, drawn), ["system ask", payload, "Deny", "Allow once", "Always allow", "Later"]);
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.system img")), null);
   await answer("Send an email", "Allow once");
-  await page.waitFor(KERNEL, "the checklist", says, CARD, "Your CYFR was restored");
+  await page.waitFor(KERNEL, "the checklist", says, CARD, "This CYFR was restored");
   assert.deepEqual(await page.call(KERNEL, drawn), ["system news", "Dismiss", "Later"]);
   assert.equal(await page.call(KERNEL, () => document.activeElement?.textContent), "Dismiss");
   await sleep(GUARD_MS);
@@ -529,9 +529,9 @@ async function slice() {
   // ── a card with long names for its facts ───────────────────
   const entry = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
   const given = [
-    ["New in its environment", '{"is":{"text":"CET"},"name":"TZ"}'],
-    ["Given again in its environment, after you took it back or changed it", `{"is":{"credential":{"entry":"${entry}"}},"name":"API_TOKEN"}`],
-    ["Provider keys given again, after you took them back or changed them", `{"entry":"${entry}","provider":"anthropic","url":"https://gateway.example/v1"}`],
+    ["New environment variables", 'TZ: "CET"'],
+    ["Environment variables given again, after you took them back or changed them", `API_TOKEN: credential “Work” (${entry})`],
+    ["Provider keys given again, after you took them back or changed them", `Anthropic: credential “Work” (${entry}), sent to https://gateway.example/v1`],
     ["Command", "cyfr-claude-code claude"],
   ];
   const named = home.raise({ kind: "line", title: "Change this program?", facts: given.map(([label, value]) => ({ label, value, untrusted: false })), verdicts: ["deny", "allow_once"] });
@@ -570,9 +570,9 @@ async function slice() {
   home.signOut();
   await page.waitFor(KERNEL, "sign-in", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   const left = () => [document.querySelectorAll("iframe").length, document.querySelectorAll("dialog[open]").length, document.querySelectorAll("dialog.form input").length, document.querySelector("header p").textContent];
-  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
+  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open this CYFR."]);
   await sleep(600);
-  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
+  assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open this CYFR."]);
   // The page says in its middle who this CYFR opens for, and what somebody does who has no place in it.
   assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("main .outside > :is(h2, p)")].map((made) => made.textContent).slice(0, 2)), ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you."]);
   step("a revoke ends the session at once: no frame, no card, no form nor what was typed in it, and nothing is opened again");

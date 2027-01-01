@@ -31,12 +31,12 @@ function noHost(host: string): string {
 
 /** Which field says something no credential can be sent by, and what to write there, or nothing where it can. */
 export function misdirected({ hosts, methods, paths }: Typed): string | undefined {
-  const fields = { "“Hosts it may be sent to”": hosts, "“Methods”": methods, "“Paths”": paths };
+  const fields = { "“Hosts it may be sent to”": hosts, "“Request methods”": methods, "“Paths”": paths };
   const full = Object.entries(fields).find(([, all]) => all.length > MOST);
   if (full) return `${full[0]} takes ${MOST} at most, and has ${full[1].length}.`;
   const host = hosts.find((one) => !isHost(one));
   if (host !== undefined || hosts.length === 0) return `“Hosts it may be sent to”: ${noHost(host ?? "")}`;
-  if (methods.length === 0 || !methods.every((one) => METHODS.includes(one))) return `“Methods” takes one or more of ${METHODS.join(", ")}.`;
+  if (methods.length === 0 || !methods.every((one) => METHODS.includes(one))) return `“Request methods” takes one or more of ${METHODS.join(", ")}.`;
   if (!paths.every((one) => PATH.test(one))) return "“Paths”: write the path after the host, such as /v1. It begins with / and has no ?, #, % or space.";
   if (paths.some((one) => one.length > LONGEST_PATH)) return `“Paths”: one is longer than ${LONGEST_PATH} characters. Write only its beginning.`;
   return undefined;

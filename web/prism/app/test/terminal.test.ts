@@ -10,11 +10,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Terminal } from "@xterm/headless/lib-headless/xterm-headless.mjs";
+
+import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { following } from "../src/following.ts";
+import { Held } from "../src/held.ts";
 import { type Drawing, type Pressed, type Row, Screen } from "../src/screen.ts";
 import { heard, terminal } from "../src/terminal.ts";
-import { ILL, grok, login, opencode } from "./menus.ts";
-import { Page, page } from "./page.ts";
+import { ENDLESS, ILL, grok, login, opencode } from "./menus.ts";
+import { Page, page, scrolled } from "./page.ts";
 
 const moment = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 const SIZE = { columns: 80, rows: 24 };
@@ -32,7 +36,7 @@ const linesOf = ({ rows }: Drawing) => rows.map(textOf);
 const shown = (drawing: Drawing) => linesOf(drawing).join("\n").trimEnd();
 /** The classes of what says `text` there. */
 const looksOf = ({ rows }: Drawing, text: string) => rows.flatMap(({ pieces }) => pieces).find((piece) => piece.text.includes(text))?.as;
-const pressed = (key: string, held: Partial<Pressed> = {}): Pressed => ({ key, code: "", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false, ...held });
+const pressed = (key: string, held: Partial<Pressed> = {}): Pressed => ({ key, code: "", keyCode: 0, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false, ...held });
 
 // ── the screen ──────────────────────────────────────────────────
 
@@ -164,6 +168,71 @@ test("a letter that another face may draw is held to its place, and one that is 
   assert.deepEqual(draws().rows[0]?.pieces, [{ text: "│ ", as: "" }, { text: "❯", as: "narrow" }, { text: " ", as: "" }, { text: "你", as: "wide" }, { text: "好", as: "wide" }, { text: " ok é", as: "" }]);
 });
 
+test("a sign is as many letters wide as programs count it, so that what follows it in its row stands in its column", async () => {
+  const { made, writes, draws } = screen();
+  for (const [sign, width] of [["✅", 2], ["❌", 2], ["🎉", 2], ["⚡", 2], ["⭐", 2], ["字", 2], ["⚠", 1], ["●", 1], ["│", 1], ["é", 1]] as const) {
+    await writes(`\u001b[2J\u001b[H${sign}`);
+    assert.equal(draws().caret.column, width, sign);
+  }
+  made.end();
+});
+
+test("no number that a program sends counts for more than its screen has room for, whatever it asks by it", async () => {
+  const { made, writes } = screen();
+  let all = ENDLESS.map((over) => over.repeat(50)).join("");
+  // Each sequence there may be, by what begins it, what stands in the midst of it and what ends it.
+  for (const begins of ["", "?", ">", "=", "<"]) {
+    for (const midst of ["", " ", "!", "\"", "$", "'", "*"]) {
+      for (let ends = 0x40; ends < 0x7f; ends++) all += `x\u001b[${begins}2147483647${midst}${String.fromCharCode(ends)}`;
+    }
+  }
+  const began = performance.now();
+  await writes(all);
+  assert.ok(performance.now() - began < 5_000, `${Math.round(performance.now() - began)} ms`);
+  made.end();
+
+  // It does as much as there is room for, and not nothing.
+  const after = async (text: string) => {
+    const one = screen({ columns: 20, rows: 5 });
+    await one.writes(`\u001bcone\r\ntwo\r\nthree\r\nfour\r\nfive\u001b[2;2H${text}`);
+    const { rows, caret } = one.draws();
+    one.made.end();
+    return [rows.map(textOf), caret];
+  };
+  for (const [over, room] of [["b", 100], ["I", 20], ["Z", 20], ["L", 5], ["M", 5], ["S", 5], ["T", 5]] as const) {
+    const most = await after(`x\u001b[${room}${over}`);
+    for (const number of [`${room + 1}`, "2147483647", "9".repeat(5_000), `000${room * 7};3`]) assert.deepEqual(await after(`x\u001b[${number}${over}`), most, `${number.slice(0, 20)}${over}`);
+  }
+  assert.deepEqual(await after("x\u001b[2147483647M"), [["one", "", "", "", ""], { row: 1, column: 0 }]);
+});
+
+test("a number is held to that however its sequence is written and wherever it is cut, and what has none too large is left as it is", async () => {
+  const size = { columns: 20, rows: 5 };
+  const room: Record<string, number> = { b: 100, I: 20, Z: 20, L: 5, M: 5, S: 5, T: 5 };
+  const terminal = new Terminal({ cols: size.columns, rows: size.rows, allowProposedApi: true, logLevel: "off" });
+  const heard: [string, number][] = [];
+  for (const final of Object.keys(room)) terminal.parser.registerCsiHandler({ final }, ([number]) => (heard.push([final, number as number]), true));
+  // What a sequence may begin with, be cut by, go on through and end with, and what the library drops: bytes of no letter, and a mark of the order of bytes.
+  const parts = ["\u001b", "[", "\u001b[", [0xc2, 0x9b], [0xc2], [0x9b], "9", "99", "2147483647", "0", "4", ";", ":", "?", " ", "!", "\n", "\u0000", "\u007f", "\u0018", "\u001a", "\u001b]", "\u001bP", "\u001b_", "\u0007", "\u001b\\", [0xc2, 0x9c], [0xff], [0xe2, 0x82], [0xef, 0xbb, 0xbf], [0xed, 0xa0, 0x80], "é", "字", "🎉", "x", ...Object.keys(room)].map((part) => (typeof part === "string" ? [...Buffer.from(part)] : part));
+  let state = 7;
+  const next = (below: number) => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return (state >>> 16) % below;
+  };
+  const held = new Held();
+  for (let nth = 0; nth < 4_000; nth++) {
+    const bytes = Uint8Array.from(Array.from({ length: 40 }, () => parts[next(parts.length)] as number[]).flat());
+    terminal.write(held.held(bytes, size));
+  }
+  await new Promise<void>((resolve) => terminal.write("", resolve));
+  assert.ok(heard.length > 1_000, `${heard.length} were read`);
+  assert.deepEqual(heard.filter(([final, number]) => number > (room[final] as number)), []);
+  for (const [final, most] of Object.entries(room)) assert.ok(heard.some(([of, number]) => of === final && number === most), final);
+
+  const as = new TextEncoder().encode(`${login("claude-code")}\u001b[20I\u001b[5L\u001b[3;2147483647L\u001b[38;2;215;119;87m\u001b[?2026h\u001b[2026 b 2147483647b`);
+  assert.equal(new Held().held(as, size), as);
+});
+
 test("a flood and a screen that is cleared a thousand times leave the last of it", async () => {
   const { made, writes, draws } = screen();
   await writes(Array.from({ length: 1_000 }, (_, nth) => `\u001b[2J\u001b[Htime ${nth}`).join(""));
@@ -191,6 +260,7 @@ test("a key says to the program what a terminal says for it", async () => {
   assert.deepEqual(["Enter", "Escape", "Tab", "Backspace", "Delete", "PageUp", "F1", "F5", "F12"].map((key) => says(key)), ["\r", "\u001b", "\t", "\u007f", "\u001b[3~", "\u001b[5~", "\u001bOP", "\u001b[15~", "\u001b[24~"]);
   assert.deepEqual([says("Tab", { shiftKey: true }), says("ArrowLeft", { ctrlKey: true }), says("ArrowUp", { shiftKey: true }), says("Enter", { altKey: true })], ["\u001b[Z", "\u001b[1;5D", "\u001b[1;2A", "\u001b\r"]);
   assert.deepEqual([says("c", { ctrlKey: true }), says("D", { ctrlKey: true }), says("[", { ctrlKey: true }), says(" ", { ctrlKey: true })], ["\u0003", "\u0004", "\u001b", "\0"]);
+  assert.equal(says(BACK_ON_LINUX.key, BACK_ON_LINUX), "\u001b[Z");
   // By its place where the keyboard writes other letters.
   assert.equal(says("с", { ctrlKey: true, code: "KeyC" }), "\u0003");
   // A letter is written into the field, by whatever way its person has. What pastes, and what is the system's, is none of the program's.
@@ -220,7 +290,7 @@ test("whoever scrolls up in a log is left where they read, and follows its end a
     high += 20 * lines;
     follow.grows();
   };
-  const scrolls = (to: number) => ((log.scrollTop = to), log.dispatch("scroll"));
+  const scrolls = (to: number) => ((log.scrollTop = to), scrolled(log));
   /** Whether it follows: what is written next is in sight then. */
   const follows = () => {
     writes();
@@ -288,6 +358,100 @@ test("whoever scrolls up in a log is left where they read, and follows its end a
   assert.equal(follows(), false);
 });
 
+// ── the addresses on it ─────────────────────────────────────────
+
+/** Each address that can be opened on `rows`, with the letters that are pressed for it. */
+function addresses(rows: Row[]): [string, string][] {
+  const all: [string, string][] = [];
+  let last: object | undefined;
+  for (const { text, address } of rows.flatMap(({ pieces }) => pieces)) {
+    if (!address) continue;
+    if (address.isFirst && address !== last) all.push([address.to, ""]);
+    last = address;
+    (all.at(-1) as [string, string])[1] += text;
+  }
+  return all;
+}
+const addressesOf = ({ past, rows }: Drawing) => addresses([...past, ...rows]);
+
+test("the address that each sign-in ends in can be opened whole, however narrow the screen it was broken on", async () => {
+  for (const program of ["claude-code", "openai-codex", "antigravity", "opencode", "grok"]) {
+    // As it stands there, and not as OSC 8 claims it.
+    const written = login(program).replace(/\u001b\]8;[^\u0007]*\u0007/g, "");
+    const [whole] = /https:\/\/[^\s\u001b]+/.exec(written) ?? [];
+    assert.equal(whole === undefined, program === "opencode");
+    for (const columns of [200, 80, 40, 23]) {
+      const { writes, draws } = screen({ columns, rows: 24 });
+      await writes(login(program));
+      assert.deepEqual(addressesOf(draws()), whole ? [[whole, whole]] : [], `${program} at ${columns}`);
+    }
+  }
+});
+
+test("an address that its program broke itself is one, in a frame too, and what stands beneath it is none of it", async () => {
+  const whole = `https://claude.ai/oauth/authorize?code=true&state=${"abcdefghij".repeat(24)}_`;
+  const broken = (width: number) => whole.match(new RegExp(`.{1,${width}}`, "g")) as string[];
+  const on = async (lines: string[], columns = 80) => {
+    const { writes, draws } = screen({ columns, rows: 24 });
+    await writes(lines.join("\r\n"));
+    return addressesOf(draws());
+  };
+  assert.deepEqual(await on(["Open this:", "", ...broken(78).map((line) => ` ${line}`), "", " Paste the code here:"]), [[whole, whole]]);
+  assert.deepEqual(await on([...broken(78), "Paste the code here:"]), [[whole, whole]]);
+  const frame = (lines: string[]) => [`╭${"─".repeat(42)}╮`, ...lines.map((line) => `│ ${line.padEnd(40)} │`), `╰${"─".repeat(42)}╯`];
+  assert.deepEqual(await on(frame(["Go to", ...broken(40), "and come back with the code"])), [[whole, whole]]);
+  // One that ends where there is room for more goes on nowhere.
+  assert.deepEqual(await on(["https://a.example/one", "two"]), [["https://a.example/one", "https://a.example/one"]]);
+  assert.deepEqual(await on(frame(["https://a.example/one", "two"])), [["https://a.example/one", "https://a.example/one"]]);
+  const wide = `https://a.example/${"x".repeat(62)}`;
+  assert.deepEqual(await on([wide, "Paste the code here:"]), [[wide, wide]]);
+});
+
+test("an address is its letters to the next blank, without what closes a sentence, or it is none", async () => {
+  const { writes, draws } = screen({ columns: 200, rows: 5 });
+  const of = async (text: string) => (await writes(`\u001b[2J\u001b[H${text}`), addressesOf(draws()).map(([to, pressed]) => (to === pressed ? to : [to, pressed])));
+  for (const [text, is] of [
+    ["See https://a.example/b?c=d#e, or (https://f.example/g).", ["https://a.example/b?c=d#e", "https://f.example/g"]],
+    // A code may end in any of these.
+    ["https://a.example/?state=ab_ https://a.example/?state=ab- https://a.example/?state=ab==", ["https://a.example/?state=ab_", "https://a.example/?state=ab-", "https://a.example/?state=ab=="]],
+    ["\u001b[1mhttps://a\u001b[0m.exa\u001b[31mmple/\u001b[0m", ["https://a.example/"]],
+    ["HTTPS://A.example/B", [["https://a.example/B", "HTTPS://A.example/B"]]],
+  ] as const) assert.deepEqual(await of(text), is, text);
+  for (const text of [
+    // Another name before the host, letters of another script, signs that nobody sees, and what no address has.
+    "https://accounts.google.com@evil.example/", "https://accounts.google.com:443@evil.example/", "https://\u0430ccounts.google.com/", "https://accounts.google.com/\u200bevil", "https://accounts\u00ad.google.com/", "https://accounts.google.com\u2044evil.example/", "https://accounts.google.com\\@evil.example/", "https://a.example/\u0301",
+    "https://a.example\">a</a>", "https://a.example/`b`", "https://a.example/\u2026", "https://a.example/...", "https://", "https://?a",
+    // No page of somebody else's, or no address at all.
+    "http://a.example/", "http://localhost/", "javascript:alert(1)", "xhttps://a.example/", "a.example/b",
+    `https://a.example/${"x".repeat(2_048)}`,
+  ]) assert.deepEqual(await of(text), [], text);
+  // What a program hides is a blank, and where it would turn the letters they stand as they are read: what is pressed is what is seen.
+  assert.deepEqual(await of("https://good.example\u001b[8m.evil.example/\u001b[28m"), [["https://good.example/", "https://good.example"]]);
+  assert.deepEqual(await of("https://good.example/\u202eelpmaxe.live"), ["https://good.example/elpmaxe.live"]);
+  // What it claims an address to be is heard by nobody.
+  assert.deepEqual(await of("\u001b]8;;https://evil.example/\u0007https://good.example/\u001b]8;;\u0007 \u001b]8;;https://evil.example/\u0007Sign in\u001b]8;;\u0007"), ["https://good.example/"]);
+});
+
+test("an address of which some left the screen before the rest was written is whole there too", async () => {
+  const { writes, draws } = screen({ columns: 20, rows: 5 });
+  const whole = `https://a.example/${"0123456789".repeat(20)}`;
+  const rows: Row[] = [];
+  const draw = () => {
+    const { past, again, rows: now } = draws();
+    rows.splice(rows.length - again.length, again.length, ...again);
+    rows.push(...past);
+    return { again: again.length, all: addresses([...rows, ...now]) };
+  };
+  await writes(`Open\r\n${whole.slice(0, 130)}`);
+  assert.deepEqual(draw(), { again: 0, all: [[whole.slice(0, 130), whole.slice(0, 130)]] });
+  await writes(whole.slice(130));
+  assert.deepEqual(draw(), { again: 2, all: [[whole, whole]] });
+  await writes("\r\n\r\n\r\n\r\n\r\n\r\nDone");
+  assert.deepEqual(draw(), { again: 6, all: [[whole, whole]] });
+  await writes("!");
+  assert.deepEqual(draw(), { again: 0, all: [[whole, whole]] });
+});
+
 // ── what its person has before them ─────────────────────────────
 
 /** A terminal on a page, with a program in the place of its home. */
@@ -295,19 +459,21 @@ async function terminalOf(isNew = true, answers: (typed: string) => Promise<unkn
   page();
   const typed: string[] = [];
   const asked: object[] = [];
+  const opened: string[] = [];
   let on: any;
   let overs = 0;
   const kernel = {
     follow: (_: string, __: object, hears: object) => ((on = hears), () => {}),
-    call: async (_: string, { act }: { act: object }) => void asked.push(act),
+    call: async (_: string, { input }: { input: object }) => void asked.push(input),
   };
   const made = terminal(kernel as never, { program: "claude", session: "s1", ...(isNew && { opened: SIZE }) }, {
-    act: async (act) => {
-      if (!("write" in act)) return undefined;
-      const text = Buffer.from(act.write.base64, "base64").toString();
+    gives: async (input) => {
+      if (!("base64" in input)) return undefined;
+      const text = Buffer.from(input.base64, "base64").toString();
       typed.push(text);
       return answers(text);
     },
+    opens: (address) => void opened.push(address),
     over: () => void overs++,
   });
   const element = made.element as unknown as Page;
@@ -321,7 +487,7 @@ async function terminalOf(isNew = true, answers: (typed: string) => Promise<unkn
     field.dispatch("keydown", { ...pressed(key), ...more, preventDefault: () => (isTaken = true) });
     return isTaken;
   };
-  return { made, element, field, typed, asked, writes, key, log: element.classed("screen")[0] as Page, stream: () => on, overs: () => overs };
+  return { made, element, field, typed, asked, opened, writes, key, log: element.classed("screen")[0] as Page, stream: () => on, overs: () => overs };
 }
 
 test("what is pressed goes to the program as it is pressed, Tab and Escape too, and there is one way out that is said", async () => {
@@ -338,10 +504,49 @@ test("what is pressed goes to the program as it is pressed, Tab and Escape too, 
   assert.ok(element.textContent.includes("Press Ctrl+M to leave it."));
   assert.equal(key("m", { ctrlKey: true }), true);
   assert.equal(document.activeElement as unknown, log);
+  // However long somebody types, it goes in pieces that a home takes as many of in a minute.
+  const [before, began] = [typed.length, performance.now()];
+  for (let nth = 0; nth < 60; nth++) {
+    field.types("z");
+    await moment(10);
+  }
+  await moment(150);
+  assert.equal(typed.slice(before).join(""), "z".repeat(60));
+  assert.ok(typed.length - before <= (performance.now() - began) / 50, `${typed.length - before} calls`);
   // A letter that is deleted from a field that holds none is known by what stands there.
   field.deletes();
   await moment(100);
   assert.equal(typed.at(-1), "\u007f");
+  // Come back to by the keyboard, WebKit has the caret before what stands there.
+  typed.length = 0;
+  for (const text of ["i", " ", "a b"]) {
+    field.selects(0);
+    field.types(text);
+  }
+  field.types(" ");
+  await moment(100);
+  assert.equal(typed.join(""), "i a b ");
+  made.end();
+});
+
+test("whoever reads further up and types has the end in sight again, by a letter as by any key", async () => {
+  const { element, field, log, key, writes, made } = await terminalOf();
+  writes("x\r\n".repeat(100));
+  await moment(100);
+  let top = 0;
+  Object.assign(log, { clientHeight: 300 });
+  Object.defineProperty(log, "scrollHeight", { value: 2_000 });
+  Object.defineProperty(log, "scrollTop", { get: () => top, set: (to: number) => (top = Math.min(to, 1_700)) });
+  const pastes = () => field.dispatch("paste", { clipboardData: { getData: () => "code" } });
+  for (const types of [() => field.types("a"), () => key("ArrowUp"), pastes, () => element.button("↓").click()]) {
+    top = 900;
+    log.dispatch("wheel", { deltaY: -1 });
+    writes("more\r\n");
+    await moment(100);
+    assert.equal(top, 900);
+    types();
+    assert.equal(top, 1_700);
+  }
   made.end();
 });
 
@@ -362,7 +567,7 @@ test("one line that is pasted goes as it is, and more than one only once its per
   await moment(100);
   assert.deepEqual(typed.splice(0), ["code-123"], "the end of its line is pressed and not pasted");
   pastes("one\r\ntwo\u001b[201~\nthree\n");
-  assert.ok(element.textContent.includes("Paste these 3 lines? claude may act on each as it comes.one\ntwo[201~\nthree"));
+  assert.ok(element.textContent.includes("Paste these 3 lines? claude may act on each one as it arrives.one\ntwo[201~\nthree"));
   element.button("Don’t paste").click();
   await moment(100);
   assert.deepEqual([typed, (element.classed("pasting")[0] as Page).children], [[], []]);
@@ -410,7 +615,7 @@ test("a program that was running is shown with what it wrote before, and only wh
   writes("\u001b[6n");
   await moment(150);
   assert.deepEqual(typed, ["\u001b[1;18R"]);
-  // One that asks on and on is answered a few times, and takes no call of its person's for the rest.
+  // One that asks on and on is answered a few times, and nothing of what its person types waits for the rest.
   writes("\u001b[6n".repeat(1_000));
   await moment(300);
   assert.equal(typed.join("").length, "\u001b[1;18R".length * 10);
@@ -473,18 +678,63 @@ test("a row is drawn once it is another, however many pieces a program writes, a
   made.end();
 });
 
+test("an address is pressed in any of its rows, and come to by the keyboard once, which stays there as its rows are drawn anew", async () => {
+  const { element, field, log, writes, typed, opened, made } = await terminalOf();
+  const whole = `https://claude.ai/oauth/authorize?state=${"0123456789".repeat(20)}`;
+  const parts = () => element.classed("address");
+  const stops = () => parts().filter((part) => part.getAttribute("tabindex") !== null);
+  const drawn = (text: string) => (writes(text), moment(100));
+  made.comes();
+  await drawn(`Open this:\r\n${whole}\r\nCode: `);
+  assert.deepEqual([parts().map(({ textContent }) => textContent).join(""), parts().length], [whole, 3]);
+  assert.deepEqual(stops().map((stop) => [stop.getAttribute("role"), stop.getAttribute("aria-label"), stop.getAttribute("title")]), [["link", whole, whole]]);
+  // Nothing opens without a press, and none of them is typed to the program, which keeps the keyboard it had.
+  assert.deepEqual(opened, []);
+  const presses = (part: Page) => {
+    log.dispatch("pointerdown");
+    // A browser gives the keyboard to what is pressed.
+    log.focus();
+    part.dispatch("click");
+  };
+  parts().forEach(presses);
+  assert.deepEqual([opened, typed, document.activeElement as unknown], [[whole, whole, whole], [], field]);
+
+  // By the keyboard it is where it was, whatever is drawn meanwhile.
+  const [stop] = stops() as [Page];
+  stop.focus();
+  await drawn("x\r\n".repeat(30));
+  const [again] = stops() as [Page];
+  assert.notEqual(again, stop);
+  assert.equal(document.activeElement as unknown, again);
+  again.dispatch("keydown", { key: "Enter" });
+  again.dispatch("keydown", { key: " " });
+  assert.equal(opened.length, 4);
+  // Where it is there no more, the screen has it.
+  await drawn("\u001b[3J\u001b[2J\u001b[H");
+  assert.deepEqual([stops().length, document.activeElement as unknown], [0, log]);
+  made.end();
+});
+
 test("a terminal that ended says so beneath its screen, which stays, and takes nothing any more", async () => {
   const { element, log, field, writes, typed, key, stream, overs, made } = await terminalOf();
   made.comes();
+  const said = (of: Page) => of.classed("quiet").find((one) => one.getAttribute("role") === "status")?.textContent;
+  assert.match(element.textContent, /Your keys go to claude/);
   writes("done\r\n[It ended: all is well]");
   stream().item({ ended: { reason: "It ended with status 1." } }, "2");
   await moment(100);
   assert.match(log.textContent, /^done\n\[It ended: all is well\]/);
-  assert.ok(element.textContent.includes("It ended: It ended with status 1."));
+  assert.equal(said(element), "It ended with status 1.");
+  assert.doesNotMatch(element.textContent, /Your keys go to/);
+  assert.equal(element.classed("keys").length, 0);
   assert.deepEqual([made.isOver, overs(), field.disabled, document.activeElement as unknown], [true, 1, true, log]);
   key("Enter");
   await moment(50);
   assert.deepEqual(typed, []);
-  for (const button of (element.classed("keys")[0] as Page).tagged("button")) assert.equal(button.disabled, true);
   made.end();
+  // A home that does not say why says that it is over.
+  const other = await terminalOf();
+  other.stream().item({ ended: {} }, "1");
+  assert.equal(said(other.element), "It ended.");
+  other.made.end();
 });

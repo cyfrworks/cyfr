@@ -54,11 +54,11 @@ function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined |
     case "signing":
       return "CYFR checks signatures with it and sends it nowhere. Nobody can read it back.";
     case "oauth":
-      return `You sign in at the provider. CYFR uses that sign-in only at the hosts you name.${at === undefined ? ` ${NO_WAY_BACK}` : ""}`;
+      return `You sign in at the provider. CYFR uses that sign-in only at the hosts you name. The card shows where its tokens are fetched.${at === undefined ? ` ${NO_WAY_BACK}` : ""}`;
     case "registry":
       return "CYFR sends it only to the registry you name. Nobody can read it back. For a publishing key, tick the box below.";
     case "oauth_client":
-      return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator can add one.${at === undefined ? ` ${NO_WAY_BACK}` : at === null ? "" : ` Give the provider this address to send people back to: ${at}/auth/oauth/callback`}`;
+      return `Everyone on this CYFR connects their accounts at this provider with it. Only an administrator can add one.${at === undefined ? ` ${NO_WAY_BACK}` : at === null ? "" : ` Give the provider this address to send people back to: ${at}/auth/oauth/callback`}`;
     default:
       return seen
         ? "CYFR sends it only to the hosts you name. Reagents and programs you allow on a card can read it, and send it anywhere they can connect to."
@@ -90,11 +90,11 @@ const stored = (platform: string): string => `${CHATS[platform]?.[0]} needs ${CH
 const LETS = "It writes as you, to your Aqua and in any thread you are in, and reads the replies. It can stop your Aqua, and deny any card that waits for you. It can allow a card once only if you allow that in Security.";
 
 /** What became of a tool server that was signed for: it is asked what it offers after that, and may not answer. */
-/** What is said in the place of what is shown once and was taken away as the computer was locked: that it was made, and where to end it and make another. By the operation that made it, with the key to begin again where that is a form's here. */
+/** What is said in the place of what is shown once and was taken away as the computer was locked: that it was made, and where to disconnect or cancel it and make another. By the operation that made it, with the key to begin again where that is a form's here. */
 const TAKEN_AWAY: Readonly<Record<string, [title: (label: string) => string, what: string, again: string]>> = {
-  "channel.create": [(label) => `A token for ${label} was made`, "It can no longer be shown. End it under Settings → Chats, and make another.", "Make another"],
+  "channel.create": [(label) => `A token for ${label} was made`, "It can no longer be shown. Disconnect it under Settings → Chats, and make another.", "Make another"],
   "channel.pair": [() => "The pairing code can no longer be shown", "Start again to get another.", "Start again"],
-  "invitation.create": [(label) => `A link for ${label} was made`, "Take it back under Settings → People, then make another.", ""],
+  "invitation.create": [(label) => `A link for ${label} was made`, "Cancel it under Settings → People, then make another.", ""],
 };
 const SERVED = "It was saved. Settings → Tool servers shows whether it answers.";
 /** What an answer says became of what was signed for, by the answer's own name. */
@@ -132,7 +132,7 @@ function published({ args }: Asked, outcome: Outcome): [title: string, what: str
   if (title) return [title, said];
   const look = `Check whether ${args.registry} has ${args.entry} before you publish it again.`;
   const unknown: Record<string, string> = {
-    [AT_WORK]: `Your CYFR is still publishing it. ${look}`,
+    [AT_WORK]: `This CYFR is still publishing it. ${look}`,
     answer_lost: look,
     release_unknown: `The registry gave no clear answer. ${look}`,
     send_uncertain: `No answer came from the registry. ${look}`,
@@ -147,8 +147,8 @@ const TELLS = {
   paths: "CYFR sends it only to these paths and below: /v1 covers /v1/chat, not /v10. Empty, or with / among them, means every path.",
   methods: "The only kinds of request CYFR sends it with: GET reads, POST sends, DELETE removes. Name at least one.",
   placement: "Where in a request it goes.",
-  provider: "The service it is for, such as openai.com. An entry that names this service uses its keys first.",
-  bundled: "The service it is for. An entry asks for it by that service, or by its name if this is empty.",
+  provider: "The service it is for, such as openai.com. A reagent that names this service uses its keys first.",
+  bundled: "The service it is for. A reagent asks for it by that service, or by its name if this is empty.",
   scopes: "What to ask the provider for, in the provider’s own words. Empty lets the provider decide.",
   client: "Where everyone here connects their accounts, such as github.com.",
   id: "The provider gives you this with the secret.",
@@ -184,7 +184,7 @@ const LOCAL = "This link only works on this computer. Run “cyfr access” to g
 /** Whom an invitation's link lets in, said with the link. */
 const ONE = "It works once, for the first person who signs in with it. Send it privately.";
 /** Who does not come in by one, said where it is made. */
-const NOT_BACK = "To bring back someone who was removed, use People instead.";
+const NOT_BACK = "To allow someone again who was removed, use People instead.";
 /** Whether `host` leads whoever opens it to their own computer: `localhost` and every name under it, that of a private link too, and the loopback addresses. */
 export const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
 /** A time, as its reader's clock has it. */
@@ -202,6 +202,8 @@ const OWN_LINK = `You get a link to open in the CYFR app on the new computer. ${
 /** The same, to whoever the home has not told whether it has a private link: no link is promised. */
 const OWN_LINK_MAYBE = `If this CYFR has a private link, you get it here, to open in the CYFR app on the new computer. ${BY_IT("yours")} You confirm there with your passkey.`;
 const THEIR_LINK = `For a member with a new computer and no other device to add it from. You get a link to send them. ${BY_IT("theirs")}`;
+/** How one's own link gets to one's other computer. */
+const TO_YOURSELF = "Send it to yourself, in a message or an email, and open it on the other computer. It lets nobody in without your passkey.";
 /** What that does not do, said before and with the link. */
 const LETS_NOBODY_IN = "The link alone lets nobody in: they confirm with their own passkey. While it works, their Security page shows that an administrator made it.";
 /** What the forms have of the page they are in. */
@@ -327,7 +329,7 @@ export class Forms extends FormDialog {
     const at = choice([]);
     const note = el("p");
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
-    const goes = (...under: HTMLElement[]) => [told("Hosts it may be sent to", hosts, TELLS.hosts), ...under, told("Paths, one on each line", paths, TELLS.paths), told("Methods", methods, TELLS.methods), told("Sent as, with {} for the secret", placement, TELLS.placement), place];
+    const goes = (...under: HTMLElement[]) => [told("Hosts it may be sent to", hosts, TELLS.hosts), ...under, told("Paths, one on each line", paths, TELLS.paths), told("Request methods", methods, TELLS.methods), told("Sent as, with {} for the secret", placement, TELLS.placement), place];
     const whose = () => told("Provider (optional)", provider, chosen() === "bundle" ? TELLS.bundled : TELLS.provider);
     /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
@@ -390,7 +392,7 @@ export class Forms extends FormDialog {
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
         registry: () => [field("Secret", secret), ...goes(knows), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
-        oauth: () => [field("Provider", at), ...goes(), told("Scopes, with a space between", scopes, TELLS.scopes)],
+        oauth: () => [field("Provider", at), ...goes(), told("Access it asks for, with a space between", scopes, TELLS.scopes)],
         oauth_client: () => [told("Provider", provider, TELLS.client), told("Client ID", id, TELLS.id), field("Secret", secret), told(PAGE, page, TELLS.page), told(EXCHANGE, exchange, TELLS.exchange)],
       };
       rest.replaceChildren(note, ...fields[of]());
@@ -555,7 +557,7 @@ export class Forms extends FormDialog {
     const narrowed = ({ wide }: Shareable) => wide.map(([, words]) => el("li", {}, words));
     if (held.what.length === 0) return this.ask(SHARE, held.wide.length > 0 ? `Nothing you have can be shared as it is. ${NARROW}` : NOTHING, held.wide.length > 0 ? [el("ul", {}, ...narrowed(held))] : [], undefined, { called });
     const [what, person, thread] = [among(held.what), among(held.person), among(held.thread)];
-    const audience = choice([["person", "One person"], ["thread", "Everyone in a shared thread"], ["everyone", "Everyone in this CYFR"]]);
+    const audience = choice([["person", "One person"], ["thread", "Everyone in a shared thread"], ["everyone", "Everyone on this CYFR"]]);
     const [who, wide] = [el("div"), el("div")];
     const chosen = () => {
       const of = audience.value;
@@ -574,7 +576,7 @@ export class Forms extends FormDialog {
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       SHARE,
-      "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can end the share at any time.",
+      "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
         const of = audience.value;
@@ -641,7 +643,7 @@ export class Forms extends FormDialog {
     if ("refusal" in outcome) {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
       const isLost = outcome.refusal.class === "uncertain" || outcome.refusal.reason === DONE_BEFORE;
-      const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may already be under Settings → Chats, with a token nobody saw. If it is, end it there before you start again.`)] : [];
+      const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may already be under Settings → Chats, with a token nobody saw. If it is, disconnect it there before you start again.`)] : [];
       const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
       const [title, what, again] = (outcome.refusal.reason === SHOWN_NO_MORE && TAKEN_AWAY[asked?.op ?? ""]) || [];
       if (title) return void this.ask(title(quoted(String(asked?.args.label))), `${outcome.refusal.message} ${what}`, [], undefined, { next: again && anew ? [again, anew] : undefined });
@@ -664,7 +666,7 @@ export class Forms extends FormDialog {
     }
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
-      "share.create": ["Shared", "It can be used now. You can end it under Settings → Shares."],
+      "share.create": ["Shared", "It can be used now. You can stop sharing under Settings → Shares."],
       "channel.pair": ["Send this code to your bot", given.code],
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
     };
@@ -768,14 +770,32 @@ export class Forms extends FormDialog {
     }, {}, "guard");
     const stands = el("p", {}, `One new computer of ${whose ?? "yours"} can ask to be let in with this link ${until}.`);
     const row = el("div", { class: "row" }, stands, closes);
+    const sends = el("p", {}, TO_YOURSELF);
     void (whose === undefined
-      ? this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [row, "You confirm there with your passkey."])
+      ? this.#comes(this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [sends, row]))
       : this.#link("Send them this link", "They open it in the CYFR app on their new computer.", app, [row, LETS_NOBODY_IN]));
     // The page has the time: once that is up it says so by itself, and there is nothing left to call off.
     if (ends !== undefined) this.#lasts(ends, () => {
       stands.textContent = "This link’s time is up.";
-      closes.hidden = true;
+      closes.remove();
+      sends.remove();
     });
+  }
+
+  /** Says in the place of the page that was `shown` that a computer of its person's came in, by its name, for as long as that page stands. Of somebody else's computers nobody is told. */
+  #comes(shown: Promise<Filled>): void {
+    const form = this.open;
+    const readIn = async () => (await readList(this.home, "session.list", "listed", "device", "devices"))?.filter(({ state }) => state === "admitted");
+    const before = readIn();
+    const following = this.home.follows("session.changes", {
+      heard: async () => {
+        const [were, are] = await Promise.all([before, readIn()]);
+        const come = were && are?.find(({ device }) => !were.some((one) => one.device === device));
+        if (come && this.open === form) void this.ask(`${quoted(String(come.name))} is in.`, "", [], undefined, { closes: "Done", callsOff: false });
+      },
+      lost() {},
+    });
+    void shown.finally(() => following.end());
   }
 
   /**
@@ -792,14 +812,14 @@ export class Forms extends FormDialog {
     const came = await this.does(op, { ...args, open: false }, () => this.open === form);
     if (this.open !== form) return undefined;
     if ("refusal" in came) return void (this.status.textContent = came.refusal.message), came;
-    void this.ask("Cancelled", `${whose === undefined ? "What was allowed for a new computer of yours is taken back." : `What administrators allowed for a new computer of ${whose} is taken back.`} One that already asked still waits.`, []);
+    void this.ask("Cancelled", `${whose === undefined ? "The link for adding a computer of yours was cancelled." : `The link for adding a computer of ${whose} was cancelled.`} One that already asked still waits.`, []);
     return came;
   }
 
   /** Has a new computer of whoever asks be expected, and shows the link to open there. Whether the home has a link is `known` where it said so: else none is promised. */
   async addComputer(known: boolean): Promise<void> {
     let came: Outcome | undefined;
-    const { state } = await this.ask("Add another computer of yours", known ? OWN_LINK : OWN_LINK_MAYBE, [], async (live) => (came = await this.does("pairing.expect", { open: true }, live)), { sends: "Get a link" });
+    const { state } = await this.ask("Add another computer", known ? OWN_LINK : OWN_LINK_MAYBE, [], async (live) => (came = await this.does("pairing.expect", { open: true }, live)), { sends: "Get a link" });
     if (state === "done" && came) this.done({ op: "pairing.expect", args: { open: true }, idem: "" }, came);
   }
 
@@ -811,7 +831,7 @@ export class Forms extends FormDialog {
     offers(whom, known);
     let came: Outcome | undefined;
     const send = async (live: () => boolean) => (came = await this.does("door.expect", { account: whom.value, open: true }, live));
-    const asked = this.ask("Let someone add a new computer", `${THEIR_LINK} ${LETS_NOBODY_IN}`, [field("Whose", whom)], send, { sends: "Get a link" });
+    const asked = this.ask("Let someone add a computer", `${THEIR_LINK} ${LETS_NOBODY_IN}`, [field("Whose", whom)], send, { sends: "Get a link" });
     if (!people) this.status.textContent = "The people here couldn’t be read. Open this page again.";
     const { state } = await asked;
     if (state === "done" && came) this.done({ op: "door.expect", args: { account: whom.value, open: true }, idem: "" }, came, undefined, known.find(([account]) => account === whom.value)?.[1]);
@@ -823,7 +843,7 @@ export class Forms extends FormDialog {
     // At an address that leads to one's own computer, the home says whether it has another.
     const warning = LEADS_HOME();
     warning.hidden = true;
-    if (isOwn(new URL(this.home.origin).hostname)) void readWays(this.home).then((ways) => void (warning.hidden = ways !== undefined && (ways.app || ways.browser !== undefined || ways.network !== undefined)));
+    if (isOwn(new URL(this.home.origin).hostname)) void readWays(this.home, true).then((ways) => void (warning.hidden = ways !== undefined && (ways.app || ways.browser !== undefined || ways.network !== undefined)));
     let invited: Outcome | undefined;
     const send = async (live: () => boolean) => (invited = await this.does("invitation.create", { label: label.value.trim() }, live));
     const { state } = await this.ask("Invite someone", `You get a link to send them. ${NOT_BACK}`, [field("Who it is for", label), warning], send);

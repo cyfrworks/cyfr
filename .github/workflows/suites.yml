@@ -831,6 +831,12 @@ jobs:
       - name: Test how a release's images are published
         run: bash tests/ci-publish-test.sh
 
+      - name: Test what is seen of a release whose run is cut off
+        run: python3 -I tests/ci-release-cut-test.py
+
+      - name: Test how a release's proofs are verified
+        run: python3 -I tests/ci-release-proofs-test.py
+
   # Some of them run a queue against real deadlines, so none has company.
   tooling-host:
     name: The tooling, the host's own

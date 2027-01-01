@@ -8,8 +8,8 @@ use arca::{
     AthanorRead, AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead,
     ScopedTx, Tx, Value, WallTime, WriteTx,
 };
-use prima::json;
 use prima::op::Operation;
+use prima::words::in_words;
 use prima::{Class, Reason, Refusal, Revision, RunId, ScopeSet, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
@@ -33,7 +33,7 @@ use crate::tables::{
     SCHEDULE_CALLED, SCHEDULE_CAME_DUE, SCHEDULE_FAILED, SCHEDULE_MOVED, SCHEDULE_TURNED,
     SCHEDULES, SET_SCHEDULE, STANDINGS,
 };
-use crate::triggers::{self, Acts, First, Kind, Last, Named, Stands, keyed, text};
+use crate::triggers::{self, Acts, First, Kind, Last, Named, OVER, Stands, keyed, text};
 use crate::{Opus, canvas};
 
 /// Owed when a schedule that starts a note is due, in its athanor's scope.
@@ -63,12 +63,12 @@ pub struct ScheduleFired {
 const NO_TIME: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_unreadable"),
-    "A schedule is five fields: minute, hour, day, month and day of the week.",
+    "A schedule has five fields: minute, hour, day, month and day of the week.",
 );
 const NEVER: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_never"),
-    "There is no such time ahead.",
+    "That time never comes.",
 );
 
 const NOT_FOUND: Refusal = Refusal::new(
@@ -80,17 +80,18 @@ const NOT_FOUND: Refusal = Refusal::new(
 const OF_A_DAY: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("thread_of_a_day"),
-    "That thread is of one day alone. Name no thread, and each note is said under Today.",
+    "That thread is for one day only. Leave the thread out, and each note goes under Today.",
 );
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_changed"),
-    "The schedule was changed, paused or resumed meanwhile. Look at it again.",
+    "The schedule was changed, paused or resumed in the meantime. Look at it again.",
 );
 const UNSEEN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_unseen"),
-    "A change says which schedule it is of, at which revision that was, and whether it was paused.",
+    "A change has to say which schedule it is for, which revision it is based on, and whether \
+     it was paused.",
 );
 
 /// A schedule as its athanor's rows have it.
@@ -134,7 +135,7 @@ impl Schedule {
         let of = self.itself();
         let set = (&self.title, &self.when, &self.starts);
         let starts = triggers::named(opus, rows, &self.starts);
-        triggers::ending(of, &self.title, &starts, set)
+        triggers::ending(of, ("Name", &self.title), &starts, set)
     }
 
     /// The same before it is paused in `tx`.
@@ -145,7 +146,7 @@ impl Schedule {
         rows: &AthanorRead<'_, '_>,
     ) -> Result<About, Refusal> {
         let starts = triggers::named(opus, rows, &self.starts);
-        let mut facts = Fact::whole("Called", &self.title);
+        let mut facts = Fact::whole("Name", &self.title);
         facts.extend(Fact::whole("Starts", &starts));
         triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
@@ -232,11 +233,11 @@ pub(crate) fn said(when: &When) -> String {
 /// All that a schedule called `title` does, as a card shows it: what it starts
 /// is `named` so.
 fn does(title: &str, when: &When, (starts, named): (&Starts, &str)) -> Vec<Fact> {
-    let mut facts = Fact::whole("Called", title);
+    let mut facts = Fact::whole("Name", title);
     facts.push(Fact::written("When", said(when)));
     facts.extend(Fact::whole("Starts", named));
     facts.extend(match starts {
-        Starts::Reagent(reagent) => Fact::whole("With", &json::write(reagent.input.value())),
+        Starts::Reagent(reagent) => Fact::whole("Input", &in_words(reagent.input.value())),
         Starts::Thread(note) => Fact::whole("Says", &note.note),
     });
     facts
@@ -280,13 +281,17 @@ fn setting(
     };
     let mut facts = Vec::new();
     if let Some((before, state)) = before {
-        facts.extend(Fact::whole("Changes", &before.title));
-        facts.extend(Fact::whole("Starts now", &named(&before.starts)));
-        facts.push(Fact::written("Runs now", said(&before.when)));
+        facts.extend(Fact::whole("Changes the schedule", &before.title));
+        facts.extend(Fact::whole("Until now: starts", &named(&before.starts)));
+        facts.push(Fact::written("Until now: when", said(&before.when)));
         match state {
             ScheduleState::Active => {}
-            ScheduleState::Paused => facts.push(Fact::said("Is now", "Paused, and stays so")),
-            ScheduleState::Over => facts.push(Fact::said("Is now", "Over")),
+            ScheduleState::Paused => {
+                facts.push(Fact::said("Until now: state", "Paused, and stays paused"))
+            }
+            ScheduleState::Over => {
+                facts.push(Fact::said("Until now: state", "Over: its time had passed"))
+            }
         }
     }
     facts.extend(does(
@@ -347,7 +352,7 @@ pub(crate) fn standings<'x>(
         let stands = triggers::stands(opus, tx, rows, schedule.id)?;
         schedule.next = schedule.next(stands);
         Ok(Standing {
-            status: match state(rows, &schedule, stands)? {
+            status: match state(&schedule, stands) {
                 ScheduleState::Active => "active",
                 ScheduleState::Paused => "paused",
                 ScheduleState::Over => "over",
@@ -364,20 +369,15 @@ pub(crate) fn standings<'x>(
 
 /// Whether a schedule that `stands` so goes on, waits for its person, though
 /// its time has passed, or has no time ahead.
-fn state(
-    rows: &impl ScopedRead,
-    schedule: &Schedule,
-    stands: Stands,
-) -> Result<ScheduleState, arca::StoreError> {
-    let next = match stands {
-        Stands::Paused => return Ok(ScheduleState::Paused),
-        Stands::Decided => schedule.next,
-        Stands::GivenBack => triggers::later(rows, schedule.id, &schedule.due, rows.now().0)?,
-    };
-    Ok(match next {
-        Some(_) => ScheduleState::Active,
-        None => ScheduleState::Over,
-    })
+fn state(schedule: &Schedule, stands: Stands) -> ScheduleState {
+    match stands {
+        Stands::Paused => ScheduleState::Paused,
+        // It had a time ahead as it was given back, and is due at that, though
+        // it has passed since.
+        Stands::GivenBack => ScheduleState::Active,
+        Stands::Decided if schedule.next.is_some() => ScheduleState::Active,
+        Stands::Decided => ScheduleState::Over,
+    }
 }
 
 /// The time as a schedule's `revision` counts it.
@@ -597,9 +597,7 @@ impl Schedules<'_> {
             if before.is_none() {
                 triggers::has_room(&rows)?;
             }
-            let was = before
-                .as_ref()
-                .map(|(it, stands)| Ok::<_, arca::StoreError>((it, state(&rows, it, *stands)?)));
+            let was = before.as_ref().map(|(it, stands)| (it, state(it, *stands)));
             let own = tx.read_athanor(&grant);
             let is_as_it_was = before
                 .as_ref()
@@ -607,7 +605,7 @@ impl Schedules<'_> {
             if !is_as_it_was && triggers::is_of_a_day(&opus, &own, &args.starts) {
                 return Err(OF_A_DAY);
             }
-            let about = setting((&opus, &own), args, was.transpose()?)?;
+            let about = setting((&opus, &own), args, was)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleSetAnswer::Asked { card });
             }
@@ -725,6 +723,9 @@ impl Schedules<'_> {
                 return Ok(ScheduleResumeAnswer::Resumed { schedule: id, next });
             }
             startable(&op, &opus, &rows, &it.starts)?;
+            if triggers::later(&rows, id, &it.due, rows.now().0)?.is_none() {
+                return Err(OVER);
+            }
             let about = it.resuming(&opus, tx, &tx.read_athanor(&grant))?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleResumeAnswer::Asked { card });
@@ -792,7 +793,7 @@ impl Schedules<'_> {
                 Ok(schedule::Schedule {
                     schedule: it.id,
                     revision: it.revision,
-                    state: state(&rows, &it, stands)?,
+                    state: state(&it, stands),
                     next: it.next(stands),
                     title: it.title,
                     starts: started(&it.starts),
@@ -821,7 +822,7 @@ impl Schedules<'_> {
             has_read(&op, &it.drew_on);
             let stands = triggers::stands(&opus, tx, &rows, it.id)?;
             Ok(ScheduleInspectAnswer::Schedule {
-                state: state(&rows, &it, stands)?,
+                state: state(&it, stands),
                 exact: match &it.starts {
                     Starts::Reagent(reagent) => reagent.input.value().is_exact_in_doubles(),
                     Starts::Thread(_) => true,

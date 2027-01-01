@@ -13,9 +13,10 @@ import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { type TileView, Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
-import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, sayings, shut, sure, uncovered } from "./dom.ts";
+import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, onceScrolled, sayings, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, peek } from "../../shared/src/aqua.ts";
 import { bubbles, symbol } from "./icons.ts";
+import { isTab } from "../../shared/src/keys.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Going, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
@@ -34,6 +35,7 @@ import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { UNSEATED } from "./stopped.ts";
+import { calledOf } from "./standing.ts";
 import { type Way, lent, unanswered } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
@@ -166,15 +168,28 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const answered = () => thread.state.turn?.member ?? "Your Aqua";
   /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
   let keyless: { turn: string; found?: { asked: string; lent: Offered[] } | "none" } | undefined;
+  /** The turn that found its program being installed, and what that is called, once it was read. */
+  let installing: { turn: string; called?: string } | undefined;
   /** Whether what is said of a turn is said anew as a name changes: it names whoever shares a key. */
   let namesWhoShares = false;
   /**
    * Why a turn failed, in words for who reads them. Of a key that is missing it is said once it is known whether one is
-   * shared with them that goes elsewhere: they are not told to have one shared who have one.
+   * shared with them that goes elsewhere: they are not told to have one shared who have one. Of a program that is being
+   * installed it is said by the name its maker has for it.
    */
   function whyNot(last: State["turn"], who: string): { says: string; way?: Way; whole?: true } | undefined {
     if (last?.why === undefined) return undefined;
     const runs = people.me?.administrator === true;
+    if (last.why === "program_installing" && last.program !== undefined) {
+      if (installing?.turn !== last.id) {
+        const mine: NonNullable<typeof installing> = (installing = { turn: last.id });
+        void calledOf(ground, last.program).then((called) => {
+          mine.called = called;
+          if (installing === mine) draw(thread.state);
+        });
+      }
+      return installing.called === undefined ? undefined : unanswered(last.why, runs, who, installing.called);
+    }
     if (last.why !== "key_missing") return unanswered(last.why, runs, who);
     if (keyless?.turn !== last.id) {
       const mine: NonNullable<typeof keyless> = (keyless = { turn: last.id });
@@ -378,8 +393,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** When Tab went down last. */
   let tabbed = -Infinity;
   /** A key that moves what is read, where it is no field's or button's own. */
-  function steers({ key, shiftKey, target }: KeyboardEvent): void {
-    if (key === "Tab") tabbed = performance.now();
+  function steers(event: KeyboardEvent): void {
+    const { key, shiftKey, target } = event;
+    if (isTab(event)) tabbed = performance.now();
     const [at, way] = [target as HTMLElement, WAYS[key]];
     if (way === undefined || !(said.contains(at) || at.contains(said)) || at.closest("input, textarea, select") || (key === " " && at.closest("button, summary"))) return;
     byHand(key === " " && shiftKey ? -1 : way);
@@ -613,7 +629,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (late.length === 0) return [];
     const [it, they] = desk.holds
       ? ["Waiting for the message above. It sends once you send that again or discard it.", "Waiting for the message above. They send, in this order, once you send that again or discard it."]
-      : ["Waiting to be sent. It sends automatically once your CYFR is back in reach.", "Waiting to be sent. They send automatically, in this order, once your CYFR is back in reach."];
+      : ["Waiting to be sent. It sends automatically once this CYFR is back in reach.", "Waiting to be sent. They send automatically, in this order, once this CYFR is back in reach."];
     const says = desk.live && !desk.holds ? "On its way:" : late.length === 1 ? it : they;
     return [el("div", { role: "group", "aria-label": "Waiting to be sent" },
       el("p", { role: "status" }, el("strong", {}, says)),
@@ -658,7 +674,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
       ? "Messages appear here as they come."
-      : "Your CYFR is out of reach. This thread’s messages show once it is back.";
+      : "This CYFR is out of reach. This thread’s messages show once it is back.";
   }
 
   /** What is picked out goes with what is being written. */
@@ -911,8 +927,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Who answers this one. Who answers next is as the one it is with stands now.
     const who = answered();
     const failed = whyNot(state.turn, who);
-    // Where nothing is at fault, nothing says that they could not answer: neither while it is found out whether a key is shared with them.
-    const unsaid = state.turn?.why === "key_missing" && failed === undefined;
+    // Where nothing is at fault, nothing says that they could not answer: neither while it is found out why that is.
+    const unsaid = state.turn?.why !== undefined && failed === undefined;
     const did = failed?.whole ? failed.says : unsaid ? "" : [`${who} couldn’t answer.`, failed?.says].filter(Boolean).join(" ");
     const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? did : "";
     const waiting = state.turn?.state === "waiting";
@@ -1324,7 +1340,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   addEventListener("resize", resized);
   addEventListener("focus", sees);
   document.addEventListener("visibilitychange", sees);
-  said.addEventListener("scroll", scrolled);
+  said.addEventListener("scroll", onceScrolled(scrolled));
   said.addEventListener("wheel", wheeled, { passive: true });
   for (const touched of ["touchstart", "touchmove"] as const) said.addEventListener(touched, fingered, { passive: true });
   addEventListener("keydown", steers, true);
@@ -1398,7 +1414,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 }
 
 const isOfTwo = (is: Stands): boolean => is.with !== undefined || is.kind === "pair";
-const AWAY = new Refused({ class: "unavailable", reason: "out_of_reach", message: "Your CYFR is out of reach.", stage: "surface" });
+const AWAY = new Refused({ class: "unavailable", reason: "out_of_reach", message: "This CYFR is out of reach.", stage: "surface" });
 
 /** How a thread is kept: its name, whether it is put away, and who sits in it. */
 function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElement, live: boolean) {
@@ -1599,7 +1615,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
       live = reached;
       reading++;
       if (live) return read();
-      seatStatus.textContent = "Your CYFR is out of reach.";
+      seatStatus.textContent = "This CYFR is out of reach.";
       others.lost(AWAY.message);
     },
   };

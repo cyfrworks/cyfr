@@ -74,12 +74,12 @@ const WHAT: Record<string, string> = {
 export const whyNot = (what: string): string => WHAT[what] ?? `its ${what.replaceAll(/[._]/g, " ")} was changed in the meantime`;
 
 const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
-const AWAY = "Your CYFR can’t be reached. Nothing was changed.";
+const AWAY = "This CYFR can’t be reached. Nothing was changed.";
 const UNFOLLOWED = "This canvas isn’t connected right now. Nothing was changed.";
 const CHANGED = "This canvas changed in the meantime, and your change wasn’t made. Make it again.";
 const LEFT = "That wasn’t undone: it was changed or used since.";
 const LEFT_PART = "Some of that wasn’t undone: it was changed or used since.";
-const UNANSWERED = "Your CYFR didn’t say whether your change was made. Check whether it is there.";
+const UNANSWERED = "This CYFR didn’t say whether your change was made. Check whether it is there.";
 
 /** A day as a form writes one: a year, a month and a day there is. */
 function isDay(words: string): boolean {
@@ -380,8 +380,8 @@ export class CanvasStore {
         });
         // The reading may have ended in the moment its page was merged: no further page of it is asked for.
         if (answer === undefined || reading !== this.#reading) return;
-        if (answer === "none") return this.#fault("Your CYFR’s answer couldn’t be read as a canvas.");
-        if (answer === "empty") return this.#fault("Your CYFR sent a page with nothing in it. Open the canvas again.");
+        if (answer === "none") return this.#fault("This CYFR’s answer couldn’t be read as a canvas.");
+        if (answer === "empty") return this.#fault("This CYFR sent a page with nothing in it. Open the canvas again.");
         if (answer.next === undefined) break;
         after = answer.next;
       }

@@ -174,7 +174,7 @@ const COMES_WITHIN: Duration = Duration::from_secs(10);
 pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("locus_unavailable"),
-    "Nothing can run just now.",
+    "Nothing can run right now. Try again in a moment.",
 );
 const NO_ENTROPY: Refusal = Refusal::new(
     Class::Internal,

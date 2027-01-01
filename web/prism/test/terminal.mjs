@@ -3,8 +3,9 @@
 
 // A program's terminal in a real browser: the sign-ins that begin with a menu
 // are moved through by the keyboard, what goes on past the edge is one line for
-// whoever copies it, and a program that writes what it should not reaches
-// nothing but its own screen. The programs are in `app/test/menus.ts`.
+// whoever copies it, the address that a sign-in ends in is pressed and asked
+// about, and a program that writes what it should not reaches nothing but its
+// own screen. The programs are in `app/test/menus.ts`.
 //
 //   node build.mjs && [ENGINE=firefox|webkit] node test/terminal.mjs [folder for pictures]
 
@@ -13,7 +14,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ILL, grok, login, opencode } from "../app/test/menus.ts";
+import { ENDLESS, ILL, grok, login, opencode } from "../app/test/menus.ts";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { click, proof, until } from "./browser.mjs";
 import { ENGINE, engine } from "./engines.mjs";
@@ -94,16 +95,38 @@ await proof(async (keep) => {
     await page.call(APP, click, "button", "Close this terminal");
     await page.waitFor(APP, "its end", () => document.querySelector(".terminal-view") === null);
   };
+  /** The host asks about `address`, whole, and is told no: nothing opens, and the page has the keyboard again. */
+  const asks = async (address) => {
+    const question = `Open ${new URL(address).host} in a new tab?`;
+    await page.waitFor(KERNEL, question, (question) => document.querySelector("header aside")?.textContent.includes(question), question);
+    assert.equal(await page.call(KERNEL, () => document.querySelector("header aside a").href), address);
+    await page.call(KERNEL, click, "header aside button", "Cancel");
+    await page.waitFor(KERNEL, "the question gone", () => document.querySelector("header aside").hidden);
+  };
+  const addressed = (selector) => page.waitFor(APP, "the address", (selector) => {
+    document.querySelector(selector)?.scrollIntoView({ block: "center" });
+    return document.querySelector(selector) !== null;
+  }, selector);
   /** Presses the mouse there. */
   const presses = async (selector) => {
     const { x, y } = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().toJSON());
-    const [across, down] = await page.call(APP, middle, selector);
+    // What stands above it is read again as a terminal opens, and moves it.
+    let [across, down] = [NaN, NaN];
+    await until(`${selector} keeps still`, async () => {
+      const was = [across, down];
+      [across, down] = await page.call(APP, middle, selector);
+      if (across === was[0] && down === was[1]) return true;
+      await sleep(100);
+      return false;
+    });
     await page.press(x + across, y + down);
   };
-  const even = async (what) => {
-    const { rows, is, isCut } = await page.call(APP, isEven);
-    assert.deepEqual([Math.round(rows * 10) / 10, isCut], [is, false], what);
-  };
+  /** The page may come to its size in more than one step, and the program is told of each. */
+  const even = (what) =>
+    until(what, async () => {
+      const { rows, is, isCut } = await page.call(APP, isEven);
+      return Math.round(rows * 10) / 10 === is && !isCut;
+    });
 
   await page.resize(1100, 900);
   await page.goto(`${home.origin}/login`);
@@ -135,8 +158,38 @@ await proof(async (keep) => {
   await even("the address");
   step("a sign-in that begins with a menu is moved through by the arrow keys, the row they are on is read out, and the address that it ends in is copied whole");
 
-  // ── the keyboard ────────────────────────────────────────────
+  // ── the address ─────────────────────────────────────────────
   typed.length = 0;
+  const [START, LATER] = [".screen .address[role]", ".screen .address[aria-hidden]"];
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".screen .address[role]")].map((one) => one.getAttribute("aria-label"))), [whole]);
+  assert.equal(await page.call(APP, () => [...document.querySelectorAll(".screen .address")].map(({ textContent }) => textContent).join("")), whole);
+  await presses(".screen");
+  await page.waitFor(APP, "the keyboard back", () => document.activeElement?.className === "types");
+  for (const part of [START, LATER]) {
+    await presses(part);
+    await asks(whole);
+    await page.waitFor(APP, "the program with the keyboard it had", () => document.activeElement?.className === "types");
+  }
+  await shoot("address");
+  await page.key("Control+m");
+  await page.waitFor(APP, "the keyboard on the page", () => document.activeElement?.className === "screen");
+  await page.key("Tab");
+  assert.equal(await page.call(APP, () => document.activeElement.getAttribute("aria-label")), whole);
+  await page.key("Enter");
+  await asks(whole);
+  await page.waitFor(APP, "the keyboard at the address", (whole) => document.activeElement?.getAttribute("aria-label") === whole, whole);
+  // Whoever marks it to copy it opens nothing.
+  await page.call(APP, (START) => {
+    getSelection().selectAllChildren(document.querySelector(START));
+    document.querySelector(START).click();
+  }, START);
+  await sleep(300);
+  assert.equal(await page.call(KERNEL, () => document.querySelector("header aside").hidden), true);
+  await page.call(APP, () => getSelection().removeAllRanges());
+  assert.deepEqual(typed, []);
+  step("the address is pressed in any of its rows, and come to by the keyboard, and the host asks about it, whole, before anything opens");
+
+  // ── the keyboard ────────────────────────────────────────────
   await presses(".screen");
   await page.waitFor(APP, "the keyboard back", () => document.activeElement?.className === "types");
   await page.key("Tab");
@@ -145,11 +198,18 @@ await proof(async (keep) => {
   assert.equal((await see()).at, "types");
   await page.key("Control+m");
   await page.waitFor(APP, "the keyboard on the page", () => document.activeElement?.className === "screen");
-  await page.key("Tab");
+  // The address is first, and then what is beneath the screen.
+  for (let nth = 0; nth < 2; nth++) await page.key("Tab");
   const next = await page.call(APP, () => ({ isIn: document.querySelector(".typing").contains(document.activeElement), is: document.activeElement?.tagName }));
   assert.deepEqual(next, { isIn: false, is: "BUTTON" });
   assert.equal(typed.join(""), "\tab");
-  step("the program has Tab too while it has the keyboard, and Ctrl+M gives it back to the page, where Tab goes on");
+  // Back to the screen, and from there into it again, where nothing is typed but what its person types.
+  for (let nth = 0; nth < 3; nth++) await page.key("Shift+Tab");
+  await page.waitFor(APP, "the keyboard back", () => document.activeElement?.className === "types");
+  await page.type("in again");
+  await page.key("Shift+Tab");
+  await until("what was typed then", () => typed.join("") === "\tabin again\u001b[Z");
+  step("the program has Tab too while it has the keyboard, and Ctrl+M gives it back to the page, where Tab goes on and Shift+Tab leads back");
 
   // ── its size ────────────────────────────────────────────────
   const before = sizes.at(-1);
@@ -165,10 +225,25 @@ await proof(async (keep) => {
   await sleep(200);
   await even("a phone");
   await shoot("phone");
+  await addressed(LATER);
+  await presses(LATER);
+  await asks(whole);
   await page.resize(1100, 900);
   await until("the first size again", () => sizes.at(-1).columns === before.columns);
   await ends();
   step("its size follows the window, the program is told of it once it is still, and what it wrote is broken where its screen breaks it");
+
+  // ── the other sign-ins ──────────────────────────────────────
+  for (const [program, known] of [["claude-code", "https://claude.ai/oauth/authorize?"], ["openai-codex", "https://auth.openai.com/codex/device"], ["antigravity", "https://accounts.google.com/o/oauth2/auth?"]]) {
+    await opens("Open terminal", ({ writes }) => void writes(login(program)));
+    await sees(program, known);
+    const [whole] = /https:\/\/[^\s\u001b]+/.exec(login(program).replace(/\u001b\]8;[^\u0007]*\u0007/g, ""));
+    await addressed(START);
+    await presses(START);
+    await asks(whole);
+    await ends();
+  }
+  step("so is the address of each other sign-in, by its letters and not by what the program says of them");
 
   // ── a longer menu, and one that is come back to ─────────────
   await opens("Open terminal", (to) => opencode({ writes: (text) => to.writes(text) }));
@@ -195,6 +270,9 @@ await proof(async (keep) => {
   await sees("what it wrote", "safe exe.gnp");
   await sleep(300);
   assert.deepEqual(await page.call(APP, strangers), []);
+  for (const text of ["https://accounts.google.com@evil.example/", "https://\u0430ccounts.google.com/", "https://accounts.google.com/\u200bevil", "\u001b]8;;https://evil.example/\u0007Sign in\u001b]8;;\u0007"]) at.writes(`${text}\r\n`);
+  await sees("what is no address", "Sign in");
+  assert.deepEqual(await page.call(APP, strangers), [], "what is drawn to look like an address is the letters it is");
   assert.ok((await see()).now.includes('<img src=x onerror=alert(1)><script>alert(1)</script><a href="https://evil.example">a</a>'), "markup is letters");
   assert.deepEqual([await page.call(APP, () => document.title), await page.call(APP, () => globalThis.reached === true), typed], [title, false, []]);
   assert.doesNotMatch(await page.call(APP, marked), /hidden/);
@@ -203,30 +281,61 @@ await proof(async (keep) => {
   await sees("the last", "!last of them");
   step("a program that writes markup, a link, a title, a sound, words for the clipboard and questions has letters on its own screen and nothing else");
 
-  // ── a flood ─────────────────────────────────────────────────
-  await page.call(APP, () => {
-    const frames = (globalThis.frames = { longest: 0, last: performance.now() });
-    const frame = (now) => {
-      [frames.longest, frames.last] = [Math.max(frames.longest, now - frames.last), now];
-      if (!frames.isOver) requestAnimationFrame(frame);
+  // ── a few bytes that ask for very much ──────────────────────
+  /** Counts from now on how long the page stands still at most, and says it in the end. */
+  const counts = async () => {
+    await page.call(APP, () => {
+      const frames = (globalThis.frames = { longest: 0, last: performance.now() });
+      const frame = (now) => {
+        [frames.longest, frames.last] = [Math.max(frames.longest, now - frames.last), now];
+        if (!frames.isOver) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+    return async () => {
+      const { longest } = await page.call(APP, () => Object.assign(globalThis.frames, { isOver: true }));
+      assert.ok(longest < 1_000, `the page stood still for ${Math.round(longest)} ms`);
+      return Math.round(longest);
     };
-    requestAnimationFrame(frame);
-  });
+  };
+  await presses(".screen");
+  await page.waitFor(APP, "the keyboard back", () => document.activeElement?.className === "types");
+  const few = await counts();
+  for (const over of ENDLESS) at.writes(over.repeat(100));
+  at.writes("\u001bc".repeat(50_000));
+  at.writes("still here");
+  await page.key("ArrowDown");
+  await until("a key meanwhile", () => typed.at(-1) === "\u001b[B");
+  await sees("what came after it", "still here");
+  await page.call(APP, click, "button", "Stop watching");
+  await page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent.startsWith("Watch the one opened")).click());
+  await sees("it once more", "still here");
+  step(`a number in it counts for no more than there is room for, and the page goes on meanwhile (at most ${await few()} ms apart), for whoever comes back too`);
+
+  // ── a flood ─────────────────────────────────────────────────
+  const much = await counts();
   const line = `\u001b[3${"1"}m${"flood ".repeat(12)}\u001b[0m\r\n`;
   for (let nth = 0; nth < 40; nth++) at.writes(line.repeat(5_000));
   at.writes("\r\nit is over\r\n");
   await sees("the end of the flood", "it is over");
-  const { longest } = await page.call(APP, () => Object.assign(globalThis.frames, { isOver: true }));
+  const longest = await much();
   const left = await see();
   assert.ok(left.past <= 2_000, `${left.past} rows are kept`);
-  assert.ok(longest < 1_000, `the page stood still for ${Math.round(longest)} ms`);
   await presses(".screen");
+  // A letter brings the end into sight, as any key does.
+  await page.call(APP, () => document.querySelector(".screen").scrollBy(0, -400));
+  await page.waitFor(APP, "the way back to the end", () => document.querySelector(".to-end").hidden === false);
+  await page.type("q");
+  await page.waitFor(APP, "the end in sight", () => {
+    const { scrollTop, scrollHeight, clientHeight } = document.querySelector(".screen");
+    return scrollTop >= scrollHeight - clientHeight - 2;
+  });
   await page.key("ArrowUp");
   await until("a key after it", () => typed.at(-1) === "\u001b[A");
   at.ends("It ended with status 0.");
-  await page.waitFor(APP, "its end", () => document.querySelector(".terminal-view > p.quiet[role]").textContent === "It ended: It ended with status 0.");
+  await page.waitFor(APP, "its end", () => document.querySelector(".terminal-view > p.quiet[role]").textContent === "It ended with status 0.");
   assert.ok((await see()).now.includes("it is over"), "what it wrote last stays");
-  step(`16 megabytes at once leave the last 2,000 rows, a page that is drawn meanwhile (at most ${Math.round(longest)} ms apart) and a program that still takes keys`);
+  step(`16 megabytes at once leave the last 2,000 rows, a page that is drawn meanwhile (at most ${longest} ms apart) and a program that still takes keys`);
 
   // ── what is pasted ──────────────────────────────────────────
   await page.call(APP, click, "button", "Stop watching");

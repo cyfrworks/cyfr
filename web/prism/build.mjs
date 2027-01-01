@@ -47,7 +47,7 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 export const APP_GZIP_BYTES = 300_000;
 export const APP_LAZY_GZIP_BYTES = 800_000;
 /** The packages that draw 3D and keep the screen of a terminal: nothing of either is read at the start. */
-const WAITS = ["node_modules/three/", "node_modules/@xterm/headless/"];
+const WAITS = ["node_modules/three/", "node_modules/@xterm/"];
 
 const hashOf = (...parts) => {
   const hash = createHash("sha256");
@@ -153,7 +153,7 @@ const BUNDLED = { bundle: true, minify: true, target: "es2023", legalComments: "
 /** What a package has in it that is another maker's, by where it lies there. */
 const BROUGHT = {
   "node_modules/three/examples/jsm/libs/basis/": { name: "Basis Universal, with Zstandard", licence: "Apache-2.0 AND BSD-3-Clause", from: "https://github.com/BinomialLLC/basis_universal", texts: ["licences/basis.txt", "../../LICENSES/Apache-2.0.txt", "licences/zstd.txt"] },
-  "node_modules/@xterm/headless/lib-headless/": { name: "Visual Studio Code, in @xterm/headless", licence: "MIT", from: "https://github.com/microsoft/vscode", texts: ["licences/vscode.txt"] },
+  "node_modules/@xterm/": { name: "Visual Studio Code, in @xterm", licence: "MIT", from: "https://github.com/microsoft/vscode", texts: ["licences/vscode.txt"] },
 };
 /** The terms of a package that brings none itself. */
 const TERMS = { "@xterm/headless": ["licences/xterm.txt"] };

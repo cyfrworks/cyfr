@@ -60,6 +60,8 @@ await proof(async (keep) => {
     if (!pictures || ENGINE !== "chromium") return;
     for (const [where, width, height] of [["desk", 1280, 900], ["phone", 390, 844]]) {
       await page.resize(width, height);
+      // A terminal takes its new size once the window has kept it.
+      await sleep(700);
       for (const [when, scheme] of [["day", "light"], ["night", "dark"]]) {
         await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
         await sleep(150);
@@ -90,6 +92,7 @@ await proof(async (keep) => {
   await press(".rail button", "Settings");
   await press(".sections button", "Your Aqua");
   await page.waitFor(APP, "the two steps", () => document.querySelectorAll(".page .steps .step").length === 2 && document.getElementById("aqua-ready")?.textContent === "Not set up");
+  await page.waitFor(APP, "the crew, which has nothing to answer by", () => document.querySelector(".row .setting-meta")?.textContent === "Not set up");
   await shoot("aqua-1-nothing-connected");
   await isNarrow("the page that leads");
   step("whoever has nothing connected is led to it in two steps");
@@ -131,9 +134,17 @@ await proof(async (keep) => {
   step("loaded anew, the page says that it is installed still, and then what is next");
 
   // ── signed in to, by its own way ───────────────────────────
-  await press(".next-step button", "Sign in");
-  await sees("its sign-in, with the keyboard", (now) => now?.title === "Sign in to Claude Code" && now.isTyping);
+  // A page that is loaded anew leaves its sign-in open. The next one takes its place.
+  for (const isLeft of [true, false]) {
+    await press(".next-step button", "Sign in");
+    await sees("its sign-in, with the keyboard", (now) => now?.title === "Sign in to Claude Code" && now.isTyping);
+    assert.equal((await home.programs.answers("program.list", {})).ok.programs.programs[0].sessions.length, 1);
+    if (!isLeft) break;
+    await page.goto(`${home.origin}/`);
+    await page.waitFor(APP, "what is next", (row) => JSON.stringify((0, eval)(`(${row})`)("Claude Code")) === '["Needs sign-in","Sign in"]', String(inRow));
+  }
   await page.waitFor(APP, "what it asks for", () => document.querySelector(".screen")?.textContent.includes("Paste code here"));
+  assert.match(await page.call(APP, () => document.querySelector(".window").textContent), /Your keys go to Claude Code\./);
   await shoot("window-3-signing-in");
   await isNarrow("the sign-in");
   // Escape is the program's. Somebody who left the terminal closes the window by it.
@@ -143,17 +154,22 @@ await proof(async (keep) => {
   await page.type("the-code");
   await page.key("Enter");
   const done = await sees("the steps, both done", (now) => now?.asks === "Use Claude Code for your Aqua?");
+  // The keyboard was in the terminal, which is gone: it is at what the window asks.
+  assert.equal(await page.call(APP, () => document.activeElement.textContent), "Use it");
   assert.deepEqual(done.steps, [["done", "Version 2.1.358"], ["done", "Ready · Max"]]);
   await shoot("window-4-done");
   await isNarrow("the question");
   step("the program's sign-in has the keyboard, Escape too, and the steps are back once it is done");
 
   // ── used ───────────────────────────────────────────────────
-  await press(".window button", "Use it");
+  await page.key("Enter");
   await sees("that it is used", (now) => now?.asks === "Your Aqua uses Claude Code.");
+  await page.waitFor(APP, "the keyboard at what took its place", () => document.activeElement.textContent === "Ask Aqua");
   await page.key("Escape");
   await sees("the page", (now) => now === undefined);
   await until("the Aqua, ready", async () => (await ready()) === "Ready");
+  // What opened the window is folded away by now: the keyboard is at what there is to do.
+  await page.waitFor(APP, "the keyboard at the Aqua", () => document.activeElement.textContent === "Ask Aqua");
   await page.waitFor(APP, "the crew as it is now", () => document.querySelector(".row .setting-meta")?.textContent === "Claude Code");
   assert.deepEqual(await page.call(APP, () => [document.querySelector(".steps").hidden, document.getElementById("aqua-connect").tagName, document.getElementById("aqua-crew").querySelector("h2").textContent]), [true, "DETAILS", "Crew"]);
   await shoot("aqua-3-ready");

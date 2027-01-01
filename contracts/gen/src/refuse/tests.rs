@@ -188,11 +188,17 @@ fn asked_on(card: Value) -> Change {
 const DESTROYS: &str =
     "what a turn destroys its person allows each time: it needs turn_card: once_only";
 const PUBLISHES: &str = "what a turn publishes nobody takes back: it needs turn_card: once_only";
+const SHOWS_A_CODE: &str =
+    "a person signs for a value that has no x-words: they would be shown its code";
 const UNTOLD: &str =
     "a turn whose person is asked is told so: it needs the answer asked, with the card";
 const UNASKED: &str = "it answers asked, and turn_card: none asks nobody";
 const UNPLACED: &str = "a thread's scope needs an argument that names the thread, \
      and a shared one's a required one";
+const UNRECORDED: &str =
+    "recorded: false is for a read, and for program.input alone of what does something";
+const TYPED_TWICE: &str =
+    "program.input would be typed twice if it were asked again: it needs replay: never";
 const SHOWN: &str = "a sealed secret is labelled or the resource: either is shown to a person";
 
 /// The one shape of a destination, as the schema has it.
@@ -537,16 +543,17 @@ fn of_operations() -> Vec<Planted> {
         ),
         (
             "an unrecorded write",
-            vec![op("recorded", json!(false))],
-            "recorded: false is for a read alone",
+            vec![op("recorded", json!(false)), op("replay", json!("never"))],
+            UNRECORDED,
         ),
         (
             "an unrecorded destruction",
             vec![
                 op("recorded", json!(false)),
+                op("replay", json!("never")),
                 op("effect", json!("destructive")),
             ],
-            "recorded: false is for a read alone",
+            UNRECORDED,
         ),
         (
             "a read that reduces authority",
@@ -1319,6 +1326,39 @@ fn what_is_asked_each_time_of_a_scroll_is_asked_of_every_entry() {
 
 /// A row on an operation the tables sign for under none is refused: its card
 /// would say what the change is not.
+/// Whoever signs for one of a few values reads what it is, also where it is held
+/// by something else or in a list. What is shown to nobody needs no words.
+#[test]
+fn a_value_that_is_signed_for_has_words() {
+    let tables = signing("thread.rename", "credential_entry");
+    let code = json!({ "type": "string", "enum": ["a_b", "c"] });
+    let mut worded = code.clone();
+    worded["x-words"] = json!({ "a_b": "One of them", "c": "The other" });
+    let signed = |kind: Value| {
+        let changes = vec![op("fresh", json!("credential_entry")), title(kind)];
+        problems_under(&tables, planted(changes))
+    };
+    let held = |kind: &Value| {
+        json!({
+            "type": "object", "additionalProperties": false, "properties": { "way": kind }
+        })
+    };
+    let listed = |kind: &Value| json!({ "type": "array", "maxItems": 2, "items": held(kind) });
+    for kind in [code.clone(), held(&code), listed(&code)] {
+        assert_eq!(said_of(&signed(kind), "thread.rename"), [SHOWS_A_CODE]);
+    }
+    for kind in [worded.clone(), held(&worded), listed(&worded)] {
+        assert_eq!(signed(kind), "");
+    }
+    let unshown = vec![
+        op("fresh", json!("credential_entry")),
+        op("words/labels", Value::Null),
+        title(code.clone()),
+    ];
+    assert_eq!(problems_under(&tables, planted(unshown)), "");
+    assert_eq!(problems(planted(vec![title(code)])), "");
+}
+
 #[test]
 fn what_the_tables_do_not_sign_for_has_no_row() {
     let unlisted = "fresh names a row, and contracts/authority.json signs this for under none";
@@ -1507,6 +1547,28 @@ fn what_a_home_says_once_is_never_asked_again() {
             let refused = named(family, "sanctum", name, said);
             assert_eq!(said_of(&refused, name), [once], "{name} {replay}");
         }
+    }
+}
+
+/// What is typed into a program's terminal is the one thing that is done and
+/// not recorded, and nothing else that is asked of a program is.
+#[test]
+fn what_is_typed_into_a_program_alone_is_done_and_not_recorded() {
+    let typed = |name: &str, replay: &str| {
+        let unrecorded = vec![
+            op("effect", json!("execute")),
+            op("recorded", json!(false)),
+            op("replay", json!(replay)),
+        ];
+        let refused = named("program", "opus", name, unrecorded);
+        said_of(&refused, name).join("; ")
+    };
+    assert_eq!(typed("program.input", "never"), "");
+    for replay in ["keyed", "safe"] {
+        assert_eq!(typed("program.input", replay), TYPED_TWICE, "{replay}");
+    }
+    for other in ["program.session", "program.type", "program.inputs"] {
+        assert_eq!(typed(other, "never"), UNRECORDED, "{other}");
     }
 }
 
@@ -1743,6 +1805,8 @@ fn every_rule_has_a_violation_planted() {
         "it says whom something is shared with: it needs the argument audience, and requires it",
     );
     operations.insert(PUBLISHES);
+    operations.insert(TYPED_TWICE);
+    operations.insert(SHOWS_A_CODE);
     assert_eq!(
         operations,
         OF_OPERATIONS.iter().map(|(why, _)| *why).collect()
@@ -2324,6 +2388,20 @@ fn a_family_is_its_owners_and_its_names_are_its_own() {
             "minItems is past maxItems",
         ),
         (
+            "words for some of its values",
+            vec![title(json!({
+                "type": "string", "enum": ["a", "b"], "x-words": { "a": "One" }
+            }))],
+            "x-words are not for each of its values and no other",
+        ),
+        (
+            "words for a value that it has not",
+            vec![title(json!({
+                "type": "string", "enum": ["a"], "x-words": { "a": "One", "b": "Two" }
+            }))],
+            "x-words are not for each of its values and no other",
+        ),
+        (
             "a type of Rust's own name",
             vec![
                 ("/$defs/String".into(), json!({ "type": "boolean" })),
@@ -2451,7 +2529,10 @@ streams:
 $defs:
   ShareId: { type: string, minLength: 1, maxLength: 40 }
   Subject: { type: string, minLength: 1, maxLength: 200 }
-  Audience: { type: string, enum: [person, thread, everyone] }
+  Audience:
+    type: string
+    enum: [person, thread, everyone]
+    x-words: { person: One person, thread: A thread, everyone: Everyone here }
   ShareChange:
     type: object
     additionalProperties: false

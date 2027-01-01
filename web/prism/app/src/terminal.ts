@@ -12,10 +12,10 @@
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el, focuses } from "./dom.ts";
 import { following } from "./following.ts";
-import type { Act } from "./gen/program.ts";
+import type { Input } from "./gen/program.ts";
 import type { Kernel } from "./kernel.ts";
 import { reading } from "./reading.ts";
-import type { Drawing, Row, Screen, Size } from "./screen.ts";
+import type { Drawing, Piece, Row, Screen, Size } from "./screen.ts";
 
 /** What a terminal is where nothing says how much room there is. */
 const USUAL: Size = { columns: 80, rows: 24 };
@@ -33,13 +33,13 @@ const HEARD_MOST = 600;
 /** How long nothing comes before what a program writes is taken to be of now: a home says first what it holds of before. */
 const OF_NOW_MS = 300;
 /**
- * How often a person's home is called with what they type. It takes 120 calls of this kind a minute, of which this leaves
- * it a few. What is typed while one is under way goes with the next, and the more of them went, the more waits for one.
+ * How long after one call with what is typed the next one goes, with whatever was typed meanwhile. A home takes 1,200 a
+ * minute for one terminal, of which this leaves some to its sizes and to another window of it.
  */
-const CALLS = { burst: 40, a_second: 1, apart_ms: 30, slower_ms: 1_000 };
+const APART_MS = 60;
 /** How often a program is answered: one that asks without an end takes nothing of its person's from them. */
-const ANSWERS = { burst: 10, a_second: 0.2 };
-/** The most letters that one call types, which are 65,536 bytes at most, and that wait to be typed. */
+const ANSWERS = { burst: 10, a_second: 1 };
+/** The most letters that one call types, which are 65,536 bytes at most, and that wait to be typed: no more than a terminal takes in a minute. */
 const PIECE = 16_000;
 const MOST_TYPED = 1_000_000;
 /** What stands in the field while nothing is typed: some keyboards say Backspace by what is gone from there alone. */
@@ -58,13 +58,17 @@ const isMac = (): boolean => /^Mac/.test(globalThis.navigator?.platform ?? "");
 
 export interface Shown {
   program: string;
+  /** What its person knows it as, where that is not its name here. */
+  called?: string | undefined;
   session: string;
   /** At which size it was opened from here just now: then all that it writes is of now. */
   opened?: Size | undefined;
 }
 export interface Hears {
-  /** Does what its person did there. Resolves to nothing where it was not done, and says why itself. */
-  act(act: Act): Promise<unknown>;
+  /** Gives the program what its person typed. Resolves to nothing where it was not given, and says why itself. */
+  gives(input: Input): Promise<unknown>;
+  /** Asks its person whether to open an address that the program wrote, which they pressed. */
+  opens(address: string): void;
   /** The program wrote no more, and its session is over. */
   over(): void;
 }
@@ -102,7 +106,7 @@ export function sizeIn(place: HTMLElement): Size {
 }
 
 /** Everything that tells one drawn row from another. */
-const keyOf = ({ pieces, joins }: Row): string => JSON.stringify([joins, pieces.map(({ text, as }) => [text, as])]);
+const keyOf = ({ pieces, joins }: Row): string => JSON.stringify([joins, pieces]);
 const wordsOf = ({ pieces }: Row): string => pieces.map(({ text }) => text).join("");
 /** The letters of a row, without what marks it or counts in it. */
 const lettersOf = (row: Row): string => wordsOf(row).replace(/\P{L}/gu, "");
@@ -151,12 +155,12 @@ function linesOf(text: string): string[] {
 }
 
 /** Shows the terminal of a session and has its person type to it, until `end`. */
-export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, session, opened }: Shown, on: Hears): Terminal {
-  const words = el("span", {}, `Your keys go to ${program}. Press Ctrl+M to leave it.`);
+export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, called = program, session, opened }: Shown, on: Hears): Terminal {
+  const words = el("span", {}, `Your keys go to ${called}. Press Ctrl+M to leave it.`);
   const described = `typing-${session}`;
   words.setAttribute("id", described);
-  const log = screenOf(program);
-  const field = el("textarea", { class: "types", "aria-label": `Type to ${program}`, "aria-describedby": described, autocomplete: "off", autocorrect: "off", autocapitalize: "none", spellcheck: "false", rows: "1" });
+  const log = screenOf(called);
+  const field = el("textarea", { class: "types", "aria-label": `Type to ${called}`, "aria-describedby": described, autocomplete: "off", autocorrect: "off", autocapitalize: "none", spellcheck: "false", rows: "1" });
   const follow = following(log);
   const said = el("p", { class: "unseen", role: "status" });
   const notes = el("p", { class: "quiet", role: "status" });
@@ -178,7 +182,14 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     element: HTMLElement;
     row: Row;
     key: string;
+    /** Where the keyboard comes to an address in it. */
+    stops: HTMLElement[];
   }
+  /** Where each of those leads. */
+  const leads = new WeakMap<Element, string>();
+  /** Whether the program had the keyboard as somebody pressed on its screen. */
+  let isTypedTo = false;
+  log.addEventListener("pointerdown", () => void (isTypedTo = document.activeElement === field));
   let before: Drawn[] = [];
   let rows: Drawn[] = [];
   let drawnAt = 0;
@@ -186,14 +197,47 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   let letter = { width: 0, height: 0 };
 
   /** A row as text: the browser breaks a line that goes on where the program's screen did, so whoever copies it has it whole. */
-  function fills(element: HTMLElement, row: Row, isFirst: boolean): void {
-    element.replaceChildren(...(isFirst || row.joins ? [] : ["\n"]), ...row.pieces.map(({ text, as }) => (as === "" ? text : el("span", { class: as }, text))));
+  function fills(drawn: Drawn, isFirst: boolean): void {
+    const { joins, pieces } = drawn.row;
+    drawn.stops = [];
+    let last: { of: Piece["address"]; element: HTMLElement } | undefined;
+    drawn.element.replaceChildren(...(isFirst || joins ? [] : ["\n"]), ...pieces.flatMap(({ text, as, address }) => {
+      const made = as === "" ? text : el("span", { class: as }, text);
+      if (!address) return [made];
+      // Its letters may look one way and another.
+      if (last && last.of === address) return last.element.append(made), [];
+      last = { of: address, element: leadsTo(drawn, address) };
+      last.element.append(made);
+      return [last.element];
+    }));
+  }
+  /** What is pressed of an address in one row. It stands in several where it is long: the keyboard comes to it once, at its beginning, which says all of it. */
+  function leadsTo(drawn: Drawn, { to, isFirst }: NonNullable<Piece["address"]>): HTMLElement {
+    const made = el("span", { class: "address", title: to, ...(isFirst ? { role: "link", tabindex: "0", "aria-label": to } : { "aria-hidden": "true" }) });
+    const opens = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      on.opens(to);
+    };
+    // Whoever marks some of it to copy it opens nothing, and whoever typed to the program goes on with that: a code is to be pasted there next.
+    made.addEventListener("click", (event) => {
+      if (isMarkedIn(log)) return;
+      if (isTypedTo) focuses(field, { preventScroll: true });
+      opens(event);
+    });
+    made.addEventListener("keydown", (event) => void (event.key === "Enter" && opens(event)));
+    if (isFirst) {
+      drawn.stops.push(made);
+      leads.set(made, to);
+    }
+    return made;
   }
   function draws(): void {
     isAsked = false;
     if (!screen || isEnded) return;
     drawnAt = performance.now();
     const drawing = screen.drawing(!isOver);
+    const at = document.activeElement;
     hears(drawing);
     follow.shortens(() => takes(drawing));
     drawing.rows.forEach((row, nth) => {
@@ -201,29 +245,38 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
       const key = `${isFirst}${keyOf(row)}`;
       const is = rows[nth];
       if (is?.key === key) return;
-      const element = is?.element ?? el("span");
-      fills(element, row, isFirst);
-      if (!is) now.append(element);
-      rows[nth] = { element, row, key };
+      const drawn = (rows[nth] = { element: is?.element ?? el("span"), row, key, stops: [] });
+      fills(drawn, isFirst);
+      if (!is) now.append(drawn.element);
     });
     for (const gone of rows.splice(drawing.rows.length)) gone.element.remove();
     places(drawing.caret);
     follow.grows();
+    // Whoever had come to an address is at it still, wherever it is drawn now.
+    const to = at && !at.isConnected ? leads.get(at) : undefined;
+    if (to !== undefined) focuses([...before, ...rows].flatMap(({ stops }) => stops).find((stop) => leads.get(stop) === to) ?? log, { preventScroll: true });
   }
   /** Puts the rows that left the screen over it, and lets go of those past keeping. */
-  function takes({ past: more, isAnew, kept }: Drawing): void {
+  function takes({ past: more, isAnew, again, kept }: Drawing): void {
     if (isAnew) {
       past.replaceChildren();
       before = [];
     }
+    again.forEach((row, nth) => {
+      const at = before.length - again.length + nth;
+      const drawn = before[at];
+      if (!drawn || keyOf(drawn.row) === keyOf(row)) return;
+      drawn.row = row;
+      fills(drawn, at === 0);
+    });
     const gone = Math.max(0, before.length + more.length - kept);
     for (const one of before.splice(0, gone)) one.element.remove();
     const first = before[0];
-    if (gone > 0 && first) fills(first.element, first.row, true);
+    if (gone > 0 && first) fills(first, true);
     const made = more.slice(Math.max(0, more.length - kept)).map((row, nth) => {
-      const element = el("span");
-      fills(element, row, before.length === 0 && nth === 0);
-      return { element, row, key: "" };
+      const drawn: Drawn = { element: el("span"), row, key: "", stops: [] };
+      fills(drawn, before.length === 0 && nth === 0);
+      return drawn;
     });
     past.append(...made.map(({ element }) => element));
     before.push(...made);
@@ -280,15 +333,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   let isTheirs = opened !== undefined;
   let waits = "";
   let isSending = false;
-  let calls = { left: CALLS.burst, at: performance.now() };
   let answered = { left: ANSWERS.burst, at: performance.now() };
-  /** How long the next call waits. */
-  function rests(): number {
-    const at = performance.now();
-    calls = { left: Math.min(CALLS.burst, calls.left + ((at - calls.at) / 1_000) * CALLS.a_second), at };
-    const spent = 1 - calls.left / CALLS.burst;
-    return Math.max(CALLS.apart_ms + spent ** 2 * CALLS.slower_ms, calls.left < 1 ? ((1 - calls.left) / CALLS.a_second) * 1_000 : 0);
-  }
   async function sends(): Promise<void> {
     if (isSending) return;
     isSending = true;
@@ -297,11 +342,10 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
       const end = /[\ud800-\udbff]/.test(waits[PIECE - 1] ?? "") ? PIECE - 1 : PIECE;
       const piece = waits.slice(0, end);
       waits = waits.slice(end);
-      calls.left -= 1;
-      const isDone = await on.act({ write: { session, base64: toBase64(new TextEncoder().encode(piece)) } });
+      const isGiven = await on.gives({ base64: toBase64(new TextEncoder().encode(piece)) });
       // What was typed after something that is lost would mean something else.
-      if (isDone === undefined) waits = "";
-      await new Promise((resolve) => setTimeout(resolve, rests()));
+      if (isGiven === undefined) waits = "";
+      await new Promise((resolve) => setTimeout(resolve, APART_MS));
     }
     isSending = false;
   }
@@ -309,7 +353,8 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     if (text === "" || !screen || isOver || isEnded) return;
     isTheirs = true;
     typedAt = performance.now();
-    if (waits.length + text.length > MOST_TYPED) return void (notes.textContent = "That is too much to paste here.");
+    follow.comes();
+    if (waits.length + text.length > MOST_TYPED) return void (notes.textContent = "That’s too much to paste here.");
     waits += text;
     void sends();
   }
@@ -335,7 +380,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     const more = pasted.length - PREVIEW;
     const yes = button(`Paste ${pasted.length} lines`, done(goes));
     asks.replaceChildren(
-      el("p", {}, `Paste these ${pasted.length} lines? ${program} may act on each as it comes.`),
+      el("p", {}, `Paste these ${pasted.length} lines? ${called} may act on each one as it arrives.`),
       el("pre", {}, [...pasted.slice(0, PREVIEW), ...(more > 0 ? [`… and ${more} more`] : [])].join("\n")),
       el("div", { class: "acts" }, yes, button("Don’t paste", done())),
     );
@@ -347,7 +392,9 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     if (value === STANDS) return;
     field.value = STANDS;
     if (value === "") return types("\u007f");
-    const text = value.startsWith(STANDS) ? value.slice(STANDS.length) : value;
+    // What stands there is behind what was typed where the caret had come to be before it.
+    const isBehind = value.endsWith(STANDS) && field.selectionEnd < value.length;
+    const text = isBehind ? value.slice(0, -STANDS.length) : value.startsWith(STANDS) ? value.slice(STANDS.length) : value;
     if (text.includes("\n")) pastes(text);
     else types(text);
   }
@@ -368,7 +415,6 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     const text = screen?.key(event, isMac());
     if (text === undefined) return;
     takes();
-    follow.comes();
     types(text);
   });
   field.addEventListener("input", (event) => void ((event as InputEvent).isComposing || writes()));
@@ -383,7 +429,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   // Whoever presses on the screen types there, unless they marked something on it.
   log.addEventListener("click", () => void (isOver || isMarkedIn(log) || focuses(field, { preventScroll: true })));
   for (const [key, label, name] of KEYS) {
-    const made = button(label, () => types(screen?.key({ key, code: key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false }, false) ?? ""), { "aria-label": name });
+    const made = button(label, () => types(screen?.key({ key, code: key, keyCode: 0, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => false }, false) ?? ""), { "aria-label": name });
     // The field keeps the keyboard, and a phone the one on its screen.
     made.addEventListener("pointerdown", (event) => event.preventDefault());
     keys.append(made);
@@ -407,7 +453,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     }
     if ((isSame && !isFirst) || isOver || !found) return;
     // It may be over by now, which is said where that is heard.
-    void kernel.call("program.session", { program, act: { resize: { session, ...size } } }).catch(() => {});
+    void kernel.call("program.input", { program, session, input: { size } }).catch(() => {});
   }
   const sizes = new ResizeObserver(() => {
     clearTimeout(settling);
@@ -420,7 +466,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   function misses(from: { missed: number }): void {
     missed += from.missed;
     from.missed = 0;
-    notes.textContent = `${missed.toLocaleString("en")} bytes were written too fast to show.`;
+    notes.textContent = `${missed === 1 ? "1 byte was" : `${missed.toLocaleString("en")} bytes were`} written too fast to show.`;
   }
   let nowIs: ReturnType<typeof setTimeout> | undefined;
   /** What is read from its beginning is first of before. */
@@ -444,9 +490,10 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
         reads("breaks");
       } else {
         isOver = field.disabled = true;
-        for (const key of keys.children) (key as HTMLButtonElement).disabled = true;
-        notes.textContent = `It ended${item.ended.reason ? `: ${item.ended.reason}` : ""}`;
+        notes.textContent = item.ended.reason || "It ended.";
         element.classList.add("over");
+        typing.remove();
+        field.removeAttribute("aria-describedby");
         asks.replaceChildren();
         if (document.activeElement === field || document.activeElement === document.body) leaves();
         changes();
@@ -471,7 +518,9 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     else screen.write(what);
   }
 
-  const element = el("div", { class: "terminal-view" }, el("div", { class: "typing" }, field, follow.element), el("div", { class: "acts" }, el("p", { class: "quiet leaves" }, words), keys), asks, notes, output.element, said);
+  /** What there is to know and to press for whoever types. */
+  const typing = el("div", { class: "acts" }, el("p", { class: "quiet leaves" }, words), keys);
+  const element = el("div", { class: "terminal-view" }, el("div", { class: "typing" }, field, follow.element), typing, asks, notes, output.element, said);
   /** Puts an empty screen there, once it was read how to keep one. */
   function opens(): void {
     if (!piece) return;
@@ -483,7 +532,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     try {
       piece = await import("./screen.ts");
     } catch {
-      if (!isEnded) notes.replaceChildren("The terminal could not be loaded. ", button("Try again", begins));
+      if (!isEnded) notes.replaceChildren("The terminal couldn’t be loaded. ", button("Try again", begins));
       return;
     }
     if (isEnded) return;

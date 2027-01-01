@@ -213,7 +213,7 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   answers({ name: "sam" });
   await settle();
   const [unsaid] = kernel.system.elements as [FakeElement];
-  assert.deepEqual([unsaid.textContent, unsaid.querySelectorAll("button").map((made) => made.textContent)], ["https://home.example Your CYFR didn’t say who is signed in. Try again", ["Try again"]]);
+  assert.deepEqual([unsaid.textContent, unsaid.querySelectorAll("button").map((made) => made.textContent)], ["https://home.example This CYFR didn’t say who is signed in. Try again", ["Try again"]]);
   kernel.clock.advance(GUARD_MS);
   press("Allow once");
   assert.deepEqual(settled(), []);
@@ -240,7 +240,7 @@ test("a link's page says in the middle of it what the link does and where its pe
   for (const { page, door, word, says } of links) {
     const kernel = await document_({ page, fragment: word });
     const [outside] = kernel.stage.elements as [FakeElement];
-    assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [["h2", says], ["p", does[page as keyof typeof does]], ["p", "You sign in with your account at accounts.example and come back here."], ["button", says]], page);
+    assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [["h2", says], ["p", does[page as keyof typeof does]], ...(page === "/invite" ? [["p", "Whoever runs the computer this CYFR is on could read what you keep here."]] : []), ["p", "You sign in with your account at accounts.example and come back here."], ["button", says]], page);
     // Its button is the one in the bar: it asks the link's door, and leaves for the account's pages.
     (outside.elements.at(-1) as FakeElement).click();
     await settle();
@@ -330,7 +330,7 @@ test("a page that opening anew did not change says which is the older of it and 
   kernel.home.last.heard.open();
   kernel.home.say(another);
   kernel.end();
-  const [homes, pages, neither] = ["Your CYFR is older than this page. Update it.", "This page is older than your CYFR. Reload it.", "This page doesn’t match your CYFR. Reload it."];
+  const [homes, pages, neither] = ["This CYFR is older than this page. Update it.", "This page is older than this CYFR. Reload it.", "This page doesn’t match this CYFR. Reload it."];
   const says = async (page: string, release: unknown, said: string | undefined) => {
     (globalThis as { CYFR_RELEASE?: string }).CYFR_RELEASE = page;
     // In the same tab, which was left for this page once already.
@@ -414,7 +414,7 @@ test("a revoke leaves no frame mounted: sign-in stands alone", async () => {
   // The card closing tells the layer nothing is open, and that loads no application again.
   assert.deepEqual(kernel.frames(), []);
   assert.deepEqual([kernel.system.open, kernel.form.open, kernel.signIn.hidden], [false, false, false]);
-  assert.equal(kernel.status.textContent, "Sign in to open your CYFR.");
+  assert.equal(kernel.status.textContent, "Sign in to open this CYFR.");
   kernel.clock.advance(60_000);
   await settle();
   assert.deepEqual(kernel.frames(), []);
@@ -569,7 +569,7 @@ test("whoever comes back from signing for a publication hears how it ended: wher
     [no("release_not_taken", DOWN), "The registry took this version down", `${DOWN} It is ${where}.`],
     [no("release_not_there", "It has none such."), "The registry no longer has this version", `It has none such. It is ${where}.`],
     // The same call again, of which the home cannot say what the first came to: never that it was done.
-    [no("call_in_progress", "This is still being done. Ask again in a moment.", "unavailable"), "This may have been published", `Your CYFR is still publishing it. ${look}`],
+    [no("call_in_progress", "This is still being done. Ask again in a moment.", "unavailable"), "This may have been published", `This CYFR is still publishing it. ${look}`],
     [no("answer_lost", "What was asked may or may not have happened.", "uncertain"), "This may have been published", look],
     [no("confirmation_used", "This confirmation was already used."), "This may have been published", `Another window sent it, and shows what happened. ${look}`],
     // Once the release was handed over, anything but that it was taken or a plain no is not known.
@@ -622,7 +622,7 @@ test("the application is told once that what its person signed for is done, and 
     ["app1", { refusal: { class: "uncertain", reason: "answer_lost", message: "What was asked may or may not have happened.", stage: "once" } }, false, false, ["That may have been done", "What was asked may or may not have happened."]],
     ["app1", { refusal: { class: "conflict", reason: "confirmation_used", message: "Used.", stage: "handler" } }, false, false, ["This was done in another window."]],
     // One that is made again while the first is at work was not refused: it is not handed back to be sent once more.
-    ["app1", { refusal: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" } }, false, false, ["Your CYFR is still doing this", "Open the page again in a moment, and check whether it is there before you do it again."]],
+    ["app1", { refusal: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" } }, false, false, ["This CYFR is still doing this", "Open the page again in a moment, and check whether it is there before you do it again."]],
     ["app1", { refusal: { class: "conflict", reason: "changed", message: "It was changed.", stage: "handler" } }, false, true, ["That wasn’t done", "It was changed."]],
   ];
   for (const [from, outcome, isDone, isHanded, says] of cases) {
@@ -669,7 +669,7 @@ test("a program that was added for a person's Aqua is told to the application th
 });
 
 test("while what was signed for is at work its word stands over the page and in the bar until it has ended: nothing closes it, nothing is begun meanwhile, and how it ended takes its place", async () => {
-  const WORKS = ["Your CYFR is working on it…", "The result shows here."];
+  const WORKS = ["This CYFR is working on it…", "The result shows here."];
   const begins = async () => {
     const back = await comesBack({ from: "app1" });
     const app = application(back);
@@ -773,7 +773,7 @@ test("a publication that is at work says that it can take minutes and where its 
   const back = await comesBack({ op: "entry.publish", args, title: "Publish this", from: "app1" });
   application(back);
   const says = () => back.form.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
-  assert.deepEqual(says(), ["Your CYFR is working on it…", "The result shows here.", LONG]);
+  assert.deepEqual(says(), ["This CYFR is working on it…", "The result shows here.", LONG]);
   back.home.last.heard.close();
   await settle();
   // Another tab does not reach the home either.
@@ -781,7 +781,7 @@ test("a publication that is at work says that it can take minutes and where its 
   back.clock.advance(250);
   back.home.greet("app1", "act_1", SESSION);
   await settle();
-  assert.deepEqual(says(), ["Your CYFR is working on it…", "The result shows here.", LONG]);
+  assert.deepEqual(says(), ["This CYFR is working on it…", "The result shows here.", LONG]);
   back.end();
   const other = await comesBack({ from: "app1" });
   application(other);
@@ -1260,7 +1260,7 @@ test("a word the tab kept is offered to nobody who is signed in: a browser may b
       assert.deepEqual([kernel.posts, [...store.held]], [[], []], at);
       // Signed out of later, the page is at sign-in, and the word is no more.
       kernel.home.say({ t: "revoke", reason: "signed_out" });
-      assert.deepEqual([kernel.signIn.textContent, kernel.status.textContent], ["Sign in", "Sign in to open your CYFR."], at);
+      assert.deepEqual([kernel.signIn.textContent, kernel.status.textContent], ["Sign in", "Sign in to open this CYFR."], at);
     }
   }
 });
@@ -1287,7 +1287,7 @@ test("a door that is not reached was handed nothing: the word is there to try ag
     const store = new FakeStore();
     store.setItem("cyfr.handoff", handoff);
     const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", unreached: true });
-    assert.deepEqual([kernel.signIn.textContent, kernel.status.textContent, [...store.held]], [says, "Your CYFR couldn’t be reached.", [["cyfr.handoff", handoff]]]);
+    assert.deepEqual([kernel.signIn.textContent, kernel.status.textContent, [...store.held]], [says, "This CYFR couldn’t be reached.", [["cyfr.handoff", handoff]]]);
   }
 });
 
@@ -1323,7 +1323,7 @@ test("a word is gone from the tab before its door hears it, and one that is refu
 
     // A link is not called dead for a reason that passes: a home that is busy, a signature whose time ran out, an answer that cannot be read. It says so, the tab keeps the word, and its button can be pressed again.
     const passing: [Json | boolean, string][] = [
-      [{ class: "unavailable", reason: "busy", message: "Your CYFR is busy. Try again in a moment.", stage: "handler" }, "Your CYFR is busy. Try again in a moment."],
+      [{ class: "unavailable", reason: "busy", message: "This CYFR is busy. Try again in a moment.", stage: "handler" }, "This CYFR is busy. Try again in a moment."],
       [{ class: "forbidden", reason: "signature_refused", message: "That didn’t sign you in. Try again.", stage: "handler" }, "That didn’t sign you in. Try again."],
       [true, "That didn’t sign you in. Try again."],
     ];
@@ -1414,7 +1414,7 @@ test("a home that is busy is handed a link again until it reads it, and one that
     await waits(clock, 9);
     const stayed = await staying;
     assert.deepEqual([stayed.posts.length, stayed.home.sockets.length], [10, 0]);
-    assert.deepEqual([stayed.signIn.textContent, stayed.signIn.hidden, stayed.status.textContent], [says, false, "Your CYFR is busy. Try again in a moment."]);
+    assert.deepEqual([stayed.signIn.textContent, stayed.signIn.hidden, stayed.status.textContent], [says, false, "This CYFR is busy. Try again in a moment."]);
     // Pressed, it asks the link's own door, and leaves with the link's word.
     stayed.signIn.click();
     await settle();
@@ -1447,7 +1447,7 @@ test("signing out is asked once for a press, however busy the home is", async ()
   kernel.home.greet();
   kernel.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await waits(kernel.clock, 3);
-  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You are still signed in. Your CYFR couldn’t be reached."]);
+  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You are still signed in. This CYFR couldn’t be reached."]);
 });
 
 test("a sign-in at a busy home is said to wait, and goes on once the home reads it", async () => {
@@ -1457,7 +1457,7 @@ test("a sign-in at a busy home is said to wait, and goes on once the home reads 
   const { textContent: stood } = kernel.status;
   kernel.signIn.click();
   await settle();
-  assert.deepEqual([kernel.status.textContent, kernel.left], ["Your CYFR is busy. Trying again…", []]);
+  assert.deepEqual([kernel.status.textContent, kernel.left], ["This CYFR is busy. Trying again…", []]);
   kernel.clock.advance(3_000);
   await settle();
   assert.deepEqual([kernel.status.textContent, kernel.left], [stood, ["https://accounts.example/account/sign#cmVxdWVzdA"]]);
@@ -1475,7 +1475,7 @@ test("an application that loads and says nothing is loaded again, and one that s
   first?.dispatch("load");
   passes(3_000);
   assert.notEqual(kernel.stage.elements[0], first);
-  assert.deepEqual([kernel.frames(), kernel.status.textContent], [[["iframe", "/_app/app1/index.html"]], "Your CYFR is busy. Trying again…"]);
+  assert.deepEqual([kernel.frames(), kernel.status.textContent], [[["iframe", "/_app/app1/index.html"]], "This CYFR is busy. Trying again…"]);
   // The next is given longer.
   const [second] = kernel.stage.elements;
   const app = application(kernel);
@@ -1507,7 +1507,7 @@ test("a link whose word is none opens nothing, and the page is as it ever is", a
       // With no session it stands at sign-in, and says why the link did nothing.
       kernel.home.last.heard.open();
       kernel.home.say({ t: "revoke", reason: "no_session" });
-      assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden, kernel.signIn.textContent], [link ? "This link doesn’t work." : "Sign in to open your CYFR.", false, "Sign in"], page + fragment);
+      assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden, kernel.signIn.textContent], [link ? "This link doesn’t work." : "Sign in to open this CYFR.", false, "Sign in"], page + fragment);
       kernel.signIn.click();
       await settle();
       assert.deepEqual(kernel.posts.map(([path]) => path), ["/auth/sign-in"]);
@@ -1754,7 +1754,7 @@ test("what the bar asks says that it waits while the kernel does not know who is
   kernel.clock.now += GUARD_MS;
   copy();
   await settle();
-  assert.deepEqual([kernel.copied, question().endsWith(" This waits until your CYFR says who is signed in.")], [[], true]);
+  assert.deepEqual([kernel.copied, question().endsWith(" This waits until this CYFR says who is signed in.")], [[], true]);
   // It is asked again in a while. Once the home says who it is, the bar says so no more and its yes is taken.
   kernel.home.account = SAM_ACCOUNT;
   kernel.clock.advance(2_000);
@@ -1835,13 +1835,14 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   await settle();
   assert.deepEqual([key("Pause").disabled, page.activeElement === key("Pause")], [false, true]);
 
-  // Its row is drawn anew once it is done, with another of its keys having the focus by then.
+  // Its row is drawn anew once it is done and read, and another of its keys, which had the focus by then, goes with that.
   kernel.clock.advance(GUARD_MS);
   key("Pause").click();
   const [again] = await reads();
   focuses(key("Let it allow cards once"));
+  Object.assign(channel, { state: "suspended", reason: "paused", allow_once: true });
   kernel.home.say({ t: "ret", id: again?.id, ok: { done: {} } });
-  await settle();
+  await reads();
   assert.deepEqual([key("Pause"), ...flickers()], [undefined, ...STAYS]);
 
   // Continue is disabled while an invitation is asked for, with the field beside it.
@@ -2049,7 +2050,7 @@ test("a revoke while a signed card is being settled opens nothing over sign-in a
   assert.deepEqual([kernel.form.open, kernel.system.open, kernel.frames(), kernel.signIn.hidden], [false, false, [], false]);
   // What the tab kept for its person is not kept for whoever signs in next.
   assert.deepEqual([...store.held], []);
-  assert.equal(kernel.status.textContent, "Sign in to open your CYFR.");
+  assert.equal(kernel.status.textContent, "Sign in to open this CYFR.");
 });
 
 test("the tab's title says that something is unread, and not what, for as long as the application that said so is there", async () => {
@@ -2322,7 +2323,7 @@ test("a tab with no room to keep a call to sign for answers the application and 
   await until(() => replies().length === 1);
   assert.deepEqual([replies()[0]?.refusal.reason, replies()[0]?.refusal.message], [
     "not_kept",
-    "This browser couldn’t keep what your CYFR asks you to sign. Cancel the card, and try again.",
+    "This browser couldn’t keep what this CYFR asks you to sign. Cancel the card, and try again.",
   ]);
   const other = "card_01a09fee-045b-770b-b745-a62792bb8799";
   const kept = t.mock.method(Map.prototype, "set");
@@ -2350,7 +2351,7 @@ test("signing out is asked at the home's own door, and only a session is offered
   refusing.home.greet();
   refusing.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await settle();
-  assert.equal(refusing.status.textContent, "You are still signed in. Your CYFR couldn’t be reached.");
+  assert.equal(refusing.status.textContent, "You are still signed in. This CYFR couldn’t be reached.");
   refusing.end();
 });
 
@@ -3008,5 +3009,36 @@ test("whoever closes a form while it asks hears how that ended, over nothing the
       assert.deepEqual([over.title(), over.kernel.signIn.hidden], [undefined, another], `${waits ? "it waited" : "it was on its way"}, ${another ? "another" : "none"}`);
       over.kernel.end();
     }
+  }
+});
+
+test("a press that is sent again to a home that began anew is answered: on the question where it waits yet, and else in the bar by its name", async () => {
+  const OF = {
+    busy: { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" },
+    expired: { class: "conflict", reason: "card_settled", message: "This card has expired.", stage: "handler" },
+    lost: { class: "uncertain", reason: "answer_lost", message: "What was asked may or may not have happened.", stage: "once" },
+  };
+  for (const [what, refusal] of Object.entries(OF)) {
+    const kernel = await document_();
+    const { home, clock, system, status } = kernel;
+    home.greet("app1", "act_1");
+    const show = () => home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...line } });
+    show();
+    home.say({ t: "ret", id: home.sent.findLast(({ op }) => op === "athanor.get")?.id, ok: { athanor: { ...SAM, name: "sam" } } });
+    await settle();
+    clock.advance(GUARD_MS);
+    system.querySelectorAll("button").find((made) => made.textContent === "Deny")?.click();
+    const first = home.sent.find(({ op }) => op === "system.settle") as Json;
+    home.last.heard.close();
+    clock.advance(8_000);
+    home.greet("app1", "act_2");
+    const second = home.sent.find(({ op }) => op === "system.settle") as Json;
+    assert.deepEqual([second.idem, system.open], [first.idem, false]);
+    const isThere = what === "busy";
+    if (isThere) show();
+    home.say({ t: "ret", id: second.id, refusal });
+    await settle();
+    assert.deepEqual([system.open && system.textContent.includes(refusal.message), status.textContent], isThere ? [true, ""] : [false, `${line.title}: ${refusal.message}`], what);
+    kernel.end();
   }
 });

@@ -6,12 +6,12 @@
 // these are two steps that lead the page of the Aqua, and after that they
 // are folded under its crew.
 
-import { button, el, focuses } from "../dom.ts";
+import { button, comesBack, el, focuses } from "../dom.ts";
 import type { Brain } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
 import { type Keyed, goesThere, keyed, keysOf } from "../keyed.ts";
 import { KNOWN, type Service, SERVICES, knownOf, need } from "../known.ts";
-import { type Ground, type Page, fills, isAt, metadata, onceFree, pill, row, turns } from "../parts.ts";
+import { type Ground, type Page, fills, inRow, isAt, metadata, onceFree, pill, row, turns } from "../parts.ts";
 import { type Opener, type Sets, setsUp } from "../setup.ts";
 import { type Models, type Step, addable, away, isAquas, isReady, says, stand, standingsOf, titleOf } from "../standing.ts";
 import { uses } from "./aqua.ts";
@@ -22,10 +22,10 @@ const idOf = (one: Connected) => ("program" in one ? `program ${one.program.prog
 
 /**
  * Has `page` lead its person to an Aqua that answers: `leads` stands at its head until that is done, and `folded` has the
- * programs and the keys after `crew`, the part for the crew, from then on. `changed` has the crew read again. With `keys`
+ * programs and the keys after `crew`, the part for the crew, from then on. `changed` has the crew read again, and `stands` is told whether the Aqua is set up, as soon as that is known and as it becomes another. With `keys`
  * the way to add a key is brought into view.
  */
-export function connects(ground: Ground, page: Page, { crew, changed, keys }: { crew: HTMLElement; changed(): unknown; keys: boolean }): { leads: HTMLElement; folded: HTMLElement; end(): void } {
+export function connects(ground: Ground, page: Page, { crew, changed, stands: tells, keys }: { crew: HTMLElement; changed(): unknown; stands(isSet: boolean): void; keys: boolean }): { leads: HTMLElement; folded: HTMLElement; end(): void } {
   const { kernel } = ground;
   const standings = standingsOf(kernel);
   let programs: Program[] = [];
@@ -67,19 +67,24 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
     services.scrollIntoView?.({ block: "nearest" });
     focuses(services.querySelector("button"));
   };
-  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => (changed(), reads()), keys: toKeys }));
+  /** In its row, or where there is nothing more to do in that or it is folded away, at what there is to do by now. */
+  const at = (title: string): HTMLElement | undefined => {
+    if (isLeading || folded.open) return inRow(rowsOf, title) ?? (isLeading ? which : undefined);
+    return asks.disabled ? (folded.querySelector("summary") ?? undefined) : asks;
+  };
+  const sets = (of: Sets, begins?: Opener["begins"]) => void (window = setsUp(ground, page, of, { begins, changed: () => (changed(), reads()), keys: toKeys, at }));
   page.added = async (name) => {
     await reads();
     const program = programs.find(({ program }) => program === name);
-    if (program) sets({ program }, knownOf(program.command) && "install");
+    if (program) sets({ program, beside: programs }, knownOf(program.command) && "install");
   };
   const does = (program: Program, step: Step): unknown => {
     switch (step) {
       case "install":
       case "update":
-        return sets({ program }, "install");
+        return sets({ program, beside: programs }, "install");
       case "sign_in":
-        return sets({ program }, "sign_in");
+        return sets({ program, beside: programs }, "sign_in");
       case "ask":
         return standings.again(program);
       case "aqua":
@@ -87,17 +92,24 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
     }
   };
   let draws: (() => void)[] = [];
+  /** What the rows are of. */
+  let drawn = "";
   const there = el("div", { class: "rows" });
   const services = el("div", { class: "rows", id: "aqua-keys" });
   /** A row for each program: those that CYFR knows, in its order, whether or not they are there, and any other that is. */
   function rows(): void {
+    // What is there already stays, with whoever is at it.
+    const now = JSON.stringify([programs.map(({ program, revision }) => [program, revision]), used(), ...[has.own, has.lent].map((has) => [...has].map(({ title }) => title))]);
+    if (now === drawn) return;
+    drawn = now;
+    const was = rowsOf.contains(document.activeElement) ? document.activeElement?.closest(".row")?.querySelector("strong")?.textContent : undefined;
     draws = [];
     const missing = new Set(addable(programs));
     const aquas = programs.filter(isAquas);
     const rowOf = (program: Program) => {
       const at = stand(standings, program, () => used() === program.program, (step) => does(program, step));
       draws.push(at.draws);
-      const made = row(titleOf(program), metadata(at.state, at.version), at.next);
+      const made = row(titleOf(program, programs), metadata(at.state, at.version), at.next);
       made.append(at.why);
       return made;
     };
@@ -111,6 +123,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
       const isThere = has.own.has(service) || has.lent.has(service);
       return row(`${title} key`, metadata(isThere && pill(has.own.has(service) ? "Key added" : "Shared with you", "good"), `An API key for the host ${host}`), !isThere && adds);
     }));
+    if (was) focuses(inRow(rowsOf, was));
   }
 
   // ── the second step ────────────────────────────────────────
@@ -120,7 +133,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
       const is = standings.of(one);
       const state = is?.state === "asking" ? is.was : is?.state;
       return is !== undefined && state !== undefined && (isReady({ state }, one) || (state === "unknown" && listing.has(one.program)));
-    }).map((program): Connected => ({ title: titleOf(program), program })),
+    }).map((program): Connected => ({ title: titleOf(program, programs), program })),
     ...SERVICES.filter((service) => has.own.has(service) || has.lent.has(service)).map((service): Connected => ({ title: `${service.title} key`, service })),
   ];
   const which = el("select", {});
@@ -215,6 +228,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
     for (const draw of draws) draw();
     if (!isRead) return;
     const { word, tone, isSet, asks: canAsk } = stands();
+    tells(isSet);
     if (state.textContent !== word) state.replaceChildren(...(word ? [pill(word, tone)] : []));
     asks.hidden = !isSet;
     asks.disabled = !canAsk;
@@ -243,26 +257,39 @@ export function connects(ground: Ground, page: Page, { crew, changed, keys }: { 
   }
   const ordered = () => programs.filter(isAquas).sort((one, other) => Number(other.program === used()) - Number(one.program === used()));
   const latest = turns();
-  async function reads(): Promise<void> {
+  let last: Promise<void> | undefined;
+  /**
+   * Reads how all of it is by now, and says where that could not be read. `quietly` leaves what the page says as it is:
+   * nobody asked. Resolves once the last reading there is was heard: what came of an earlier one is told to nobody.
+   */
+  const reads = (quietly = false): Promise<void> => (last = hears(quietly));
+  async function hears(quietly: boolean): Promise<void> {
     const isLast = latest();
     // What cannot be read of the keys keeps nobody from a program.
-    const found = await page.reads(() => Promise.all([kernel.call("program.list", {}), keyed(ground).catch(() => undefined), keysOf(ground).catch(() => undefined)]), "How your Aqua is set up couldn’t be read.");
-    if (!found || !isLast()) return;
+    const all = () => Promise.all([kernel.call("program.list", {}), keyed(ground).catch(() => undefined), keysOf(ground).catch(() => undefined)]);
+    const found = await (quietly ? all().catch(() => undefined) : page.reads(all, "How your Aqua is set up couldn’t be read."));
+    if (!isLast()) return last;
+    // Where it is not known, what was chosen is said as it was.
+    if (!found && !isRead) tells(true);
+    if (!found) return;
     const [list, is, keys] = found;
     [programs, aqua, isRead] = [list.programs.programs, is, true];
     const goes = (held: Parameters<typeof goesThere>[0]) => new Set(SERVICES.filter(({ host }) => goesThere(held, host)));
     has = { own: goes(keys?.own ?? []), lent: goes(keys?.offered ?? []) };
+    window?.sees(programs);
     rows();
     shows();
     standings.asks(ordered());
   }
   const unwatched = standings.watch(shows);
+  const isLeft = comesBack(() => void reads(true));
   void reads().then(() => void (keys && toKeys()));
   return {
     leads,
     folded,
     end() {
       unwatched();
+      isLeft();
       window?.closes();
     },
   };

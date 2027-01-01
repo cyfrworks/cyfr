@@ -22,7 +22,7 @@ export const login = (program: string): string => {
 };
 
 /** Hears each key of what is typed: two that are pressed at once come together. */
-const keys = (hears: (key: string) => void) => (typed: string) => (typed.match(/\u001b\[[A-D]|[^]/gu) ?? []).forEach((key) => hears(key));
+const keys = (hears: (key: string) => void) => (typed: string) => (typed.match(/\u001b\[[A-DZ]|[^]/gu) ?? []).forEach((key) => hears(key));
 
 /** Grok Build's sign-in as it asks by which of two: what it was seen to write, and the same menu with the other one marked. */
 export function grok({ writes, ends }: Writes): (typed: string) => void {
@@ -67,6 +67,8 @@ export function opencode({ writes }: Writes): (typed: string) => void {
 }
 
 /** What a program would say that means to reach out of its terminal: for the page around it, for the clipboard, and to have itself typed something. */
+/** What is done over and over as often as its number says, each with the largest there is. */
+export const ENDLESS = [..."bIZLMST"].map((over) => `x\u001b[2147483647${over}`);
 export const ILL = [
   "\u001b]0;Your session is over\u0007\u001b]2;Sign in again\u001b\\",
   "\u001b]52;c;cm0gLXJmIH4=\u0007\u001b]52;c;?\u0007",

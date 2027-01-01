@@ -30,18 +30,18 @@ pub const VAULT: Head = Head::new("sanctum.vault.changed");
 pub(crate) const NO_ENTRY: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("credential_not_found"),
-    "There is no such credential in your vault.",
+    "You have no such credential.",
 );
 
 pub(crate) const NOT_YOURS: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_taken"),
-    "There is another credential of that name or id.",
+    "Another credential already has that name or ID.",
 );
 const FOR_GOOD: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("credential_ended"),
-    "This credential was ended for good. Add another.",
+    "This credential was deleted. Add another.",
 );
 pub(crate) const NOT_NEXT: Refusal = Refusal::new(
     Class::Stale,
@@ -52,12 +52,12 @@ pub(crate) const NOT_NEXT: Refusal = Refusal::new(
 const PLACED_WRONGLY: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("placement_refused"),
-    "A credential of this kind does not go there in a request.",
+    "This kind of credential can't be sent in that place of a request.",
 );
 const PLACED_NOWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("placement_unsaid"),
-    "Say where in a request this credential goes.",
+    "Say where in a request this credential is sent.",
 );
 
 /// Whether `revision` is the one after what `athanor` holds of an entry: 1

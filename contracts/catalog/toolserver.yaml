@@ -6,7 +6,7 @@ owner: opus
 
 operations:
   toolserver.create:
-    summary: Connect a server whose tools your Aqua and your reagents may use.
+    summary: Connect a server whose tools your Aqua and your reagents can use.
     effect: write
     planes: [external]
     caller: person
@@ -33,12 +33,12 @@ operations:
     comes_to: { created: done }
     words:
       title: Connect this server
-      sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
-      labels: { server: Called, at: At, tools: Tools }
+      sentence: Its tools can be used for you, and what is sent to them leaves this CYFR.
+      labels: { server: Name, at: Address, tools: Tools }
 
   # Whole: what is left out is as it is for a new one.
   toolserver.update:
-    summary: Change how a tool server of yours is reached, or what it may offer.
+    summary: Change how a tool server of yours is reached, or which tools it may offer.
     effect: write
     planes: [external]
     caller: person
@@ -64,13 +64,13 @@ operations:
     comes_to: { updated: done }
     words:
       title: Change this server
-      sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
-      labels: { server: Called, at: At, tools: Tools }
+      sentence: Its tools can be used for you, and what is sent to them leaves this CYFR.
+      labels: { server: Name, at: Address, tools: Tools }
 
   # What a change replaces, whole and in its own words: `revision` goes back as
   # `seen`. A credential is named by its entry, and its secret is never said.
   toolserver.inspect:
-    summary: How a tool server of yours is reached, and what it may offer.
+    summary: How a tool server of yours is reached, and which tools it may offer.
     effect: read
     planes: [external]
     caller: person
@@ -166,7 +166,7 @@ operations:
   # At once, however long nobody used it, and it is answered once that is
   # known. It counts as a use: the server is asked now and then from here on.
   toolserver.check:
-    summary: Ask a tool server of yours again what it offers.
+    summary: Ask a tool server of yours again which tools it offers.
     effect: execute
     planes: [external]
     caller: person
@@ -193,7 +193,7 @@ operations:
           reason: { $ref: "#/$defs/FailingFor" }
     comes_to: { checked: done }
     words:
-      title: Ask this server again
+      title: Check this server again
       labels: { server: Server }
 
   toolserver.delete:
@@ -223,7 +223,7 @@ operations:
     comes_to: { deleted: done }
     words:
       title: Disconnect this server
-      sentence: Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that no other server is stops serving, and stays under Programs with its folder.
+      sentence: Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Automation → Programs with its folder.
       labels: { server: Server }
 
   # One whose answer was lost is not called again: asked for once more under
@@ -280,7 +280,7 @@ operations:
     comes_to: { returned: { done_unless: failed }, asked: asked }
     words:
       title: Use this tool
-      labels: { server: Server, tool: Tool, arguments: With, declared: Declared }
+      labels: { server: Server, tool: Tool, arguments: Input, declared: Version of the tool }
 
 $defs:
   CardId:

@@ -108,7 +108,6 @@ impl DecisionHandlers for Sanctum {
 #[cfg(test)]
 mod tests {
     use prima::PersonId;
-    use prima::digest::Digest;
 
     use super::*;
 
@@ -122,15 +121,12 @@ mod tests {
             named: "entry.publish".to_owned(),
             stream: false,
             scope: None,
-            digest: Digest::of(b""),
-            bytes: 0,
+            digest: None,
             idem: None,
-            keyed: false,
             admitted,
             refusal: None,
             at: 1,
             ended_at: Some(2),
-            answer_bytes: 0,
             came_to,
             read_scopes: None,
             more: 0,

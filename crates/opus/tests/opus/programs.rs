@@ -54,9 +54,9 @@ use arca::testkit::{Clock, opening_in};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
-    ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInspect,
-    ProgramInstall, ProgramList, ProgramOutput, ProgramRefusals, ProgramSession, ProgramUpdate,
-    program::Written,
+    ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInput,
+    ProgramInspect, ProgramInstall, ProgramList, ProgramOutput, ProgramRefusals, ProgramSession,
+    ProgramUpdate, program::Written,
 };
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
@@ -151,9 +151,8 @@ type Speaks = (Canceller, tokio::task::JoinHandle<Exit>);
 
 impl Tasks for Started {
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
-        // Whoever asks for a place waits for it, and may stop, and so it is with
-        // whoever has a program installed.
-        if matches!(name, "opus.place" | "opus.program_install") {
+        // Whoever asks for a place waits for it, and may stop.
+        if name == "opus.place" {
             tokio::spawn(work);
         } else {
             self.0.effect(name, work);
@@ -166,7 +165,10 @@ impl Tasks for Started {
 
     fn run(&self, name: &'static str, work: Work) {
         self.0.run(name, work);
-        if matches!(name, "opus.tools_program" | "opus.program_keys") {
+        if matches!(
+            name,
+            "opus.tools_program" | "opus.program_keys" | "opus.program_install"
+        ) {
             let (cancel, work) = self.0.take(name).expect("it was started now");
             let goes_on = tokio::spawn(work);
             self.1.lock().unwrap().push((cancel, goes_on));
@@ -186,8 +188,8 @@ struct Home {
     turns: Turns,
     clock: Clock,
     tasks: Arc<Inline>,
-    /// Each task that a server of tools was started by, or that passes on what
-    /// a program asks.
+    /// Each task that a server of tools was started by, that passes on what a
+    /// program asks, or that installs one.
     speaking: Arc<Mutex<Vec<Speaks>>>,
     who: Caller,
     me: PersonId,
@@ -514,8 +516,26 @@ impl Home {
         Ok(RunId::parse(session).unwrap())
     }
 
+    /// Gives a terminal what `args` say of it: letters, or its size.
+    async fn gives(&self, args: &Value) -> Result<(), GateRejection> {
+        self.gives_as(&self.who, args).await
+    }
+
+    async fn gives_as(&self, who: &Caller, args: &Value) -> Result<(), GateRejection> {
+        self.clock.advance_ms(1);
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramInput>(
+            who,
+            raw(args),
+            |call| Box::pin(async move { ProgramHandlers::input(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        assert_eq!(read(answered.await?.get()), json!({ "taken": {} }));
+        Ok(())
+    }
+
     async fn types(&self, name: &str, session: RunId, text: &str) -> Result<(), GateRejection> {
-        self.acts(raw(&typing(name, session, text))).await.map(drop)
+        self.gives(&typing(name, session, text.as_bytes())).await
     }
 
     async fn closes(&self, name: &str, session: RunId) -> Result<(), GateRejection> {
@@ -573,9 +593,13 @@ fn opening(name: &str) -> Value {
     json!({ "program": name, "act": { "open": { "columns": 80, "rows": 24 } } })
 }
 
-fn typing(name: &str, session: RunId, text: &str) -> Value {
-    let write = json!({ "session": session, "base64": b64::encode(text.as_bytes()) });
-    json!({ "program": name, "act": { "write": write } })
+fn typing(name: &str, session: RunId, bytes: &[u8]) -> Value {
+    json!({ "program": name, "session": session, "input": { "base64": b64::encode(bytes) } })
+}
+
+fn sizing(name: &str, session: RunId, columns: u64, rows: u64) -> Value {
+    let size = json!({ "columns": columns, "rows": rows });
+    json!({ "program": name, "session": session, "input": { "size": size } })
 }
 
 /// A terminal that shows whatever is typed, and ends at `exit`.

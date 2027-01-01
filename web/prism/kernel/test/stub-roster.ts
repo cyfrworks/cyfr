@@ -104,8 +104,6 @@ export function reads(op: string, args: Json): Json | undefined {
       return args.open ? { expected: { links: { app: PLAIN_LINK }, expires_at: Date.now() + 600_000 } } : { called_off: {} };
     case "door.expect":
       return args.open ? { expected: { account: args.account, links: { app: PLAIN_LINK }, expires_at: Date.now() + 600_000 } } : { called_off: { account: args.account } };
-    case "system.answers":
-      return { answers: { answers: [], more: false } };
     case "session.whose":
       return { whose: { account: "per_0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0ea11ce001" } };
     case "crew.list":

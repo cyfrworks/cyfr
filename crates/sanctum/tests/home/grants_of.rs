@@ -15,7 +15,8 @@ use sanctum::cards::{
     Allowed, Cards, Defined, Definition, EntryField, Program, ProgramKey, ProviderAsk, ToolServer,
 };
 use sanctum::testing::{
-    Shown, departs, disclosed, enters_anew, gives_to, lets, lets_in, makes, neighbour, renews,
+    Shown, defined, departs, disclosed, enters_anew, gives_to, lets, lets_in, makes, neighbour,
+    renews, suspends,
 };
 use sanctum::{Addresses, Reader, VaultEntry};
 
@@ -61,7 +62,7 @@ impl Operation for Connect {
     const DECL: &'static OpDecl = &defining(
         Self::NAME,
         ("server", "toolserver"),
-        &[("server", "Called"), ("at", "At")],
+        &[("server", "Name"), ("at", "Address")],
     );
     type Args = Any;
     type Answer = ();
@@ -77,8 +78,8 @@ impl Operation for Add {
         Self::NAME,
         ("program", "program"),
         &[
-            ("program", "Called"),
-            ("environment", "Environment"),
+            ("program", "Name"),
+            ("environment", "Environment variables"),
             ("keys", "Provider keys"),
         ],
     );
@@ -127,7 +128,7 @@ fn not_signed() -> Refusal {
     Refusal::new(
         Class::Conflict,
         Reason::new("confirmation_not_signed"),
-        "This was not confirmed.",
+        "This wasn't confirmed.",
     )
 }
 
@@ -135,7 +136,7 @@ fn no_credential() -> Refusal {
     Refusal::new(
         Class::NotFound,
         Reason::new("no_credential_fits"),
-        "No credential here fits this request.",
+        "No credential you can use fits this request.",
     )
 }
 
@@ -143,7 +144,7 @@ fn not_for_server() -> Refusal {
     Refusal::new(
         Class::InvalidArgument,
         Reason::new("server_credential_elsewhere"),
-        "No credential of your vault that you can use is that one and may be sent to this address.",
+        "There is no such credential that you can use and that may be sent to this address.",
     )
 }
 
@@ -166,21 +167,26 @@ fn docs() -> ToolServer {
     }
 }
 
+/// The variable `name`, which holds `field` of `entry`.
+fn field(name: &str, entry: &str, field: &str) -> EntryField {
+    EntryField {
+        variable: name.to_owned(),
+        entry: id(entry),
+        named: Some(field.to_owned()),
+    }
+}
+
 /// A program two variables of which are the one field of a credential, and
 /// one another's.
 fn coder() -> Program {
-    let field = |entry, field: &str| EntryField {
-        entry: id(entry),
-        named: Some(field.to_owned()),
-    };
     Program {
         name: "coder".to_owned(),
         server: "srv_1".to_owned(),
         definition: digest("coder, as it was signed for"),
         environment: vec![
-            field(OTHER, "token"),
-            field(KEY, "api_key"),
-            field(OTHER, "token"),
+            field("TOKEN", OTHER, "value"),
+            field("API_KEY", KEY, "value"),
+            field("AGAIN", OTHER, "value"),
         ],
         keys: Vec::new(),
     }
@@ -193,12 +199,14 @@ const MESSAGES: &str = "https://api.example.com/llm/v1/messages";
 
 fn key(entry: &str, url: &str) -> ProgramKey {
     ProgramKey {
+        provider: "Anthropic",
         entry: id(entry),
         url: url.to_owned(),
         placement: Placement::declared("authorization: Bearer {}"),
         asks: &[ProviderAsk {
             method: Method::Post,
             path: "/v1/messages",
+            is_of_model: true,
         }],
     }
 }
@@ -214,6 +222,13 @@ fn thinker() -> Program {
     }
 }
 
+fn thinker_with_none() -> Program {
+    Program {
+        keys: Vec::new(),
+        ..thinker()
+    }
+}
+
 /// What a person sends to connect `server`, or to add `program`.
 fn connects(server: &ToolServer) -> Value {
     let attached = json!({ "entry": server.entry, "header": "authorization" });
@@ -222,18 +237,26 @@ fn connects(server: &ToolServer) -> Value {
 }
 
 fn adds(program: &Program) -> Value {
-    let variables = program.environment.iter().enumerate();
+    let variables = program.environment.iter();
     let variables: Vec<_> = variables
-        .map(|(nth, it)| {
+        .map(|it| {
             let shown = json!({ "entry": it.entry, "field": it.field() });
-            json!({ "name": format!("V{nth}"), "is": { "credential": shown } })
+            json!({ "name": it.variable, "is": { "credential": shown } })
         })
         .collect();
     let keys = program.keys.iter();
     let keys: Vec<_> = keys
-        .map(|it| json!({ "provider": "anthropic", "url": it.url, "entry": it.entry }))
+        .map(|it| json!({ "provider": it.provider, "url": it.url, "entry": it.entry }))
         .collect();
     json!({ "program": program.name, "environment": variables, "keys": keys })
+}
+
+/// What a person sends for `definition`.
+fn sent(definition: &Definition) -> Value {
+    match definition {
+        Definition::ToolServer(server) => connects(server),
+        Definition::Program(program) => adds(program),
+    }
 }
 
 /// A home with Alice, who administers it, and Bob, who has two credentials
@@ -315,11 +338,18 @@ impl Two {
             cards.define(tx, &call, signed, &its)
         });
         defined.await?;
-        if let Definition::Program(program) = definition {
-            let mut programs = self.home.open.programs.lock().unwrap();
-            programs.insert(program.server.clone(), program.clone());
-        }
+        self.has(definition);
         Ok(())
+    }
+
+    /// What owns `definition` has it as it is.
+    fn has(&self, definition: &Definition) {
+        let named = match definition {
+            Definition::ToolServer(it) => (false, it.name.clone()),
+            Definition::Program(it) => (true, it.server.clone()),
+        };
+        let mut signed = self.home.open.signed.lock().unwrap();
+        signed.insert(named, definition.clone());
     }
 
     /// The same, by the call that is signed for a thing of its kind.
@@ -331,11 +361,7 @@ impl Two {
     }
 
     async fn defines(&self, definition: &Definition) -> Result<(), Refusal> {
-        let args = match definition {
-            Definition::ToolServer(server) => connects(server),
-            Definition::Program(program) => adds(program),
-        };
-        self.defines_by(args, definition).await
+        self.defines_by(sent(definition), definition).await
     }
 
     /// Both, given what they were signed for with.
@@ -522,11 +548,11 @@ async fn what_is_signed_for_is_given_its_credentials() {
         }),
         json!({
             "caller": "Program coder", "line": "secret",
-            "about": "Show api_key of “OpenAI”", "may_be_for_any": false,
+            "about": "Show value of “OpenAI”", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program coder", "line": "secret",
-            "about": "Show token of “Tokens”", "may_be_for_any": false,
+            "about": "Show value of “Tokens”", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program thinker", "line": "credential",
@@ -564,7 +590,7 @@ async fn what_is_signed_for_is_given_its_credentials() {
     // one row says each thing that was shown.
     let session = two.session();
     let row = |entry, field: &str| (id(entry), 1, field.to_owned());
-    let (token, key) = (row(OTHER, "token"), row(KEY, "api_key"));
+    let (token, key) = (row(OTHER, "value"), row(KEY, "value"));
     let reader = || Reader::Session(two.session());
     assert_eq!(disclosed(&two.home.sanctum, reader()).await, []);
     let shown = two.shows(him, &coder(), &session).await.unwrap();
@@ -594,13 +620,12 @@ async fn what_is_signed_for_is_given_its_credentials() {
 #[tokio::test]
 async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() {
     const BUNDLE: &str = "ent_01a09fee-045b-770b-b745-a62792bb8792";
+    const MORE: &str = "ent_01a09fee-045b-770b-b745-a62792bb8793";
     let two = Two::new().await;
-    two.keeps_a(CredentialKind::Bundle, BUNDLE, "App", true)
-        .await;
-    let field = |entry: &str, field: &str| EntryField {
-        entry: id(entry),
-        named: Some(field.to_owned()),
-    };
+    for (bundle, name) in [(BUNDLE, "App"), (MORE, "More")] {
+        two.keeps_a(CredentialKind::Bundle, bundle, name, true)
+            .await;
+    }
     let holds = |environment: Vec<EntryField>| Program {
         environment,
         ..coder()
@@ -610,37 +635,45 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
     // A server's signature, and a program that would be shown its key.
     let shown_key = program(Program {
         name: docs().name,
-        ..holds(vec![field(KEY, "api_key")])
+        ..holds(vec![field("V0", KEY, "value")])
     });
     let by_a_server = two.defines_under::<Connect>(connects(&docs()), &shown_key);
     assert_eq!(by_a_server.await, Err(not_signed()));
     // And a program's, for a server.
-    let mut named = adds(&holds(vec![field(KEY, URL)]));
+    let mut named = adds(&holds(vec![field("V0", KEY, URL)]));
     named["program"] = json!(docs().name);
     let a_server = Definition::ToolServer(docs());
     let by_a_program = two.defines_under::<Add>(named, &a_server);
     assert_eq!(by_a_program.await, Err(not_signed()));
 
     // One field of a bundle was shown, and another is asked for.
-    let signed = adds(&holds(vec![field(BUNDLE, "client_id")]));
-    let other_field = program(holds(vec![field(BUNDLE, "client_secret")]));
+    let signed = adds(&holds(vec![field("V0", BUNDLE, "client_id")]));
+    let other_field = program(holds(vec![field("V0", BUNDLE, "client_secret")]));
     let refused = two.defines_by(signed, &other_field).await;
     assert_eq!(refused, Err(not_signed()));
     // Two were shown, each with its own field.
-    let both = vec![field(BUNDLE, "client_id"), field(OTHER, "token")];
-    let swapped = vec![field(BUNDLE, "token"), field(OTHER, "client_id")];
-    let swapped = program(holds(swapped));
-    let refused = two.defines_by(adds(&holds(both.clone())), &swapped);
-    assert_eq!(refused.await, Err(not_signed()));
-    // A bundle whose field was not shown is given none of its fields, and a
-    // credential of one value is the value it has.
+    let both = vec![field("V0", BUNDLE, "client_id"), field("V1", MORE, "token")];
+    for others in [
+        [field("V0", BUNDLE, "token"), field("V1", MORE, "client_id")],
+        // And each in its own variable.
+        [field("V1", BUNDLE, "client_id"), field("V0", MORE, "token")],
+    ] {
+        let others = program(holds(others.into()));
+        let refused = two.defines_by(adds(&holds(both.clone())), &others);
+        assert_eq!(refused.await, Err(not_signed()));
+    }
+    // Where no field was shown none is given by its name, of a bundle or of a
+    // credential of one value.
     let unnamed = |entry: &str| {
         let shown = json!({ "name": "V0", "is": { "credential": { "entry": entry } } });
         json!({ "program": coder().name, "environment": [shown] })
     };
-    let of_a_bundle = program(holds(vec![field(BUNDLE, "client_secret")]));
-    let refused = two.defines_by(unnamed(BUNDLE), &of_a_bundle).await;
-    assert_eq!(refused, Err(not_signed()));
+    let of_a_bundle = program(holds(vec![field("V0", BUNDLE, "client_secret")]));
+    let of_one_value = program(holds(vec![field("V0", KEY, "value")]));
+    for (entry, its) in [(BUNDLE, of_a_bundle), (KEY, of_one_value)] {
+        let refused = two.defines_by(unnamed(entry), &its).await;
+        assert_eq!(refused, Err(not_signed()), "{entry}");
+    }
 
     // What was shown as a variable is attached nowhere, though it is called
     // by an address, and what was shown at an address is no variable's.
@@ -649,9 +682,9 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
         keys,
         ..coder()
     };
-    let variable = shown(vec![field(KEY, PROVIDER)], Vec::new());
+    let variable = shown(vec![field("V0", KEY, "value")], Vec::new());
     let attached = shown(Vec::new(), vec![key(KEY, PROVIDER)]);
-    let as_a_field = shown(vec![field(KEY, "anthropic")], Vec::new());
+    let as_a_field = shown(vec![field("Anthropic", KEY, "value")], Vec::new());
     for (signed, other) in [(&variable, &attached), (&attached, &as_a_field)] {
         let other = program(other.clone());
         let refused = two.defines_by(adds(signed), &other).await;
@@ -683,8 +716,47 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
 
     // Each as it was shown is given.
     assert_eq!(two.defines(&program(holds(both))).await, Ok(()));
-    let one = program(holds(vec![field(KEY, "api_key")]));
+    let one = program(holds(vec![EntryField {
+        named: None,
+        ..field("V0", KEY, "value")
+    }]));
     assert_eq!(two.defines_by(unnamed(KEY), &one).await, Ok(()));
+}
+
+/// Two credentials may read the same on a card: their names differ in what nobody
+/// sees. The one that was on it is given, and the other one never is, to a program in
+/// either way and to a tool server alike.
+#[tokio::test]
+async fn of_two_credentials_that_are_called_the_same_the_one_that_was_signed_for_is_given() {
+    const TWIN: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let two = Two::new().await;
+    two.keeps(TWIN, "Open\u{200b}AI", true).await;
+    let held = |entry: &str| {
+        Definition::Program(Program {
+            environment: vec![field("API_KEY", entry, "value")],
+            ..coder()
+        })
+    };
+    let attached = |entry: &str| {
+        Definition::Program(Program {
+            keys: vec![key(entry, PROVIDER)],
+            ..thinker()
+        })
+    };
+    let served = |entry: &str| {
+        Definition::ToolServer(ToolServer {
+            entry: id(entry),
+            ..docs()
+        })
+    };
+    for given in [&held as &dyn Fn(&str) -> Definition, &attached, &served] {
+        for (shown, other) in [(KEY, TWIN), (TWIN, KEY)] {
+            let (shown, other) = (given(shown), given(other));
+            let refused = two.defines_by(sent(&shown), &other).await;
+            assert_eq!(refused, Err(not_signed()), "{other:?}");
+            assert_eq!(two.defines(&shown).await, Ok(()));
+        }
+    }
 }
 
 /// A key of a program is attached at the address its person was shown it at and
@@ -801,7 +873,11 @@ const RESPONSES: &[ProviderAsk] = &[
 ];
 
 const fn asks(method: Method, path: &'static str) -> ProviderAsk {
-    ProviderAsk { method, path }
+    ProviderAsk {
+        method,
+        path,
+        is_of_model: matches!(method, Method::Post),
+    }
 }
 
 /// A program is given no key that may go to nothing it asks its provider, and is told
@@ -849,12 +925,68 @@ async fn a_key_is_of_use_to_something_that_its_program_asks() {
         let defined = two.defines(&program).await;
         let Some(about) = about else {
             let why = defined.unwrap_err();
-            assert_eq!(why.reason.as_str(), "credential_asks_nothing", "{paths:?}");
+            assert_eq!(why.reason.as_str(), "credential_asks_no_model", "{paths:?}");
             continue;
         };
         assert_eq!(defined, Ok(()));
         let says = format!("Use “Files” at api.example.com, only for requests to {about}");
         assert_eq!(two.answers().await[0]["about"], json!(says));
+    }
+}
+
+/// Why a key is not given to a program, and the way out of that: one that goes elsewhere
+/// is none of that provider's, one that is sent otherwise is to be sent so, and with one
+/// that only reads no model is asked. By which method a model is asked is its provider's.
+#[tokio::test]
+async fn a_program_is_told_why_it_is_not_given_a_key() {
+    const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    const READ: &[ProviderAsk] = &[ProviderAsk {
+        is_of_model: true,
+        ..asks(Method::Get, "/ask")
+    }];
+    let (get, post) = (&["GET"][..], &["POST"][..]);
+    let (bearer, header) = ("authorization: Bearer {}", "x-api-key: {}");
+    let (here, other) = ("api.example.com", "other.example.com");
+    for (host, methods, placement, asks, why) in [
+        (
+            here,
+            get,
+            bearer,
+            RESPONSES,
+            Some("credential_asks_no_model"),
+        ),
+        (
+            here,
+            get,
+            header,
+            RESPONSES,
+            Some("credential_placed_elsewhere"),
+        ),
+        (other, get, bearer, RESPONSES, Some("no_credential_fits")),
+        (here, post, bearer, RESPONSES, None),
+        (here, get, bearer, READ, None),
+        (here, post, bearer, READ, Some("credential_asks_no_model")),
+    ] {
+        let two = Two::new().await;
+        let mut stored = a_key("Files", "api_key", FILES, 1);
+        stored["destination"]["hosts"] = json!([host]);
+        stored["destination"]["methods"] = json!(methods);
+        stored["placement"] = json!(placement);
+        two.stores(stored).await;
+        let program = Program {
+            keys: vec![ProgramKey {
+                asks,
+                ..key(FILES, PROVIDER)
+            }],
+            ..thinker()
+        };
+        let came = two.defines(&Definition::Program(program.clone())).await;
+        let came = came.map_err(|why| why.reason.as_str().to_owned());
+        assert_eq!(came.err().as_deref(), why, "{host} {methods:?} {placement}");
+        let opens = two.within(two.him(), move |tx, cards, me| {
+            cards.program_may(tx, me, &program)
+        });
+        assert_eq!(opens.await.is_ok(), why.is_none(), "{host} {methods:?}");
     }
 }
 
@@ -963,7 +1095,7 @@ async fn a_definition_is_given_only_what_was_signed_for_with_it() {
     let holds = |entry| Program {
         environment: vec![EntryField {
             entry,
-            named: Some("api_key".to_owned()),
+            ..field("API_KEY", KEY, "value")
         }],
         ..coder()
     };
@@ -1075,6 +1207,8 @@ async fn a_definition_is_given_only_what_was_signed_for_with_it() {
 #[tokio::test]
 async fn what_was_given_is_held_to_its_definition_its_place_and_its_person() {
     let two = Two::with_both().await;
+    // One of his that is for nothing.
+    two.keeps(BOT, "Else", true).await;
     let him = two.him();
     let no = || Err(not_confirmed());
     let never = ToolServer {
@@ -1102,7 +1236,7 @@ async fn what_was_given_is_held_to_its_definition_its_place_and_its_person() {
     let changes: [fn(&mut Program, &mut SessionOwner); 6] = [
         |it, _| it.definition = digest("coder, changed"),
         |it, _| it.environment[0].named = Some("secret".to_owned()),
-        |it, _| it.environment[0].entry = id(KEY),
+        |it, _| it.environment[0].entry = id(BOT),
         |_, to| to.server = "srv_2".to_owned(),
         // The two agree, and it is no program of his.
         |it, to| (it.server, to.server) = ("srv_2".to_owned(), "srv_2".to_owned()),
@@ -1153,8 +1287,7 @@ enum End {
 }
 
 /// Whoever replaces a credential is shown each tool server and program that
-/// has it, and what becomes of it: it goes on with the new one, does so where
-/// that may be sent, or stops. The one signature is for just those.
+/// has it, and what becomes of it: it goes on with the new one, or stops. The one signature is for just those.
 #[tokio::test]
 async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     let mut wider = a_key("OpenAI", "api_key", KEY, 2);
@@ -1162,29 +1295,26 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     let mut elsewhere = wider.clone();
     elsewhere["destination"]["hosts"] = json!(["elsewhere.example"]);
     let mut narrower = wider.clone();
+    // It is asked there alone.
     narrower["destination"]["paths"] = json!(["/mcp"]);
     let mut placed = wider.clone();
     placed["placement"] = json!("x-api-key: {}");
     let mut signs = a_key("OpenAI", "signing", KEY, 2);
     signs.as_object_mut().unwrap().remove("destination");
-    let on = "Goes on with the new one";
-    let at = "Goes on only where the new one may be sent";
+    let on = "Keeps working with the new one";
+    let at = "Keeps working only where the new one may be sent";
     let stops = "Stops until you set it up again";
     let (server, coder_) = (
         "Tool server docs: Use “OpenAI” at api.example.com",
-        "Program coder: Show api_key of “OpenAI”",
+        "Program coder: Show value of “OpenAI”",
     );
     for (put, says, stands) in [
         // The program that has it for its environment is shown it anywhere.
         (wider, vec![(on, vec![coder_, server])], [true, true]),
-        (
-            narrower,
-            vec![(on, vec![coder_]), (at, vec![server])],
-            [true, true],
-        ),
+        (narrower, vec![(on, vec![coder_, server])], [true, true]),
         (
             elsewhere,
-            vec![(on, vec![coder_]), (at, vec![server])],
+            vec![(on, vec![coder_]), (stops, vec![server])],
             [false, true],
         ),
         // What it is attached for reads it in another place of a request.
@@ -1304,116 +1434,681 @@ async fn a_key_of_two_providers_is_for_what_both_are_asked() {
     assert!(two.answers().await.is_empty());
 }
 
+/// A key as a person stores it: where it goes, by which methods and along which paths,
+/// and which of `EVERY` a program can ask with it.
+struct Kind {
+    host: &'static str,
+    methods: &'static [&'static str],
+    paths: &'static [&'static str],
+    asks: &'static [ProviderAsk],
+}
+
+const ANSWERS: ProviderAsk = asks(Method::Post, "/responses");
+const CHATS: ProviderAsk = asks(Method::Post, "/chat/completions");
+const READS: ProviderAsk = asks(Method::Get, "/models");
+/// What is posted too, and asks no model.
+const SHORTENS: ProviderAsk = ProviderAsk {
+    is_of_model: false,
+    ..asks(Method::Post, "/responses/compact")
+};
+const EVERY: &[ProviderAsk] = &[ANSWERS, SHORTENS, CHATS, READS];
+
+const fn kind(
+    methods: &'static [&'static str],
+    paths: &'static [&'static str],
+    asks: &'static [ProviderAsk],
+) -> Kind {
+    Kind {
+        host: "api.example.com",
+        methods,
+        paths,
+        asks,
+    }
+}
+
+/// The keys that a program is given.
+const GIVEN: &[Kind] = &[
+    kind(&["GET", "POST"], &[], &[ANSWERS, SHORTENS, CHATS, READS]),
+    kind(&["POST"], &[], &[ANSWERS, SHORTENS, CHATS]),
+    kind(&["POST"], &["/llm/responses"], &[ANSWERS, SHORTENS]),
+    kind(&["POST"], &["/llm/chat"], &[CHATS]),
+    // It goes to more, which no program asks.
+    kind(&["POST"], &["/llm/chat", "/llm/files"], &[CHATS]),
+    // One model is not all that is read of them.
+    kind(
+        &["GET", "POST"],
+        &["/llm/chat", "/llm/models/one"],
+        &[CHATS],
+    ),
+];
+
+impl Kind {
+    fn stored(&self, entry: &str, revision: u64) -> Value {
+        let mut key = a_key("Files", "api_key", entry, revision);
+        key["destination"]["hosts"] = json!([self.host]);
+        key["destination"]["methods"] = json!(self.methods);
+        key["destination"]["paths"] = json!(self.paths);
+        key
+    }
+
+    /// What it is given for, as its person reads it.
+    fn about(&self) -> String {
+        let about = "Use “Files” at api.example.com";
+        if self.asks.len() == EVERY.len() {
+            return about.to_owned();
+        }
+        format!("{about}, only for requests to {}", listed(self.asks))
+    }
+
+    /// What of it `other` is not for.
+    fn beyond(&self, other: &Self) -> Vec<ProviderAsk> {
+        let asks = self.asks.iter().copied();
+        asks.filter(|ask| !other.asks.contains(ask)).collect()
+    }
+}
+
+/// As a sentence has them.
+fn listed(asks: &[ProviderAsk]) -> String {
+    let paths: Vec<_> = asks.iter().map(|ask| format!("/llm{}", ask.path)).collect();
+    match &*paths {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        paths => paths.concat(),
+    }
+}
+
 /// Whoever replaces a program's key is told what the program can ask with the new one,
-/// and what of that is new. One that is left nothing to ask stops, and its yes is gone.
-/// What is kept of it says the same as the card, and no request goes beyond that.
+/// and what of that is new. What is kept of it says the same as the card, and that and
+/// nothing else leaves. Of the keys that it stops with, `each_way` has each.
 #[tokio::test]
 async fn a_replaced_key_is_for_what_its_program_can_ask_with_it() {
+    each_replaces_each(true).await;
+}
+
+/// The same of one that is not in use as it is replaced: what it was for is what it is,
+/// however that stands. A restore takes each yes with the use of its key, so that one is
+/// left without the other is so in this test alone.
+#[tokio::test]
+async fn a_replaced_key_was_for_the_same_before_it_was_suspended() {
+    each_replaces_each(false).await;
+}
+
+/// Each key that a program is given, and each one in its place.
+async fn each_replaces_each(in_use: bool) {
     const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
-    let on = "Goes on with the new one";
-    let at = "Goes on only where the new one may be sent";
-    let stops = "Stops until you set it up again";
-    let whole = "Use “Files” at api.example.com";
-    let chat = "Use “Files” at api.example.com, only for requests to /llm/chat/completions";
-    let of = |paths: &[&str], methods: &[&str], revision| {
-        let mut key = a_key("Files", "api_key", FILES, revision);
-        key["destination"]["paths"] = json!(paths);
-        key["destination"]["methods"] = json!(methods);
-        key
+    let program = Program {
+        keys: vec![ProgramKey {
+            asks: EVERY,
+            ..key(FILES, PROVIDER)
+        }],
+        ..thinker()
     };
-    let (post, every) = (&["POST"][..], &["GET", "POST"][..]);
-    let (responses, models) = ((Method::Post, "/responses"), (Method::Get, "/models"));
-    let completions = (Method::Post, "/chat/completions");
-    for (was, now, label, about, new, asks) in [
-        // It can ask more.
-        (
-            of(&["/llm/chat"], post, 1),
-            of(&[], every, 2),
-            on,
-            Some(whole),
-            Some("/llm/responses and /llm/models"),
-            vec![responses, completions, models],
-        ),
-        // Less.
-        (
-            of(&[], every, 1),
-            of(&["/llm/chat", "/llm/models/one"], every, 2),
-            at,
-            Some(chat),
-            None,
-            vec![completions],
-        ),
-        // Something else.
-        (
-            of(&["/llm/responses"], post, 1),
-            of(&["/llm/chat"], post, 2),
-            at,
-            Some(chat),
-            Some("/llm/chat/completions"),
-            vec![completions],
-        ),
-        // The same, though it may go to more that no program asks.
-        (
-            of(&["/llm/chat"], post, 1),
-            of(&["/llm/chat", "/llm/files"], post, 2),
-            on,
-            Some(chat),
-            None,
-            vec![completions],
-        ),
-        // Nothing.
-        (
-            of(&["/llm/chat"], post, 1),
-            of(&["/llm/files"], post, 2),
-            stops,
-            None,
-            None,
-            vec![],
-        ),
-    ] {
-        let case = format!("{} {}", was["destination"], now["destination"]);
+    let definition = Definition::Program(program.clone());
+    let replaced = GIVEN.iter().flat_map(|was| {
+        let new = GIVEN.iter();
+        new.map(move |now| (was, now))
+    });
+    for (was, now) in replaced {
+        let of = |it: &Kind| format!("{} {:?} {:?}", it.host, it.methods, it.paths);
+        let case = format!("{} -> {}, in use: {in_use}", of(was), of(now));
         let two = Two::new().await;
-        two.stores(was).await;
-        let program = Program {
-            keys: vec![ProgramKey {
-                asks: RESPONSES,
-                ..key(FILES, PROVIDER)
-            }],
-            ..thinker()
+        two.stores(was.stored(FILES, 1)).await;
+        assert_eq!(two.defines(&definition).await, Ok(()), "{case}");
+        if !in_use {
+            suspends(&two.home.sanctum, id(FILES)).await;
+        }
+        let card = two.stores(now.stored(FILES, 2)).await;
+
+        let about = now.about();
+        let way = match was.beyond(now).is_empty() {
+            true => WAYS[0],
+            false => WAYS[1],
         };
-        assert_eq!(
-            two.defines(&Definition::Program(program.clone())).await,
-            Ok(())
-        );
-        let card = two.stores(now).await;
-        let fact = card.facts.iter().find(|fact| fact.label == label);
-        let fact = fact.unwrap_or_else(|| panic!("{case}: {:?}", card.facts));
-        let new = new.map(|new| format!("Program thinker: From now on also requests to {new}"));
-        let is = format!("Program thinker: {}", about.unwrap_or(chat));
+        let new = now.beyond(was);
+        let new = (!new.is_empty()).then(|| {
+            let new = listed(&new);
+            format!("Program thinker: From now on also requests to {new}")
+        });
         // Each is a line of its own, in the order of their words.
+        let is = format!("Program thinker: {about}");
         let mut says: Vec<_> = [Some(is), new].into_iter().flatten().collect();
         says.sort();
-        assert_eq!(fact.value, says.join(", "), "{case}");
+        let facts = card.facts.iter();
+        let facts = facts.filter(|fact| WAYS.contains(&fact.label.as_str()));
+        let facts: Vec<_> = facts.map(|it| (&*it.label, &*it.value)).collect();
+        assert_eq!(facts, [(way, &*says.join(", "))], "{case}");
 
-        let kept: Vec<_> = two.answers().await;
+        let kept = two.answers().await;
         let kept: Vec<_> = kept.iter().map(|it| it["about"].as_str()).collect();
-        assert_eq!(kept, Vec::from_iter(about.map(Some)), "{case}");
-        for ask in RESPONSES {
-            let to = (ask.method, &*format!("{PROVIDER}{}", ask.path));
-            let asked = two.asks(two.him(), (&program, &program.keys[0]), to).await;
-            let may = asks.contains(&(ask.method, ask.path));
-            assert_eq!(asked.is_ok(), may, "{case}: {to:?}");
+        assert_eq!(kept, [Some(&*about)], "{case}");
+        let leaves = async |method, path: &str| {
+            let to = (method, &*format!("{PROVIDER}{path}"));
+            let asked = two.asks(two.him(), (&program, &program.keys[0]), to);
+            asked.await.is_ok()
+        };
+        for ask in EVERY {
+            let may = now.asks.contains(ask);
+            assert_eq!(leaves(ask.method, ask.path).await, may, "{case}: {ask:?}");
         }
         // One of what is read goes as all of that does.
-        let to = (Method::Get, &*format!("{PROVIDER}/models/one"));
-        let asked = two.asks(two.him(), (&program, &program.keys[0]), to).await;
-        assert_eq!(asked.is_ok(), asks.contains(&models), "{case}");
-        // And it is opened with a key that it can ask something with, or not at all.
+        let may = now.asks.contains(&READS);
+        assert_eq!(leaves(Method::Get, "/models/one").await, may, "{case}");
+        // And it is opened with it.
         let its = program.clone();
         let opens = two.within(two.him(), move |tx, cards, me| {
             cards.program_may(tx, me, &its)
         });
-        assert_eq!(opens.await.is_ok(), about.is_some(), "{case}");
+        assert!(opens.await.is_ok(), "{case}");
+    }
+}
+
+/// What a card says becomes of a thing that has a credential which is replaced.
+const WAYS: [&str; 3] = [
+    "Keeps working with the new one",
+    "Keeps working only where the new one may be sent",
+    "Stops until you set it up again",
+];
+
+/// One credential of the matrix below, by all that its person says of one.
+#[derive(Debug, Clone, Copy)]
+struct Kept {
+    kind: &'static str,
+    /// Where in a request it goes, and to which host by which methods along which path.
+    placed: &'static str,
+    host: &'static str,
+    methods: &'static [&'static str],
+    path: &'static str,
+    /// Whether code may see it.
+    is_shown: bool,
+}
+
+const BEARER: &str = "authorization: Bearer {}";
+const HEADER: &str = "x-api-key: {}";
+const PLACES: [&str; 2] = [BEARER, HEADER];
+const HOSTS: [&str; 2] = ["api.example.com", "other.example.com"];
+const METHODS: [&[&str]; 3] = [&["GET", "POST"], &["POST"], &["GET"]];
+/// None is every path. By the first three a model is asked, and by the first two what
+/// stands at the matrix's tool server is.
+const PATHS: [&str; 6] = [
+    "",
+    "/llm/chat",
+    "/llm/responses",
+    "/llm/responses/compact",
+    "/llm/models",
+    "/llm/files",
+];
+
+const A_KEY: Kept = Kept {
+    kind: "api_key",
+    placed: BEARER,
+    host: HOSTS[0],
+    methods: METHODS[0],
+    path: "",
+    is_shown: true,
+};
+
+impl Kept {
+    /// Every key there is by what is above, and one of each other kind that is stored so.
+    fn every() -> Vec<Self> {
+        let mut every = Vec::new();
+        for placed in PLACES {
+            for host in HOSTS {
+                for methods in METHODS {
+                    for path in PATHS {
+                        for is_shown in [true, false] {
+                            every.push(Self {
+                                kind: "api_key",
+                                placed,
+                                host,
+                                methods,
+                                path,
+                                is_shown,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        for (kind, is_shown) in [("bundle", true), ("signing", false), ("registry", false)] {
+            every.push(Self {
+                kind,
+                is_shown,
+                ..A_KEY
+            });
+        }
+        every
+    }
+
+    fn stored(&self, entry: EntryId, revision: u64) -> Value {
+        let name = format!("Key {entry}");
+        let mut key = a_key(&name, self.kind, &entry.to_string(), revision);
+        key["disclosable"] = json!(self.is_shown);
+        if matches!(self.kind, "bundle" | "signing") {
+            key.as_object_mut().unwrap().remove("destination");
+            return key;
+        }
+        key["placement"] = json!(self.placed);
+        key["destination"]["hosts"] = json!([self.host]);
+        key["destination"]["methods"] = json!(self.methods);
+        let paths: Vec<_> = Some(self.path)
+            .filter(|path| !path.is_empty())
+            .into_iter()
+            .collect();
+        key["destination"]["paths"] = json!(paths);
+        key
+    }
+
+    /// Whether it is sent along one of `paths` with what reads it in `placed`.
+    fn is_sent(&self, placed: &str, paths: &[&str]) -> bool {
+        let goes = (self.kind, self.placed, self.host) == ("api_key", placed, HOSTS[0]);
+        goes && self.methods.contains(&"POST") && paths.contains(&self.path)
+    }
+}
+
+/// How something has the credential of the matrix.
+#[derive(Debug, Clone, Copy)]
+enum Way {
+    /// A program asks its provider with it.
+    Model,
+    /// A program is shown this field of it in its environment.
+    Shown(Option<&'static str>),
+    /// A tool server is sent it.
+    Server,
+}
+
+impl Way {
+    /// Whether what has `kept` so goes on with it, as a person would say: the one reading
+    /// of the matrix that asks nothing of the home.
+    fn takes(self, kept: &Kept, placed: &str) -> bool {
+        match self {
+            Self::Model => kept.is_sent(placed, &PATHS[..3]),
+            Self::Server => kept.is_sent(placed, &PATHS[..2]),
+            Self::Shown(field) => match kept.kind {
+                "api_key" => kept.is_shown && matches!(field, None | Some("value")),
+                "bundle" => field.is_some(),
+                _ => false,
+            },
+        }
+    }
+
+    fn of(self, nth: usize, entry: EntryId, placed: &'static str) -> Definition {
+        let name = match self {
+            Self::Model => format!("model{nth}"),
+            Self::Shown(field) => format!("shown{nth}{}", field.unwrap_or("none")),
+            Self::Server => format!("server{nth}"),
+        };
+        let program = Program {
+            server: format!("srv_{name}"),
+            definition: digest(&name),
+            name: name.clone(),
+            ..thinker_with_none()
+        };
+        let placement = Placement::declared(placed);
+        match self {
+            Self::Model => Definition::Program(Program {
+                keys: vec![ProgramKey {
+                    provider: "Anthropic",
+                    entry,
+                    url: PROVIDER.to_owned(),
+                    placement,
+                    asks: EVERY,
+                }],
+                ..program
+            }),
+            Self::Shown(field) => Definition::Program(Program {
+                environment: vec![EntryField {
+                    variable: "KEY".to_owned(),
+                    entry,
+                    named: field.map(str::to_owned),
+                }],
+                ..program
+            }),
+            Self::Server => Definition::ToolServer(ToolServer {
+                name,
+                definition: digest("a server"),
+                url: format!("{PROVIDER}{}", CHATS.path),
+                entry,
+                placement,
+            }),
+        }
+    }
+}
+
+impl Two {
+    /// Whether `definition` is opened now, and what it is for done: a program's session
+    /// begun and shown its environment, its provider asked a model, a request sent to a
+    /// server.
+    async fn opens(&self, definition: &Definition, now: &Kept) -> bool {
+        let program = match definition {
+            Definition::ToolServer(server) => {
+                return self
+                    .attaches(self.him(), server, Method::Post)
+                    .await
+                    .is_ok();
+            }
+            Definition::Program(program) => program,
+        };
+        let its = program.clone();
+        let may = self.within(self.him(), move |tx, cards, me| {
+            cards.program_may(tx, me, &its).map(drop)
+        });
+        let may = may.await.is_ok();
+        let session = self.session_of(program).await;
+        let shown = self.shows(self.him(), program, &session).await;
+        let Some(key) = program.keys.first() else {
+            // A key is sealed as one secret, called so.
+            let has = |field: &str| now.kind == "bundle" || field == "value";
+            let shown = shown.is_ok_and(|all| {
+                all.iter().all(|it| {
+                    it.as_ref()
+                        .is_some_and(|(_, revision, field)| *revision == 2 && has(field))
+                })
+            });
+            assert_eq!(may, shown, "{definition:?}");
+            return may;
+        };
+        let mut asked = false;
+        for ask in key.asks.iter().filter(|ask| ask.is_of_model) {
+            let to = (ask.method, &*format!("{}{}", key.url, ask.path));
+            asked |= self.asks(self.him(), (program, key), to).await.is_ok();
+        }
+        assert_eq!(may, asked, "{definition:?}");
+        may
+    }
+}
+
+/// What the card of a replaced credential says is what comes of it, of whatever has it:
+/// what "goes on" is opened right after with the new one, what "stops" is not, and the
+/// yes of the one is there and that of the other gone. The credential `was` is replaced by
+/// every one there may be, and each of `ways` has it. It answers how many that were.
+async fn each_way(was: Kept, ways: &[Way]) -> usize {
+    // A home's worth at a time: each card is found among all of its home's.
+    const AT_ONCE: usize = 8;
+    let mut rows = 0;
+    for some in Kept::every().chunks(AT_ONCE) {
+        let two = Two::new().await;
+        for (nth, now) in some.iter().enumerate() {
+            let entry = EntryId::mint(2, [nth as u8 + 1; 10]);
+            two.stores(was.stored(entry, 1)).await;
+            let has = ways
+                .iter()
+                .map(|way| (*way, way.of(nth, entry, was.placed)));
+            let has: Vec<_> = has.collect();
+            for (_, definition) in &has {
+                defined(&two.home.sanctum, two.him(), definition).await;
+                two.has(definition);
+            }
+            let card = two.stores(now.stored(entry, 2)).await;
+            let answers = two.answers().await;
+            for (way, definition) in &has {
+                let case = format!("{way:?}: {was:?} -> {now:?}");
+                let who = match definition {
+                    Definition::ToolServer(it) => format!("Tool server {}", it.name),
+                    Definition::Program(it) => format!("Program {}", it.name),
+                };
+                let says = |value: &str| {
+                    let mut items = value.split(", ");
+                    items.any(|item| item.starts_with(&format!("{who}: ")))
+                };
+                // What is long is said in several facts of one label.
+                let facts = card.facts.iter().filter(|fact| says(&fact.value));
+                let mut said: Vec<_> = facts.map(|fact| fact.label.as_str()).collect();
+                said.dedup();
+                let [said] = said[..] else {
+                    panic!("{case}: {said:?}")
+                };
+                let goes_on = match WAYS.iter().position(|it| *it == said) {
+                    Some(way) => way < 2,
+                    None => panic!("{case}: {said}"),
+                };
+                let is_left = answers.iter().any(|it| it["caller"] == json!(who));
+                let opens = two.opens(definition, now).await;
+                let takes = way.takes(now, was.placed);
+                assert_eq!((goes_on, is_left, opens), (takes, takes, takes), "{case}");
+                rows += 1;
+            }
+        }
+    }
+    rows
+}
+
+const SHOWN: [Way; 2] = [Way::Shown(None), Way::Shown(Some("value"))];
+
+/// 147 credentials in the place of one that is sent along every path and shown to code.
+#[tokio::test]
+async fn whatever_has_a_key_goes_on_just_where_its_card_says_so() {
+    let [unnamed, named] = SHOWN;
+    let ways = [Way::Model, Way::Server, unnamed, named];
+    assert_eq!(each_way(A_KEY, &ways).await, 147 * 4);
+}
+
+/// The same of one that goes elsewhere in a request, by one method along one path.
+#[tokio::test]
+async fn whatever_has_a_key_of_a_header_goes_on_just_where_its_card_says_so() {
+    let was = Kept {
+        placed: HEADER,
+        methods: METHODS[1],
+        path: PATHS[1],
+        ..A_KEY
+    };
+    let [unnamed, named] = SHOWN;
+    let ways = [Way::Model, Way::Server, unnamed, named];
+    assert_eq!(each_way(was, &ways).await, 147 * 4);
+}
+
+/// The same of one that code may not see, and that no tool server here is sent.
+#[tokio::test]
+async fn whatever_has_a_hidden_key_goes_on_just_where_its_card_says_so() {
+    let was = Kept {
+        methods: METHODS[1],
+        path: PATHS[2],
+        is_shown: false,
+        ..A_KEY
+    };
+    assert_eq!(each_way(was, &[Way::Model]).await, 147);
+}
+
+/// The same of a bundle, of which a program is shown a field: one that is called as the
+/// secret of a key is, and another.
+#[tokio::test]
+async fn whatever_has_a_bundle_goes_on_just_where_its_card_says_so() {
+    let was = Kept {
+        kind: "bundle",
+        ..A_KEY
+    };
+    let ways = [Way::Shown(Some("value")), Way::Shown(Some("token"))];
+    assert_eq!(each_way(was, &ways).await, 147 * 2);
+}
+
+/// A card is for the things that it names as they were signed for then. One that is
+/// changed before the new credential is stored is not given it by that card, though it is
+/// called the same and uses it at the same host; nor is one that its owner has otherwise
+/// than its person signed for.
+#[tokio::test]
+async fn a_replacement_is_for_what_has_the_credential_as_it_was_signed_for() {
+    let server = ToolServer {
+        definition: digest("docs, with other tools"),
+        url: "https://api.example.com/admin".to_owned(),
+        ..docs()
+    };
+    let other = || digest("the same by its name, which runs something else");
+    let programs = [coder(), thinker()].map(|it| Program {
+        definition: other(),
+        ..it
+    });
+    let [shown, asks] = programs.map(Definition::Program);
+    for (was, now) in both()
+        .into_iter()
+        .zip([Definition::ToolServer(server), shown, asks])
+    {
+        let two = Two::new().await;
+        assert_eq!(two.defines(&was).await, Ok(()));
+        let mut put = a_key("OpenAI", "api_key", KEY, 2);
+        put["disclosable"] = json!(true);
+        let card = asked(two.home.put(&two.bob, raw(put.clone())).await);
+        answer(two.home.signs(&two.bob, &bob(), card).await);
+        assert_eq!(two.defines(&now).await, Ok(()));
+        let again = asked(two.home.put(&two.bob, with(card, put.clone())).await);
+        assert_ne!(again, card, "{now:?}");
+        // By a card that is of it as it is now it goes on.
+        answer(two.home.signs(&two.bob, &bob(), again).await);
+        two.home.seals();
+        answer(two.home.put(&two.bob, with(again, put)).await);
+        assert_eq!(two.stands(&now).await, Ok(()), "{now:?}");
+
+        // One that is not as it was signed for has nothing to go on with.
+        let two = Two::new().await;
+        assert_eq!(two.defines(&was).await, Ok(()));
+        two.has(&now);
+        let mut put = a_key("OpenAI", "api_key", KEY, 2);
+        put["disclosable"] = json!(true);
+        let card = two.stores(put).await;
+        let says = |label: &str| card.facts.iter().any(|fact| fact.label == label);
+        assert_eq!(WAYS.map(says), [false, false, true], "{now:?}");
+        let answers = two.answers().await;
+        let of_it = |it: &&Value| it["about"].as_str().unwrap().contains("OpenAI");
+        assert_eq!(answers.iter().filter(of_it).count(), 0, "{now:?}");
+    }
+}
+
+/// A bundle's fields are sealed with it, so its card says on what it is that a program
+/// goes on with another: that the new one has the field it is shown.
+#[tokio::test]
+async fn the_card_of_a_bundle_says_that_it_has_to_have_the_field() {
+    let two = Two::new().await;
+    let program = Definition::Program(Program {
+        environment: vec![EntryField {
+            variable: "KEY".to_owned(),
+            entry: id(KEY),
+            named: Some("value".to_owned()),
+        }],
+        ..thinker_with_none()
+    });
+    assert_eq!(two.defines(&program).await, Ok(()));
+    let mut put = a_key("OpenAI", "bundle", KEY, 2);
+    put["disclosable"] = json!(true);
+    put.as_object_mut().unwrap().remove("destination");
+    let card = two.stores(put).await;
+    let on = card.facts.iter().find(|fact| fact.label == WAYS[0]);
+    let about = "Show value of “OpenAI”";
+    let says = format!("Program thinker: {about}, if the new one has that field");
+    assert_eq!(on.map(|fact| &*fact.value), Some(&*says));
+    assert_eq!(two.answers().await[0]["about"], json!(about));
+}
+
+/// A key that goes elsewhere in a request stops its program, which is told of that where
+/// it is opened, and not that it was not signed for: it is the key that has to be another.
+#[tokio::test]
+async fn a_replaced_key_that_goes_elsewhere_in_a_request_says_so() {
+    let two = Two::new().await;
+    let program = thinker();
+    let defined = two.defines(&Definition::Program(program.clone())).await;
+    assert_eq!(defined, Ok(()));
+    let mut elsewhere = a_key("OpenAI", "api_key", KEY, 2);
+    elsewhere["placement"] = json!("x-api-key: {}");
+    let card = two.stores(elsewhere).await;
+    let about = "Use “OpenAI” at api.example.com";
+    let says = |label: &str| {
+        let said = card.facts.iter().find(|fact| fact.label == label);
+        said.map(|fact| fact.value.clone())
+    };
+    let stops = says("Stops until you set it up again");
+    assert_eq!(stops, Some(format!("Program thinker: {about}")));
+    assert_eq!(
+        says("Keeps working only where the new one may be sent"),
+        None
+    );
+    assert!(two.answers().await.is_empty());
+    let opens = two.within(two.him(), move |tx, cards, me| {
+        cards.program_may(tx, me, &program)
+    });
+    let why = opens.await.map(drop).unwrap_err();
+    let says = "This needs a credential that is sent as authorization: Bearer {}";
+    assert!(why.message.starts_with(says), "{why:?}");
+}
+
+/// Where a key goes in a request and what is asked with it are two reasons, and each has
+/// its own answer: one that is wrong in both opens its program for neither, and that it
+/// is sent otherwise is not said of a key that no model is asked with.
+#[tokio::test]
+async fn a_replaced_key_that_asks_no_model_is_not_told_where_it_goes() {
+    let two = Two::new().await;
+    let program = thinker();
+    let defined = two.defines(&Definition::Program(program.clone())).await;
+    assert_eq!(defined, Ok(()));
+    let mut neither = a_key("OpenAI", "api_key", KEY, 2);
+    neither["placement"] = json!(HEADER);
+    neither["destination"]["paths"] = json!(["/llm/files"]);
+    two.stores(neither).await;
+    assert!(two.answers().await.is_empty());
+    let opens = two.within(two.him(), move |tx, cards, me| {
+        cards.program_may(tx, me, &program)
+    });
+    assert_eq!(opens.await.map(drop), Err(not_confirmed()));
+}
+
+/// A program is opened with no field that its key has not, whatever yes there is for it:
+/// what was given before is held to the same as what is given now.
+#[tokio::test]
+async fn a_program_is_not_opened_with_a_field_that_its_key_has_not() {
+    let two = Two::new().await;
+    let of = |field: &str| Program {
+        environment: vec![EntryField {
+            variable: "KEY".to_owned(),
+            entry: id(KEY),
+            named: Some(field.to_owned()),
+        }],
+        ..thinker_with_none()
+    };
+    let defined = two.defines(&Definition::Program(of("value"))).await;
+    assert_eq!(defined, Ok(()));
+    for (field, opens) in [("value", true), ("token", false)] {
+        // The yes is for that field by now.
+        let (from, to) = match opens {
+            true => ("none", "none"),
+            false => (
+                "secret:ent_01a09fee-045b-770b-b745-a62792bb8798:value",
+                "secret:ent_01a09fee-045b-770b-b745-a62792bb8798:token",
+            ),
+        };
+        testing::stood(&two.home.sanctum, two.him(), from, to).await;
+        let program = of(field);
+        let may = two.within(two.him(), move |tx, cards, me| {
+            cards.program_may(tx, me, &program)
+        });
+        let expected = if opens { Ok(()) } else { Err(not_confirmed()) };
+        assert_eq!(may.await.map(drop), expected, "{field}");
+    }
+}
+
+/// Nothing is given a credential that is not in use, whatever was signed for with it and
+/// however it is used, until its person gives it back.
+#[tokio::test]
+async fn a_credential_that_is_not_in_use_is_given_to_nothing() {
+    let two = Two::with_both().await;
+    for definition in both() {
+        assert_eq!(two.stands(&definition).await, Ok(()), "{definition:?}");
+    }
+    for entry in [KEY, OTHER] {
+        suspends(&two.home.sanctum, id(entry)).await;
+    }
+    for definition in both() {
+        let stands = two.stands(&definition).await;
+        assert_eq!(stands, Err(not_confirmed()), "{definition:?}");
+        let (him, asked) = (two.him(), (Method::Post, MESSAGES));
+        if let Definition::Program(it) = &definition {
+            for key in &it.keys {
+                let leaves = two.asks(him, (it, key), asked).await;
+                assert_eq!(leaves, Err(not_confirmed()));
+            }
+            let its = it.clone();
+            let opens = two.within(him, move |tx, cards, me| cards.program_may(tx, me, &its));
+            assert_eq!(opens.await.map(drop), Err(not_confirmed()));
+        }
+        let none = match definition {
+            Definition::ToolServer(_) => not_for_server(),
+            Definition::Program(_) => no_credential(),
+        };
+        assert_eq!(two.defines(&definition).await, Err(none));
     }
 }
 
@@ -1438,8 +2133,8 @@ async fn a_program_goes_on_in_each_way_its_card_said() {
         said.map(|fact| fact.value.as_str())
     };
     let sent = "Program coder: Use “OpenAI” at api.example.com";
-    assert_eq!(says("Goes on with the new one"), Some(sent));
-    let shown = "Program coder: Show api_key of “OpenAI”";
+    assert_eq!(says("Keeps working with the new one"), Some(sent));
+    let shown = "Program coder: Show value of “OpenAI”";
     assert_eq!(says("Stops until you set it up again"), Some(shown));
     answer(two.home.signs(&two.bob, &bob(), card).await);
     two.home.seals();
@@ -1457,9 +2152,27 @@ async fn a_program_goes_on_in_each_way_its_card_said() {
 #[tokio::test]
 async fn a_card_names_no_more_than_64_that_have_a_credential() {
     let two = Two::new().await;
-    let put = || a_key("OpenAI", "api_key", KEY, 2);
-    // Half of them stop, and half go on.
-    gives_to(&two.home.sanctum, id(KEY), 64, "Use it").await;
+    let put = || {
+        let mut put = a_key("OpenAI", "api_key", KEY, 2);
+        put["disclosable"] = json!(true);
+        put
+    };
+    // Half of them are gone, and so stop. Half are programs that are shown it.
+    gives_to(&two.home.sanctum, id(KEY), 32, "Use it").await;
+    for nth in 0..32 {
+        let program = Definition::Program(Program {
+            name: format!("p{nth}"),
+            server: format!("srv_p{nth}"),
+            environment: vec![EntryField {
+                variable: "KEY".to_owned(),
+                entry: id(KEY),
+                named: None,
+            }],
+            ..thinker_with_none()
+        });
+        defined(&two.home.sanctum, two.him(), &program).await;
+        two.has(&program);
+    }
     let card = asked(two.home.put(&two.bob, raw(put())).await);
     let facts = two.home.card(&two.bob, card).await.facts;
     let named = |label: &str| {
@@ -1467,7 +2180,7 @@ async fn a_card_names_no_more_than_64_that_have_a_credential() {
         said.map(|fact| fact.value.split(", ").count())
             .sum::<usize>()
     };
-    assert_eq!(named("Goes on with the new one"), 32);
+    assert_eq!(named("Keeps working with the new one"), 32);
     assert_eq!(named("Stops until you set it up again"), 32);
     // One more is refused, and so are fewer that are more than it can hold.
     let too_many = (Class::Conflict, "too_many_have_it".to_owned(), Stage::Fresh);
@@ -1771,15 +2484,11 @@ impl Mailer {
             };
             testing::store(&two.home.sanctum, owner, kind, entry).await;
         }
-        let field = |entry, field: &str| EntryField {
-            entry: id(entry),
-            named: Some(field.to_owned()),
-        };
         let program = Program {
             environment: vec![
-                field(ACCOUNT, "access_token"),
-                field(KEY, "api_key"),
-                field(ACCOUNT, "account_id"),
+                field("TOKEN", ACCOUNT, "access_token"),
+                field("API_KEY", KEY, "value"),
+                field("ACCOUNT", ACCOUNT, "account_id"),
             ],
             ..coder()
         };
@@ -1863,7 +2572,7 @@ async fn an_account_is_renewed_before_it_is_shown_and_written_down_as_it_is_then
     let before = [
         shown(ACCOUNT, 1, "access_token"),
         shown(ACCOUNT, 1, "account_id"),
-        shown(KEY, 1, "api_key"),
+        shown(KEY, 1, "value"),
     ];
     let mut written = mailer.written().await;
     let mut expected = before.to_vec();
@@ -1873,7 +2582,7 @@ async fn an_account_is_renewed_before_it_is_shown_and_written_down_as_it_is_then
     let of = mailer.renewed(leaves).await.unwrap();
     let now = [
         shown(ACCOUNT, 2, "access_token"),
-        shown(KEY, 1, "api_key"),
+        shown(KEY, 1, "value"),
         shown(ACCOUNT, 2, "account_id"),
     ];
     assert_eq!(of, now);
@@ -1961,14 +2670,14 @@ async fn a_confirmation_that_was_late_has_expired_though_its_thing_is_removed() 
             refused.refusal().message.to_string()
         };
         if is_answered_first {
-            assert_eq!(answers(0).await, "This card has expired.");
+            assert_eq!(answers(0).await, "This card has timed out.");
         }
         let removed = two.within(two.him(), |tx, cards, me| {
             cards.removed(tx, me, Defined::ToolServer("docs"), "docs")
         });
         assert_eq!(removed.await, Ok(()));
         assert_eq!(stands().await, ("expired", 1), "{is_answered_first}");
-        assert_eq!(answers(1).await, "This card has expired.");
+        assert_eq!(answers(1).await, "This card has timed out.");
         assert_eq!(stands().await, ("expired", 1), "{is_answered_first}");
     }
 }

@@ -98,6 +98,8 @@ export interface StubHome {
   shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
+  /** Has the person answer the open card that is called `title` on another of their screens. */
+  answers(title: string, verdict: string): void;
   /** The word of an invitation's link, which lets one person in. */
   invite(): string;
   /** A device's one-time ticket, as its shell gets one over the device channel. */
@@ -300,6 +302,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** The terminals that are open, or were, each with all that was written there. */
   const terminals = new Map<string, { at: AtTerminal; wrote: Json[]; since: number; isOver: boolean }>();
   const PROGRAM = { program: "claude", command: "cyfr-claude-code claude", way: "brain", environment: [], keys: [], folder: { kept: { megabytes: 2048 } }, revision: 1, ended: [] };
+  const NO_SESSION = { refusal: refusal("not_found", "session_not_found", "The program has no such session.", "handler") };
   function opens(size: AtTerminal["size"], runs = options.runs): string {
     const session = id("run");
     const writes = (item: Json) => {
@@ -411,7 +414,18 @@ export async function stubHome(options: Options): Promise<StubHome> {
   function end(card: string, state: string, verdict?: string): void {
     const held = cards.get(card);
     if (!held || held.state !== "open") return;
+    if (verdict === "allow_always") allowed.push({ answer: id("ans"), line: "http", caller: "Your Aqua", about: held.title, may_be_for_any: false });
     showCard({ ...held, state, ...(verdict ? { verdict } : {}) });
+  }
+
+  /** What the person always allows, each from the card they answered so. */
+  const allowed: Json[] = [];
+
+  /** Ends a card with its person's answer, on whichever screen they gave it. */
+  function settle(card: string, verdict: string): void {
+    end(card, "settled", verdict);
+    settled.get(card)?.(verdict);
+    settled.delete(card);
   }
 
   // ── operations ─────────────────────────────────────────────
@@ -464,6 +478,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const { op, args } = frame;
     const bad = invalid(op, args);
     if (bad) return { refusal: bad };
+    const taken = programs?.refuses(op, args);
+    if (taken) return taken;
     if (programs && op === "program.create") {
       const waits = fresh(frame, "Add this program", "It runs whatever it was written to do, with what you give it here.", [
         fact("Called", args.program),
@@ -534,10 +550,12 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (!lent || shareable(lent).shareable !== "now") return { refusal: refusal("invalid_argument", "credential_unbounded", "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.", "fresh") };
         const [[kind, who] = ["everyone", {}]] = Object.entries(args.audience);
         const whom = kind === "everyone" ? "this CYFR" : who;
-        const waits = fresh(frame, "Share this", "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
+        const waits = fresh(frame, "Share this", "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
         if (waits) return waits;
         return { ok: { shared: { share: id("shr") } } };
       }
+      case "system.answers":
+        return { ok: { answers: { answers: allowed, more: false } } };
       case "system.settle": {
         const card = cards.get(args.card);
         if (!card || card.state !== "open" || card.revision !== args.revision || !card.verdicts.includes(args.verdict)) {
@@ -553,9 +571,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } else if (waits) {
           confirmations.delete(args.card);
         }
-        end(args.card, "settled", args.verdict);
-        settled.get(args.card)?.(args.verdict);
-        settled.delete(args.card);
+        settle(args.card, args.verdict);
         return { ok: { settled: { card: args.card, revision: args.revision, verdict: args.verdict } } };
       }
       case "tile.list": {
@@ -747,16 +763,23 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { programs: { programs: [{ ...PROGRAM, sessions }] } } };
       }
       case "program.session": {
-        const { open, write, resize, close } = args.act as Record<string, Json | undefined>;
+        const { open, close } = args.act as Record<string, Json | undefined>;
         if (!options.runs && !programs) break;
         if (open) return { ok: { opened: { session: opens({ columns: open.columns, rows: open.rows }), revision: 1 } } };
-        const { session } = (write ?? resize ?? close) as { session: string };
+        const { session } = close as { session: string };
         const held = terminals.get(session);
-        if (!held || held.isOver) return { refusal: refusal("not_found", "session_not_found", "There is no such session.", "handler") };
-        if (write) held.at.typed?.(Buffer.from(write.base64, "base64").toString());
-        if (resize) held.at.resized?.({ columns: resize.columns, rows: resize.rows });
-        if (close) held.at.ends("It was closed.");
-        return { ok: { done: { session } } };
+        if (!held) return NO_SESSION;
+        held.at.ends("It was closed.");
+        return { ok: { closed: { session } } };
+      }
+      case "program.input": {
+        const { base64, size } = args.input as { base64?: string; size?: { columns: number; rows: number } };
+        if (!options.runs && !programs) break;
+        const held = terminals.get(args.session);
+        if (!held || held.isOver) return NO_SESSION;
+        if (base64 !== undefined) held.at.typed?.(Buffer.from(base64, "base64").toString());
+        if (size) held.at.resized?.(size);
+        return { ok: { taken: {} } };
       }
       case "athanor.get": {
         const { athanor } = reads(op, args) as Json;
@@ -764,7 +787,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
     }
     const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
-    return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
+    return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
   }
 
   /** What is read where nothing of the person's is there yet. */
@@ -865,6 +888,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
             readings.add(reading);
             deliver(reading, ++listsSeq, { item: { refresh: true, data: { change: 1 } } });
             deliver(reading, ++listsSeq, { snapshot: { at: Date.now(), revision: 0 } });
+          } else if (frame.stream === "session.changes") {
+            // Whoever reads where they are signed in is told at once to read it, and nothing here changes it.
+            readings.add(reading);
+            deliver(reading, 1, { item: { refresh: false, data: {} } });
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });
           }
@@ -1091,6 +1118,7 @@ document.getElementById("sign").onclick = () => {
       listsChanged();
     },
     raise: (card) => raise(card).verdict,
+    answers: (title, verdict) => settle([...cards.values()].find((card) => card.title === title && card.state === "open")!.card, verdict),
     invite() {
       const code = toBase64Url(randomBytes(32));
       invitations.add(code);

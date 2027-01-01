@@ -417,7 +417,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const parts: Part[] = [];
       for (let after: string | undefined; ; ) {
         const answer = await port.call("canvas.read", { thread, of: { parts: blob }, ...(after === undefined ? {} : { after }) });
-        if (!("parts" in answer) || answer.parts.blob !== blob) throw new Error("Your CYFR's answer about this file couldn’t be read.");
+        if (!("parts" in answer) || answer.parts.blob !== blob) throw new Error("This CYFR's answer about this file couldn’t be read.");
         parts.push(...answer.parts.parts);
         // A page may name movements alone: the parts go on after it. One that brings nothing at all, or leads nowhere new, is the last.
         const { next } = answer.parts;
@@ -651,7 +651,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   function unfit(of: NodeView): string | undefined {
     const asset = store.asset(propsOf(of, "image")?.asset);
     if (!asset) return "its picture isn’t on this canvas.";
-    if (asset.model || asset.media === "ktx2") return "its file isn’t a picture.";
+    if (asset.model || asset.media === "ktx2") return "its file isn’t a picture this canvas shows.";
     const past = canvasFit().assets.get(asset.asset);
     if (past !== undefined) return past;
     const fits = preflightAsset(asset, budgetOf(options.posture()), 16);
@@ -745,7 +745,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const held: Picture = { isSeen };
     if (was && (was.waits === undefined || store.away || !roomFor(held, was.waits))) return;
     pictures.set(of, held);
-    if (store.away) Object.assign(held, { why: "its picture can’t be read while your CYFR is out of reach.", retry: true });
+    if (store.away) Object.assign(held, { why: "its picture can’t be read while this CYFR is out of reach.", retry: true });
     else void readsPicture(of, blob, held);
   }
 
@@ -996,7 +996,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       if (of !== undefined && change.nodes.has(of)) old.add(node);
     }
     const isReading = store.standing === "reading";
-    status.textContent = store.away ? (isReading ? "Out of reach. This canvas loads once your CYFR is back." : "Out of reach. You see what was here last.") : isReading ? "Reading…" : "";
+    status.textContent = store.away ? (isReading ? "Out of reach. This canvas loads once this CYFR is back." : "Out of reach. You see what was here last.") : isReading ? "Reading…" : "";
     trouble.textContent = store.trouble ?? "";
     undo.disabled = !store.undoes;
     // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.

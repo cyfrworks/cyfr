@@ -218,6 +218,8 @@ export class Page {
     this.#leaves();
   }
   #leaves(): void {
+    // A browser gives the keyboard of what goes to nothing.
+    if (this.contains(globalThis.document?.activeElement as unknown as Page)) Object.assign(document, { activeElement: document.body });
     this.parentElement = undefined;
     this.#isOut = true;
   }
@@ -338,6 +340,19 @@ export function painted(): void {
   const due = frames;
   frames = [];
   for (const run of due) run(performance.now());
+}
+
+/** `element` is scrolled, and the screen is drawn of it. Nothing of it is measured as that is told: WebKit would hold no line in it from then on. */
+export function scrolled(element: Page): void {
+  const own = ["scrollTop", "scrollHeight", "clientHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(element, name)] as const);
+  let measured: string | undefined;
+  for (const [name, is] of own) {
+    Object.defineProperty(element, name, { configurable: true, get: () => ((measured ??= name), is?.get ? is.get.call(element) : is?.value), set: (to) => (is?.set ? is.set.call(element, to) : is && (is.value = to)) });
+  }
+  element.dispatch("scroll");
+  for (const [name, is] of own) is ? Object.defineProperty(element, name, is) : delete (element as unknown as Record<string, unknown>)[name];
+  if (measured) throw new Error(`its ${measured} is read as its scroll is told`);
+  painted();
 }
 
 /** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */

@@ -11,7 +11,7 @@ import { nothingYet } from "../nothing.ts";
 /** What each chat app is called. */
 const CHATS = { telegram: "Telegram", slack: "Slack", discord: "Discord", whatsapp: "WhatsApp", external: "Another chat app" } as const satisfies Record<Channel["platform"], string>;
 /** How a chat stands, in words. */
-const STATES = { active: "Active", suspended: "Suspended", revoked: "Ended" } as const satisfies Record<Channel["state"], string>;
+const STATES = { active: "Active", suspended: "Suspended", revoked: "Disconnected" } as const satisfies Record<Channel["state"], string>;
 /** Why a chat does not reach its Aqua, in words. */
 const SUSPENDED = {
   unpaired: "Waiting for its code",

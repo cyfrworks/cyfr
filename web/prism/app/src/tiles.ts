@@ -127,7 +127,7 @@ export class Tiles {
   read(tile: string): void {
     if (this.#ended || !this.#drawn.has(tile)) return;
     const held = this.#held.get(tile);
-    if (held?.state !== "read") this.#set(tile, this.#live ? { state: "reading" } : { state: "failed", why: "Your CYFR is out of reach." });
+    if (held?.state !== "read") this.#set(tile, this.#live ? { state: "reading" } : { state: "failed", why: "This CYFR is out of reach." });
     if (!this.#live) return;
     if (this.#reading.has(tile)) this.#reading.set(tile, true);
     else if (!this.#waiting.includes(tile)) this.#waiting.push(tile);

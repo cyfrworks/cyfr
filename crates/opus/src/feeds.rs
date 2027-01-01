@@ -12,7 +12,7 @@ use std::sync::Arc;
 use arca::{AthanorTx, Head, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
-use prima::words::quoted;
+use prima::words::{counted, in_words, quoted};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, RunId, ScopeSet, Seq, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
@@ -50,17 +50,17 @@ const NOT_FOUND: Refusal = Refusal::new(
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("feed_changed"),
-    "The feed was changed, paused or resumed meanwhile. Look at it again.",
+    "The feed was changed, paused or resumed in the meantime. Look at it again.",
 );
 const UNSEEN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("feed_unseen"),
-    "A change says at which revision the feed was, and whether it was paused.",
+    "A change has to say which revision of the feed it is based on, and whether it was paused.",
 );
 const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("feed_exists"),
-    "You have a feed of that name. Change that one, or choose another name.",
+    "You already have a feed with that name. Change that one, or choose another name.",
 );
 
 /// The most results one look finds.
@@ -87,6 +87,8 @@ pub(crate) struct Feed {
     last: Option<Last>,
     /// Whether a run began that time, though it is kept no more.
     has_begun: bool,
+    /// What it keeps is of its last run.
+    is_kept: bool,
     /// When it last kept a result, as it is set now.
     kept_at: Option<u64>,
     /// What it was written from: every scope that a turn which set it had
@@ -112,6 +114,7 @@ impl Record for Feed {
             when,
             last: triggers::last(row)?,
             has_begun: triggers::number(row, "has_begun")? == Some(1),
+            is_kept: triggers::number(row, "is_kept")? == Some(1),
             kept_at: triggers::number(row, "result_at")?,
             binding,
             version: EntryRef::parse(row.text("version")?).map_err(|_| triggers::CORRUPT)?,
@@ -141,12 +144,11 @@ impl Feed {
         };
         let ran = run.map(|run| rows::view(rows, run)).transpose()?.flatten();
         let read = ran.as_ref().map(|ran| ran.read_scopes.clone());
-        let is_kept = self.kept_at.is_some_and(|kept| kept >= at);
         let came_to = match ran.map(|ran| ran.state) {
             // One that asks its person ends with that: nobody watches it.
             Some(RunState::Admitted | RunState::Running | RunState::Parked(_)) => CameTo::Running,
             // A run is kept only for so long, and what it returned for longer.
-            Some(RunState::Ended(RunEnd::Completed(_))) | None if is_kept => CameTo::Kept,
+            Some(RunState::Ended(RunEnd::Completed(_))) | None if self.is_kept => CameTo::Kept,
             Some(RunState::Ended(RunEnd::Completed(_))) => CameTo::Unfit,
             Some(RunState::Ended(RunEnd::Failed(_))) => CameTo::Failed,
             Some(RunState::Ended(RunEnd::Stopped)) => CameTo::Stopped,
@@ -163,7 +165,7 @@ impl Feed {
     fn ending(&self) -> Result<About, arca::StoreError> {
         let of = (self.id, (self.binding.name.clone(), None));
         let starts = self.binding.starts(&self.version);
-        triggers::ending(of, &self.binding.label, &starts, self.so())
+        triggers::ending(of, ("Title", &self.binding.label), &starts, self.so())
     }
 
     /// This feed and no other: one that is made anew has the name, and is
@@ -175,14 +177,14 @@ impl Feed {
 
     /// The same before it is paused in `tx`.
     pub(crate) fn pausing(&self, opus: &Opus, tx: &WriteTx<'_>) -> Result<About, Refusal> {
-        let mut facts = Fact::whole("Called", &self.binding.label);
+        let mut facts = Fact::whole("Title", &self.binding.label);
         facts.push(Fact::written("Starts", self.binding.starts(&self.version)));
         triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
 
     /// The same before it goes on: all that it then does.
     pub(crate) fn resuming(&self, opus: &Opus, tx: &WriteTx<'_>) -> Result<About, Refusal> {
-        let facts = does((&self.binding, &self.version), "At once");
+        let facts = does((&self.binding, &self.version), "Right away");
         triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
 
@@ -212,14 +214,13 @@ impl Feed {
 /// All that a feed does which is `binding` at `version` of its reagent, and
 /// when it first `runs`, as a card shows it.
 fn does((binding, version): (&Binding, &EntryRef), runs: &str) -> Vec<Fact> {
-    let args = json::write(&binding.args);
-    let shape = json::write(&binding.shape.write());
-    let mut facts = Fact::whole("Shown as", &binding.label);
+    let (args, result) = (in_words(&binding.args), binding.shape.said());
+    let mut facts = Fact::whole("Title", &binding.label);
     facts.push(Fact::written("Starts", binding.starts(version)));
-    facts.push(Fact::said("Every", format!("{} minutes", binding.minutes)));
-    facts.extend(Fact::whole("With", &args));
-    facts.extend(Fact::whole("Holds to", &shape));
-    facts.push(Fact::said("Runs", runs));
+    facts.push(Fact::said("Every", counted(binding.minutes, "minute")));
+    facts.extend(Fact::whole("Input", &args));
+    facts.extend(Fact::whole("Expected result", &result));
+    facts.push(Fact::said("First run", runs));
     facts
 }
 
@@ -236,12 +237,12 @@ fn setting(
     if let Some((before, _)) = before {
         facts.extend(Fact::whole("Replaces", &before.binding.label));
         let starts = before.binding.starts(&before.version);
-        facts.push(Fact::written("Starts now", starts));
-        facts.push(Fact::said("Its last result", "Cleared"));
+        facts.push(Fact::written("Until now: starts", starts));
+        facts.push(Fact::said("Last result", "Cleared"));
     }
     let runs = match is_paused {
-        true => "When it is resumed: it is paused, and stays so",
-        false => "At once",
+        true => "When you resume it: it stays paused",
+        false => "Right away",
     };
     facts.extend(does((binding, version), runs));
     let on = format!("{}, from {}", binding.name, binding.reference);
@@ -315,18 +316,23 @@ fn document(result: &json::Value) -> Option<String> {
     Document::parse(&text).ok().map(|_| text)
 }
 
-/// Keeps `result` as the last of the feed `id`, at a place of its own among
-/// all its athanor's feeds have kept.
-fn keep(rows: &AthanorTx<'_, '_>, id: StandingId, result: &str) -> Result<(), Refusal> {
+/// Keeps `result`, which `run` returned, as the last of the feed `id`, at a
+/// place of its own among all its athanor's feeds have kept.
+fn keep(
+    rows: &AthanorTx<'_, '_>,
+    (id, run): (StandingId, RunId),
+    result: &str,
+) -> Result<(), Refusal> {
     let last: Option<Count> = ScopedRead::one(rows, LAST_RESULT, ())?;
     let revision = ("revision", stored(last.map_or(0, |last| last.0) + 1));
     ScopedTx::run(rows, ADD_RESULT, [revision])?;
     ScopedTx::run(rows, FORGET_RESULTS, [revision])?;
-    let id = id.to_string();
+    let (id, run) = (id.to_string(), run.to_string());
     let kept = [
         ("result", Value::Text(result)),
         revision,
         ("result_at", stored(rows.now().0)),
+        ("result_run", Value::Text(&run)),
         ("standing_id", Value::Text(&id)),
     ];
     ScopedTx::run(rows, KEEP_RESULT, kept)?;
@@ -349,7 +355,7 @@ pub(crate) fn ended(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd) -> Resul
     let takes = |feed: Feed| feed.binding.takes(result).is_ok();
     let feed = find(rows, id)?;
     match document(result).filter(|_| feed.is_some_and(takes)) {
-        Some(result) => keep(rows, id, &result),
+        Some(result) => keep(rows, (id, run), &result),
         None => Ok(()),
     }
 }
@@ -392,7 +398,7 @@ fn unbound(wrong: &Wrong, labels: &[(&str, &str)]) -> Refusal {
     const NOT_SET: Refusal = Refusal::new(
         Class::InvalidArgument,
         Reason::new("feed_invalid"),
-        "The feed was not set.",
+        "The feed wasn't set up.",
     );
     let at = wrong.at.strip_prefix('/').unwrap_or(&wrong.at);
     let (first, rest) = at.split_once('/').unwrap_or((at, ""));
@@ -408,12 +414,12 @@ fn unbound(wrong: &Wrong, labels: &[(&str, &str)]) -> Refusal {
     let shown = rest.chars().filter(|c| !c.is_control());
     let inside: String = shown.take(PLACE_CHARS).collect();
     let says = match (argument, wrong.why) {
-        ("name", Why::Name) => format!("{called} takes {NAMES}"),
+        ("name", Why::Name) => format!("{called} can have {NAMES}"),
         (_, why) if inside.is_empty() => format!("{called}: {}.", why.said().1),
         (_, why) => format!("{called}, at {inside}: {}.", why.said().1),
     };
     Refusal {
-        message: format!("The feed was not set. {says}").into(),
+        message: format!("The feed wasn't set up. {says}").into(),
         ..NOT_SET
     }
 }
@@ -522,7 +528,7 @@ impl Feeds<'_> {
                 }
             };
             if let Some(by) = opus.sanctum.standings().acting(tx, id)? {
-                triggers::due_at(&rows, (id, by), Kind::Feed, Some(rows.now().0))?;
+                triggers::at_once(&rows, (id, by), rows.now().0)?;
             }
             Ok(FeedSetAnswer::Set {
                 feed: id,
@@ -587,7 +593,7 @@ impl Feeds<'_> {
             }
             it.turned(&rows, op.read_scopes(tx)?)?;
             let by = triggers::given_back(&opus, tx, &grant, it.id)?;
-            triggers::due_at(&rows, (it.id, by), Kind::Feed, Some(rows.now().0))?;
+            triggers::at_once(&rows, (it.id, by), rows.now().0)?;
             Ok(FeedResumeAnswer::Resumed { name })
         });
         resumed.await

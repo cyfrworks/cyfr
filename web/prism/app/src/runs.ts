@@ -17,10 +17,11 @@ const ORIGINS: Record<Run["origin"], string> = { interactive: "You", programmati
 const cameOf = ({ origin, thread }: Pick<Run, "origin" | "thread">) => (thread === undefined ? ORIGINS[origin] : "Your Aqua");
 /** What a run asked for whose effect nobody knows, by how many of each kind: a request to another service, or something of this CYFR. */
 function unknown(uncertain: readonly Uncertain[]): string {
-  const requests = uncertain.filter(({ op }) => op === "fetch").length;
+  const of = (asked: string) => uncertain.filter(({ op }) => op === asked).length;
+  const [requests, calls, changes] = [of("fetch"), of("tool_call"), of("storage")];
   const counted = (count: number, one: string, many: string) => (count === 0 ? [] : [count === 1 ? one : `${count} ${many}`]);
-  const what = [...counted(requests, "a request to another service", "requests to other services"), ...counted(uncertain.length - requests, "a change on this CYFR", "changes on this CYFR")];
-  return `CYFR doesn’t know whether ${what.join(" and ")} went through. Check before you run it again.`;
+  const what = [...counted(requests, "a request to another service", "requests to other services"), ...counted(calls, "a call to a tool server", "calls to tool servers"), ...counted(changes, "a change on this CYFR", "changes on this CYFR"), ...counted(uncertain.length - requests - calls - changes, "another step", "other steps")];
+  return `CYFR doesn’t know whether ${what.join(", ").replace(/, ([^,]*)$/, " and $1")} went through. Check before you run it again.`;
 }
 
 const CALL_REFUSAL_WORDS: Record<CallRefusal, string> = {
@@ -80,7 +81,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
         button("Details", () => go({ page: "automation", run })),
       );
     },
-    () => (sought.named === undefined && !sought.open ? "No runs yet. They stay listed here for 30 days." : "No runs match."),
+    () => (sought.named === undefined && !sought.open ? "No runs yet. They stay listed here for up to 30 days." : "No runs match."),
     // A run has no name. When it started tells it from any other.
     ({ run, started_at }) => [run, when(started_at)],
   );
@@ -101,7 +102,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
       void list.again();
     }, AGAIN_MS);
   };
-  const changes = reading(kernel, "the changes of your runs", "runs.changes", {}, {
+  const changes = reading(kernel, "updates to your runs", "runs.changes", {}, {
     // What it begins with are the runs as they stand. The word that this was all of it is the first to read by: one may have ended since the list was read.
     item: (item) => void (("snapshot" in item || ("item" in item && !item.item.refresh)) && hears()),
     reread: () => {},
