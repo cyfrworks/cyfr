@@ -73,30 +73,59 @@ export async function namedByPasskey(env, dir, own = null, asked = env.random(32
 }
 
 /**
- * End the page of a request that the app made: `signed` is the link that hands
- * the app what was signed for it, or none where its time was over before that.
- * The app takes it until the time `isOver`, and the page offers it no longer, to
- * whoever comes back to it either: from then on it says so, and `none` leads back.
- * A button does, over which no browser shows where it leads. The page's address,
- * `own`, holds the request no more: loaded again, or found in the browser's
- * history, it asks nobody anything.
+ * Run `ends` once, as soon as the time `expiresAt` of what the app asked is
+ * over: also while somebody only looks at the page, or comes back to it after
+ * the computer slept. Answers whether it is over, which it stays.
  */
-export function endsAt(doc, env, own, {isOver, none}, signed) {
-  env.readdress(own)
-  /** Shows how it stands, and answers where it leads. */
-  const stands = () => {
-    const link = signed !== undefined && !isOver() ? signed : none
-    say(doc, "opens", link === none ? "" : ASKS_WITH_SIGNED)
-    only(doc, link === none ? "over" : "signed")
-    return link
+export function untilOver(doc, env, expiresAt, ends) {
+  let over = false
+  const isOver = () => {
+    if (!over && env.now() >= expiresAt) {
+      over = true
+      ends()
+    }
+    return over
   }
+  const waits = () => isOver() || env.after(expiresAt - env.now(), waits)
+  doc.addEventListener("visibilitychange", isOver)
+  waits()
+  return isOver
+}
+
+/**
+ * The end of a page that signs what the app asked. It shows `signed` once
+ * `hands` was given the link that hands the app what was signed, which the app
+ * takes until `expiresAt`, and `over` from then on, whatever came before: a
+ * prompt that is still open gives nothing any more. Return leads back to the
+ * app, by that link or by `none`, and is a button, over which no browser shows
+ * where it leads. The page's address, `own`, holds the request no more: loaded
+ * again, or found in the browser's history, it asks nobody anything.
+ */
+export function endsForApp(doc, env, own, {expiresAt, none}) {
   const back = $(doc, "return")
-  back.addEventListener("click", () => env.navigate(stands()))
-  doc.addEventListener("visibilitychange", stands)
-  back.hidden = false
-  const link = stands()
-  back.focus()
-  if (link !== none) env.navigate(link)
+  let link
+  const ends = (section, leads) => {
+    link = leads
+    env.readdress(own)
+    say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "")
+    back.hidden = false
+    // An open prompt holds the page's other buttons.
+    back.disabled = false
+    only(doc, section)
+  }
+  const isOver = untilOver(doc, env, expiresAt, () => ends("over", none))
+  back.addEventListener("click", () => {
+    isOver()
+    env.navigate(link)
+  })
+  return {
+    isOver,
+    hands(signed) {
+      if (isOver()) return
+      ends("signed", signed)
+      env.navigate(signed)
+    }
+  }
 }
 
 /** The raw credential id of the session's passkey. */

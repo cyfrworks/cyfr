@@ -277,6 +277,7 @@ function environment(passkeys, net, {storage = memoryStorage(), now = 1790000000
     storage,
     readdress: () => {},
     navigate: () => {},
+    after: (ms, does) => void setTimeout(does, ms).unref?.(),
     now: () => clock.now,
     random: (size) => crypto.getRandomValues(new Uint8Array(size))
   }
@@ -848,7 +849,7 @@ describe("/account/device and /account/devices", () => {
     assert.deepEqual(parts.flatMap((part) => page.doc.written(part)), [])
     assert.ok(parts.every((part) => !JSON.stringify([kept, page.addresses]).includes(part)))
     assert.deepEqual(page.addresses, ["device"], "loaded again, or found in the browser's history, it asks nobody anything")
-    assert.deepEqual([page.at("return").hidden, page.doc.activeElement === page.at("return")], [false, true])
+    assert.deepEqual([page.at("return").hidden, page.doc.activeElement === page.at("signed").heading], [false, true], "the keyboard is on what is only read, whatever key is held")
     await page.at("return").click()
     assert.deepEqual(page.went, [link, link], "a browser may have held back the first")
     const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
@@ -937,7 +938,7 @@ describe("/account/device and /account/devices", () => {
     remembers({identifier, env: {storage}})
     const doc = Object.assign(documentFor("device"), {body: {dataset: {page: "device"}, hidden: false}})
     globalThis.document = doc
-    globalThis.window = {location: {origin: ORIGIN, hostname: RP_ID, hash: `#${asks(offered, {expires_at: Date.now() + 60_000})}`}, localStorage: storage, fetch: net.fetch, addEventListener: () => {}}
+    globalThis.window = {location: {origin: ORIGIN, hostname: RP_ID, hash: `#${asks(offered, {expires_at: Date.now() + 60_000})}`}, localStorage: storage, fetch: net.fetch, addEventListener: () => {}, setTimeout: () => {}}
     try {
       await import("../src/main.js?load=whose-storage")
       await until(() => !doc.getElementById("ask").hidden)
@@ -1278,7 +1279,7 @@ describe("/account/device and /account/devices", () => {
     }
     const navigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")
     Object.defineProperty(globalThis, "navigator", {value: {credentials}, configurable: true})
-    globalThis.window = {location, history: {replaceState: () => {}}, localStorage: memoryStorage(), fetch: net.fetch, addEventListener: (type, then) => (heard[type] = then)}
+    globalThis.window = {location, history: {replaceState: () => {}}, localStorage: memoryStorage(), fetch: net.fetch, addEventListener: (type, then) => (heard[type] = then), setTimeout: () => {}}
     try {
       await load()
       const before = doc
@@ -2499,6 +2500,35 @@ describe("one press at a time", () => {
         if (comes === "to the page") doc.heard.visibilitychange()
         else at("return").click()
         assert.deepEqual([shown(), at("opens").hidden, went.slice(2)], [["over"], true, comes === "to the page" ? [] : [NONE]], `${name}, ${comes}`)
+      }
+    }
+  })
+
+  test("whoever only looks at the page is told that the time is over as soon as it is, before anything is signed, while it is, and after", async (t) => {
+    t.mock.timers.enable({apis: ["setTimeout"]})
+    for (const name of ["device", "let_in"]) {
+      for (const when of ["before", "while", "after"]) {
+        let settle
+        const prompt = new Promise((done) => (settle = done))
+        const {doc, env, at, went, over, shown} = (await waitedFor((passkey, options) => (when === "while" ? prompt.then(() => passkey.assert(options)) : passkey.assert(options))))[name]
+        const leads = []
+        at("return").addEventListener = () => leads.push("another")
+        const pressed = when === "before" ? null : at("use-passkey").click()
+        if (when === "after") await pressed
+        over()
+        assert.deepEqual(shown(), [when === "after" ? "signed" : "ask"])
+        t.mock.timers.tick(1)
+        assert.deepEqual([shown(), doc.title, doc.activeElement, at("return").hidden, at("return").disabled, at("opens").hidden], [["over"], at("over").heading.textContent, at("over").heading, false, false, true], `${name}, ${when}`)
+        const handed = went.length
+        at("return").click()
+        assert.deepEqual(went.slice(handed), [NONE])
+        // A press on what is gone, a prompt that ends late and a clock set back change nothing.
+        await at("use-passkey").click()
+        settle()
+        await pressed
+        env.clock.now -= 60_000
+        doc.heard.visibilitychange()
+        assert.deepEqual([shown(), went.slice(handed), leads], [["over"], [NONE], []], `${name}, ${when}`)
       }
     }
   })
