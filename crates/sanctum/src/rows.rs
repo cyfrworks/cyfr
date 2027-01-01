@@ -667,6 +667,8 @@ pub(crate) struct CardRow {
     /// Who is not told of it, of all that its person is signed in by: the device
     /// that it tells them of, and whatever session that opened.
     pub(crate) kept_from: Option<Through>,
+    /// Where one that tells of a device was put away, by each for itself alone.
+    pub(crate) put_away: Vec<Through>,
     /// Where its person answered it.
     pub(crate) answered_on: Option<AnsweredOn>,
 }

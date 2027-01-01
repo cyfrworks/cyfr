@@ -455,6 +455,7 @@ mod tests {
             seq: 1,
             asked_of: None,
             kept_from: None,
+            put_away: Vec::new(),
             answered_on: None,
         };
         for verdict in [Verdict::AllowOnce, Verdict::Sign] {

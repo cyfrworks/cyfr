@@ -785,6 +785,7 @@ pub(crate) fn news(
         seq: 0,
         asked_of: None,
         kept_from: None,
+        put_away: Vec::new(),
         answered_on: None,
     })
 }
@@ -825,6 +826,12 @@ pub(crate) fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
         forget_passing(row)?;
     }
     row.revision += 1;
+    keep_as_shown(rows, row)
+}
+
+/// The same of a change that leaves what the card shows and asks as it is, so
+/// that whoever has it open answers it as before.
+fn keep_as_shown(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     row.seq = rows.next_card_seq(row.asked_of)?;
     rows.set_card(row)?;
     rows.add_card_event(&CardEvent::of(row))?;
@@ -1340,6 +1347,24 @@ pub(crate) fn is_asked_of(row: &CardRow, found: &Found) -> bool {
     !is_kept && (row.asked_of.is_none() || row.asked_of == found.through)
 }
 
+/// Whether whoever `found` is put `row` away, which waits elsewhere still.
+pub(crate) fn is_put_away(row: &CardRow, found: &Found) -> bool {
+    found.through.is_some_and(|it| row.put_away.contains(&it))
+}
+
+/// `event` of `row`, as whoever `found` is has it: where they put the card away
+/// it was dismissed.
+pub(crate) fn had_by(row: &CardRow, event: CardEvent, found: &Found) -> CardEvent {
+    if !is_put_away(row, found) {
+        return event;
+    }
+    CardEvent {
+        state: CardState::Settled,
+        verdict: Some(Verdict::Dismiss),
+        ..event
+    }
+}
+
 /// Whether `row` is a confirmation of one call: of the operation `asker`, with
 /// the arguments of `digest`, in `athanor`.
 fn is_of_call(row: &CardRow, athanor: AthanorId, (asker, digest): (&OpName, Digest)) -> bool {
@@ -1564,6 +1589,7 @@ fn is_confirmed(
         seq: 0,
         asked_of: found.through.filter(|_| only_takes(decl)),
         kept_from: None,
+        put_away: Vec::new(),
         answered_on: None,
     };
     raise(&rows, &mut row).map_err(read)?;
@@ -3255,6 +3281,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         seq: 0,
         asked_of: None,
         kept_from: None,
+        put_away: Vec::new(),
         answered_on: None,
     };
     if !is_watched && let Some(card) = waits_already(&rows, &row)? {
@@ -3341,6 +3368,12 @@ pub(crate) fn waiting(
     let row = rows.card(settlement.card)?;
     let own = |row: &CardRow| row.athanor == found.athanor && is_asked_of(row, found);
     let row = row.filter(own).ok_or(NOT_FOUND)?;
+    let CardEvent { state, verdict, .. } = had_by(&row, CardEvent::of(&row), found);
+    let row = CardRow {
+        state,
+        verdict,
+        ..row
+    };
     let surface = Surface::of(rows, found.via)?;
     let so = circumstances(core, &row, surface)?;
     let (tables, card) = (authority::tables(), answered_as(&core.catalog, &row));
@@ -3491,6 +3524,13 @@ pub(crate) fn settle(
     };
     if admission.unwritten {
         return Ok(Err(StoreError::Depleted.into()));
+    }
+    // Whoever let the device in has a place of theirs too, whose word is not its
+    // person's: each puts it away for itself, and nowhere else.
+    if row.kept_from.is_some() {
+        row.put_away.extend(found.through);
+        keep_as_shown(&rows, &mut row)?;
+        return Ok(Ok(row.revision));
     }
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);

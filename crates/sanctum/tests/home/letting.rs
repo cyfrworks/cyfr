@@ -263,8 +263,7 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
 
     // One that comes after it is told of it, in the same moment too, and it of
     // that one: else whoever lost a device to somebody would hear nothing of it
-    // on the next. What she puts away is away for all of them, and the rest ends
-    // after a month.
+    // on the next. It ends after a month.
     let account = home.adds_device(alice, "alice-recovery");
     let other = home.lets_in_as(&account, "another").await;
     let in_its = home.unlocks(&other, &account).await.caller;
@@ -279,11 +278,83 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
         assert_eq!(of(its).await, [anew.card]);
     }
     assert_eq!(of(&me).await, [anew.card, its]);
-    answer(home.says(&me, anew.card, "dismiss").await);
-    assert_eq!((of(&me).await, of(&other).await), (vec![its], vec![]));
     home.clock.advance_ms(30 * 24 * 60 * 60 * 1_000);
     let me = home.alice().await;
     assert_eq!(home.news(&me).await, []);
+}
+
+/// Whoever has her passkey signs in beside the computer that they let in, before
+/// it or after, and puts away what tells of it: there it is away, and everywhere
+/// else she is told of it still, until she puts it away there or removes that
+/// computer.
+#[tokio::test]
+async fn what_tells_of_a_device_is_put_away_by_each_place_for_itself() {
+    let home = home();
+    let (laptop, thiefs) = (alice(), home.alice().await);
+    let here = home.lets_in_as(&laptop, "laptop").await;
+    answer(
+        home.says(&thiefs, home.news(&thiefs).await[0].card, "dismiss")
+            .await,
+    );
+    let stolen = home.adds_device(alice(), "alice-recovery");
+    let there = home.lets_in_as(&stolen, "the thief's").await;
+    let [told] = &home.news(&here).await[..] else {
+        panic!("she is told of it")
+    };
+    let mut open = home.cards_after(&here, Some(0)).await;
+    while let Some(Some(_)) = ready(open.next()) {
+        tokio::task::yield_now().await;
+    }
+
+    let after = home.alice().await;
+    for place in [&thiefs, &after] {
+        let is_told = async || {
+            let all = home.news(place).await;
+            all.iter().any(|it| it.card == told.card)
+        };
+        assert!(is_told().await);
+        answer(home.says(place, told.card, "dismiss").await);
+        assert!(!is_told().await);
+        let again = json!({ "card": told.card, "revision": 0, "verdict": "dismiss" });
+        let (class, reason, _) = why(home.settle(place, raw(again)).await);
+        assert_eq!((class, &*reason), (Class::Conflict, "card_settled"));
+    }
+    // Where it stands open it stands as it did, and is answered as it was shown.
+    tokio::task::yield_now().await;
+    let Some(Some(event)) = ready(open.next()) else {
+        panic!("the change has its place there")
+    };
+    assert_eq!(
+        (event.data.state, event.data.revision),
+        (CardState::Open, 0)
+    );
+    assert_eq!(home.news(&here).await[0].card, told.card);
+
+    let (new, hers) = (
+        home.adds_device(alice(), "alice-recovery"),
+        home.alice().await,
+    );
+    let new = home.lets_in_as(&new, "new laptop").await;
+    for (place, has) in [(&here, 2), (&new, 2), (&hers, 3), (&there, 2)] {
+        let all = home.news(place).await;
+        assert_eq!(all.len(), has, "{all:?}");
+    }
+    let in_session = home.unlocks(&here, &laptop).await.caller;
+    answer(home.says(&in_session, told.card, "dismiss").await);
+    for (place, is_told) in [
+        (&here, false),
+        (&in_session, false),
+        (&new, true),
+        (&hers, true),
+    ] {
+        let all = home.news(place).await;
+        assert_eq!(all.iter().any(|it| it.card == told.card), is_told);
+    }
+    home.removes_device(&here, &stolen).await;
+    for place in [&here, &new, &hers] {
+        let all = home.news(place).await;
+        assert!(all.iter().all(|it| it.card != told.card));
+    }
 }
 
 /// It is written down as what its person did, by a name of its own, since nobody

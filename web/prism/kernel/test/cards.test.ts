@@ -169,6 +169,21 @@ test("the device that news tells of is removed from there, by a signature that i
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Dismiss", "Later"]);
 });
 
+test("a card that comes again as it was is not drawn anew, and is answered as it was shown", async () => {
+  const { layer, dialog, button, home, wait } = layered();
+  layer.take(checklist);
+  wait(GUARD_MS);
+  const [made] = dialog.elements;
+  layer.take({ ...checklist });
+  assert.equal(dialog.elements[0], made);
+  button("Dismiss").click();
+  const call = home.sent.at(-1);
+  assert.deepEqual(call?.args, { card: checklist.card, revision: checklist.revision, verdict: "dismiss" });
+  home.say({ t: "ret", id: call?.id, ok: { settled: { card: checklist.card, revision: checklist.revision, verdict: "dismiss" } } });
+  await settle();
+  assert.equal(dialog.open, false);
+});
+
 test("a card is shown as the home stored it, in plain text, with the answers it offers", () => {
   const { layer, dialog, document } = layered();
   layer.take(line);
