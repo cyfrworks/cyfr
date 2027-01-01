@@ -189,14 +189,21 @@ fn a_home_hears_by_which_key_its_link_would_be_gone_by() {
     let by = app.is_led(Ok(()));
     assert_eq!(app.heard_by("alice"), ["tunnel", &peer().hex()]);
     assert_eq!(app.kept_by(ALICE), Some(by.clone()));
-    // Another link of its is gone by with the same key.
+    // Another link of its is gone by with the same key, once the first is lost:
+    // that one stays until then.
     let (_, other) = app.doors[ALICE].also_by_link("tcB");
     app.is_told(6, &[ALICE], Some(&other));
     assert!(app.leads.is_none());
-    let kept = app.kept_by(ALICE).unwrap();
-    assert_eq!((kept.link, kept.key), (other, by.key));
+    assert_eq!(app.kept_by(ALICE), Some(by.clone()));
     assert_eq!(app.heard_by("alice"), ["tunnel", &peer().hex()]);
     assert!(app.went().is_empty());
+    app.is_cut();
+    for _ in 0..2 {
+        app.comes_to_nothing(&origin("alice"), Unmet::Unrelayed);
+    }
+    app.pass(STEP_MS);
+    let kept = app.kept_by(ALICE).unwrap();
+    assert_eq!((kept.link, kept.key), (other, by.key));
 }
 
 /// A key that is another device's is drawn anew, and a home that refuses each is
@@ -352,6 +359,7 @@ fn what_is_read_and_what_is_dialed_are_one_way() {
     let at = app.homes.at(&alice).unwrap();
     app.is_put_out_by("alice");
     app.went();
+    app.homes.homes[at].routes.begins_anew();
     app.doors.get_mut(ALICE).unwrap().lets = Lets::In;
     let now = app.now();
     let acts = app.homes.connect(&alice, None, now).unwrap();

@@ -285,11 +285,15 @@ impl Routes {
         self.missed + 1 < self.all().len()
     }
 
-    /// The next way is the one that worked last, where it is one still.
+    /// The next way is the one that worked last, where it is one still, or else the
+    /// first that its person gave.
     pub(crate) fn begins_anew(&mut self) {
         (self.is_looked_at, self.is_missed, self.missed) = (false, false, 0);
-        let is_last = |it: &Route| self.places.last.as_ref() == Some(&it.home());
-        self.by = self.all().into_iter().find(is_last);
+        let is_last = |it: &&Route| self.places.last.as_ref() == Some(&it.home());
+        let all = self.all();
+        let given = || all.iter().find(|it| !self.is_told(it));
+        let next = all.iter().find(is_last).or_else(given).cloned();
+        self.by = next;
     }
 
     /// The next way is this one.

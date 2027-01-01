@@ -775,7 +775,7 @@ fn who_does_not_show_that_it_is_the_home_is_told_of() {
     let mut rig = Rig::new(true);
     for (why, door, within) in [
         (Unmet::Another, Door::Another, 250),
-        (Unmet::NoHome, Door::Another, 250),
+        (Unmet::NoHome, Door::Another, 500),
         (Unmet::TooOld, Door::TooOld(Older::Home), LATER_MS),
     ] {
         rig.told(|channel, device, now| {
