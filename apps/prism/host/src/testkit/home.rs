@@ -329,8 +329,8 @@ impl FakeHome {
         })
     }
 
-    /// Everything the home says to what the device said.
-    pub fn hears(&mut self, text: &str) -> Vec<String> {
+    /// Everything the home says to what the device said `now`.
+    pub fn hears(&mut self, text: &str, now: u64) -> Vec<String> {
         self.texts.push(text.to_owned());
         if self.is_dead {
             return Vec::new();
@@ -420,7 +420,7 @@ impl FakeHome {
                 let request = Request {
                     audience: self.goes_by.clone(),
                     challenge: self.draws(),
-                    expires_at: NOW + 1,
+                    expires_at: now + sign_in::LIFETIME_MS,
                     return_to: None,
                     purpose: sign_in::Purpose::LetIn {
                         kid: self.key.kid(),
@@ -581,7 +581,7 @@ pub fn at_the_doors(
                 continue;
             }
             Net::Send(socket, Text(text)) if socket.line == Line::Device => {
-                let said = door.hears(&text).into_iter();
+                let said = door.hears(&text, now.wall).into_iter();
                 said.flat_map(|it| homes.text(&home, socket, &it, now))
                     .collect()
             }

@@ -20,6 +20,11 @@
 // besides its name stands in an element of its own (`sayings`, in the
 // application), and is found here where it is an `aria-description`, or where
 // nothing that it names is in the page.
+//
+// Both engines hand a `title` on as what its element is described by, unless
+// the element is called by that title alone. So a key that is a picture, with
+// no words in it, is called by its title and has no label besides: one with a
+// label that its title repeats is said twice, and is found here.
 
 /** Thrown as a proof's page closes, where something that was on it is not told. */
 export class UntoldError extends Error {}
@@ -59,6 +64,13 @@ export function untold(within = document) {
     const names = made.getAttribute("aria-describedby").split(/\s+/).filter(Boolean);
     // What is not shown, as a dialog that is closed, is described to nobody yet.
     if (names.length > 0 && heard(made) && made.checkVisibility() && !names.some((id) => document.getElementById(id))) found.push([`${where(made)}[aria-describedby]`, `nothing is called ${names.join(" or ")}`]);
+  }
+  /** What a person presses or writes into. */
+  const KEYS = 'button, a[href], summary, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"]';
+  const plain = (text) => (text ?? "").replace(/\s+/g, " ").trim();
+  for (const made of within.querySelectorAll("[title][aria-label]")) {
+    const title = plain(made.getAttribute("title"));
+    if (title && made.matches(KEYS) && heard(made) && plain(made.textContent) === "" && plain(made.getAttribute("aria-label")) === title) found.push([`${where(made)}[title]`, `said twice: ${title}`]);
   }
   return found;
 }

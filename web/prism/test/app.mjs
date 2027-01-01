@@ -42,7 +42,7 @@ const wide = () => [document.documentElement, ...document.querySelectorAll(".pag
 /** Every control on the page that has no name a screen reader could say, and every one a keyboard does not reach. */
 const unnamed = () =>
   [...document.querySelectorAll("button, input, select, textarea, summary")]
-    .filter((made) => made.checkVisibility() && !(made.textContent.trim() || made.getAttribute("aria-label") || made.closest("label")?.textContent.trim()) || made.tabIndex < 0)
+    .filter((made) => made.checkVisibility() && !(made.textContent.trim() || made.getAttribute("aria-label") || made.title.trim() || made.closest("label")?.textContent.trim()) || made.tabIndex < 0)
     .map((made) => made.outerHTML.slice(0, 120));
 const SECTIONS = ["Appearance", "Credentials", "Shares", "Chats", "Devices", "Your Aqua", "Tool servers", "Registries", "Usage", "People", "This CYFR"];
 

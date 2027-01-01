@@ -8,9 +8,7 @@
 // a script of the system's, and `hand` is `hand.py`. What an entry `has` is the
 // desk's own.
 
-import assert from "node:assert/strict";
-
-import { SAYS } from "./pages.mjs";
+import { APP } from "./app.mjs";
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 
@@ -40,7 +38,7 @@ const LOCKERS = {
 };
 
 /** An X server, with openbox for its windows and the locker that the desktop has. */
-export async function x11({ name, root, ada, text, hand, notices, locker: kind }) {
+export async function x11({ name, root, ada, text, hand, locker: kind }) {
   const session = await text(root("loginctl show-user ada --property Display --value"));
   await ada("--unit=windows", "openbox");
   const locker = LOCKERS[kind](session, { root, ada, text, hand });
@@ -51,28 +49,19 @@ export async function x11({ name, root, ada, text, hand, notices, locker: kind }
     isLocked,
     unasked: [],
     pictures: ["import", "-window", "root", "png:-"],
-    /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
-    activates: () => until("the app's window", async () => {
-      const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync"], { check: false });
+    /** Chrome hands on no press where the desktop is X11's, so the app is not in front as its link comes. */
+    isHandedOn: false,
+    /** They go to the app's window, or that of `program`, as by a desktop's list of windows, once it is there to go to. The program may hand the keyboard on to another of its own, as the app does where it asks something. */
+    activates: (program = APP) => until(`the window of ${program}`, async () => {
+      const goes = 'all=$(xdotool search --onlyvisible --class "$1") && xdotool windowactivate $(echo "$all" | head -1) && sleep 0.2 && echo "$all" | grep -qx "$(xdotool getactivewindow)"';
+      const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 2, "sh", "-c", goes, "sh", `^${program.replaceAll(".", "\\.")}$`], { check: false });
       return went.code === 0;
     }),
-    /**
-     * Chrome hands on no press where the desktop is X11's, so the app is not in
-     * front as its link comes, and its person hears from the desktop that it is
-     * ready, beside the `before` notices there were. They go there, as by a
-     * desktop's list of windows, and the notice goes.
-     */
-    async comesBack(before) {
-      const ready = await until("a notice that the app is ready", async () => (await notices.told()).gives[before]);
-      assert.deepEqual([ready.title, ready.text], ["CYFR", SAYS.ready]);
-      await screen.activates();
-      await until("that notice gone", async () => (await notices.told()).takes.includes(ready.number));
-    },
     has: {
-      /** They open it in a menu, which says when they pressed, by the clock of the desktop's. */
-      async opens() {
+      /** They open it in a menu, which says when they pressed, by the clock of the desktop's. One more start while it runs is a `unit` of its own. */
+      async opens(unit = "prism") {
         const pressed = await text(run("docker", ["exec", name, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
-        await ada("--unit=prism", `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/bin/prism");
+        await ada(`--unit=${unit}`, `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/bin/prism");
       },
       async windows() {
         const said = await text(root(`
@@ -116,25 +105,27 @@ export async function wayland({ root, ada, text }) {
   const unasked = ["--setenv=WAYLAND_DEBUG=client", `--property=StandardError=append:${said}`];
   await ada("--unit=screen-watch", "sh", "-c", `exec swaymsg --type subscribe --monitor '["window"]' >/tmp/screen`);
   const told = async (what) => JSON.parse(await text(ada("--pipe", "--wait", "swaymsg", "--raw", "--type", what)));
-  /** The app's windows, the last that was used first. */
-  async function its() {
+  /** The windows of `program`, the last that was used first. */
+  async function its(program) {
     const all = [await told("get_tree")];
     for (const { nodes, floating_nodes: over } of all) all.push(...nodes, ...over);
-    return all.filter(({ app_id: whose }) => whose === "prism").reverse();
+    return all.filter(({ app_id: whose }) => whose === program).reverse();
   }
   return {
     unasked,
     pictures: ["grim", "-"],
     /** What the app itself said, without what its library says for `windows`. */
     said: () => text(root(`grep -v '^\\[' ${said} | tail -40 || true`)),
-    /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
-    async activates() {
-      const [window] = await until("the app's window", async () => ((all) => all.length > 0 && all)(await its()));
+    /** Chrome hands on the press that it has, by which the app comes in front as its link does. */
+    isHandedOn: true,
+    /** They go to the app's window, or that of `program`, as by a desktop's list of windows, once it is there to go to. */
+    async activates(program = APP) {
+      const [window] = await until(`the window of ${program}`, async () => ((all) => all.length > 0 && all)(await its(program)));
       await ada("--pipe", "--wait", "swaymsg", `[con_id=${window.id}] focus`);
     },
     has: {
-      /** They open it by a key of the desktop's, which hands it the right to the front. */
-      opens: () => ada("--pipe", "--wait", "swaymsg", "exec", `systemd-run --quiet --user --collect --unit=prism --setenv=XDG_ACTIVATION_TOKEN ${unasked.join(" ")} /usr/bin/prism`),
+      /** They open it by a key of the desktop's, which hands it the right to the front. One more start while it runs is a `unit` of its own. */
+      opens: (unit = "prism") => ada("--pipe", "--wait", "swaymsg", "exec", `systemd-run --quiet --user --collect --unit=${unit} --setenv=XDG_ACTIVATION_TOKEN ${unasked.join(" ")} /usr/bin/prism`),
       async windows() {
         const names = new Map();
         const came = [];

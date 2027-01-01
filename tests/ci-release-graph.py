@@ -687,7 +687,7 @@ def check_candidate(suites, action):
         return f"suites.yml proves the hosting daemon by {proofs}, not each of {sorted(HOSTING_PROOFS)} once, on {HOSTS}"
     desktop = suites["jobs"]["desktop"]
     app = [{k: v for k, v in step.items() if k != "name"} for step in desktop["steps"] if str(step.get("name", "")).startswith("Test")]
-    if app != [DESKTOP_TEST] or {"defaults", "continue-on-error", "strategy"} & set(desktop):
+    if app != [DESKTOP_TEST] or {"defaults", "continue-on-error", "strategy"} & set(desktop) or desktop.get("if") != "contains(format(' {0} ', inputs.suites), ' desktop ')":
         return f"suites.yml's desktop tests the app by {app}, not by its windows' tries and its proof, each with a failure that counts"
     its = [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["update"]["steps"]]
     reason = len(its) < 2 or '--record "$RUNNER_TEMP/proved-against"' not in str(its[-2].get("run")) or step_differs(its[-1], PROVED_AGAINST)
@@ -990,6 +990,10 @@ def check_desktop(desktop, workflows):
     its = {key: value for key, value in desktop["jobs"]["linux-proof"]["strategy"]["matrix"].items() if key != "arch"}
     if its != {"package": ["deb", "rpm"], "screen": ["x11", "wayland"]}:
         return f"desktop.yml's linux-proof is of {its}, not of both packages at both kinds of a Linux screen"
+    job = desktop["jobs"]["windows-proof"]
+    its = {"runs-on": job["runs-on"], **{key: value for key, value in job["strategy"]["matrix"].items() if key != "architecture"}}
+    if its != {"runs-on": "${{ matrix.machine }}", "machine": ["windows-11-arm", "windows-2025"], "exclude": [{"architecture": "arm64", "machine": "windows-2025"}]}:
+        return f"desktop.yml's windows-proof is of {its}, not of each installer on a Windows with Hello, and x64's on its own processor"
     for name, job in desktop["jobs"].items():
         if "timeout-minutes" not in job or "continue-on-error" in job:
             return f"desktop.yml's {name} has no bound, or may fail"
@@ -3311,6 +3315,9 @@ DESKTOP_MUTANTS = [
     ("a proof of Linux at one kind of screen alone", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(screen=["x11"]))),
     ("a proof of Linux of one package alone", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(package=["deb"]))),
     ("a proof of Linux that passes over one of its desktops", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(exclude=[{"package": "rpm"}]))),
+    ("a proof of Windows with no Windows Hello", in_desktop(lambda d: d["jobs"]["windows-proof"]["strategy"]["matrix"].update(machine=["windows-2025"]))),
+    ("a proof of Windows on one processor alone", in_desktop(lambda d: d["jobs"]["windows-proof"]["strategy"]["matrix"].update(machine=["windows-11-arm"]))),
+    ("a proof of Windows on the same machine, whatever its job is for", in_desktop(lambda d: d["jobs"]["windows-proof"].update({"runs-on": "windows-2025"}))),
     ("a proof of Linux of the same package, whatever its job is for", desktop_step("linux-proof", "proof.mjs", lambda s, _: s["env"].update(PACKAGE="deb"))),
     *[mutant for system in ("mac", "windows", "linux") for mutant in (
         (f"a proof of {system}'s that nobody waits for", in_desktop(lambda d, job=f"{system}-proof": d["jobs"]["packages"]["needs"].remove(job))),
@@ -3500,6 +3507,7 @@ CANDIDATE_MUTANTS = [
     ("the desktop app's test left out", on_suite("desktop", lambda j: app_test(j).update({"if": "false"}))),
     ("the desktop app's test in a shell that runs nothing", on_suite("desktop", lambda j: app_test(j).update({"shell": "true {0}"}))),
     ("the desktop's job in a shell that goes on after a failure", on_suite("desktop", lambda j: j.update({"defaults": {"run": {"shell": "bash {0}"}}}))),
+    ("the desktop's job passed over", on_suite("desktop", lambda j: j.update({"if": "false"}))),
     ("the desktop's job that may fail", on_suite("desktop", lambda j: j.update({"continue-on-error": True}))),
     ("the custody of a teller of its own", on_suite("custody", lambda j: step_of(j, lambda s: "proof.py" in str(s.get("run"))).update(
         run="python3 -I crates/teller/tests/custody-proof/proof.py --runs 1"))),

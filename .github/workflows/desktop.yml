@@ -65,7 +65,7 @@ jobs:
     strategy:
       matrix:
         kind:
-        - windows
+        - linux
     outputs:
       macos: ${{ steps.dial.outputs.macos }}
       windows: ${{ steps.dial.outputs.windows }}
@@ -108,7 +108,7 @@ jobs:
       fail-fast: false
       matrix:
         arch:
-        - arm64
+        - amd64
     runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
     timeout-minutes: 40
     steps:
@@ -149,24 +149,21 @@ jobs:
         if-no-files-found: error
         compression-level: 0
         retention-days: ${{ env.KEPT_DAYS }}
-  windows-compile:
-    name: The app for Windows, compiled (${{ matrix.architecture }})
+  linux-compile:
+    name: The app for Linux, compiled (${{ matrix.arch }})
     needs:
     - web
     - dial
-    if: needs.web.outputs.windows != '[]'
-    runs-on: ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
-    timeout-minutes: 60
+    if: needs.web.outputs.linux != '[]'
     strategy:
       fail-fast: false
       matrix:
-        architecture:
-        - arm64
-    defaults:
-      run:
-        shell: bash
+        arch:
+        - amd64
+    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
+    timeout-minutes: 45
     outputs:
-      x64: ${{ steps.program.outputs.x64 }}
+      amd64: ${{ steps.program.outputs.amd64 }}
       arm64: ${{ steps.program.outputs.arm64 }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -181,6 +178,16 @@ jobs:
         package-manager-cache: false
     - name: Set up what the app is packed by
       run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+    - name: Set up the WebView library the app is linked with
+      run: 'set -euo pipefail
+
+        mapfile -t packages < <(sed ''/^#/d; /^$/d'' apps/prism/webview-packages.txt)
+
+        scripts/ci/retry.sh sudo apt-get update
+
+        scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends appstream desktop-file-utils dpkg-dev libgdk-pixbuf2.0-bin rpm "${packages[@]}"
+
+        '
     - name: Set out what the app shows
       uses: ./.github/actions/prism-web
       with:
@@ -190,8 +197,8 @@ jobs:
     - name: Set out what reaches a CYFR by its link
       uses: ./.github/actions/cyfr-dial
       with:
-        kind: windows
-        sha256: ${{ needs.dial.outputs.windows }}
+        kind: linux
+        sha256: ${{ needs.dial.outputs.linux }}
     - name: List what it has of others, with its licences
       run: 'rustup component add rust-src
 
@@ -201,33 +208,21 @@ jobs:
     - name: Set the program and the list in one file, and its digest
       id: program
       env:
-        ARCHITECTURE: ${{ matrix.architecture }}
+        ARCH: ${{ matrix.arch }}
       run: 'set -euo pipefail
 
-        tar -cf program.tar licences.txt -C apps/prism/target/release prism.exe
+        tar -cf program.tar licences.txt -C apps/prism/target/release prism
 
-        sha256=$(sha256sum <program.tar)
+        sha256=$(sha256sum program.tar)
 
-        echo "$ARCHITECTURE=${sha256%% *}" >>"$GITHUB_OUTPUT"
+        echo "$ARCH=${sha256%% *}" >>"$GITHUB_OUTPUT"
 
         '
     - name: Set them aside with the run
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: unsigned-windows-${{ matrix.architecture }}
+        name: program-linux-${{ matrix.arch }}
         path: program.tar
-        if-no-files-found: error
-        retention-days: ${{ env.KEPT_DAYS }}
-    - name: Compile an installer that says it is of an older version
-      env:
-        DIAL: dial
-        LICENCES: licences.txt
-      run: apps/prism/package/tauri.sh bundle --bundles nsis --config '{"version":"0.0.1"}'
-    - name: Set that installer aside with the run
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: older-windows-${{ matrix.architecture }}
-        path: apps/prism/target/release/bundle/nsis/*.exe
         if-no-files-found: error
         retention-days: ${{ env.KEPT_DAYS }}
     - name: Compile one whose application was taken over, and one of an older version
@@ -238,123 +233,97 @@ jobs:
     - name: Set those two aside with the run
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: beside-windows-${{ matrix.architecture }}-test
+        name: beside-linux-${{ matrix.arch }}-test
         path: beside/*
         if-no-files-found: error
         retention-days: ${{ env.KEPT_DAYS }}
-  windows-sign:
-    name: Its installer, signed (${{ matrix.architecture }})
+  linux-package:
+    name: Its packages (${{ matrix.arch }})
     needs:
     - web
     - dial
-    - windows-compile
-    runs-on: ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
-    timeout-minutes: 30
+    - linux-compile
     strategy:
       fail-fast: false
       matrix:
-        architecture:
-        - arm64
-    defaults:
-      run:
-        shell: bash
+        arch:
+        - amd64
+    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
+    timeout-minutes: 15
     outputs:
-      signer: ${{ steps.signer.outputs.signer }}
-      x64: ${{ steps.signer.outputs.x64 }}
-      arm64: ${{ steps.signer.outputs.arm64 }}
-      package-x64: ${{ matrix.architecture == 'x64' && steps.handed.outputs.artifact-id || '' }}
-      package-arm64: ${{ matrix.architecture == 'arm64' && steps.handed.outputs.artifact-id || '' }}
+      amd64: ${{ matrix.arch == 'amd64' && steps.handed.outputs.artifact-id || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.handed.outputs.artifact-id || '' }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
-    - name: Set up the Rust release rust-toolchain.toml names
-      uses: ./.github/actions/rust
-    - name: Set up Node
-      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      with:
-        node-version: 26
-        package-manager-cache: false
-    - name: Set up what the app is packed by
-      run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+    - name: Set up what the app is linked with, and what packs it
+      run: 'set -euo pipefail
+
+        mapfile -t packages < <(sed ''/^#/d; /^$/d'' apps/prism/webview-packages.txt)
+
+        scripts/ci/retry.sh sudo apt-get update
+
+        scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends appstream desktop-file-utils dpkg-dev libgdk-pixbuf2.0-bin rpm "${packages[@]}"
+
+        '
     - name: Set out the program
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: unsigned-windows-${{ matrix.architecture }}
+        name: program-linux-${{ matrix.arch }}
     - name: Check that it is the one that was compiled
       env:
-        SHA256: ${{ needs.windows-compile.outputs[matrix.architecture] }}
+        SHA256: ${{ needs.linux-compile.outputs[matrix.arch] }}
       run: 'set -euo pipefail
 
         sha256sum -c <<<"$SHA256  program.tar"
 
-        mkdir -p apps/prism/target/release
-
-        tar -xf program.tar licences.txt
-
-        tar -xf program.tar -C apps/prism/target/release prism.exe
+        tar -xf program.tar
 
         '
     - name: Set out what reaches a CYFR by its link
       uses: ./.github/actions/cyfr-dial
       with:
-        kind: windows
-        sha256: ${{ needs.dial.outputs.windows }}
-    - name: Set up who signs
-      id: signer
-      shell: pwsh
+        kind: linux
+        sha256: ${{ needs.dial.outputs.linux }}
+    - name: Set up its packages
       env:
-        ARCHITECTURE: ${{ matrix.architecture }}
-      run: 'if ($env:FOR_RELEASE -eq "true") { "signer=nobody", "signing=nobody" >> $env:GITHUB_OUTPUT; exit 0 }
-
-        $signer = "CN=A trial of the signing of CYFR"
-
-        $made = New-SelfSignedCertificate -Type CodeSigningCert -Subject $signer -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
-
-        $signing = @{ certificateThumbprint = $made.Thumbprint } | ConvertTo-Json -Compress
-
-        "signer=$signer", "signing=$signing", "$env:ARCHITECTURE=$($made.Thumbprint)" >> $env:GITHUB_OUTPUT
-
-        '
-    - name: Set up its installer
-      env:
-        SIGNING: ${{ steps.signer.outputs.signing }}
-        ARCHITECTURE: ${{ matrix.architecture }}
+        ARCH: ${{ matrix.arch }}
       run: 'set -euo pipefail
 
-        name=$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")
+        { read -r deb; read -r rpm; } < <(python3 -I scripts/release/app.py names "linux-$ARCH")
 
-        installer=$(apps/prism/package/windows/package.sh dial licences.txt)
-
-        mkdir package
-
-        mv "$installer" "package/$name"
+        apps/prism/package/linux/package.sh prism dial licences.txt "packages/$deb" "packages/$rpm"
 
         '
-    - name: Set the installer aside with the run
+    - name: Set the packages aside with the run
       id: handed
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: cyfr-windows-${{ matrix.architecture }}${{ env.A_TEST }}
-        path: package/*
+        name: cyfr-linux-${{ matrix.arch }}${{ env.A_TEST }}
+        path: packages/*
         if-no-files-found: error
         retention-days: ${{ env.KEPT_DAYS }}
-  windows-proof:
-    name: The installer, proved on Windows (${{ matrix.architecture }})
+  linux-proof:
+    name: The .${{ matrix.package }}, proved at a desktop of ${{ matrix.screen }} (${{ matrix.arch }})
     needs:
     - web
-    - windows-sign
+    - linux-package
+    - linux-compile
     - homes
-    runs-on: ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
-    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        architecture:
-        - arm64
-    defaults:
-      run:
-        shell: bash
+        arch:
+        - amd64
+        package:
+        - deb
+        - rpm
+        screen:
+        - x11
+        - wayland
+    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -367,36 +336,32 @@ jobs:
     - name: Set out the package
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        artifact-ids: ${{ needs.windows-sign.outputs[format('package-{0}', matrix.architecture)] }}
+        artifact-ids: ${{ needs.linux-package.outputs[matrix.arch] }}
         path: package
         merge-multiple: true
     - name: Set out the two that were made for the proof
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: beside-windows-${{ matrix.architecture }}-test
+        name: beside-linux-${{ matrix.arch }}-test
         path: beside
     - name: Set out the homes
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: homes-${{ matrix.architecture == 'arm64' && 'arm64' || 'amd64' }}
+        name: homes-${{ matrix.arch }}
         path: homes
     - name: Set up what the proof is driven by
-      run: 'set -euo pipefail
-
-        npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-
-        tests/prism-app-proof/machine/emulator.sh
-
-        '
+      run: "set -euo pipefail\nnpm ci --prefix web/prism --ignore-scripts --no-audit --no-fund\n# GitHub's machine for arm64 comes without Chrome.\nif [ ! -d /opt/google/chrome ]; then\n  scripts/ci/retry.sh curl -sSfL -o chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb\n  scripts/ci/retry.sh sudo apt-get update\n  scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends ./chrome.deb\nfi\nzstd -dc homes/image.tar.zst | docker load\ntar -xf homes/locus-bins.tar\n# Ubuntu keeps user namespaces from a program in a container, by which\n# the engine shuts its pages in.\nsudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n"
     - name: Test it as its person uses it
       env:
-        PROOF_MACHINE: homes/machine
-      run: node tests/prism-app-proof/proof.mjs package/*.exe beside pictures
+        RELEASE_BOOT_IMAGE: cyfr:ci
+        PACKAGE: ${{ matrix.package }}
+        SCREEN: ${{ matrix.screen }}
+      run: node tests/prism-app-proof/proof.mjs package/*."$PACKAGE" beside pictures "--$SCREEN"
     - name: Set the pictures aside
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: pictures-windows-${{ matrix.architecture }}
+        name: pictures-linux-${{ matrix.arch }}-${{ matrix.package }}-${{ matrix.screen }}
         path: pictures
         retention-days: ${{ env.KEPT_DAYS }}
 'on':
