@@ -15,6 +15,7 @@ RUN dnf install --quiet -y --setopt=install_weak_deps=False \
     at-spi2-core \
     bubblewrap \
     cups-libs \
+    curl \
     dbus-daemon \
     dejavu-sans-fonts \
     desktop-file-utils \

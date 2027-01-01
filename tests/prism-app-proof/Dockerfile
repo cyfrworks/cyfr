@@ -13,6 +13,7 @@ RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     at-spi2-core \
     ca-certificates \
+    curl \
     desktop-file-utils \
     fonts-dejavu-core \
     gir1.2-atspi-2.0 \
