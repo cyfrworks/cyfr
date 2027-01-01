@@ -14,7 +14,7 @@ use tokio::sync::watch;
 use tokio::time::{Duration, timeout};
 
 use crate::deck::{self, Surface};
-use crate::ops::system::Card;
+use crate::ops::system::{Card, Verdict};
 use crate::ops::{
     SystemAnswers, SystemAnswersAnswer, SystemBroaden, SystemBroadenAnswer, SystemCard,
     SystemCardAnswer, SystemCards, SystemForget, SystemForgetAnswer, SystemHandlers,
@@ -138,6 +138,7 @@ impl Deck {
                 let Some(card) = card.filter(|row| deck::is_asked_of(row, &grant.found())) else {
                     return Ok(Look::Shown(None));
                 };
+                let change = deck::had_by(&card, change, &grant.found());
                 return Ok(Look::Shown(Some(Box::new(Event {
                     seq: Seq(change.seq),
                     data: deck::item(&core, &rows, now, &card, &change, surface)?,
@@ -145,12 +146,14 @@ impl Deck {
             }
             // Only what this reader is told counts for where they are: another's
             // places lie anywhere between.
-            let through = grant.found().through;
+            let found = grant.found();
+            let through = found.through;
             let last = rows.last_card_told(through)?;
             let changes: Vec<_> = match after {
                 None => {
-                    let waiting = rows.cards_waiting(athanor)?;
-                    waiting.iter().map(CardEvent::of).collect()
+                    let waiting = rows.cards_waiting(athanor)?.into_iter();
+                    let waiting = waiting.filter(|row| !deck::is_put_away(row, &found));
+                    waiting.map(|row| CardEvent::of(&row)).collect()
                 }
                 Some(after) => rows.card_events_after((athanor, through), after)?,
             };
@@ -408,18 +411,19 @@ impl SystemHandlers for Sanctum {
             let scope = call.read(tx).map(|rows| arca::ScopedRead::scope(&rows))?;
             let args = call.args();
             let row = core.rows(tx).card(args.card)?.filter(|row| {
-                prima::ScopeId::Athanor(row.athanor) == scope
-                    && matches!(row.state, CardState::Settled | CardState::Spent)
-                    && row.verdict == Some(args.verdict)
+                let is_put_away = args.verdict == Verdict::Dismiss && !row.put_away.is_empty();
+                let is_settled = matches!(row.state, CardState::Settled | CardState::Spent)
+                    && row.verdict == Some(args.verdict);
+                prima::ScopeId::Athanor(row.athanor) == scope && (is_settled || is_put_away)
             });
-            match row {
-                Some(_) => Ok(SystemSettleAnswer::Settled {
-                    card: args.card,
-                    revision: args.revision + 1,
-                    verdict: args.verdict,
-                }),
-                None => Err(Repeat::<SystemSettle>::unanswerable()),
-            }
+            let row = row.ok_or_else(Repeat::<SystemSettle>::unanswerable)?;
+            // One that each place puts away for itself stands as it did.
+            let is_settled = row.kept_from.is_none();
+            Ok(SystemSettleAnswer::Settled {
+                card: args.card,
+                revision: args.revision + u64::from(is_settled),
+                verdict: args.verdict,
+            })
         }))
     }
 

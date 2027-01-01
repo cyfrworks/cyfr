@@ -511,10 +511,19 @@ test("what was not signed says so, and what is refused says why", async () => {
 });
 
 test("what a paired device calls itself now is said between marks, and one that nobody sees is not said", async () => {
-  const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
+  const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, here_at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
   const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [], devices: [device(1, ENDS), device(2, "\u200b"), device(3)] } } });
   const rows = (await shown(settings(on, "devices"))).classed("row").map(({ textContent }) => textContent);
   assert.deepEqual(rows.slice(0, 3).map((row) => /Calls itself .* now/.exec(row)?.[0]), [`Calls itself ${SAID} now`, undefined, undefined]);
+});
+
+test("of two paired devices of one name one is said to be this computer, and each when it came and was last here", async () => {
+  const device = (nth: number) => ({ device: `k${nth}`, name: "mira-laptop", state: "admitted", at: nth * 86_400_000, here_at: nth * 86_400_000 + 60_000 });
+  const session = { session: "s1", address: "https://home.example", here: true, opened_at: 1, expires_at: 2, device: "k2" };
+  const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [session], devices: [device(2), device(1)] } } });
+  const rows = (await shown(settings(on, "devices"))).classed("row").slice(0, 2).map(({ textContent }) => textContent);
+  const says = (nth: number, here?: string) => `Code k${nth} · Let in ${when(device(nth).at)} · ${here ?? `Last here ${when(device(nth).here_at)}`}`;
+  assert.deepEqual(rows.map((row) => [row.includes("This computer"), row.includes(says(2, "Here now")), row.includes(says(1))]), [[true, true, false], [false, false, true]]);
 });
 
 test("a search of what is remembered that finds nothing says that, and not that nothing is remembered", async () => {
@@ -534,7 +543,7 @@ test("everybody sees who else is here, an administrator or not, by the names the
   const third = fixtureId("usr", 3);
   for (const administrator of [true, false]) {
     let people: Json[] = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "bob" }];
-    const { ground: on, gone } = await ground({
+    const { ground: on } = await ground({
       "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator } },
       "shared_thread.everyone": () => ({ everyone: { more: false, people } }),
     });
@@ -544,10 +553,12 @@ test("everybody sees who else is here, an administrator or not, by the names the
     assert.deepEqual(names(), ["@bob", "@zoe"]);
     // Each row leads somewhere: to the thread of the two, which is begun where there is none.
     assert.deepEqual(here.classed("row").map((row) => row.tagged("button").map(({ textContent }) => textContent)), [["Begin a thread"], ["Begin a thread"]]);
-    kernelOf(on).answers["shared_thread.pair"] = { paired: { thread: SHARED } };
+    // The strip begins it, which knows from then on that they sit there.
+    const begun: string[] = [];
+    Object.assign(on, { writes: async (person: string) => void begun.push(person) });
     (here.classed("row")[0] as Page).button("Begin a thread").click();
     await settle();
-    assert.deepEqual([kernelOf(on).asked("shared_thread.pair"), gone], [[{ person: OTHER_PERSON }], [{ page: "thread", thread: SHARED }]]);
+    assert.deepEqual(begun, [OTHER_PERSON]);
     people = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "robert" }];
     await on.people.refresh();
     await settle();
@@ -743,7 +754,7 @@ test("nobody is told that there is nothing here on a page that has something, wh
     const made = await shown(settings(on, "home"));
     return [made.tagged("h2").map(({ textContent }) => textContent), made.button("People").hidden, made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean), kernel.calls.some(([op]) => op === "settings.get")];
   };
-  const [administers, stands] = [[["Your standing", "Limits", "Who else is here", "Decisions"], false, [], true], [["Your standing", "Who else is here", "Decisions"], true, [], false]];
+  const [administers, stands] = [[["Your standing", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, [], true], [["Your standing", "Who else is here", "Decisions"], true, [], false]];
   assert.deepEqual(await shows(), administers);
   // Another session of theirs, or another administrator, changed what they may do: the same Prism goes on.
   administrator = false;
@@ -766,7 +777,7 @@ test("what is an administrator's is shown on the home's own word alone, and goes
     for (let turn = 0; turn < 4; turn++) await settle();
     return parts(made);
   };
-  const [administers, stands] = [[["Your standing", "Limits", "Who else is here", "Decisions"], false, []], [["Your standing", "Who else is here", "Decisions"], true, []]];
+  const [administers, stands] = [[["Your standing", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, []], [["Your standing", "Who else is here", "Decisions"], true, []]];
   // Its person administered this CYFR as Prism opened. The home does not say now.
   says = "nothing";
   const made = await shown(settings(on, "home"));
@@ -784,7 +795,7 @@ test("what is an administrator's is shown on the home's own word alone, and goes
   kernel.calls.length = 0;
   const refused = await shown(settings(on, "home"));
   assert.deepEqual(parts(refused), [["Who else is here", "Decisions"], true, ["Your CYFR did not say what you may see here."]]);
-  assert.deepEqual(kernel.calls.filter(([op]) => !["decision.list", "shared_thread.everyone"].includes(op)).map(([op]) => op), ["athanor.get", "settings.get", "athanor.get", "settings.get"]);
+  assert.deepEqual(kernel.calls.filter(([op]) => !["decision.list", "shared_thread.everyone"].includes(op)).map(([op]) => op), ["athanor.get", "settings.ways", "settings.get", "athanor.get", "settings.ways", "settings.get"]);
   says = "administers";
   assert.deepEqual(await again(refused), administers);
 });
@@ -1238,6 +1249,28 @@ test("rules for accounts nobody has come in by are found behind those of people 
   assert.deepEqual(kernel.calls.filter(([op]) => op === "door.deny"), [["door.deny", { account: "per_0000beef" }]]);
 });
 
+test("an administrator reads on the page of this CYFR which ways lead to it, and that they are changed on its server", async () => {
+  const reached = async (ways: Json | undefined) => {
+    const { ground: on } = await ground({ "settings.ways": ways ? { ways } : refusal("busy", "Try again in a moment.") });
+    const made = await shown(settings(on, "home"));
+    const part = made.classed("part").find((one) => one.tagged("h2")[0]?.textContent === "How this CYFR is reached") as Page;
+    await settle();
+    return [...part.classed("row").map((row) => row.textContent), ...part.tagged("p").map((said) => said.textContent)];
+  };
+  const changed = "This is changed on the computer CYFR runs on, with cyfr access.";
+  assert.deepEqual(await reached({ app: true, browser: "https://cyfr.example" }), ["The CYFR app, by a private linkOnOnly people who are let in get through.", "A browser, at cyfr.exampleOnAnyone can open the page. Only people who are let in can sign in.", changed]);
+  assert.deepEqual(await reached({ app: true, network: "https://cyfr.tail.ts.net" }), ["The CYFR app, by a private linkOnOnly people who are let in get through.", "A browser, at cyfr.tail.ts.netOnOnly people in the Tailscale network this CYFR is in can open the page.", changed]);
+  assert.deepEqual(await reached({ app: false }), ["The CYFR app, by a private linkOff", "A browserOff", changed]);
+  assert.deepEqual(await reached(undefined), ["Try again in a moment.", changed]);
+  // Nothing on it changes a way: it has no key.
+  const { ground: on } = await ground();
+  const made = await shown(settings(on, "home"));
+  assert.deepEqual((made.classed("part").find((one) => one.tagged("h2")[0]?.textContent === "How this CYFR is reached") as Page).tagged("button"), []);
+});
+
+/** What is said of each decision on the page of this CYFR, which says other things in rows of the same kind. */
+const decided = (made: Page) => (made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Decisions") as Page).classed("setting-meta");
+
 test("a decision that stands for many says how many more there were, and until when", async () => {
   const at = Date.UTC(2026, 11, 30, 9, 0);
   const until = at + 20 * 60_000;
@@ -1245,7 +1278,7 @@ test("a decision that stands for many says how many more there were, and until w
   const decisions = [{ ...decision, decision: 2, ended_at: until, more: 5321 }, { ...decision, decision: 1, ended_at: at }];
   const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
   const made = await shown(settings(on, "home"));
-  const said = made.classed("setting-meta").map((meta) => meta.textContent);
+  const said = decided(made).map((meta) => meta.textContent);
   assert.equal(said.length, 2);
   assert.ok(said[0]?.endsWith(` · and ${(5321).toLocaleString()} more until ${when(until)}`), said[0]);
   assert.ok(said[1]?.endsWith(when(at)), said[1]);
@@ -1258,7 +1291,7 @@ test("that something was read is no decision, and the list goes on to what is on
   const { ground: on, kernel } = await ground({ "decision.list": ({ before = 99 }: Json) => ({ decisions: { decisions: all.filter(({ decision }) => decision < before).slice(0, 50) } }) });
   const made = await shown(settings(on, "home"));
   await settle();
-  assert.deepEqual([made.classed("setting-meta").length, made.textContent.includes("Add this credential"), made.textContent.includes("Mark as seen")], [1, true, false]);
+  assert.deepEqual([decided(made).length, made.textContent.includes("Add this credential"), made.textContent.includes("Mark as seen")], [1, true, false]);
   assert.deepEqual(kernel.asked("decision.list"), [{ limit: 50 }, { limit: 50, before: 11 }]);
 });
 
@@ -1277,7 +1310,7 @@ test("a decision says what was asked, what came of it and why, in words a person
   ];
   const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
   const made = await shown(settings(on, "home"));
-  const rows = made.classed("setting-meta").map((meta) => meta.textContent);
+  const rows = decided(made).map((meta) => meta.textContent);
   assert.deepEqual(rows, [
     `DoneYou · ${when(at)}`,
     `Asked you to signYou · ${when(at)}`,
@@ -3525,6 +3558,14 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Download").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["download", "data/notes.md"]]);
+  // That it is saved is said, in the page's quiet place for what was done: the host says where in its own window alone.
+  assert.equal(made.classed("feedback")[0]?.textContent, "Check your browser’s downloads.");
+  // In the app the host answers once the file is written: there it is saved.
+  const { ground: app } = await ground({}, undefined, false);
+  const there = await shown(files(app));
+  there.button("Download").click();
+  await settle();
+  assert.equal(there.classed("feedback")[0]?.textContent, "Saved.");
   assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   kernel.picked = [{ name: "big.bin", media: "", size: 400_000, bytes: new Uint8Array(400_000).fill(7).buffer }];
   made.button("Put files here").click();
@@ -4850,15 +4891,15 @@ test("an open group that is titled as a pair is called never looks like the pair
 
 test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds one, and anybody else is told who can share one", async () => {
   for (const [runs, says] of [
-    [true, "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again."],
-    [false, "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again."],
+    [true, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add one from the model’s provider, then ask again."],
+    [false, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again."],
   ] as const) {
     const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs) });
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
     kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "key_missing" } }, 1);
     const turn = made.classed("turn")[0] as Page;
-    // Why is said once it is known what is shared with them: the words do not change under their eyes.
-    assert.equal(turn.textContent, "Your Aqua could not answer.");
+    // Why is said once it is known what is shared with them: the words do not change under their eyes, and nothing says meanwhile that something failed.
+    assert.equal(turn.textContent, "");
     await settle();
     // Its one key is the same for both: either may add a key of their own.
     assert.deepEqual([turn.textContent.replace("Add a credential", ""), turn.tagged("button").map(({ textContent }) => textContent)], [says, ["Add a credential"]]);
@@ -4872,7 +4913,7 @@ test("whoever was lent a key that is for another address is told which, and wher
     "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } }, ...(changes ? { changes } : {}) } },
   });
   const ELSE = " Choose a model at that address under Your Aqua, or get a key for api.openai.com. Then ask again.";
-  const NONE = "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.";
+  const NONE = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
     [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua could not answer. It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
@@ -4942,7 +4983,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
   await settle();
-  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\./);
+  assert.match(told(), /^Your message is in the thread\. Your Aqua doesn’t have a key it can use for this model\. Add one from the model’s provider, then ask again\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
@@ -5480,6 +5521,8 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
   await press(1, "Save");
+  // Beside what saved it, it says that it is saved.
+  assert.equal(figure(1).tagged("span").some((said) => said.textContent === " Check your browser’s downloads."), true);
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} ${first} 1`]]);
   // What was asked to be seen is put away again, and asked for once more.
   assert.deepEqual(figure(1).tagged("button").map(({ textContent }) => textContent), ["Save", "Hide"]);

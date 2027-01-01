@@ -193,7 +193,7 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
   return {
     parts: [
       part("Everyone", list.element, beneath),
-      part("Invitations", el("p", { class: "quiet" }, `Open ${security(ground)} to invite someone.`), invitations.element),
+      part("Invitations", el("p", { class: "quiet" }, `Open ${security(ground)} to invite someone. Where this CYFR is reached by its private link, you let someone who is here add a new computer there.`), invitations.element),
       outside,
     ],
     again() {

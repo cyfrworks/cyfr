@@ -5,7 +5,9 @@
 // clock: each line is put in once, and the thread is drawn no more often than
 // the screen is. What it keeps: the end stays the end, and whoever reads
 // further up stays at the line they read, whatever comes and wherever they
-// go; what they selected stays selected; and every line is found.
+// go, also where the thread is read from its start because they fell behind;
+// what they selected stays selected; every line is found; and an answer that
+// they are writing there stays under their hands.
 //
 //   node build.mjs && node test/long.mjs                   this machine's Chrome
 //   ENGINE=firefox node test/long.mjs                      Playwright's Firefox
@@ -48,6 +50,8 @@ await proof(async (keep) => {
   await page.waitFor(APP, "the entries", () => document.querySelector(".said") === null);
   const from = Date.now() - LINES * 60_000;
   const says = (nth, body = `${BODIES[nth % BODIES.length]}${nth % 50 === 7 ? ` The word is marigold-${nth}.` : ""}`) => home.say({ message: { id: `msg_${nth}`, at: from + nth * 60_000, author: nth % 4 === 0 ? { person: ME } : { aqua: ME }, body } });
+  /** A turn that was begun right before `at` has ended. */
+  const ends = (at, thread) => home.say({ turn: { id: `trn_${(at - 1000).toString(16).padStart(12, "0").replace(/^.{8}/, "$&-")}-7000-8000-000000000001`, state: "answered" } }, thread);
   for (let nth = 0; nth < LINES; nth++) says(nth);
   // From before the thread is there: each line that is put in or taken out, in how many goes, and how often the screen was drawn meanwhile.
   await page.call(APP, () => {
@@ -154,6 +158,88 @@ await proof(async (keep) => {
   assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
   step("and one press leads back to the end");
 
+  // ── read from its start ─────────────────────────────────────
+  const lines = () => page.call(APP, () => document.querySelectorAll(".said > li").length);
+  /** Until all of it is there again, with `gone` lines less. */
+  const anew = async (gone = 0) => {
+    const has = (await lines()) - gone;
+    await page.call(APP, () => document.querySelectorAll(".said > li").forEach((line) => line.setAttribute("data-before", "")));
+    home.fallBehind();
+    await page.waitFor(APP, "every line, drawn anew", (has) => document.querySelectorAll(".said > li:not([data-before])").length === has && document.querySelector("[data-before]") === null, has);
+    await sleep(200);
+  };
+  // As most threads are: a turn ends after an Aqua's word, which is another line once that is known.
+  for (let nth = LINES + 6; nth < LINES + 106; nth++) {
+    says(nth);
+    if (nth % 4 === 3) ends(from + nth * 60_000);
+  }
+  await page.waitFor(APP, "the lines with their turns", (lines) => document.querySelectorAll(".said > li").length === lines, LINES + 106);
+  await anew();
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
+  await climbs(30);
+  const further = await page.call(APP, reads);
+  await anew();
+  assert.ok(Math.abs((await page.call(APP, stands, further.nth)) - further.top) <= 1, "the line that is read stands where it stood");
+  assert.equal(await page.call(APP, () => document.querySelector(".said-below").checkVisibility()), false, "nothing is new to them");
+  await climbs(3);
+  // So is what they read of a file, and a line that comes moves neither.
+  const file = Array.from({ length: 200 }, (_, nth) => `line ${nth}`).join("\n");
+  home.say({ message: { id: "msg_01a09fee-045b-770b-b745-a62792bb87b1", at: Date.now(), author: { person: ME }, body: "The list." } }, undefined, [{ name: "list.txt", media_type: "text/plain", base64: Buffer.from(file).toString("base64") }]);
+  await page.call(APP, () => document.querySelector(".said-below").click());
+  await page.waitFor(APP, "the keyboard at Show", () => {
+    const show = [...document.querySelectorAll("figure button")].find((made) => made.textContent === "Show");
+    show?.focus();
+    return show !== undefined && document.activeElement === show;
+  });
+  await page.type("\n");
+  await page.waitFor(APP, "the file, and the keyboard where it was", () => document.querySelector("figure pre") !== null && document.activeElement.textContent === "Hide");
+  const filed = () => {
+    const text = document.querySelector("figure pre");
+    return [Math.round(text.scrollTop), Math.round(text.getBoundingClientRect().top)];
+  };
+  await page.call(APP, () => {
+    document.querySelector("figure pre").scrollTop = 1500;
+    document.querySelector(".said").scrollTop -= 150;
+  });
+  await sleep(100);
+  const open = await page.call(APP, filed);
+  assert.equal(open[0], 1500);
+  await anew();
+  assert.deepEqual(await page.call(APP, filed), open);
+  await page.call(APP, () => void (document.querySelector("figure pre").scrollTop = 300));
+  await more(LINES + 106, BODIES[1]);
+  assert.deepEqual(await page.call(APP, filed), [300, open[1]]);
+  await page.call(APP, () => document.querySelector(".said-below").click());
+  await sleep(100);
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
+  step("where the thread is read from its start, whoever was at its end is there, and whoever read further up, or in the middle of a file, is at the same line");
+
+  // ── what they read is another ───────────────────────────────
+  // A long answer, and they are far down in it as it is taken back.
+  const LETTER = "msg_letter";
+  home.say({ message: { id: LETTER, at: Date.now(), author: { aqua: ME }, body: Array.from({ length: 60 }, (_, nth) => `Paragraph ${nth} of a long letter, which says something of its own.`).join("\n\n") } });
+  for (let nth = LINES + 107; nth < LINES + 127; nth++) says(nth);
+  await page.waitFor(APP, "the lines after it", (lines) => document.querySelectorAll(".said > li").length === lines, LINES + 129);
+  const letter = LINES + 108;
+  await page.call(APP, (nth) => {
+    const log = document.querySelector(".said");
+    log.scrollTop += log.children[nth].getBoundingClientRect().top - log.getBoundingClientRect().top + 1500;
+  }, letter);
+  await sleep(100);
+  const edge = () => {
+    const log = document.querySelector(".said");
+    return [...log.children].findIndex((line) => line.getBoundingClientRect().bottom > log.getBoundingClientRect().top + 1);
+  };
+  assert.equal(await page.call(APP, edge), letter);
+  home.amends(LETTER, "It was taken back.");
+  await anew();
+  assert.equal(await page.call(APP, edge), letter, "the line that came back shorter is before them, and all that follows it");
+  home.amends(LETTER);
+  await anew(1);
+  assert.equal(await page.call(APP, edge), letter, "and the next one, once it is gone");
+  await page.call(APP, () => document.querySelector(".said-below")?.click());
+  step("where the line that is read comes back shorter, or not at all, nobody is taken past what they have not read");
+
   // ── another width ───────────────────────────────────────────
   // Each line is as high as it is in this one: the end is the end, and the way up is as even.
   await page.resize(620, 860);
@@ -161,5 +247,53 @@ await proof(async (keep) => {
   assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
   await climbs(25);
   step("in a window of another width the end is the end, and whoever goes up stays at their line");
+
+  // ── a window that holds it all ──────────────────────────────
+  // They read at its beginning as an answer comes and is signed, and then make the window higher: nothing moves by that, and nothing is left to scroll to.
+  const SHORT = "sth_01a09fee-045b-770b-b745-a62792bb8799";
+  home.shares({ thread: SHORT, title: "Errands" });
+  const tells = (nth) => home.say({ message: { id: `msg_short_${nth}`, at: from + nth * 60_000, author: nth % 4 === 0 ? { person: ME } : { aqua: ME }, body: BODIES[nth % 4] } }, SHORT);
+  for (let nth = 0; nth < 14; nth++) tells(nth);
+  await page.resize(1280, 860);
+  await page.waitFor(APP, "the short thread", () => [...document.querySelectorAll(".thread-link")].some((made) => made.textContent.includes("Errands")));
+  await page.call(APP, () => [...document.querySelectorAll(".thread-link")].find((made) => made.textContent.includes("Errands")).click());
+  await page.waitFor(APP, "its lines", () => document.querySelectorAll(".said > li").length === 14);
+  await sleep(200);
+  await page.call(APP, () => void (document.querySelector(".said").scrollTop = 0));
+  await sleep(100);
+  tells(14);
+  tells(15);
+  await page.waitFor(APP, "the answer", () => document.querySelectorAll(".said > li").length === 16);
+  ends(from + 15 * 60_000, SHORT);
+  await sleep(200);
+  const isMore = () => document.querySelector(".said-below").checkVisibility();
+  assert.equal(await page.call(APP, isMore), true);
+  await page.resize(1280, 3200);
+  await page.waitFor(APP, "nothing further down", () => !document.querySelector(".said-below").checkVisibility());
+  tells(16);
+  await page.waitFor(APP, "one more line", () => document.querySelectorAll(".said > li").length === 17);
+  await page.resize(1280, 860);
+  await sleep(300);
+  assert.deepEqual([await page.call(APP, end), await page.call(APP, isMore)], [{ at: true, seen: true }, false]);
+  step("whoever has all of a thread before them is at its end, and follows it");
+
+  // ── an answer that is being written ─────────────────────────
+  home.say({ tile: { tile_kind: "question", title: "When?", asks: "one", choices: ["May", "June"] } }, SHORT);
+  await page.waitFor(APP, "what Aqua asks", () => document.querySelector(".said textarea") !== null);
+  await page.call(APP, () => {
+    document.querySelectorAll(".said .tile-choice input")[1].click();
+    document.querySelector(".said textarea").focus();
+  });
+  await page.type("The first day");
+  await page.call(APP, () => document.querySelector(".said textarea").setSelectionRange(9, 9));
+  const answer = () => {
+    const field = document.querySelector(".said textarea");
+    return [field.value, field.selectionStart, document.activeElement === field, [...document.querySelectorAll(".said .tile-choice input")].map(({ checked }) => checked)];
+  };
+  assert.deepEqual(await page.call(APP, answer), ["The first day", 9, true, [false, true]]);
+  await anew();
+  await page.type(" Mon");
+  assert.deepEqual(await page.call(APP, answer), ["The first Mon day", 13, true, [false, true]]);
+  step("an answer that is being written stays as it is where the thread is read from its start, with the keyboard at the same letter");
   console.log(`\n${passed} steps passed in ${ENGINE}`);
 });

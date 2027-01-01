@@ -103,9 +103,15 @@ function hands([command, ...args]) {
 export async function begin(system, { accounts, packages, pictures, keeps }) {
   if (!process.env.CI) throw new Error("this proof changes the computer it runs on: it begins on a machine that is thrown away");
   const scratch = await mkdtemp(join(tmpdir(), "cyfr-desk-"));
-  const relay = { handed: [] };
-  relay.asked = new Promise((resolve) => (relay.asks = resolve));
-  relay.link = new Promise((resolve) => (relay.answers = resolve));
+  const relay = {
+    handed: [],
+    /** What the app asks by the next sign-in, and the link that answers it. */
+    begins() {
+      relay.asked = new Promise((resolve) => (relay.asks = resolve));
+      relay.link = new Promise((resolve) => (relay.answers = resolve));
+    },
+  };
+  relay.begins();
   const pagesOpen = new Map();
   /** What GitHub has, for `releases.mjs`, and what it was asked for. */
   const releases = { folder: join(scratch, "releases") };
@@ -152,16 +158,17 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       /**
        * They look for `what`. A home whose processors are emulated may be too
        * slow for what they asked for last. Then it says so, and they ask for it
-       * again.
+       * again. Or it is at it still, and they look once more.
        */
       async sees(what, of = "prism") {
         for (let tries = 1; ; tries++) {
           try {
             return await hand("sees", of, what);
           } catch (why) {
-            if (tries === 3 || !(await hand("shows", of)).includes(SAYS.tooSlow)) throw why;
-            console.log(`          the emulated home was too slow to show "${what}", and its person asks again`);
-            await hand("presses", ...pressed);
+            const isOver = (await hand("shows", of)).includes(SAYS.tooSlow);
+            if (tries >= (isOver ? 3 : 2)) throw why;
+            console.log(`          the emulated home was too slow to show "${what}", and its person ${isOver ? "asks" : "looks"} again`);
+            if (isOver) await hand("presses", ...pressed);
           }
         }
       },
@@ -224,6 +231,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       async comesBack(page) {
         // The page writes down nowhere what was signed, and has its browser go to the app with it.
         relay.answers(await until("the way back to the app", async () => page.went.find((address) => address.startsWith("run.cyfr.app:"))));
+        relay.begins();
         await system.handsOver?.(desk);
       },
       /** What was said on the way, for whoever looks into a failure. */

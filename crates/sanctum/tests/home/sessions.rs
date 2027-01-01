@@ -461,7 +461,9 @@ async fn a_device_waits_for_its_person_and_is_let_in_with_a_certificate() {
     assert_eq!(person_of(&device), person_of(&me));
     assert!(device.session().is_none() && home.acts(&device).await);
     assert_eq!(home.asking_devices(&me).await, json!([]));
-    let mine = json!([{ "at": now, "device": kid, "name": LAPTOP, "state": "admitted" }]);
+    let mine = json!([{
+        "at": now, "device": kid, "here_at": now, "name": LAPTOP, "state": "admitted",
+    }]);
     assert_eq!(home.listed(&me).await["devices"], mine);
 
     // It connects again under that certificate, and no longer than it lasts.
@@ -643,7 +645,9 @@ async fn a_device_that_is_refused_asks_nobody_again_and_is_let_in_where_it_waits
     assert_eq!(waits.message, told);
 
     let at = home.clock.now().0;
-    let mine = json!([{ "at": at, "device": kid, "name": LAPTOP, "state": "removed" }]);
+    let mine = json!([{
+        "at": at, "device": kid, "here_at": at, "name": LAPTOP, "state": "removed",
+    }]);
     let mut heard = home.sanctum.store().signal(DEVICES);
     heard.mark_unchanged();
     for name in ["another", LAPTOP] {
@@ -1366,6 +1370,149 @@ async fn the_last_channel_of_a_device_ends_what_it_unlocked_as_it_closes() {
     assert!(home.acts(&me).await);
 }
 
+/// A window that goes to another address of the home's begins there before the
+/// channel it had is closed. That ends nothing of what it began: neither the
+/// challenge it was given nor the ticket it has for that.
+#[tokio::test]
+async fn what_is_unlocked_at_one_address_goes_on_as_the_channel_at_another_closes() {
+    let (home, alice) = (home(), alice());
+    home.alice().await;
+    let first = home.lets_device_in(&alice).await;
+    let client = certificate_of(&first).terms().client_id.clone();
+    let devices = home.sanctum.devices();
+    let mut old = first.caller;
+    for has_its_ticket in [false, true] {
+        let new = home.renews(&alice, ELSEWHERE, &client).await.unwrap();
+        let there = device_of(&new);
+        let ticket = if has_its_ticket {
+            let (ticket, _) = home.ticket(&there, &alice).await;
+            devices.closed(&old).await.unwrap();
+            ticket
+        } else {
+            let challenge = home.begins(&there).await;
+            devices.closed(&old).await.unwrap();
+            let proof = proof_args(&alice.device_proves(&challenge));
+            let said = answer(home.unlock(&there, proof).await);
+            Secret::new(said["ticketed"]["ticket"].as_str().unwrap().to_owned())
+        };
+        assert!(home.redeems_ticket(&ticket, ELSEWHERE).await.is_ok());
+        devices.closed(&new.caller).await.unwrap();
+        old = home.renews(&alice, ORIGIN, &client).await.unwrap().caller;
+    }
+}
+
+/// A place whose time has come is over for good, whatever the clock says later.
+/// The list has it no more, nobody is asked to sign for its end, and as all the
+/// others are signed out it goes with them.
+#[tokio::test]
+async fn a_place_whose_time_has_come_is_none_any_more_though_the_clock_is_set_back() {
+    let alice = alice();
+    let opens = |folder| home_with(Some(folder), Directory::holding(&[&alice]), &[]);
+    let home = opens(Folder::new());
+    let me = home.alice().await;
+    let device = device_of(&home.lets_device_in(&alice).await);
+    let over = home.unlocks(&device, &alice).await;
+    let places = async || home.listed(&me).await["sessions"].as_array().unwrap().len();
+    assert_eq!(places().await, 2);
+    home.clock.advance_ms(SESSION_LIFETIME_MS);
+    assert_eq!(places().await, 1);
+    home.clock.set_back_ms(1);
+    assert_eq!(places().await, 1);
+    let named = json!({ "session": over.session().id() });
+    let one = why(home.asks_sign_out(&me, raw(named)).await);
+    assert_eq!(one.1, "session_not_found");
+    let all = why(home.asks_sign_out_elsewhere(&me, raw(json!({}))).await);
+    assert_eq!(all.1, "no_other_session");
+
+    drop(home.alice().await);
+    let card = asked(home.asks_sign_out_elsewhere(&me, raw(json!({}))).await);
+    answer(home.signs(&me, &alice, card).await);
+    let signed = with(card, json!({}));
+    answer(home.asks_sign_out_elsewhere(&me, signed).await);
+    // The next opening begins at the same time as this one did.
+    let home = opens(super::restore::closed(home).await);
+    assert!(home.finds(&over.token).await.is_err());
+}
+
+/// By when each was last here a person tells two devices of one name apart. One
+/// that is connected is here now.
+#[tokio::test]
+async fn a_device_was_last_here_as_its_last_channel_closed() {
+    let alice = alice();
+    let opens = |folder| home_with(Some(folder), Directory::holding(&[&alice]), &[]);
+    let home = opens(Folder::new());
+    let me = home.alice().await;
+    let devices = home.sanctum.devices();
+    let came = home.clock.now().0;
+    let one = home.lets_device_in(&alice).await;
+    let certificate = certificate_of(&one);
+    let two = home.connects(&alice, ORIGIN, &certificate).await.unwrap();
+    let says = async || {
+        let listed = home.listed(&me).await;
+        let device = &listed["devices"][0];
+        [&device["at"], &device["here_at"]].map(|at| at.as_u64().unwrap())
+    };
+    home.clock.advance_ms(MINUTE_MS);
+    assert_eq!(says().await, [came, came + MINUTE_MS]);
+    devices.closed(&one.caller).await.unwrap();
+    home.clock.advance_ms(MINUTE_MS);
+    assert_eq!(says().await, [came, came + 2 * MINUTE_MS]);
+    devices.closed(&two.caller).await.unwrap();
+    home.clock.advance_ms(MINUTE_MS);
+    assert_eq!(says().await, [came, came + 2 * MINUTE_MS]);
+
+    // It connects, and the home goes without hearing that it left.
+    drop(home.connects(&alice, ORIGIN, &certificate).await.unwrap());
+    home.clock.advance_ms(MINUTE_MS);
+    let home = opens(super::restore::closed(home).await);
+    let me = home.alice().await;
+    let listed = home.listed(&me).await;
+    assert_eq!(listed["devices"][0]["here_at"], came + 3 * MINUTE_MS);
+}
+
+/// Its person let it in, and it was gone before it heard that.
+#[tokio::test]
+async fn a_device_was_here_as_it_was_let_in() {
+    let (home, alice) = (home(), alice());
+    let me = home.alice().await;
+    let waits = home.waits(&alice).await;
+    home.clock.advance_ms(MINUTE_MS);
+    home.confirms(&waits, &alice).await.unwrap();
+    drop(waits);
+    let let_in = home.clock.now().0;
+    home.clock.advance_ms(MINUTE_MS);
+    let device = &home.listed(&me).await["devices"][0];
+    assert_eq!([&device["at"], &device["here_at"]], [let_in, let_in]);
+}
+
+/// A home that stops without hearing a device leave knows that it was there as it
+/// opened its last window, and as it last got a certificate.
+#[tokio::test]
+async fn a_device_was_last_here_as_it_last_did_something_where_nobody_heard_it_leave() {
+    let alice = alice();
+    let opens = |folder| home_with(Some(folder), Directory::holding(&[&alice]), &[]);
+    for renews in [false, true] {
+        let home = opens(Folder::new());
+        home.alice().await;
+        let let_in = home.lets_device_in(&alice).await;
+        home.clock.advance_ms(MINUTE_MS);
+        if renews {
+            let devices = home.sanctum.devices();
+            let asked = devices.again(&let_in.caller, None, READS).await.unwrap();
+            let proof = alice.device_proves(asked.challenge());
+            let stands = devices.proven_again(&let_in.caller, asked, &proof).await;
+            assert!(stands.unwrap().certificate.is_some());
+        } else {
+            drop(home.unlocks(&device_of(&let_in), &alice).await);
+        }
+        let last = home.clock.now().0;
+        let home = opens(super::restore::closed(home).await);
+        let me = home.alice().await;
+        let listed = home.listed(&me).await;
+        assert_eq!(listed["devices"][0]["here_at"], last, "{renews}");
+    }
+}
+
 #[tokio::test]
 async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     let home = home_of_both();
@@ -1389,7 +1536,9 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     };
     let mut by_device = said(&unlocked.caller, now, false);
     by_device["device"] = json!(kid);
-    let device = json!({ "at": now, "device": kid, "name": LAPTOP, "state": "admitted" });
+    let device = json!({
+        "at": now, "device": kid, "here_at": now, "name": LAPTOP, "state": "admitted",
+    });
     let listed = json!({
         "devices": [device],
         "more": false,

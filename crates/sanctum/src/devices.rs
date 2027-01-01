@@ -10,7 +10,9 @@
 //! of theirs. One that is let in has a certificate, and proves its key on
 //! every connection. What it may do ends in the commit that ends the device.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use arca::{Head, Lane, Store, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
@@ -34,13 +36,15 @@ use prima::words::abridged;
 use prima::{
     AthanorId, Class, Ingress, OpDecl, Operation, PersonId, Reason, Refusal, SessionId, Stage,
 };
+use tokio::sync::watch;
+use tokio::time::timeout;
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments};
 use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
-use crate::handlers::elsewhere;
-use crate::letting::{asks_no_more, tells_no_more};
+use crate::handlers::{At, elsewhere};
+use crate::letting::{asks_no_more, still_theirs, tells_no_more};
 use crate::link;
 use crate::live::whose;
 use crate::ops::PairingRemove;
@@ -76,14 +80,6 @@ pub(crate) const NOT_LET_IN: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("device_not_let_in"),
     "This CYFR does not let this device in.",
-);
-/// Said after a restore to any device of a person's until the home has read their
-/// account since: its key, or the passkey they would let it in by, may have been
-/// taken away meanwhile.
-pub(crate) const UNREAD_SINCE: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("account_unread_since"),
-    "This CYFR was restored and has not read your account since. This device waits until it has.",
 );
 /// What a device that waits shows its person: why it is not in, and what lets it
 /// in. Its app shows the first `MAX_SAID_CHARS` of that, and what lets it in is
@@ -248,9 +244,20 @@ fn binding(
     })
 }
 
-/// The connections that go on, for whoever ends a device to end them.
+/// How long the devices that are connected have to say that they have what they
+/// were just told: one may be asleep behind a slow network, and one that was
+/// switched off looks connected until a ping of its home's goes unanswered.
+pub const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
+
+/// The connections that go on, for whoever ends a device to end them, and what
+/// was said by them.
 #[derive(Default)]
-pub(crate) struct Connections(Mutex<Vec<Connection>>);
+pub(crate) struct Connections {
+    held: Mutex<Vec<Connection>>,
+    /// The time of the home's ways that each device said last that it has, since
+    /// this opening began.
+    ways: watch::Sender<HashMap<Digest, u64>>,
+}
 
 impl Connections {
     /// Keeps `connection` until its certificate's end, by the commit of the
@@ -259,7 +266,7 @@ impl Connections {
     pub(crate) fn begin(self: &Arc<Self>, tx: &WriteTx<'_>, connection: Connection) {
         let (connections, now) = (self.clone(), tx.now());
         tx.after_commit(move || {
-            let mut held = lock(&connections.0);
+            let mut held = lock(&connections.held);
             held.retain(|it| !it.going.is_over(now));
             held.push(connection);
         });
@@ -267,16 +274,29 @@ impl Connections {
 
     /// Whether the device `kid` is connected.
     pub(crate) fn has(&self, kid: &Digest) -> bool {
-        let held = lock(&self.0);
+        let held = lock(&self.held);
         held.iter()
             .any(|it| it.kid == *kid && !it.going.revoked.is_cancelled())
+    }
+
+    /// How many of the devices `kids` say that they have the home's ways of `at`,
+    /// once each of them that is connected does, or `ANSWERS_WITHIN` is over.
+    pub(crate) async fn have_ways(&self, kids: &[Digest], at: u64) -> usize {
+        let mut ways = self.ways.subscribe();
+        let all = ways.wait_for(|ways| {
+            kids.iter()
+                .all(|kid| ways.get(kid) == Some(&at) || !self.has(kid))
+        });
+        let _ = timeout(ANSWERS_WITHIN, all).await;
+        let ways = self.ways.borrow();
+        kids.iter().filter(|kid| ways.get(kid) == Some(&at)).count()
     }
 
     /// Whether `connection` was the last of its device at its address, now
     /// that it is over.
     fn close(&self, connection: &Connection) -> bool {
         connection.going.over.cancel();
-        let mut held = lock(&self.0);
+        let mut held = lock(&self.held);
         held.retain(|it| !Arc::ptr_eq(&it.going, &connection.going));
         !held
             .iter()
@@ -287,11 +307,14 @@ impl Connections {
     fn end(self: &Arc<Self>, tx: &WriteTx<'_>, kid: Digest) {
         let connections = self.clone();
         tx.after_commit(move || {
-            lock(&connections.0).retain(|it| {
+            lock(&connections.held).retain(|it| {
                 if it.kid == kid {
                     it.going.over.cancel();
                 }
                 it.kid != kid
+            });
+            connections.ways.send_modify(|ways| {
+                ways.remove(&kid);
             });
         });
     }
@@ -361,16 +384,24 @@ impl Unlocking {
         is_good.then_some(ticketed)
     }
 
-    /// Ends every step of the device `kid`, or that of the one session `of`,
-    /// by the commit of `tx`, and says whether there is any.
-    fn end(self: &Arc<Self>, tx: &WriteTx<'_>, kid: Digest, of: Option<Id>) -> bool {
-        let is = move |session: Option<&Id>| of.is_none() || session == of.as_ref();
+    /// Ends every step of the device `kid` that `ends` says, by the session it
+    /// is of and where that is to be, by the commit of `tx`, and says whether
+    /// there is any.
+    fn end(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        kid: Digest,
+        ends: impl Fn(Option<&Id>, &Home) -> bool + Clone + Send + 'static,
+    ) -> bool {
         let challenged = {
-            let is = is.clone();
-            move |(by, challenge): &(Digest, Challenge)| *by == kid && is(challenge.session())
+            let ends = ends.clone();
+            move |(by, challenge): &(Digest, Challenge)| {
+                *by == kid && ends(challenge.session(), &challenge.binding().home)
+            }
         };
         let ticketed = move |it: &Ticketed| {
-            it.connection.kid == kid && is(Id::parse(&it.session.to_string()).as_ref())
+            let session = Id::parse(&it.session.to_string());
+            it.connection.kid == kid && ends(session.as_ref(), &it.connection.home)
         };
         let steps = lock(&self.0);
         let any = steps.challenges.iter().any(&challenged) || steps.tickets.iter().any(&ticketed);
@@ -408,7 +439,7 @@ fn end(
     rows.set_device(&device)?;
     end_sessions_where(core, tx, device.person, |it| it.device == Some(kid))?;
     core.connections.end(tx, kid);
-    core.unlocking.end(tx, kid, None);
+    core.unlocking.end(tx, kid, |_, _| true);
     asks_no_more(core, tx, kid);
     if let Some(athanor) = rows.athanor_of(device.person)? {
         tells_no_more(&rows, &athanor, kid, tx.now().0)?;
@@ -427,10 +458,14 @@ pub(crate) fn end_where(
     ends: impl Fn(&DeviceRow) -> bool,
     by: Option<&EndedBy>,
 ) -> Result<(), Refusal> {
-    let rows = core.rows(tx);
+    let rows = core.rows_mut(tx);
     for device in rows.devices_of(person)? {
         match ends(&device) {
-            true if device.is_out() => asks_no_more(core, tx, device.kid),
+            // It may wait to be let back in, and hears that nobody can.
+            true if device.is_out() => {
+                asks_no_more(core, tx, device.kid);
+                rows.signal(DEVICES);
+            }
             true => end(core, tx, device, by.cloned())?,
             false => {}
         }
@@ -448,6 +483,16 @@ pub(crate) fn gone_for_good(rows: &RowsMut<'_, '_>, person: PersonId, state: &St
         }
     }
     Ok(())
+}
+
+/// Takes that `device` calls itself `name` now. Its person knows it by the name
+/// they let it in by, and whatever it calls itself later is told beside that.
+pub(crate) fn calls_itself(device: &mut DeviceRow, name: &str) {
+    if device.state == DeviceState::Waiting {
+        name.clone_into(&mut device.name);
+    } else {
+        device.calls_itself = (*name != device.name).then(|| name.to_owned());
+    }
 }
 
 /// Lets `device` in, on the word of whoever signed with `signer`, and issues
@@ -651,12 +696,12 @@ pub(crate) fn code(decl: &OpDecl, asked: Arguments<'_>) -> Option<Also> {
 /// the name its person let it in by, and what it calls itself since, where that
 /// is another; and which browsers stay. The key says which device it is, so a
 /// name that cannot be shown is left out and keeps nobody from signing. It is
-/// asked `at` a session, where its person is in one, and a time. Nothing for any
-/// other operation, and nobody is asked to sign for a device there is none of.
+/// asked `at` a session, where its person is in one. Nothing for any other
+/// operation, and nobody is asked to sign for a device there is none of.
 pub(crate) fn confirming(
     rows: &Rows<'_, '_>,
     person: PersonId,
-    at: (Option<SessionId>, u64),
+    at: At<'_>,
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Vec<Also>, Refusal> {
@@ -681,11 +726,7 @@ pub(crate) fn confirming(
 /// The browsers that `person` is signed in to by themselves, but for the one they
 /// are `at`: whichever device goes, these stay. Of none of them
 /// does the home know on which computer it is.
-fn browsers(
-    rows: &Rows<'_, '_>,
-    person: PersonId,
-    at: (Option<SessionId>, u64),
-) -> Result<Option<Also>, Refusal> {
+fn browsers(rows: &Rows<'_, '_>, person: PersonId, at: At<'_>) -> Result<Option<Also>, Refusal> {
     let mut stay = elsewhere(rows, person, at)?;
     stay.retain(|it| it.device.is_none());
     let (many, one) = match stay.len() {
@@ -784,7 +825,11 @@ pub(crate) fn locks<O: Operation>(
         .map_err(|_| UNPROVEN)?;
     // No row says what waits to be unlocked, and it is taken away all the
     // same.
-    if core.unlocking.end(tx, device.kid, Some(session.clone())) {
+    let of = session.clone();
+    if core
+        .unlocking
+        .end(tx, device.kid, move |session, _| session == Some(&of))
+    {
         core.rows_mut(tx).reduces()?;
     }
     let Ok(id) = SessionId::parse(session.as_str()) else {
@@ -833,6 +878,8 @@ pub struct Waits {
     /// let in.
     pub(crate) is_out: bool,
     pub(crate) kid: Digest,
+    /// What it calls itself. Of one that is out no row says it meanwhile.
+    pub(crate) name: String,
     pub(crate) person: PersonId,
     peer: Option<PeerKey>,
     pub(crate) home: Home,
@@ -913,6 +960,7 @@ fn connected(
         expires_at: terms.expires_at,
     };
     let connection = Connection::of(key, home.clone(), WallTime(terms.expires_at));
+    core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
     core.connections.begin(tx, connection.clone());
     Ok(LetIn {
         caller: PersonCaller {
@@ -1047,12 +1095,11 @@ impl Devices {
     /// unless it is let in already: then it has another certificate.
     ///
     /// A device a declared restore suspended waits for its person, whichever way
-    /// it comes and whatever it brings. Until the account was read since the
-    /// restore no device of that person's even waits. The installation a suspended
-    /// one said hello through before is kept for it, and is theirs as it was once
-    /// they let it back in. Nobody else, and no other device of theirs, is let in
-    /// through that key by anything: what somebody new brought, as an invitation,
-    /// is good at another.
+    /// it comes and whatever it brings. The installation it said hello through
+    /// before is kept for it, and is theirs as it was once they let it back in.
+    /// Nobody else, and no other device of theirs, is let in through that key by
+    /// anything: what somebody new brought, as an invitation, is good at
+    /// another.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {
@@ -1119,6 +1166,7 @@ impl Devices {
                 state: DeviceState::Waiting,
                 suspended: false,
                 at: now.0,
+                here_at: now.0,
                 ended_by: None,
             });
             if device.person != id {
@@ -1132,16 +1180,7 @@ impl Devices {
             {
                 return Err(NOT_LET_IN);
             }
-            if person.unread {
-                return Err(UNREAD_SINCE);
-            }
-            // Its person knows it by the name they let it in by, and whatever it
-            // calls itself later is told beside that.
-            if device.state == DeviceState::Waiting {
-                device.name = asking.name;
-            } else {
-                device.calls_itself = Some(asking.name).filter(|name| *name != device.name);
-            }
+            calls_itself(&mut device, &asking.name);
             if is_new {
                 rows.add_device(&device)?;
             }
@@ -1172,6 +1211,7 @@ impl Devices {
                         message,
                         is_out,
                         kid: device.kid,
+                        name: asking.name,
                         person: id,
                         peer: asking.came.peer().copied(),
                         home: asking.home,
@@ -1189,23 +1229,20 @@ impl Devices {
     }
 
     /// How a device that `waits` stands by now. One that its person refused
-    /// meanwhile waits on, as one that is out, and is told that.
+    /// meanwhile waits on, as one that is out, and is told that. One that they
+    /// could not let in any more is refused, and told why.
     pub async fn settled(&self, waits: &mut Waits) -> Result<Settled, Refusal> {
         let (core, was_out) = (self.core.clone(), waits.is_out);
         let (kid, of, peer) = (waits.kid, waits.person, waits.peer);
         let (home, ingress) = (waits.home.clone(), waits.ingress);
         let settled = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
-            if let Some(row) = rows.device(&kid)?.filter(|row| row.person == of)
-                && row.state != DeviceState::Admitted
-            {
+            let (_, row) = still_theirs(&rows, of, &kid)?;
+            if row.state != DeviceState::Admitted {
                 let refused = (row.is_out() && !was_out).then(|| let_out(row.ended_by.as_ref()));
                 return Ok((None, refused));
             }
             let (person, mut device) = let_in(&rows, kid)?;
-            if person.id != of {
-                return Err(NOT_LET_IN);
-            }
             // The one its person's answer issued is good where they were.
             let issued = match good_at(&core, &device, &home, now.0)? {
                 Some(certificate) => certificate,
@@ -1369,6 +1406,8 @@ impl Devices {
                 return Err(NOT_LET_IN);
             }
             let (_, (certificate, is_new)) = stood(&held, tx, &proving, &reading)?;
+            held.rows_mut(tx)
+                .set_device_here(&connection.kid, tx.now().0)?;
             let terms = certificate.terms();
             let standing = Standing {
                 client_id: terms.client_id.clone(),
@@ -1435,6 +1474,7 @@ impl Devices {
                 ended: false,
             };
             rows.add_session(&row)?;
+            rows.set_device_here(&connection.kid, now.0)?;
             rises_for(&rows, person, SESSIONS)?;
             crate::names::arrives(&core, tx, person)?;
             let (sessions, expires_at) = (core.sessions.clone(), WallTime(row.expires_at));
@@ -1493,8 +1533,20 @@ impl Devices {
         listed.await
     }
 
+    /// Hears that the device of `caller` has the home's ways of `at`
+    /// (`ways::Ways::told`).
+    pub fn has_ways(&self, caller: &PersonCaller, at: u64) {
+        let device = caller.device();
+        if let Some(device) = device.filter(|it| !it.going.revoked.is_cancelled()) {
+            self.core.connections.ways.send_modify(|ways| {
+                ways.insert(device.kid, at);
+            });
+        }
+    }
+
     /// Says that the channel of `caller`'s device closed. With the last of
-    /// a device's channels at an address, the sessions it unlocked there end.
+    /// a device's channels at an address, the sessions it unlocked there end,
+    /// and so does what it had begun to unlock there.
     pub async fn closed(&self, caller: &PersonCaller) -> Result<(), Refusal> {
         let Some(device) = caller.device().cloned() else {
             return Ok(());
@@ -1502,7 +1554,9 @@ impl Devices {
         let (core, person) = (self.core.clone(), caller.person());
         let closed = self.core.store.write(Lane::Control, move |tx| {
             if core.connections.close(&device) {
-                core.unlocking.end(tx, device.kid, None);
+                core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
+                let home = device.home.clone();
+                core.unlocking.end(tx, device.kid, move |_, at| *at == home);
                 end_sessions_where(&core, tx, person, |it| device.unlocked(it))?;
             }
             Ok(())

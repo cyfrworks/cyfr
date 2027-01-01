@@ -75,26 +75,39 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
   return part("Limits", caps, over);
 }
 
+/** Which ways lead to a CYFR, as its home tells whoever administers it. They are read here, and changed on the server alone: whoever got hold of an administrator's session could otherwise open the CYFR to the world. */
+function reached({ kernel }: Ground, page: Page): HTMLElement {
+  const ways = el("div", {}, el("p", { class: "loading", role: "status" }, "Reading how this CYFR is reached…"));
+  const way = (label: string, on: boolean, says: string) => row(label, el("div", { class: "setting-meta" }, pill(on ? "On" : "Off", on ? "good" : undefined), on && says));
+  void page.does(() => kernel.call("settings.ways", {}), "How this CYFR is reached could not be read.", (sentence) => sentence !== "" && ways.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence))).then((answer) => {
+    if (!answer) return;
+    const { app, browser, network } = answer.ways;
+    const at = browser ?? network;
+    ways.replaceChildren(el("div", { class: "rows" },
+      way("The CYFR app, by a private link", app, "Only people who are let in get through."),
+      way(at === undefined ? "A browser" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Anyone can open the page. Only people who are let in can sign in." : "Only people in the Tailscale network this CYFR is in can open the page."),
+    ));
+  });
+  return part("How this CYFR is reached", ways, el("p", { class: "quiet" }, "This is changed on the computer CYFR runs on, with ", el("code", {}, "cyfr access"), "."));
+}
+
 /** How a person's place here stands, in words. */
 const STANDS = { live: "active", archived: "put away", purging: "being erased" } as const;
 
-/** How `me` stands here, and an administrator what everybody is held to. */
+/** How `me` stands here, and an administrator how the CYFR is reached and what everybody is held to. */
 function standing(ground: Ground, page: Page, me: Me): Drawn {
   const { people } = ground;
   const called = el("p", { class: "quiet" });
   people.says(called, () => void (called.textContent = people.mine === undefined ? "This CYFR has no name for you yet. Others here see you as someone without one." : `Others here see you as ${people.mine}.`));
   const yours = part("Your standing", called, facts({ "You administer this CYFR": me.administrator ? "Yes" : "No", "Kept here for you": bytes(me.bytes), "Your standing here": STANDS[me.state] }));
-  return { parts: [yours, me.administrator && limits(ground, page)] };
+  return { parts: [yours, me.administrator && reached(ground, page), me.administrator && limits(ground, page)] };
 }
 
 export function home(ground: Ground, page: Page, viewer: Viewer): void {
   page.shows = true;
   const { kernel, people } = ground;
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
-  const others = page.list(async () => ({ items: (await people.others())() }), ([person], __, called) => row(called, false, button("Begin a thread", async () => {
-    const answer = await page.does(() => kernel.call("shared_thread.pair", { person }), "That thread could not be begun.");
-    if (answer) ground.go({ page: "thread", thread: answer.paired.thread });
-  })), "Nobody else is here.", (one) => one);
+  const others = page.list(async () => ({ items: (await people.others())() }), ([person], __, called) => row(called, false, button("Begin a thread", () => page.does(() => ground.writes(person), "That thread could not be begun."))), "Nobody else is here.", (one) => one);
   // Whoever comes, goes or is called something else is so in the list too.
   people.says(others.element, () => void others.again());
   const decisions = page.list(

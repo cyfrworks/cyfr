@@ -47,7 +47,7 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     // An answer of a card's own: a safe one says no, and waits as a no does.
     ["card.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
     // Has the device removed that a card tells of: it only takes something away, and is signed for next.
-    ["card.ts", '"Remove"', '"guard"'],
+    ["card.ts", "`Remove ${quoted(card.device.name, MOST_ON_A_KEY)}`", '"guard"'],
     // Closes a form: one with nothing to send is the word of how something ended, and that is read first.
     ["form.ts", "closes", 'submit ? "nothing" : "guard"'],
     // What there is to do after a form is over: it opens another form, copies or leaves for a provider's page, and sends nothing itself. It has the focus as its page comes.
@@ -55,6 +55,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     // Changes what is typed in a form, and sends nothing.
     ["forms.ts", '"Take away"', '"nothing"'],
     ["forms.ts", '"Add another"', '"nothing"'],
+    // Closes the door that was opened for a new computer: it only takes something away.
+    ["forms.ts", '"Call it off"', '"guard"'],
     // What its person does about one thing on the Security page: what only takes something away waits as a no does.
     ["own.ts", "label", 'takes ? "guard" : "all"'],
     // Takes up again the cards that were set aside: it answers none of them.

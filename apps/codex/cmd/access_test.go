@@ -48,7 +48,7 @@ func TestAccessPublicSaysADomainThatDoesNotResolve(t *testing.T) {
 	}
 	want := "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
 		"CYFR is set to be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine, but cyfr.example.com does not resolve from this machine (lookup cyfr.example.com: no such host). No one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine's public address; CYFR takes its certificate once it does, and cyfr access status shows it.\n" +
-		addressShown(t, "https://cyfr.example.com")
+		addressShown(t, "https://cyfr.example.com") + "Next: cyfr up, which prints the link that sets up its first person.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access printed:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -72,7 +72,7 @@ func TestAccessPublicSaysADomainThatDoesNotResolve(t *testing.T) {
 		reached := "by anyone on the internet, who still has to sign in, at https://" + domain + ", through ports 80 and 443 on this machine"
 		want := "CYFR will be reached " + reached + ".\n" +
 			"CYFR is set to be reached " + reached + ", but this machine could not check whether " + domain + " resolves (" + failed.Error() + "). CYFR takes its certificate once the domain's DNS names this machine's public address; cyfr access status shows whether it has one.\n" +
-			addressShown(t, "https://"+domain)
+			addressShown(t, "https://"+domain) + "Next: cyfr up, which prints the link that sets up its first person.\n"
 		if out.String() != want {
 			t.Errorf("after %v cyfr access printed:\n%s\nwant:\n%s", failed, out.String(), want)
 		}
@@ -369,7 +369,7 @@ func TestAccessStatusTakesNoLock(t *testing.T) {
 		t.Fatalf("cyfr access status: %v", err)
 	}
 	for _, line := range []string{
-		"  Who can reach CYFR: only this computer\n",
+		"  The CYFR app, by a private link: off.\n  A browser on other devices: off.\n",
 		"  Address on this computer: " + testPrivate + "\n",
 		"  " + access.CyfrService + " (p-cyfr-1): running\n",
 		"\n" + access.CyfrService + ": healthy\n",

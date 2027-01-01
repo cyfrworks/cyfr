@@ -16,6 +16,7 @@ use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::AttemptId;
 use crate::outside::{Clock as _, Millis};
+use crate::passkeys::Ungiven;
 use crate::routes::Route;
 use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
 use crate::system::GUARD_MS;
@@ -99,6 +100,10 @@ struct App {
     /// The account's pages that were opened.
     pages: Vec<String>,
     through: Vec<(String, ByLink)>,
+    /// What passkey the system was asked for last.
+    asked: Option<Ask>,
+    /// The page that stood there as it was.
+    asked_over: Json,
     /// The last link that was asked where it leads, and its number.
     leads: Option<(u64, PlainLink, TunnelKey)>,
     /// By which key each home is held to have to show itself.
@@ -113,8 +118,9 @@ struct App {
     prompts: Vec<CardFace>,
     /// What a form was told of its calls, and of what it follows.
     heard: Vec<Json>,
-    /// What was last to be kept.
+    /// What was last to be kept, and whether the disk has no room for more.
     kept: Option<Kept>,
+    is_full: bool,
     /// What else there was to do, each in a word.
     did: Vec<String>,
     /// The words of what the surface was last told is refused.
@@ -178,6 +184,8 @@ impl App {
             gone: Vec::new(),
             pages: Vec::new(),
             through: Vec::new(),
+            asked: None,
+            asked_over: Json::Null,
             leads: None,
             knows: Vec::new(),
             sent: ["alice", "bob", "carol"]
@@ -189,6 +197,7 @@ impl App {
             prompts: Vec::new(),
             heard: Vec::new(),
             kept: None,
+            is_full: false,
             did: Vec::new(),
             said: String::new(),
             copies: None,
@@ -204,16 +213,42 @@ impl App {
 
     /// Nobody is signed in, and the page of that is the only window.
     fn signed_out() -> Self {
+        Self::signed_out_on(false)
+    }
+
+    /// The same, on a system that gives this app the passkeys of the account
+    /// pages where it `has_passkeys`.
+    fn signed_out_on(has_passkeys: bool) -> Self {
         let mut app = Self::new();
-        let watch = Arc::new(FakeLockWatch::unlocked());
-        let holder = Arc::new(FakeHolder::empty(watch.clone()));
-        let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-        let sign_in = SignIn::new(holder, directory(), None);
+        let holder = Arc::new(FakeHolder::empty(app.watch.clone()));
+        let keys = Keys::new(holder.clone(), app.watch.clone(), Box::new(|_| ()));
+        let sign_in = SignIn::new(holder, directory(), None).with_passkeys(has_passkeys);
         app.homes = homes_of(keys, sign_in);
         let now = app.now();
         let acts = app.homes.begin(Ok(Kept::default()), None, now);
         app.done(acts);
         app
+    }
+
+    /// The person uses the passkey of `log` for what the system asked last.
+    fn gives(&mut self, log: &FakeLog) {
+        let (ask, now) = (self.asked.take().unwrap(), self.now());
+        let came = Ok(log.gives(&ask.challenge));
+        let acts = self.homes.given(&ask.challenge, came, now);
+        self.done(acts);
+    }
+
+    /// The directory answers with `log`.
+    fn reads_log(&mut self, log: &FakeLog) {
+        let (directory, now) = (
+            Directory::Answered {
+                log: log.values(),
+                handle: Called::Held("alice".to_owned()),
+            },
+            self.now(),
+        );
+        let acts = self.homes.account_read(&log.account(), &directory, now);
+        self.done(acts);
     }
 
     /// There is no home any more, and the list of none is the only window.
@@ -312,7 +347,13 @@ impl App {
                 }
                 Act::Unmade { webview } => format!("unmade {webview}"),
                 Act::Keep(kept) => {
-                    let before = self.kept.replace((*kept).clone()).unwrap_or_default();
+                    let before = self.kept.clone().unwrap_or_default();
+                    if !self.is_full {
+                        self.kept = Some((*kept).clone());
+                    }
+                    let now = self.now();
+                    let acts = self.homes.was_kept(!self.is_full, now);
+                    self.done(acts);
                     match of_the_account(&before, &kept) {
                         Some(word) => word,
                         None => continue,
@@ -322,6 +363,12 @@ impl App {
                     self.pages.push(address);
                     "open".to_owned()
                 }
+                Act::Ask(ask) => {
+                    self.asked = Some(ask);
+                    self.asked_over = self.shown["page"].clone();
+                    "ask".to_owned()
+                }
+                Act::Unask => "unask".to_owned(),
                 Act::Visit(home) => format!("visit {}", home.host()),
                 Act::Guide => "guide".to_owned(),
                 Act::Licences => "licences".to_owned(),
@@ -345,7 +392,14 @@ impl App {
                 Act::Save { name, .. } => format!("save {name}"),
                 Act::Write { bytes, .. } => format!("write {}", bytes.escape_ascii()),
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
-                Act::Browse { page, .. } => format!("browse {}", page.site()),
+                Act::Browse { asker, page } => {
+                    // What the application asked for is answered by its test.
+                    if matches!(asker, Asker::Form(_)) {
+                        let acts = self.homes.replied(asker, Ok(Reply::Opened));
+                        self.done(acts);
+                    }
+                    format!("browse {}", page.as_str())
+                }
                 Act::Unread(unread) => format!("unread {unread}"),
                 Act::Calls(what) => {
                     self.called.push(what);
@@ -1569,8 +1623,8 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
     let mut app = App::live();
     let device = json!({"device": "sha256:x"});
     let news = json!({"card": card_id(7).to_string(), "revision": 0, "kind": "news",
-        "state": "open", "title": "A computer was let in with your passkey", "facts": [],
-        "verdicts": ["dismiss"], "device": "sha256:x"});
+        "state": "open", "title": "Another device, not this one, was let in with your passkey", "facts": [],
+        "verdicts": ["dismiss"], "device": {"key": "sha256:x", "name": "edda-pc"}});
     app.card("alice", &news);
     app.responds(Command::SystemCall, json!({"t": "removes"}));
     let asked = app.answers("alice", "pairing.remove", &needs(1));
@@ -1589,6 +1643,52 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
             "ok": {"removed": device}})
     );
     assert!(is_told_signed(&mut app));
+    // From there they go on to their account's devices, which lists it still: the
+    // page has no address, and names none.
+    app.did();
+    app.responds(Command::SystemCall, json!({"t": "visit", "id": 1}));
+    assert_eq!(
+        app.did(),
+        ["browse https://account.example/account/devices"]
+    );
+    assert_eq!(app.heard.pop().unwrap()["ok"], json!({}));
+}
+
+/// Whoever removes one in the application's own list hears the same of it, and
+/// the application is told as of any call of its. So do they whose page was loaded
+/// anew meanwhile, which nobody answers any more.
+#[test]
+fn a_device_that_the_application_had_removed_is_told_of_like_any() {
+    let device = json!({"device": "sha256:x"});
+    let removed = json!({"ok": {"removed": device}});
+    for is_past in [false, true] {
+        let mut app = App::live();
+        let mut asks = op(1, "pairing.remove");
+        asks["args"] = device.clone();
+        app.app(&asks);
+        app.answers("alice", "pairing.remove", &needs(1));
+        app.signs(1);
+        if is_past {
+            app.listens();
+        }
+        app.told.clear();
+        app.answers("alice", "pairing.remove", &removed);
+        assert_eq!(app.shown["page"]["form"], "security", "{is_past}");
+        let done = &app.shown["page"]["done"];
+        assert_eq!(
+            (&done["op"], &done["args"]),
+            (&json!("pairing.remove"), &device)
+        );
+        let is_ret = |it: &Json| it["msg"]["t"] == "ret" && it["msg"]["id"] == 1;
+        assert_eq!(app.told().iter().any(is_ret), !is_past);
+    }
+    // What came to nothing is the application's to say, as ever.
+    let mut app = App::live();
+    let mut asks = op(1, "pairing.remove");
+    asks["args"] = device;
+    app.app(&asks);
+    app.answers("alice", "pairing.remove", &refuses("device_not_found"));
+    assert!(!app.homes.surface.is_open());
 }
 
 /// A call that asks for another card as it is made again has that one asked
@@ -1955,6 +2055,7 @@ fn a_home_that_needs_its_person_first_leads_to_the_list() {
     app.homes.homes[at].note = Some(Note::Waits {
         says: "Let it in.".to_owned(),
         code: "1234".to_owned(),
+        new_key: false,
         passkey: None,
     });
     app.app(&host(1, "homes"));
@@ -2090,7 +2191,7 @@ fn the_window_is_called_by_its_home_and_says_what_waits_elsewhere() {
     app.card("bob", &line(2));
     assert_eq!(app.homes.title(), "alice · CYFR", "it is asked just now");
     app.closes();
-    let waits = "alice · CYFR · 1 card waiting elsewhere";
+    let waits = "alice · CYFR · 1 card waiting in another CYFR";
     assert_eq!(app.homes.title(), waits);
     app.shows("bob");
     assert_eq!(app.homes.title(), waits.replace("alice", "bob"));
@@ -2152,7 +2253,7 @@ fn a_link_is_opened_once_its_person_said_yes() {
     let mut app = App::live();
     open(&mut app);
     app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
-    assert_eq!(app.did(), ["browse example.com"]);
+    assert_eq!(app.did(), ["browse https://example.com/a"]);
     let generation = app.homes.generation;
     let asker = Asker::App {
         generation,
@@ -2597,7 +2698,13 @@ fn a_sign_in_that_no_browser_opened_for_says_so() {
     app.submits(&start);
     assert_eq!(app.shown["page"]["step"], "waiting");
     let now = app.now();
-    let acts = app.homes.not_opened(now);
+    let opened = app.pages.pop().expect("a page is opened");
+    // Another page than this one is nothing to it.
+    let acts = app
+        .homes
+        .not_opened("https://account.example/account/sign", now);
+    assert!(acts.is_empty());
+    let acts = app.homes.not_opened(&opened, now);
     app.done(acts);
     let page = &app.shown["page"];
     assert_eq!(
@@ -2607,7 +2714,7 @@ fn a_sign_in_that_no_browser_opened_for_says_so() {
     assert_eq!(page["account"]["name"], "alice");
     assert_eq!(app.homes.sign_in.attempt(), None);
     // Said once more, where nothing waits, it changes nothing.
-    let acts = app.homes.not_opened(now);
+    let acts = app.homes.not_opened(&opened, now);
     assert!(acts.is_empty());
     // The account's log is read as after any attempt that ended, and then
     // another begins.
@@ -2623,7 +2730,10 @@ fn a_sign_in_that_no_browser_opened_for_says_so() {
     app.submits(&start);
     assert_eq!(app.shown["page"]["step"], "waiting");
     let now = app.now();
-    let acts = app.homes.not_returned(now);
+    let acts = app.homes.not_returned(&opened, now);
+    assert!(acts.is_empty(), "the one before");
+    let opened = app.pages.pop().expect("a page is opened");
+    let acts = app.homes.not_returned(&opened, now);
     app.done(acts);
     assert_eq!(app.shown["page"]["step"], "start");
 }
@@ -3130,7 +3240,7 @@ fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     app.done(acts);
     assert_eq!(app.did(), ["read"]);
     reads(&mut app, &log);
-    assert_eq!(app.did(), ["destroy 1"]);
+    assert_eq!(app.did(), ["destroy 1", "remember false"]);
     assert_eq!(
         (app.left.as_slice(), app.holder.holds()),
         (&["bob".to_owned()][..], Holds::Nothing)
@@ -3477,6 +3587,90 @@ fn the_security_page_hears_where_its_person_signs_in() {
     assert_eq!(app.frame("alice", "unsub")["id"], last);
 }
 
+/// Where the system gives this app the passkeys of the account pages it is asked
+/// for one, twice on a new computer, and the page says each time what it is for.
+/// The browser is the other way, at each step.
+#[test]
+fn the_page_of_a_sign_in_says_what_the_system_asks_a_passkey_for() {
+    let page = |is: Json| {
+        let mut page = json!({"page": "sign_in", "accounts": "account.example"});
+        let of = page.as_object_mut().unwrap();
+        of.extend(is.as_object().unwrap().clone());
+        page
+    };
+    let act = |name: &str| json!({"page": "sign_in", "act": {name: {}}});
+    let mut app = App::signed_out_on(true);
+    app.did();
+    let start = page(json!({"step": "start", "passkey": true}));
+    assert_eq!(app.shown["page"], start);
+    let mut log = FakeLog::new(1);
+    log.passkey();
+
+    app.submits(&act("start"));
+    assert_eq!(app.did(), ["keep", "ask"]);
+    let first = page(json!({"step": "passkey", "touch": "first"}));
+    assert_eq!(app.shown["page"], first);
+    app.gives(&log);
+    assert_eq!(app.did(), ["read"]);
+    assert_eq!(app.shown["page"]["step"], "signing_in");
+    app.reads_log(&log);
+    assert_eq!(app.did(), ["ask"]);
+    let second = page(json!({"step": "passkey", "touch": "second"}));
+    assert_eq!(app.shown["page"], second);
+
+    // The same attempt goes on in the browser.
+    app.submits(&act("browse"));
+    assert_eq!(app.did(), ["unask", "open"]);
+    assert_eq!(app.shown["page"], page(json!({"step": "waiting"})));
+    app.submits(&act("cancel"));
+    assert_eq!(app.shown["page"], start);
+    app.did();
+
+    // By itself, where the system has none to give.
+    app.submits(&act("start"));
+    app.did();
+    let ask = app.asked.take().unwrap();
+    let now = app.now();
+    let acts = app.homes.given(&ask.challenge, Err(Ungiven::Nothing), now);
+    app.done(acts);
+    assert_eq!(app.did(), ["unask", "open"]);
+    let instead = page(json!({"step": "waiting", "instead": true}));
+    assert_eq!(app.shown["page"], instead);
+}
+
+/// Behind a lock nobody can read what a passkey is asked for: the question comes
+/// as the device is open again, and not at all where the attempt is over by then.
+#[test]
+fn the_system_asks_for_no_passkey_behind_a_lock() {
+    let act = |name: &str| json!({"page": "sign_in", "act": {name: {}}});
+    for is_called_off in [false, true] {
+        let mut app = App::signed_out_on(true);
+        let mut log = FakeLog::new(1);
+        log.passkey();
+        app.submits(&act("start"));
+        app.gives(&log);
+        let enters = |app: &mut App, state: DeviceState| {
+            app.watch.enter(state);
+            let now = app.now();
+            let acts = app.homes.device(state, now);
+            app.done(acts);
+        };
+        enters(&mut app, DeviceState::Locked);
+        app.did();
+        app.reads_log(&log);
+        assert_eq!(app.did(), [""; 0]);
+        assert_eq!(app.shown["page"]["touch"], "second");
+        if is_called_off {
+            app.pass(ATTEMPT_MS);
+            assert_eq!(app.shown["page"]["step"], "failed");
+            app.did();
+        }
+        enters(&mut app, DeviceState::Unlocked);
+        let asked = app.did().iter().filter(|it| *it == "ask").count();
+        assert_eq!(asked, usize::from(!is_called_off));
+    }
+}
+
 #[test]
 fn signing_out_ends_everything_and_asks_to_sign_in() {
     let mut app = App::live();
@@ -3512,7 +3706,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     };
     acts.extend(app.homes.account_read(&log.account(), &directory, now));
     app.done(acts);
-    assert_eq!(app.did(), ["read", "destroy 1"]);
+    assert_eq!(app.did(), ["read", "destroy 1", "remember false"]);
     assert_eq!(app.holder.holds(), Holds::Nothing);
 }
 
@@ -4126,6 +4320,7 @@ mod carried;
 mod confirming;
 mod leaving;
 mod news;
+mod replaced;
 mod ways;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
@@ -4181,6 +4376,21 @@ fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     assert_eq!(app.update()["unknown"], json!([]));
     assert_eq!(app.update()["older"], json!(["alice", "bob"]));
     assert_eq!(app.did(), [""; 0], "nothing is done before the answer");
+}
+
+/// It stands before the page that asks them to sign in again.
+#[test]
+fn the_page_of_an_update_names_no_home_of_whoever_is_signed_out() {
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["older"], json!(["alice", "bob"]));
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    let page = app.update();
+    for names in ["older", "unknown", "unsent"] {
+        assert_eq!(page[names], json!([]), "{names}");
+    }
 }
 
 #[test]

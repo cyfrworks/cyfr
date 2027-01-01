@@ -22,6 +22,7 @@ use prima::secret::Secret;
 use prima::testkit::{integer, text, vectors};
 use prima::{Ingress, OpName};
 use sanctum::testing::{Account, alice, bob, carol, is_shown, nonce};
+use sanctum::{ANSWERS_WITHIN, Moved};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -90,13 +91,10 @@ impl Device {
     }
 
     /// The same behind the proxy in front of the home, which says the
-    /// scheme it serves the home under, if it says one.
-    async fn opens_behind(house: &House, account: Account, scheme: Option<&str>) -> Self {
+    /// scheme it serves the home under.
+    async fn opens_behind(house: &House, account: Account, scheme: &str) -> Self {
         let ask = Kernel::asks_at("/device/websocket").host("proxied.example");
-        let ask = match scheme {
-            Some(scheme) => ask.header("x-forwarded-proto", scheme),
-            None => ask,
-        };
+        let ask = ask.header("x-forwarded-proto", scheme);
         let socket = Kernel::opens(house, Ingress::Proxy, ask).await;
         let socket = socket.unwrap_or_else(|why| panic!("{why:?}"));
         Self {
@@ -132,12 +130,28 @@ impl Device {
     /// it is told whenever that changes.
     async fn hears(&mut self) -> FromHome {
         loop {
-            let said = self.socket.hears().await;
-            // What it says may hold a certificate, and is not written out.
-            let said = FromHome::read(&document(&said));
-            match said.unwrap_or_else(|why| panic!("{why:?}")) {
+            match self.hears_any().await {
                 FromHome::Ways(ways) => self.ways.push(ways),
                 said => return said,
+            }
+        }
+    }
+
+    async fn hears_any(&mut self) -> FromHome {
+        let said = self.socket.hears().await;
+        // What it says may hold a certificate, and is not written out.
+        let said = FromHome::read(&document(&said));
+        said.unwrap_or_else(|why| panic!("{why:?}"))
+    }
+
+    /// When the home last changed, as it tells of its link at `address`.
+    async fn is_told(&mut self, address: &str) -> u64 {
+        loop {
+            if let FromHome::Ways(ways) = self.hears_any().await
+                && let Some(link) = &ways.link
+                && link.as_str().contains(&format!("/{address}/"))
+            {
+                return ways.at;
             }
         }
     }
@@ -562,7 +576,7 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
 async fn an_address_no_device_signs_for_is_told_of_once_and_no_stranger_keeps_it_out() {
     let house = House::new();
     let token = house.sanctum.mint_setup_token().await.unwrap();
-    let mut device = Device::opens_behind(&house, alice(), Some("https")).await;
+    let mut device = Device::opens_behind(&house, alice(), "https").await;
     device.signs_in(Some(Admission::Setup(token))).await;
     let (client, certificate) = device.admitted().await;
     device.connects(&client, &certificate).await;
@@ -588,9 +602,9 @@ async fn an_address_no_device_signs_for_is_told_of_once_and_no_stranger_keeps_it
     assert_eq!(known.len(), 1);
     drop(known);
 
-    // The proxy says the scheme no more, to one that was let in before.
+    // The proxy says another scheme, to one that was let in before.
     for _ in 0..2 {
-        let mut again = Device::opens_behind(&house, alice(), None).await;
+        let mut again = Device::opens_behind(&house, alice(), "http").await;
         let renews = FromDevice::Renew {
             client_id: client.clone(),
             certificate: None,
@@ -1029,7 +1043,7 @@ async fn a_device_reaches_a_home_behind_a_proxy_at_the_address_the_proxy_serves(
     let token = house.sanctum.mint_setup_token().await.unwrap();
     // The proxy says the scheme it serves the home under, and the device is
     // asked to sign for the home at that address: its own.
-    let mut device = Device::opens_behind(&house, alice(), Some("https")).await;
+    let mut device = Device::opens_behind(&house, alice(), "https").await;
     device.signs_in(Some(Admission::Setup(token))).await;
     let (client, certificate) = device.admitted().await;
     assert_eq!(certificate.terms().audience.as_str(), BEHIND);
@@ -1050,20 +1064,22 @@ async fn a_device_reaches_a_home_behind_a_proxy_at_the_address_the_proxy_serves(
     assert_eq!(renewed.terms().audience.as_str(), BEHIND);
     assert!(matches!(device.hears().await, FromHome::Standing(_)));
     // On another channel it connects under that one.
-    let mut again = Device::opens_behind(&house, alice(), Some("https")).await;
+    // Traefik says the scheme of a WebSocket by that one's name.
+    let mut again = Device::opens_behind(&house, alice(), "wss").await;
     let stands = again.connects(&client, &renewed).await;
     assert!(matches!(stands, FromHome::Standing(_)));
 
-    // A proxy that says no scheme serves the home as it is reached here,
-    // and one that says what is none is not believed about anything.
-    let mut plain = Device::opens_behind(&house, alice(), None).await;
+    // By the other scheme it is another address. A proxy that says none, or what
+    // is none, serves nobody.
+    let mut plain = Device::opens_behind(&house, alice(), "http").await;
     plain.home = "http://proxied.example";
     plain.signs_in(None).await;
-    let ask = Kernel::asks_at("/device/websocket")
-        .host("proxied.example")
-        .header("x-forwarded-proto", "ftp");
-    let refused = Kernel::opens(&house, Ingress::Proxy, ask).await;
-    assert_eq!(refused.err().unwrap().status, 421);
+    let silent = Kernel::asks_at("/device/websocket").host("proxied.example");
+    for ask in [silent.clone(), silent.header("x-forwarded-proto", "ftp")] {
+        let refused = Kernel::opens(&house, Ingress::Proxy, ask).await;
+        let why = refused.err().unwrap().why();
+        assert_eq!(why, ("unavailable".to_owned(), "scheme_unsaid".to_owned()));
+    }
 }
 
 #[tokio::test]
@@ -1394,4 +1410,41 @@ async fn a_device_that_stands_hears_how_the_home_is_reached_before_anything_else
     let called = again.calls("int_1", "thread.stop", json!({ "thread": THREAD }));
     called.await.unwrap();
     assert_eq!(again.ways, device.ways);
+}
+
+/// Who has the home's new link says so over their channel. One whose channel is
+/// open and that says nothing, as a computer that was switched off a moment ago,
+/// does not have it, and nobody waits for it for long.
+#[tokio::test]
+async fn a_device_has_a_new_link_once_it_says_so_and_not_by_an_open_channel() {
+    let house = House::new();
+    let (mut device, _, _) = set_up(&house).await;
+    let link = house.sanctum.link();
+    let port = 4000.try_into().unwrap();
+    let _channel = link.channel_open(port, "tcold").await.unwrap();
+    let moved = |told| Moved {
+        told,
+        later: 0,
+        by_hand: 1 - told,
+    };
+    let silent = async {
+        device.is_told("tcgone").await;
+        // Nothing is to come but the end of the wait for it.
+        tokio::time::pause();
+        tokio::time::Instant::now()
+    };
+    let (told, began) = tokio::join!(link.moves("tcgone"), silent);
+    assert_eq!(told, Ok(Some(moved(0))));
+    assert!(began.elapsed() > ANSWERS_WITHIN / 2);
+    tokio::time::resume();
+
+    let has = async {
+        let at = device.is_told("tcnew").await;
+        device.says(FromDevice::HasWays(at)).await;
+    };
+    let (told, ()) = tokio::join!(link.moves("tcnew"), has);
+    assert_eq!(told, Ok(Some(moved(1))));
+    // Its channel goes on.
+    let called = device.calls("int_1", "thread.stop", json!({ "thread": THREAD }));
+    called.await.unwrap();
 }
