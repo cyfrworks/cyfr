@@ -235,7 +235,7 @@ await proof(async (keep) => {
 
   // ── the other sign-ins ──────────────────────────────────────
   for (const [program, known] of [["claude-code", "https://claude.ai/oauth/authorize?"], ["openai-codex", "https://auth.openai.com/codex/device"], ["antigravity", "https://accounts.google.com/o/oauth2/auth?"]]) {
-    await opens("Open a terminal", ({ writes }) => void writes(login(program)));
+    await opens("Open terminal", ({ writes }) => void writes(login(program)));
     await sees(program, known);
     const [whole] = /https:\/\/[^\s\u001b]+/.exec(login(program).replace(/\u001b\]8;[^\u0007]*\u0007/g, ""));
     await addressed(START);
