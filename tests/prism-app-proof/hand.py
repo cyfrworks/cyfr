@@ -31,7 +31,7 @@ import time
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi, GLib  # noqa: E402
+from gi.repository import Atspi, Gio, GLib  # noqa: E402
 
 WITHIN = 20
 # How long something has stood there before its person has read it. What the app
@@ -292,6 +292,11 @@ def does(what, *rest):
         screen.writes(text)
     return None
 
+
+# A screen reader says to the person's programs that it is there as it begins,
+# and some show themselves to none that did not.
+reads = GLib.Variant("(ssv)", ("org.a11y.Status", "IsEnabled", GLib.Variant("b", True)))
+Gio.bus_get_sync(Gio.BusType.SESSION).call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Set", reads, None, Gio.DBusCallFlags.NONE, -1, None)
 
 for line in sys.stdin:
     try:
