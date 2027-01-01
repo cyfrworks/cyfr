@@ -378,7 +378,7 @@ impl Shell {
 
     /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
-        // Whatever the system says from now on meets no decision.
+        // The host is not asked about every end, and nothing is signed after any.
         self.with(Homes::signs_no_more);
         notice::ends();
         #[cfg(target_os = "linux")]

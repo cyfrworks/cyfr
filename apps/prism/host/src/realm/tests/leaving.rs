@@ -58,33 +58,43 @@ fn made(acts: &[Act]) -> Option<u64> {
     })
 }
 
-/// The system may say that its person is there while it is told to ask no more.
+/// The system may say that its person is there once the host has taken their
+/// word that they quit, and before the shell has carried out what comes of it.
 #[test]
 fn nothing_is_signed_once_the_program_ends() {
-    let settles = |app: &App| {
-        let sent = app.sent["alice"].iter();
-        sent.filter(|it| it["op"] == "system.settle").count()
-    };
-    for is_signed_before in [false, true] {
+    for (is_their_word, is_signed_before) in
+        [(true, false), (true, true), (false, false), (false, true)]
+    {
         let mut app = App::live();
+        app.writes("half a");
         app.card("alice", &confirmation("alice", 1));
         app.takes_up();
         app.verdict("sign");
-        if is_signed_before {
-            app.attends();
-        }
         app.did();
-        let now = app.now();
-        let acts = app.homes.signs_no_more(now);
-        app.done(acts);
-        if is_signed_before {
-            assert!(app.did().is_empty());
-        } else {
-            assert_eq!(app.did(), ["end prompt", "say \"not_answered\""]);
-            app.attends();
-            assert!(app.did().is_empty());
+        if is_their_word {
+            assert_eq!(app.quits(), ["say \"unsent\""]);
+            app.pass(READS_MS);
         }
-        assert_eq!(settles(&app), usize::from(is_signed_before));
+        if is_signed_before {
+            app.attends();
+        }
+        let now = app.now();
+        let acts = match is_their_word {
+            true => app.homes.quits(now),
+            false => app.homes.signs_no_more(now),
+        };
+        if !is_signed_before {
+            app.attends();
+        }
+        app.done(acts);
+        let did = app.did();
+        assert_eq!(did.iter().any(|it| it == "quit"), is_their_word);
+        assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
+        let settles = app.sent["alice"]
+            .iter()
+            .filter(|it| it["op"] == "system.settle");
+        let signed = settles.filter(|it| it["args"]["signed"].is_string());
+        assert_eq!(signed.count(), usize::from(is_signed_before));
     }
 }
 
@@ -257,7 +267,7 @@ fn it_is_said_beside_a_card_that_is_being_signed() {
     assert_eq!(app.quits(), ["say \"unsent\""]);
     assert_eq!(app.shown["card"]["title"], "Store this credential");
     app.pass(READS_MS);
-    assert_eq!(app.quits(), ["quit"]);
+    assert_eq!(app.quits(), ["end prompt", "say \"not_answered\"", "quit"]);
 }
 
 /// Whoever closes the page's own window was told, whatever that showed them,
