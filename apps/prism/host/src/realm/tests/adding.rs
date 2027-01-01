@@ -1741,3 +1741,15 @@ fn a_link_is_offered_to_whoever_signs_in_after_another_page_was_closed() {
     assert_eq!(app.shown["page"]["page"], "homes");
     assert_eq!(app.shown["page"]["offered"], LINK);
 }
+
+/// The window is on its way to a home as that is removed: it goes to another.
+#[test]
+fn a_home_that_is_removed_as_the_window_goes_there_is_not_shown() {
+    let mut app = App::live();
+    let acts = app.homes.show(&origin("bob"), app.now());
+    app.done(acts);
+    assert_eq!(app.homes.shown(), None, "the window before is going");
+    let acts = app.homes.remove(&origin("bob"), app.now());
+    app.done(acts);
+    assert_eq!(app.goes_on(), "https://alice.example");
+}

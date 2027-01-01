@@ -801,6 +801,16 @@ impl Homes {
         self.realm().map(|realm| &realm.home)
     }
 
+    /// The home the application shows, or comes to show once it can.
+    fn goes_to_show(&self) -> Option<&Home> {
+        match &self.main {
+            Main::Shown(realm) => Some(&realm.home),
+            Main::Waiting { home, .. } => Some(home),
+            Main::Going { next, .. } => next.as_ref(),
+            Main::None => None,
+        }
+    }
+
     fn realm(&self) -> Option<&Realm> {
         match &self.main {
             Main::Shown(realm) => Some(realm),

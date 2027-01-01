@@ -198,6 +198,7 @@ impl Homes {
             return;
         };
         let way = self.homes[at].routes.by();
+        let is_before_them = self.goes_to_show() == Some(home);
         self.leave_home(home, now, acts);
         self.homes.retain(|it| it.home != *home);
         self.keeps(|kept| kept.remove(&account, home), acts);
@@ -209,6 +210,10 @@ impl Homes {
                 self.homes[at].routes.begins_by(way);
             }
             acts.extend(self.connect(twin, None, now).unwrap_or_default());
+        }
+        // So is the window that was at it.
+        if is_before_them {
+            self.switch(twin, now, acts);
         }
     }
 

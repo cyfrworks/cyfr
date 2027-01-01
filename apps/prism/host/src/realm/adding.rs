@@ -915,9 +915,9 @@ impl Homes {
             self.keeps(|kept| kept.remove(&account, home), &mut acts);
         }
         self.leave_home(home, now, &mut acts);
-        let shown = self.shown() == Some(home);
+        let is_before_them = self.goes_to_show() == Some(home);
         self.homes.retain(|it| it.home != *home);
-        if shown {
+        if is_before_them {
             let next = self.listed().next().map(|(_, it)| it.home.clone());
             self.keeps(|kept| kept.shown.clone_from(&next), &mut acts);
             self.leave(next, now, &mut acts);
