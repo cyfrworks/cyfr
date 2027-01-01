@@ -541,6 +541,43 @@ pub mod system {
         ::serde::Serialize
     )]
     #[serde(remote = "Self")]
+    pub enum AnsweredOnKind {
+        #[serde(rename = "device")]
+        Device,
+        #[serde(rename = "browser")]
+        Browser,
+        #[serde(rename = "chat")]
+        Chat,
+    }
+    ::prima::name_only!(AnsweredOnKind);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct AnsweredOn {
+        pub kind: AnsweredOnKind,
+        pub name: String,
+    }
+    ::prima::object_only!(AnsweredOn);
+    impl ::std::fmt::Debug for AnsweredOn {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("AnsweredOn")
+        }
+    }
+    impl ::prima::op::Bounded for AnsweredOn {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("name", &self.name, 1, 280)?;
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
     pub enum CardKind {
         #[serde(rename = "line")]
         Line,
@@ -612,6 +649,12 @@ pub mod system {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub answered_on: Option<AnsweredOn>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub asked_at: Option<u64>,
         pub card: ::prima::CardId,
         #[serde(
@@ -660,6 +703,12 @@ pub mod system {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub undone: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub verdict: Option<Verdict>,
         pub verdicts: Vec<Verdict>,
     }
@@ -671,6 +720,9 @@ pub mod system {
     }
     impl ::prima::op::Bounded for Card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.answered_on {
+                ::prima::op::check_within("answered_on", value)?;
+            }
             if let Some(value) = &self.asked_at {
                 ::prima::op::check_integer(
                     "asked_at",
@@ -716,6 +768,9 @@ pub mod system {
                 ::prima::op::check_text("signing", value, 1, 16384)?;
             }
             ::prima::op::check_text("title", &self.title, 1, 300)?;
+            if let Some(value) = &self.undone {
+                ::prima::op::check_text("undone", value, 1, 200)?;
+            }
             ::prima::op::check_len("verdicts", self.verdicts.len(), 0, 6)?;
             Ok(())
         }

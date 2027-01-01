@@ -40,6 +40,44 @@ pub(super) mod session {
                 }
             });
         table
+            .keyed::<
+                ::sanctum::ops::SessionRevoke,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.revoke(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.revoke_repeat(call).await })
+                    }
+                },
+            );
+        table
+            .keyed::<
+                ::sanctum::ops::SessionRevokeOthers,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.revoke_others(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.revoke_others_repeat(call).await })
+                    }
+                },
+            );
+        table
             .operation::<
                 ::sanctum::ops::SessionUnlock,
             >({
@@ -65,6 +103,8 @@ pub(super) mod session {
         held.operation::<::sanctum::ops::SessionEnd>().await;
         held.operation::<::sanctum::ops::SessionList>().await;
         held.operation::<::sanctum::ops::SessionLock>().await;
+        held.operation::<::sanctum::ops::SessionRevoke>().await;
+        held.operation::<::sanctum::ops::SessionRevokeOthers>().await;
         held.operation::<::sanctum::ops::SessionUnlock>().await;
         held.stream::<::sanctum::ops::SessionChanges>().await;
     }

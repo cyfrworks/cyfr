@@ -12,6 +12,7 @@ use prima::identity::grammar::Home;
 use prima::json::Value;
 use serde::Serialize;
 
+use super::card::{AnsweredOn, Verdict};
 use super::form;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
@@ -134,13 +135,26 @@ pub enum SignInPage {
     },
 }
 
+/// A card that is over: what it was called, why, what it was answered and where,
+/// and what is so still.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Over {
+    pub title: String,
+    pub why: Why,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answered_on: Option<Box<AnsweredOn>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undone: Option<String>,
+}
+
 /// What the host says of something that is over. It is only read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "notice", rename_all = "snake_case")]
 pub enum Notice {
-    /// The card that was asked is over, by its home's word: what it was
-    /// called, and why.
-    Card { title: String, why: Why },
+    /// The card that was asked is over, by its home's word.
+    Card(Box<Over>),
     /// An answer came to a card that was over by then: what the card was
     /// called, and what its home said became of it, in the home's own words.
     Late { title: String, says: String },

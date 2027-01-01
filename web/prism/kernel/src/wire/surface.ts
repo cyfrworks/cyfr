@@ -31,9 +31,9 @@ export type FormName = "secret" | "pair" | "share" | "security";
 /** Why a presentation closed. */
 export type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
 
-/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, that one went with its home, that what was signed for was not done, or that what came back from a provider's page is of no connection that is open here. */
+/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called, why its home ended it, what it was answered and where, and what is so still, that an answer came too late for one, that one went with its home, that what was signed for was not done, or that what came back from a provider's page is of no connection that is open here. */
 export type Notice =
-  | { notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> }
+  | ({ notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> } & Pick<Card, "verdict" | "answered_on" | "undone">)
   /** An answer came to a card that was over by then: `says` is what its home said became of it, in the home's own words. */
   | { notice: "late"; title: string; says: string }
   /** The home of the card went out of reach while the system asked whether its person is there. `again` where the card is asked again once it is back. */

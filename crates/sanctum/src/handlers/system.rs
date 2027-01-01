@@ -132,7 +132,10 @@ impl Deck {
             }
             if let Some(change) = change {
                 let surface = Surface::of(&rows, grant.standing())?;
-                let Some(card) = rows.card(change.card)? else {
+                let card = rows.card(change.card)?;
+                // A card that is asked of another is none here, whatever becomes
+                // of it.
+                let Some(card) = card.filter(|row| deck::is_asked_of(row, &grant.found())) else {
                     return Ok(Look::Shown(None));
                 };
                 return Ok(Look::Shown(Some(Box::new(Event {
@@ -356,10 +359,11 @@ impl SystemHandlers for Sanctum {
         let core = self.core.clone();
         Box::pin(self.core.store.read(move |tx| {
             let athanor = call.enter(tx)?.athanor();
-            let (rows, now) = (core.rows(tx), tx.now().0);
+            let (rows, now, found) = (core.rows(tx), tx.now().0, call.found());
             let named = Reference::parse(&call.args().reference);
             let asked = rows.cards_waiting(athanor)?.into_iter().find(|row| {
                 row.kind == CardKind::Fresh
+                    && deck::is_asked_of(row, &found)
                     && !deck::late(row, now)
                     && Some(Reference::of(&row.id.to_string())) == named
             });

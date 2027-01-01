@@ -135,12 +135,13 @@ async fn whoever_signs_out_keeps_the_sessions_cookie_no_more() {
     let house = House::new();
     let cookie = house.alice().await;
     let mut kernel = Kernel::ready(&house, &cookie).await;
-    // One of the same person's that is not this page's leaves it its cookie.
+    // It ends none but its own: of another it is told so, and keeps its cookie.
     let other = house.signs_in(&alice()).await;
     let ends_other = house.ends(&other).await;
-    let ended = house.calls(&cookie, "session.end", &ends_other).await;
-    assert_eq!((ended.status, ended.header("set-cookie")), (200, None));
-    assert!(house.is_in(&cookie).await && !house.is_in(&other).await);
+    let refused = house.calls(&cookie, "session.end", &ends_other).await;
+    assert_eq!((refused.status, refused.header("set-cookie")), (409, None));
+    assert_eq!(refused.why().1.as_str(), "not_this_session");
+    assert!(house.is_in(&cookie).await && house.is_in(&other).await);
     let ends = house.ends(&cookie).await;
     let ended = house.calls(&cookie, "session.end", &ends).await;
     assert_eq!((ended.status, ended.json()), (200, json!({ "ended": {} })));

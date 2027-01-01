@@ -18,7 +18,7 @@ use crate::signin::{self, ATTEMPT_MS, Attempt, Called, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
-    FakePresence, FakeTransport, Holds, at_the_doors, confirm_signing, directory, following,
+    FakePresence, FakeTransport, Holds, Lets, at_the_doors, confirm_signing, directory, following,
     wait_for,
 };
 use crate::transport::Socket;
@@ -400,6 +400,23 @@ impl App {
         let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
         let acts = self.homes.system_gone(instance, now);
         self.done(acts);
+    }
+
+    /// The home `name` lets the device in no more, and says so again as it says
+    /// hello once more.
+    fn is_put_out_by(&mut self, name: &str) {
+        let home = origin(name);
+        self.doors.get_mut(home.as_str()).unwrap().lets = Lets::Nobody;
+        for close in [Close::StandingEnded, Close::Unproven] {
+            let at = self.homes.at(&home).unwrap();
+            let socket = self.homes.homes[at].socket(Line::Device);
+            let why = Closed {
+                code: close.code(),
+                reason: String::new(),
+            };
+            let acts = self.homes.closed(&home, socket, Some(&why), self.now());
+            self.done(acts);
+        }
     }
 
     /// The person closes the window of what the host asks, which goes by that.
@@ -1524,17 +1541,7 @@ fn nothing_the_application_asks_opens_over_a_card() {
 #[test]
 fn the_list_of_homes_opens_whatever_became_of_the_session() {
     let goes: [fn(&mut App); 3] = [
-        |app| {
-            let (home, now) = (origin("alice"), app.now());
-            let at = app.homes.at(&home).unwrap();
-            let socket = app.homes.homes[at].socket(Line::Device);
-            let why = Closed {
-                code: Close::StandingEnded.code(),
-                reason: String::new(),
-            };
-            let acts = app.homes.closed(&home, socket, Some(&why), now);
-            app.done(acts);
-        },
+        |app| app.is_put_out_by("alice"),
         |app| {
             app.watch.enter(DeviceState::KeyLocked);
             let now = app.now();
@@ -2334,7 +2341,7 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
         let acts = app.homes.closed(&home, socket, Some(&why), now);
         app.done(acts);
     };
-    let is_ended = |app: &mut App| closes(app, Close::StandingEnded);
+    let is_ended = |app: &mut App| app.is_put_out_by("bob");
     // Its channel is lost, and waits to be dialed again.
     let channel_goes = |app: &mut App| closes(app, Close::Closing);
     let nothing = |_: &mut App| {};
@@ -2350,11 +2357,12 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
             }
             end(&mut app);
             let bobs = app.left.iter().filter(|it| *it == "bob").count();
-            assert_eq!(bobs, 1, "{nth}");
+            // One that is put out asks why, and that is left too.
+            assert_eq!(bobs, if nth == 2 { 2 } else { 1 }, "{nth}");
             // What ends after it has nothing left to end.
             if nth == 2 {
                 signs_out(&mut app);
-                assert_eq!(app.left.iter().filter(|it| *it == "bob").count(), 1);
+                assert_eq!(app.left.iter().filter(|it| *it == "bob").count(), 2);
             }
         }
     }
@@ -2500,20 +2508,9 @@ fn an_account_that_is_closed_takes_no_key() {
 #[test]
 fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     let mut app = App::live();
-    let ends = |app: &mut App| {
-        let (home, now) = (origin("alice"), app.now());
-        let at = app.homes.at(&home).unwrap();
-        let socket = app.homes.homes[at].socket(Line::Device);
-        let why = Closed {
-            code: Close::StandingEnded.code(),
-            reason: String::new(),
-        };
-        let acts = app.homes.closed(&home, socket, Some(&why), now);
-        app.done(acts);
-    };
-    ends(&mut app);
+    app.is_put_out_by("alice");
     assert_eq!(app.did(), ["read"]);
-    assert_eq!(std::mem::take(&mut app.left), ["alice"]);
+    assert_eq!(std::mem::take(&mut app.left), ["alice", "alice"]);
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
     assert_eq!(home["home"]["state"], "signed_out");

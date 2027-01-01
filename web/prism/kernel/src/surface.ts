@@ -9,7 +9,7 @@
 
 import { KEYRING_LOCKED, account, idEnd, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
-import { CardDialog } from "./card.ts";
+import { CardDialog, howEnded } from "./card.ts";
 import { el } from "./dom.ts";
 import { AT_WORK, FormDialog, field, line } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
@@ -85,12 +85,6 @@ const INVITED = "Were you invited to one? Paste the link you were given.";
 const OWN = "Do you want one of your own? On the computer where it is to live, install the “cyfr” command and run “cyfr up”. Paste the link it prints. The button opens the guide in your browser.";
 /** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
 const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
-/** What is said of a card that went as its person was looking at it: what became of it, and what that leaves them to do. */
-const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, sentence: string]> = {
-  settled_elsewhere: ["Answered somewhere else", "Nothing more to do here."],
-  expired: ["Too late to answer", "Nothing was allowed."],
-  withdrawn: ["No longer asked", ""],
-};
 /** What is said where a card went because its CYFR did, while the system asked for it, and whether it is asked again. */
 const lost = (again: boolean): [title: string, sentence: string] => ["Your CYFR is out of reach", `It went out of reach while your computer asked whether it is you. Nothing was signed.${again ? " You are asked again once it is back, if there is still time." : ""}`];
 /** What stands over the home's own words for an answer that came to a card that was over. */
@@ -325,7 +319,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
     if (notice.notice === "not_kept") return void form.ask(...NOT_KEPT, []);
-    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : notice.notice === "lost" ? lost(notice.again) : notice.notice === "undone" ? undone(notice.refusal) : ENDED[notice.why];
+    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : notice.notice === "lost" ? lost(notice.again) : notice.notice === "undone" ? undone(notice.refusal) : howEnded({ ...notice, state: notice.why === "settled_elsewhere" ? "settled" : notice.why });
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
 
