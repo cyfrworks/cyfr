@@ -189,7 +189,8 @@ impl Routes {
             let from = at.map_or(0, |at| at + 1);
             let in_turn = (0..all.len()).map(|nth| &all[(from + nth) % all.len()]);
             let next = in_turn.into_iter().find(|it| self.may_ask(it, now));
-            next.cloned().or_else(|| before.clone())
+            next.cloned()
+                .or_else(|| before.clone())
                 .unwrap_or_else(|| all[0].clone())
         };
         let is_another = before.is_some_and(|before| before != next);
@@ -338,7 +339,7 @@ mod tests {
     #[test]
     fn another_way_is_taken_only_once_the_one_in_use_is_lost() {
         let mut routes = of_alice(Places::default());
-        assert_eq!(routes.goes(0).1, false);
+        assert!(!routes.goes(0).1);
         routes.met();
         for address in ["https://one.example", "https://two.example"] {
             routes.tells(ways(&[address], None));
