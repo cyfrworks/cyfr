@@ -1795,7 +1795,8 @@ impl Homes {
                 title,
             } => {
                 let done = answer.is_ok();
-                let shown = self.surface.settled(card, answer.map(|_| ()), now.steady);
+                let came = answer.map(|_| ());
+                let shown = self.surface.settled(home, card, came, now.steady);
                 self.surfaced(shown, now, acts);
                 if done {
                     self.card_over(home, card, (Some(verdict), title), now, acts);
