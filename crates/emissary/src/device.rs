@@ -399,6 +399,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 | FromDevice::LetInAnswer(_)
                 | FromDevice::Proof(_)
                 | FromDevice::Tunnel(_)
+                | FromDevice::HasWays(_)
                 | FromDevice::Capabilities(_) => return Err(Some(Close::Unproven)),
             }
         }
@@ -660,6 +661,10 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                             if self.says(&FromHome::Listed(is_its)).await.is_err() {
                                 return None;
                             }
+                            continue;
+                        }
+                        Some(FromDevice::HasWays(at)) => {
+                            devices.has_ways(&caller, at);
                             continue;
                         }
                         // What it can do is its own to say, and asks nothing.
