@@ -19,10 +19,30 @@ import (
 // AccountsUnchanged closes the list of what changes with the address.
 const AccountsUnchanged = "Accounts and their passkeys stay as they are."
 
-// addressChanges is what changes when the address CYFR is reached at
-// changes, as a preview lists it before the change is made.
-var addressChanges = []string{
-	"Everyone who uses a browser at the old address signs in again, with the same passkey. Their sign-ins there end for good once CYFR starts without that domain or Tailscale name. Nothing changes at an address that CYFR keeps.",
+// addressChanges is what changes as the browser address of old becomes that of
+// next, as a preview lists it before the change is made: nothing where old had
+// none, since CYFR keeps its address on this computer. Of an old that .env did not
+// say it is what follows if its address changes.
+func addressChanges(old, next Head) []string {
+	if old.Browser != "" && !old.dropsAddress(next) {
+		return nil
+	}
+	out := signedOut
+	if next.PublicURL != "" {
+		out += " " + signInThere
+	}
+	return append([]string{out}, oldAddress...)
+}
+
+// signedOut is what becomes of who signed in at an address that goes, and
+// signInThere what they do where another takes its place.
+const (
+	signedOut   = "Browsers that signed in at the old address are signed out for good once CYFR starts without it."
+	signInThere = "At the new one, people sign in with the same passkey."
+)
+
+// oldAddress is what else has the address that changes.
+var oldAddress = []string{
 	"Wherever you gave out the old address, change it: the redirect address of OAuth apps you registered, the address your webhook senders call, and MCP clients.",
 	"Every device that saved the old address needs the new one.",
 }
@@ -215,9 +235,7 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 			return p, nil
 		}
 	}
-	if st.headErr != nil || st.head.shared() != d.Head.shared() {
-		p.AddressChanges = slices.Clone(addressChanges)
-	}
+	p.AddressChanges = addressChanges(st.head, d.Head)
 	return p, nil
 }
 
@@ -538,27 +556,32 @@ func (e *Engine) rollback(ctx context.Context, j *journal, why string, content [
 		st, _ := e.readState()
 		return e.finishAnswer(j, e.failed(j, map[string]string{"new": newWords, "env": st.words()}))
 	}
-	oldWords := wordsText(e.describe(*j.OldHead))
 	s := e.startHead(ctx, ctx, *j.OldHead, j, false, HealthDeadline)
 	switch {
 	case s.ok:
-		return e.finishAnswer(j, e.completed(j, "rolled_back", Refuse("access_rolled_back", map[string]string{"new": newWords, "old": oldWords, "reason": why}), j.OldHead))
+		return e.finishAnswer(j, e.completed(j, "rolled_back", e.rolledBack(j, why, nil), j.OldHead))
 	case s.local != nil:
-		return e.finishAnswer(j, e.completed(j, "rolled_back", e.rolledBackLocal(j, why, s.local), j.OldHead))
+		return e.finishAnswer(j, e.completed(j, "rolled_back", e.rolledBack(j, why, s.local), j.OldHead))
 	}
 	if s := e.stopAndVerify(ctx, j.Services); !s.ok {
 		return e.uncertain(j, s)
 	}
-	return e.finishAnswer(j, e.failed(j, map[string]string{"new": newWords, "env": oldWords}))
+	return e.finishAnswer(j, e.failed(j, map[string]string{"new": newWords, "env": wordsText(e.describe(*j.OldHead))}))
 }
 
-// rolledBackLocal is access_rolled_back for a rollback whose old head
-// answers on this machine only: the change that failed, its reason, and
-// why the old head serves no further.
-func (e *Engine) rolledBackLocal(j *journal, why string, local *Refusal) *Refusal {
-	return Refuse("access_rolled_back", map[string]string{
-		"new": wordsText(e.describe(*j.NewHead)), "old": wordsText(e.describe(*j.OldHead)), "reason": why, "local": local.Code,
-	})
+// rolledBack is access_rolled_back: the change that failed for the reason why,
+// and the head that runs again. local is why that one answers on this machine
+// only, if it does. Where the change dropped an address CYFR may have started
+// without it before it failed, and whoever signed in there is signed out then.
+func (e *Engine) rolledBack(j *journal, why string, local *Refusal) *Refusal {
+	payload := map[string]string{"new": wordsText(e.describe(*j.NewHead)), "old": wordsText(e.describe(*j.OldHead)), "reason": why}
+	switch {
+	case local != nil:
+		payload["local"] = local.Code
+	case j.OldHead.dropsAddress(*j.NewHead):
+		payload["sign_ins"] = "may_be_over"
+	}
+	return Refuse("access_rolled_back", payload)
 }
 
 func (e *Engine) completed(j *journal, outcome string, ref *Refusal, final *Head) Receipt {

@@ -364,7 +364,7 @@ Ingress rules:
 
 - **Strict `Host` allowlist.** Each listener accepts only hostnames declared in the home's description file, blocking DNS rebinding before routing.
 - **Hardened session cookies.** Cookies use `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`, plus `__Host-` and `Secure` on all HTTPS addresses. Cookies are honored only at the origin where they were issued, and only their hash is stored in SQLite.
-- **A sign-in ends with its address.** As a home opens, every session that was opened at an address it does not have any more ends for good, before anybody is let in ([sanctum.md](modules/sanctum.md) §4.7). It does not end where the address went and came back while the home was stopped, nor where only the port or the scheme of the same name is another. To shut out one browser, its person signs it out under *Security*.
+- **A sign-in ends with its address.** As a home opens, every session that was opened at an address it does not have any more ends for good, before anybody is let in ([sanctum.md](modules/sanctum.md) §4.7). It does not end where the address went and came back while the home was stopped. To shut out one browser, its person signs it out under *Security*.
 
 **`Origin` enforcement.** Requirements depend on how the request authenticates: browsers attach cookies ambiently (requiring strict `Origin` checks), whereas keys and signatures are explicitly attached by the caller.
 

@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use arca::{Lane, WriteTx};
+use arca::{LONGEST, Lane, WriteTx};
 use prima::Refusal;
 use prima::device::whose::HomeKey;
 use prima::device::wire::Ways as Told;
@@ -108,18 +108,30 @@ impl Core {
         browser.as_ref().or(network.as_ref()).cloned()
     }
 
-    /// Whether the home has the address `at` in this opening: a listener answers
-    /// to the name there, or it is the one of the link, which is on. Whoever is at
-    /// the home's own computer comes by that computer's own names, whatever else
-    /// the home is reached at.
+    /// Whether the home has the address `at` in this opening. Where it is told an
+    /// address of its own for the name there, that is the whole of it, with its
+    /// scheme and its port: behind somebody's proxy another port is another address.
+    /// For any other name a listener answers to it says enough, and by its link the
+    /// home has one name. Whoever is at the home's own computer comes by that
+    /// computer's names, whatever else the home is reached at.
     fn has(&self, at: &str, home_key: &HomeKey) -> bool {
         let Some(at) = Home::parse(at) else {
             return false;
         };
         let (host, opened) = (at.host(), self.ways.opened());
-        is_this_computer(host)
-            || opened.names.iter().any(|name| name == host)
-            || opened.app.is_some() && host == private_host(home_key)
+        if is_this_computer(host) {
+            return true;
+        }
+        if is_private_host(host) {
+            return opened.app.is_some() && host == private_host(home_key);
+        }
+        let told = [&opened.browser, &opened.network].into_iter().flatten();
+        let mut told = told.filter(|it| it.host() == host).peekable();
+        if told.peek().is_some() {
+            told.any(|it| *it == at)
+        } else {
+            opened.names.iter().any(|name| name == host)
+        }
     }
 
     /// Ends every sign-in that was made at an address which this opening does not
@@ -135,7 +147,9 @@ impl Core {
         home_key: HomeKey,
     ) -> Result<(), Refusal> {
         let core = self.clone();
-        let left = self.store.write(Lane::Control, move |tx| {
+        // It is all or nothing, and a home that fails at it does not open: it has as
+        // long as there is, whoever was signed in at an address that went.
+        let left = self.store.write_within(Lane::Control, LONGEST, move |tx| {
             let rows = core.rows_mut(tx);
             for at in rows.signed_in_at()? {
                 if !core.has(&at, &home_key) {

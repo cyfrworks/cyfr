@@ -22,18 +22,20 @@
 #            tailnet and domain: the whole head is in .env and home.json, that
 #            head's proxy alone runs, forged forwarding and identity headers
 #            change no answer, a session opens its own address alone, and
-#            /sync takes its own origin alone. A sign-in goes on where CYFR starts
-#            again at its address, and is over once CYFR has started without it,
-#            also when it has the address again. Before that, each .env `cyfr up`
+#            /sync takes its own origin alone. Before that, each .env `cyfr up`
 #            has to refuse is refused, nothing started.
 #   interrupt
 #            `cyfr access` killed or failed in the middle of a switch, and
 #            recovered by the command its own sentence prints, to one head, a
-#            receipt and no journal: a sign-in at the address that went is over
-#            then, and goes on where the change was rolled back before CYFR had
-#            started without it. Then the tailnet join's own instructions are
+#            receipt and no journal; then the tailnet join's own instructions
 #            followed as printed. A docker of the run's own, first on PATH,
 #            pauses or fails the calls the case names, and runs every other.
+#   sign-ins who is signed in in a browser after each change of CYFR's address by
+#            `cyfr access`, behind the person's own proxy: one goes on where CYFR
+#            starts again at its address or never started without it, and is over
+#            once CYFR has started without it, also when the address is back: after
+#            another port, none at all, a Tailscale name, a change that was rolled
+#            back once CYFR had started, and one that was killed and resumed.
 #   restore-identity
 #            a restore whose .env names one tailnet machine while the state
 #            volume holds another: Serve stays closed, the home answers on this
@@ -83,7 +85,7 @@
 # node, python3 and curl.
 set -euo pipefail
 
-CASES="bind|modes|interrupt|restore-identity|shutdown|restore|restore-person|enterprise|runtime|update|update-refused|update-fail|update-interrupt"
+CASES="bind|modes|interrupt|sign-ins|restore-identity|shutdown|restore|restore-person|enterprise|runtime|update|update-refused|update-fail|update-interrupt"
 usage() {
   echo "usage: $0 --case $CASES [--locus-image LOCUS_IMAGE]" >&2
   exit 2
@@ -107,7 +109,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$CASE" in
-  bind | modes | interrupt | restore-identity | shutdown | restore | restore-person | enterprise | runtime | update | update-refused | update-fail | update-interrupt) ;;
+  bind | modes | interrupt | sign-ins | restore-identity | shutdown | restore | restore-person | enterprise | runtime | update | update-refused | update-fail | update-interrupt) ;;
   *) usage ;;
 esac
 if [ "$CASE" = runtime ] || [ "$CASE" = update ] || [ "$CASE" = update-refused ] || [ "$CASE" = update-fail ] || [ "$CASE" = update-interrupt ]; then
@@ -600,49 +602,6 @@ setup_person() {
   [ -n "$PERSON_ATHANOR" ] && [ "$PERSON_ATHANOR" != null ] || fail "setup returned no athanor (cookie redacted)"
   [ -n "$PERSON_COOKIE" ] && [ "$PERSON_COOKIE" != null ] || fail "setup returned no session cookie"
   ok "set up $PERSON_NAME ($PERSON_ATHANOR)"
-}
-
-# Signs the person in at http://<the domain> through Caddy: BROWSER_COOKIE is the
-# session's cookie there.
-domain_sign_in() {
-  local res
-  res="$(helper sign-in "$(python3 -I -c 'import json, sys; print(json.dumps({
-    "accounts_file": sys.argv[1], "name": sys.argv[2],
-    "origin": f"http://{sys.argv[3]}", "at": f"http://{sys.argv[4]}"
-  }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$(env_value CYFR_HOST)" "$(compose port caddy 80)")")" || fail "domain sign-in failed"
-  BROWSER_COOKIE="$(jget "$res" cookie)"
-  [ -n "$BROWSER_COOKIE" ] && [ "$BROWSER_COOKIE" != null ] || fail "domain sign-in gave no cookie"
-}
-
-# What a browser at the domain is answered, with the cookie `$1` where there is one.
-domain_answer() {
-  local host with=()
-  host="$(env_value CYFR_HOST)"
-  [ -z "${1:-}" ] || with=(--header "cookie: cyfr_session=$1")
-  fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' "${with[@]}" --body '{}' "http://caddy:80/api/v2/call/athanor.get")"
-}
-
-# Holds the sign-in BROWSER_COOKIE at the domain to be there still, or to be over.
-domain_sign_in_is() {
-  local is="$1" when="$2" why
-  case "$is" in
-    there) why="$(cookie_holds "$(domain_answer)" "$(domain_answer "$BROWSER_COOKIE")" "$PERSON_ATHANOR")" || fail "$when: the sign-in at the domain is over: $why" ;;
-    over) why="$(anonymous_refused "$(domain_answer)" "$(domain_answer "$BROWSER_COOKIE")")" || fail "$when: the sign-in at the domain is there still: $why" ;;
-  esac
-  ok "$when: the sign-in at the domain is $is"
-}
-
-# The addresses the person is signed in at, as their session on this computer
-# lists them, each once, in order.
-signed_in_at() {
-  local port answer
-  port="$(env_value CYFR_PORT)"
-  answer="$(curl -fsS -m 10 -X POST -H "host: localhost:$port" -H "origin: http://localhost:$port" \
-    -H 'content-type: application/json' -H "cookie: cyfr_session=$PERSON_COOKIE" --data '{}' \
-    "http://$(published)/api/v2/call/session.list")" || fail "the session on this computer lists no sessions"
-  printf '%s' "$answer" | python3 -I -c '
-import json, sys
-print(" ".join(sorted({one["address"] for one in json.load(sys.stdin)["listed"]["sessions"]})))'
 }
 
 # ---------------------------------------------------------------------------
@@ -1414,7 +1373,7 @@ refused_before_start() {
 }
 
 modes_domain_checks() {
-  local front host unsigned signed plain forged why port
+  local front host unsigned signed plain forged why res port
   front="$(compose port caddy 80)"
   host="$(env_value CYFR_HOST)"
   port="$(env_value CYFR_PORT)"
@@ -1435,11 +1394,12 @@ modes_domain_checks() {
   forged="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --body '{}' "${hargs[@]}" "http://caddy:80/api/v2/call/athanor.get")")"
   why="$(anonymous_refused "$plain" "$forged")" || fail "domain anonymous refusal: $why"
 
-  # Who signed in here before CYFR was without this address is not in any more.
-  [ -z "$BROWSER_COOKIE" ] || domain_sign_in_is over "the domain is back after CYFR started without it"
-
   # Sign in at http://proof-home.example through Caddy and verify cookie + localhost cookie isolation
-  domain_sign_in
+  res="$(helper sign-in "$(python3 -I -c 'import json, sys; print(json.dumps({
+    "accounts_file": sys.argv[1], "name": sys.argv[2],
+    "origin": f"http://{sys.argv[3]}", "at": f"http://{sys.argv[4]}"
+  }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$host" "$front")")" || fail "domain sign-in failed"
+  BROWSER_COOKIE="$(jget "$res" cookie)"
   unsigned="$plain"
   signed="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --header "cookie: cyfr_session=$BROWSER_COOKIE" --body '{}' "http://caddy:80/api/v2/call/athanor.get")")"
   why="$(cookie_holds "$unsigned" "$signed" "$PERSON_ATHANOR")" || fail "domain cookie check: $why"
@@ -1465,25 +1425,8 @@ modes_domain_checks() {
     "cookie": sys.argv[5]
   }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$host" "$front" "$BROWSER_COOKIE")" >/dev/null || fail "domain origin/ws check failed"
   ok "domain: HSTS, forged-header refusal, session cookie isolation, Origin and /sync WebSocket hold"
-
-  # An address that stays keeps its sign-ins.
-  cli_ok down-at-domain down
-  cli_ok up-at-domain up
-  expect_head domain "$host"
-  domain_sign_in_is there "CYFR starts again at the domain"
-  expect_signed_in_at "http://$host" "http://localhost:$port"
 }
 
-# Fails unless the person is signed in at the addresses given and at no other.
-expect_signed_in_at() {
-  local is want
-  is="$(signed_in_at)"
-  want="$(printf '%s\n' "$@" | LC_ALL=C sort | paste -sd' ')"
-  [ "$is" = "$want" ] || fail "the person is listed as signed in at '$is', not '$want'"
-  ok "the person is signed in at $want"
-}
-
-TAILNET_COOKIE=""
 modes_tailnet_checks() {
   local name answer values hargs=() h plain forged why host code res
   name="$(env_value CYFR_HOST)"
@@ -1501,14 +1444,6 @@ modes_tailnet_checks() {
   forged="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --body '{}' "${hargs[@]}" "https://$name/api/v2/call/athanor.get")")"
   [ "$(hsts_of "$plain")" = "$HSTS" ] || fail "401 through Serve missing HSTS"
   why="$(anonymous_refused "$plain" "$forged")" || fail "tailnet anonymous refusal: $why"
-  # From one address to another: what was signed in at the first is over, and so it
-  # is at this one where CYFR was without it since.
-  expect_signed_in_at "http://localhost:$(env_value CYFR_PORT)"
-  if [ -n "$TAILNET_COOKIE" ]; then
-    answer="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --header "cookie: __Host-cyfr_session=$TAILNET_COOKIE" --body '{}' "https://$name/api/v2/call/athanor.get")")"
-    why="$(anonymous_refused "$plain" "$answer")" || fail "the tailnet's name is back, and so is a sign-in there: $why"
-    ok "the tailnet's name is back after CYFR started without it: the sign-in there is over"
-  fi
 
   for host in localhost 127.0.0.1 LocalHost; do
     answer="$(fetched "$(tailnet_fetch --host "$host" "https://$name/api/health")")"
@@ -1548,7 +1483,6 @@ for line in json.loads(sys.argv[1]).get("headers", {}).get("Set-Cookie", []):
         print(part.split("=", 1)[1]); break
 ' "$signin_resp")"
   [ -n "$ts_cookie" ] || fail "tailnet /auth/sign-in returned no __Host-cyfr_session cookie"
-  TAILNET_COOKIE="$ts_cookie"
 
   local signed_ath evil_ath ws_evil ws_ok
   signed_ath="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --header "cookie: __Host-cyfr_session=$ts_cookie" --body '{}' "https://$name/api/v2/call/athanor.get")")"
@@ -1620,10 +1554,7 @@ modes_case() {
         ;;
     esac
     case "$m" in
-      none)
-        expect_head none localhost
-        expect_signed_in_at "http://localhost:$(env_value CYFR_PORT)"
-        ;;
+      none) expect_head none localhost ;;
       domain)
         expect_head domain proof-home.example
         modes_domain_checks
@@ -1659,6 +1590,15 @@ if [ "\${1:-}" = compose ] && printf '%s\n' "\$@" | grep -qx up; then
   pause up
   if mv "$FAULTS/refuse-up" "$FAULTS/refusing.\$\$" 2>/dev/null; then
     echo "docker (the proof's): this up fails before it runs, as the run asked" >&2
+    exit 1
+  fi
+  if mv "$FAULTS/late-fail-up" "$FAULTS/failing-late.\$\$" 2>/dev/null; then
+    "$REAL_DOCKER" "\$@"
+    for _ in {1..120}; do
+      curl -fsS -m 2 -o /dev/null "http://$(published)/api/health/ready" 2>/dev/null && : >"$FAULTS/had-opened" && break
+      sleep 0.5
+    done
+    echo "docker (the proof's): this up fails once CYFR has opened, as the run asked" >&2
     exit 1
   fi
   if mv "$FAULTS/fail-up" "$FAULTS/failing.\$\$" 2>/dev/null; then
@@ -1766,7 +1706,6 @@ interrupt_case() {
   shim_install
   cli_ok up-none up
   expect_head none localhost
-  setup_person up-none
 
   step "interrupt: killed after acceptance, before stop runs"
   : >"$FAULTS/pause-stop"
@@ -1811,18 +1750,8 @@ interrupt_case() {
   as_printed access_busy "$WORK/busy.log" 1
   converged "$id" none domain
 
-  step "interrupt: a start that fails before CYFR has started is rolled back"
-  [ "$(env_value CYFR_BROWSER)" = domain ] || cli_ok to-domain access browser domain --domain proof-home.example --yes
-  domain_sign_in
-  : >"$FAULTS/refuse-up"
-  status=0
-  cli_run rolled-back access browser none --yes || status=$?
-  [ "$status" -ne 0 ] && [ ! -e "$FAULTS/refuse-up" ] || fail "rolled-back did not trigger refuse-up"
-  sentence access_rolled_back "$WORK/rolled-back.log" >/dev/null || fail "missing access_rolled_back: $(redact_log "$WORK/rolled-back.log" | tail -n 20)"
-  expect_head domain proof-home.example
-  domain_sign_in_is there "the change was rolled back"
-
   step "interrupt: failed stop leaves change uncertain and resumable"
+  [ "$(env_value CYFR_BROWSER)" = domain ] || cli_ok to-domain access browser domain --domain proof-home.example --yes
   : >"$FAULTS/fail-stop"
   status=0
   cli_run uncertain access browser none --yes || status=$?
@@ -1836,29 +1765,8 @@ interrupt_case() {
   as_printed access_uncertain "$WORK/uncertain.log" 1
   converged "$id" domain none
 
-  # .env still had the domain, and so has CYFR.
-  [ "$(env_value CYFR_BROWSER)" = domain ] || fail "a change that stopped nothing ended at $(env_value CYFR_BROWSER), not domain"
-  domain_sign_in_is there "the change was broken off before it changed .env"
-
-  step "interrupt: killed once .env has no domain, before CYFR starts without it"
-  : >"$FAULTS/pause-up"
-  cli_run kill-to-none access browser none --yes &
-  job=$!
-  cli="$(cli_pid kill-to-none)"
-  pid="$(await_paused)"
-  id="$(journal request_id)"
-  [ -n "$id" ] && [ "$(env_value CYFR_BROWSER)" = none ] || fail "start did not pause after committing none"
-  kill -KILL "$cli"
-  kill -KILL "$pid"
-  wait "$job" 2>/dev/null || true
-  rm -f "$FAULTS/paused"
-  cli_ok resume-to-none access --resume
-  converged "$id" none none
-  expect_signed_in_at "http://localhost:$(env_value CYFR_PORT)"
-
   step "interrupt: failed start + failed rollback stop leaves uncertain with config"
   [ "$(env_value CYFR_BROWSER)" = domain ] || cli_ok to-domain-again access browser domain --domain proof-home.example --yes
-  domain_sign_in_is over "the domain is back after a change that was broken off and resumed"
   : >"$FAULTS/fail-up"
   status=0
   cli_run rollback-uncertain access browser none --yes || status=$?
@@ -1899,6 +1807,171 @@ interrupt_case() {
   [ "$(env_value CYFR_TAILNET_NODE_ID)" != "$first_id" ] || fail "new node kept old id $first_id"
   expect_serve_open cyfr-1.proof.ts.net
   ok "interrupt: all fault and tailnet recovery scenarios passed"
+}
+
+# ---------------------------------------------------------------------------
+# sign-ins
+# ---------------------------------------------------------------------------
+
+PORTED=proof-home.example:8443
+
+# What a browser at https://$1 does, by helper.mjs's command $2: the person's own
+# proxy ends its TLS, and says so to the port that CYFR publishes for it.
+at_proxy() {
+  helper "$2" "$(python3 -I -c 'import json, sys; print(json.dumps({
+    "accounts_file": sys.argv[1], "name": sys.argv[2],
+    "origin": f"https://{sys.argv[3]}", "at": f"http://{sys.argv[4]}", "cookie": sys.argv[5]
+  }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$1" "$(proxy_publish)" "$BROWSER_COOKIE")"
+}
+
+signs_in_at() {
+  local said
+  BROWSER_COOKIE=""
+  said="$(at_proxy "$1" sign-in)" || fail "no sign-in at https://$1"
+  BROWSER_COOKIE="$(jget "$said" cookie)"
+  [ "$(jget "$said" athanor)" = "$PERSON_ATHANOR" ] || fail "the sign-in at https://$1 is another person's"
+}
+
+# Holds the last sign-in, made at https://$1, to be there still or to be over, and
+# the person's own list to say the same.
+sign_in_is() {
+  local at="$1" is="$2" when="$3" said want="" list
+  case "$is" in
+    there) want="$PERSON_ATHANOR" list="http://localhost:$(env_value CYFR_PORT) https://$at" ;;
+    over) list="http://localhost:$(env_value CYFR_PORT)" ;;
+  esac
+  said="$(at_proxy "$at" lets-in)" || fail "$when: https://$at does not answer a browser that was signed in"
+  [ "$(jget "$said" athanor)" = "$want" ] || fail "$when: the sign-in at https://$at is not $is"
+  lists_sign_ins_at "$when" "$list"
+}
+
+# The person's list, as their session on this computer has it.
+lists_sign_ins_at() {
+  local said
+  said="$(helper signed-in-at "$(python3 -I -c 'import json, sys; print(json.dumps({
+    "accounts_file": sys.argv[1], "name": sys.argv[2],
+    "origin": f"http://localhost:{sys.argv[3]}", "port": int(sys.argv[3]), "cookie": sys.argv[4]
+  }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$(env_value CYFR_PORT)" "$PERSON_COOKIE")")" || fail "$1: the sign-in on this computer is over"
+  [ "$(jget "$said" addresses)" = "$2" ] || fail "$1: the person is signed in at '$(jget "$said" addresses)', not '$2'"
+  ok "$1: the person is signed in at $2"
+}
+
+# `cyfr access` to the person's own proxy at $2, its log $1.
+to_proxy() { cli_ok "$1" access browser proxy --domain "$2" --publish "$(proxy_publish)" --proxy-hops 1 --yes; }
+
+# Fails unless the log $1 says $2, or with `not` before that it does not.
+says() {
+  local log="$1" not=""
+  shift
+  if [ "$1" = not ]; then not=1; shift; fi
+  if tr -s '[:space:]' ' ' <"$WORK/$log.log" | grep -qF -- "$1"; then
+    [ -z "$not" ] || fail "cyfr said '$1' where it is not so"
+  else
+    [ -n "$not" ] || fail "cyfr did not say '$1': $(redact_log "$WORK/$log.log" | tail -n 20)"
+  fi
+}
+
+sign_ins_case() {
+  local job cli pid id status
+  local OVER="are signed out for good once CYFR starts without it." AGAIN="Browsers that used it may have to sign in again."
+  shim_install
+  cli_ok up-none up
+  expect_head none localhost
+  setup_person up-none
+
+  step "sign-ins: a first address for a browser, and CYFR started again at it"
+  to_proxy first "$PORTED"
+  says first not "signed out"
+  expect_head proxy "$PORTED"
+  signs_in_at "$PORTED"
+  cli_ok down down
+  cli_ok up-again up
+  expect_head proxy "$PORTED"
+  sign_in_is "$PORTED" there "CYFR started again"
+
+  step "sign-ins: another port, and the first again"
+  to_proxy other-port proof-home.example
+  says other-port "$OVER"
+  expect_head proxy proof-home.example
+  lists_sign_ins_at "at another port" "http://localhost:$(env_value CYFR_PORT)"
+  to_proxy first-port "$PORTED"
+  sign_in_is "$PORTED" over "the first port is back"
+
+  step "sign-ins: no address, and the address again"
+  signs_in_at "$PORTED"
+  cli_ok off access browser none --yes
+  says off "$OVER"
+  expect_head none localhost
+  lists_sign_ins_at "without an address" "http://localhost:$(env_value CYFR_PORT)"
+  to_proxy on "$PORTED"
+  sign_in_is "$PORTED" over "the address is back"
+
+  step "sign-ins: a Tailscale name, and the address again"
+  signs_in_at "$PORTED"
+  cli_ok to-tailnet access browser tailnet --tailscale-auth-key-file "$AUTH_KEY_FILE" --yes
+  says to-tailnet "$OVER"
+  expect_head tailnet "$(node_name)"
+  lists_sign_ins_at "at a Tailscale name" "http://localhost:$(env_value CYFR_PORT)"
+  to_proxy from-tailnet "$PORTED"
+  sign_in_is "$PORTED" over "the address is back after a Tailscale name"
+
+  step "sign-ins: turned off and on while CYFR is stopped"
+  signs_in_at "$PORTED"
+  cli_ok down-for-it down
+  cli_ok off-stopped access browser none --yes
+  to_proxy on-stopped "$PORTED"
+  cli_ok up-after-it up
+  sign_in_is "$PORTED" there "CYFR never started without the address"
+
+  step "sign-ins: a change that fails before CYFR starts"
+  : >"$FAULTS/refuse-up"
+  status=0
+  cli_run rolled-back access browser none --yes || status=$?
+  [ "$status" -ne 0 ] && [ ! -e "$FAULTS/refuse-up" ] || fail "no start was refused"
+  sentence access_rolled_back "$WORK/rolled-back.log" >/dev/null || fail "missing access_rolled_back: $(redact_log "$WORK/rolled-back.log" | tail -n 20)"
+  says rolled-back "$AGAIN"
+  expect_head proxy "$PORTED"
+  sign_in_is "$PORTED" there "rolled back before CYFR had started"
+
+  step "sign-ins: a change that fails once CYFR has started without the address"
+  : >"$FAULTS/late-fail-up"
+  status=0
+  cli_run rolled-back-late access browser none --yes || status=$?
+  [ "$status" -ne 0 ] && [ -e "$FAULTS/had-opened" ] || fail "CYFR did not start without the address before the failure"
+  sentence access_rolled_back "$WORK/rolled-back-late.log" >/dev/null || fail "missing access_rolled_back: $(redact_log "$WORK/rolled-back-late.log" | tail -n 20)"
+  says rolled-back-late "$AGAIN"
+  expect_head proxy "$PORTED"
+  sign_in_is "$PORTED" over "rolled back once CYFR had started"
+  signs_in_at "$PORTED"
+  sign_in_is "$PORTED" there "signed in again"
+
+  step "sign-ins: a change broken off before .env has it"
+  : >"$FAULTS/fail-stop"
+  status=0
+  cli_run broken-off access browser none --yes || status=$?
+  [ "$status" -ne 0 ] || fail "a change whose stop failed exited 0"
+  rm -f "$FAULTS/fail-stop"
+  as_printed access_uncertain "$WORK/broken-off.log" 1
+  expect_head proxy "$PORTED"
+  sign_in_is "$PORTED" there "broken off before .env had it"
+
+  step "sign-ins: a change killed once .env has it, and resumed"
+  : >"$FAULTS/pause-up"
+  cli_run killed access browser none --yes &
+  job=$!
+  cli="$(cli_pid killed)"
+  pid="$(await_paused)"
+  id="$(journal request_id)"
+  [ -n "$id" ] && [ "$(env_value CYFR_BROWSER)" = none ] || fail "the start did not pause once .env had no address"
+  kill -KILL "$cli"
+  kill -KILL "$pid"
+  wait "$job" 2>/dev/null || true
+  rm -f "$FAULTS/paused"
+  cli_ok resumed access --resume
+  converged "$id" none none
+  lists_sign_ins_at "resumed" "http://localhost:$(env_value CYFR_PORT)"
+  to_proxy on-after-it "$PORTED"
+  sign_in_is "$PORTED" over "the address is back after a change that was resumed"
 }
 
 # ---------------------------------------------------------------------------
@@ -2549,6 +2622,7 @@ case "$CASE" in
   bind) bind_case ;;
   modes) modes_case ;;
   interrupt) interrupt_case ;;
+  sign-ins) sign_ins_case ;;
   restore-identity) restore_identity_case ;;
   shutdown | restore | restore-person)
     step "up: initial start in none"

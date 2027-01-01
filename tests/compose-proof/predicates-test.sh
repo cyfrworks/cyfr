@@ -238,9 +238,11 @@ b='{"browser":"tailnet","host":"cyfr-1.proof.ts.net","port":4123,"public_url":"h
 changes="$(python3 -I -c '
 import json, re, sys
 source = open(sys.argv[1]).read()
-m = re.search(r"var addressChanges = \[\]string\{(.*?)\n\}", source, re.S)
-for i, s in enumerate(re.findall(r"\"(?:[^\"\\\\]|\\\\.)*\"", m.group(1)), 1):
-    print(f"  {i}. {json.loads(s)}")
+said = lambda name: json.loads(re.search(r"^\t%s\s+= (\".*\")$" % name, source, re.M).group(1))
+m = re.search(r"var oldAddress = \[\]string\{(.*?)\n\}", source, re.S)
+steps = [said("signedOut") + " " + said("signInThere")] + [json.loads(s) for s in re.findall(r"\"(?:[^\"\\\\]|\\\\.)*\"", m.group(1))]
+for i, s in enumerate(steps, 1):
+    print(f"  {i}. {s}")
 print(json.loads(re.search(r"^const AccountsUnchanged = (\".*\")$", source, re.M).group(1)))' "$ROOT/apps/codex/internal/access/switch.go")"
 cat >"$scratch/preview" <<LOG
 \$ cyfr access browser tailnet
@@ -277,20 +279,21 @@ none_head='{"browser":"none","host":"localhost","port":4123,"profiles":[]}'
 cat >"$scratch/preview-proxy" <<LOG
 \$ cyfr access browser proxy --domain cyfr.example.com
 CYFR will be reached by anyone your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4124.
-The address changes, so:
-$changes
 Error: Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking
 LOG
 private=http://h-xeypbemm44chehc5.localhost:4123
 expect pass "the complete preview of none to proxy" preview_holds "$scratch/preview-proxy" "$none_head" "$proxy_head" "$private"
 expect fail "a head with no browser address read without its private address" preview_holds "$scratch/preview-proxy" "$none_head" "$proxy_head"
+sed "s|^Error: |The address changes, so:\\
+Error: |" "$scratch/preview-proxy" >"$scratch/preview-first-changes"
+expect fail "a first address said to take one away" preview_holds "$scratch/preview-first-changes" "$none_head" "$proxy_head" "$private"
 sed 's|forwards to http://127.0.0.1:4124|forwards to http://127.0.0.1:4125|' "$scratch/preview-proxy" >"$scratch/preview-proxy-port"
 expect fail "the preview naming another publication" preview_holds "$scratch/preview-proxy-port" "$none_head" "$proxy_head" "$private"
 cat >"$scratch/preview-none" <<LOG
 \$ cyfr access browser none
 CYFR will be reached from this computer at $private.
 The address changes, so:
-$changes
+${changes/ At the new one, people sign in with the same passkey./}
 Error: Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking
 LOG
 expect pass "the complete preview of proxy to none, at the private address" preview_holds "$scratch/preview-none" "$proxy_head" "$none_head" "$private"

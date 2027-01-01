@@ -178,10 +178,9 @@ func mapsEqual(a, b map[string]string) bool {
 	return true
 }
 
-// The preview shows both complete heads, their digests and words, and
-// lists what changes with the address only when it changes: browsers sign
-// in again with the same passkey, and no passkey or device is made or
-// approved again.
+// The preview shows both complete heads, their digests and words, and lists
+// what changes with a browser address only where one goes: who signed in there
+// is signed out, and no passkey or device is made or approved again.
 func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 	h := newHome(t)
 	p := h.preview(domainTarget, "")
@@ -191,13 +190,9 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 	if p.OldWords.Who != "only this computer" || p.NewWords.Ports != "80 and 443" || p.NewWords.Browser != "https://home.example.com" || p.OldWords.Private != testPrivate {
 		t.Errorf("words %+v → %+v", p.OldWords, p.NewWords)
 	}
-	if len(p.AddressChanges) != 3 || p.AddressChanges[0] != "Everyone who uses a browser at the old address signs in again, with the same passkey. Their sign-ins there end for good once CYFR starts without that domain or Tailscale name. Nothing changes at an address that CYFR keeps." {
-		t.Errorf("address changes %v", p.AddressChanges)
-	}
-	for _, change := range p.AddressChanges {
-		if lower := strings.ToLower(change); strings.Contains(lower, "register the") || strings.Contains(lower, "registers") || strings.Contains(lower, "pair") {
-			t.Errorf("an address change asks for a passkey or a device again: %q", change)
-		}
+	// A first browser address takes none away: CYFR keeps the one on this computer.
+	if len(p.AddressChanges) != 0 {
+		t.Errorf("a first browser address changes %q", p.AddressChanges)
 	}
 	if _, err := h.e.Switch(bg, h.request(id(1), domainTarget, "")); err != nil {
 		t.Fatal(err)
@@ -205,6 +200,29 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 	email := h.preview(Target{Browser: BrowserDomain, Domain: "home.example.com", ACMEEmail: "ops@example.com"}, "")
 	if len(email.AddressChanges) != 0 || email.OldWords.CertificateEmail != "" || email.NewWords.CertificateEmail != "ops@example.com" {
 		t.Errorf("an email-only change previews %+v", email)
+	}
+	// Whatever takes its place, whoever signed in at an address that goes is
+	// signed out, and only where there is a new one does anybody sign in there.
+	for _, c := range []struct {
+		to   Target
+		says string
+	}{
+		{Target{Browser: BrowserDomain, Domain: "other.example.com"}, signedOut + " " + signInThere},
+		{Target{Browser: BrowserProxy, Domain: "home.example.com:8443", Hops: "1"}, signedOut + " " + signInThere},
+		{Target{Browser: BrowserNone}, signedOut},
+	} {
+		changes := h.preview(c.to, "").AddressChanges
+		if len(changes) != 3 || changes[0] != c.says {
+			t.Errorf("to %+v the address changes %q", c.to, changes)
+		}
+		for _, change := range changes {
+			if lower := strings.ToLower(change); strings.Contains(lower, "register the") || strings.Contains(lower, "registers") || strings.Contains(lower, "pair") {
+				t.Errorf("an address change asks for a passkey or a device again: %q", change)
+			}
+		}
+	}
+	if same := h.preview(Target{Browser: BrowserProxy, Domain: "home.example.com", Hops: "1"}, ""); len(same.AddressChanges) != 0 {
+		t.Errorf("the same address by another proxy changes %q", same.AddressChanges)
 	}
 }
 
