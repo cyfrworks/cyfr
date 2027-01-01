@@ -514,7 +514,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     redraws(chosen, [picking !== undefined, ...carried], () => {
       // Two files may have one name: each is known by where it lies.
       const names = apart(carried.map(({ name }, nth) => [String(nth).padStart(6, "0"), name]));
-      return [...carried.map((file, nth) => button(`${names[nth]?.[1]} ×`, () => takesOff(file, nth), { "aria-label": `Take ${names[nth]?.[1]} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "It waits for the files you choose."), button("Without them", () => desk.without())] : [])];
+      return [...carried.map((file, nth) => button(`${names[nth]?.[1]} ×`, () => takesOff(file, nth), { "aria-label": `Take ${names[nth]?.[1]} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "Waiting for the files you choose."), button("Don’t attach", () => desk.without())] : [])];
     });
     // What goes with the words is said above them, with the way to leave it out.
     const many = to?.nodes.length ?? 0;
@@ -564,8 +564,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function drawGoing(late: readonly Going[]): HTMLElement[] {
     if (late.length === 0) return [];
     const [it, they] = desk.holds
-      ? ["Waiting for the one above. It goes once that is sent again or discarded.", "Waiting for the one above. They go, in this order, once that is sent again or discarded."]
-      : ["Waiting to be sent. It goes by itself once your CYFR is back in reach.", "Waiting to be sent. They go by themselves, in this order, once your CYFR is back in reach."];
+      ? ["Waiting for the message above. It sends once you send that again or discard it.", "Waiting for the message above. They send, in this order, once you send that again or discard it."]
+      : ["Waiting to be sent. It sends automatically once your CYFR is back in reach.", "Waiting to be sent. They send automatically, in this order, once your CYFR is back in reach."];
     const says = desk.live && !desk.holds ? "On its way:" : late.length === 1 ? it : they;
     return [el("div", { role: "group", "aria-label": "Waiting to be sent" },
       el("p", { role: "status" }, el("strong", {}, says)),
@@ -575,7 +575,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         return el("div", { class: "going" },
           ...brief(one.draft, whom && el("strong", {}, whom)),
           // What the home said, where that was nothing of this one.
-          ...(one.why === undefined ? [] : [el("p", {}, `${one.why} It is asked again by itself.`)]),
+          ...(one.why === undefined ? [] : [el("p", {}, `${one.why} It is tried again automatically.`)]),
           ...(one.left ? [] : [el("div", { class: "acts" }, button("Take back", () => desk.back(one)))]),
         );
       }),
@@ -610,7 +610,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
       ? "Messages appear here as they come."
-      : "Your CYFR is out of reach, and this thread was not read before that. Its messages show once it is back.";
+      : "Your CYFR is out of reach. This thread’s messages show once it is back.";
   }
 
   /** What is picked out goes with what is being written. */
@@ -719,7 +719,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function news(some: boolean): void {
     if (some) boardTab.setAttribute("data-news", "new");
     else boardTab.removeAttribute("data-news");
-    unseen.of(boardTab, some && "Something new is on the canvas");
+    unseen.of(boardTab, some && "New on the canvas");
   }
 
   /** The pointer that was held down in the messages is let go, wherever that was: a release outside this page is told by nothing but the next move without a button. */
@@ -876,7 +876,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       relisted = last.id;
       kept.stale?.();
     }
-    const instead = isKnown() && is.listed?.retired === true && `${is.listed.member} is retired: your Aqua answers what you say here.`;
+    const instead = isKnown() && is.listed?.retired === true && `${is.listed.member} is retired. Your Aqua answers here instead.`;
     const notice = [asked && says(asked), instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
@@ -914,7 +914,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     switch (elsewhere?.thread.answering(givenAt(message))?.state) {
       case "answered": return `Your Aqua has answered you in ${where}.`;
       case "waiting": return `Your Aqua is waiting for you in ${where}.`;
-      case "failed": return `Your Aqua could not answer you. You see why in ${where}.`;
+      case "failed": return `Your Aqua couldn’t answer you. See why in ${where}.`;
       case "stopped": return `Your Aqua was stopped before it answered you in ${where}.`;
       default: return `Asked your Aqua alone. It answers in ${where}, where only you see it.`;
     }
@@ -922,7 +922,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** A button to where something is put right. */
   function leads([label, to]: Way): HTMLElement {
-    return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
+    return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form couldn’t be opened.") : ground.go(to)));
   }
 
   /** No browser says that its time zone is another: it is looked at as its person comes back to the page, and with whatever is drawn. */
@@ -1002,7 +1002,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const saved = el("span", { class: "quiet", role: "status" });
     const save = button("Save", async () => {
       saved.textContent = "";
-      if (await asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved.")) saved.textContent = ` ${SAVED(ground.bar)}`;
+      if (await asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file couldn’t be saved.")) saved.textContent = ` ${SAVED(ground.bar)}`;
     });
     const label = el("figcaption", { class: "file" }, `${name}, ${bytes(size)} `, save, saved);
     let isReading = false;
@@ -1012,7 +1012,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       if (isReading) return;
       if (isShown()) return puts();
       reads(true);
-      const read = await asked(() => attachment(kernel, { thread: known as string, message, index }, () => over), "That file could not be read.");
+      const read = await asked(() => attachment(kernel, { thread: known as string, message, index }, () => over), "That file couldn’t be read.");
       reads(false);
       if (read) shows(read);
     });
@@ -1028,7 +1028,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const picture = picturedAs(media_type, name);
     const asText = (whole: Uint8Array<ArrayBuffer>) => {
       const text = textOf(whole);
-      return text === undefined ? el("p", {}, "It is no text and no picture this page shows. Save it to open it elsewhere.") : el("pre", {}, text);
+      return text === undefined ? el("p", {}, "This file can’t be shown here. Save it to open it elsewhere.") : el("pre", {}, text);
     };
     /** How far down its text its person was. An element that is taken out of the page is at its first line again. */
     let down = 0;
@@ -1179,15 +1179,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       try {
         picked = await kernel.pick({ accept: [], many: true }, called);
       } catch (error) {
-        return { files: [], why: why(error, "Files could not be picked.") };
+        return { files: [], why: why(error, "Files couldn’t be chosen.") };
       }
       const empty = picked.find(({ size, bytes }) => size === 0 || bytes.byteLength === 0);
       const withBytes = empty ? picked.filter(({ size, bytes }) => size > 0 && bytes.byteLength > 0) : picked;
       const [tooLarge, fits] = [withBytes.filter(({ size }) => size > FILE_BYTES), withBytes.filter(({ size }) => size <= FILE_BYTES)];
-      if (desk.draft.files.length + fits.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
+      if (desk.draft.files.length + fits.length > FILES) return { files: [], why: `A message can have at most ${FILES} files.` };
       const read = fits.map(({ name, media, bytes }) => ({ name, media_type: media || UNTYPED, base64: toBase64(new Uint8Array(bytes)) }));
       const [first] = tooLarge;
-      if (first) return { files: read, why: `${tooLarge.length === 1 ? `${quoted(first.name)} is` : `${tooLarge.length} files are`} over ${bytes(FILE_BYTES)}, the most a message carries.`, tooLarge };
+      if (first) return { files: read, why: `${tooLarge.length === 1 ? `${quoted(first.name)} is` : `${tooLarge.length} files are`} over ${bytes(FILE_BYTES)}, the limit for a message.`, tooLarge };
       return { files: read, ...(empty && { why: `${empty.name} is empty. Choose a file with content.` }) };
     });
   }
@@ -1207,7 +1207,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const called = of === day() ? "Today" : of !== undefined ? dateOf(of) : (is.title ?? other ?? (is.listed ? "No title" : shared ? "Shared thread" : "Thread"));
     heading.textContent = called;
     helps.hidden = of === undefined;
-    const says = of === undefined ? "" : of === day() ? `${TODAY} Write to it below.` : "This is your thread with your Aqua of that day. What you write here stays in it, and is answered here.";
+    const says = of === undefined ? "" : of === day() ? `${TODAY} Write to it below.` : "This is your thread with your Aqua from that day. You can still write here.";
     // What is open there stays, as long as it says the same.
     if (says !== helped) helps.replaceChildren(...((helped = says) ? [help(ground, says)] : []));
     if (of !== undefined) heading.removeAttribute("title");
@@ -1243,7 +1243,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     waits.hidden = now === "known";
     if (now === "known") waits.replaceChildren();
     else if (now === "asked") waits.replaceChildren("Finding out who answers here…");
-    else waits.replaceChildren(el("div", {}, `It could not be found out who answers here, so nothing can be sent. ${now.unknown}`), button("Try again", () => {
+    else waits.replaceChildren(el("div", {}, `Nothing can be sent yet: CYFR couldn’t check who answers here. ${now.unknown}`), button("Try again", () => {
       focuses(body);
       kept.stale?.();
     }));
@@ -1357,7 +1357,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
       await run();
       then();
     } catch (error) {
-      trouble.textContent = why(error, "That could not be done.");
+      trouble.textContent = why(error, "That couldn’t be done.");
     }
   };
   // One that nobody titled has none to change: what it is called by meanwhile is no title.
@@ -1403,7 +1403,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     again.hidden = true;
     const here: string[] = [];
     // Who is said to sit here stays so while it is read once more.
-    if (presence.hidden) seatStatus.textContent = "Reading seats…";
+    if (presence.hidden) seatStatus.textContent = "Loading people…";
     try {
       for (let more = true; more; ) {
         const after = here.at(-1);
@@ -1421,7 +1421,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
       seatStatus.textContent = "";
     } catch (error) {
       if (mine === reading) {
-        seatStatus.textContent = why(error, "Seats could not be read.");
+        seatStatus.textContent = why(error, "People couldn’t be read.");
         again.hidden = false;
       }
       throw error;
@@ -1467,7 +1467,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     listens.checked = !on;
     void does(() => kept.update({ aqua_listens: on }));
   });
-  const listening = el("label", {}, listens, el("span", {}, "Your Aqua listens here"), el("small", {}, "It may read this thread while it works in your others. Otherwise only when you ask it here."));
+  const listening = el("label", {}, listens, el("span", {}, "Your Aqua listens here"), el("small", {}, "It can read this thread while it works in your other threads. Otherwise it reads it only when you ask it here."));
   others.watch(() => void (add.disabled = others.state !== "whole"));
   add.disabled = true;
   const about = el("p", { class: "quiet" });
@@ -1478,7 +1478,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   function shows(): void {
     if (shownAs === isPair()) return;
     shownAs = isPair();
-    about.textContent = shownAs ? "This thread is between the two of you, and stays so. Either of you can rename it." : `Anyone here can rename the thread, add someone or remove a seat. Whoever leaves or is removed: ${words("shared_thread.remove").sentence}`;
+    about.textContent = shownAs ? "This thread is only for the two of you. Either of you can rename it." : `Anyone here can rename the thread, add someone or remove someone. When someone leaves or is removed: ${words("shared_thread.remove").sentence}`;
     // In a group the list of who can be added has the seats read again with it.
     retry.replaceChildren(...(shownAs ? [again] : []));
     adding.replaceChildren(...(shownAs ? [] : [el("label", {}, el("span", {}, "Who to add"), seat.element), el("div", { class: "acts" }, add)]));
@@ -1516,7 +1516,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     if (name.value === title) name.value = now;
     title = now;
     ({ archived } = is);
-    putAway.textContent = archived === undefined ? "Put away or bring back" : archived ? "Bring back" : "Put away";
+    putAway.textContent = archived === undefined ? "Archive or unarchive" : archived ? "Unarchive" : "Archive";
     // A change is of what is shown: nothing more is asked while one is on its way.
     rename.disabled = is.asks === true;
     putAway.disabled = is.asks === true || archived === undefined;
@@ -1545,7 +1545,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
       live = reached;
       reading++;
       if (live) return read();
-      seatStatus.textContent = "Seats are out of reach.";
+      seatStatus.textContent = "Your CYFR is out of reach.";
       others.lost(AWAY.message);
     },
   };

@@ -4286,7 +4286,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
 
   // It stays between the two: nobody is added to it, and nothing offers to.
   assert.equal(manage.classed("acts").find(({ textContent }) => textContent === "Add someone"), undefined);
-  assert.ok(manage.textContent.includes("This thread is between the two of you, and stays so."));
+  assert.ok(manage.textContent.includes("This thread is only for the two of you."));
 
   // What two people's thread is called by is no title: it has none to send until someone writes one.
   const title = manage.tagged("input")[0] as Page;
@@ -4311,7 +4311,7 @@ test("whoever is seated or unseated by the person themselves is told to the list
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
   // What it comes to is said before it is done.
-  assert.ok(manage.textContent.includes("Whoever leaves or is removed: They no longer see this thread, unless somebody adds them again: then they read all of it, also what was said meanwhile. What they share with this thread ends for good. What they said stays."));
+  assert.ok(manage.textContent.includes("When someone leaves or is removed: They no longer see this thread, unless somebody adds them again: then they read all of it, also what was said meanwhile. What they share with this thread ends for good. What they said stays."));
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
@@ -4802,7 +4802,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
   who.dispatch("change");
   pair.view.stands({ kind: "pair", with: OTHER_PERSON });
   assert.deepEqual([pair.has(), pair.manage.classed("row").map((one) => one.textContent)], [[], ["You", "@bob"]]);
-  assert.ok(pair.manage.textContent.includes("This thread is between the two of you, and stays so."));
+  assert.ok(pair.manage.textContent.includes("This thread is only for the two of you."));
   // A press that was on its way as the list came adds nobody.
   add.click();
   await settle();
@@ -5055,7 +5055,7 @@ test("who answers next in the thread of one of the crew is said by how they stan
   const view = threadView(on, { listed: retired, known() {}, stale: () => void reads.push(THREAD), changed() {}, update }, THREAD);
   const made = await shown(view);
   const told = () => (made.classed("turn")[0] as Page).textContent;
-  const INSTEAD = "scout is retired: your Aqua answers what you say here.";
+  const INSTEAD = "scout is retired. Your Aqua answers here instead.";
   // Before anything is said, whoever answered last.
   assert.equal(told(), INSTEAD);
   kernel.says(THREAD, { turn: { id: "t", state: "answered", member: "scout" } }, 1);
@@ -5349,7 +5349,7 @@ test("what is attached is read here, no more and no larger than a message carrie
   await pick(new File([new Uint8Array(344_065)], "big.bin"));
   assert.match(threadTrouble(made), /“big\.bin” is over 344\.1 kB/);
   await pick(new File(["a"], "a"), new File(["b"], "b"), new File(["c"], "c"));
-  assert.match(threadTrouble(made), /2 files at most/);
+  assert.match(threadTrouble(made), /at most 2 files/);
   await pick(new File([Buffer.from("hi")], "cat.png", { type: "image/png" }), new File(["x"], "x.svg", { type: "image/svg+xml" }));
   assert.deepEqual(kernel.picks, Array.from({ length: 3 }, () => ({ accept: [], many: true })));
   made.button("Take x.svg off").click();
@@ -5486,7 +5486,7 @@ test("what is called a picture and is none says what it is instead, in a thread 
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
   const [text, none] = [btoa("a note"), "//4="];
-  for (const [base64, tag, says, among = says] of [[text, "pre", /^a note$/], [none, "p", /^It is no text and no picture this page shows\./, /^This file can’t be shown here\./]] as const) {
+  for (const [base64, tag, says, among = says] of [[text, "pre", /^a note$/], [none, "p", /^This file can’t be shown here\./, /^This file can’t be shown here\./]] as const) {
     const size = atob(base64).length;
     const { ground: on, kernel } = await ground({
       "message.attachment": { piece: { name: "notes.png", media_type: "image/png", size, base64 } },
@@ -5534,7 +5534,7 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   assert.deepEqual([figure(0).tagged("img").map(({ src }) => src), drawn.map(({ type }) => type)], [["blob:null/1"], ["image/png"]]);
   assert.deepEqual([figure(1).tagged("pre")[0]?.children, made.tagged("script")], [["<script>alert(1)</script>"], []]);
   // What the page says of one is no text of a file's, and stands in no box of one.
-  assert.deepEqual([figure(2).tagged("pre"), figure(2).tagged("p")[0]?.textContent], [[], "It is no text and no picture this page shows. Save it to open it elsewhere."]);
+  assert.deepEqual([figure(2).tagged("pre"), figure(2).tagged("p")[0]?.textContent], [[], "This file can’t be shown here. Save it to open it elsewhere."]);
   assert.equal(threadTrouble(made), "There is no such file there.");
   // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
@@ -9252,7 +9252,7 @@ test("a picture too large for a message goes to Files at a press, and is ready t
     await turns();
   };
   await attaches(large("IMG 1.jpg"), large("small.jpg", 3));
-  assert.equal(threadTrouble(thread), "“IMG 1.jpg” is over 344.1 kB, the most a message carries.");
+  assert.equal(threadTrouble(thread), "“IMG 1.jpg” is over 344.1 kB, the limit for a message.");
   assert.ok(thread.button("Take small.jpg off"), "what fits is attached");
   thread.button("Put it in Files and offer it here").click();
   const place = gone.at(-1) as Extract<Place, { page: "files" }>;
@@ -9268,7 +9268,7 @@ test("a picture too large for a message goes to Files at a press, and is ready t
   assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/IMG 1.jpg"] }]);
   // Two are one press as well, and where one is there already its person is asked: nothing is written over, and it is not chosen meanwhile.
   await attaches(large("IMG 1.jpg"), large("IMG 2.jpg"));
-  assert.equal(threadTrouble(thread), "2 files are over 344.1 kB, the most a message carries.");
+  assert.equal(threadTrouble(thread), "2 files are over 344.1 kB, the limit for a message.");
   thread.button("Put them in Files and offer them here").click();
   const { puts } = gone.at(-1) as typeof place;
   const again = await shown(files(on, undefined, puts));
