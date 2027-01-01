@@ -36,6 +36,8 @@ pub use later::later;
 pub use system::hold;
 #[cfg(windows)]
 pub use system::page_ends;
+#[cfg(not(target_os = "linux"))]
+pub use system::presses;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, shown};

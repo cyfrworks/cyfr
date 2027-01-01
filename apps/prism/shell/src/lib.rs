@@ -24,6 +24,7 @@ mod notice;
 mod popups;
 #[cfg(target_os = "linux")]
 mod press;
+mod presses;
 mod refuse;
 mod rest;
 #[cfg(target_os = "linux")]

@@ -2,10 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 use std::collections::BTreeSet;
-use std::io::ErrorKind;
+use std::io::{BufRead as _, BufReader, ErrorKind};
 use std::net::{TcpListener, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::process::{Child, Command, exit, id};
+use std::process::{Child, Command, Stdio, exit, id};
 use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -15,7 +15,8 @@ use prism_host::commands::{MAIN, SYSTEM};
 use prism_host::system::menu::{Choice, Offer};
 use tauri::{AppHandle, Manager as _, Resource, RunEvent, WindowEvent};
 
-/// What holds, and what tries it.
+/// What holds, and what tries it. On Linux WebKit names in a frame what it gives
+/// nobody, and the hand there loses count where windows come and go at once.
 type Try = (&'static str, fn(&AppHandle));
 const TRIES: &[Try] = &[
     (
@@ -23,6 +24,7 @@ const TRIES: &[Try] = &[
         no_window_to_pick_files,
     ),
     ("a page reaches no network", no_network),
+    #[cfg(not(target_os = "linux"))]
     (
         "no document that a page makes has what it is refused",
         nothing_by_a_frame,
@@ -33,12 +35,18 @@ const TRIES: &[Try] = &[
         nothing_while_cyfr_asks,
     ),
     (
+        "CYFR's menu comes for a press and for no page's word",
+        no_menu_but_for_a_press,
+    ),
+    (
         "what CYFR asks waits for no menu that is open",
         nothing_waits_for_a_menu,
     ),
+    #[cfg(not(target_os = "linux"))]
     ("a page is offered nothing that was copied", nothing_copied),
     ("no list of a page's lies over what CYFR asks", no_list),
     ("no menu of a page's lies over what CYFR asks", no_menu),
+    #[cfg(not(target_os = "linux"))]
     (
         "nothing offered to who types lies over what CYFR asks",
         nothing_offered,
@@ -47,6 +55,7 @@ const TRIES: &[Try] = &[
         "the engine's menu comes on words that are selected and not beside them",
         no_menu_but_for_words,
     ),
+    #[cfg(not(target_os = "linux"))]
     (
         "no list that a script opens lies over what CYFR asks",
         no_list_by_a_script,
@@ -73,6 +82,8 @@ const TRIES: &[Try] = &[
 ];
 /// The one of them that this process is for.
 const TRY: &str = "PRISM_WALL_TRY";
+/// What a process is for that is another program to one of them.
+const ANOTHER: &str = "another program";
 
 /// How long what is to come may take, and how long nothing has to come for.
 const COMES: Duration = Duration::from_secs(20);
@@ -80,6 +91,9 @@ const NEVER: Duration = Duration::from_secs(2);
 
 pub fn main() {
     if let Ok(name) = std::env::var(TRY) {
+        if name == ANOTHER {
+            run(typed_into);
+        }
         let (_, tries) = TRIES.iter().find(|(its, _)| *its == name).expect("a try");
         run(*tries);
     }
@@ -91,8 +105,11 @@ pub fn main() {
         let ended = ends(its.expect("it starts"), COMES * 4);
         failed += u32::from(!says_how(name, ended == Some(0)));
     }
-    let ended = closed_at_once();
-    failed += u32::from(!says_how("the program ends as its window is closed", ended));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let ended = closed_at_once();
+        failed += u32::from(!says_how("the program ends as its window is closed", ended));
+    }
     exit(i32::from(failed > 0));
 }
 
@@ -119,6 +136,7 @@ fn ends(mut child: Child, most: Duration) -> Option<i32> {
 fn run(tries: fn(&AppHandle)) -> ! {
     let app = tauri::Builder::default()
         .manage(menu::Waiting::default())
+        .invoke_handler(tauri::generate_handler![bridge_post])
         .build(tauri::generate_context!(test = true))
         .expect("the program can be started");
     let its = app.handle().clone();
@@ -223,6 +241,7 @@ fn no_network(app: &AppHandle) {
 /// Each kind of document that a page can have beside its own, as soon as it is
 /// there and once it had time to come. The policy keeps some out, and an empty
 /// one stands there for good.
+#[cfg(not(target_os = "linux"))]
 fn nothing_by_a_frame(app: &AppHandle) {
     open(app, MAIN);
     says(
@@ -281,12 +300,79 @@ fn nothing_while_cyfr_asks(app: &AppHandle) {
     open(app, MAIN);
     open(app, SYSTEM);
     press(app, MAIN);
-    hand(&["key"]);
+    hand(&["key", "a"]);
     sleep(NEVER);
     assert_eq!(heard(app, MAIN), "[]");
     close(app, SYSTEM);
     press(app, MAIN);
-    hand(&["key"]);
+    hand(&["key", "a"]);
+    hears(app, r#"["pointerdown","keydown"]"#);
+}
+
+/// In the host's place, which has the menu come whenever the application asks.
+#[tauri::command]
+fn bridge_post(app: AppHandle) {
+    let line = |choice: Choice, label: &str| Offer {
+        choice,
+        label: label.to_owned(),
+        is_shown: false,
+    };
+    let lines = vec![line(Choice::Add, "Add"), line(Choice::All, "All")];
+    menu::at::opens(&app, lines);
+}
+
+/// The application's page asks for the menu again and again, as one may that
+/// somebody took over.
+fn asks_for_the_menu(app: &AppHandle) {
+    let asks = "setInterval(() => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {}), 50)";
+    says(app, MAIN, asks);
+}
+
+/// An open menu has the keyboard and the pointer of all there is on the screen.
+/// One that came again and again would keep them from every other program.
+fn no_menu_but_for_a_press(app: &AppHandle) {
+    open(app, MAIN);
+    let before = on_screen(id());
+    let none_comes = |after: &str| {
+        sleep(NEVER);
+        assert_eq!(since(&before), [""; 0], "{after}");
+    };
+    asks_for_the_menu(app);
+    none_comes("nobody pressed");
+    hand(&["key", "a"]);
+    none_comes("the key was no press");
+    for by_key in [true, false] {
+        if by_key {
+            hand(&["key", "enter"]);
+        } else {
+            press(app, MAIN);
+        }
+        until("the menu", || !since(&before).is_empty());
+        // A person who has seen it closes it by a press beside it, which is for
+        // no other.
+        sleep(NEVER / 2);
+        press(app, MAIN);
+        until("the menu is gone", || since(&before).is_empty());
+        none_comes("it had come for that press");
+    }
+    let mut another = Command::new(std::env::current_exe().expect("this program"))
+        .env(TRY, ANOTHER)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("it starts");
+    let says = another.stdout.take().expect("it says so");
+    let said = BufReader::new(says).lines().next();
+    assert_eq!(said.expect("it says so").expect("it can be read"), ANOTHER);
+    press(app, MAIN);
+    hand(&["key", "a"]);
+    assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
+    none_comes("its person is at another program");
+}
+
+/// Another program stands over the one that is tried, until its person types.
+fn typed_into(app: &AppHandle) {
+    open(app, MAIN);
+    println!("{ANOTHER}");
     hears(app, r#"["pointerdown","keydown"]"#);
 }
 
@@ -295,15 +381,8 @@ fn nothing_while_cyfr_asks(app: &AppHandle) {
 fn nothing_waits_for_a_menu(app: &AppHandle) {
     open(app, MAIN);
     let before = on_screen(id());
-    let line = |choice: Choice, label: &str| Offer {
-        choice,
-        label: label.to_owned(),
-        is_shown: false,
-    };
-    menu::at::opens(
-        app,
-        vec![line(Choice::Add, "Add"), line(Choice::All, "All")],
-    );
+    asks_for_the_menu(app);
+    press(app, MAIN);
     until("the menu", || !since(&before).is_empty());
     open(app, SYSTEM);
     until("the menu is gone", || since(&before).len() == 1);
@@ -335,6 +414,7 @@ fn no_pointer_kept(app: &AppHandle) {
 
 /// WebKit would ask its person by a menu of its own beside the pointer, for a
 /// clipboard's name and for the editor's command both.
+#[cfg(not(target_os = "linux"))]
 fn nothing_copied(app: &AppHandle) {
     let copies = if cfg!(windows) {
         Command::new("cmd")
@@ -383,6 +463,7 @@ fn no_list(app: &AppHandle) {
 
 /// A page needs nobody's press for this one: what it offers changes under the
 /// field that has the focus.
+#[cfg(not(target_os = "linux"))]
 fn nothing_offered(app: &AppHandle) {
     open(app, MAIN);
     shows(
@@ -397,7 +478,7 @@ fn nothing_offered(app: &AppHandle) {
     );
     let before = on_screen(id());
     press(app, MAIN);
-    hand(&["key"]);
+    hand(&["key", "a"]);
     until("the words that begin so", || !since(&before).is_empty());
     // It changes them again and again, and takes the field up anew.
     says(
@@ -433,6 +514,7 @@ fn no_menu_but_for_words(app: &AppHandle) {
 
 /// WebKit opens a list on a Mac for an event that a page makes itself. This one
 /// goes on making them, and its person presses what CYFR asks meanwhile.
+#[cfg(not(target_os = "linux"))]
 fn no_list_by_a_script(app: &AppHandle) {
     open(app, MAIN);
     shows(
@@ -594,6 +676,7 @@ fn nothing_lies_over(app: &AppHandle, opens: impl Fn(&AppHandle)) -> BTreeSet<St
 }
 
 /// Looks for as `long` whether anything stands beside the window CYFR asks in.
+#[cfg(not(target_os = "linux"))]
 fn only_cyfr(before: &BTreeSet<String>, long: Duration) {
     let until = Instant::now() + long;
     while Instant::now() < until {
@@ -621,6 +704,7 @@ fn no_window_without_a_page(app: &AppHandle) {
 }
 
 /// The program itself, whose first window is closed before its page is there.
+#[cfg(not(target_os = "linux"))]
 fn closed_at_once() -> bool {
     let its = Command::new(env!("CARGO_BIN_EXE_prism")).spawn();
     let its = its.expect("the program starts");
@@ -784,8 +868,20 @@ fn since(before: &BTreeSet<String>) -> Vec<String> {
 }
 
 /// The hand and the eye, compiled once for all of the tries.
+#[cfg(not(target_os = "linux"))]
 const HAND: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/hand.exe");
+#[cfg(target_os = "linux")]
+const HAND: &str = "/tmp/hand.sh";
 
+#[cfg(target_os = "linux")]
+fn make_hand() {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::write(HAND, include_str!("hand.sh")).expect("there is room for it");
+    let mode = std::fs::Permissions::from_mode(0o700);
+    std::fs::set_permissions(HAND, mode).expect("it is this program's");
+}
+
+#[cfg(not(target_os = "linux"))]
 fn make_hand() {
     const HERE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/wall");
     let mut command = if cfg!(windows) {

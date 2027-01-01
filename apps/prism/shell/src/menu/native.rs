@@ -11,20 +11,26 @@ use tauri::menu::{
 };
 use tauri::{AppHandle, LogicalPosition, Manager as _, Wry};
 
-use super::{UNDER_THE_NAME, Waiting, chose};
+use super::{UNDER_THE_NAME, Waiting, chose, pressed_for};
+use crate::presses;
 use crate::shell::held;
 
 /// What the lines of this menu are told by, each with its number after it.
 const LINE: &str = "at-";
 
-/// Has the menu come up with `offers`. The system runs a loop of its own for as
+/// Has the menu come up with `offers`, where its person pressed for it, and says
+/// when it is gone. The system runs a loop of its own for as
 /// long as it is open, which is begun from the thread's: begun by the framework,
 /// it would hold back a card until its person closes the menu.
 pub fn opens(app: &AppHandle, offers: Vec<Offer>) {
     let its = app.clone();
     let _ = app.run_on_main_thread(move || {
         prism_platform::later(move || {
-            let _ = shows(&its, offers);
+            if pressed_for(&its).is_some() {
+                let _ = shows(&its, offers);
+                // What closed it was pressed for no other.
+                presses::takes();
+            }
             chose(&its, None);
         });
     });

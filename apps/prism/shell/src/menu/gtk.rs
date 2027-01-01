@@ -20,7 +20,8 @@ use prism_host::system::menu::{Choice, Offer};
 use tauri::menu::Submenu;
 use tauri::{AppHandle, Manager as _, Wry};
 
-use super::{UNDER_THE_NAME, chose};
+use super::{UNDER_THE_NAME, chose, pressed_for};
+use crate::presses::Press;
 use crate::windows;
 
 thread_local! {
@@ -29,17 +30,19 @@ thread_local! {
     static OPEN: RefCell<Option<(Menu, Rc<Cell<bool>>)>> = const { RefCell::new(None) };
 }
 
-/// Has the menu come up with `offers`, in the place of one that is open.
+/// Has the menu come up with `offers`, in the place of one that is open, where
+/// its person pressed for it. Where it does not come up, it is gone at once.
 pub fn opens(app: &AppHandle, offers: Vec<Offer>) {
     let its = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if shows(&its, offers).is_none() {
+        let comes = pressed_for(&its).and_then(|press| shows(&its, offers, &press));
+        if comes.is_none() {
             chose(&its, None);
         }
     });
 }
 
-fn shows(app: &AppHandle, offers: Vec<Offer>) -> Option<()> {
+fn shows(app: &AppHandle, offers: Vec<Offer>, press: &Press) -> Option<()> {
     let main = app.get_webview_window(MAIN)?;
     let window = main.gtk_window().ok()?;
     // The page stands last in the window, under its title and its menu, and
@@ -94,7 +97,13 @@ fn shows(app: &AppHandle, offers: Vec<Offer>) -> Option<()> {
         before.popdown();
     }
     windows::has_menu(true);
-    menu.popup_at_rect(&over, &place, corner, corner, None);
+    menu.popup_at_rect(&over, &place, corner, corner, Some(press));
+    // GTK says nothing of one that does not come, as where another program has
+    // the pointer and the keyboard for a menu of its own.
+    if !menu.is_mapped() {
+        windows::has_menu(false);
+        return None;
+    }
     OPEN.set(Some((menu, is_over)));
     Some(())
 }

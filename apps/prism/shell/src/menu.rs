@@ -11,10 +11,13 @@
 //! window has none.
 //!
 //! The menu at the name of the home that is shown is a second one (`at`). It
-//! comes up under the name, and goes as anything of the host's own comes.
+//! comes up under the name, and goes as anything of the host's own comes. It has
+//! the keyboard and the pointer of all there is on the screen while it is open,
+//! so it opens for what its person pressed, and for no word of a page.
 
 use std::sync::Mutex;
 
+use prism_host::commands::MAIN;
 use prism_host::system::menu::{Choice, Entry, Waits};
 use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager as _, Wry};
@@ -23,14 +26,21 @@ use tauri::{AppHandle, Manager as _, Wry};
 #[cfg_attr(not(target_os = "linux"), path = "menu/native.rs")]
 pub mod at;
 
-use crate::Shell;
+use crate::presses::{self, Press};
 use crate::shell::held;
+use crate::{Shell, windows};
 
 const QUIT: &str = "quit";
 
 /// Where the menu at the name has its corner, from that of the page: under the
 /// name, which stands at the top of the application's strip in every window.
 const UNDER_THE_NAME: (i32, i32) = (8, 50);
+
+/// The press that the menu at the name may come up for: of a person who is at
+/// the application, and pressed there a moment ago. The next one takes another.
+fn pressed_for(app: &AppHandle) -> Option<Press> {
+    presses::takes().filter(|_| windows::is_at(app, MAIN))
+}
 
 /// The person chose a line of the menu at the name, or it is gone.
 fn chose(app: &AppHandle, choice: Option<Choice>) {

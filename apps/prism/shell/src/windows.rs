@@ -21,7 +21,7 @@ use tauri::{
 #[cfg(target_os = "linux")]
 use crate::popups;
 use crate::shell::held;
-use crate::{Shell, refuse};
+use crate::{Shell, presses, refuse};
 
 /// Where the keyboard is, by what CYFR's own windows tell: each says when it
 /// has it and when it has it no more, and none says where it went then.
@@ -70,7 +70,7 @@ const LEFT: &str = "Press here to go on.";
 #[cfg(target_os = "linux")]
 static IN_MENU: AtomicBool = AtomicBool::new(false);
 
-/// The menu at the name comes up, or a line of it was chosen.
+/// The menu at the name comes up, or it is gone.
 #[cfg(target_os = "linux")]
 pub(crate) fn has_menu(is_open: bool) {
     IN_MENU.store(is_open, Ordering::Release);
@@ -100,6 +100,11 @@ fn keyboard(app: &AppHandle) -> Keyboard {
         *keyboard = Keyboard::Ours;
     }
     *keyboard
+}
+
+/// Whether the window of `label` has the keyboard.
+pub(crate) fn is_at(app: &AppHandle, label: &'static str) -> bool {
+    keyboard(app) == Keyboard::In(label)
 }
 
 /// The window of `label` says that it has the keyboard, or has it no more.
@@ -433,6 +438,13 @@ pub fn make<R: Resource>(
             focused(&its, label, *has);
         }
     });
+    // Where none is seen, no menu comes up at the name, and the program's own
+    // leads to the same.
+    if label == MAIN
+        && let Err(why) = presses::sees(&window)
+    {
+        eprintln!("what is pressed in the application's window is not seen: {why}");
+    }
     let is_told = refuse::every_window(&window);
     #[cfg(not(target_os = "macos"))]
     let is_told = is_told.and_then(|()| dying(&window));
@@ -562,7 +574,9 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
     for signal in ["visibility-notify-event", "window-state-event"] {
         let app = app.clone();
         window.connect_local(signal, false, move |_| {
-            disturbed(&app.state::<Shell>());
+            if let Some(shell) = app.try_state::<Shell>() {
+                disturbed(&shell);
+            }
             // It is for whoever else hears it too.
             Some(false.to_value())
         });
