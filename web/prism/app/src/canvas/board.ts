@@ -1100,6 +1100,27 @@ export function canvasView(options: CanvasOptions): CanvasView {
     return clientWidth > 0 && (event.offsetX > clientWidth || event.offsetY > clientHeight);
   };
   let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, { rect: Placed; made: number }> } | undefined;
+  /**
+   * What a hand lets go of lies over whatever on the board it was brought onto that is as large or larger, which would cover it.
+   * What is smaller stays on it: it goes no higher than the first of that which lies on it, whatever larger thing it reaches into. Several keep the order they had.
+   */
+  function overThese(held: ReadonlyMap<NodeId, unknown>): Op[] {
+    const board = store.inside();
+    const ops: Op[] = [];
+    let last: { node: NodeId; at: number } | undefined;
+    for (const [nth, { node, rect }] of board.entries()) {
+      if (!held.has(node) || !rect) continue;
+      const isNear = ({ node: other, rect: its, hidden }: NodeView, at: number): boolean => at > nth && !held.has(other) && !hidden && its !== undefined && meets(its, rect);
+      const isSmaller = ({ rect: its }: NodeView): boolean => its !== undefined && its.w * its.h < rect.w * rect.h;
+      const on = board.findIndex((of, at) => isNear(of, at) && isSmaller(of));
+      const at = Math.max(board.slice(0, on < 0 ? undefined : on).findLastIndex((of, at) => isNear(of, at) && !isSmaller(of)), last?.at ?? -1);
+      if (at <= nth) continue;
+      const after = last?.at === at ? last.node : (board[at] as NodeView).node;
+      ops.push({ place: { node, at: { after } } });
+      last = { node, at };
+    }
+    return ops;
+  }
   /** Puts back what a hand held: nothing of it is written. */
   const dropped = () => {
     for (const node of dragging?.keys() ?? []) store.hold(node, undefined);
@@ -1197,7 +1218,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     // A pointer let go of that the board never took is none of the board's.
     if (ended === "none" && !gestures.active) return;
     if (ended === "drag" && dragging) {
-      const ops: Op[] = [...dragging].map(([node, { rect }]) => ({ set: { node, rect } }));
+      const ops: Op[] = [...[...dragging].map(([node, { rect }]) => ({ set: { node, rect } })), ...overThese(dragging)];
       if (cancelled) for (const node of dragging.keys()) store.hold(node, undefined);
       // Each is written as the node it was when the hand took it.
       else if (ops.length > 0) void store.write(ops, new Map([...dragging].map(([node, { made }]) => [node, made])));
