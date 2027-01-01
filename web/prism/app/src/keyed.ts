@@ -8,6 +8,7 @@
 import type { Brain } from "./gen/crew.ts";
 import type { Offered } from "./gen/share.ts";
 import { SERVICES, type Service } from "./known.ts";
+import { Refused } from "./kernel.ts";
 import type { Ground } from "./parts.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { goesTo, hostOf, listed } from "./settings/credentials.ts";
@@ -78,12 +79,33 @@ export async function keyed(ground: Pick<Ground, "kernel">, name: string = SOUL)
   return nobody ? { nobody } : keyedAs(ground, brain);
 }
 
+/** Why an entry is not looked at: it is not in its person's place. */
+const NOT_THERE = "entry_not_found";
+/** How long an entry that is not there is waited for, each time longer: some seconds in all. */
+const YET_MS = [300, 600, 1_200, 2_400, 4_800];
+/**
+ * Looks at the entry that asks a model. What a CYFR comes with is in a new person's place a moment after that is made:
+ * one that is not there is waited for, and is nothing where it does not come.
+ */
+async function inspected({ kernel }: Pick<Ground, "kernel">, entry: string) {
+  for (let waited = 0; ; waited++) {
+    try {
+      return await kernel.call("entry.inspect", { entry });
+    } catch (error) {
+      if (!(error instanceof Refused) || error.refusal.reason !== NOT_THERE) throw error;
+      const wait = YET_MS[waited];
+      if (wait === undefined) return undefined;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 /** How whoever uses `brain` stands with a key. */
 export async function keyedAs({ kernel }: Pick<Ground, "kernel">, brain: Brain | undefined): Promise<Keyed | undefined> {
   if (!brain) return undefined;
   if ("program" in brain) return { program: brain.program.name };
-  const answer = await kernel.call("entry.inspect", { entry: brain.model.reagent });
-  if (!("entry" in answer)) return undefined;
+  const answer = await inspected({ kernel }, brain.model.reagent);
+  if (!answer || !("entry" in answer)) return undefined;
   const { described, changes } = answer.entry;
   const { needs = {}, defaults } = (described?.manifest ?? {}) as { needs?: Record<string, { hosts?: string[] }>; defaults?: Record<string, unknown> };
   const values: Record<string, unknown> = { ...defaults, ...changes };

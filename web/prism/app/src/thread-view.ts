@@ -676,11 +676,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return [text, carried].filter((line) => line !== false && line !== "").map((line, nth) => el("p", { class: "quiet" }, nth === 0 && says, line));
   };
 
+  /** The thread's own element, once it is made. */
+  let root: HTMLElement | undefined;
+  /** Says on the thread whether it shows what its person does first: what stands on that page stands nowhere else on it. The page knows, and no engine has to work it out of what is in it. */
+  const marks = () => void root?.toggleAttribute("data-first", begins !== undefined && !blank.hidden);
   function showHistory(state: State): void {
     const hasItems = state.items.length > 0;
     if (hasItems || state.turn !== undefined) empty = false;
     blank.hidden = !live || !empty;
     begins?.shown(!blank.hidden);
+    marks();
     if (!isShared(named) && !begins) sends.textContent = ["Send a message to start working", answering()].filter(Boolean).join(" with ") + ".";
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
@@ -1321,6 +1326,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     panes,
     unseen.element,
   );
+  root = element;
+  marks();
   /** Says that nothing is sent until it is known who answers, and lets its person have that asked again where it could not be found out. */
   function wait(): void {
     const now = is.answers ?? "known";
@@ -1383,6 +1390,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       // Today's is empty for as long as there is none.
       if (named === undefined) empty = is.empty !== undefined && thread.state.items.length === 0;
       if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)).element);
+      marks();
       head();
       tools?.stands(now);
       wait();

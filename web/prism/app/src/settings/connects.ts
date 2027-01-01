@@ -219,12 +219,10 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     if (isSet) crew.append(adds, ways);
     else second.body.append(adds);
     [steps.hidden, ways.hidden, crew.hidden] = [isSet, !isSet, !isSet];
-    // What speaks of either finds it in every state of the page.
-    for (const [id, now, before] of [["aqua-connect", crew, first.element], ["aqua-crew", crew, second.element]] as const) {
-      before.removeAttribute("id");
-      now.removeAttribute("id");
-      (isSet ? now : before).setAttribute("id", id);
-    }
+    // What speaks of where an Aqua is set up finds it in every state of the page: the first step, or the crew. The second step is there while the page leads.
+    for (const part of [crew, first.element, second.element]) part.removeAttribute("id");
+    (isSet ? crew : first.element).setAttribute("id", "aqua-connect");
+    if (!isSet) second.element.setAttribute("id", "aqua-crew");
   };
 
   /** Has all of it be as it is by now. */

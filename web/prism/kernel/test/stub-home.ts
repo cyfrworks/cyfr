@@ -41,6 +41,8 @@ export interface Options {
   crew?: string[];
   /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
   lent?: boolean;
+  /** A key is shared with its person that goes where OpenAI's models are asked. */
+  shared?: boolean;
   /** It is known where their Aqua's model is asked, and so that no key of theirs goes there. */
   keyless?: boolean;
   /** The crew that a home with programs of its own begins with, the first of them the person's Aqua. */
@@ -88,6 +90,8 @@ export interface StubHome {
   storeAsset(bytes: Uint8Array): string;
   /** How long this home takes to answer a call from now on, as one far away does. */
   late: number;
+  /** Has no entry be in its person's place for `ms` from now, as in a place that was made this moment: each is refused as not found until then. */
+  entriesIn(ms: number): void;
   /** How long this home takes to serve a file of the application's from now on: its frame stands that long with no document of its own. */
   slow: number;
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
@@ -297,6 +301,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const attached = new Map<string, Json[]>();
   /** What each of the crew wears whose person chose it, and the revision that left them at. */
   const faces = new Map<string, { revision: number; avatar?: Json }>();
+  /** From when its person's place has its entries. */
+  let entriesFrom = 0;
   /** The crew of a home whose programs are its own: each member by name, and who of them is the person's Aqua. The first that is added is. */
   const crewed = new Map<string, { revision: number; title: string; brain: Json; text: string; tools?: string[]; avatar?: Json; retired: boolean }>((options.members ?? []).map(({ name, title, brain }) => [name, { revision: 1, title, brain, text: "", retired: false }]));
   const role = { revision: 1, is: options.members?.[0]?.name as string | undefined };
@@ -810,6 +816,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { athanor: { ...athanor, administrator: !options.guest, ...(options.guest && { invited_by: OTHER_PERSON }) } } };
       }
     }
+    if (op === "entry.inspect" && Date.now() < entriesFrom) return { refusal: refusal("not_found", "entry_not_found", "There is no such entry.", "handler") };
     // What is shared with its person is theirs in a home that holds nothing else of theirs too.
     const ok = lent(op, args) ?? (options.bare ? nothing[op] : undefined) ?? reads(op, args);
     return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
@@ -830,6 +837,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   /** What is read where it matters which key fits: where the person's Aqua's model is asked, and the key that is shared with them, where one is. */
   function lent(op: string, args: Json): Json | undefined {
+    if (options.shared && op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8772", name: "Studio’s OpenAI", kind: "api_key", hosts: ["api.openai.com"], owner: OTHER_PERSON }] } };
     if (!options.lent && !options.unused && !options.keyless && !programs) return undefined;
     if (options.lent && op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
     if (op !== "entry.inspect" || args.entry !== "r:local.openai" || args.file || args.webhook || args.functions) return undefined;
@@ -1125,6 +1133,9 @@ document.getElementById("sign").onclick = () => {
     },
     get late() {
       return late;
+    },
+    entriesIn(ms) {
+      entriesFrom = Date.now() + ms;
     },
     set late(ms: number) {
       late = ms;

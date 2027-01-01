@@ -26,6 +26,11 @@ export interface StubProgram extends StubStands {
 }
 
 const LOGINS = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/program_logins.json", import.meta.url), "utf8")).logins as { program: string; writes: string }[];
+/** The models each program lists, by its driver, and the one it takes where none is chosen. */
+const MODELS: Record<string, { models: { model: string; name: string }[]; default: string }> = {
+  "cyfr-claude-code": { models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" },
+  "cyfr-codex": { models: [{ model: "gpt-5.2-codex", name: "GPT-5.2 Codex" }, { model: "gpt-5.2", name: "GPT-5.2" }], default: "gpt-5.2-codex" },
+};
 /** What a program that is installed names as its version, and the plan that whoever signs in has. */
 const [VERSION, PLAN] = ["2.1.358", "Max"];
 
@@ -104,7 +109,7 @@ export class StubPrograms {
         if (!one) return none;
         if (one.isInstalling) return installing;
         await waits(this.asks);
-        return { ok: { models: { program: args.program, revision: one.program.revision, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } } };
+        return { ok: { models: { program: args.program, revision: one.program.revision, ...(MODELS[String(one.program.command).split(" ")[0] ?? ""] ?? MODELS["cyfr-claude-code"]) } } };
       case "program.install":
         if (!one) return none;
         if (one.isInstalling) return installing;

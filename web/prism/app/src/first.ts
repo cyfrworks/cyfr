@@ -7,7 +7,6 @@
 import { button, el } from "./dom.ts";
 import { aquaFace } from "../../shared/src/aqua.ts";
 import type { Program } from "./gen/program.ts";
-import { Refused } from "./kernel.ts";
 import { type Keyed, keyed, sharedFor } from "./keyed.ts";
 import type { Service } from "./known.ts";
 import { calledOf } from "./known.ts";
@@ -36,11 +35,14 @@ async function read({ kernel }: Ground): Promise<Read> {
   return { is, all: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs : [], shared };
 }
 const programOf = ({ is, all }: Read) => (is && "program" in is ? all.find(({ program }) => program === is.program) : undefined);
+/** What whoever was given a key that goes to a service is told, while nobody is their Aqua: who shares it, and that one press uses it. */
+export const sharedSays = ({ service, by }: { service: Service; by: string }, called: (person: string) => string | undefined): string => `${called(by) ?? "Somebody"} shares a key for ${service.title} with you. Use it, and your Aqua can reply.`;
+
 /** What is said of their Aqua by that, and whether anything is to be set up first. Of one that has nothing at all nothing is: what is needed then is said by who reads it. */
 function saysOf(found: Read, standings: Standings, called: (person: string) => string | undefined): { says: string; lacks: boolean } | undefined {
   const { is, all, shared } = found;
   // Whoever was given a key that goes to a service has one press to do, and nobody to ask.
-  if (shared) return { says: `${called(shared.by) ?? "Somebody"} shares a key for ${shared.service.title} with you. Use it, and your Aqua can reply.`, lacks: true };
+  if (shared) return { says: sharedSays(shared, called), lacks: true };
   const program = programOf(found);
   const stands = program && standings.of(program);
   const aqua = aquaStands(found, program, stands);
@@ -67,11 +69,6 @@ function saysOf(found: Read, standings: Standings, called: (person: string) => s
       return { says: its ? `Your Aqua uses ${its}. Write below.` : "Your Aqua is ready. Write below.", lacks: false };
   }
 }
-
-/** Whether what their Aqua uses could not be read because the home has not given them one yet. */
-const isUnmade = (error: unknown): boolean => error instanceof Refused && error.refusal.reason === "crew_member_not_found";
-/** How long it is waited for, each time longer: some seconds in all. */
-const UNMADE_MS = [300, 600, 1_200, 2_400, 4_800];
 
 const NOT_OPENED = "That thread couldn’t be opened.";
 /** How many of the others are named: the rest are counted, and found where a thread is begun. */
@@ -126,8 +123,10 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     const shared = found && found !== "failed" ? found.shared : undefined;
     if (!shared) return;
     trouble.textContent = "";
+    // It is pressed once: what comes of it is read, which may take a moment in a place that is new.
+    takes.disabled = true;
     const { reagent, model, title } = shared.service;
-    await uses(ground, { model: { reagent, model } }, title).catch((error) => void (trouble.textContent = why(error, "That couldn’t be done.")));
+    await uses(ground, { model: { reagent, model } }, title).catch((error) => void ([trouble.textContent, takes.disabled] = [why(error, "That couldn’t be done."), false]));
     again();
   }, { class: "primary", hidden: "" });
   let by: string | undefined;
@@ -147,21 +146,15 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     // Whoever has one that goes elsewhere is told that, and whoever has none has somebody to ask, and that is the one thing to do first.
     asks.hidden = by === undefined || is !== undefined;
     takes.hidden = found === "failed" || found.shared === undefined;
+    takes.disabled = false;
     sets.classList.toggle("primary", lacks && asks.hidden && takes.hidden);
   };
   const turn = turns();
-  /** How often their Aqua was not there yet, and what looks for it once more. */
-  let [waited, later]: [number, ReturnType<typeof setTimeout> | undefined] = [0, undefined];
-  const again = (isLater = false) => {
-    clearTimeout(later);
+  const again = () => {
     if (!unwatched) return;
-    if (!isLater) waited = 0;
     const isMine = turn();
-    void read(ground).then((now): Read | "failed" | "unmade" => now, (error) => (isUnmade(error) ? "unmade" : "failed")).then((now) => {
+    void read(ground).then((now): Read | "failed" => now, () => "failed" as const).then((now) => {
       if (!isMine() || !unwatched) return;
-      // A home gives a new person their Aqua a moment after it makes their place: until then nothing is said of it, and it is looked for again.
-      if (now === "unmade" && waited < UNMADE_MS.length) return void (later = setTimeout(() => again(true), UNMADE_MS[waited++]));
-      if (now === "unmade") now = "failed";
       found = now;
       draws();
       const program = now === "failed" ? undefined : programOf(now);
@@ -172,10 +165,10 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
   const shown = (is: boolean) => {
     if (is === (unwatched !== undefined)) return;
     unwatched?.();
-    unwatched = is ? standings.watch(draws, () => again()) : undefined;
+    unwatched = is ? standings.watch(draws, again) : undefined;
     again();
   };
-  if (runs) return { again: () => again(), shown, element: welcome(people, stands, takes, sets) };
+  if (runs) return { again, shown, element: welcome(people, stands, takes, sets) };
   // One that is reached by a private link has no address to go by, and is a CYFR until its person names it.
   const place = ground.called === "CYFR" ? "" : `This is ${ground.called}.`;
   const where = el("p", {}, place);
@@ -192,7 +185,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     draws();
   }, () => undefined);
   return {
-    again: () => again(),
+    again,
     shown,
     element: el("div", { class: "first" },
       el("header", {}, aquaFace(), greeting(people), where),

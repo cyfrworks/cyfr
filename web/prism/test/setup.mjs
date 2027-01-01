@@ -4,11 +4,11 @@
 // Somebody who has a plan for a program and has never seen CYFR sets their
 // Aqua up, in a real browser: they are led there, sign once, and come back to
 // the window they left. An install goes on though the page is loaded anew, the
-// program's own sign-in has the keyboard, and then their Aqua uses it. What
-// it uses stays to choose on its page: another program and back. One whose
-// sign-in ran out is signed in to again from Today, with nothing to open on
-// the way, and a turn that fails for its program has the page of the programs
-// say what the thread said.
+// program's own sign-in has the keyboard, and then one press adds the first of
+// their crew, who is their Aqua by that. Another is added, and the role goes
+// to them and back in one press each. One whose sign-in ran out is signed in
+// to again from Today, with nothing to open on the way, and a turn that fails
+// for its program has the page of the programs say what the thread said.
 //
 //   node build.mjs && [ENGINE=firefox|webkit] node test/setup.mjs [folder for pictures]
 
@@ -78,6 +78,23 @@ await proof(async (keep) => {
   };
   const ready = () => page.call(APP, () => document.getElementById("aqua-ready")?.textContent);
   const press = (selector, label) => page.call(APP, click, selector, label);
+  /** In the application: the crew as the Aqua's page has it, each row by who it is, the marks beside them, what they use and the keys of the row. */
+  const crew = () => {
+    const part = document.getElementById("aqua-connect");
+    if (!part || part.tagName !== "SECTION") return null;
+    const rows = [...part.querySelectorAll(".row")].filter((row) => row.querySelector(".setting-meta")).map((row) => ({
+      title: row.querySelector("strong")?.textContent,
+      pills: [...row.querySelectorAll(".pill")].map(({ textContent }) => textContent),
+      uses: row.querySelector(".setting-meta > div")?.textContent,
+      keys: [...row.querySelectorAll("button")].filter((one) => one.checkVisibility()).map((one) => one.textContent || one.title),
+    }));
+    const [first] = part.querySelectorAll(".row");
+    return { head: part.querySelector("h2")?.textContent, rows, stepsHidden: document.querySelector(".steps").hidden, folds: document.querySelectorAll(".page details.fold").length, ready: document.getElementById("aqua-ready")?.textContent, isSeen: first ? first.getBoundingClientRect().bottom <= innerHeight : false };
+  };
+  const crewIs = (what, is) => until(what, async () => {
+    const now = await page.call(APP, crew).catch(() => null);
+    return now && is(now) && now;
+  });
   /** Nothing of the page reaches past the screen of a phone, with the window or without. */
   const isNarrow = async (what) => {
     await page.resize(390, 844);
@@ -97,7 +114,7 @@ await proof(async (keep) => {
   await press(".rail button", "Settings");
   await press(".sections button", "Your Aqua");
   await page.waitFor(APP, "the two steps", () => document.querySelectorAll(".page .steps .step").length === 2 && document.getElementById("aqua-ready")?.textContent === "Not set up");
-  await page.waitFor(APP, "the crew, which has nothing to answer by", () => document.querySelector(".row .setting-meta")?.textContent === "Not set up");
+  await page.waitFor(APP, "the second step, which waits", () => document.getElementById("aqua-crew")?.dataset.stands === "later" && document.getElementById("aqua-crew").querySelector("h2").textContent === "Add your first crew member");
   await shoot("aqua-1-nothing-connected");
   await isNarrow("the page that leads");
   step("whoever has nothing connected is led to it in two steps");
@@ -177,8 +194,9 @@ await proof(async (keep) => {
   await until("the Aqua, ready", async () => (await ready()) === "Ready");
   // What opened the window is there no more: the keyboard is at what there is to do.
   await page.waitFor(APP, "the keyboard at the Aqua", () => document.activeElement.textContent === "Ask Aqua");
-  await page.waitFor(APP, "the crew as it is now", () => document.querySelector(".row .setting-meta")?.textContent === "Claude Code");
-  assert.deepEqual(await page.call(APP, () => [document.querySelector(".steps").hidden, document.getElementById("aqua-connect").tagName, document.getElementById("aqua-crew").querySelector("h2").textContent]), [true, "SECTION", "Crew"]);
+  // The one press added the first of the crew, called as the program is, who is the Aqua by that.
+  let now = await crewIs("the crew as it is now", (now) => now.rows.length === 1 && now.rows[0].uses === "Claude Code · Opus");
+  assert.deepEqual([now.head, now.rows, now.stepsHidden, now.folds], ["Crew", [{ title: "Claude Code", pills: ["Aqua", "Ready · Max"], uses: "Claude Code · Opus", keys: ["Change the avatar of Claude Code", "Change"] }], true, 0]);
   await shoot("aqua-3-ready");
   await isNarrow("the page that is set up");
   await press(".sections button", "Programs");
@@ -188,54 +206,44 @@ await proof(async (keep) => {
   await press(".page-head button", "Refresh");
   step("the Aqua uses it, and says that it is ready");
 
-  // ── changed, and back ──────────────────────────────────────
-  const [READY, SIGNED_OUT] = [{ is: "available", version: "2.1.358", account: { is: "signed_in", plan: "Plus" } }, { is: "available", version: "2.1.358", account: { is: "signed_out" } }];
+  // ── the role goes to another, and back ─────────────────────
+  const [READY, SIGNED_OUT] = [{ is: "available", version: "0.141.0", account: { is: "signed_in", plan: "Plus" } }, { is: "available", version: "2.1.358", account: { is: "signed_out" } }];
   // A second program is there and signed in to.
   await home.programs.answers("program.create", { program: "openai-codex", way: "brain", command: "cyfr-codex codex", folder: { kept: { megabytes: 5120 } } });
   home.programs.standsAs("openai-codex", READY);
-  /** In the application: what the Aqua's page says of what it uses. */
-  const uses = () => {
-    const part = document.getElementById("aqua-connect");
-    const [which, model] = part?.querySelectorAll(".choice select") ?? [];
-    const row = part?.querySelector(".rows .row");
-    return part && which && {
-      head: part.querySelector("h2")?.textContent,
-      offered: [...which.options].map(({ textContent }) => textContent),
-      chosen: which.selectedOptions[0]?.textContent,
-      model: model?.selectedOptions[0]?.textContent,
-      inUse: row ? [row.querySelector("strong")?.textContent, row.querySelector(".pill")?.textContent, row.querySelector(".next-step button")?.textContent ?? null] : null,
-      ways: [...part.querySelectorAll(":scope > .acts button")].map(({ textContent }) => textContent),
-      folds: document.querySelectorAll(".page details.fold").length,
-      crew: document.querySelector("#aqua-crew .row .setting-meta")?.textContent,
-      ready: document.getElementById("aqua-ready")?.textContent,
-      isSeen: row ? row.getBoundingClientRect().bottom <= innerHeight : false,
-    };
-  };
-  const ALWAYS = ["A reagent of your own", "CYFR’s default: gpt-5.2, through r:local.openai"];
-  const chooses = (title) => page.call(APP, (title) => {
-    const which = document.querySelector("#aqua-connect .choice select");
-    which.value = [...which.options].find(({ textContent }) => textContent === title).value;
-    which.dispatchEvent(new Event("change", { bubbles: true }));
-  }, title);
-  const used = (what, is) => until(what, async () => {
-    const now = await page.call(APP, uses).catch(() => undefined);
-    return now && is(now) && now;
-  });
   await press(".sections button", "Your Aqua");
-  let now = await used("the choice, with both programs", (now) => now.offered.includes("OpenAI Codex") && now.chosen === "Claude Code" && now.inUse?.[1] === "Ready · Max");
-  assert.deepEqual([now.head, now.offered, now.model, now.inUse, now.ways, now.folds, now.ready], ["What your Aqua uses", ["Claude Code", "OpenAI Codex", ...ALWAYS], "Its default model, Opus", ["Claude Code", "Ready · Max", null], ["Open Programs", "Open Credentials"], 0, "Ready"]);
-  await chooses("OpenAI Codex");
-  await press("#aqua-connect .choice button", "Save");
-  now = await used("that it uses the other", (now) => now.inUse?.[0] === "OpenAI Codex" && now.crew === "OpenAI Codex");
-  assert.deepEqual([now.chosen, now.inUse, now.ready], ["OpenAI Codex", ["OpenAI Codex", "Ready · Plus", null], "Ready"]);
-  assert.match(await page.call(APP, () => document.querySelector(".page .feedback")?.textContent ?? ""), /^Your Aqua uses OpenAI Codex from your next message\.$/);
-  await chooses("Claude Code");
-  await press("#aqua-connect .choice button", "Save");
-  now = await used("that it uses the first again", (now) => now.inUse?.[0] === "Claude Code" && now.crew === "Claude Code");
-  assert.deepEqual([now.chosen, now.inUse, now.ready], ["Claude Code", ["Claude Code", "Ready · Max", null], "Ready"]);
-  await shoot("aqua-4-set-up");
-  await isNarrow("the page with the choice");
-  step("what the Aqua uses is changed where it stands, to another program that is ready and back");
+  await crewIs("the crew", (now) => now.rows.length === 1);
+  // Another of the crew is added by the same form: a name, what they use, and which model.
+  await page.call(APP, () => [...document.querySelectorAll("#aqua-connect summary")].find((one) => one.textContent === "Add a crew member").click());
+  await page.waitFor(APP, "what there is to choose", () => [...document.querySelectorAll("#aqua-connect details.form .choice select option")].some(({ textContent }) => textContent === "OpenAI Codex"));
+  assert.deepEqual(await page.call(APP, () => {
+    const form = [...document.querySelectorAll("#aqua-connect details.form")].find((one) => one.querySelector("summary").textContent === "Add a crew member");
+    const seen = (one) => one.checkVisibility();
+    return [[...form.querySelectorAll("label > span")].filter(seen).map(({ textContent }) => textContent), [...form.querySelectorAll(".choice select")[0].options].map(({ textContent }) => textContent), form.querySelector("details.advanced").open];
+  }), [["Name", "Uses", "Model"], ["Claude Code", "OpenAI Codex", "A reagent of your own"], false]);
+  await page.call(APP, () => {
+    const form = [...document.querySelectorAll("#aqua-connect details.form")].find((one) => one.querySelector("summary").textContent === "Add a crew member");
+    const [name] = form.querySelectorAll("input");
+    name.value = "Luca";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    const [which] = form.querySelectorAll(".choice select");
+    which.value = [...which.options].find(({ textContent }) => textContent === "OpenAI Codex").value;
+    which.dispatchEvent(new Event("change", { bubbles: true }));
+    [...form.querySelectorAll("button")].find((one) => one.textContent === "Add a crew member").click();
+  });
+  now = await crewIs("the two of them", (now) => now.rows.length === 2 && now.rows[1].uses === "OpenAI Codex · GPT-5.2 Codex" && now.rows[1].pills.includes("Ready · Plus"));
+  assert.deepEqual(now.rows.map(({ title, pills, keys }) => [title, pills, keys.filter((key) => !/^Change/.test(key))]), [["Claude Code", ["Aqua", "Ready · Max"], []], ["Luca", ["Ready · Plus"], ["Make Aqua"]]]);
+  await shoot("aqua-4-the-crew");
+  await isNarrow("the page of the crew");
+  // One press gives the role to the other, and one gives it back.
+  await page.call(APP, () => [...document.querySelectorAll("button")].find((one) => one.getAttribute("aria-label") === "Make Luca your Aqua").click());
+  now = await crewIs("that Luca is the Aqua", (now) => now.rows[1]?.pills.includes("Aqua"));
+  assert.deepEqual([now.ready, now.rows.map(({ title, pills, keys }) => [title, pills, keys.filter((key) => !/^Change/.test(key))])], ["Ready", [["Claude Code", ["Ready · Max"], ["Make Aqua"]], ["Luca", ["Aqua", "Ready · Plus"], []]]]);
+  assert.match(await page.call(APP, () => document.querySelector(".page .feedback")?.textContent ?? ""), /^Luca is your Aqua from your next message\.$/);
+  await page.call(APP, () => [...document.querySelectorAll("button")].find((one) => one.getAttribute("aria-label") === "Make Claude Code your Aqua").click());
+  now = await crewIs("that it is the first again", (now) => now.rows[0]?.pills.includes("Aqua"));
+  assert.deepEqual(now.rows.map(({ title, pills }) => [title, pills]), [["Claude Code", ["Aqua", "Ready · Max"]], ["Luca", ["Ready · Plus"]]]);
+  step("another of the crew is added, and the role of the Aqua goes to them and back, one press each");
 
   // ── its sign-in ran out ────────────────────────────────────
   home.programs.standsAs("claude-code", SIGNED_OUT);
@@ -246,9 +254,9 @@ await proof(async (keep) => {
   await page.waitFor(APP, "today's thread", () => document.querySelector(".page h1")?.textContent === "Today");
   await page.waitFor(APP, "what Today says of it", () => [...document.querySelectorAll(".page p")].some((one) => one.textContent === "Your Aqua can’t reply yet. Claude Code: Needs sign-in."));
   await press("button", "Set up your Aqua");
-  // The one thing to do is in sight as the page stands, with nothing to unfold.
-  now = await used("what is next about it", (now) => now.inUse?.[2] === "Sign in");
-  assert.deepEqual([now.ready, now.chosen, now.inUse, now.isSeen, now.folds], ["Needs sign-in", "Claude Code", ["Claude Code", "Needs sign-in", "Sign in"], true, 0]);
+  // The one thing to do is in sight as the page stands, in the row of who is the Aqua, with nothing to unfold.
+  now = await crewIs("what is next about it", (now) => now.rows[0]?.keys.includes("Sign in"));
+  assert.deepEqual([now.ready, now.rows[0].pills, now.isSeen, now.folds], ["Needs sign-in", ["Aqua", "Needs sign-in"], true, 0]);
   assert.equal(await page.call(APP, () => [...document.querySelectorAll(".page-head button")].find((one) => one.textContent === "Ask Aqua")?.disabled), true);
   await shoot("aqua-5-signed-out");
   await press("#aqua-connect .next-step button", "Sign in");
@@ -259,9 +267,9 @@ await proof(async (keep) => {
   await sees("that it is signed in", (now) => now === undefined || now.steps[1]?.[0] === "done");
   await page.key("Escape");
   await sees("the page", (now) => now === undefined);
-  now = await used("that it is ready again", (now) => now.inUse?.[1] === "Ready · Max");
-  assert.deepEqual([now.ready, now.inUse], ["Ready", ["Claude Code", "Ready · Max", null]]);
-  step("an Aqua whose program is signed out is led from Today to Sign in, which stands in sight, and is ready after");
+  now = await crewIs("that it is ready again", (now) => now.rows[0]?.pills.includes("Ready · Max"));
+  assert.deepEqual([now.ready, now.rows[0].keys.includes("Sign in")], ["Ready", false]);
+  step("an Aqua whose program is signed out is led from Today to Sign in, which stands in sight in their row, and is ready after");
 
   // ── a turn that fails for its program ──────────────────────
   // It runs out again, and nothing here is told: every page says what the program said last.
@@ -273,12 +281,43 @@ await proof(async (keep) => {
   await page.call(APP, () => document.querySelector(".composer textarea").focus());
   await page.type("Are you there?");
   await page.key("Enter");
-  await page.waitFor(APP, "why it could not answer", () => /couldn’t answer\. The program it uses isn’t signed in\./.test(document.querySelector(".turn")?.textContent ?? ""));
+  // Who could not answer is said by their own name.
+  await page.waitFor(APP, "why it could not answer", () => /^Claude Code couldn’t answer\. The program it uses isn’t signed in\./.test(document.querySelector(".turn")?.textContent ?? ""));
   await press(".turn button", "Open Programs");
   // The page the thread leads to says what the thread said, and has the way to put it right.
   await page.waitFor(APP, "what the thread said, on the page of the programs", (row) => JSON.stringify((0, eval)(`(${row})`)("Claude Code")) === '["Needs sign-in","Sign in"]', String(inRow));
   await press(".sections button", "Your Aqua");
-  now = await used("the same on the Aqua's page", (now) => now.inUse?.[2] === "Sign in");
-  assert.deepEqual([now.ready, now.inUse], ["Needs sign-in", ["Claude Code", "Needs sign-in", "Sign in"]]);
+  now = await crewIs("the same on the Aqua's page", (now) => now.rows[0]?.keys.includes("Sign in"));
+  assert.deepEqual([now.ready, now.rows[0].pills], ["Needs sign-in", ["Aqua", "Needs sign-in"]]);
   step("a turn that fails for its program has Programs and the Aqua's page say what the thread said, with Sign in");
+
+  // ── a place that was made this moment ──────────────────────
+  {
+    // Somebody new, who was invited and given a key for a service: nobody is their Aqua, so nothing is asked of any entry, and Today says what one press does.
+    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true, unused: true, guest: true, shared: true, programs: [] }));
+    const asked = () => home.heard.map((text) => JSON.parse(text)).filter(({ t, op }) => t === "call" && op === "entry.inspect").length;
+    await page.goto(`${home.origin}/login`);
+    await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+    await page.call(KERNEL, click, "button", "Sign in");
+    await person(page, KERNEL).sign();
+    const says = () => page.call(APP, () => [...document.querySelectorAll(".first p")].map(({ textContent }) => textContent).join(" "));
+    await page.waitFor(APP, "what Today says of the key", () => [...document.querySelectorAll(".first p")].some((one) => one.textContent === "@bob shares a key for OpenAI with you. Use it, and your Aqua can reply."));
+    assert.equal(asked(), 0, "nothing is asked of an entry while nobody is the Aqua");
+    // The entries of their place are not there for two seconds more. The press is taken all the same, and nothing says that anything couldn't be read.
+    home.entriesIn(2_000);
+    const began = Date.now();
+    await press(".first button", "Use the key shared with you");
+    let seen = "";
+    await until("that their Aqua is ready", async () => {
+      seen = await says();
+      assert.doesNotMatch(seen, /couldn’t be read/);
+      return seen.includes("Your Aqua is ready. Write below.");
+    });
+    assert.ok(Date.now() - began >= 1_900 && asked() >= 2, `it was waited for: ${Date.now() - began} ms, asked ${asked()} times`);
+    // Its page says the same: the one who was added is the Aqua, by the key that is shared.
+    await press("button", "Open Your Aqua");
+    const crewed = await crewIs("the crew", (now) => now.rows.length === 1 && now.ready === "Ready");
+    assert.deepEqual(crewed.rows.map(({ title, pills, uses }) => [title, pills, uses]), [["OpenAI", ["Aqua", "Shared with you"], "OpenAI · gpt-5.2"]]);
+    step("in a place that was made this moment, a key that is shared is used in one press: the entry that is not there yet is waited for, and nothing is said to have failed");
+  }
 }, 120_000);

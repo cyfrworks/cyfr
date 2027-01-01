@@ -1060,8 +1060,8 @@ select + .filled { margin-block-start: var(--space-2); }
 @keyframes walkthrough-comes { from { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) { :is(.walkthrough-ring, .walkthrough-box)[data-placed] { animation: walkthrough-comes 160ms ease-out; } }
 /* What its person does first stands on it, and once. */
-.thread:has(.message-empty:not([hidden]) > .first) > .tools { display: none; }
-.thread:has(.message-empty:not([hidden]) > .first) .composer { margin-block-end: var(--space-3); }
+.thread[data-first] > .tools { display: none; }
+.thread[data-first] .composer { margin-block-end: var(--space-3); }
 .first h2 { margin: 0; color: var(--ink-primary); font: var(--weight-bold) 24px/1.3 var(--font-display); letter-spacing: var(--display-spacing); }
 .first { display: grid; gap: var(--space-5); justify-items: center; max-width: 24rem; }
 .first > section:not([hidden]) { display: grid; gap: var(--space-2); justify-self: stretch; justify-items: center; }
