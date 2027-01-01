@@ -16,7 +16,7 @@ use prism_host::system::menu::{Choice, Offer};
 use tauri::{AppHandle, Manager as _, Resource, RunEvent, WindowEvent};
 
 /// What holds, and what tries it. On Linux WebKit names in a frame what it gives
-/// nobody, and the hand there loses count where windows come and go at once.
+/// nobody, and the desktop that this runs at has no program that copies.
 type Try = (&'static str, fn(&AppHandle));
 const TRIES: &[Try] = &[
     (
@@ -46,7 +46,6 @@ const TRIES: &[Try] = &[
     ("a page is offered nothing that was copied", nothing_copied),
     ("no list of a page's lies over what CYFR asks", no_list),
     ("no menu of a page's lies over what CYFR asks", no_menu),
-    #[cfg(not(target_os = "linux"))]
     (
         "nothing offered to who types lies over what CYFR asks",
         nothing_offered,
@@ -55,7 +54,6 @@ const TRIES: &[Try] = &[
         "the engine's menu comes on words that are selected and not beside them",
         no_menu_but_for_words,
     ),
-    #[cfg(not(target_os = "linux"))]
     (
         "no list that a script opens lies over what CYFR asks",
         no_list_by_a_script,
@@ -530,7 +528,6 @@ fn no_list(app: &AppHandle) {
 
 /// A page needs nobody's press for this one: what it offers changes under the
 /// field that has the focus.
-#[cfg(not(target_os = "linux"))]
 fn nothing_offered(app: &AppHandle) {
     open(app, MAIN);
     shows(
@@ -581,7 +578,6 @@ fn no_menu_but_for_words(app: &AppHandle) {
 
 /// WebKit opens a list on a Mac for an event that a page makes itself. This one
 /// goes on making them, and its person presses what CYFR asks meanwhile.
-#[cfg(not(target_os = "linux"))]
 fn no_list_by_a_script(app: &AppHandle) {
     open(app, MAIN);
     shows(

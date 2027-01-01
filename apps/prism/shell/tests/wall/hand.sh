@@ -9,7 +9,11 @@ set -eu
 # The windows on the screen that are a program's, by its process, but for those
 # of a single point, which nobody sees.
 windows() {
-  for window in $(xdotool search --onlyvisible --pid "$1" 2>/dev/null); do
+  why="$(mktemp)"
+  # One that goes while they are looked for ends the looking.
+  until found="$(xdotool search --onlyvisible --pid "$1" 2>"$why")" || ! grep -q BadWindow "$why"; do :; done
+  rm "$why"
+  for window in $found; do
     shape="$(xdotool getwindowgeometry --shell "$window" 2>/dev/null)" || continue
     case "$shape" in *WIDTH=1[!0-9]*) continue ;; esac
     echo "$window $(xdotool getwindowname "$window")"
